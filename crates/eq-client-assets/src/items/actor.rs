@@ -186,9 +186,9 @@ mod tests {
         row[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    fn file(header: &[u8; 4], layout: u32, stride: usize) -> Vec<u8> {
+    fn file(header: [u8; 4], layout: u32, stride: usize) -> Vec<u8> {
         let mut bytes = vec![0; HEADER + stride];
-        bytes[..4].copy_from_slice(header);
+        bytes[..4].copy_from_slice(&header);
         put(&mut bytes, 4, 1);
         put(&mut bytes, 8, layout);
         bytes
@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn a_rigid_actor_attachment_resolves_the_authored_point_and_index() {
-        let mut prt = file(b"PTCL", 4, 104);
-        let mut pts = file(b"EQPT", 1, POINT);
+        let mut prt = file(*b"PTCL", 4, 104);
+        let mut pts = file(*b"EQPT", 1, POINT);
         let row = &mut prt[HEADER..];
         put(row, 0, 1);
         row[4..7].copy_from_slice(b"GEM");
