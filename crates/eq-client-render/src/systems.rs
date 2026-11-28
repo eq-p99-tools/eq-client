@@ -26,6 +26,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .insert_resource(keys);
     app.init_resource::<spell_effects::SpellParticles>()
         .init_resource::<spell_effects::ambient::Environment>()
+        .init_resource::<spell_effects::actor::HeldEffects>()
         .init_resource::<sounds::Sounds>()
         .init_resource::<zone_audio::ZoneAudio>()
         .init_resource::<crate::marquee::Banners>()
@@ -570,7 +571,12 @@ pub(super) fn schedule(app: &mut App) {
                 select_preview::veil,
                 outfit::dress,
                 character::animate,
-                (spell_effects::update, spell_effects::ambient::update).chain(),
+                (
+                    spell_effects::update,
+                    spell_effects::ambient::update,
+                    spell_effects::actor::update,
+                )
+                    .chain(),
                 sounds::update,
                 zone_audio::update,
                 target::marker::update,

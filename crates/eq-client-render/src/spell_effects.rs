@@ -10,6 +10,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use super::background::Background;
 
+pub(super) mod actor;
 pub(super) mod ambient;
 #[cfg(test)]
 mod lifecycle;

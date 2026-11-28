@@ -351,8 +351,13 @@ fn hold(
                 (Transform::from_matrix(point), Visibility::Inherited)
             });
         let layers = character.layers.clone();
-        let entity = commands
-            .spawn((super::character::HeldItem, placed, shown, layers.clone()))
+        let mut held = commands.spawn((super::character::HeldItem, placed, shown, layers.clone()));
+        if !model.actor_emitters.is_empty() {
+            held.insert(crate::spell_effects::actor::Mounted::new(Arc::clone(
+                &model.actor_emitters,
+            )));
+        }
+        let entity = held
             .with_children(|parent| {
                 for (mesh, material) in &model.primitives {
                     parent.spawn((
@@ -487,6 +492,7 @@ mod tests {
                                 primitives: Vec::new(),
                                 bounds: None,
                                 flat: false,
+                                actor_emitters: std::sync::Arc::default(),
                             }))
                         },
                     )

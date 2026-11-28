@@ -13,6 +13,7 @@ pub(super) struct Shape {
     pub(super) bounds: Option<(Vec3, Vec3)>,
     /// Whether the model is flat like a shield.
     pub(super) flat: bool,
+    pub(super) actor_emitters: Arc<[eq_client_assets::items::ItemEmitter]>,
 }
 
 /// The installed item models, opened when the first one is needed, and the
@@ -44,6 +45,8 @@ pub(super) type Gpu<'a, 'b, 'c> = (
 struct Source {
     models: Option<eq_client_assets::items::ItemModels>,
     attempted: Option<u64>,
+    actor_attempted: bool,
+    actor_items: Option<eq_client_assets::items::ActorItems>,
 }
 
 impl Source {
@@ -59,7 +62,23 @@ impl Source {
                 .inspect_err(|error| warn!("Item models unavailable: {error}"))
                 .ok();
         }
-        self.models
+        if let Some(model) = self.models.as_mut().and_then(|models| {
+            models
+                .model(key)
+                .inspect_err(|error| warn!("Item model {key} unavailable: {error}"))
+                .ok()
+                .flatten()
+        }) {
+            return Some(model);
+        }
+        if !self.actor_attempted {
+            self.actor_attempted = true;
+            self.actor_items = eq_client_assets::items::ActorItems::open(directory)
+                .inspect_err(|error| warn!("EQG actor equipment unavailable: {error}"))
+                .ok()
+                .flatten();
+        }
+        self.actor_items
             .as_mut()?
             .model(key)
             .inspect_err(|error| warn!("Item model {key} unavailable: {error}"))
@@ -139,6 +158,7 @@ fn build(model: eq_client_assets::items::ItemModel, (images, meshes, materials):
         ),
         bounds,
         flat: model.flat,
+        actor_emitters: model.actor_emitters.into(),
     }
 }
 
@@ -166,6 +186,7 @@ mod tests {
                 primitives: Vec::new(),
                 bounds: None,
                 flat: false,
+                actor_emitters: std::sync::Arc::default(),
             },
         );
         let active = library.shapes["IT1"].as_ref().unwrap().clone();
@@ -199,6 +220,7 @@ mod tests {
             }],
             textures: Vec::new(),
             flat: false,
+            actor_emitters: Vec::new(),
         };
         let shape = build(model, (&mut images, &mut meshes, &mut materials));
         assert_eq!(shape.primitives.len(), 1);

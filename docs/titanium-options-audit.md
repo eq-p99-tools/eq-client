@@ -38,10 +38,10 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply opacity to actor effects. |
-| Filter | Missing | New feature | Select actor effects according to the native filter. |
-| Density | Missing | New feature | Implement actor-effect emission levels. |
-| Near Clip | Missing | New feature | Clip actor effects independently of spell and environment effects. |
+| Opacity | Rigid equipped effects | Partial | Controls continuous EQG effects attached to equipped items with installed model points. |
+| Filter | Equipped effects use owner filter | Partial | The held effect follows the player or spawn that owns the item. Effects on skeletal EQG models and animation triggers remain pending. |
+| Density | Independent equipped-effect births | Partial | Changes continuous actor effect rates, including off. |
+| Near Clip | Independent equipped-effect clip | Partial | Clips actor sprites by the camera distance setting. |
 
 ### Display → Video Modes dialog
 

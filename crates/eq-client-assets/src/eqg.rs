@@ -172,6 +172,32 @@ fn model_file(
     Ok(None)
 }
 
+type ItemGeometry = (Vec<ZonePrimitive>, Vec<ZoneTexture>);
+
+/// Reuses EQG material/geometry decoding for rigid item attachments. An EQG
+/// skeleton needs a separate skin-and-pose reader.
+pub(crate) fn rigid_item(
+    archive: &mut PfsReader<File>,
+    stem: &str,
+) -> Result<Option<ItemGeometry>, LoadError> {
+    let Some(bytes) = archive.get(&format!("{stem}.mod"))? else {
+        return Ok(None);
+    };
+    let mesh = mesh::parse(&bytes).map_err(|error| unreadable(stem, &error))?;
+    if mesh.kind != MeshKind::Model || mesh.bone_count != Some(0) {
+        return Ok(None);
+    }
+    let mut textures = Vec::new();
+    let staged =
+        Staged::from(&mesh, archive, &mut textures, &mut HashMap::new()).map_err(|error| {
+            match error {
+                Failure::Load(error) => error,
+                Failure::Mesh(error) => unreadable(stem, &error),
+            }
+        })?;
+    Ok((!staged.primitives.is_empty()).then_some((staged.primitives, textures)))
+}
+
 fn unreadable(zone: &str, error: &dyn std::fmt::Display) -> LoadError {
     LoadError::Unreadable {
         zone: zone.to_owned(),
