@@ -1189,7 +1189,7 @@ fades when you leave it. The ambient sounds follow the original program's
 reading of the zone's files (item 6.503, read R49-7 first pass and its
 engine follow-up), and so does the music: the smallest region you stand in
 plays its track, by day or night, and a change fades the old track out.
-Music needs a SoundFont you name; see
+Zone region music uses a SoundFont you name. See
 [Display and audio](settings.md#display-and-audio) for it and the sound
 options. `/combatmusic` turns combat music on or off and keeps the choice.
 On Titanium, auto-attack plays the installation's combat theme and yields

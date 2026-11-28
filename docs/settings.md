@@ -203,9 +203,9 @@ entry of the installation's mp3 list (a negative number) plays nothing yet.
 
 These options are saved for each character, under Options → General where the
 skin has the controls. A character with no choice of their own starts from the
-installation's `eqclient.ini` `[Defaults]`, where it has the key:
+installation's `eqclient.ini` when it supplies the key.
 
-- **Music** (`music`, on): plays the zone's music. `Music=0` in
+- **Music** (`music`, on) enables zone and combat music. `Music=0` in
   `eqclient.ini` starts it off; its scale is unread, so other values leave it
   on.
 - **Music Volume** (`music_volume`, 100): the music's own volume, separate
@@ -214,11 +214,11 @@ installation's `eqclient.ini` `[Defaults]`, where it has the key:
   emitters at the Sound Volume. As in the original client, turning it off
   also silences the zone's music regions. `EnvSounds` in `eqclient.ini` is read as TRUE
   or FALSE, which is this client's estimate; its reader is unread.
-- **Sound Realism** (`sound_realism`, 0): sets spatial reverb in 5% steps,
+- **Sound Realism** (`sound_realism`, 0) sets spatial reverb in 5% steps,
   seeded by `[Options] Realism` in `eqclient.ini` when present. Music and
   interface sounds stay dry.
-- **Combat Music** (`combat_music`, on): `CombatMusic` in `eqclient.ini`, and
-  `/combatmusic` turns it on or off. With a Titanium installation, auto-attack
+- **Combat Music** (`combat_music`, on) starts from `CombatMusic` in
+  `eqclient.ini`. The `/combatmusic` command turns it on or off. With a Titanium installation, auto-attack
   plays one of the installed combat themes at Music Volume. The legacy MIDI
   fallback uses the configured SoundFont.
 
