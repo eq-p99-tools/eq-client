@@ -5,11 +5,12 @@
 //! quads, rebuilt every frame from particles kept on the CPU. Nothing here
 //! sends anything.
 use bevy::{asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, prelude::*};
-use eq_client_assets::spells::effects::{Emitter, Placement, SpellEffects};
+use eq_client_assets::spells::effects::{Emitter, ImageFamily, Placement, SpellEffects};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use super::background::Background;
 
+pub(super) mod ambient;
 #[cfg(test)]
 mod lifecycle;
 
@@ -40,7 +41,7 @@ pub(super) struct SpellParticles {
     effects: Option<Arc<SpellEffects>>,
     /// Each image by its file name, kept for the installation's life: there
     /// are a few hundred at most, and a failed read is kept as failed.
-    images: HashMap<String, Picture>,
+    images: HashMap<(ImageFamily, String), Picture>,
     /// The particles alive in all at the last frame.
     alive: usize,
     /// Effect state outlives a render root: death redraws our model, while
@@ -110,6 +111,7 @@ pub(super) struct Running {
 /// One running emitter at one placement.
 struct Spray {
     emitter: Emitter,
+    family: ImageFamily,
     placement: Placement,
     /// Floor-point emitters stay where first placed, rather than following
     /// a corpse drag. Existing EFF placement decoding remains inferred.
@@ -222,12 +224,7 @@ pub(super) fn update(
         .as_deref()
         .and_then(|d| d.0)
         .map_or(options.options.spell_particle_density, u16::from);
-    let rate = match level {
-        0 => 0.0,
-        1 => 0.25,
-        2 => 0.5,
-        _ => 1.0,
-    };
+    let rate = rate_scale(level);
     let drawn = options.on(eq_client_core::options::Toggle::SpellEffects) && rate > 0.0;
     let near = 2.0 * f32::from(1 + options.options.spell_particle_near_clip.min(3));
     let eye = camera.iter().next().map(GlobalTransform::translation);
@@ -412,6 +409,15 @@ impl Running {
     }
 }
 
+fn rate_scale(level: u16) -> f32 {
+    match level {
+        0 => 0.0,
+        1 => 0.25,
+        2 => 0.5,
+        _ => 1.0,
+    }
+}
+
 /// Classify the caster, including when the spray is attached to a different target.
 fn caster_visible(world: &eq_client_core::world::ClientWorld, source: u16, filter: u16) -> bool {
     if filter == 7 || world.is_player(source) {
@@ -489,6 +495,7 @@ fn start<'a>(
     slots.filter_map(move |slot| {
         Some(Spray {
             emitter: effects.emitter(slot.emitter)?.clone(),
+            family: ImageFamily::Spell,
             placement: slot.placement,
             floor: None,
             source,
@@ -515,7 +522,8 @@ fn draw(
 ) {
     let quads = spray.particles.quads(&spray.emitter, facing, opacity, near);
     let Some(drawn) = &mut spray.drawn else {
-        if let Some(material) = particles.material(&spray.emitter.image, materials, images)
+        if let Some(material) =
+            particles.material(spray.family, &spray.emitter.image, materials, images)
             && let Some(mesh) = spray_mesh(quads)
         {
             let mesh = meshes.add(mesh);
@@ -600,21 +608,26 @@ impl SpellParticles {
     /// for; None until it is ready or when it cannot be read.
     fn material(
         &mut self,
+        family: ImageFamily,
         name: &str,
         materials: &mut Assets<StandardMaterial>,
         images: &mut Assets<Image>,
     ) -> Option<Handle<StandardMaterial>> {
         let directory = self.directory.clone()?;
-        let picture = self.images.entry(name.to_owned()).or_insert_with(|| {
-            let mut read = Background::default();
-            let file = name.to_owned();
-            read.start(0, move || {
-                eq_client_assets::spells::effects::effect_image(&directory, &file)
-                    .map_err(|error| warn!("spell particle image unread: {error}"))
-                    .ok()
+        let picture = self
+            .images
+            .entry((family, name.to_owned()))
+            .or_insert_with(|| {
+                let mut read = Background::default();
+                let file = name.to_owned();
+                read.start(0, move || {
+                    family
+                        .read(&directory, &file)
+                        .map_err(|error| warn!("spell particle image unread: {error}"))
+                        .ok()
+                });
+                Picture::Reading(read)
             });
-            Picture::Reading(read)
-        });
         if let Picture::Reading(read) = picture {
             match read.poll(Some(0)) {
                 Some(Some(pixels)) => {
@@ -832,6 +845,33 @@ mod tests {
             size: 1.0,
             colors: [[255, 255, 255], [0, 0, 255]],
             cells: 16,
+        }
+    }
+
+    #[test]
+    fn density_changes_births_and_opacity_and_near_clip_change_only_the_draw() {
+        let emitter = Emitter {
+            spread: 0.0,
+            ..emitter(40.0, 2.0)
+        };
+        for (level, expected) in [(0, 0), (1, 1), (2, 2), (3, 4)] {
+            let mut particles = Particles::new(1);
+            assert_eq!(
+                particles.step(&emitter, Vec3::ZERO, 0.1, rate_scale(level), &mut 256),
+                expected
+            );
+            let facing = (Vec3::X, Vec3::Y);
+            let visible = particles.quads(&emitter, facing, 0.4, Some((Vec3::Z * 2.0, 4.0)));
+            assert_eq!(visible.positions.len(), 4 * expected);
+            assert!(
+                visible
+                    .colors
+                    .iter()
+                    .all(|rgba| (rgba[3] - 0.4).abs() < 1e-5)
+            );
+            let clipped = particles.quads(&emitter, facing, 1.0, Some((Vec3::Z, 4.0)));
+            assert_eq!(clipped.positions.len(), 0);
+            assert_eq!(particles.len(), expected);
         }
     }
 

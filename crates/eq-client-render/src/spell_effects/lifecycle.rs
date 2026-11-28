@@ -113,9 +113,12 @@ fn fixture_for(placement: u32) -> (World, Entity) {
     world.insert_resource(SpellParticles {
         directory: Some(PathBuf::from("synthetic-no-file-io")),
         effects: Some(Arc::new(effects)),
-        images: [("test.tga".into(), Picture::Ready(material))]
-            .into_iter()
-            .collect(),
+        images: [(
+            (ImageFamily::Spell, "test.tga".into()),
+            Picture::Ready(material),
+        )]
+        .into_iter()
+        .collect(),
         ..SpellParticles::default()
     });
     world.insert_resource(OnlineState::new(true));
