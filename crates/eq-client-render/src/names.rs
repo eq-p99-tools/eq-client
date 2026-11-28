@@ -152,11 +152,10 @@ pub(crate) fn update(
         // program draws names is unread (recording checklist 6.342).
         let place = camera.and_then(|(camera, view, projection)| {
             let (transform, Overhead(top), visibility) = roots.get(root).ok()?;
-            if visibility == Some(&Visibility::Hidden) {
-                return None;
-            }
             let above = transform.transform_point(Vec3::Y * *top) + Vec3::Y * ABOVE_HEAD;
-            if projection.is_some_and(|projection| crate::camera::past_far(projection, view, above))
+            if visibility == Some(&Visibility::Hidden)
+                || projection
+                    .is_some_and(|projection| crate::camera::past_far(projection, view, above))
                 || behind_geometry(geometry, view.translation, above)
             {
                 return None;

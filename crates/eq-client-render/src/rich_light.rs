@@ -207,8 +207,6 @@ pub(super) struct Carried(usize);
 #[derive(Resource, Default)]
 pub(super) struct RichState {
     active: bool,
-    /// The regular terrain shader needs the sun shadow map, without adding lights.
-    shadows_only: bool,
     /// The zone has no sky: the base holds all its light.
     interior: bool,
     /// The zone the materials below belong to.
@@ -455,7 +453,7 @@ pub(super) fn gather(
         && lighting::in_scene(scene.as_deref(), world);
     state.interior = state.active && world.sky().is_some_and(|sky| sky.sky == 0);
     let presentation = options.options.presentation;
-    state.shadows_only = !state.active
+    let shadows_only = !state.active
         && presentation.shadows
         && presentation.shadow_clip > 0
         && lighting::in_scene(scene.as_deref(), world)
@@ -465,7 +463,7 @@ pub(super) fn gather(
     state.limits = Vec4::new(
         tuning.light_cap,
         outdoors,
-        f32::from(u8::from(state.shadows_only)),
+        f32::from(u8::from(shadows_only)),
         0.0,
     );
     let zone = scene.as_ref().map_or("", |scene| scene.zone.as_str());
@@ -534,7 +532,7 @@ pub(super) fn swap(
         .options
         .qol
         .on(eq_client_core::qol::Fix::BetterWater);
-    let draws_with_shader = state.active || state.shadows_only;
+    let draws_with_shader = state.active || state.limits.z > 0.5;
     for (entity, Parked(material), water) in &parked {
         if !draws_with_shader || (water && better_water) {
             commands

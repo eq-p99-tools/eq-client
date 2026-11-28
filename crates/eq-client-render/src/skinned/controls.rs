@@ -710,7 +710,7 @@ pub(super) fn combobox(
                 // lists them in its own words.
                 choices: match choosing {
                     Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
-                    Choosing::FilterMode(_) => Vec::new(),
+                    Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
                     Choosing::ItemDropping if combobox.choices.len() == 3 => {
                         combobox.choices.clone()
                     }
@@ -720,7 +720,6 @@ pub(super) fn combobox(
                             .into()
                     }
                     Choosing::BugType => crate::report_windows::category_names(),
-                    Choosing::Font => Vec::new(),
                     Choosing::Display(kind) => kind
                         .labels()
                         .iter()

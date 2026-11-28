@@ -708,13 +708,15 @@ fn animate(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters.
 fn weather(
     online: Res<crate::online::OnlineState>,
-    clear: Option<Res<ClearColor>>,
+    (clear, reflected): (
+        Option<Res<ClearColor>>,
+        Option<Res<crate::display_options::Sky>>,
+    ),
     suns: Query<(&DirectionalLight, &GlobalTransform), With<crate::daylight::Sun>>,
     fogs: Query<&DistanceFog, With<crate::camera::OrbitCamera>>,
     surfaces: Query<&MeshMaterial3d<WaterMaterial>>,
     mut looks: ResMut<Assets<WaterMaterial>>,
     mut last: Local<Option<(Vec4, Vec4, Vec4)>>,
-    reflected: Option<Res<crate::display_options::Sky>>,
 ) {
     // The zone's fog is the colour of its horizon, else its sky; before a
     // zone has said (offline), a clear day's.
