@@ -64,6 +64,17 @@ pub(crate) fn request(
     }
 }
 
+type Heads<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Transform,
+        &'static Overhead,
+        Option<&'static Visibility>,
+    ),
+    Without<NameTag>,
+>;
+
 fn visible_head(
     (transform, Overhead(top), visibility): (&Transform, &Overhead, Option<&Visibility>),
 ) -> Option<Vec3> {
@@ -86,7 +97,7 @@ pub(crate) fn update(
     collision: Option<Res<crate::Collision>>,
     mut drawn: ResMut<NameTags>,
     player: Query<Entity, With<crate::Player>>,
-    roots: Query<(&Transform, &Overhead, Option<&Visibility>)>,
+    roots: Heads,
     cameras: Query<(&Camera, &Transform, Option<&Projection>), With<crate::OrbitCamera>>,
     views: Query<(&crate::OrbitCamera, Has<crate::camera::FreeCamera>)>,
     mut tags: Query<(&mut Node, &mut Text, &mut TextColor, &mut Visibility), With<NameTag>>,
