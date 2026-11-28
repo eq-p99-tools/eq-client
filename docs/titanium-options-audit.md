@@ -15,7 +15,6 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
 | Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
-| Combat Music | Implemented | | Titanium auto-attack requests the installation's combat track. It takes priority over zone regions and follows Music Volume. |
 | Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
 | Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |

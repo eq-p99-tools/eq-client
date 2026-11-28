@@ -129,6 +129,8 @@ Display → Max FPS changes the in-game frame cap in both a resizable window and
 
 Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of Detail reduces distant actors' skeletal update rate. LOD Bias increases the distance at which they retain their normal rate. Sky offers a flat background, a directional daytime gradient, or the gradient with drifting cloud layers. Loading Screen offers Loading Art or a blank cover, both timed to the same zone admission and loading steps.
 
+Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the character wearing the emitting item. Character settings take precedence over installed particle preferences.
+
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
 
 General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
