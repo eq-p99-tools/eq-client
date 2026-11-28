@@ -733,6 +733,42 @@ fn seed_levels(
     official: &eq_client_assets::ui::OfficialOptions,
 ) {
     use eq_client_core::options::Level;
+    let groups = [
+        [
+            Level::SpellParticleOpacity,
+            Level::SpellParticleDensity,
+            Level::SpellParticleNearClip,
+        ],
+        [
+            Level::EnvironmentParticleOpacity,
+            Level::EnvironmentParticleDensity,
+            Level::EnvironmentParticleNearClip,
+        ],
+        [
+            Level::ActorParticleOpacity,
+            Level::ActorParticleDensity,
+            Level::ActorParticleNearClip,
+        ],
+    ];
+    for (levels, prefs) in groups.into_iter().zip(official.particles) {
+        for (level, value) in
+            levels
+                .into_iter()
+                .zip([prefs.opacity, prefs.density, prefs.near_clip])
+        {
+            if let Some(value) = value {
+                options.set_level(level, value);
+            }
+        }
+    }
+    for (level, filter) in [
+        (Level::SpellParticleFilter, official.particles[0].filter),
+        (Level::ActorParticleFilter, official.particles[2].filter),
+    ] {
+        if let Some(value) = filter {
+            options.set_level(level, value);
+        }
+    }
     let share = |value: u32, top: u32| u16::try_from(value.min(top) * 100 / top).unwrap_or(100);
     if let Some(clip) = official.clip_plane {
         options.set_level(Level::ClipPlane, share(clip, 20));
