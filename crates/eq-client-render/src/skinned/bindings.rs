@@ -117,6 +117,7 @@ pub(super) enum Does {
     ReloadKeys,
     SkinBrowser(crate::skin::browser::Action),
     ScreenMode(bool),
+    AcceptFont,
     /// Steps the mode of one kind of server filter, on this client's
     /// Filters page.
     Filter(eq_client_core::filters::FilterCategory),
@@ -285,6 +286,9 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
         });
     }
     match (owner, id) {
+        (WindowId::AdvancedDisplay, id) => {
+            return Some(option_checkbox(id).map_or(Does::Nothing, Does::Option));
+        }
         (WindowId::LoadSkin, "LoadButton") => {
             return Some(Does::SkinBrowser(crate::skin::browser::Action::Apply));
         }
@@ -417,6 +421,8 @@ fn options_button(id: &str) -> Does {
     }
     match id {
         "ODP_SetWindowedButton" => Does::ScreenMode(false),
+        "ODP_AdvancedButton" => Does::Toggles(WindowId::AdvancedDisplay),
+        "OGP_ChangeFont" => Does::AcceptFont,
         "ODP_SetFullscreenButton" => Does::ScreenMode(true),
         "OGP_LoadSkinButton" => Does::SkinBrowser(crate::skin::browser::Action::Open),
         "OKP_DefaultKeysButton" => Does::ReloadKeys,
@@ -445,7 +451,7 @@ pub(super) fn hot_button(id: &str) -> Option<usize> {
 
 /// The skin's Options window checkboxes for the official client's options
 /// this client keeps, by screen ID.
-const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 16] = {
+const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 19] = {
     use eq_client_core::options::Toggle;
     [
         ("OGP_AllowAutoDuckCheckbox", Toggle::AutoDuck),
@@ -456,6 +462,9 @@ const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 16] = {
         ("OGP_PetWindowPopupCheckbox", Toggle::PetWindowPopup),
         ("OGP_AllowAutoStandCheckbox", Toggle::AutoStand),
         ("ODP_ShowTargetRingCheckbox", Toggle::TargetRing),
+        ("ODP_LevelOfDetailCheckbox", Toggle::LevelOfDetail),
+        ("ADOW_ShadowsCheckbox", Toggle::SceneShadows),
+        ("ADOW_AdvancedLightingCheckbox", Toggle::AdvancedLighting),
         ("ODP_ShowHelmCheckbox", Toggle::ShowHelm),
         ("ODP_PCNamesCheckbox", Toggle::PcNames),
         ("ODP_NPCNamesCheckbox", Toggle::NpcNames),

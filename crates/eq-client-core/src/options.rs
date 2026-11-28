@@ -151,6 +151,12 @@ pub enum Toggle {
     ReceiveGuildInvites,
     /// Join channels from the installed Titanium AutoChannels rules.
     JoinGeneralChannels,
+    /// Use cheaper model animation at a distance.
+    LevelOfDetail,
+    /// Cast scene shadows from the sun.
+    SceneShadows,
+    /// Apply the scene's native dynamic vertex lighting.
+    AdvancedLighting,
     /// A quality-of-life setting, on the Options window's quality-of-life
     /// page, which only this client has.
     Qol(Fix),
@@ -159,7 +165,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 20] = [
+    pub const OFFICIAL: [Self; 23] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -183,6 +189,9 @@ impl Toggle {
         Self::InspectOthers,
         Self::ReceiveGuildInvites,
         Self::JoinGeneralChannels,
+        Self::LevelOfDetail,
+        Self::SceneShadows,
+        Self::AdvancedLighting,
     ];
 
     /// Every toggle, in the order a file lists them: the official client's,
@@ -217,6 +226,9 @@ impl Toggle {
             Self::InspectOthers => "inspect_others",
             Self::ReceiveGuildInvites => "receive_guild_invites",
             Self::JoinGeneralChannels => "join_general_channels",
+            Self::LevelOfDetail => "level_of_detail",
+            Self::SceneShadows => "scene_shadows",
+            Self::AdvancedLighting => "advanced_lighting",
             Self::Qol(fix) => fix.key(),
         }
     }
@@ -243,7 +255,10 @@ impl Toggle {
             | Self::EnvironmentSounds
             | Self::CombatMusic
             | Self::SpellEffects
-            | Self::InspectOthers => None,
+            | Self::InspectOthers
+            | Self::LevelOfDetail
+            | Self::SceneShadows
+            | Self::AdvancedLighting => None,
             Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
             Self::JoinGeneralChannels => Some(Capability::ChatChannels),
             Self::Qol(fix) => fix.needs(),
@@ -288,6 +303,14 @@ pub enum Level {
     /// How far away spawns are drawn, as a percentage of the farthest the
     /// zone and the client allow (the Display page's Far Clip Plane).
     ClipPlane,
+    /// Display gamma in hundredths, with neutral at 100.
+    Gamma,
+    /// How far from the camera full-rate actor posing extends.
+    LodBias,
+    /// How much of the scene far distance remote actors can be drawn across.
+    ActorClipPlane,
+    /// How much of the shadow distance is rendered.
+    ShadowClipPlane,
     /// The most frames drawn each second, or 0 to leave the rate to the
     /// display (the Display page's Max. Frames Per Second).
     MaxFps,
@@ -345,7 +368,7 @@ const MAX_RUN_SPEED: u16 = RunSpeedMultiplier::MAX.percent();
 
 impl Level {
     /// Every level, in the order a file lists them.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::SpellParticleOpacity,
         Self::EnvironmentParticleOpacity,
         Self::ActorParticleOpacity,
@@ -362,6 +385,10 @@ impl Level {
         Self::WindowAlpha,
         Self::FadeToAlpha,
         Self::ClipPlane,
+        Self::Gamma,
+        Self::LodBias,
+        Self::ActorClipPlane,
+        Self::ShadowClipPlane,
         Self::MaxFps,
         Self::MouseSensitivity,
         Self::UiScale,
@@ -386,6 +413,10 @@ impl Level {
             Self::WindowAlpha => "window_alpha",
             Self::FadeToAlpha => "fade_to_alpha",
             Self::ClipPlane => "clip_plane",
+            Self::Gamma => "gamma",
+            Self::LodBias => "lod_bias",
+            Self::ActorClipPlane => "actor_clip_plane",
+            Self::ShadowClipPlane => "shadow_clip_plane",
             Self::MaxFps => "max_fps",
             Self::MouseSensitivity => "mouse_sensitivity",
             Self::UiScale => "ui_scale",
@@ -437,7 +468,11 @@ impl Level {
             Self::FadeDelay | Self::FadeDuration => (0..=10000).step_by(100).collect(),
             Self::WindowAlpha | Self::FadeToAlpha => (0..=255).rev().collect(),
             Self::SoundRealism => (0..=100).step_by(5).collect(),
+            Self::Gamma => (50..=200).step_by(5).collect(),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
@@ -478,6 +513,9 @@ impl Level {
                 f32::from(255_u16.saturating_sub(value)) / 255.0
             }
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
@@ -498,6 +536,7 @@ impl Level {
             | Self::ActorParticleDensity
             | Self::ActorParticleNearClip => f32::from(value.min(3)) / 3.0,
             Self::SpellParticleFilter | Self::ActorParticleFilter => f32::from(value.min(7)) / 7.0,
+            Self::Gamma => f32::from(value.clamp(50, 200) - 50) / 150.0,
             Self::MaxFps if value == 0 => 1.0,
             Self::MaxFps => {
                 let span = f32::from(MAX_FPS - MIN_FPS);
@@ -541,7 +580,11 @@ impl Level {
         match self {
             Self::FadeDelay | Self::FadeDuration => format!("{:.1}", f32::from(value) / 1000.0),
             Self::MouseSensitivity => mouse_step(value).to_string(),
+            Self::Gamma => format!("{:.2}", f32::from(value) / 100.0),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::UiScale
             | Self::SoundRealism
             | Self::SoundVolume
@@ -581,7 +624,11 @@ impl Level {
             Self::FadeDelay | Self::FadeDuration => value <= 10000,
             Self::WindowAlpha | Self::FadeToAlpha => value <= 255,
             Self::SoundRealism => value <= 100 && value.is_multiple_of(5),
+            Self::Gamma => (50..=200).contains(&value),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
@@ -654,6 +701,9 @@ impl AutoJoin {
     }
 }
 
+mod presentation;
+pub use presentation::{DisplayChoice, Presentation, UiFont};
+
 /// Every option the client keeps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(
@@ -661,6 +711,8 @@ impl AutoJoin {
     reason = "each is one of the Options window's checkboxes"
 )]
 pub struct Options {
+    /// Display and interface presentation settings.
+    pub presentation: Presentation,
     /// Override of imported fade delay ms where explicitly set.
     pub fade_delay_ms: Option<u16>,
     /// Override of imported fade duration ms where explicitly set.
@@ -865,6 +917,7 @@ impl Default for Options {
             track_players: TrackPlayers::On,
             channel_autojoin: None,
             clip_plane: 100,
+            presentation: Presentation::default(),
             max_fps: if qol.on(Fix::FrameCap) { 60 } else { 0 },
             // The program's default sensitivity, 4 (R49-24 d).
             mouse_sensitivity: 43,
@@ -935,6 +988,9 @@ impl Options {
             Toggle::InspectOthers => self.inspect_others,
             Toggle::ReceiveGuildInvites => self.receive_guild_invites,
             Toggle::JoinGeneralChannels => self.join_general_channels,
+            Toggle::LevelOfDetail => self.presentation.lod,
+            Toggle::SceneShadows => self.presentation.shadows,
+            Toggle::AdvancedLighting => self.presentation.advanced_lighting,
             Toggle::Qol(fix) => self.qol.on(fix),
         }
     }
@@ -962,6 +1018,9 @@ impl Options {
             Toggle::InspectOthers => &mut self.inspect_others,
             Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
             Toggle::JoinGeneralChannels => &mut self.join_general_channels,
+            Toggle::LevelOfDetail => &mut self.presentation.lod,
+            Toggle::SceneShadows => &mut self.presentation.shadows,
+            Toggle::AdvancedLighting => &mut self.presentation.advanced_lighting,
             Toggle::Qol(fix) => {
                 self.qol.set(fix, on);
                 return;
@@ -975,6 +1034,10 @@ impl Options {
     pub const fn level(&self, level: Level) -> u16 {
         match level {
             Level::ClipPlane => self.clip_plane,
+            Level::Gamma => self.presentation.gamma,
+            Level::LodBias => self.presentation.lod_bias,
+            Level::ActorClipPlane => self.presentation.actor_clip,
+            Level::ShadowClipPlane => self.presentation.shadow_clip,
             Level::MaxFps => self.max_fps,
             Level::MouseSensitivity => self.mouse_sensitivity,
             Level::UiScale => self.ui_scale,
@@ -1022,6 +1085,10 @@ impl Options {
     pub const fn set_level(&mut self, level: Level, value: u16) {
         let option = match level {
             Level::ClipPlane => &mut self.clip_plane,
+            Level::Gamma => &mut self.presentation.gamma,
+            Level::LodBias => &mut self.presentation.lod_bias,
+            Level::ActorClipPlane => &mut self.presentation.actor_clip,
+            Level::ShadowClipPlane => &mut self.presentation.shadow_clip,
             Level::MaxFps => &mut self.max_fps,
             Level::MouseSensitivity => &mut self.mouse_sensitivity,
             Level::UiScale => &mut self.ui_scale,
@@ -1154,7 +1221,9 @@ impl Options {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            if options.read_chat_setting(key.trim(), value.trim()) {
+            if options.read_chat_setting(key.trim(), value.trim())
+                || options.presentation.read(key.trim(), value.trim())
+            {
                 continue;
             }
             if key.trim() == LUCLIN_MODELS || key.trim() == CLASSIC_MODELS {
@@ -1309,6 +1378,7 @@ impl Options {
                 text.push_str(part);
             }
         }
+        self.presentation.write(&mut text);
         for level in Level::ALL {
             if matches!(level, Level::FadeDelay if self.fade_delay_ms.is_none())
                 || matches!(level, Level::FadeDuration if self.fade_duration_ms.is_none())

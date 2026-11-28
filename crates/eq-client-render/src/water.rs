@@ -44,6 +44,10 @@ pub(crate) struct WaterLook {
     #[texture(103)]
     #[sampler(104)]
     next: Option<Handle<Image>>,
+    /// Directional sky image, updated by the display reflection controls.
+    #[texture(105, dimension = "cube")]
+    #[sampler(106)]
+    reflection: Option<Handle<Image>>,
 }
 
 /// Mirrors `Water` in `water.wgsl`.
@@ -66,6 +70,8 @@ struct WaterParams {
     /// soft ceiling (y), and 1 outdoors (z), as its own surfaces take them
     /// ([`crate::rich_light::RichState::water_light`]).
     rich: Vec4,
+    /// Whether a directional sky reflection is available.
+    has_reflection: Vec4,
 }
 
 impl MaterialExtension for WaterLook {
@@ -268,7 +274,14 @@ pub(super) fn register(app: &mut App) {
     app.add_plugins(MaterialPlugin::<WaterMaterial>::default())
         .add_systems(
             Update,
-            (wear, even_light, depth, animate, weather, rich_lit)
+            (
+                wear,
+                even_light,
+                depth,
+                animate,
+                weather.after(crate::display_options::refresh_sky),
+                rich_lit,
+            )
                 .chain()
                 .in_set(crate::Stage::Present),
         )
@@ -619,8 +632,10 @@ fn new_look(surface: &WaterSurface, plain: Option<&StandardMaterial>) -> WaterMa
                 deep,
                 timing: Vec4::new(0.0, surface.frame_secs, f32::from(u8::from(lava)), 0.0),
                 rich: Vec4::ZERO,
+                has_reflection: Vec4::ZERO,
             },
             next: surface.frames.get(1).cloned().or_else(|| frame.clone()),
+            reflection: None,
             frame,
         },
     }
@@ -699,6 +714,7 @@ fn weather(
     surfaces: Query<&MeshMaterial3d<WaterMaterial>>,
     mut looks: ResMut<Assets<WaterMaterial>>,
     mut last: Local<Option<(Vec4, Vec4, Vec4)>>,
+    reflected: Option<Res<crate::display_options::Sky>>,
 ) {
     // The zone's fog is the colour of its horizon, else its sky; before a
     // zone has said (offline), a clear day's.
@@ -715,6 +731,9 @@ fn weather(
         .unwrap_or(Color::srgb(0.52, 0.68, 0.86))
         .to_linear();
     let sky = Vec4::new(sky.red, sky.green, sky.blue, 1.0);
+    let reflection = reflected
+        .as_deref()
+        .and_then(crate::display_options::Sky::reflection);
     let (sun_direction, sun_color) = suns.iter().next().map_or(
         (Vec4::new(0.3, 0.8, 0.5, 0.0), Vec4::ONE),
         |(light, place)| {
@@ -729,9 +748,9 @@ fn weather(
     );
     let now = (sky, sun_direction, sun_color);
     let fresh = surfaces.iter().any(|material| {
-        looks
-            .get(&material.0)
-            .is_some_and(|look| look.extension.params.sky != sky)
+        looks.get(&material.0).is_some_and(|look| {
+            look.extension.params.sky != sky || look.extension.reflection.as_ref() != reflection
+        })
     });
     if *last == Some(now) && !fresh {
         return;
@@ -740,7 +759,9 @@ fn weather(
     let looks_worn: HashSet<_> = surfaces.iter().map(|material| material.0.id()).collect();
     for id in looks_worn {
         if let Some(mut look) = looks.get_mut(id) {
+            look.extension.reflection = reflection.cloned();
             let params = &mut look.extension.params;
+            params.has_reflection.x = f32::from(u8::from(reflection.is_some()));
             params.sky = sky;
             params.sun_direction = sun_direction;
             params.sun_color = sun_color;

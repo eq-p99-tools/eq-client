@@ -5,7 +5,9 @@
 // and added to the base before the texture multiplies both.
 #import bevy_pbr::{
     mesh_bindings::mesh,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{lights, view},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows::fetch_directional_shadow,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     forward_io::{VertexOutput, FragmentOutput},
@@ -59,6 +61,22 @@ fn fragment(
 #endif
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let surface = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    if limits.z > 0.5 {
+        // The plain scene remains baked/unlit, with only the sun's
+        // shadow map sampled to darken areas in geometric shadow.
+        var shadow = 1.0;
+        let view_z = (view.view_from_world * pbr_input.world_position).z;
+        for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
+            if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+                shadow = min(shadow, fetch_directional_shadow(i, pbr_input.world_position,
+                    pbr_input.world_normal, view_z, pbr_input.frag_coord.xy));
+            }
+        }
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(pbr_input,
+            vec4(surface.rgb * base * mix(0.55, 1.0, shadow), surface.a));
+        return out;
+    }
     // The lights alone, on a white surface; the base holds the zone's
     // ambient, so no ambient or environment light.
     pbr_input.material.base_color = vec4<f32>(1.0, 1.0, 1.0, surface.a);

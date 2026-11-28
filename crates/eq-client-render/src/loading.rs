@@ -43,7 +43,13 @@
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
-use std::path::Path;
+use eq_client_core::options::DisplayChoice;
+use std::{
+    hash::{BuildHasher, RandomState},
+    path::{Path, PathBuf},
+};
+
+type Picture = (Handle<Image>, Vec2);
 
 /// The least time the cover stays once the zone is admitted, so its windows
 /// and the chat have laid out before they show.
@@ -92,7 +98,10 @@ const FILLED: [f32; 4] = [0.1, 0.4, 0.7, 1.0];
 #[derive(Resource, Default)]
 pub(crate) struct Screen {
     /// The picture, and its width and height in pixels.
-    picture: Option<(Handle<Image>, Vec2)>,
+    picture: Option<Picture>,
+    random: Option<Picture>,
+    alternatives: Vec<PathBuf>,
+    revision: u64,
     /// The bar's line until the world's message of the day comes, in the
     /// installed client's words.
     line: Option<String>,
@@ -109,7 +118,7 @@ impl Screen {
     pub(crate) fn pictured_for_tests() -> Self {
         Self {
             picture: Some((Handle::default(), Vec2::new(640.0, 480.0))),
-            line: None,
+            ..Self::default()
         }
     }
 }
@@ -149,7 +158,44 @@ fn read(
     }
 }
 
-/// Reads the loading screen at startup, before the cover is drawn.
+fn picture(pixels: image::RgbaImage, images: &mut Assets<Image>) -> Option<Picture> {
+    let (width, height) = pixels.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    #[allow(clippy::cast_precision_loss)] // Images are far below the exact representable range.
+    let size = Vec2::new(width as f32, height as f32);
+    Some((images.add(crate::sheets::image(pixels)), size))
+}
+
+/// Finds the installed Titanium client's alternate loading artwork.
+fn alternatives(directory: &Path) -> Vec<PathBuf> {
+    let mut pictures: Vec<_> = [
+        (directory.join("uifiles/default/loadscreens"), false),
+        (directory.join("Resources"), true),
+    ]
+    .into_iter()
+    .filter_map(|(folder, prefixed)| {
+        std::fs::read_dir(folder)
+            .ok()
+            .map(|files| (files, prefixed))
+    })
+    .flat_map(|(files, prefixed)| {
+        files.filter_map(Result::ok).filter_map(move |file| {
+            let name = file.file_name();
+            let name = name.to_str()?.to_ascii_lowercase();
+            (name.ends_with(".jpg")
+                && (!prefixed || name.starts_with("loadscreen") && name != "loadscreen.jpg")
+                && file.file_type().is_ok_and(|kind| kind.is_file()))
+            .then(|| file.path())
+        })
+    })
+    .collect();
+    pictures.sort_unstable();
+    pictures
+}
+
+/// Reads the stock loading screen once before it is needed.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn prepare(
     settings: Res<crate::ViewerSettings>,
@@ -157,23 +203,15 @@ fn prepare(
     mut images: ResMut<Assets<Image>>,
     mut screen: ResMut<Screen>,
 ) {
-    let Some((pixels, line)) = read(
-        settings.0.eq_directory.as_deref(),
-        settings.0.installed_client,
-        messages.as_deref(),
-    ) else {
-        return;
-    };
-    let (width, height) = pixels.dimensions();
-    if width == 0 || height == 0 {
-        return;
+    let client = settings.0.installed_client;
+    let directory = settings.0.eq_directory.as_deref();
+    if let Some((pixels, line)) = read(directory, client, messages.as_deref()) {
+        screen.picture = picture(pixels, &mut images);
+        screen.line = line;
     }
-    #[allow(clippy::cast_precision_loss)] // A picture's sides are far below f32's exact range.
-    let size = Vec2::new(width as f32, height as f32);
-    *screen = Screen {
-        picture: Some((images.add(crate::sheets::image(pixels)), size)),
-        line,
-    };
+    if let (InstalledClient::Titanium, Some(directory)) = (client, directory) {
+        screen.alternatives = alternatives(directory);
+    }
 }
 
 /// Spawns a full-window cover drawing the loading screen, with `marker`,
@@ -184,6 +222,7 @@ pub(crate) fn cover<'a>(
     screen: &Screen,
     marker: impl Bundle,
     display: Display,
+    mode: usize,
 ) -> EntityCommands<'a> {
     let mut root = commands.spawn((
         marker,
@@ -198,10 +237,13 @@ pub(crate) fn cover<'a>(
             display,
             ..default()
         },
-        BackgroundColor(screen.shade()),
+        BackgroundColor(screen.shade(mode)),
     ));
     root.with_children(|root| {
-        let Some((image, size)) = &screen.picture else {
+        if mode == 0 {
+            return;
+        }
+        let Some((image, size)) = screen.selected_picture(mode) else {
             theme::label(root, WORD, Size::Large);
             return;
         };
@@ -361,8 +403,16 @@ struct Shade(Color);
 
 impl Screen {
     /// The colour behind the picture, or the client's own cover colour.
-    fn shade(&self) -> Color {
-        if self.picture.is_some() {
+    fn selected_picture(&self, mode: usize) -> Option<&Picture> {
+        match mode {
+            1 => self.random.as_ref().or(self.picture.as_ref()),
+            0 => None,
+            _ => self.picture.as_ref(),
+        }
+    }
+
+    fn shade(&self, mode: usize) -> Color {
+        if mode == 0 || self.selected_picture(mode).is_some() {
             Color::BLACK
         } else {
             theme::COVER
@@ -385,7 +435,7 @@ fn waits_for_gesture(waited: f32, gesture: Option<(f32, f32)>) -> bool {
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Loading>()
         .init_resource::<Screen>()
-        .add_systems(Startup, (prepare, spawn).chain())
+        .add_systems(Startup, prepare)
         .add_systems(
             Update,
             (
@@ -394,7 +444,9 @@ pub(crate) fn install(app: &mut App) {
                     .before(crate::Stage::Typing),
                 // After the models are posed, so a casting gesture that
                 // began this frame is seen before the cover is drawn.
-                show.in_set(crate::Stage::Present)
+                (refresh_cover, show)
+                    .chain()
+                    .in_set(crate::Stage::Present)
                     .in_set(Shown)
                     .after(crate::character::animate),
                 fill.in_set(crate::Stage::Present),
@@ -464,10 +516,60 @@ fn first_sentence(message: &str) -> &str {
     message.trim()
 }
 
+/// Keep the same chosen image through Enter World and admission. Prepare a
+/// new alternate after the cover goes down, or when Loading Art is picked.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-fn spawn(mut commands: Commands, screen: Res<Screen>) {
-    let shade = screen.shade();
-    cover(&mut commands, &screen, (Cover, Shade(shade)), Display::None);
+fn refresh_cover(
+    mut commands: Commands,
+    options: Res<crate::options::OptionsState>,
+    loading: Res<Loading>,
+    mut screen: ResMut<Screen>,
+    mut images: ResMut<Assets<Image>>,
+    covers: Query<Entity, With<Cover>>,
+    mut previous: Local<Option<(usize, bool)>>,
+) {
+    let mode = options
+        .options
+        .presentation
+        .selected(DisplayChoice::LoadingScreen);
+    let covered = loading.covered();
+    let changed_mode = previous.is_none_or(|(last, _)| last != mode);
+    let new_loading_picture =
+        mode == 1 && (changed_mode || previous.is_some_and(|(_, was)| was && !covered));
+    *previous = Some((mode, covered));
+    if new_loading_picture && !screen.alternatives.is_empty() {
+        let count = screen.alternatives.len();
+        let seed = RandomState::new().hash_one(count);
+        let index = usize::try_from(seed % count as u64).unwrap_or(0);
+        screen.random = screen.alternatives[index..]
+            .iter()
+            .chain(&screen.alternatives[..index])
+            .find_map(|file| {
+                image::open(file)
+                    .ok()
+                    .and_then(|pixels| picture(pixels.to_rgba8(), &mut images))
+            });
+        screen.revision = screen.revision.wrapping_add(1);
+    }
+    if changed_mode || new_loading_picture || covers.is_empty() {
+        for entity in &covers {
+            commands.entity(entity).despawn();
+        }
+        let shade = screen.shade(mode);
+        cover(
+            &mut commands,
+            &screen,
+            (Cover, Shade(shade)),
+            Display::None,
+            mode,
+        );
+    }
+}
+
+impl Screen {
+    pub(crate) const fn revision(&self) -> u64 {
+        self.revision
+    }
 }
 
 /// Follows the move between zones: a transfer the server offered puts the
@@ -566,7 +668,7 @@ fn show(
     time: Res<Time>,
     mut loading: ResMut<Loading>,
     player: Query<&crate::character::AnimatedCharacter, With<crate::Player>>,
-    mut covers: Query<(&mut Node, &mut BackgroundColor, &Shade, &Children), With<Cover>>,
+    mut covers: Query<(&mut Node, &mut BackgroundColor, &Shade, Option<&Children>), With<Cover>>,
     mut parts: Query<&mut Visibility>,
 ) {
     let display = if loading.covered() {
@@ -600,12 +702,24 @@ fn show(
         } else {
             Visibility::Inherited
         };
-        for child in children {
+        for child in children.into_iter().flatten() {
             if let Ok(mut visibility) = parts.get_mut(*child) {
                 visibility.set_if_neq(shown);
             }
         }
     }
+}
+
+#[cfg(test)]
+fn spawn(mut commands: Commands, screen: Res<Screen>) {
+    let shade = screen.shade(1);
+    cover(
+        &mut commands,
+        &screen,
+        (Cover, Shade(shade)),
+        Display::None,
+        1,
+    );
 }
 
 #[cfg(test)]
@@ -841,13 +955,14 @@ mod tests {
             drawn(Screen {
                 picture: picture.clone(),
                 line: Some("Example line".into()),
+                ..Screen::default()
             }),
             (vec!["Example line".to_owned()], true)
         );
         assert_eq!(
             drawn(Screen {
                 picture,
-                line: None
+                ..Screen::default()
             }),
             (vec![WORD.to_owned()], true)
         );
@@ -861,6 +976,7 @@ mod tests {
             .insert_resource(Screen {
                 picture: Some((Handle::default(), Vec2::new(640.0, 480.0))),
                 line: Some("Example line".into()),
+                ..Screen::default()
             })
             .add_systems(Startup, spawn)
             .add_systems(Update, fill);
