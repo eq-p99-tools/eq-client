@@ -1,0 +1,1 @@
+- **Audio.** The Titanium Combat Music option and `/combatmusic` now play an installed combat theme while auto-attack is on. Music Volume controls the theme, and zone music returns when auto-attack ends. The saved Sound Realism slider adjusts room reflections on world sounds independently of Sound Volume.
