@@ -1,4 +1,4 @@
-//! Rich Lighting ([`Fix::RichLighting`], off by default): this client's own
+//! Rich Lighting ([`Fix::RichLighting`], on by default): this client's own
 //! look for every zone, in place of the engine's (`lighting`, `zone_light`,
 //! `docs/zone-lighting.md`). Nothing here is set per zone: it works from each
 //! zone's own placed lights, baked light and ambient, on any installed

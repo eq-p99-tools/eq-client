@@ -1473,7 +1473,12 @@ mod tests {
         let defaults = Options::default();
         assert_eq!(defaults.combat_text_outgoing, [100, 90, 30]);
         assert_eq!(defaults.combat_text_incoming, [100, 30, 25]);
-        assert!(!defaults.qol.on(Fix::FloatingCombatText));
+        for fix in [Fix::BetterWater, Fix::RichLighting, Fix::FloatingCombatText] {
+            assert!(defaults.qol.on(fix));
+            let mut disabled = defaults;
+            disabled.qol.set(fix, false);
+            assert!(!Options::read(&disabled.text(), defaults).qol.on(fix));
+        }
         let levels = [
             Level::CombatTextOutgoingRed,
             Level::CombatTextOutgoingGreen,
