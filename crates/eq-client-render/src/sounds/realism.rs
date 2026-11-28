@@ -54,7 +54,7 @@ pub(crate) struct SpatialSound {
 }
 
 impl Decodable for SpatialSound {
-    type Decoder = Reverb<rodio::Decoder<Cursor<AudioSource>>>;
+    type Decoder = Reverb;
 
     fn decoder(&self) -> Self::Decoder {
         Reverb::new(
@@ -86,16 +86,18 @@ impl Reflection {
     }
 }
 
-pub(crate) struct Reverb<S> {
-    source: S,
+type AudioDecoder = rodio::Decoder<Cursor<AudioSource>>;
+
+pub(crate) struct Reverb {
+    source: AudioDecoder,
     restart: Option<AudioSource>,
     realism: Realism,
     reflections: [Reflection; 2],
     tail: usize,
 }
 
-impl<S: Source> Reverb<S> {
-    fn new(source: S, restart: Option<AudioSource>, realism: Realism) -> Self {
+impl Reverb {
+    fn new(source: AudioDecoder, restart: Option<AudioSource>, realism: Realism) -> Self {
         let samples = |millis: u16| {
             // Floor to a whole number of frames to keep stereo channels
             // aligned. Valid EQ samples use ordinary audio sample rates.
@@ -118,7 +120,7 @@ impl<S: Source> Reverb<S> {
     }
 }
 
-impl Iterator for Reverb<rodio::Decoder<Cursor<AudioSource>>> {
+impl Iterator for Reverb {
     type Item = rodio::Sample;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -135,7 +137,7 @@ impl Iterator for Reverb<rodio::Decoder<Cursor<AudioSource>>> {
     }
 }
 
-impl<S> Reverb<S> {
+impl Reverb {
     fn sample(&mut self, dry: f32) -> f32 {
         let [first, second] = &mut self.reflections;
         let reflected = first.mix(dry) + second.mix(dry);
@@ -144,7 +146,7 @@ impl<S> Reverb<S> {
     }
 }
 
-impl Source for Reverb<rodio::Decoder<Cursor<AudioSource>>> {
+impl Source for Reverb {
     fn current_span_len(&self) -> Option<usize> {
         None
     }
