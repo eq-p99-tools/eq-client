@@ -154,7 +154,7 @@ Further inferences:
 - Boats in a no-sky zone are still lit by the renderer's own ambient light,
   set from the same zone ambient.
 
-## Rich Lighting (a departure, off by default)
+## Rich Lighting (enabled by default)
 
 The quality-of-life setting Rich Lighting (`rich_lighting`) draws every
 zone by this client's own look instead of the engine's
