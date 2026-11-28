@@ -21,7 +21,7 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// The Options window's sliders this client keeps settings for, with the
 /// labels that show their values, by screen ID.
-const LEVEL_SLIDERS: [(&str, &str, Level); 11] = [
+const LEVEL_SLIDERS: [(&str, &str, Level); 12] = [
     (
         "ODP_FadeDelaySlider",
         "ODP_FadeDelayValueLabel",
@@ -56,6 +56,11 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 11] = [
         "OMP_MouseSensitivitySlider",
         "OMP_MouseSensitivityValueLabel",
         Level::MouseSensitivity,
+    ),
+    (
+        "ODP_SpellParticlesOpacitySlider",
+        "ODP_SpellParticlesOpacityValueLabel",
+        Level::SpellParticleOpacity,
     ),
     (UI_SCALE_SLIDER, UI_SCALE_VALUE, Level::UiScale),
     (RUN_SPEED_SLIDER, RUN_SPEED_VALUE, Level::RunSpeed),
@@ -552,6 +557,8 @@ pub(crate) fn show_amount(
 pub(crate) enum Choosing {
     /// Which keys the Keyboard page lists.
     KeyFilter,
+    /// Stock dropdown whose selected index is stored in the character options.
+    OptionLevel(Level),
     ItemDropping,
     FilterMode(Option<eq_client_core::filters::FilterCategory>),
     /// The bug report's category.
@@ -605,6 +612,15 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
         }
+        (WindowId::Options, Some("ODP_SpellParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleDensity))
+        }
+        (WindowId::Options, Some("ODP_SpellParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleNearClip))
+        }
+        (WindowId::Options, Some("ODP_SpellParticlesFilterCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleFilter))
+        }
         (WindowId::Options, Some(KEY_FILTER)) => Some(Choosing::KeyFilter),
         (WindowId::Options, Some(id)) => {
             super::filters::authored(id).map(|c| Choosing::FilterMode(Some(c)))
@@ -640,7 +656,7 @@ pub(super) fn combobox(
                 // The program fills the bug categories itself; this client
                 // lists them in its own words.
                 choices: match choosing {
-                    Choosing::KeyFilter => combobox.choices.clone(),
+                    Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
                     Choosing::FilterMode(_) => Vec::new(),
                     Choosing::ItemDropping if combobox.choices.len() == 3 => {
                         combobox.choices.clone()
@@ -757,6 +773,15 @@ pub(crate) fn drop_downs(
                         [NoSafeDrop::Ask, NoSafeDrop::Fast, NoSafeDrop::Never].get(choice.index)
                 {
                     options.options.no_safe_drop = *mode;
+                }
+            }
+            Choosing::OptionLevel(level) => {
+                if let (Some(o), Ok(index)) = (options.as_deref_mut(), u16::try_from(choice.index))
+                {
+                    o.options.set_level(level, index);
+                    if level == Level::SpellParticleDensity {
+                        commands.insert_resource(crate::local_settings::ParticleDensity::default());
+                    }
                 }
             }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
@@ -927,6 +952,7 @@ pub(crate) fn light_choices(
 /// choice, "All", until one is made.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show_choices(
+    density: Option<Res<crate::local_settings::ParticleDensity>>,
     (options, selected): (
         Option<Res<OptionsState>>,
         Option<Res<super::option_lists::Selection>>,
@@ -955,6 +981,19 @@ pub(crate) fn show_choices(
                     NoSafeDrop::Never => 2,
                 };
                 drop_down.choices.get(n).cloned()
+            }),
+            Choosing::OptionLevel(level) => options.as_deref().and_then(|state| {
+                let index = if level == Level::SpellParticleDensity {
+                    density.as_deref().and_then(|d| d.0).map(u16::from)
+                } else {
+                    None
+                };
+                drop_down
+                    .choices
+                    .get(usize::from(
+                        index.unwrap_or_else(|| state.options.level(level)),
+                    ))
+                    .cloned()
             }),
             Choosing::KeyFilter => filter
                 .0

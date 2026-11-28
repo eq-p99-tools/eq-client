@@ -498,9 +498,15 @@ fn general_scroll_reveals_the_three_client_markers_beside_their_options() {
     app.update();
     app.update();
     let world = app.world_mut();
-    let shown_bars = world.query_filtered::<&Node, With<PageBar>>().iter(world)
-        .filter(|node| node.display == Display::Flex).count();
-    assert_eq!(shown_bars, 1, "only the visible overflowing page has a scrollbar");
+    let shown_bars = world
+        .query_filtered::<&Node, With<PageBar>>()
+        .iter(world)
+        .filter(|node| node.display == Display::Flex)
+        .count();
+    assert_eq!(
+        shown_bars, 1,
+        "only the visible overflowing page has a scrollbar"
+    );
     let page = world
         .query::<(Entity, &SkinPage)>()
         .iter(world)
