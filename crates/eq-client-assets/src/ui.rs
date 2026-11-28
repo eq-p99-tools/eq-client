@@ -1398,6 +1398,8 @@ pub struct OfficialOptions {
     /// Whether combat music plays: `CombatMusic` in `[Defaults]` (read
     /// R49-7 c), TRUE when missing.
     pub combat_music: Option<bool>,
+    /// Reverb send: `Realism` in `[Options]`, on the native 0 to 20 scale.
+    pub sound_realism: Option<u32>,
     /// Whether the player's right-click inspects other players:
     /// `InspectOthers` in `[Defaults]` (read R49-16), on when its first
     /// letter is t, T or 1 and off otherwise, TRUE when missing.
@@ -1508,6 +1510,8 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         music: ini_value(text, "Defaults", "Music").and_then(|v| v.trim().parse().ok()),
         env_sounds: flag("Defaults", "EnvSounds"),
         combat_music: flag("Defaults", "CombatMusic"),
+        sound_realism: ini_value(text, "Options", "Realism")
+            .and_then(|value| value.trim().parse().ok()),
         inspect_others: ini_value(text, "Defaults", "InspectOthers")
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {
@@ -2495,6 +2499,7 @@ LookSpring=1
                 music: None,
                 env_sounds: None,
                 combat_music: None,
+                sound_realism: None,
                 inspect_others: None,
                 spell_effects: None,
                 pc_names: Some(true),

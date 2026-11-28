@@ -39,7 +39,10 @@ use std::{
     sync::Arc,
 };
 
-use super::background::Background;
+use super::{background::Background, sounds::realism::SpatialSound};
+
+mod combat;
+use combat::{CombatTheme, ThemeKind};
 
 /// The most emitter voices at once, nearest first; this client's own bound
 /// (reviewer M1).
@@ -234,8 +237,8 @@ pub(super) struct ZoneAudio {
     loaded: Option<Loaded>,
     /// Counts zones, so a voice from an earlier one is let go.
     generation: u64,
-    /// The music node chosen: its record and the side (0 day, 1 night).
-    music: Option<(usize, usize)>,
+    music: Option<MusicNode>,
+    combat: CombatTheme,
     /// When each repeating emitter may play next, in seconds since start.
     next: HashMap<usize, f32>,
     /// Kinds and ids not played, logged once a zone (reviewer M2).
@@ -268,11 +271,29 @@ impl ZoneVoice {
     }
 }
 
-/// Marks the music's voice, and a fading one's start and length.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MusicNode {
+    Region(usize, usize),
+    Combat(ThemeKind),
+}
+
+/// The music voice's zone and linear transition envelope.
 #[derive(Component)]
 pub(super) struct ZoneMusic {
     generation: u64,
-    fading: Option<(f32, f32)>,
+    node: MusicNode,
+    started: f32,
+    fade_in: f32,
+    fade_out: Option<(f32, f32, f32)>,
+}
+
+impl ZoneMusic {
+    fn gain(&self, now: f32) -> f32 {
+        self.fade_out.map_or_else(
+            || 1.0 - fade(now - self.started, self.fade_in),
+            |(start, length, gain)| gain * fade(now - start, length),
+        )
+    }
 }
 
 /// Whether the zone clock says night, as 0x439041 sets the time state: the
@@ -478,6 +499,11 @@ pub(super) fn update(
     music_assets: Option<ResMut<Assets<MidiMusic>>>,
     mut voices: Voices,
     mut tracks: Tracks,
+    (combat, mut mp3_assets, mut spatial_sources): (
+        Option<Res<super::combat::CombatState>>,
+        Option<ResMut<Assets<AudioSource>>>,
+        Option<ResMut<Assets<SpatialSound>>>,
+    ),
 ) {
     let audio = &mut *audio;
     let now = time.elapsed_secs();
@@ -606,7 +632,7 @@ pub(super) fn update(
             let salt = u64::try_from(*index).unwrap_or(0) ^ u64::from(now.to_bits());
             audio.next.insert(*index, now + wait(emitter, side, salt));
         }
-        commands.spawn((
+        let mut voice = commands.spawn((
             ZoneVoice {
                 generation,
                 emitter: *index,
@@ -618,7 +644,6 @@ pub(super) fn update(
                     now + ONE_SHOT_SECONDS
                 },
             },
-            AudioPlayer::new(source),
             PlaybackSettings {
                 mode: if looping {
                     PlaybackMode::Loop
@@ -629,66 +654,95 @@ pub(super) fn update(
                 ..PlaybackSettings::LOOP
             },
         ));
+        if sounds.realism.attach(
+            &mut voice,
+            mp3_assets.as_ref().and_then(|assets| assets.get(&source)),
+            spatial_sources.as_deref_mut(),
+            looping,
+        ) {
+            if looping {
+                // The reverb decoder restarts the file, preserving its live send.
+                voice.insert(PlaybackSettings {
+                    volume: Volume::Linear(loudness * volume),
+                    ..PlaybackSettings::ONCE
+                });
+            }
+        } else {
+            voice.insert(AudioPlayer(source));
+        }
     }
 
-    // Music.
-    // `EnvSounds` off disables every .eff emitter, music regions included
-    // (read on zone music tracks: 0x44b050 sets +0x1000).
-    let music_on = !silent && options.options.music_volume() > 0.0;
-    let music_volume = if music_on && options.options.environment_sounds {
-        options.options.music_volume()
-    } else {
+    // Combat is an independent high-priority music node. The ambient
+    // switch applies to EFF regions only.
+    let music_volume = if silent {
         0.0
+    } else {
+        options.options.music_volume()
     };
-    let font = match &mut audio.font {
-        Font::Unasked => {
-            if let Some(path) = settings.0.music_soundfont.clone() {
-                let mut job = Background::default();
-                job.start(0, move || load_font(&path));
-                audio.font = Font::Loading(job);
-            } else {
-                info!("Music is off: no SoundFont is named");
-                audio.font = Font::Absent;
-            }
-            None
-        }
-        Font::Loading(job) => match job.poll(Some(0)) {
-            Some(Some(font)) => {
-                audio.font = Font::Ready(Arc::clone(&font));
-                Some(font)
-            }
-            Some(None) => {
-                audio.font = Font::Absent;
-                None
-            }
-            None => None,
-        },
-        Font::Ready(font) => Some(Arc::clone(font)),
-        Font::Absent => None,
+    let titanium = match settings.0.installed_client {
+        eq_client_assets::ui::InstalledClient::Titanium => true,
+        eq_client_assets::ui::InstalledClient::EqMac
+        | eq_client_assets::ui::InstalledClient::Rof2 => false,
     };
-    let choice = (music_volume > 0.0)
+    let wants_combat = titanium
+        && music_volume > 0.0
+        && options.options.combat_music
+        && combat.is_some_and(|state| state.requested_in(world.session_id()));
+    if wants_combat {
+        audio.combat.update(
+            settings.0.eq_directory.as_deref(),
+            mp3_assets.as_deref_mut(),
+        );
+    }
+    let zone_choice = (music_volume > 0.0 && options.options.environment_sounds)
         .then(|| choose_music(&loaded.emitters, at, night, loaded.sequences.len()))
         .flatten();
-    let chosen = choice.map(|(node, _)| node);
-    let fade_seconds = fade_out(
-        audio
-            .music
-            .and_then(|(index, side)| Some((loaded.emitters.get(index)?, side))),
-        chosen.is_some(),
-        music_on,
-    );
+    let combat_kind = wants_combat.then(|| audio.combat.kind()).flatten();
+    let needs_font = match combat_kind {
+        Some(ThemeKind::Mp3) => false,
+        Some(ThemeKind::Midi) => true,
+        None => zone_choice.is_some_and(|(_, sequence)| sequence.is_some()),
+    };
+    let font = needs_font
+        .then(|| font(&mut audio.font, settings.0.music_soundfont.as_deref()))
+        .flatten();
+    let combat_kind = combat_kind.filter(|kind| *kind == ThemeKind::Mp3 || font.is_some());
+    let (chosen, midi) = match combat_kind {
+        Some(kind) => (Some(MusicNode::Combat(kind)), audio.combat.midi()),
+        None => match zone_choice {
+            Some(((index, side), sequence)) if font.is_some() || sequence.is_none() => (
+                Some(MusicNode::Region(index, side)),
+                sequence.map(|i| Arc::clone(&loaded.sequences[i])),
+            ),
+            _ => (None, None),
+        },
+    };
     let switched = chosen != audio.music;
+    let fade_seconds = match audio.music {
+        Some(MusicNode::Combat(_)) if chosen.is_some() => 3.0,
+        Some(MusicNode::Combat(_)) => 4.0,
+        old => fade_out(
+            old.and_then(|node| match node {
+                MusicNode::Region(index, side) => Some((loaded.emitters.get(index)?, side)),
+                MusicNode::Combat(_) => None,
+            }),
+            chosen.is_some(),
+            music_volume > 0.0,
+        ),
+    };
     for (entity, mut track, sink) in &mut tracks {
         if track.generation != generation {
             continue;
         }
-        if switched && track.fading.is_none() {
-            track.fading = Some((now, fade_seconds));
+        if switched && chosen == Some(track.node) {
+            commands.entity(entity).try_despawn();
+            continue;
         }
-        let gain = track
-            .fading
-            .map_or(1.0, |(start, length)| fade(now - start, length));
-        if track.fading.is_some() && gain <= 0.0 {
+        if switched && track.fade_out.is_none() {
+            track.fade_out = Some((now, fade_seconds, track.gain(now)));
+        }
+        let gain = track.gain(now);
+        if music_volume <= 0.0 || (track.fade_out.is_some() && gain <= 0.0) {
             commands.entity(entity).try_despawn();
         } else if let Some(mut sink) = sink {
             sink.set_volume(Volume::Linear(gain * music_volume));
@@ -696,33 +750,69 @@ pub(super) fn update(
     }
     if switched {
         audio.music = chosen;
-        // The new node starts at once; its +0x4c / +0x50 is taken as a
-        // fade-in by the read [I] and not applied here.
-        if let (Some((_, Some(sequence))), Some(font), Some(mut assets)) =
-            (choice, font, music_assets)
-        {
-            let handle = assets.add(MidiMusic {
-                font,
-                midi: Arc::clone(&loaded.sequences[sequence]),
-            });
+    }
+    if let Some(node) = chosen.filter(|_| switched) {
+        let fade_in = match combat_kind {
+            Some(ThemeKind::Mp3) => 1.0,
+            Some(ThemeKind::Midi) => 1.5,
+            None => 0.0,
+        };
+        let voice = ZoneMusic {
+            generation,
+            node,
+            started: now,
+            fade_in,
+            fade_out: None,
+        };
+        let playback = PlaybackSettings {
+            volume: Volume::Linear(voice.gain(now) * music_volume),
+            ..PlaybackSettings::LOOP
+        };
+        if combat_kind == Some(ThemeKind::Mp3) {
+            if let Some(handle) = audio.combat.mp3() {
+                commands.spawn((voice, AudioPlayer(handle), playback));
+            }
+        } else if let (Some(midi), Some(font), Some(mut assets)) = (midi, font, music_assets) {
+            let handle = assets.add(MidiMusic { font, midi });
             commands.spawn((
-                ZoneMusic {
-                    generation,
-                    fading: None,
-                },
+                voice,
                 AudioPlayer(handle),
                 PlaybackSettings {
-                    volume: Volume::Linear(music_volume),
-                    ..PlaybackSettings::LOOP
+                    mode: PlaybackMode::Once,
+                    ..playback
                 },
             ));
-        } else if chosen.is_some() && !matches!(audio.font, Font::Loading(_)) {
-            // Without a sound font nothing plays; ask again on the next
-            // switch.
-        } else if matches!(audio.font, Font::Loading(_)) {
-            // The sound font is still loading: choose again next frame.
-            audio.music = None;
         }
+    }
+}
+
+fn font(state: &mut Font, path: Option<&Path>) -> Option<Arc<SoundFont>> {
+    match state {
+        Font::Unasked => {
+            if let Some(path) = path {
+                let path = path.to_path_buf();
+                let mut job = Background::default();
+                job.start(0, move || load_font(&path));
+                *state = Font::Loading(job);
+            } else {
+                info!("MIDI music is off: no SoundFont is named");
+                *state = Font::Absent;
+            }
+            None
+        }
+        Font::Loading(job) => match job.poll(Some(0)) {
+            Some(Some(font)) => {
+                *state = Font::Ready(Arc::clone(&font));
+                Some(font)
+            }
+            Some(None) => {
+                *state = Font::Absent;
+                None
+            }
+            None => None,
+        },
+        Font::Ready(font) => Some(Arc::clone(font)),
+        Font::Absent => None,
     }
 }
 
@@ -940,7 +1030,7 @@ mod tests {
             .insert_resource(ZoneAudio {
                 zone: Some((1, "qeynos".into())),
                 generation: 5,
-                music: Some((0, 0)),
+                music: Some(MusicNode::Region(0, 0)),
                 ..ZoneAudio::default()
             })
             .add_systems(Update, update);
@@ -955,7 +1045,10 @@ mod tests {
             .world_mut()
             .spawn(ZoneMusic {
                 generation: 5,
-                fading: None,
+                node: MusicNode::Region(0, 0),
+                started: 0.0,
+                fade_in: 0.0,
+                fade_out: None,
             })
             .id();
         app.update();

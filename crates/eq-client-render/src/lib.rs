@@ -575,7 +575,8 @@ pub fn run(
     // The zones' music plays through a synthesizer on the player's SoundFont.
     {
         use bevy::audio::AddAudioSource as _;
-        app.add_audio_source::<zone_audio::MidiMusic>();
+        app.add_audio_source::<zone_audio::MidiMusic>()
+            .add_audio_source::<sounds::realism::SpatialSound>();
     }
     if let Some(build) = app.world().resource::<ViewerSettings>().0.build_identity {
         info!(build, "Client build identity");
@@ -724,6 +725,9 @@ fn seed_levels(
     let share = |value: u32, top: u32| u16::try_from(value.min(top) * 100 / top).unwrap_or(100);
     if let Some(clip) = official.clip_plane {
         options.set_level(Level::ClipPlane, share(clip, 20));
+    }
+    if let Some(realism) = official.sound_realism {
+        options.set_level(Level::SoundRealism, share(realism, 20));
     }
     if let Some(fps) = official.max_fps {
         options.set_level(Level::MaxFps, u16::try_from(fps.min(1000)).unwrap_or(1000));

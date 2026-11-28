@@ -307,6 +307,8 @@ pub enum Level {
     /// scale not yet known, so this client's own starts at 100 (inferred, item
     /// 6.259).
     SoundVolume,
+    /// Spatial samples' reverberation send, from dry to full in 5% steps.
+    SoundRealism,
     /// How loud the zone's music plays, as a percentage of the synthesizer's
     /// own loudness (the General page's music volume slider). The official
     /// client's key, scale and default are pending read R49-7 c (recording
@@ -343,7 +345,7 @@ const MAX_RUN_SPEED: u16 = RunSpeedMultiplier::MAX.percent();
 
 impl Level {
     /// Every level, in the order a file lists them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::SpellParticleOpacity,
         Self::EnvironmentParticleOpacity,
         Self::ActorParticleOpacity,
@@ -365,6 +367,7 @@ impl Level {
         Self::UiScale,
         Self::RunSpeed,
         Self::SoundVolume,
+        Self::SoundRealism,
         Self::MusicVolume,
         Self::CombatTextOutgoingRed,
         Self::CombatTextOutgoingGreen,
@@ -399,6 +402,7 @@ impl Level {
             Self::ActorParticleNearClip => "actor_particle_near_clip",
             Self::SpellParticleFilter => "spell_particle_filter",
             Self::ActorParticleFilter => "actor_particle_filter",
+            Self::SoundRealism => "sound_realism",
             Self::MusicVolume => "music_volume",
             Self::CombatTextOutgoingRed => "combat_text_outgoing_red",
             Self::CombatTextOutgoingGreen => "combat_text_outgoing_green",
@@ -432,6 +436,7 @@ impl Level {
         match self {
             Self::FadeDelay | Self::FadeDuration => (0..=10000).step_by(100).collect(),
             Self::WindowAlpha | Self::FadeToAlpha => (0..=255).rev().collect(),
+            Self::SoundRealism => (0..=100).step_by(5).collect(),
             Self::ClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
@@ -484,7 +489,8 @@ impl Level {
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
-            | Self::CombatTextIncomingBlue => f32::from(value.min(100)) / 100.0,
+            | Self::CombatTextIncomingBlue
+            | Self::SoundRealism => f32::from(value.min(100)) / 100.0,
             Self::SpellParticleDensity
             | Self::SpellParticleNearClip
             | Self::EnvironmentParticleDensity
@@ -537,6 +543,7 @@ impl Level {
             Self::MouseSensitivity => mouse_step(value).to_string(),
             Self::ClipPlane
             | Self::UiScale
+            | Self::SoundRealism
             | Self::SoundVolume
             | Self::MusicVolume
             | Self::SpellParticleOpacity
@@ -573,6 +580,7 @@ impl Level {
         match self {
             Self::FadeDelay | Self::FadeDuration => value <= 10000,
             Self::WindowAlpha | Self::FadeToAlpha => value <= 255,
+            Self::SoundRealism => value <= 100 && value.is_multiple_of(5),
             Self::ClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
@@ -748,6 +756,8 @@ pub struct Options {
     pub ui_scale: u16,
     /// See [`Level::SoundVolume`].
     pub sound_volume: u16,
+    /// See [`Level::SoundRealism`].
+    pub sound_realism: u16,
     /// The chat's font size, 0 to 6, as `/chatfontsize` sets it; none
     /// keeps the one the official UI file names. Labelled departure: the
     /// official client sets only the active chat window's size and keeps it
@@ -864,6 +874,7 @@ impl Default for Options {
             window_alpha: None,
             fade_to_alpha: None,
             sound_volume: 100,
+            sound_realism: 0,
             chat_font_size: None,
             mouse_pointer_speed: None,
             user_colors: [None; USER_COLOR_KINDS],
@@ -996,6 +1007,7 @@ impl Options {
             Level::ActorParticleNearClip => self.actor_particle_near_clip,
             Level::SpellParticleFilter => self.spell_particle_filter,
             Level::ActorParticleFilter => self.actor_particle_filter,
+            Level::SoundRealism => self.sound_realism,
             Level::MusicVolume => self.music_volume,
             Level::CombatTextOutgoingRed => self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => self.combat_text_outgoing[1],
@@ -1047,6 +1059,7 @@ impl Options {
             Level::ActorParticleNearClip => &mut self.actor_particle_near_clip,
             Level::SpellParticleFilter => &mut self.spell_particle_filter,
             Level::ActorParticleFilter => &mut self.actor_particle_filter,
+            Level::SoundRealism => &mut self.sound_realism,
             Level::MusicVolume => &mut self.music_volume,
             Level::CombatTextOutgoingRed => &mut self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => &mut self.combat_text_outgoing[1],
@@ -1555,6 +1568,23 @@ mod tests {
         for bad in ["ui_scale = 20\n", "ui_scale = 500\n", "ui_scale = big\n"] {
             assert_eq!(Options::read(bad, Options::default()).ui_scale, 100);
         }
+    }
+
+    #[test]
+    fn sound_realism_is_dry_by_default_and_persists_native_five_percent_stops() {
+        let level = Level::SoundRealism;
+        let defaults = Options::default();
+        assert_eq!(defaults.level(level), 0);
+        assert_eq!(level.at(0.48), 50);
+        assert_eq!(level.at(1.0), 100);
+        assert_eq!(level.words(65), "65 %");
+        let mut options = defaults;
+        options.set_level(level, 65);
+        assert_eq!(Options::read(&options.text(), defaults).level(level), 65);
+        assert_eq!(
+            Options::read("sound_realism = 64\n", defaults).level(level),
+            0
+        );
     }
 
     #[test]

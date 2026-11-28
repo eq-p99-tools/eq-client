@@ -21,7 +21,7 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// The Options window's sliders this client keeps settings for, with the
 /// labels that show their values, by screen ID.
-const LEVEL_SLIDERS: [(&str, &str, Level); 14] = [
+const LEVEL_SLIDERS: [(&str, &str, Level); 15] = [
     (
         "ODP_FadeDelaySlider",
         "ODP_FadeDelayValueLabel",
@@ -78,6 +78,11 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 14] = [
         "OGP_SoundVolumeSlider",
         "OGP_SoundVolumeValueLabel",
         Level::SoundVolume,
+    ),
+    (
+        "OGP_SoundRealismSlider",
+        "OGP_SoundRealismValueLabel",
+        Level::SoundRealism,
     ),
     (
         "OGP_MusicVolumeSlider",
