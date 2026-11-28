@@ -557,7 +557,12 @@ type Animated<'w, 's> = Query<
 type PoseContext<'w, 's> = (
     Option<Res<'w, super::Collision>>,
     Option<Res<'w, super::options::OptionsState>>,
-    Query<'w, 's, &'static Transform, With<super::OrbitCamera>>,
+    Query<
+        'w,
+        's,
+        &'static Transform,
+        (With<super::OrbitCamera>, Without<Joint>, Without<HeldItem>),
+    >,
 );
 
 /// Updates local animation only; it cannot send movement or gameplay commands.
