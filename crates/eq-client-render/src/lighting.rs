@@ -768,6 +768,11 @@ mod tests {
             look: 0.0,
         });
 
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .qol
+            .set(eq_client_core::qol::Fix::RichLighting, false);
         let inputs = interior_inputs(4, None, Vision::Ordinary, None);
         let base = zone_light::base_light(baked, inputs);
         let expect = |lights: &[PassLight], index: usize| {
