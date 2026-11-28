@@ -1755,11 +1755,13 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), count);
-        // Only a quality-of-life setting can need what the session offers.
-        assert!(
-            Toggle::OFFICIAL
-                .iter()
-                .all(|toggle| toggle.needs().is_none())
+        assert_eq!(
+            Toggle::ReceiveGuildInvites.needs(),
+            Some(Capability::GuildRoster)
+        );
+        assert_eq!(
+            Toggle::JoinGeneralChannels.needs(),
+            Some(Capability::ChatChannels)
         );
         assert_eq!(
             Toggle::Qol(Fix::SkipModifiedFood).needs(),

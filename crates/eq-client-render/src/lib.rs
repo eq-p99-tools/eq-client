@@ -102,6 +102,7 @@ mod navmesh_prebuild;
 mod notices;
 mod online;
 mod options;
+pub use options::initial_player_trade;
 mod outbox;
 mod outfit;
 mod paperdoll;
@@ -396,7 +397,7 @@ fn seed_official_options(
     option_defaults: &mut eq_client_core::options::Options,
 ) {
     if let Some(settings) = config.official_settings() {
-        use eq_client_core::{exchange::PlayerTrade, options::Toggle};
+        use eq_client_core::options::Toggle;
         let official = settings.options();
         for (toggle, setting) in [
             (Toggle::Log, official.log),
@@ -422,13 +423,7 @@ fn seed_official_options(
                 option_defaults.set(toggle, on);
             }
         }
-        if let Some(mode) = official.player_trade {
-            option_defaults.player_trade = match mode {
-                0 => PlayerTrade::NoOne,
-                1 => PlayerTrade::PartyOnly,
-                _ => PlayerTrade::Everyone,
-            };
-        }
+        option_defaults.player_trade = options::native_trade_default(official.player_trade);
         // Only a race and gender the file names is seeded; one it lacks
         // stays unset, so the server's mask decides it (read R49-44 a).
         for (&(_, race, gender), said) in eq_client_assets::ui::LUCLIN_MODEL_KEYS

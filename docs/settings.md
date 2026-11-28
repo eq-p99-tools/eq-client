@@ -467,7 +467,9 @@ described in [Controls](controls.md#keyboard).
 - **Player Trade** chooses who can open a trade with you. Pick Everyone,
   Party members only, or No one. Party members only uses the received group
   roster. The option applies to incoming player requests. Outgoing trades and
-  NPC hand-ins follow their usual rules.
+  NPC hand-ins follow their usual rules. When a launch enters a configured
+  character automatically, the client's saved policy loads as soon as the
+  server reports the world's short name.
 - **Auto Consent Group, Raid and Guild** are available on Titanium sessions
   using EQEmu. The initial checkmarks come from the received character profile.
   A change requests the corresponding server preference and shows the last

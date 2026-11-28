@@ -382,7 +382,7 @@ pub(super) fn update(
             world: world_name.to_owned(),
             character: name.to_owned(),
         };
-        let saved = options.saved_options(settings.0.settings_directory.as_ref(), &profile);
+        let saved = options.saved_options(settings.0.settings_directory.as_ref(), Some(&profile));
         (
             Some(saved.chat_filters.for_session(world.generation())),
             saved.player_trade,

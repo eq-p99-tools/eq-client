@@ -2,8 +2,8 @@
 //! change, and told to the session where it acts on them.
 use crate::profile_files::{CharacterProfile, Store};
 use bevy::prelude::*;
-use eq_client_core::food::AutoEat;
 use eq_client_core::options::{Options, Toggle};
+use eq_client_core::{exchange::PlayerTrade, food::AutoEat};
 use std::time::Instant;
 
 mod session_choices;
@@ -26,7 +26,7 @@ pub(crate) struct OptionsState {
     /// The admission and Show My Helm as the session last knew it.
     helm: Option<(u64, bool)>,
     /// The trade policy last accepted by the worker's command queue.
-    told_trade: Option<(u64, eq_client_core::exchange::PlayerTrade)>,
+    told_trade: Option<(u64, PlayerTrade)>,
     /// The admission and the server filters the session keeps, as far as
     /// this client told it; none once a character list is back.
     filters: Option<(u64, eq_client_core::filters::ServerFilters)>,
@@ -147,7 +147,7 @@ impl OptionsState {
     pub(crate) fn saved_options(
         &self,
         directory: Option<&std::path::PathBuf>,
-        profile: &CharacterProfile,
+        profile: Option<&CharacterProfile>,
     ) -> Options {
         // Before the options first load, a store of its own reads the files.
         let mut unopened = Store::default();
@@ -158,11 +158,41 @@ impl OptionsState {
             &unopened
         };
         let text = store
-            .read(&file_name(Some(profile)))
+            .read(&file_name(profile))
             .or_else(|| store.read(SHARED))
             .unwrap_or_default();
         Options::read(&text, self.defaults)
     }
+}
+
+pub(super) const fn native_trade_default(saved: Option<u8>) -> PlayerTrade {
+    match saved {
+        Some(0) => PlayerTrade::NoOne,
+        Some(1) => PlayerTrade::PartyOnly,
+        _ => PlayerTrade::Everyone,
+    }
+}
+
+/// Reads the saved incoming trade policy for a configured character before
+/// admission. Without a reported world name, reads the shared defaults.
+#[must_use]
+pub fn initial_player_trade(
+    directory: Option<&std::path::PathBuf>,
+    native: Option<u8>,
+    world: Option<&str>,
+    character: &str,
+) -> PlayerTrade {
+    let defaults = Options {
+        player_trade: native_trade_default(native),
+        ..Options::default()
+    };
+    let profile = world.map(|world| CharacterProfile {
+        world: world.to_owned(),
+        character: character.to_owned(),
+    });
+    OptionsState::new(&defaults)
+        .saved_options(directory, profile.as_ref())
+        .player_trade
 }
 
 /// An Options window checkbox: a click turns its option the other way.
@@ -1069,6 +1099,35 @@ mod tests {
     }
 
     #[test]
+    fn automatic_trade_entry_uses_only_the_reported_worlds_profile() {
+        use eq_client_core::exchange::PlayerTrade;
+        let directory = std::env::temp_dir().join(format!(
+            "eq-client-social-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("options.txt"), "player_trade = party_only\n").unwrap();
+        let profile = super::CharacterProfile {
+            world: "ExampleWorld".into(),
+            character: "Tester".into(),
+        };
+        std::fs::write(
+            directory.join(super::file_name(Some(&profile))),
+            "player_trade = no_one\n",
+        )
+        .unwrap();
+        let read = |world| super::initial_player_trade(Some(&directory), None, world, "Tester");
+        assert_eq!(read(None), PlayerTrade::PartyOnly);
+        assert_eq!(read(Some("OtherWorld")), PlayerTrade::PartyOnly);
+        assert_eq!(read(Some("ExampleWorld")), PlayerTrade::NoOne);
+        assert_eq!(
+            super::initial_player_trade(None, Some(1), None, "Tester"),
+            PlayerTrade::PartyOnly
+        );
+    }
+
+    #[test]
     fn a_characters_saved_filters_read_before_they_play() {
         use eq_client_core::filters::{FilterCategory, FilterMode};
         let directory = std::env::temp_dir().join(format!(
@@ -1095,7 +1154,7 @@ mod tests {
             character: "Example".into(),
         };
         let titanium = state
-            .saved_options(Some(&directory), &profile)
+            .saved_options(Some(&directory), Some(&profile))
             .chat_filters
             .for_session(eq_client_core::GameDialect::Titanium);
         assert_eq!(
@@ -1105,7 +1164,7 @@ mod tests {
         assert_eq!(titanium.get(FilterCategory::Ooc), FilterMode::Hide);
         // EQMac's packet has no damage-over-time word.
         let eqmac = state
-            .saved_options(Some(&directory), &profile)
+            .saved_options(Some(&directory), Some(&profile))
             .chat_filters
             .for_session(eq_client_core::GameDialect::EqMac);
         assert_eq!(eqmac.get(FilterCategory::DamageOverTime), FilterMode::Show);
@@ -1117,7 +1176,7 @@ mod tests {
         };
         assert_eq!(
             state
-                .saved_options(Some(&directory), &other)
+                .saved_options(Some(&directory), Some(&other))
                 .chat_filters
                 .for_session(eq_client_core::GameDialect::Titanium),
             eq_client_core::filters::ServerFilters::default()
