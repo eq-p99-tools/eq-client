@@ -691,11 +691,12 @@ fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
     match choosing {
         Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
         Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
-        Choosing::ItemDropping if combobox.choices.len() == 3 => combobox.choices.clone(),
+        Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
+            combobox.choices.clone()
+        }
         Choosing::ItemDropping => ["With confirmation", "Without confirmation", "Never"]
             .map(str::to_owned)
             .into(),
-        Choosing::PlayerTrade if combobox.choices.len() == 3 => combobox.choices.clone(),
         Choosing::PlayerTrade => ["Everyone", "Party members only", "No one"]
             .map(str::to_owned)
             .into(),
@@ -806,14 +807,13 @@ pub(crate) fn drop_downs(
     mut art: crate::sheets::Art,
     mut drop_downs: Query<(Entity, Ref<Interaction>, &mut DropDown, &ComputedNode)>,
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
-    (options, selected, online): super::option_lists::ChoiceData,
+    (mut options, selected, online): super::option_lists::ChoiceData,
     mut filter: ResMut<KeyFilter>,
     (mut reports, mut fonts): (
         ResMut<crate::report_windows::ReportWindows>,
         Option<ResMut<theme::FontChoice>>,
     ),
 ) {
-    let mut options = options;
     for (interaction, choice) in &choices {
         if *interaction != Interaction::Pressed {
             continue;

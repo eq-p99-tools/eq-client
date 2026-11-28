@@ -396,7 +396,7 @@ fn seed_official_options(
     option_defaults: &mut eq_client_core::options::Options,
 ) {
     if let Some(settings) = config.official_settings() {
-        use eq_client_core::options::Toggle;
+        use eq_client_core::{exchange::PlayerTrade, options::Toggle};
         let official = settings.options();
         for (toggle, setting) in [
             (Toggle::Log, official.log),
@@ -422,7 +422,6 @@ fn seed_official_options(
                 option_defaults.set(toggle, on);
             }
         }
-        use eq_client_core::exchange::PlayerTrade;
         if let Some(mode) = official.player_trade {
             option_defaults.player_trade = match mode {
                 0 => PlayerTrade::NoOne,

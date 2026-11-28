@@ -1,6 +1,10 @@
 //! Zone-placed environmental effects from the installed Titanium environment list.
-use super::*;
+use super::{
+    Background, Drawing, ImageFamily, Particles, Placement, SpellEffects, SpellParticles, Spray,
+    TOTAL_CAP, draw, rate_scale,
+};
 use crate::{SceneInfo, ViewerSettings, options::OptionsState};
+use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
 use std::path::Path;
 
@@ -78,7 +82,7 @@ pub(crate) fn update(
                 commands.entity(drawn.entity).despawn();
             }
         }
-        state.zone = zone.to_owned();
+        zone.clone_into(&mut state.zone);
         state.entered = now;
         state.job.clear();
         match settings.0.installed_client {
