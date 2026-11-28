@@ -550,7 +550,7 @@ pub(super) fn schedule(app: &mut App) {
                             map::present_landmarks,
                         )
                             .chain(),
-                        skinned::scrollbar::place,
+                        (skinned::scrollbar::page_layout, skinned::scrollbar::place),
                         skinned::rewind,
                     ),
                 ),
