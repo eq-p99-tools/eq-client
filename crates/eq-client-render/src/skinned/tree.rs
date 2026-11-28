@@ -826,7 +826,11 @@ fn tabbed_pages(
         });
         if wrapping {
             let fallback = eq_client_assets::sidl::ScrollbarLook::default();
-            let look = page.template.as_ref().and_then(|template| template.scrollbar.as_ref()).unwrap_or(&fallback);
+            let look = page
+                .template
+                .as_ref()
+                .and_then(|template| template.scrollbar.as_ref())
+                .unwrap_or(&fallback);
             scrollbar::page(window, art, look, &area, scrolled);
         }
     }

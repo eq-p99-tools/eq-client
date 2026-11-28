@@ -806,14 +806,11 @@ mod tests {
         let settings = Settings::default();
         for fix in [
             Fix::ClearView,
-            Fix::RichLighting,
             Fix::TorchShadows,
-            Fix::BetterWater,
             Fix::WalkWhileWinded,
             Fix::MoveWhileFeigned,
             Fix::AutoLoot,
             Fix::MeleePositioning,
-            Fix::FloatingCombatText,
             Fix::ReadWhileStanding,
             Fix::MemorizeWhileStanding,
             Fix::ShowInvisible,

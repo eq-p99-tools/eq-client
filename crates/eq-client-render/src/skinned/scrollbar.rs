@@ -93,7 +93,14 @@ pub(super) fn page(
     inside: &Area,
     scrolled: Entity,
 ) {
-    let bar = draw(parent, art, look, inside, (scrolled, Some(WindowId::Options)), None);
+    let bar = draw(
+        parent,
+        art,
+        look,
+        inside,
+        (scrolled, Some(WindowId::Options)),
+        None,
+    );
     parent.commands().entity(bar).insert(PageBar);
 }
 
@@ -102,9 +109,15 @@ pub(crate) fn page_layout(
     mut bars: Query<(&Scrollbar, &mut Node), With<PageBar>>,
 ) {
     for (bar, mut node) in &mut bars {
-        let Ok((viewport, offset)) = boxes.get(bar.scrolled) else { continue };
+        let Ok((viewport, offset)) = boxes.get(bar.scrolled) else {
+            continue;
+        };
         let view = View::of(viewport, offset);
-        let display = if view.shown > 0.0 && view.travel > 0.5 { Display::Flex } else { Display::None };
+        let display = if view.shown > 0.0 && view.travel > 0.5 {
+            Display::Flex
+        } else {
+            Display::None
+        };
         if node.display != display || node.height != px(view.shown) || node.top != Val::Auto {
             node.display = display;
             node.top = Val::Auto;
@@ -232,7 +245,11 @@ fn gutter(
         gutter
             .spawn((
                 Thumb { bar: id, ends },
-                BackgroundColor(if look.thumb.iter().all(Option::is_none) { crate::theme::INK_BRIGHT } else { Color::NONE }),
+                BackgroundColor(if look.thumb.iter().all(Option::is_none) {
+                    crate::theme::INK_BRIGHT
+                } else {
+                    Color::NONE
+                }),
                 Button,
                 Node {
                     position_type: PositionType::Absolute,

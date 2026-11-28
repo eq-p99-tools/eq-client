@@ -1,4 +1,4 @@
-//! Better Water ([`Fix::BetterWater`]): an opt-in look for the zone's water
+//! Better Water ([`Fix::BetterWater`]): a configurable look for the zone's water
 //! and lava surfaces, departing from the original client on purpose.
 //!
 //! The official client draws a liquid surface as a flat texture flipping

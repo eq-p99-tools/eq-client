@@ -244,6 +244,14 @@ impl Toggle {
 /// An option the player sets along one of the Options window's sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
+    /// Opacity of spell particles, in percent.
+    SpellParticleOpacity,
+    /// Spell emission rate, from off to high.
+    SpellParticleDensity,
+    /// Camera near clipping preset for spell particles.
+    SpellParticleNearClip,
+    /// Index of the selected caster group on the Spell page.
+    SpellParticleFilter,
     /// Global window background override for fade delay ms.
     FadeDelay,
     /// Global window background override for fade duration ms.
@@ -311,7 +319,11 @@ const MAX_RUN_SPEED: u16 = RunSpeedMultiplier::MAX.percent();
 
 impl Level {
     /// Every level, in the order a file lists them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 21] = [
+        Self::SpellParticleOpacity,
+        Self::SpellParticleDensity,
+        Self::SpellParticleNearClip,
+        Self::SpellParticleFilter,
         Self::FadeDelay,
         Self::FadeDuration,
         Self::WindowAlpha,
@@ -345,6 +357,10 @@ impl Level {
             Self::UiScale => "ui_scale",
             Self::RunSpeed => "run_boost",
             Self::SoundVolume => "sound_volume",
+            Self::SpellParticleOpacity => "spell_particle_opacity",
+            Self::SpellParticleDensity => "spell_particle_density",
+            Self::SpellParticleNearClip => "spell_particle_near_clip",
+            Self::SpellParticleFilter => "spell_particle_filter",
             Self::MusicVolume => "music_volume",
             Self::CombatTextOutgoingRed => "combat_text_outgoing_red",
             Self::CombatTextOutgoingGreen => "combat_text_outgoing_green",
@@ -382,12 +398,15 @@ impl Level {
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
             | Self::CombatTextIncomingBlue => (0..=100).collect(),
+            Self::SpellParticleDensity | Self::SpellParticleNearClip => (0..=3).collect(),
+            Self::SpellParticleFilter => (0..=7).collect(),
             Self::MaxFps => (MIN_FPS..=MAX_FPS)
                 .step_by(FPS_STEP)
                 .chain(std::iter::once(0))
@@ -412,12 +431,17 @@ impl Level {
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
             | Self::CombatTextIncomingBlue => f32::from(value.min(100)) / 100.0,
+            Self::SpellParticleDensity | Self::SpellParticleNearClip => {
+                f32::from(value.min(3)) / 3.0
+            }
+            Self::SpellParticleFilter => f32::from(value.min(7)) / 7.0,
             Self::MaxFps if value == 0 => 1.0,
             Self::MaxFps => {
                 let span = f32::from(MAX_FPS - MIN_FPS);
@@ -465,6 +489,7 @@ impl Level {
             | Self::UiScale
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
@@ -478,7 +503,10 @@ impl Level {
                 "{} %",
                 (u32::from(255_u16.saturating_sub(value)) * 100 + 127) / 255
             ),
-            Self::MaxFps => value.to_string(),
+            Self::SpellParticleDensity
+            | Self::SpellParticleNearClip
+            | Self::SpellParticleFilter
+            | Self::MaxFps => value.to_string(),
             Self::RunSpeed => format!("{}.{:02}x", value / 100, value % 100),
         }
     }
@@ -492,12 +520,15 @@ impl Level {
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
             | Self::CombatTextIncomingBlue => value <= 100,
+            Self::SpellParticleDensity | Self::SpellParticleNearClip => value <= 3,
+            Self::SpellParticleFilter => value <= 7,
             Self::MaxFps => value == 0 || (1..=1000).contains(&value),
             Self::UiScale => (MIN_UI_SCALE..=MAX_UI_SCALE).contains(&value),
             Self::RunSpeed => RunSpeedMultiplier::from_percent(value).is_some(),
@@ -665,6 +696,14 @@ pub struct Options {
     /// them as `User_<kind>_Red`, `_Green` and `_Blue` in `[TextColors]` of
     /// `eqclient.ini` (read R49-22c, 0x46b1b2), this client per character.
     pub user_colors: [Option<[u8; 3]>; USER_COLOR_KINDS],
+    /// Opacity of spell particles, in percent.
+    pub spell_particle_opacity: u16,
+    /// Spell emission rate, from off to high.
+    pub spell_particle_density: u16,
+    /// Camera near clipping preset for spell particles.
+    pub spell_particle_near_clip: u16,
+    /// Index of the selected caster group on the Spell page.
+    pub spell_particle_filter: u16,
     /// See [`Level::MusicVolume`].
     pub music_volume: u16,
     /// RGB percentages for damage to other known targets.
@@ -744,6 +783,10 @@ impl Default for Options {
             chat_font_size: None,
             mouse_pointer_speed: None,
             user_colors: [None; USER_COLOR_KINDS],
+            spell_particle_opacity: 100,
+            spell_particle_density: 3,
+            spell_particle_near_clip: 0,
+            spell_particle_filter: 7,
             music_volume: 100,
             combat_text_outgoing: [100, 90, 30],
             combat_text_incoming: [100, 30, 25],
@@ -847,6 +890,10 @@ impl Options {
                 None => 255,
             },
             Level::SoundVolume => self.sound_volume,
+            Level::SpellParticleOpacity => self.spell_particle_opacity,
+            Level::SpellParticleDensity => self.spell_particle_density,
+            Level::SpellParticleNearClip => self.spell_particle_near_clip,
+            Level::SpellParticleFilter => self.spell_particle_filter,
             Level::MusicVolume => self.music_volume,
             Level::CombatTextOutgoingRed => self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => self.combat_text_outgoing[1],
@@ -887,6 +934,10 @@ impl Options {
                 return;
             }
             Level::SoundVolume => &mut self.sound_volume,
+            Level::SpellParticleOpacity => &mut self.spell_particle_opacity,
+            Level::SpellParticleDensity => &mut self.spell_particle_density,
+            Level::SpellParticleNearClip => &mut self.spell_particle_near_clip,
+            Level::SpellParticleFilter => &mut self.spell_particle_filter,
             Level::MusicVolume => &mut self.music_volume,
             Level::CombatTextOutgoingRed => &mut self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => &mut self.combat_text_outgoing[1],
