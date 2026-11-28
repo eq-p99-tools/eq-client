@@ -473,6 +473,14 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
     config.port = login.port;
     config.local_only = options.local_only;
     config.auto_eat = options.auto_eat;
+    if !config.character.is_empty() {
+        let installed = crate::logins::installed_client(login.protocol);
+        let native = installed.settings(&options.install).options().player_trade;
+        config.initial_player_trade = Some(Arc::new(SavedPlayerTrade {
+            directory: options.settings.clone(),
+            native,
+        }));
+    }
     // Which servers resolve same-zone pads from installed boundaries is the
     // networking layer's decision; the client only offers the installed data.
     config.installed_zone_boundaries = Some(Arc::new(InstalledRegions(options.install.clone())));
@@ -510,6 +518,29 @@ fn client(login: Login, options: &SessionOptions) -> Result<Client> {
             identity_field(username.ok(), "PLAYER"),
         ),
     )
+}
+
+/// The configured character enters without the interactive list, which
+/// normally supplies its saved incoming trade policy.
+#[derive(Debug)]
+struct SavedPlayerTrade {
+    directory: Option<PathBuf>,
+    native: Option<u8>,
+}
+
+impl eq_network::client::InitialPlayerTrade for SavedPlayerTrade {
+    fn policy(
+        &self,
+        world: Option<&str>,
+        character: &str,
+    ) -> eq_client_core::exchange::PlayerTrade {
+        eq_client_render::initial_player_trade(
+            self.directory.as_ref(),
+            self.native,
+            world,
+            character,
+        )
+    }
 }
 
 /// Uses the same installed terrain archive as the scene for the admitted
