@@ -721,6 +721,16 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             },
             messages,
         )),
+        Notice::CorpseAutoConsentRequested { audience, enabled } => {
+            use eq_client_core::corpses::ConsentAudience;
+            let scope = match audience {
+                ConsentAudience::Group => "Group",
+                ConsentAudience::Raid => "Raid",
+                ConsentAudience::Guild => "Guild",
+            };
+            let value = if *enabled { "on" } else { "off" };
+            chat(format!("Requested Auto Consent {scope} {value}.").into())
+        }
         Notice::BindWound(update) => bind_wound(update, messages).map_or_else(Vec::new, chat),
         Notice::TradeRefused(reason)
         | Notice::MerchantUnanswered(reason)

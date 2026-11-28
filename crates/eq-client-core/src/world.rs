@@ -288,6 +288,10 @@ pub struct ClientWorld {
     guild_invitations: std::collections::VecDeque<guild::GuildInvitation>,
     /// Whether looted coins are shared with the group, once known.
     auto_split: Option<bool>,
+    /// Last corpse auto-consent settings received from the server.
+    corpse_auto_consent: [Option<bool>; 3],
+    /// Requests sent in the current admission, independent of confirmation.
+    requested_auto_consent: [Option<bool>; 3],
     /// `/played`'s fields from the latest Titanium profile, and when it
     /// came (checklist 6.490b).
     played: Option<(crate::played::PlayedTime, Instant)>,
@@ -1633,6 +1637,21 @@ impl ClientWorld {
             // change of it, which the official client always answers with a
             // line (R8).
             WorldEvent::AutoSplit(on) => self.auto_split = Some(*on),
+            WorldEvent::CorpseAutoConsent(reported) => {
+                self.corpse_auto_consent = *reported;
+                self.requested_auto_consent = [None; 3];
+            }
+            WorldEvent::CorpseAutoConsentSent { session_id, audience, enabled } => {
+                if self.session_id == Some(*session_id) {
+                    self.requested_auto_consent[audience.index()] = Some(*enabled);
+                    news.notices.push(Notice::CorpseAutoConsentRequested {
+                        audience: *audience,
+                        enabled: *enabled,
+                    });
+                } else {
+                    news.ignored = true;
+                }
+            }
             // The bind point's zone, as each zone-in's profile says it: the
             // server sends no change when a bind lands (inferred, 6.524).
             WorldEvent::BoundIn { zone_id } => self.bound_in = Some(*zone_id),
@@ -2660,6 +2679,8 @@ impl ClientWorld {
         self.group_invitation = None;
         self.forget_guild();
         self.auto_split = None;
+        self.corpse_auto_consent = [None; 3];
+        self.requested_auto_consent = [None; 3];
         self.played = None;
         self.bound_in = None;
         self.joining_group = false;

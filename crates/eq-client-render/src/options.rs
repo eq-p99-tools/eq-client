@@ -25,6 +25,8 @@ pub(crate) struct OptionsState {
     told: Option<(u64, AutoEat)>,
     /// The admission and Show My Helm as the session last knew it.
     helm: Option<(u64, bool)>,
+    /// The trade policy last accepted by the worker's command queue.
+    told_trade: Option<(u64, eq_client_core::exchange::PlayerTrade)>,
     /// The admission and the server filters the session keeps, as far as
     /// this client told it; none once a character list is back.
     filters: Option<(u64, eq_client_core::filters::ServerFilters)>,
@@ -57,6 +59,7 @@ impl OptionsState {
             store: Store::default(),
             told: None,
             helm: None,
+            told_trade: None,
             filters: None,
             chosen: None,
             track_filter: defaults.track_filter,
@@ -141,12 +144,11 @@ impl OptionsState {
     /// A character's saved server filters for the generation, read from
     /// their options file, or the shared one where they have none, before
     /// they play: what the character list gives the session for them.
-    pub(crate) fn saved_filters(
+    pub(crate) fn saved_options(
         &self,
         directory: Option<&std::path::PathBuf>,
         profile: &CharacterProfile,
-        dialect: eq_client_core::GameDialect,
-    ) -> eq_client_core::filters::ServerFilters {
+    ) -> Options {
         // Before the options first load, a store of its own reads the files.
         let mut unopened = Store::default();
         let store = if self.store.loaded {
@@ -160,14 +162,48 @@ impl OptionsState {
             .or_else(|| store.read(SHARED))
             .unwrap_or_default();
         Options::read(&text, self.defaults)
-            .chat_filters
-            .for_session(dialect)
     }
 }
 
 /// An Options window checkbox: a click turns its option the other way.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OptionCheckbox(pub(crate) Toggle);
+
+/// A server-owned corpse auto-consent checkbox.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AutoConsent(pub(crate) eq_client_core::corpses::ConsentAudience);
+
+impl AutoConsent {
+    pub(crate) fn checked(self, world: &eq_client_core::world::ClientWorld) -> Option<bool> {
+        world
+            .requested_auto_consent(self.0)
+            .or_else(|| world.corpse_auto_consent(self.0))
+    }
+}
+
+/// Sends a corpse auto-consent preference through the current visit.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+pub(crate) fn corpse_auto_consent(
+    clicks: crate::clicks::Clicks<AutoConsent>,
+    online: Res<crate::online::OnlineState>,
+    outbox: Res<crate::outbox::Outbox>,
+) {
+    let world = online.world();
+    for &control in clicks.iter() {
+        if !crate::outbox::Needs::AutoConsent(control.0).offered(world) {
+            continue;
+        }
+        if let Some(before) = control.checked(world) {
+            let _ = outbox.post(world, |stamp| {
+                eq_client_core::ClientCommand::SetCorpseAutoConsent {
+                    session_id: stamp.session_id,
+                    audience: control.0,
+                    enabled: !before,
+                }
+            });
+        }
+    }
+}
 
 /// A Filters page button: a click steps its kind to the next mode the
 /// generation's packet takes for it.
@@ -332,6 +368,19 @@ pub(crate) fn tell_session(
         return;
     };
     tell_helm(&online, &outbox, &mut state, session_id);
+    let trade = state.options.player_trade;
+    if state.told_trade != Some((session_id, trade))
+        && crate::outbox::offered(online.world(), eq_client_core::Capability::Giving)
+        && outbox.tell(
+            online.world(),
+            eq_client_core::ClientCommand::SetPlayerTrade {
+                session_id,
+                policy: trade,
+            },
+        )
+    {
+        state.bypass_change_detection().told_trade = Some((session_id, trade));
+    }
     tell_filters(&online, &outbox, &mut state, session_id);
     if !crate::outbox::offered(online.world(), eq_client_core::Capability::Meals) {
         return;
@@ -1045,22 +1094,20 @@ mod tests {
             world: "ExampleWorld".into(),
             character: "Example".into(),
         };
-        let titanium = state.saved_filters(
-            Some(&directory),
-            &profile,
-            eq_client_core::GameDialect::Titanium,
-        );
+        let titanium = state
+            .saved_options(Some(&directory), &profile)
+            .chat_filters
+            .for_session(eq_client_core::GameDialect::Titanium);
         assert_eq!(
             titanium.get(FilterCategory::DamageOverTime),
             FilterMode::Hide
         );
         assert_eq!(titanium.get(FilterCategory::Ooc), FilterMode::Hide);
         // EQMac's packet has no damage-over-time word.
-        let eqmac = state.saved_filters(
-            Some(&directory),
-            &profile,
-            eq_client_core::GameDialect::EqMac,
-        );
+        let eqmac = state
+            .saved_options(Some(&directory), &profile)
+            .chat_filters
+            .for_session(eq_client_core::GameDialect::EqMac);
         assert_eq!(eqmac.get(FilterCategory::DamageOverTime), FilterMode::Show);
         assert_eq!(eqmac.get(FilterCategory::Ooc), FilterMode::Hide);
         // A character with no file of their own reads the defaults.
@@ -1069,11 +1116,10 @@ mod tests {
             character: "Another".into(),
         };
         assert_eq!(
-            state.saved_filters(
-                Some(&directory),
-                &other,
-                eq_client_core::GameDialect::Titanium
-            ),
+            state
+                .saved_options(Some(&directory), &other)
+                .chat_filters
+                .for_session(eq_client_core::GameDialect::Titanium),
             eq_client_core::filters::ServerFilters::default()
         );
         let _ = std::fs::remove_dir_all(directory);

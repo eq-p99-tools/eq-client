@@ -899,6 +899,7 @@ mod tests {
         tx.try_send(ClientCommand::SelectCharacter {
             selection_id: 6,
             slot: 0,
+            player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
         })
         .unwrap();
         let outbox = Outbox::new(Some(tx));

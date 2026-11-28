@@ -1458,6 +1458,8 @@ pub struct OfficialOptions {
     pub channel_autojoin: Option<String>,
     /// Titanium's `[Options] GuildInvites` switch.
     pub guild_invites: Option<bool>,
+    /// Titanium's `[Options] Trade` setting (2 everyone, 1 party, 0 nobody).
+    pub player_trade: Option<u8>,
     /// Titanium's `[Defaults] AutojoinHelp` switch.
     pub autojoin_help: Option<bool>,
 }
@@ -1550,6 +1552,8 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         track_players: ini_value(text, "Defaults", "TrackPlayers")
             .and_then(|word| word.trim().chars().next()),
         guild_invites: flag("Options", "GuildInvites"),
+        player_trade: ini_value(text, "Options", "Trade")
+            .and_then(|value| value.trim().parse().ok()),
         autojoin_help: flag("Defaults", "AutojoinHelp"),
         channel_autojoin: ini_value(text, "Defaults", "ChannelAutoJoin")
             .map(|list| list.trim().to_owned()),
@@ -2523,6 +2527,7 @@ LookSpring=1
                 track_players: None,
                 channel_autojoin: None,
                 guild_invites: None,
+                player_trade: None,
                 autojoin_help: None,
             }
         );

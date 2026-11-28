@@ -1263,6 +1263,12 @@ fn behave(
         }
         Does::ResetColors => drawn.insert((Button, color_picker::ResetColors, skin())),
         Does::OutlineTracked => drawn.insert((Button, crate::map::OutlineCheckbox, skin())),
+        Does::AutoConsent(audience) => drawn.insert((
+            Button,
+            super::options::AutoConsent(audience),
+            crate::outbox::Needs::AutoConsent(audience),
+            skin(),
+        )),
         Does::Option(toggle) => {
             drawn.insert((Button, super::options::OptionCheckbox(toggle), skin()));
             // Greyed where the session does not offer what it is for.
@@ -1560,6 +1566,7 @@ fn caption(
         | Does::ResetColors
         | Does::OutlineTracked
         | Does::Option(_)
+        | Does::AutoConsent(_)
         | Does::Filter(_)
         | Does::Trains
         | Does::Tracks
@@ -1663,6 +1670,7 @@ type Stateful<'w, 's> = Query<
         (
             Option<&'static SlashButton>,
             Option<&'static crate::options::FilterButton>,
+            Option<&'static crate::options::AutoConsent>,
             Has<Greyed>,
             Has<crate::hud::hotbar::scripts::Latched>,
             Has<scrollbar::ScrollArrow>,
@@ -1703,7 +1711,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, greyed, latched, arrow, character, report),
+        (slash, filter, consent, greyed, latched, arrow, character, report),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1726,6 +1734,7 @@ pub(crate) fn buttons(
             {
                 on
             }
+            _ if let Some(consent) = consent => consent.checked(online.world()).unwrap_or(false),
             _ if let Some(filter) = filter => {
                 options.options.chat_filters.get(filter.0)
                     == eq_client_core::filters::FilterMode::Show

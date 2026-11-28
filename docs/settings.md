@@ -462,3 +462,11 @@ described in [Controls](controls.md#keyboard).
   the rules from your received level, class and zone, and asks the connected
   chat server to join or leave eligible channels. The chat server reports actual
   membership. Your saved `/autojoin` list works independently.
+- **Player Trade** chooses who can open a trade with you. Pick Everyone,
+  Party members only, or No one. Party members only uses the received group
+  roster. The option applies to incoming player requests. Outgoing trades and
+  NPC hand-ins follow their usual rules.
+- **Auto Consent Group, Raid and Guild** are available on Titanium sessions
+  using EQEmu. The initial checkmarks come from the received character profile.
+  A change requests the corresponding server preference and shows the last
+  submitted choice on this visit. The next profile reports the server's value.

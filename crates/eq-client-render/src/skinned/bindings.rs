@@ -109,6 +109,8 @@ pub(super) enum Does {
     Buff(EffectWindow, u32),
     /// Turns an option on or off, and shows which.
     Option(eq_client_core::options::Toggle),
+    /// A reported server corpse auto-consent option.
+    AutoConsent(eq_client_core::corpses::ConsentAudience),
     /// The Map preference for outlining tracked names.
     OutlineTracked,
     ResetColors,
@@ -427,6 +429,15 @@ fn options_button(id: &str) -> Does {
         "OGP_LoadSkinButton" => Does::SkinBrowser(crate::skin::browser::Action::Open),
         "OKP_DefaultKeysButton" => Does::ReloadKeys,
         "OGP_LootAutosplitCheckbox" => Does::Slash("/autosplit"),
+        "OGP_AutoConsentGroupCheckbox" => {
+            Does::AutoConsent(eq_client_core::corpses::ConsentAudience::Group)
+        }
+        "OGP_AutoConsentRaidCheckbox" => {
+            Does::AutoConsent(eq_client_core::corpses::ConsentAudience::Raid)
+        }
+        "OGP_AutoConsentGuildCheckbox" => {
+            Does::AutoConsent(eq_client_core::corpses::ConsentAudience::Guild)
+        }
         "OGP_AnonymousCheckbox" => Does::Slash("/anonymous"),
         "OGP_RoleplayingCheckbox" => Does::Slash("/roleplay"),
         "OCP_UserColorDefault" | "UserColorDefault" => Does::ResetColors,
