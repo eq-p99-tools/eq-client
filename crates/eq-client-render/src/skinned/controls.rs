@@ -1757,6 +1757,10 @@ mod tests {
             Some(Sets::Level(Level::SoundVolume))
         );
         assert_eq!(
+            slider_sets(Some("OGP_SoundRealismSlider"), WindowId::Options),
+            Some(Sets::Level(Level::SoundRealism))
+        );
+        assert_eq!(
             slider_sets(Some("OGP_MusicVolumeSlider"), WindowId::Options),
             Some(Sets::Level(Level::MusicVolume))
         );

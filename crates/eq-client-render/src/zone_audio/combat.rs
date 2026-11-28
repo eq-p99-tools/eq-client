@@ -155,5 +155,9 @@ mod tests {
                 "{name}"
             );
         }
+        assert!(matches!(
+            load(&directory, "missing.mp3"),
+            Some(LoadedTheme::Midi(_))
+        ));
     }
 }

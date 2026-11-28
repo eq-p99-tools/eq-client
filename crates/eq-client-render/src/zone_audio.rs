@@ -42,6 +42,8 @@ use std::{
 use super::{background::Background, sounds::realism::SpatialSound};
 
 mod combat;
+#[cfg(test)]
+mod transitions;
 use combat::{CombatTheme, ThemeKind};
 
 /// The most emitter voices at once, nearest first; this client's own bound
@@ -57,6 +59,11 @@ const MAX_SOUNDFONT: u64 = 512 * 1024 * 1024;
 /// A music node's fade-out when another node takes over, in ms: its +0x28,
 /// always 1500 for a zone region (read on zone music tracks, 0x4c6a99).
 const SWITCH_FADE_MS: i32 = 1500;
+/// Combat node 2's overrides, from 0x44b8a9 and 0x44b8c5.
+const COMBAT_SWITCH_FADE: f32 = 3.0;
+const COMBAT_LEAVE_FADE: f32 = 4.0;
+const COMBAT_MP3_FADE_IN: f32 = 1.0;
+const COMBAT_MIDI_FADE_IN: f32 = 1.5;
 /// The longest a region's own fade-out when nothing replaces it, in ms:
 /// record +0x44 / +0x48 clamped to 20000 (read on zone music tracks).
 const LEAVE_FADE_CAP_MS: i32 = 20_000;
@@ -697,7 +704,7 @@ pub(super) fn update(
     let zone_choice = (music_volume > 0.0 && options.options.environment_sounds)
         .then(|| choose_music(&loaded.emitters, at, night, loaded.sequences.len()))
         .flatten();
-    let combat_kind = wants_combat.then(|| audio.combat.kind()).flatten();
+    let combat_kind = audio.combat.kind().filter(|_| wants_combat);
     let needs_font = match combat_kind {
         Some(ThemeKind::Mp3) => false,
         Some(ThemeKind::Midi) => true,
@@ -719,8 +726,8 @@ pub(super) fn update(
     };
     let switched = chosen != audio.music;
     let fade_seconds = match audio.music {
-        Some(MusicNode::Combat(_)) if chosen.is_some() => 3.0,
-        Some(MusicNode::Combat(_)) => 4.0,
+        Some(MusicNode::Combat(_)) if chosen.is_some() => COMBAT_SWITCH_FADE,
+        Some(MusicNode::Combat(_)) => COMBAT_LEAVE_FADE,
         old => fade_out(
             old.and_then(|node| match node {
                 MusicNode::Region(index, side) => Some((loaded.emitters.get(index)?, side)),
@@ -742,7 +749,9 @@ pub(super) fn update(
             track.fade_out = Some((now, fade_seconds, track.gain(now)));
         }
         let gain = track.gain(now);
-        if music_volume <= 0.0 || (track.fade_out.is_some() && gain <= 0.0) {
+        let region_disabled =
+            matches!(track.node, MusicNode::Region(..)) && !options.options.environment_sounds;
+        if music_volume <= 0.0 || region_disabled || (track.fade_out.is_some() && gain <= 0.0) {
             commands.entity(entity).try_despawn();
         } else if let Some(mut sink) = sink {
             sink.set_volume(Volume::Linear(gain * music_volume));
@@ -753,8 +762,8 @@ pub(super) fn update(
     }
     if let Some(node) = chosen.filter(|_| switched) {
         let fade_in = match combat_kind {
-            Some(ThemeKind::Mp3) => 1.0,
-            Some(ThemeKind::Midi) => 1.5,
+            Some(ThemeKind::Mp3) => COMBAT_MP3_FADE_IN,
+            Some(ThemeKind::Midi) => COMBAT_MIDI_FADE_IN,
             None => 0.0,
         };
         let voice = ZoneMusic {

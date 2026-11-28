@@ -2457,6 +2457,10 @@ Log=maybe
 
     #[test]
     fn eqclient_ini_says_whether_music_ambient_and_combat_music_play() {
+        let sound_realism = |ini| options_from_ini(ini).sound_realism;
+        assert_eq!(sound_realism("[Options]\nRealism=9\n"), Some(9));
+        assert_eq!(sound_realism("[Defaults]\nRealism=9\n"), None);
+        assert_eq!(sound_realism("[Options]\nRealism=invalid\n"), None);
         let read = options_from_ini("[Defaults]\nMusic=0\nEnvSounds=FALSE\nCombatMusic=TRUE\n");
         assert_eq!(
             (read.music, read.env_sounds, read.combat_music),
