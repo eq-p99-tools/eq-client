@@ -99,8 +99,12 @@ impl<S: Source> Reverb<S> {
         let samples = |millis: u16| {
             // Floor to a whole number of frames to keep stereo channels
             // aligned. Valid EQ samples use ordinary audio sample rates.
-            let frames = u64::from(source.sample_rate().get()) * u64::from(millis) / 1000;
-            usize::try_from(frames * u64::from(source.channels().get())).unwrap_or_default()
+            // Bound the buffer independently of corrupt file metadata.
+            let rate = source.sample_rate().get().min(192_000);
+            let frames = u64::from(rate) * u64::from(millis) / 1000;
+            let channels = u64::from(source.channels().get());
+            let frames = frames.min(192_000 / channels);
+            usize::try_from(frames * channels).unwrap_or_default()
         };
         let reflections = [Reflection::new(samples(29)), Reflection::new(samples(43))];
         let tail = samples(250);
