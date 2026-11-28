@@ -217,3 +217,38 @@ fn shade(direction: Vec3, frame: Frame) -> [u8; 4] {
     let pack = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     [pack(sky.x), pack(sky.y), pack(sky.z), 255]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sky_cube_draws_six_faces_and_reuses_the_handle_until_reflection_size_changes() {
+        let mut images = Assets::default();
+        let mut cube = Cube::default();
+        let simple = Frame {
+            admission: Some(2),
+            backdrop: Vec3::new(0.4, 0.5, 0.7),
+            horizon: Vec3::new(0.5, 0.6, 0.8),
+            cloud_phase: None,
+        };
+        let first = cube.update(32, simple, &mut images);
+        assert_eq!(
+            images.get(&first).unwrap().data.as_ref().unwrap().len(),
+            32 * 32 * 6 * 4
+        );
+        let complex = Frame {
+            cloud_phase: Some(0.1),
+            ..simple
+        };
+        let before = images.get(&first).unwrap().data.clone();
+        assert_eq!(cube.update(32, complex, &mut images), first);
+        assert_ne!(images.get(&first).unwrap().data, before);
+        let resized = cube.update(64, complex, &mut images);
+        assert_ne!(resized, first);
+        assert_eq!(
+            images.get(&resized).unwrap().data.as_ref().unwrap().len(),
+            64 * 64 * 6 * 4
+        );
+    }
+}

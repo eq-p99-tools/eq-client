@@ -928,9 +928,14 @@ mod tests {
     }
 
     /// The words on the cover, and whether it draws a picture.
-    fn drawn(screen: Screen) -> (Vec<String>, bool) {
+    fn drawn(screen: Screen, mode: usize) -> (Vec<String>, bool) {
         let mut app = App::new();
-        app.insert_resource(screen).add_systems(Startup, spawn);
+        app.insert_resource(screen).add_systems(
+            Startup,
+            move |mut commands: Commands, screen: Res<Screen>| {
+                cover(&mut commands, &screen, Cover, Display::Flex, mode);
+            },
+        );
         app.update();
         let words = app
             .world_mut()
@@ -949,23 +954,34 @@ mod tests {
 
     #[test]
     fn the_cover_draws_the_picture_with_its_line_or_the_word() {
-        assert_eq!(drawn(Screen::default()), (vec![WORD.to_owned()], false));
+        assert_eq!(drawn(Screen::default(), 1), (vec![WORD.to_owned()], false));
         let picture = Some((Handle::default(), Vec2::new(640.0, 480.0)));
         assert_eq!(
-            drawn(Screen {
-                picture: picture.clone(),
-                line: Some("Example line".into()),
-                ..Screen::default()
-            }),
+            drawn(
+                Screen {
+                    picture: picture.clone(),
+                    line: Some("Example line".into()),
+                    ..Screen::default()
+                },
+                1
+            ),
             (vec!["Example line".to_owned()], true)
         );
         assert_eq!(
-            drawn(Screen {
-                picture,
-                ..Screen::default()
-            }),
+            drawn(
+                Screen {
+                    picture,
+                    ..Screen::default()
+                },
+                1
+            ),
             (vec![WORD.to_owned()], true)
         );
+    }
+
+    #[test]
+    fn none_keeps_the_loading_cover_but_omits_its_art_and_words() {
+        assert_eq!(drawn(Screen::pictured_for_tests(), 0), (Vec::new(), false));
     }
 
     #[test]
