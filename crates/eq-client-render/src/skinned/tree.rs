@@ -820,9 +820,15 @@ fn tabbed_pages(
                 crate::windows::pointer::TakesWheel,
             ));
         }
+        let scrolled = viewport.id();
         viewport.with_children(|viewport| {
             tabbed_page_contents(viewport, art, tabs, page, area, &within);
         });
+        if wrapping {
+            let fallback = eq_client_assets::sidl::ScrollbarLook::default();
+            let look = page.template.as_ref().and_then(|template| template.scrollbar.as_ref()).unwrap_or(&fallback);
+            scrollbar::page(window, art, look, &area, scrolled);
+        }
     }
 }
 

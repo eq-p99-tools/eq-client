@@ -481,13 +481,14 @@ fn qol_controls_fit_the_width_and_scroll_fully_below_wrapped_tabs() {
 
 #[test]
 fn general_scroll_reveals_the_three_client_markers_beside_their_options() {
+    use crate::skinned::scrollbar::{PageBar, page_layout};
     use crate::windows::pointer::Wheel;
     let options = two_row_options();
     let (_, pixels) = fixture();
     let mut app = app(1.0, pixels);
     app.init_resource::<Tabs>()
         .init_resource::<Wheel>()
-        .add_systems(Update, (tabs, controls::scroll_lists));
+        .add_systems(Update, (tabs, controls::scroll_lists, page_layout));
     spawn_tab_box(
         &mut app,
         WindowId::Options,
@@ -497,6 +498,9 @@ fn general_scroll_reveals_the_three_client_markers_beside_their_options() {
     app.update();
     app.update();
     let world = app.world_mut();
+    let shown_bars = world.query_filtered::<&Node, With<PageBar>>().iter(world)
+        .filter(|node| node.display == Display::Flex).count();
+    assert_eq!(shown_bars, 1, "only the visible overflowing page has a scrollbar");
     let page = world
         .query::<(Entity, &SkinPage)>()
         .iter(world)
