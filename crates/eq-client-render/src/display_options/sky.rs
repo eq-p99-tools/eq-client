@@ -22,6 +22,7 @@ pub(crate) struct Sky {
     reflection: Cube,
     active: bool,
     last_reflection: f64,
+    reflection_zone: ReflectionZone,
 }
 
 impl Sky {
@@ -29,6 +30,24 @@ impl Sky {
         self.active
             .then_some(self.reflection.image.as_ref())
             .flatten()
+    }
+}
+
+/// The authored Advanced dialog marks the reflection size as applying when
+/// the player zones. The update interval can change during the current zone.
+#[derive(Default)]
+struct ReflectionZone {
+    admission: Option<u64>,
+    size: u32,
+}
+
+impl ReflectionZone {
+    fn size(&mut self, admission: Option<u64>, desired: u32) -> u32 {
+        if self.size == 0 || self.admission != admission {
+            self.admission = admission;
+            self.size = desired;
+        }
+        self.size
     }
 }
 
@@ -74,6 +93,9 @@ pub(crate) fn refresh_sky(
     let settings = &options.options.presentation;
     let mode = settings.selected(DisplayChoice::Sky);
     let world = online.world();
+    let size = state
+        .reflection_zone
+        .size(world.session_id(), settings.reflection_size());
     let outdoor = world.in_world() && world.sky().is_some_and(|sky| sky.sky != 0);
     let showing = outdoor && mode != 0 && matches!(projection, Projection::Perspective(_));
     state.active = showing
@@ -110,7 +132,6 @@ pub(crate) fn refresh_sky(
         });
     }
     if state.active {
-        let size = settings.reflection_size();
         let now = clock.elapsed_secs_f64();
         let fresh = state
             .reflection
@@ -221,6 +242,14 @@ fn shade(direction: Vec3, frame: Frame) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sky_reflection_size_latches_until_the_next_admission() {
+        let mut zone = ReflectionZone::default();
+        assert_eq!(zone.size(Some(2), 64), 64);
+        assert_eq!(zone.size(Some(2), 256), 64);
+        assert_eq!(zone.size(Some(3), 256), 256);
+    }
 
     #[test]
     fn sky_cube_draws_six_faces_and_reuses_the_handle_until_reflection_size_changes() {
