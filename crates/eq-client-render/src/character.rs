@@ -554,6 +554,12 @@ type Animated<'w, 's> = Query<
     ),
 >;
 
+type PoseContext<'w, 's> = (
+    Option<Res<'w, super::Collision>>,
+    Option<Res<'w, super::options::OptionsState>>,
+    Query<'w, 's, &'static Transform, With<super::OrbitCamera>>,
+);
+
 /// Updates local animation only; it cannot send movement or gameplay commands.
 #[allow(clippy::needless_pass_by_value)]
 #[allow(
@@ -567,11 +573,7 @@ pub(super) fn animate(
         Res<super::spellbook::SpellNames>,
         Option<Res<super::motion::Controls>>,
     ),
-    (collision, options, camera): (
-        Option<Res<super::Collision>>,
-        Option<Res<super::options::OptionsState>>,
-        Query<&Transform, With<super::OrbitCamera>>,
-    ),
+    (collision, options, camera): PoseContext,
     mut characters: Animated,
     mut held_items: HeldItems,
     (mut joints, placed): (Joints, Placed),

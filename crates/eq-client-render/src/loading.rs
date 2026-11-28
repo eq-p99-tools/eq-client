@@ -184,7 +184,9 @@ fn alternatives(directory: &Path) -> Vec<PathBuf> {
         files.filter_map(Result::ok).filter_map(move |file| {
             let name = file.file_name();
             let name = name.to_str()?.to_ascii_lowercase();
-            (name.ends_with(".jpg")
+            (Path::new(&name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("jpg"))
                 && (!prefixed || name.starts_with("loadscreen") && name != "loadscreen.jpg")
                 && file.file_type().is_ok_and(|kind| kind.is_file()))
             .then(|| file.path())
@@ -711,6 +713,7 @@ fn show(
 }
 
 #[cfg(test)]
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn spawn(mut commands: Commands, screen: Res<Screen>) {
     let shade = screen.shade(1);
     cover(
