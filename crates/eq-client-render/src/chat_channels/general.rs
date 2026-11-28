@@ -142,7 +142,8 @@ pub(crate) fn reconcile(
     if state.settled == Some(choice) {
         return;
     }
-    if state.apply(world, &outbox, choice, &settings, &options) {
+    let explicit = super::saved_autojoin(world, Some(&settings), Some(&options));
+    if state.apply(world, &outbox, choice, explicit.as_deref()) {
         state.settled = Some(choice);
     }
 }
@@ -153,8 +154,7 @@ impl GeneralChannels {
         world: &eq_client_core::world::ClientWorld,
         outbox: &Outbox,
         (eligibility, enabled): (Eligibility, bool),
-        settings: &ViewerSettings,
-        options: &OptionsState,
+        explicit: Option<&str>,
     ) -> bool {
         let wanted = self
             .rules
@@ -168,21 +168,18 @@ impl GeneralChannels {
             })
             .map(|rule| rule.channel.clone())
             .collect::<Vec<_>>();
-        let explicit = super::saved_autojoin(world, Some(settings), Some(options)).map_or_else(
-            Vec::new,
-            |list| {
-                list.split(',')
-                    .map(|entry| {
-                        entry
-                            .split(':')
-                            .next()
-                            .unwrap_or_default()
-                            .trim()
-                            .to_owned()
-                    })
-                    .collect()
-            },
-        );
+        let explicit = explicit.map_or_else(Vec::new, |list| {
+            list.split(',')
+                .map(|entry| {
+                    entry
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned()
+                })
+                .collect()
+        });
         // Once an automatic channel is in the explicit list, leave it alone.
         self.requested.retain(|name| !contains(&explicit, name));
         let leave = self
@@ -218,6 +215,45 @@ impl GeneralChannels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_channel_requests_leave_the_explicit_autojoin_list_alone() {
+        use crate::online::testing;
+        let mut online = OnlineState::new(true);
+        testing::admit(&mut online, 7, testing::player(7));
+        let world = online.world();
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let outbox = Outbox::new(Some(tx));
+        let mut channels = GeneralChannels {
+            rules: ["Channel=General,0^21^70", "Channel=Warrior,0^21^70,1^1"]
+                .into_iter()
+                .map(|line| Rule::parse(line).unwrap())
+                .collect(),
+            ..GeneralChannels::default()
+        };
+        let eligible = Eligibility {
+            level: 35,
+            class: Some(1),
+            zone: None,
+        };
+        assert!(channels.apply(world, &outbox, (eligible, true), Some("general:test")));
+        assert!(
+            matches!(rx.try_recv().unwrap(), ClientCommand::ChatChannel {
+            session_id: 7, ref text, ..
+        } if text == "/join Warrior")
+        );
+        assert!(channels.apply(world, &outbox, (eligible, true), Some("general:test")));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        assert!(channels.apply(world, &outbox, (eligible, false), Some("general:test")));
+        assert!(
+            matches!(rx.try_recv().unwrap(), ClientCommand::ChatChannel {
+            session_id: 7, ref text, ..
+        } if text == "/leave Warrior")
+        );
+    }
 
     #[test]
     fn automatic_channels_require_every_installed_restriction() {
