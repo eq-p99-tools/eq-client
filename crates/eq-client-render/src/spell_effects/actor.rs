@@ -1,8 +1,18 @@
 //! Continuous actor effects on authored points of drawn held items.
-use super::*;
-use bevy::transform::helper::TransformHelper;
-use eq_client_assets::{items::ItemEmitter, ui::InstalledClient};
-use std::collections::HashSet;
+use super::{
+    Actor, Bodies, Drawing, Particles, SpellParticles, Spray, TOTAL_CAP, caster_visible, draw,
+    rate_scale,
+};
+use bevy::{prelude::*, transform::helper::TransformHelper};
+use eq_client_assets::{
+    items::ItemEmitter,
+    spells::effects::{ImageFamily, Placement},
+    ui::InstalledClient,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// A rigid item with points supplied by the same installed archive as its mesh.
 #[derive(Component)]
@@ -180,10 +190,11 @@ mod tests {
     use crate::{
         character::{self, HeldItem},
         online::{OnlineState, testing},
+        spell_effects::Picture,
     };
     use bevy::ecs::system::RunSystemOnce;
-    use eq_client_assets::characters::Attachment;
-    use std::time::Duration;
+    use eq_client_assets::{characters::Attachment, spells::effects::Emitter};
+    use std::{path::PathBuf, time::Duration};
 
     fn scene() -> (World, Entity) {
         let mut world = World::new();
