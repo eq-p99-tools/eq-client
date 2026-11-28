@@ -1191,5 +1191,6 @@ engine follow-up), and so does the music: the smallest region you stand in
 plays its track, by day or night, and a change fades the old track out.
 Music needs a SoundFont you name; see
 [Display and audio](settings.md#display-and-audio) for it and the sound
-options. `/combatmusic` turns combat music on or off and keeps the choice,
-but this client plays no combat music yet.
+options. `/combatmusic` turns combat music on or off and keeps the choice.
+On Titanium, auto-attack plays the installation's combat theme and yields
+to zone music when auto-attack ends.

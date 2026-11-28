@@ -214,8 +214,13 @@ installation's `eqclient.ini` `[Defaults]`, where it has the key:
   emitters at the Sound Volume. As in the original client, turning it off
   also silences the zone's music regions. `EnvSounds` in `eqclient.ini` is read as TRUE
   or FALSE, which is this client's estimate; its reader is unread.
+- **Sound Realism** (`sound_realism`, 0): sets spatial reverb in 5% steps,
+  seeded by `[Options] Realism` in `eqclient.ini` when present. Music and
+  interface sounds stay dry.
 - **Combat Music** (`combat_music`, on): `CombatMusic` in `eqclient.ini`, and
-  `/combatmusic` turns it on or off. This client plays no combat music yet.
+  `/combatmusic` turns it on or off. With a Titanium installation, auto-attack
+  plays one of the installed combat themes at Music Volume. The legacy MIDI
+  fallback uses the configured SoundFont.
 
 A `nosound.txt` in the installation folder turns all sound off, as it does
 for the original client; this client takes that to silence music too.

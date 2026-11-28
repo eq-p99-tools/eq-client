@@ -11,7 +11,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
 | Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
-| Combat Music | Preference only | New feature | The option and slash command already exist. Encounter track selection and playback are missing. |
+| Combat Music | Implemented | | Titanium auto-attack requests the installation's combat track. It takes priority over zone regions and follows Music Volume. |
 | Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
 | Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
@@ -22,7 +22,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Auto Consent Guild | Missing binding | New feature | Same consent work with guild membership and server support. |
 | Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
 | Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
-| Sound Realism | Missing slider | New feature | Identify the native audible effect and map it to the mixer. A second volume slider would give the wrong behavior. |
+| Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
 | Font selector and Accept | Missing selection and apply | New feature | The client has font sizes. Changing the UI font family requires font discovery, loading and reflow. |
 | Player Trade | Missing selector | New feature | Define the selectable trade policies and how incoming offers obey them. |
 
