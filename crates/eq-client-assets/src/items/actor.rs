@@ -21,7 +21,7 @@ const MAX_ROWS: usize = 256;
 pub struct ItemEmitter {
     /// Emission origin in the same axes and units as the item's geometry.
     pub offset: [f32; 3],
-    /// Authored definition from ActorEmittersNew.edd.
+    /// Authored definition from `ActorEmittersNew.edd`.
     pub emitter: Emitter,
 }
 
