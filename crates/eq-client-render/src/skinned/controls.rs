@@ -838,6 +838,7 @@ pub(crate) fn drop_downs(
             }
             Choosing::OptionLevel(level) => {
                 if let (Some(o), Ok(index)) = (options.as_deref_mut(), u16::try_from(choice.index))
+                    && level.accepts(index)
                 {
                     o.options.set_level(level, index);
                     if level == Level::SpellParticleDensity {
