@@ -488,6 +488,12 @@ type Tracks<'w, 's> = Query<
     ),
 >;
 
+type CombatPlayback<'w> = (
+    Option<Res<'w, super::combat::CombatState>>,
+    Option<ResMut<'w, Assets<AudioSource>>>,
+    Option<ResMut<'w, Assets<SpatialSound>>>,
+);
+
 /// Loads the zone's files when the player enters it, and plays its
 /// emitters and music from where the player stands.
 #[allow(
@@ -506,11 +512,7 @@ pub(super) fn update(
     music_assets: Option<ResMut<Assets<MidiMusic>>>,
     mut voices: Voices,
     mut tracks: Tracks,
-    (combat, mut mp3_assets, mut spatial_sources): (
-        Option<Res<super::combat::CombatState>>,
-        Option<ResMut<Assets<AudioSource>>>,
-        Option<ResMut<Assets<SpatialSound>>>,
-    ),
+    (combat, mut mp3_assets, mut spatial_sources): CombatPlayback,
 ) {
     let audio = &mut *audio;
     let now = time.elapsed_secs();

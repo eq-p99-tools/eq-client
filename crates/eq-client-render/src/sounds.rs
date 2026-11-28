@@ -422,7 +422,7 @@ pub(super) fn update(
         ResMut<Assets<AudioSource>>,
         Option<ResMut<Assets<SpatialSound>>>,
     ),
-    playing: Query<(Entity, &Playing, Has<AudioSink>, Has<SpatialAudioSink>)>,
+    playing: PlayingVoices,
     listener: Query<&GlobalTransform, With<SpatialListener>>,
 ) {
     // An installation's nosound.txt silences it all (read R49-7 c).
@@ -446,25 +446,7 @@ pub(super) fn update(
     let sounds = &mut *sounds;
     let mut reading = sounds.poll_reads(&mut sources);
     let ears = listener.iter().next().map(GlobalTransform::translation);
-    let mut voices = 0;
-    let mut mp3_voices = 0;
-    for (entity, sound, started, started_spatial) in &playing {
-        let no_sink = !(started || started_spatial);
-        if sound.generation != sounds.generation {
-            commands.entity(entity).try_despawn();
-        } else if no_sink && now > sound.started_by {
-            commands.entity(entity).try_despawn();
-            if !sounds.no_output {
-                warn!("Sounds are off: there is no audio output to play them on.");
-                sounds.no_output = true;
-            }
-        } else if now > sound.until {
-            commands.entity(entity).try_despawn();
-        } else {
-            voices += 1;
-            mp3_voices += usize::from(sound.mp3);
-        }
-    }
+    let (mut voices, mut mp3_voices) = reap_voices(&mut commands, sounds, &playing, now);
     if sounds.no_output {
         sounds.asked.clear();
     }
@@ -533,6 +515,46 @@ pub(super) fn update(
         }
     }
     sounds.trim();
+}
+
+type PlayingVoices<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Playing,
+        Has<AudioSink>,
+        Has<SpatialAudioSink>,
+    ),
+>;
+
+/// Retire obsolete or finished voices and count the ones still using the mixer.
+fn reap_voices(
+    commands: &mut Commands,
+    sounds: &mut Sounds,
+    playing: &PlayingVoices,
+    now: f32,
+) -> (usize, usize) {
+    let mut voices = 0;
+    let mut mp3_voices = 0;
+    for (entity, sound, started, started_spatial) in playing {
+        let no_sink = !(started || started_spatial);
+        if sound.generation != sounds.generation {
+            commands.entity(entity).try_despawn();
+        } else if no_sink && now > sound.started_by {
+            commands.entity(entity).try_despawn();
+            if !sounds.no_output {
+                warn!("Sounds are off: there is no audio output to play them on.");
+                sounds.no_output = true;
+            }
+        } else if now > sound.until {
+            commands.entity(entity).try_despawn();
+        } else {
+            voices += 1;
+            mp3_voices += usize::from(sound.mp3);
+        }
+    }
+    (voices, mp3_voices)
 }
 
 /// How a sound plays: once, gone when done, at the volume chosen, and placed
