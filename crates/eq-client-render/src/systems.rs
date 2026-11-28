@@ -270,7 +270,9 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     crate::chat_channels::answers,
                     crate::chat_channels::autojoin,
-                ),
+                    crate::chat_channels::general::reconcile,
+                )
+                    .chain(),
                 (
                     crate::languages::command,
                     crate::languages::speak,

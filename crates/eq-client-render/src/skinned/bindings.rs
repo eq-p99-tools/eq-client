@@ -445,10 +445,12 @@ pub(super) fn hot_button(id: &str) -> Option<usize> {
 
 /// The skin's Options window checkboxes for the official client's options
 /// this client keeps, by screen ID.
-const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 14] = {
+const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 16] = {
     use eq_client_core::options::Toggle;
     [
         ("OGP_AllowAutoDuckCheckbox", Toggle::AutoDuck),
+        ("OGP_GuildInvitesCheckbox", Toggle::ReceiveGuildInvites),
+        ("OGP_Autojoin", Toggle::JoinGeneralChannels),
         ("OGP_FastItemDestroyCheckbox", Toggle::FastItemDestroy),
         ("OGP_EnvSoundsCheckbox", Toggle::EnvironmentSounds),
         ("OGP_PetWindowPopupCheckbox", Toggle::PetWindowPopup),

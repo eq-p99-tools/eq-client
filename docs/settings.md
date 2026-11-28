@@ -440,3 +440,14 @@ choices and any server-supported helm notification are separate concerns.
 Definitions, keys and defaults live in
 [`eq-client-core::qol`](../crates/eq-client-core/src/qol.rs); key bindings are
 described in [Controls](controls.md#keyboard).
+
+### Social options
+
+- **Receive Guild Invites** controls new offers to join another guild. When off,
+  the client answers those offers with a decline. Rank changes in your current
+  guild use the normal rank rules.
+- **Join General Channels** uses the installed Titanium `AutoChannels.txt`
+  rules for automatic help, class and regional channels. The client evaluates
+  the rules from your received level, class and zone, and asks the connected
+  chat server to join or leave eligible channels. The chat server reports actual
+  membership. Your saved `/autojoin` list works independently.
