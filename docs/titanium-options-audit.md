@@ -2,7 +2,7 @@
 
 Remaining differences from the installed Titanium Options window. Titanium default and Velious have the same seven stock tabs. Update these tables in the PR that implements each option. Remove completed rows and narrow partial rows to the behavior still missing.
 
-**Pending in-game checks.** On Titanium default and Velious, check picker dismissal, Colors row alignment, QoL spacing and skin switching. Verify the page scrollbar appears on overflow and can reach the marked additions. On TAKP, check the numbered Colors controls with an installed skin.
+**Pending in-game checks.** On Titanium default and Velious, check picker dismissal, Colors row alignment, QoL spacing and skin switching. Verify the page scrollbar appears on overflow and can reach the marked additions. Compare Spell and Env density, opacity and near clipping with both families visible, and check the spell caster filter. On TAKP, check the numbered Colors controls with an installed skin.
 
 **Trivial** means a local UI or binding change. **New feature** means the underlying behavior or service still needs work. **Skip** records a deliberate difference. For controls already supported and their placement, see [Settings](settings.md) and [Skin extensions](skin-extensions.md).
 
@@ -39,23 +39,6 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Advanced | Missing opener | New feature | Needs a useful set of supported renderer controls. |
 | Sky | Missing selector | New feature | Define and render the supported sky detail levels. |
 | Loading Screen | Missing selector | New feature | Implement the stock choices where corresponding loading presentations exist. |
-
-### Display → Spell
-
-| Option | Remaining difference | Rating | Work or reason |
-| --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply a saved multiplier to spell particle rendering. |
-| Filter | Missing | New feature | Select effects by caster or target according to the native modes. |
-| Density | Partial via command | New feature | The current particle-density command separates off from on. Implement the distinct active densities. |
-| Near Clip | Missing | New feature | Apply camera-distance clipping to the correct emitters. |
-
-### Display → Env
-
-| Option | Remaining difference | Rating | Work or reason |
-| --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply opacity to environment emitters independently of spells. |
-| Density | Missing | New feature | Implement the environment emission levels. |
-| Near Clip | Missing | New feature | Identify and clip the environment effect group. |
 
 ### Display → Player
 

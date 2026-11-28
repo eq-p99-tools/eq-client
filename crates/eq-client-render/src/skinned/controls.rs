@@ -21,7 +21,7 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// The Options window's sliders this client keeps settings for, with the
 /// labels that show their values, by screen ID.
-const LEVEL_SLIDERS: [(&str, &str, Level); 12] = [
+const LEVEL_SLIDERS: [(&str, &str, Level); 14] = [
     (
         "ODP_FadeDelaySlider",
         "ODP_FadeDelayValueLabel",
@@ -61,6 +61,16 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 12] = [
         "ODP_SpellParticlesOpacitySlider",
         "ODP_SpellParticlesOpacityValueLabel",
         Level::SpellParticleOpacity,
+    ),
+    (
+        "ODP_EnvironmentParticlesOpacitySlider",
+        "ODP_EnvironmentParticlesOpacityValueLabel",
+        Level::EnvironmentParticleOpacity,
+    ),
+    (
+        "ODP_ActorParticlesOpacitySlider",
+        "ODP_ActorParticlesOpacityValueLabel",
+        Level::ActorParticleOpacity,
     ),
     (UI_SCALE_SLIDER, UI_SCALE_VALUE, Level::UiScale),
     (RUN_SPEED_SLIDER, RUN_SPEED_VALUE, Level::RunSpeed),
@@ -615,11 +625,26 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
         (WindowId::Options, Some("ODP_SpellParticlesDensityCombobox")) => {
             Some(Choosing::OptionLevel(Level::SpellParticleDensity))
         }
+        (WindowId::Options, Some("ODP_EnvironmentParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::EnvironmentParticleDensity))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleDensity))
+        }
         (WindowId::Options, Some("ODP_SpellParticlesNearClipCombobox")) => {
             Some(Choosing::OptionLevel(Level::SpellParticleNearClip))
         }
+        (WindowId::Options, Some("ODP_EnvironmentParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::EnvironmentParticleNearClip))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleNearClip))
+        }
         (WindowId::Options, Some("ODP_SpellParticlesFilterCombobox")) => {
             Some(Choosing::OptionLevel(Level::SpellParticleFilter))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesFilterCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleFilter))
         }
         (WindowId::Options, Some(KEY_FILTER)) => Some(Choosing::KeyFilter),
         (WindowId::Options, Some(id)) => {
