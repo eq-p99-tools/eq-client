@@ -344,6 +344,11 @@ mod tests {
             .init_resource::<CombatText>()
             .init_resource::<Time>()
             .add_systems(Update, update);
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .qol
+            .set(eq_client_core::qol::Fix::FloatingCombatText, false);
         let number = app
             .world_mut()
             .spawn((
