@@ -7,6 +7,7 @@ use std::path::Path;
 #[derive(Resource, Default)]
 pub(crate) struct Environment {
     zone: String,
+    admission: Option<u64>,
     job: Background<Vec<Placed>>,
     emitters: Vec<Placed>,
     entered: f32,
@@ -61,6 +62,7 @@ pub(crate) fn update(
         Res<OptionsState>,
         Res<Time>,
     ),
+    online: Res<crate::online::OnlineState>,
     mut state: ResMut<Environment>,
     mut pictures: ResMut<SpellParticles>,
     camera: Query<&GlobalTransform, With<crate::OrbitCamera>>,
@@ -68,7 +70,9 @@ pub(crate) fn update(
 ) {
     let zone = scene.as_deref().map_or("", |s| s.zone_name.as_str());
     let now = time.elapsed_secs();
-    if state.zone != zone {
+    let admission = online.world().session_id();
+    if state.zone != zone || state.admission != admission {
+        state.admission = admission;
         for old in state.emitters.drain(..) {
             if let Some(drawn) = old.spray.drawn {
                 commands.entity(drawn.entity).despawn();

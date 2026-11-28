@@ -283,9 +283,9 @@ pub enum Level {
     ActorParticleDensity,
     /// Camera near clipping preset for spell particles.
     SpellParticleNearClip,
-    /// Environment particle nearclip.
+    /// Environment particle near clipping preset.
     EnvironmentParticleNearClip,
-    /// Actor particle nearclip.
+    /// Actor particle near clipping preset.
     ActorParticleNearClip,
     /// Index of the selected caster group on the Spell page.
     SpellParticleFilter,
@@ -618,8 +618,9 @@ impl Level {
         }
     }
 
-    /// Whether a file's value is one the option takes.
-    fn takes(self, value: u16) -> bool {
+    /// Whether this setting accepts the supplied value from a file or a control.
+    #[must_use]
+    pub fn accepts(self, value: u16) -> bool {
         match self {
             Self::FadeDelay | Self::FadeDuration => value <= 10000,
             Self::WindowAlpha | Self::FadeToAlpha => value <= 255,
@@ -659,7 +660,7 @@ impl Level {
         match (self, value.trim()) {
             (Self::RunSpeed, "true") => Some(110),
             (Self::RunSpeed, "false") => Some(MIN_RUN_SPEED),
-            (_, value) => value.parse().ok().filter(|n| self.takes(*n)),
+            (_, value) => value.parse().ok().filter(|n| self.accepts(*n)),
         }
     }
 }
