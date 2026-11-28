@@ -687,6 +687,27 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
     }
 }
 
+fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
+    match choosing {
+        Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
+        Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
+        Choosing::ItemDropping if combobox.choices.len() == 3 => combobox.choices.clone(),
+        Choosing::ItemDropping => ["With confirmation", "Without confirmation", "Never"]
+            .map(str::to_owned)
+            .into(),
+        Choosing::PlayerTrade if combobox.choices.len() == 3 => combobox.choices.clone(),
+        Choosing::PlayerTrade => ["Everyone", "Party members only", "No one"]
+            .map(str::to_owned)
+            .into(),
+        Choosing::BugType => crate::report_windows::category_names(),
+        Choosing::Display(kind) => kind
+            .labels()
+            .iter()
+            .map(|label| (*label).to_owned())
+            .collect(),
+    }
+}
+
 /// A drop-down: its frame, the choice in it and the button beside it.
 pub(super) fn combobox(
     window: &mut ChildSpawnerCommands,
@@ -712,30 +733,7 @@ pub(super) fn combobox(
                 choosing,
                 // The program fills the bug categories itself; this client
                 // lists them in its own words.
-                choices: match choosing {
-                    Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
-                    Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
-                    Choosing::ItemDropping if combobox.choices.len() == 3 => {
-                        combobox.choices.clone()
-                    }
-                    Choosing::ItemDropping => {
-                        ["With confirmation", "Without confirmation", "Never"]
-                            .map(str::to_owned)
-                            .into()
-                    }
-                    Choosing::PlayerTrade if combobox.choices.len() == 3 => {
-                        combobox.choices.clone()
-                    }
-                    Choosing::PlayerTrade => ["Everyone", "Party members only", "No one"]
-                        .map(str::to_owned)
-                        .into(),
-                    Choosing::BugType => crate::report_windows::category_names(),
-                    Choosing::Display(kind) => kind
-                        .labels()
-                        .iter()
-                        .map(|label| (*label).to_owned())
-                        .collect(),
-                },
+                choices: stock_choices(choosing, combobox),
                 list_height: combobox.list_height,
                 filter_labels: if matches!(choosing, Choosing::FilterMode(Some(_))) {
                     combobox.choices.clone()
@@ -900,24 +898,13 @@ pub(crate) fn drop_downs(
             commands.entity(list).despawn();
             continue;
         }
-        let mut chosen = drop_down.choosing;
-        if let Choosing::FilterMode(category) = chosen
-            && let Some((s, online)) = selected.as_deref().zip(online.as_deref())
-        {
-            let category = category.unwrap_or(s.filter);
-            chosen = Choosing::FilterMode(Some(category));
-            drop_down.choices = category
-                .modes(online.world().generation())
-                .into_iter()
-                .map(|mode| super::filters::mode_label(&drop_down.filter_labels, mode).to_owned())
-                .collect();
-        }
-        if chosen == Choosing::Font {
-            let Some(fonts) = fonts.as_deref() else {
-                continue;
-            };
-            drop_down.choices.clone_from(&fonts.families);
-        }
+        let Some(chosen) = choices_for_open(
+            &mut drop_down,
+            selected.as_deref().zip(online.as_deref()),
+            fonts.as_deref(),
+        ) else {
+            continue;
+        };
         let list = open_choices(
             &mut commands,
             &mut art,
@@ -927,6 +914,30 @@ pub(crate) fn drop_downs(
         );
         drop_down.open = Some(list);
     }
+}
+
+fn choices_for_open(
+    drop_down: &mut DropDown,
+    source: Option<(&super::option_lists::Selection, &crate::online::OnlineState)>,
+    fonts: Option<&theme::FontChoice>,
+) -> Option<Choosing> {
+    let mut chosen = drop_down.choosing;
+    if let Choosing::FilterMode(category) = chosen
+        && let Some((s, online)) = source
+    {
+        let category = category.unwrap_or(s.filter);
+        chosen = Choosing::FilterMode(Some(category));
+        drop_down.choices = category
+            .modes(online.world().generation())
+            .into_iter()
+            .map(|mode| super::filters::mode_label(&drop_down.filter_labels, mode).to_owned())
+            .collect();
+    }
+    if chosen == Choosing::Font {
+        let fonts = fonts?;
+        drop_down.choices.clone_from(&fonts.families);
+    }
+    Some(chosen)
 }
 
 fn open_choices(
