@@ -151,7 +151,7 @@ pub enum Toggle {
     InspectOthers,
     /// Receive offers to join another guild.
     ReceiveGuildInvites,
-    /// Join channels from the installed Titanium AutoChannels rules.
+    /// Join channels from the installed Titanium `AutoChannels` rules.
     JoinGeneralChannels,
     /// Use cheaper model animation at a distance.
     LevelOfDetail,
@@ -845,9 +845,9 @@ pub struct Options {
     pub actor_particle_density: u16,
     /// Camera near clipping preset for spell particles.
     pub spell_particle_near_clip: u16,
-    /// Environment particle near_clip.
+    /// Environment particle near clipping preset.
     pub environment_particle_near_clip: u16,
-    /// Actor particle near_clip.
+    /// Actor particle near clipping preset.
     pub actor_particle_near_clip: u16,
     /// Index of the selected caster group on the Spell page.
     pub spell_particle_filter: u16,
