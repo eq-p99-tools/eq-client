@@ -1,5 +1,4 @@
-- Add an opt-in Better Water setting (off by default, a stated departure
-  from the original client): water and lava surfaces flow smoothly,
+- Better Water gives water and lava surfaces smooth motion,
   water is see-through and bends what lies under it, mirrors nearby
   posts, walls and shores, reflects the sky at a glance, casts rippling
   light on the floor below, glints in the sun, darkens with depth and

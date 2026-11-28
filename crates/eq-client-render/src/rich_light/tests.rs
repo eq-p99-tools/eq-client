@@ -170,6 +170,7 @@ fn set(app: &mut App, on: bool) {
 #[allow(clippy::too_many_lines)] // The whole round trip, on and off.
 fn rich_lighting_swaps_the_zone_in_and_out_whole() {
     let (mut app, mesh, material) = palace();
+    set(&mut app, false);
     // Off, the zone draws as the engine does: nothing changes hands.
     app.update();
     app.update();
@@ -505,6 +506,11 @@ fn an_animated_surface_takes_each_frames_material_without_changing_any() {
 #[test]
 fn a_water_surface_is_drawn_rich_unless_better_water_dresses_it() {
     let (mut app, mesh, material) = palace();
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::BetterWater, false);
     let water = app
         .world_mut()
         .spawn((
