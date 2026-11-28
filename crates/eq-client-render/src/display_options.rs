@@ -136,9 +136,10 @@ mod tests {
 
     #[test]
     fn model_lod_bias_changes_only_distant_remote_pose_frequency() {
-        let mut settings = Presentation::default();
-        settings.lod = true;
-        settings.lod_bias = 10;
+        let mut options = eq_client_core::options::Options::default();
+        options.set(eq_client_core::options::Toggle::LevelOfDetail, true);
+        options.set_level(eq_client_core::options::Level::LodBias, 10);
+        let settings = options.presentation;
         assert!(pose_interval(Some(&settings), Some(120.0)) > 1.0 / 30.0);
         let mut high_bias = settings;
         high_bias.lod_bias = 100;

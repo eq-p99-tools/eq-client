@@ -24,8 +24,10 @@ impl UiFont {
         if name.len() > 128 || name.chars().any(char::is_control) {
             return None;
         }
-        let mut font = Self::default();
-        font.len = u8::try_from(name.len()).ok()?;
+        let mut font = Self {
+            len: u8::try_from(name.len()).ok()?,
+            ..Self::default()
+        };
         font.bytes[..name.len()].copy_from_slice(name.as_bytes());
         Some(font)
     }
