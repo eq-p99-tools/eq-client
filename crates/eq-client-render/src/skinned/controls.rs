@@ -10,7 +10,7 @@ use crate::options::OptionsState;
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::RelativeCursorPosition};
 use eq_client_assets::sidl::{Combobox, Listbox, Slider};
-use eq_client_core::options::Level;
+use eq_client_core::options::{DisplayChoice, Level, UiFont};
 
 /// The quality-of-life page's interface scale slider and the label that shows its
 /// value, cut from the skin's own.
@@ -21,7 +21,7 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// The Options window's sliders this client keeps settings for, with the
 /// labels that show their values, by screen ID.
-const LEVEL_SLIDERS: [(&str, &str, Level); 15] = [
+const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
     (
         "ODP_FadeDelaySlider",
         "ODP_FadeDelayValueLabel",
@@ -71,6 +71,11 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 15] = [
         "ODP_ActorParticlesOpacitySlider",
         "ODP_ActorParticlesOpacityValueLabel",
         Level::ActorParticleOpacity,
+    ("ODP_GammaSlider", "ODP_GammaValueLabel", Level::Gamma),
+    (
+        "ODP_LODBiasSlider",
+        "ODP_LODBiasSliderValueLabel",
+        Level::LodBias,
     ),
     (UI_SCALE_SLIDER, UI_SCALE_VALUE, Level::UiScale),
     (RUN_SPEED_SLIDER, RUN_SPEED_VALUE, Level::RunSpeed),
@@ -120,6 +125,11 @@ pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
             .iter()
             .find(|(slider, _, _)| *slider == id)
             .map(|(_, _, level)| Sets::Level(*level)),
+        WindowId::AdvancedDisplay => match id {
+            "ADOW_ActorClipPlaneSlider" => Some(Sets::Level(Level::ActorClipPlane)),
+            "ADOW_ShadowClipPlaneSlider" => Some(Sets::Level(Level::ShadowClipPlane)),
+            _ => None,
+        },
         WindowId::Quantity => (id == QUANTITY_SLIDER).then_some(Sets::Quantity),
         _ => None,
     }
@@ -575,6 +585,8 @@ pub(crate) enum Choosing {
     /// Stock dropdown whose selected index is stored in the character options.
     OptionLevel(Level),
     ItemDropping,
+    Display(DisplayChoice),
+    Font,
     FilterMode(Option<eq_client_core::filters::FilterCategory>),
     /// The bug report's category.
     BugType,
@@ -624,6 +636,17 @@ impl DropDown {
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
     match (owner, id) {
         (WindowId::Options, Some("OGP_ItemDroppingCombobox")) => Some(Choosing::ItemDropping),
+        (WindowId::Options, Some("OGP_FontSelector")) => Some(Choosing::Font),
+        (WindowId::Options, Some("ODP_SkyCombobox")) => Some(Choosing::Display(DisplayChoice::Sky)),
+        (WindowId::Options, Some("ODP_LoadScreenCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::LoadingScreen))
+        }
+        (WindowId::AdvancedDisplay, Some("ADOW_SkyReflectionSizeCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+        }
+        (WindowId::AdvancedDisplay, Some("ADOW_SkyUpdateIntervalCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::SkyUpdateInterval))
+        }
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
         }
@@ -697,6 +720,12 @@ pub(super) fn combobox(
                             .into()
                     }
                     Choosing::BugType => crate::report_windows::category_names(),
+                    Choosing::Font => Vec::new(),
+                    Choosing::Display(kind) => kind
+                        .labels()
+                        .iter()
+                        .map(|label| (*label).to_owned())
+                        .collect(),
                 },
                 list_height: combobox.list_height,
                 filter_labels: if matches!(choosing, Choosing::FilterMode(Some(_))) {
@@ -772,7 +801,10 @@ pub(crate) fn drop_downs(
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
     (options, selected, online): super::option_lists::ChoiceData,
     mut filter: ResMut<KeyFilter>,
-    mut reports: ResMut<crate::report_windows::ReportWindows>,
+    (mut reports, mut fonts): (
+        ResMut<crate::report_windows::ReportWindows>,
+        Option<ResMut<theme::FontChoice>>,
+    ),
 ) {
     let mut options = options;
     for (interaction, choice) in &choices {
@@ -816,6 +848,20 @@ pub(crate) fn drop_downs(
             }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
             Choosing::BugType => reports.bug.category = choice.index,
+            Choosing::Display(kind) => {
+                if let Some(options) = options.as_deref_mut() {
+                    options.options.presentation.select(kind, choice.index);
+                }
+            }
+            Choosing::Font => {
+                if let Some(fonts) = fonts.as_deref_mut() {
+                    fonts.pending = UiFont::named(if choice.index == 0 {
+                        ""
+                    } else {
+                        &choice.choice
+                    });
+                }
+            }
         }
         if let Ok((_, _, mut drop_down, _)) = drop_downs.get_mut(choice.drop_down)
             && let Some(list) = drop_down.open.take()
@@ -842,6 +888,12 @@ pub(crate) fn drop_downs(
                 .into_iter()
                 .map(|mode| super::filters::mode_label(&drop_down.filter_labels, mode).to_owned())
                 .collect();
+        }
+        if chosen == Choosing::Font {
+            let Some(fonts) = fonts.as_deref() else {
+                continue;
+            };
+            drop_down.choices.clone_from(&fonts.families);
         }
         let list = open_choices(
             &mut commands,
@@ -888,9 +940,12 @@ fn open_choices(
             } else {
                 UiRect::ZERO
             },
-            overflow: Overflow::clip(),
+            overflow: Overflow::scroll_y(),
             ..default()
         },
+        ScrollPosition::default(),
+        super::ScrolledView,
+        crate::windows::pointer::TakesWheel,
         GlobalZIndex(100),
         ChildOf(entity),
     ));
@@ -989,6 +1044,7 @@ pub(crate) fn show_choices(
     ),
     filter: Res<KeyFilter>,
     reports: Res<crate::report_windows::ReportWindows>,
+    fonts: Option<Res<theme::FontChoice>>,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {
@@ -1030,6 +1086,20 @@ pub(crate) fn show_choices(
                 .clone()
                 .or_else(|| drop_down.choices.last().cloned()),
             Choosing::BugType => Some(reports.bug.category().name().to_owned()),
+            Choosing::Display(kind) => options.as_deref().and_then(|options| {
+                drop_down
+                    .choices
+                    .get(options.options.presentation.selected(kind))
+                    .cloned()
+            }),
+            Choosing::Font => options.as_deref().map(|options| {
+                let active = options.options.presentation.ui_font;
+                let name = fonts
+                    .as_deref()
+                    .and_then(|fonts| fonts.pending)
+                    .unwrap_or(active);
+                theme::font_caption(&name).to_owned()
+            }),
         }
         .unwrap_or_default();
         for child in children {
@@ -1766,7 +1836,7 @@ mod tests {
         );
         assert_eq!(
             slider_sets(Some("ODP_GammaSlider"), WindowId::Options),
-            None
+            Some(Sets::Level(Level::Gamma))
         );
         assert_eq!(
             slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Inventory),
@@ -1783,14 +1853,32 @@ mod tests {
         ));
         assert!(matches!(
             value_label("ODP_GammaValueLabel", WindowId::Options),
-            Some(ValueLabel::Blank)
+            Some(ValueLabel::Shows(Level::Gamma))
         ));
         assert!(value_label("ODP_GammaLabel", WindowId::Options).is_none());
         assert_eq!(
             choosing(Some(KEY_FILTER), WindowId::Options),
             Some(Choosing::KeyFilter)
         );
-        assert_eq!(choosing(Some("ODP_SkyCombobox"), WindowId::Options), None);
+        assert_eq!(
+            choosing(Some("ODP_SkyCombobox"), WindowId::Options),
+            Some(Choosing::Display(DisplayChoice::Sky))
+        );
+        assert_eq!(
+            choosing(
+                Some("ADOW_SkyReflectionSizeCombobox"),
+                WindowId::AdvancedDisplay
+            ),
+            Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+        );
+        assert_eq!(
+            slider_sets(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
+            Some(Sets::Level(Level::ActorClipPlane))
+        );
+        assert_eq!(
+            choosing(Some("OGP_FontSelector"), WindowId::Options),
+            Some(Choosing::Font)
+        );
         assert_eq!(
             choosing(Some("BugTypes"), WindowId::BugReport),
             Some(Choosing::BugType)

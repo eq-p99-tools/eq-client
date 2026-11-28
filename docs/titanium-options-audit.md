@@ -6,6 +6,10 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 **Trivial** means a local UI or binding change. **New feature** means the underlying behavior or service still needs work. **Skip** records a deliberate difference. For controls already supported and their placement, see [Settings](settings.md) and [Skin extensions](skin-extensions.md).
 
+**Pending display checks.** In default and Velious, exercise the live font selector, gamma, sky, LOD and clipping, and verify saved values after restarting. Compare shadows and Advanced Lighting in equivalent outdoor and interior views. Compare Better Water reflections across sizes and intervals, and check Loading Screen on admission and zoning. Verify measured pacing with the existing Max FPS cap in a window and in borderless fullscreen.
+
+**Remaining native detail.** The renderer uses its own directional sky gradient and cloud layers. Correspondence to the original client's zone-authored sky recipes, Advanced Lighting path and native LOD thresholds remains unverified.
+
 ## General
 
 | Option | Remaining difference | Rating | Work or reason |
@@ -23,20 +27,13 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
 | Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
 | Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
-| Font selector and Accept | Missing selection and apply | New feature | The client has font sizes. Changing the UI font family requires font discovery, loading and reflow. |
 | Player Trade | Missing selector | New feature | Define the selectable trade policies and how incoming offers obey them. |
 
 ## Display
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Level of Detail | Missing binding | New feature | Implement or identify a model-detail policy with a visible effect. |
-| LOD Bias | Missing slider | New feature | Needs the same working detail-selection policy. |
-| Gamma | Missing slider | New feature | Add calibrated output adjustment. Zone lighting math alone does not implement a user gamma control. |
 | Video Modes | No exclusive display-mode dialog | Skip | Resizing the window sets its size. Borderless fullscreen follows the desktop mode. The in-game Max FPS control sets the frame cap independently. |
-| Advanced | Missing opener | New feature | Needs a useful set of supported renderer controls. |
-| Sky | Missing selector | New feature | Define and render the supported sky detail levels. |
-| Loading Screen | Missing selector | New feature | Implement the stock choices where corresponding loading presentations exist. |
 
 ### Display → Player
 
@@ -60,18 +57,12 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Shadows | Missing stock control | New feature | Torch Shadows handles one player light. Stock scene shadow scope needs a separate renderer policy. |
 | Water swap | Missing stock control | Skip | No equivalent legacy rendering path has been identified. Keep Better Water as its own option. |
 | Vertex shaders | Missing | Skip | The modern renderer requires shaders. |
 | Pixel shaders 1.1 | Missing | Skip | No selectable DirectX 8 shader-model path. |
 | Pixel shaders 1.4 | Missing | Skip | Same obsolete hardware path. |
 | Pixel shaders 2.0 | Missing | Skip | Same obsolete hardware path. |
-| Actor clip plane | Missing slider | New feature | Entity loading distance already exists. Verify drawing, culling and reload behavior before binding it as actor clipping. |
-| Shadow clip plane | Missing slider | New feature | Requires a supported shadow-distance policy. |
-| Sky reflection size | Missing selector | New feature | Requires configurable reflection resolution in a supported water/render path. |
-| Sky update interval | Missing selector | New feature | Requires configurable reflection/sky update scheduling. |
 | Card features list | Missing | Skip | A historical GPU capability checklist would describe the wrong graphics API. |
-| Advanced lighting | Missing stock control | New feature | Establish which native lighting changes it controls. Rich Lighting is a separate visual departure. |
 
 ## Mouse
 

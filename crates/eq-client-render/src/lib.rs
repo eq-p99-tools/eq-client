@@ -64,6 +64,7 @@ mod daylight;
 mod device_pixels;
 mod dialogs;
 mod disciplines;
+mod display_options;
 mod display_report;
 mod doors;
 mod duel;
@@ -582,6 +583,7 @@ pub fn run(
         info!(build, "Client build identity");
     }
     theme::install_font(&mut app, installed_client);
+    theme::install_font_options(&mut app);
     app.add_systems(
         Startup,
         (
@@ -595,6 +597,7 @@ pub fn run(
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     frame_limit::install(&mut app);
+    display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
     attention::install(&mut app);
     if let Some(size) = window_size {

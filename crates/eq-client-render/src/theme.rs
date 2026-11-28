@@ -14,7 +14,7 @@ use bevy::{
     ecs::system::EntityCommands,
     prelude::*,
 };
-use eq_client_core::combat::ConColor;
+use eq_client_core::{combat::ConColor, options::UiFont};
 use std::path::{Path, PathBuf};
 
 // Surfaces, from the back.
@@ -233,6 +233,117 @@ pub(crate) fn install_font(app: &mut App, client: eq_client_assets::ui::Installe
         && let Err(error) = fonts.insert(BOLD_FONT.id(), font)
     {
         warn!("Could not install the bold font: {error}");
+    }
+}
+
+const DEFAULT_FONT_CAPTION: &str = "Client default";
+
+/// System families accepted by the font selector, and its unapplied choice.
+#[derive(Resource)]
+pub(crate) struct FontChoice {
+    pub(crate) families: Vec<String>,
+    pub(crate) pending: Option<UiFont>,
+}
+
+#[derive(Component)]
+pub(crate) struct ApplyFont;
+
+#[derive(Component)]
+pub(crate) struct CurrentFont;
+
+#[derive(Component)]
+struct OriginalFont(bevy::text::FontSource);
+
+pub(crate) fn font_caption(font: &UiFont) -> &str {
+    if font.name().is_empty() {
+        DEFAULT_FONT_CAPTION
+    } else {
+        font.name()
+    }
+}
+
+pub(crate) fn install_font_options(app: &mut App) {
+    let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+    let mut families: Vec<_> = fonts
+        .collection
+        .family_names()
+        .filter(|name| !name.is_empty() && UiFont::named(name).is_some())
+        .map(str::to_owned)
+        .collect();
+    families.sort_unstable();
+    families.dedup();
+    families.insert(0, DEFAULT_FONT_CAPTION.to_owned());
+    app.insert_resource(FontChoice {
+        families,
+        pending: None,
+    })
+    .add_systems(
+        Update,
+        accept_font
+            .in_set(crate::Stage::Present)
+            .after(crate::skinned::drop_downs),
+    )
+    .add_systems(PostUpdate, draw_fonts.before(bevy::ui::UiSystems::Content));
+}
+
+#[allow(clippy::needless_pass_by_value)] // Systems take value wrappers.
+fn accept_font(
+    mut options: ResMut<crate::options::OptionsState>,
+    mut fonts: ResMut<FontChoice>,
+    session: Res<crate::online::OnlineState>,
+    mut last_admission: Local<Option<u64>>,
+    buttons: Query<&Interaction, (With<ApplyFont>, Changed<Interaction>)>,
+) {
+    let admission = session.world().session_id();
+    if *last_admission != admission {
+        *last_admission = admission;
+        fonts.pending = None;
+    }
+    if buttons.iter().any(|state| *state == Interaction::Pressed)
+        && let Some(font) = fonts.pending.take()
+    {
+        options.options.presentation.ui_font = font;
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)] // Systems take value wrappers.
+fn draw_fonts(
+    mut commands: Commands,
+    options: Res<crate::options::OptionsState>,
+    selection: Res<FontChoice>,
+    mut fonts: Query<(Entity, &mut TextFont, Option<&OriginalFont>)>,
+    mut current: Query<&mut Text, With<CurrentFont>>,
+) {
+    let selected = options.options.presentation.ui_font;
+    let name = selected.name();
+    let active = !name.is_empty() && selection.families.iter().any(|family| family == name);
+    let shown = if active { selected } else { UiFont::default() };
+    for mut text in &mut current {
+        let caption = font_caption(&shown);
+        if text.0 != caption {
+            caption.clone_into(&mut text.0);
+        }
+    }
+    let default = bevy::text::FontSource::default();
+    for (entity, mut font, original) in &mut fonts {
+        if !active {
+            if let Some(original) = original {
+                font.font = original.0.clone();
+                commands.entity(entity).remove::<OriginalFont>();
+            }
+            continue;
+        }
+        if original.is_none() {
+            if font.font != default && font.font != bevy::text::FontSource::Handle(BOLD_FONT) {
+                continue;
+            }
+            commands
+                .entity(entity)
+                .insert(OriginalFont(font.font.clone()));
+        }
+        if !matches!(&font.font, bevy::text::FontSource::Family(current) if current == name) {
+            font.font = name.into();
+        }
     }
 }
 

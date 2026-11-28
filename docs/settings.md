@@ -126,6 +126,12 @@ and step it with `click("filter", "<kind>")`, by the kind's stable name
 ## Display and audio
 
 Display → Max FPS changes the in-game frame cap in both a resizable window and borderless fullscreen. Windows supplies the display resolution and refresh rate. Options also provides Far Clip Plane and Mouselook Sensitivity.
+
+Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of Detail reduces distant actors' skeletal update rate. LOD Bias increases the distance at which they retain their normal rate. Sky offers a flat background, a directional daytime gradient, or the gradient with drifting cloud layers. Loading Screen offers Loading Art or a blank cover, both timed to the same zone admission and loading steps.
+
+Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
+
+General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
 The frame cap starts from the installed `eqclient.ini` `MaxFPS`, or 60 if absent;
 `--max-fps` overrides it, and the character's saved Options choice takes priority.
 Zero leaves pacing to vsync. `--camera-distance` sets the initial distance;

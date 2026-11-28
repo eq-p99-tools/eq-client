@@ -456,8 +456,13 @@ pub(super) fn update(
     let fallback_confirmation = !skinned.has(WindowId::Confirmation);
     let skinned = skinned.has(WindowId::CharacterSelect);
     let showing = preview.showing();
+    let mode = options
+        .options
+        .presentation
+        .selected(eq_client_core::options::DisplayChoice::LoadingScreen);
+    let revision = screen.revision();
     let signature = format!(
-        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{status}:{:?}",
+        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{status}:{mode}:{revision}:{:?}",
         online.selection.as_ref().map(|s| (
             s.id,
             s.selected,
@@ -490,7 +495,7 @@ pub(super) fn update(
     // the list kept from before is never shown, being one the server has not
     // sent (inferred, 6.331).
     if online.selection.as_ref().is_none_or(Selection::entering) {
-        crate::loading::cover(&mut commands, &screen, Root, Display::Flex);
+        crate::loading::cover(&mut commands, &screen, Root, Display::Flex, mode);
     } else {
         let line = character_line(online.selection.as_ref(), &messages);
         spawn(

@@ -207,6 +207,8 @@ pub(super) struct Carried(usize);
 #[derive(Resource, Default)]
 pub(super) struct RichState {
     active: bool,
+    /// The regular terrain shader needs the sun shadow map, without adding lights.
+    shadows_only: bool,
     /// The zone has no sky: the base holds all its light.
     interior: bool,
     /// The zone the materials below belong to.
@@ -452,9 +454,20 @@ pub(super) fn gather(
         && qol.on(eq_client_core::qol::Fix::RichLighting)
         && lighting::in_scene(scene.as_deref(), world);
     state.interior = state.active && world.sky().is_some_and(|sky| sky.sky == 0);
+    let presentation = options.options.presentation;
+    state.shadows_only = !state.active
+        && presentation.shadows
+        && presentation.shadow_clip > 0
+        && lighting::in_scene(scene.as_deref(), world)
+        && world.sky().is_some_and(|sky| sky.sky != 0);
     state.torch_shadows = qol.on(eq_client_core::qol::Fix::TorchShadows);
     let outdoors = if state.interior { 0.0 } else { 1.0 };
-    state.limits = Vec4::new(tuning.light_cap, outdoors, 0.0, 0.0);
+    state.limits = Vec4::new(
+        tuning.light_cap,
+        outdoors,
+        f32::from(u8::from(state.shadows_only)),
+        0.0,
+    );
     let zone = scene.as_ref().map_or("", |scene| scene.zone.as_str());
     if state.zone != zone {
         zone.clone_into(&mut state.zone);
@@ -521,15 +534,16 @@ pub(super) fn swap(
         .options
         .qol
         .on(eq_client_core::qol::Fix::BetterWater);
+    let draws_with_shader = state.active || state.shadows_only;
     for (entity, Parked(material), water) in &parked {
-        if !state.active || (water && better_water) {
+        if !draws_with_shader || (water && better_water) {
             commands
                 .entity(entity)
                 .insert(MeshMaterial3d(material.clone()))
                 .remove::<(Parked, MeshMaterial3d<RichMaterial>)>();
         }
     }
-    if !state.active {
+    if !draws_with_shader {
         return;
     }
     let state = &mut *state;
@@ -823,12 +837,40 @@ pub(super) fn grade(
     state: Res<RichState>,
     tuning: Res<Tuning>,
     mut camera: Query<(Entity, &mut Tonemapping, Has<Bloom>), With<OrbitCamera>>,
-    mut suns: Query<&mut DirectionalLight, With<crate::daylight::Sun>>,
+    options: Option<Res<OptionsState>>,
+    mut suns: Query<
+        (
+            &mut DirectionalLight,
+            Option<&mut bevy::light::CascadeShadowConfig>,
+        ),
+        With<crate::daylight::Sun>,
+    >,
 ) {
-    let sun_shadow = !state.active || tuning.sun_shadow;
-    for mut sun in &mut suns {
+    let (enabled, clip) = options.as_deref().map_or((true, 100), |options| {
+        let presentation = options.options.presentation;
+        (presentation.shadows, presentation.shadow_clip)
+    });
+    let sun_shadow = enabled && clip > 0 && (!state.active || tuning.sun_shadow);
+    let maximum_distance = (f32::from(clip) * 2.0).max(2.0);
+    for (mut sun, cascade) in &mut suns {
         if sun.shadow_maps_enabled != sun_shadow {
             sun.shadow_maps_enabled = sun_shadow;
+        }
+        if let Some(mut cascade) = cascade
+            && cascade
+                .bounds
+                .last()
+                .is_none_or(|last| (last - maximum_distance).abs() > 0.01)
+        {
+            let defaults = bevy::light::CascadeShadowConfigBuilder::default();
+            *cascade = bevy::light::CascadeShadowConfigBuilder {
+                maximum_distance,
+                first_cascade_far_bound: defaults
+                    .first_cascade_far_bound
+                    .min(maximum_distance / 2.0),
+                ..defaults
+            }
+            .build();
         }
     }
     // The tone curve only where the base holds all the light: outdoors it

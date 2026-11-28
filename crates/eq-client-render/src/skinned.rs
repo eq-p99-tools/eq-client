@@ -109,6 +109,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Effects => "EQUI_BuffWindow.xml",
         WindowId::ShortEffects => "EQUI_ShortDurationBuffWindow.xml",
         WindowId::Options => "EQUI_OptionsWindow.xml",
+        WindowId::AdvancedDisplay => "EQUI_AdvancedDisplayOptionsWnd.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
@@ -1255,6 +1256,7 @@ fn behave(
             skin(),
         )),
         Does::SkinBrowser(action) => drawn.insert((Button, action, skin())),
+        Does::AcceptFont => drawn.insert((Button, crate::theme::ApplyFont, skin())),
         Does::ReloadKeys => drawn.insert((Button, crate::keys::bindings::ReloadDefaults, skin())),
         Does::ScreenMode(full) => {
             drawn.insert((Button, crate::window_mode::SetFullscreen(full), skin()))
@@ -1554,6 +1556,7 @@ fn caption(
         | Does::SkinBrowser(_)
         | Does::ReloadKeys
         | Does::ScreenMode(_)
+        | Does::AcceptFont
         | Does::ResetColors
         | Does::OutlineTracked
         | Does::Option(_)
@@ -2431,6 +2434,19 @@ fn label(
     );
     // The player's own name in the trade window, lit once they click Trade.
     let trader = owner == WindowId::Trade && name == "TRDW_MyName";
+    if (owner, name) == (WindowId::Options, "OGP_CurrentFont") {
+        aligned_in(
+            window,
+            label_node(label, inside),
+            label.align,
+            (
+                crate::theme::CurrentFont,
+                theme::text("", font(label.font), theme::INK_BRIGHT),
+            ),
+            None::<reflow::Geometry>,
+        );
+        return;
+    }
     let named = window_label(owner, name);
     // The Training window's practice points and the coins the player carries.
     let counted = training_label(owner, name);
@@ -4378,10 +4394,20 @@ mod tests {
             does("ODP_ShowHelmCheckbox", WindowId::Options),
             Some(Does::Option(Toggle::ShowHelm))
         ));
-        // What this client does not keep yet is greyed out, and of the two
-        // window-mode buttons the skin stacks, only fullscreen shows.
         assert!(matches!(
             does("ODP_LevelOfDetailCheckbox", WindowId::Options),
+            Some(Does::Option(Toggle::LevelOfDetail))
+        ));
+        assert!(matches!(
+            does("ODP_AdvancedButton", WindowId::Options),
+            Some(Does::Toggles(WindowId::AdvancedDisplay))
+        ));
+        assert!(matches!(
+            does("ADOW_ShadowsCheckbox", WindowId::AdvancedDisplay),
+            Some(Does::Option(Toggle::SceneShadows))
+        ));
+        assert!(matches!(
+            does("ADOW_WaterSwapCheckbox", WindowId::AdvancedDisplay),
             Some(Does::Nothing)
         ));
         assert!(matches!(
