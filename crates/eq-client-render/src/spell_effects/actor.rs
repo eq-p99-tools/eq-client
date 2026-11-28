@@ -67,6 +67,7 @@ impl HeldEffects {
 
 type Held<'w, 's> =
     Query<'w, 's, (&'static Mounted, &'static Visibility), With<crate::character::HeldItem>>;
+type Models<'w, 's> = (Bodies<'w, 's>, Held<'w, 's>, TransformHelper<'w, 's>);
 type ActorFrame<'w> = (
     Res<'w, crate::online::OnlineState>,
     Res<'w, crate::ViewerSettings>,
@@ -79,9 +80,7 @@ pub(crate) fn update(
     mut commands: Commands,
     (online, settings, options, time): ActorFrame,
     (mut effects, mut pictures): (ResMut<HeldEffects>, ResMut<SpellParticles>),
-    bodies: Bodies,
-    items: Held,
-    poses: TransformHelper,
+    (bodies, items, poses): Models,
     camera: Query<&GlobalTransform, With<crate::OrbitCamera>>,
     (mut meshes, mut materials, mut images): Drawing,
 ) {
@@ -307,6 +306,48 @@ mod tests {
         tick(&mut world);
         assert_eq!(world.resource::<HeldEffects>().items.len(), 0);
         assert!(world.get_entity(replacement).is_ok());
+    }
+
+    #[test]
+    fn actor_particle_filter_and_near_clip_use_the_owner_and_camera() {
+        let (mut world, root) = scene();
+        let item = mount(&mut world, root);
+        // The draw origin is 4 units from the camera after its EQPT offset.
+        world.get_mut::<Transform>(item).unwrap().translation.x = 3.0;
+        world.entity_mut(root).remove::<crate::Player>();
+        world
+            .entity_mut(root)
+            .insert(crate::entities::RemoteEntity::new(9, None, 6.0));
+        testing::spawn_entry(
+            &mut world.resource_mut::<OnlineState>(),
+            9,
+            testing::pet(9, 0),
+        );
+
+        world
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .actor_particle_near_clip = 3;
+        tick(&mut world);
+        let is_drawn = |world: &World| {
+            world.resource::<HeldEffects>().items[&item][0]
+                .spray
+                .drawn
+                .is_some()
+        };
+        assert!(!is_drawn(&world));
+        world
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .actor_particle_near_clip = 0;
+        tick(&mut world);
+        assert!(is_drawn(&world));
+        world
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .actor_particle_filter = 0;
+        tick(&mut world);
+        assert_eq!(world.resource::<HeldEffects>().items.len(), 0);
     }
 
     #[test]
