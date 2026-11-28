@@ -71,6 +71,7 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
         "ODP_ActorParticlesOpacitySlider",
         "ODP_ActorParticlesOpacityValueLabel",
         Level::ActorParticleOpacity,
+    ),
     ("ODP_GammaSlider", "ODP_GammaValueLabel", Level::Gamma),
     (
         "ODP_LODBiasSlider",
@@ -587,6 +588,8 @@ pub(crate) enum Choosing {
     ItemDropping,
     Display(DisplayChoice),
     Font,
+    /// Which incoming player trade requests to take.
+    PlayerTrade,
     FilterMode(Option<eq_client_core::filters::FilterCategory>),
     /// The bug report's category.
     BugType,
@@ -647,6 +650,7 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
         (WindowId::AdvancedDisplay, Some("ADOW_SkyUpdateIntervalCombobox")) => {
             Some(Choosing::Display(DisplayChoice::SkyUpdateInterval))
         }
+        (WindowId::Options, Some("OGP_PlayerTradeCombobox")) => Some(Choosing::PlayerTrade),
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
         }
@@ -719,6 +723,12 @@ pub(super) fn combobox(
                             .map(str::to_owned)
                             .into()
                     }
+                    Choosing::PlayerTrade if combobox.choices.len() == 3 => {
+                        combobox.choices.clone()
+                    }
+                    Choosing::PlayerTrade => ["Everyone", "Party members only", "No one"]
+                        .map(str::to_owned)
+                        .into(),
                     Choosing::BugType => crate::report_windows::category_names(),
                     Choosing::Display(kind) => kind
                         .labels()
@@ -844,6 +854,19 @@ pub(crate) fn drop_downs(
                     if level == Level::SpellParticleDensity {
                         commands.insert_resource(crate::local_settings::ParticleDensity::default());
                     }
+                }
+            }
+            Choosing::PlayerTrade => {
+                use eq_client_core::exchange::PlayerTrade;
+                if let Some(options) = options.as_deref_mut()
+                    && let Some(policy) = [
+                        PlayerTrade::Everyone,
+                        PlayerTrade::PartyOnly,
+                        PlayerTrade::NoOne,
+                    ]
+                    .get(choice.index)
+                {
+                    options.options.player_trade = *policy;
                 }
             }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
@@ -1080,6 +1103,15 @@ pub(crate) fn show_choices(
                         index.unwrap_or_else(|| state.options.level(level)),
                     ))
                     .cloned()
+            }),
+            Choosing::PlayerTrade => options.as_deref().and_then(|s| {
+                use eq_client_core::exchange::PlayerTrade;
+                let n = match s.options.player_trade {
+                    PlayerTrade::Everyone => 0,
+                    PlayerTrade::PartyOnly => 1,
+                    PlayerTrade::NoOne => 2,
+                };
+                drop_down.choices.get(n).cloned()
             }),
             Choosing::KeyFilter => filter
                 .0

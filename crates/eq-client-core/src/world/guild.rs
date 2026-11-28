@@ -65,6 +65,24 @@ impl ClientWorld {
         self.auto_split
     }
 
+    /// The server profile's corpse auto-consent value, where it was reported.
+    #[must_use]
+    pub const fn corpse_auto_consent(
+        &self,
+        audience: crate::corpses::ConsentAudience,
+    ) -> Option<bool> {
+        self.corpse_auto_consent[audience.index()]
+    }
+
+    /// The preference last sent on this visit, which carries no server acknowledgement.
+    #[must_use]
+    pub const fn requested_auto_consent(
+        &self,
+        audience: crate::corpses::ConsentAudience,
+    ) -> Option<bool> {
+        self.requested_auto_consent[audience.index()]
+    }
+
     /// `/played`'s fields from the latest Titanium profile, and when the
     /// profile came: the program adds a played minute each minute after it
     /// (0x422526, read R49-8 a).

@@ -474,7 +474,7 @@ pub(super) fn schedule(app: &mut App) {
                     )
                         .chain(),
                     (logs::write, logs::trace_lines).chain(),
-                    options::tell_session,
+                    (options::tell_session, options::corpse_auto_consent).chain(),
                 ),
                 (outbox::show, inventory::say_refusals),
                 (hud::action_bar::cast_window, hud::action_bar::update),

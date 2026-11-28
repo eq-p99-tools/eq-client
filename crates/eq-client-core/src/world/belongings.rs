@@ -128,7 +128,10 @@ impl ClientWorld {
     pub(super) fn exchange_news(&mut self, update: &ExchangeUpdate, changes: &mut Changes) {
         if self.zone.trade.exchange(update) {
             changes.trade = true;
-            if let ExchangeUpdate::Busy { .. } = update {
+            // Policy reasons are reported once by the exchange owner.
+            if let ExchangeUpdate::Busy { reason, .. } = update
+                && !matches!(reason, Some(0x62 | 0x63))
+            {
                 changes
                     .notices
                     .push(Notice::GiveRefused("They are busy".into()));

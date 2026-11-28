@@ -21,13 +21,12 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
 | Use Tell Windows | Missing binding | New feature | Detachable chat tabs exist. Automatically routing tells into individual conversations requires additional behavior. |
 | Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit a rank-training request from a script. The AA purchase window and its confirmation flow still need implementation. |
-| Auto Consent Group | Missing binding | New feature | Establish the group-specific corpse consent setting and its server update. |
-| Auto Consent Raid | Missing binding | New feature | Same consent work with raid membership and server support. |
-| Auto Consent Guild | Missing binding | New feature | Same consent work with guild membership and server support. |
+| Auto Consent Group | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
+| Auto Consent Raid | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
+| Auto Consent Guild | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
 | Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
 | Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
 | Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
-| Player Trade | Missing selector | New feature | Define the selectable trade policies and how incoming offers obey them. |
 
 ## Display
 

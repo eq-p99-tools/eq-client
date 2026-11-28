@@ -5,6 +5,7 @@
 
 use crate::{
     Capability,
+    exchange::PlayerTrade,
     food::AutoEat,
     movement::RunSpeedMultiplier,
     names::ShowNames,
@@ -72,6 +73,7 @@ const TRACK_FILTER: &str = "track_filter";
 const TRACK_PLAYERS: &str = "track_players";
 /// The name a file keeps [`Options::channel_autojoin`] under.
 const CHANNEL_AUTOJOIN: &str = "channel_autojoin";
+const PLAYER_TRADE: &str = "player_trade";
 
 /// An option the player turns on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -761,6 +763,8 @@ pub struct Options {
     pub inspect_others: bool,
     /// See [`Toggle::ReceiveGuildInvites`].
     pub receive_guild_invites: bool,
+    /// Which incoming player trade requests to take.
+    pub player_trade: PlayerTrade,
     /// See [`Toggle::JoinGeneralChannels`].
     pub join_general_channels: bool,
     /// Which quality-of-life fixes are on ([`Toggle::Qol`]).
@@ -907,6 +911,7 @@ impl Default for Options {
             spell_effects: true,
             inspect_others: true,
             receive_guild_invites: true,
+            player_trade: PlayerTrade::Everyone,
             join_general_channels: false,
             qol,
             show_names: ShowNames::Everything,
@@ -1257,6 +1262,15 @@ impl Options {
                     .map_or(NoSafeDrop::Ask, NoSafeDrop::from_saved);
                 continue;
             }
+            if key.trim() == PLAYER_TRADE {
+                options.player_trade = match value.trim() {
+                    "everyone" => PlayerTrade::Everyone,
+                    "party_only" => PlayerTrade::PartyOnly,
+                    "no_one" => PlayerTrade::NoOne,
+                    _ => options.player_trade,
+                };
+                continue;
+            }
             if key.trim() == CHANNEL_AUTOJOIN {
                 options.channel_autojoin = AutoJoin::new(value);
                 continue;
@@ -1374,6 +1388,14 @@ impl Options {
         let _ = writeln!(text, "{TRACK_SORT} = {}", self.track_sort.word());
         let _ = writeln!(text, "{TRACK_FILTER} = {}", self.track_filter.0);
         let _ = writeln!(text, "{TRACK_PLAYERS} = {}", self.track_players.word());
+        let trade = match self.player_trade {
+            PlayerTrade::Everyone => "everyone",
+            PlayerTrade::PartyOnly => "party_only",
+            PlayerTrade::NoOne => "no_one",
+        };
+        for part in [PLAYER_TRADE, " = ", trade, "\n"] {
+            text.push_str(part);
+        }
         if let Some(list) = &self.channel_autojoin {
             for part in [CHANNEL_AUTOJOIN, " = ", list.as_str(), "\n"] {
                 text.push_str(part);
@@ -1665,6 +1687,26 @@ mod tests {
         options.set(Toggle::Qol(Fix::SkipModifiedFood), false);
         assert_eq!(options.auto_eat(), AutoEat::Anything);
         assert!(!options.get(Toggle::Qol(Fix::SkipModifiedFood)));
+    }
+
+    #[test]
+    fn social_preferences_round_trip_in_character_options() {
+        for policy in [
+            PlayerTrade::Everyone,
+            PlayerTrade::PartyOnly,
+            PlayerTrade::NoOne,
+        ] {
+            let expected = Options {
+                player_trade: policy,
+                receive_guild_invites: false,
+                join_general_channels: true,
+                ..Options::default()
+            };
+            assert_eq!(
+                Options::read(&expected.text(), Options::default()),
+                expected
+            );
+        }
     }
 
     #[test]

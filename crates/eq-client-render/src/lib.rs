@@ -422,6 +422,14 @@ fn seed_official_options(
                 option_defaults.set(toggle, on);
             }
         }
+        use eq_client_core::exchange::PlayerTrade;
+        if let Some(mode) = official.player_trade {
+            option_defaults.player_trade = match mode {
+                0 => PlayerTrade::NoOne,
+                1 => PlayerTrade::PartyOnly,
+                _ => PlayerTrade::Everyone,
+            };
+        }
         // Only a race and gender the file names is seeded; one it lacks
         // stays unset, so the server's mask decides it (read R49-44 a).
         for (&(_, race, gender), said) in eq_client_assets::ui::LUCLIN_MODEL_KEYS
