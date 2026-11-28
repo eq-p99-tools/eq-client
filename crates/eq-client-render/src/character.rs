@@ -581,7 +581,7 @@ pub(super) fn animate(
     let measuring = bevy::log::tracing::enabled!(bevy::log::Level::DEBUG);
     let lod = options
         .as_deref()
-        .map(|options| options.options.presentation);
+        .map(|options| &options.options.presentation);
     let eye = camera.single().ok().map(|camera| camera.translation);
     for (transform, mut character, overhead, remote, own, corpse) in &mut characters {
         let id = remote.map(|entity| entity.id).or_else(|| {
