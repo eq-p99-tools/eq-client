@@ -147,6 +147,10 @@ pub enum Toggle {
     /// missing). It gates only the player's own right-click inspects, not
     /// answering others'. This client keeps it per character.
     InspectOthers,
+    /// Receive offers to join another guild.
+    ReceiveGuildInvites,
+    /// Join channels from the installed Titanium AutoChannels rules.
+    JoinGeneralChannels,
     /// A quality-of-life setting, on the Options window's quality-of-life
     /// page, which only this client has.
     Qol(Fix),
@@ -155,7 +159,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 18] = [
+    pub const OFFICIAL: [Self; 20] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -177,6 +181,8 @@ impl Toggle {
         Self::CombatMusic,
         Self::SpellEffects,
         Self::InspectOthers,
+        Self::ReceiveGuildInvites,
+        Self::JoinGeneralChannels,
     ];
 
     /// Every toggle, in the order a file lists them: the official client's,
@@ -209,6 +215,8 @@ impl Toggle {
             Self::CombatMusic => "combat_music",
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
+            Self::ReceiveGuildInvites => "receive_guild_invites",
+            Self::JoinGeneralChannels => "join_general_channels",
             Self::Qol(fix) => fix.key(),
         }
     }
@@ -236,6 +244,8 @@ impl Toggle {
             | Self::CombatMusic
             | Self::SpellEffects
             | Self::InspectOthers => None,
+            Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
+            Self::JoinGeneralChannels => Some(Capability::ChatChannels),
             Self::Qol(fix) => fix.needs(),
         }
     }
@@ -688,6 +698,10 @@ pub struct Options {
     pub spell_effects: bool,
     /// See [`Toggle::InspectOthers`].
     pub inspect_others: bool,
+    /// See [`Toggle::ReceiveGuildInvites`].
+    pub receive_guild_invites: bool,
+    /// See [`Toggle::JoinGeneralChannels`].
+    pub join_general_channels: bool,
     /// Which quality-of-life fixes are on ([`Toggle::Qol`]).
     pub qol: qol::Settings,
     /// How much of a player's name shows over their head, as `/shownames`
@@ -829,6 +843,8 @@ impl Default for Options {
             combat_music: true,
             spell_effects: true,
             inspect_others: true,
+            receive_guild_invites: true,
+            join_general_channels: false,
             qol,
             show_names: ShowNames::Everything,
             loot_no_drop: LootNoDrop::Ask,
@@ -906,6 +922,8 @@ impl Options {
             Toggle::CombatMusic => self.combat_music,
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
+            Toggle::ReceiveGuildInvites => self.receive_guild_invites,
+            Toggle::JoinGeneralChannels => self.join_general_channels,
             Toggle::Qol(fix) => self.qol.on(fix),
         }
     }
@@ -931,6 +949,8 @@ impl Options {
             Toggle::CombatMusic => &mut self.combat_music,
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
+            Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
+            Toggle::JoinGeneralChannels => &mut self.join_general_channels,
             Toggle::Qol(fix) => {
                 self.qol.set(fix, on);
                 return;

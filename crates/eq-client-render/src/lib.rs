@@ -404,6 +404,8 @@ fn seed_official_options(
             (Toggle::EnvironmentSounds, official.env_sounds),
             (Toggle::CombatMusic, official.combat_music),
             (Toggle::InspectOthers, official.inspect_others),
+            (Toggle::ReceiveGuildInvites, official.guild_invites),
+            (Toggle::JoinGeneralChannels, official.autojoin_help),
             // A music volume of 0 is silent; another value leaves music on,
             // its scale unread [I].
             (

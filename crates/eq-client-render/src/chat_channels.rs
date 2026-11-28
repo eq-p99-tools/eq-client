@@ -34,6 +34,7 @@
 //!   server." instead: an always-on quality-of-life departure that only adds
 //!   what the player would otherwise have to guess (reviewer Q3).
 use super::chat::{ChatState, Said};
+pub(super) mod general;
 use crate::outbox::{self, Outbox};
 use bevy::prelude::*;
 use eq_client_core::{Capability, ClientCommand};
@@ -262,23 +263,7 @@ pub(super) fn autojoin(
     if ups == 0 || !world.chat_link_up() {
         return;
     }
-    let playing = crate::profile_files::playing(world);
-    let official = settings
-        .as_ref()
-        .and_then(|settings| settings.0.official_settings());
-    let character = official.as_ref().and_then(|official| {
-        let playing = playing.as_ref()?;
-        official.channel_autojoin(&playing.character, &playing.world)
-    });
-    let defaults = official.and_then(|official| official.options().channel_autojoin);
-    let ours = options
-        .as_ref()
-        .and_then(|options| options.of(playing.as_ref()).channel_autojoin);
-    let Some(list) = autojoin_list(
-        ours.as_ref().map(eq_client_core::options::AutoJoin::as_str),
-        character,
-        defaults,
-    ) else {
+    let Some(list) = saved_autojoin(world, settings.as_deref(), options.as_deref()) else {
         return;
     };
     chat.history.push(super::chat::system_line(
@@ -291,6 +276,26 @@ pub(super) fn autojoin(
         text: format!("/join {list}"),
         created: stamp.created,
     });
+}
+
+fn saved_autojoin(
+    world: &eq_client_core::world::ClientWorld,
+    settings: Option<&crate::ViewerSettings>,
+    options: Option<&crate::options::OptionsState>,
+) -> Option<String> {
+    let playing = crate::profile_files::playing(world);
+    let official = settings.and_then(|settings| settings.0.official_settings());
+    let character = official.as_ref().and_then(|official| {
+        let playing = playing.as_ref()?;
+        official.channel_autojoin(&playing.character, &playing.world)
+    });
+    let defaults = official.and_then(|official| official.options().channel_autojoin);
+    let ours = options.and_then(|options| options.of(playing.as_ref()).channel_autojoin);
+    autojoin_list(
+        ours.as_ref().map(eq_client_core::options::AutoJoin::as_str),
+        character,
+        defaults,
+    )
 }
 
 #[cfg(test)]

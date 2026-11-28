@@ -10,20 +10,18 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Receive Guild Invites | Missing binding | New feature | Receiving an invitation is separate from saving and honoring an invitation policy. Verify who enforces the preference. |
 | Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
 | Combat Music | Preference only | New feature | The option and slash command already exist. Encounter track selection and playback are missing. |
 | Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
 | Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
 | Use Tell Windows | Missing binding | New feature | Detachable chat tabs exist. Automatically routing tells into individual conversations requires additional behavior. |
-| Fast AA Purchase | Missing binding | New feature | Requires a working AA purchase/confirmation path for the active server dialect. |
-| Join General Channels | Missing binding | New feature | Implement or verify automatic channel enrollment on login and how failures are shown. |
+| Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit a rank-training request from a script. The AA purchase window and its confirmation flow still need implementation. |
 | Auto Consent Group | Missing binding | New feature | Establish the group-specific corpse consent setting and its server update. |
 | Auto Consent Raid | Missing binding | New feature | Same consent work with raid membership and server support. |
 | Auto Consent Guild | Missing binding | New feature | Same consent work with guild membership and server support. |
-| Fast Advanced Merchant Purchase | Missing binding | New feature | Verify alternate-currency purchases and their confirmation rules. Ordinary coin sales are a different path. |
-| Fast Leadership Purchase | Missing binding | New feature | Requires leadership ability purchase and confirmation support. |
+| Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
+| Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
 | Sound Realism | Missing slider | New feature | Identify the native audible effect and map it to the mixer. A second volume slider would give the wrong behavior. |
 | Font selector and Accept | Missing selection and apply | New feature | The client has font sizes. Changing the UI font family requires font discovery, loading and reflow. |
 | Player Trade | Missing selector | New feature | Define the selectable trade policies and how incoming offers obey them. |

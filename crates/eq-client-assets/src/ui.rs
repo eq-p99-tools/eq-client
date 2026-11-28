@@ -1139,6 +1139,11 @@ pub trait OfficialSettings {
         None
     }
 
+    /// The installed Titanium client's automatic help-channel rules, where present.
+    fn auto_channels(&self) -> Option<String> {
+        None
+    }
+
     /// The account and world the official login screen last used.
     fn login(&self) -> LoginMemory {
         LoginMemory::default()
@@ -1310,6 +1315,10 @@ impl OfficialSettings for Titanium<'_> {
         .ok()
     }
 
+    fn auto_channels(&self) -> Option<String> {
+        std::fs::read_to_string(self.0.join("AutoChannels.txt")).ok()
+    }
+
     fn channel_autojoin(&self, character: &str, world: &str) -> Option<String> {
         if !plain_name(character) || !plain_name(world) {
             return None;
@@ -1445,6 +1454,10 @@ pub struct OfficialOptions {
     /// none of its own: `ChannelAutoJoin` in `[Defaults]` (read R49-12 c),
     /// as written. The program's default is `NONE`.
     pub channel_autojoin: Option<String>,
+    /// Titanium's `[Options] GuildInvites` switch.
+    pub guild_invites: Option<bool>,
+    /// Titanium's `[Defaults] AutojoinHelp` switch.
+    pub autojoin_help: Option<bool>,
 }
 
 /// The `[Defaults]` keys the official client takes its Luclin model choice
@@ -1532,6 +1545,8 @@ fn options_from_ini(text: &str) -> OfficialOptions {
             .and_then(|mask| mask.trim().parse().ok()),
         track_players: ini_value(text, "Defaults", "TrackPlayers")
             .and_then(|word| word.trim().chars().next()),
+        guild_invites: flag("Options", "GuildInvites"),
+        autojoin_help: flag("Defaults", "AutojoinHelp"),
         channel_autojoin: ini_value(text, "Defaults", "ChannelAutoJoin")
             .map(|list| list.trim().to_owned()),
     }
@@ -2498,6 +2513,8 @@ LookSpring=1
                 track_filter: None,
                 track_players: None,
                 channel_autojoin: None,
+                guild_invites: None,
+                autojoin_help: None,
             }
         );
         assert_eq!(options_from_ini(""), OfficialOptions::default());
