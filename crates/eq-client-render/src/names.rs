@@ -64,6 +64,13 @@ pub(crate) fn request(
     }
 }
 
+fn visible_head(
+    (transform, Overhead(top), visibility): (&Transform, &Overhead, Option<&Visibility>),
+) -> Option<Vec3> {
+    (visibility != Some(&Visibility::Hidden))
+        .then(|| transform.transform_point(Vec3::Y * *top) + Vec3::Y * ABOVE_HEAD)
+}
+
 /// Draws a name over the player's head and every drawn spawn's, and takes
 /// away those of spawns gone or hidden by the options.
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)] // Bevy system parameters.
@@ -151,11 +158,8 @@ pub(crate) fn update(
         // (where the model is left out too) or behind a wall. How far the
         // program draws names is unread (recording checklist 6.342).
         let place = camera.and_then(|(camera, view, projection)| {
-            let (transform, Overhead(top), visibility) = roots.get(root).ok()?;
-            let above = transform.transform_point(Vec3::Y * *top) + Vec3::Y * ABOVE_HEAD;
-            if visibility == Some(&Visibility::Hidden)
-                || projection
-                    .is_some_and(|projection| crate::camera::past_far(projection, view, above))
+            let above = visible_head(roots.get(root).ok()?)?;
+            if projection.is_some_and(|projection| crate::camera::past_far(projection, view, above))
                 || behind_geometry(geometry, view.translation, above)
             {
                 return None;
