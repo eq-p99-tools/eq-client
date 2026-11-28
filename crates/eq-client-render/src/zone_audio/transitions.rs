@@ -47,6 +47,7 @@ fn world_with_theme() -> (App, Receiver<ClientCommand>) {
         .insert_resource(Messages::parse("EQST0002\n0 0\n12370 On.\n12371 Off.\n"))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)))
         .init_resource::<ViewerSettings>()
+        .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<OptionsState>()
         .init_resource::<CombatState>()
         .init_resource::<ChatState>()
