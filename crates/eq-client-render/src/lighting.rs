@@ -33,6 +33,7 @@ enum Colouring {
     White,
     /// By the engine's sum at these inputs, or, with Rich Lighting, by the
     /// base alone, which the GPU's per-pixel lights add to (`rich_light`).
+    /// The final flag records whether the native-style dynamic passes are on.
     Lit(BaseInputs, bool, bool),
 }
 
