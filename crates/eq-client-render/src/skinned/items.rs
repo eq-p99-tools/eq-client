@@ -304,6 +304,7 @@ pub(crate) const fn framed_while_open(id: WindowId) -> bool {
             | WindowId::CastBar
             | WindowId::Breath
             | WindowId::Options
+            | WindowId::AdvancedDisplay
             | WindowId::Training
             | WindowId::Skills
             | WindowId::LoadSkin

@@ -264,6 +264,14 @@ pub(crate) fn font_caption(font: &UiFont) -> &str {
 
 pub(crate) fn install_font_options(app: &mut App) {
     let mut fonts = app.world_mut().resource_mut::<bevy::text::FontCx>();
+    let system = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("windir"))
+        .map(|directory| PathBuf::from(directory).join("Fonts"));
+    let user = std::env::var_os("LOCALAPPDATA")
+        .map(|directory| PathBuf::from(directory).join("Microsoft/Windows/Fonts"));
+    fonts
+        .collection
+        .load_fonts_from_paths(system.into_iter().chain(user));
     let mut families: Vec<_> = fonts
         .collection
         .family_names()
@@ -442,5 +450,63 @@ mod tests {
                 .all(|pair| pair[1].smaller() == Some(pair[0]))
         );
         assert_eq!(Size::Caption.smaller(), None);
+    }
+}
+
+#[cfg(test)]
+mod font_options_tests {
+    use super::*;
+
+    #[test]
+    fn staged_ui_font_reflows_default_and_bold_only_after_accept_and_restores_on_reset() {
+        let mut app = App::new();
+        let face = UiFont::named("Segoe UI").unwrap();
+        app.init_resource::<crate::options::OptionsState>()
+            .insert_resource(crate::online::OnlineState::new(false))
+            .insert_resource(FontChoice {
+                families: vec![DEFAULT_FONT_CAPTION.to_owned(), face.name().to_owned()],
+                pending: Some(face),
+            })
+            .add_systems(Update, (accept_font, draw_fonts).chain());
+        let regular = app.world_mut().spawn(font(Size::Small)).id();
+        let bold = app.world_mut().spawn(bold_font(Size::Small)).id();
+        let custom_source = bevy::text::FontSource::Monospace;
+        let custom = app
+            .world_mut()
+            .spawn(TextFont {
+                font: custom_source.clone(),
+                ..default()
+            })
+            .id();
+        let accept = app.world_mut().spawn((ApplyFont, Interaction::None)).id();
+        let font_source =
+            |app: &App, entity| app.world().get::<TextFont>(entity).unwrap().font.clone();
+        app.update();
+        assert_eq!(
+            font_source(&app, regular),
+            bevy::text::FontSource::default()
+        );
+        app.world_mut()
+            .entity_mut(accept)
+            .insert(Interaction::Pressed);
+        app.update();
+        assert_eq!(font_source(&app, regular), face.name().into());
+        assert_eq!(font_source(&app, bold), face.name().into());
+        assert_eq!(font_source(&app, custom), custom_source);
+
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .presentation
+            .ui_font = UiFont::default();
+        app.update();
+        assert_eq!(
+            font_source(&app, regular),
+            bevy::text::FontSource::default()
+        );
+        assert_eq!(
+            font_source(&app, bold),
+            bevy::text::FontSource::Handle(BOLD_FONT)
+        );
     }
 }

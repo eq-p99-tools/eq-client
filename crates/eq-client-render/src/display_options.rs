@@ -112,7 +112,7 @@ fn clip_actors(
 
 /// Distant actors use a coarser skeletal update. The animation clock and
 /// gesture selection continue on every frame; own/preview poses stay at 30 Hz.
-pub(super) fn pose_interval(presentation: Option<Presentation>, distance: Option<f32>) -> f32 {
+pub(super) fn pose_interval(presentation: Option<&Presentation>, distance: Option<f32>) -> f32 {
     let reduced = presentation
         .filter(|presentation| presentation.lod)
         .zip(distance)
@@ -136,18 +136,14 @@ mod tests {
 
     #[test]
     fn model_lod_bias_changes_only_distant_remote_pose_frequency() {
-        let settings = Presentation {
-            lod: true,
-            lod_bias: 10,
-            ..default()
-        };
-        assert!(pose_interval(Some(settings), Some(120.0)) > 1.0 / 30.0);
-        let high_bias = Presentation {
-            lod_bias: 100,
-            ..settings
-        };
+        let mut settings = Presentation::default();
+        settings.lod = true;
+        settings.lod_bias = 10;
+        assert!(pose_interval(Some(&settings), Some(120.0)) > 1.0 / 30.0);
+        let mut high_bias = settings;
+        high_bias.lod_bias = 100;
         for (settings, distance) in [(settings, None), (high_bias, Some(120.0))] {
-            assert!((pose_interval(Some(settings), distance) - 1.0 / 30.0).abs() < f32::EPSILON);
+            assert!((pose_interval(Some(&settings), distance) - 1.0 / 30.0).abs() < f32::EPSILON);
         }
     }
 }
