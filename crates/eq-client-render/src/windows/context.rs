@@ -164,7 +164,9 @@ mod tests {
                     inverse_scale_factor: 1.0,
                     ..default()
                 },
+                Node::default(),
                 UiGlobalTransform::default(),
+                InheritedVisibility::VISIBLE,
             )
         };
         let frame = app
