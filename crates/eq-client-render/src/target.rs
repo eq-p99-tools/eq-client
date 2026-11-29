@@ -1,5 +1,6 @@
 //! Target selection never moves, attacks, casts, or sends chat.
 mod door_click;
+mod help;
 pub(super) mod marker;
 pub(super) mod picking;
 mod world_drop;
@@ -449,6 +450,14 @@ pub(super) fn input(
                 // current target, with no line and nothing sent (R44).
                 Choice::Spawn(id, _) if refused_by_body(&online, id) => {}
                 Choice::Spawn(id, _) => {
+                    if left_click
+                        && options
+                            .as_ref()
+                            .is_some_and(|state| state.options.target_click_help)
+                        && let Some(messages) = messages.as_deref()
+                    {
+                        help::describe(online.world(), id, messages, &mut chat);
+                    }
                     // An NPC clicked with an item on the cursor is asked to
                     // take it, as well as targeted.
                     if let Err(super::give::OfferFailure::Refused(refusal)) =

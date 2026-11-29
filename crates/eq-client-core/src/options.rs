@@ -149,6 +149,14 @@ pub enum Toggle {
     /// missing). It gates only the player's own right-click inspects, not
     /// answering others'. This client keeps it per character.
     InspectOthers,
+    /// Open contextual action menus from a window.
+    ContextMenus,
+    /// Open private conversations in separate windows.
+    TellWindows,
+    /// Describe a target and its available interaction when clicked.
+    TargetClickHelp,
+    /// Keep window placements when a different skin loads.
+    KeepSkinLayout,
     /// Receive offers to join another guild.
     ReceiveGuildInvites,
     /// Join channels from the installed Titanium `AutoChannels` rules.
@@ -167,7 +175,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 23] = [
+    pub const OFFICIAL: [Self; 27] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -189,6 +197,10 @@ impl Toggle {
         Self::CombatMusic,
         Self::SpellEffects,
         Self::InspectOthers,
+        Self::ContextMenus,
+        Self::TellWindows,
+        Self::TargetClickHelp,
+        Self::KeepSkinLayout,
         Self::ReceiveGuildInvites,
         Self::JoinGeneralChannels,
         Self::LevelOfDetail,
@@ -226,6 +238,10 @@ impl Toggle {
             Self::CombatMusic => "combat_music",
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
+            Self::ContextMenus => "context_menus",
+            Self::TellWindows => "tell_windows",
+            Self::TargetClickHelp => "target_click_help",
+            Self::KeepSkinLayout => "keep_skin_layout",
             Self::ReceiveGuildInvites => "receive_guild_invites",
             Self::JoinGeneralChannels => "join_general_channels",
             Self::LevelOfDetail => "level_of_detail",
@@ -260,6 +276,10 @@ impl Toggle {
             | Self::InspectOthers
             | Self::LevelOfDetail
             | Self::SceneShadows
+            | Self::ContextMenus
+            | Self::TellWindows
+            | Self::TargetClickHelp
+            | Self::KeepSkinLayout
             | Self::AdvancedLighting => None,
             Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
             Self::JoinGeneralChannels => Some(Capability::ChatChannels),
@@ -761,6 +781,14 @@ pub struct Options {
     pub spell_effects: bool,
     /// See [`Toggle::InspectOthers`].
     pub inspect_others: bool,
+    /// See [`Toggle::ContextMenus`].
+    pub context_menus: bool,
+    /// See [`Toggle::TellWindows`].
+    pub tell_windows: bool,
+    /// See [`Toggle::TargetClickHelp`].
+    pub target_click_help: bool,
+    /// See [`Toggle::KeepSkinLayout`].
+    pub keep_skin_layout: bool,
     /// See [`Toggle::ReceiveGuildInvites`].
     pub receive_guild_invites: bool,
     /// Which incoming player trade requests to take.
@@ -910,6 +938,10 @@ impl Default for Options {
             combat_music: true,
             spell_effects: true,
             inspect_others: true,
+            context_menus: true,
+            tell_windows: true,
+            target_click_help: false,
+            keep_skin_layout: true,
             receive_guild_invites: true,
             player_trade: PlayerTrade::Everyone,
             join_general_channels: false,
@@ -992,6 +1024,10 @@ impl Options {
             Toggle::CombatMusic => self.combat_music,
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
+            Toggle::ContextMenus => self.context_menus,
+            Toggle::TellWindows => self.tell_windows,
+            Toggle::TargetClickHelp => self.target_click_help,
+            Toggle::KeepSkinLayout => self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => self.receive_guild_invites,
             Toggle::JoinGeneralChannels => self.join_general_channels,
             Toggle::LevelOfDetail => self.presentation.lod,
@@ -1022,6 +1058,10 @@ impl Options {
             Toggle::CombatMusic => &mut self.combat_music,
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
+            Toggle::ContextMenus => &mut self.context_menus,
+            Toggle::TellWindows => &mut self.tell_windows,
+            Toggle::TargetClickHelp => &mut self.target_click_help,
+            Toggle::KeepSkinLayout => &mut self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
             Toggle::JoinGeneralChannels => &mut self.join_general_channels,
             Toggle::LevelOfDetail => &mut self.presentation.lod,

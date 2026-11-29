@@ -127,12 +127,65 @@ struct TabView {
     /// log.
     cleared: u64,
 }
+fn tell_peer(line: &ChatLine) -> Option<&str> {
+    match line.channel {
+        ChannelName::Tell => line.sender.as_deref(),
+        ChannelName::TellEcho => line.target.as_deref(),
+        _ => None,
+    }
+}
+
 impl ChatState {
+    fn editor_line(&self, text: &str) -> String {
+        match self.groups.conversation(self.groups.owner()) {
+            Some((peer, _)) if !text.trim_start().starts_with('/') && !text.trim().is_empty() => {
+                format!("/tell {peer} {text}")
+            }
+            _ => text.to_owned(),
+        }
+    }
+
+    fn close_group(&mut self, id: WindowId) {
+        if self.groups.owner() == id && self.groups.conversation(id).is_some() {
+            self.draft.clear();
+        }
+        self.groups.close(id);
+        self.tell_views.remove(&id);
+        self.recall.retain(|window| window != id);
+    }
+
+    fn close_tells(&mut self) {
+        if self.groups.conversation(self.groups.owner()).is_some() {
+            self.draft.clear();
+        }
+        self.groups.close_tells();
+        self.tell_views.clear();
+        self.recall.retain(|id| self.groups.contains(id));
+    }
+
+    fn view_mut(&mut self, id: WindowId, tab: ChatTab) -> &mut TabView {
+        if self.groups.conversation(id).is_some() {
+            self.tell_views.entry(id).or_default()
+        } else {
+            self.views.entry(tab).or_default()
+        }
+    }
+
+    fn view(&self, id: WindowId, tab: ChatTab) -> TabView {
+        if self.groups.conversation(id).is_some() {
+            self.tell_views.get(&id)
+        } else {
+            self.views.get(&tab)
+        }
+        .copied()
+        .unwrap_or_default()
+    }
+
     /// Clears the tab's view, as `/clearchat` clears the active chat window
     /// (read R49-22c, 0x46b082); the history keeps its lines.
     pub(super) fn clear_view(&mut self, tab: ChatTab) {
         let newest = self.history.lines(tab).last().map_or(0, |(id, _)| *id);
-        self.views.entry(tab).or_default().cleared = newest;
+        self.view_mut(self.groups.owner(), tab).cleared = newest;
     }
 
     /// The newest line `/clearchat` hid from the tab, for tests.
@@ -162,6 +215,8 @@ pub(super) struct ChatState {
     /// The smaller admission-scoped index exposed in script reports.
     script_link_messages: VecDeque<(u64, u64)>,
     pub(crate) groups: Groups,
+    tell_windows: bool,
+    tell_views: BTreeMap<WindowId, TabView>,
     views: BTreeMap<ChatTab, TabView>,
     pub hovered: bool,
     /// A `/target Name` request waiting for target selection to resolve it.
@@ -471,6 +526,12 @@ impl ChatState {
                 self.hear_tongue(&mut line, world, &sender);
             }
         }
+        if self.tell_windows
+            && let Some(peer) = tell_peer(&line)
+        {
+            self.groups
+                .open_tell(peer, self.history.revision().saturating_add(1));
+        }
         let linked = line.source == Source::Server
             && !line.message.text.is_empty()
             && !line.message.item_links.is_empty();
@@ -550,6 +611,7 @@ impl ChatState {
         self.forget_admission();
         self.clear_link_scope();
         self.guild_motd = None;
+        self.close_tells();
         self.recall.clear();
         // The windows' languages last the session (read R49-4 (a)).
         self.languages.clear();
@@ -627,6 +689,8 @@ impl ChatState {
             received_links: _,
             script_link_messages: _,
             groups: _,
+            tell_windows: _,
+            tell_views: _,
             views: _,
             hovered: _,
             log_toggle: _,
@@ -1009,10 +1073,10 @@ pub(super) fn close_groups(
     escape: Res<crate::escape::Escape>,
 ) {
     for CloseGroup(id) in buttons.iter() {
-        state.groups.close(*id);
+        state.close_group(*id);
     }
     if let crate::escape::Escape::Close(id @ WindowId::ChatGroup(_)) = *escape {
-        state.groups.close(id);
+        state.close_group(id);
     }
 }
 
@@ -1440,7 +1504,7 @@ pub(super) fn input(
         .extend(claimed.into_iter().map(|index| ids[index]));
     for Latest(id) in latest.iter() {
         if let Some(tab) = state.groups.active(*id) {
-            state.views.entry(tab).or_default().follow = true;
+            state.view_mut(*id, tab).follow = true;
         }
     }
     if wheel.pixels != 0.0
@@ -1453,7 +1517,7 @@ pub(super) fn input(
     {
         let maximum =
             ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
-        let view = state.views.entry(active).or_default();
+        let view = state.view_mut(group(marker), active);
         if view.follow {
             view.offset = maximum;
         }
@@ -1669,6 +1733,12 @@ pub(super) fn follow_options(
     options: Res<super::options::OptionsState>,
     mut state: ResMut<ChatState>,
 ) {
+    if state.tell_windows != options.options.tell_windows {
+        state.tell_windows = options.options.tell_windows;
+        if !state.tell_windows {
+            state.close_tells();
+        }
+    }
     let says = !options.options.qol.on(Fix::QuietRepeats);
     if state.refusals.says_repeats != says {
         state.refusals.says_repeats = says;
@@ -1761,12 +1831,25 @@ pub(super) fn refresh(
     ),
 ) {
     let revision = state.history.revision();
-    let ChatState { groups, views, .. } = &mut *state;
+    let ChatState {
+        groups,
+        views,
+        tell_views,
+        ..
+    } = &mut *state;
     for (_, _, _, marker, node) in &contents {
         if node.is_some_and(ComputedNode::is_empty) {
             continue;
         }
-        let Some(group) = groups.get(group(marker)) else {
+        let id = group(marker);
+        if groups.conversation(id).is_some() {
+            let view = tell_views.entry(id).or_default();
+            if view.follow {
+                view.seen = revision;
+            }
+            continue;
+        }
+        let Some(group) = groups.get(id) else {
             continue;
         };
         let Some(active) = group.active else { continue };
@@ -1790,6 +1873,12 @@ pub(super) fn refresh(
         };
         if color.0 != wanted {
             color.0 = wanted;
+        }
+        if let Some((peer, _)) = state.groups.conversation(*id) {
+            if text.0 != peer {
+                peer.clone_into(&mut text.0);
+            }
+            continue;
         }
         let seen = state.views.get(tab).copied().unwrap_or_default().seen;
         let unread = state.history.unread(*tab, seen);
@@ -1865,7 +1954,8 @@ pub(super) fn refresh(
             content.times = times;
             content.tab = None;
         }
-        let cleared = state.views.get(&active).map_or(0, |view| view.cleared);
+        let id = group(marker);
+        let cleared = state.view(id, active).cleared;
         if content.cleared != cleared {
             content.cleared = cleared;
             content.tab = None;
@@ -1882,7 +1972,15 @@ pub(super) fn refresh(
         };
         content.revision = revision;
         let mut lines = state.history.arrivals(active);
-        lines.retain(|arrival| arrival.id > cleared);
+        let conversation = state.groups.conversation(id);
+        lines.retain(|arrival| {
+            arrival.id > cleared
+                && conversation.is_none_or(|(peer, first)| {
+                    arrival.id >= first
+                        && tell_peer(arrival.line)
+                            .is_some_and(|name| name.eq_ignore_ascii_case(peer))
+                })
+        });
         // A line reads in its log's words, which tell the player's own
         // speech from others'.
         let player = online
@@ -2028,7 +2126,7 @@ fn submit_draft(
         }
         if state.draft.has_links() {
             let world = online.world();
-            let wire = state.draft.encoded();
+            let wire = state.editor_line(&state.draft.encoded());
             let active = state
                 .groups
                 .active(state.groups.owner())
@@ -2061,7 +2159,7 @@ fn submit_draft(
             outbox.send(world, ClientCommand::SendChat(message))?;
             return Ok(());
         }
-        let line = state.draft.text().trim().to_owned();
+        let line = state.editor_line(state.draft.text().trim());
         let active = state
             .groups
             .active(state.groups.owner())
@@ -2075,7 +2173,8 @@ fn submit_draft(
             // newest line; a line sent says nothing more.
             typing.composing = false;
             if let Some(active) = state.groups.active(state.groups.owner()) {
-                state.views.entry(active).or_default().follow = true;
+                let owner = state.groups.owner();
+                state.view_mut(owner, active).follow = true;
             }
         }
         // The draft stays, to mend and send again. Each line typed is
@@ -3174,8 +3273,7 @@ pub(super) fn scroll(
         let view = state
             .groups
             .active(group(marker))
-            .and_then(|tab| state.views.get(&tab))
-            .copied()
+            .map(|tab| state.view(group(marker), tab))
             .unwrap_or_default();
         let maximum =
             ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);

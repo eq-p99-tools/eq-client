@@ -291,6 +291,11 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
         (WindowId::AdvancedDisplay, id) => {
             return Some(option_checkbox(id).map_or(Does::Nothing, Does::Option));
         }
+        (WindowId::LoadSkin, "INIButton") => {
+            return Some(Does::Option(
+                eq_client_core::options::Toggle::KeepSkinLayout,
+            ));
+        }
         (WindowId::LoadSkin, "LoadButton") => {
             return Some(Does::SkinBrowser(crate::skin::browser::Action::Apply));
         }
@@ -462,10 +467,13 @@ pub(super) fn hot_button(id: &str) -> Option<usize> {
 
 /// The skin's Options window checkboxes for the official client's options
 /// this client keeps, by screen ID.
-const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 19] = {
+const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 22] = {
     use eq_client_core::options::Toggle;
     [
         ("OGP_AllowAutoDuckCheckbox", Toggle::AutoDuck),
+        ("OGP_LeftClickHelpText", Toggle::TargetClickHelp),
+        ("OGP_AllowContextMenusCheckbox", Toggle::ContextMenus),
+        ("OGP_UseTellWindowsCheckbox", Toggle::TellWindows),
         ("OGP_GuildInvitesCheckbox", Toggle::ReceiveGuildInvites),
         ("OGP_Autojoin", Toggle::JoinGeneralChannels),
         ("OGP_FastItemDestroyCheckbox", Toggle::FastItemDestroy),

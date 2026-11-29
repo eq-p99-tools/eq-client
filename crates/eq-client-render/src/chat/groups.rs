@@ -20,6 +20,7 @@ pub(super) struct Group {
 pub(crate) struct Groups {
     groups: BTreeMap<WindowId, Group>,
     owner: WindowId,
+    conversations: BTreeMap<WindowId, (String, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,11 +41,55 @@ impl Default for Groups {
                 },
             )]),
             owner: MAIN,
+            conversations: BTreeMap::new(),
         }
     }
 }
 
 impl Groups {
+    pub(super) fn conversation(&self, id: WindowId) -> Option<(&str, u64)> {
+        self.conversations
+            .get(&id)
+            .map(|(peer, first)| (peer.as_str(), *first))
+    }
+
+    /// Incoming tells open a frame without taking the keyboard from another conversation.
+    pub(super) fn open_tell(&mut self, peer: &str, first: u64) {
+        if peer.is_empty()
+            || peer.len() > 64
+            || peer.chars().any(|c| c.is_whitespace() || c.is_control())
+            || self
+                .conversations
+                .values()
+                .any(|(name, _)| name.eq_ignore_ascii_case(peer))
+        {
+            return;
+        }
+        let Some(id) = (1..=u8::MAX)
+            .map(WindowId::ChatGroup)
+            .find(|id| !self.contains(*id))
+        else {
+            return;
+        };
+        self.conversations.insert(id, (peer.to_owned(), first));
+        self.groups.insert(
+            id,
+            Group {
+                tabs: vec![ChatTab::Tell],
+                active: Some(ChatTab::Tell),
+            },
+        );
+    }
+
+    pub(super) fn close_tells(&mut self) {
+        self.groups
+            .retain(|id, _| !self.conversations.contains_key(id));
+        if self.conversations.contains_key(&self.owner) {
+            self.owner = MAIN;
+        }
+        self.conversations.clear();
+    }
+
     pub(super) fn get(&self, id: WindowId) -> Option<&Group> {
         self.groups.get(&id)
     }
@@ -85,6 +130,9 @@ impl Groups {
     /// Move one tab, using a tab identity as an insertion anchor so removing
     /// the source works the same for leftward and rightward reorders.
     pub(super) fn move_tab(&mut self, source: WindowId, tab: ChatTab, to: WindowId, at: Insert) {
+        if self.conversations.contains_key(&source) || self.conversations.contains_key(&to) {
+            return;
+        }
         let anchor = match at {
             Insert::Before(anchor) | Insert::After(anchor) => Some(anchor),
             Insert::End => None,
@@ -121,8 +169,10 @@ impl Groups {
     }
 
     pub(super) fn can_detach(&self, source: WindowId) -> bool {
-        self.get(source)
-            .is_some_and(|group| source == MAIN || group.tabs.len() > 1)
+        !self.conversations.contains_key(&source)
+            && self
+                .get(source)
+                .is_some_and(|group| source == MAIN || group.tabs.len() > 1)
     }
 
     /// A lone floating tab already has its own movable frame.
@@ -147,6 +197,12 @@ impl Groups {
         let Some(group) = self.groups.remove(&id) else {
             return;
         };
+        if self.conversations.remove(&id).is_some() {
+            if self.owner == id {
+                self.owner = MAIN;
+            }
+            return;
+        }
         let main = self.groups.get_mut(&MAIN).expect("permanent main dock");
         main.tabs.extend(group.tabs);
         if self.owner == id || main.active.is_none() {
@@ -160,6 +216,9 @@ impl Groups {
     /// Appends arrangement records to the same profile file as the placements.
     pub(crate) fn write(&self, text: &mut String) {
         for (id, group) in &self.groups {
+            if self.conversations.contains_key(id) {
+                continue;
+            }
             let active = group.active.map_or("-", ChatTab::label);
             let _ = write!(text, "{PREFIX}{} {active}", id.key());
             for tab in &group.tabs {
@@ -216,7 +275,11 @@ impl Groups {
                 .find(|id| **id != MAIN)
                 .expect("all tabs are assigned")
         };
-        Self { groups, owner }
+        Self {
+            groups,
+            owner,
+            conversations: BTreeMap::new(),
+        }
     }
 }
 

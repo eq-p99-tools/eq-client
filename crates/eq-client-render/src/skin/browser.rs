@@ -89,6 +89,7 @@ pub(super) fn input(
     actions: Clicks<Action>,
     rows: Clicks<Folder>,
     skin: Res<UiSkin>,
+    options: Option<Res<crate::options::OptionsState>>,
     mut selected: ResMut<Selection>,
     mut shown: ResMut<Shown>,
     mut chat: Option<ResMut<ChatState>>,
@@ -106,7 +107,10 @@ pub(super) fn input(
             }
             Action::Apply if shown.displayed(WindowId::LoadSkin) => {
                 if let (Some(folder), Some(chat)) = (&selected.0, chat.as_mut()) {
-                    chat.load_skin = Some(LoadSkin::Skin(folder.clone()));
+                    chat.load_skin = Some(LoadSkin::Skin(
+                        folder.clone(),
+                        options.as_ref().is_none_or(|s| s.options.keep_skin_layout),
+                    ));
                     shown.close(WindowId::LoadSkin);
                 }
             }
