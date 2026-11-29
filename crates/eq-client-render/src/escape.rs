@@ -20,6 +20,8 @@ pub(crate) enum Escape {
     Hotbar,
     /// Cancels the inventory action under way, such as a split.
     Inventory,
+    /// Dismisses the window context menu.
+    ContextMenu,
     /// Closes this window.
     Close(WindowId),
     /// Drops the target.
@@ -58,11 +60,22 @@ pub(super) fn route(
         Option<Res<super::hud::hotbar::carry::Presses>>,
     ),
     mut escape: ResMut<Escape>,
-    menu: Res<super::windows::menu::Menu>,
+    (menu, context): (
+        Res<super::windows::menu::Menu>,
+        Option<Res<super::windows::context::ContextMenu>>,
+    ),
 ) {
     use super::login::Screen;
     let screen = front.screen(&online);
     let key = keys.input.just_pressed(KeyCode::Escape);
+    if !key && keys.pressed(super::keys::Act::CloseTopWindow) {
+        *escape = if menu.open {
+            Escape::Close(WindowId::Selector)
+        } else {
+            frontmost(&stack, &frames).map_or(Escape::Unused, Escape::Close)
+        };
+        return;
+    }
     *escape = match screen {
         _ if !key || keys.escape_claimed() || !keys.window_focused() => Escape::Unused,
         Screen::World
@@ -71,6 +84,12 @@ pub(super) fn route(
                     || presses.as_ref().is_some_and(|presses| presses.pending())) =>
         {
             Escape::Hotbar
+        }
+        _ if context
+            .as_deref()
+            .is_some_and(super::windows::context::ContextMenu::is_open) =>
+        {
+            Escape::ContextMenu
         }
         _ if menu.open => Escape::Close(WindowId::Selector),
         _ if screen != Screen::World
@@ -222,6 +241,32 @@ mod tests {
         assert_eq!(press(&mut app), Escape::Close(WindowId::Item));
         app.insert_resource(crate::online::OnlineState::new(true));
         assert_eq!(press(&mut app), Escape::Close(WindowId::Scripts));
+    }
+
+    #[test]
+    fn a_separately_bound_close_top_closes_only_the_frontmost_window() {
+        use crate::keys::{Act, Chord};
+        let mut app = app();
+        crate::keys::testing::bind(&mut app, Act::CloseTopWindow, Chord::key(KeyCode::KeyK));
+        let entity = window(&mut app, WindowId::Options);
+        app.world_mut()
+            .resource_mut::<Stack>()
+            .raise(WindowId::Options);
+        let close = |app: &mut App| {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(KeyCode::KeyK);
+            app.update();
+            *app.world().resource::<Escape>()
+        };
+        assert_eq!(close(&mut app), Escape::Close(WindowId::Options));
+        app.world_mut().despawn(entity);
+        let mut online = crate::online::OnlineState::new(true);
+        crate::online::testing::admit(&mut online, 1, crate::online::testing::player(1));
+        online.select_target(Some(1));
+        app.insert_resource(online);
+        assert_eq!(close(&mut app), Escape::Unused);
+        assert_eq!(press(&mut app), Escape::Target);
     }
 
     #[test]

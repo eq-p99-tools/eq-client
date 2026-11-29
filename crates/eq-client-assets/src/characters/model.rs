@@ -21,6 +21,13 @@ mod appearance;
 pub use appearance::{
     CreationAppearance, load_creation_character, load_luclin_character, luclin_source,
 };
+#[path = "eqg_model.rs"]
+mod eqg_model;
+#[path = "eqg_rig.rs"]
+mod eqg_rig;
+pub(super) use eqg_model::load as load_eqg;
+pub(crate) use eqg_model::read_item as load_eqg_item;
+pub use eqg_rig::Influences;
 
 /// The clip a model plays standing still.
 pub const STANDING_CLIP: &str = "P01";
@@ -54,6 +61,7 @@ pub struct CharacterAsset {
     attachments: [Option<usize>; 3],
     cosmetics: [Option<usize>; 2],
     head: Option<usize>,
+    eqg: Option<eqg_rig::Rig>,
 }
 
 /// Which interchangeable piece of a classic model a mesh is. Models swap
@@ -161,6 +169,8 @@ pub struct SkinBind<'a> {
     pub normals: &'a [[f32; 3]],
     /// Each vertex's bone, an index into the joints.
     pub bones: &'a [usize],
+    /// Weighted EQG data, when the vertices are in model space.
+    pub influences: Option<&'a [Influences]>,
 }
 
 #[derive(Clone, Debug)]
@@ -254,17 +264,14 @@ impl CharacterAsset {
     /// pieces.
     #[must_use]
     pub fn bottom(&self, joints: &[Mat4]) -> Option<Vec3> {
+        let joints = self.skin_joints(joints);
+        let joints = joints.as_ref();
         self.skins
             .iter()
             .zip(&self.pieces)
             .filter(|(_, piece)| piece.base())
-            .flat_map(|(skin, _)| skin.positions.iter().zip(&skin.bones))
-            .filter_map(|(position, bone)| {
-                Some(
-                    joints
-                        .get(*bone)?
-                        .transform_point3(Vec3::from_array(*position)),
-                )
+            .flat_map(|(skin, _)| {
+                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
             })
             .reduce(|lowest, point| if point.y < lowest.y { point } else { lowest })
     }
@@ -276,19 +283,16 @@ impl CharacterAsset {
     /// pieces.
     #[must_use]
     pub fn extent(&self, joints: &[Mat4], axis: Vec3) -> Option<(f32, f32)> {
+        let joints = self.skin_joints(joints);
+        let joints = joints.as_ref();
         self.skins
             .iter()
             .zip(&self.pieces)
             .filter(|(_, piece)| piece.base())
-            .flat_map(|(skin, _)| skin.positions.iter().zip(&skin.bones))
-            .filter_map(|(position, bone)| {
-                Some(
-                    joints
-                        .get(*bone)?
-                        .transform_point3(Vec3::from_array(*position))
-                        .dot(axis),
-                )
+            .flat_map(|(skin, _)| {
+                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
             })
+            .map(|point| point.dot(axis))
             .fold(None, |extent, along| match extent {
                 None => Some((along, along)),
                 Some((least, most)) => Some((f32::min(least, along), f32::max(most, along))),
@@ -301,6 +305,8 @@ impl CharacterAsset {
     /// drawn. Only those pieces' positions are placed.
     #[must_use]
     pub fn top(&self, joints: &[Mat4], shown: &[bool]) -> Option<f32> {
+        let joints = self.skin_joints(joints);
+        let joints = joints.as_ref();
         let drawn = || {
             self.skins
                 .iter()
@@ -311,15 +317,10 @@ impl CharacterAsset {
         let head = drawn().any(|(_, piece)| matches!(piece, Piece::Head(_)));
         drawn()
             .filter(|(_, piece)| !head || matches!(piece, Piece::Head(_)))
-            .flat_map(|(skin, _)| skin.positions.iter().zip(&skin.bones))
-            .filter_map(|(position, bone)| {
-                Some(
-                    joints
-                        .get(*bone)?
-                        .transform_point3(Vec3::from_array(*position))
-                        .y,
-                )
+            .flat_map(|(skin, _)| {
+                (0..skin.positions.len()).filter_map(move |index| skin.point(index, joints))
             })
+            .map(|point| point.y)
             .reduce(f32::max)
     }
 
@@ -328,6 +329,8 @@ impl CharacterAsset {
     /// the primitive's actual indices instead of treating a whole mesh as head.
     #[must_use]
     pub fn head_points(&self, joints: &[Mat4]) -> Vec<Vec3> {
+        let joints = self.skin_joints(joints);
+        let joints = &joints;
         let belongs = |mut bone| {
             loop {
                 if Some(bone) == self.head {
@@ -351,11 +354,7 @@ impl CharacterAsset {
                     if !matches!(piece, Piece::Head(0)) && !belongs(bone) {
                         return None;
                     }
-                    Some(
-                        joints
-                            .get(bone)?
-                            .transform_point3(Vec3::from_array(*skin.positions.get(index)?)),
-                    )
+                    skin.point(index, joints)
                 })
             })
             .collect()
@@ -376,7 +375,38 @@ impl CharacterAsset {
             positions: &skin.positions,
             normals: &skin.normals,
             bones: &skin.bones,
+            influences: skin.influences.as_deref(),
         })
+    }
+
+    /// Inverse bind matrices for model-space skins. Classic vertices already
+    /// live in each bone's frame and therefore use identity binds.
+    pub fn inverse_bind(&self) -> Option<&[Mat4]> {
+        self.eqg.as_ref().map(|rig| rig.inverse_bind.as_slice())
+    }
+
+    /// Installed, bone-resolved EQG model emitters.
+    pub fn actor_emitters(&self) -> &[crate::items::ItemEmitter] {
+        self.eqg.as_ref().map_or(&[], |rig| rig.emitters.as_slice())
+    }
+
+    pub(crate) fn eqg_bones(&self) -> &[String] {
+        self.eqg.as_ref().map_or(&[], |rig| rig.names.as_slice())
+    }
+
+    fn skin_joints<'a>(&self, joints: &'a [Mat4]) -> std::borrow::Cow<'a, [Mat4]> {
+        self.inverse_bind().map_or_else(
+            || std::borrow::Cow::Borrowed(joints),
+            |binds| {
+                std::borrow::Cow::Owned(
+                    joints
+                        .iter()
+                        .zip(binds)
+                        .map(|(joint, bind)| *joint * *bind)
+                        .collect(),
+                )
+            },
+        )
     }
 
     /// The archive the model came from.
@@ -431,7 +461,11 @@ impl CharacterAsset {
 
     /// Available animation codes as stored in this archive, in deterministic order.
     pub fn animation_codes(&self) -> Vec<&str> {
-        let mut codes: Vec<_> = self.clips.keys().map(String::as_str).collect();
+        let mut codes: Vec<_> = if let Some(rig) = &self.eqg {
+            rig.codes().collect()
+        } else {
+            self.clips.keys().map(String::as_str).collect()
+        };
         codes.sort_unstable();
         codes
     }
@@ -444,6 +478,9 @@ impl CharacterAsset {
         reason = "a track has far fewer frames than an f32 counts exactly"
     )]
     pub fn clip_seconds(&self, animation: &str) -> Option<f32> {
+        if let Some(rig) = &self.eqg {
+            return rig.length(animation);
+        }
         self.clips
             .get(animation)?
             .iter()
@@ -457,6 +494,9 @@ impl CharacterAsset {
     /// other bone in its base pose. False where the model lacks the clip.
     #[must_use]
     pub fn clip_moves_body(&self, animation: &str) -> bool {
+        if let Some(rig) = &self.eqg {
+            return rig.moves_body(animation);
+        }
         self.clips.get(animation).is_some_and(|clip| {
             clip.iter()
                 .zip(&self.parents)
@@ -487,6 +527,7 @@ impl CharacterAsset {
         shown: &[bool],
     ) -> (Vec<Option<CharacterPose>>, [Option<Mat4>; 3]) {
         let joints = self.joints(animation, seconds, looping);
+        let skin_joints = self.skin_joints(&joints);
         let poses = self
             .skins
             .iter()
@@ -496,7 +537,7 @@ impl CharacterAsset {
                     .get(index)
                     .copied()
                     .unwrap_or(false)
-                    .then(|| skin.pose(&joints))
+                    .then(|| skin.pose(&skin_joints))
             })
             .collect();
         (poses, self.attachments(&joints))
@@ -508,6 +549,9 @@ impl CharacterAsset {
     /// it.
     #[must_use]
     pub fn joints(&self, animation: &str, seconds: f32, looping: bool) -> Vec<Mat4> {
+        if let Some(rig) = &self.eqg {
+            return rig.joints(animation, seconds, looping);
+        }
         self.bones(animation, seconds, looping)
             .into_iter()
             .map(eq_client_axes::wld_transform)
@@ -573,7 +617,8 @@ impl CharacterAsset {
 
     /// Skins every primitive with these joints.
     fn skin_all(&self, joints: &[Mat4]) -> Vec<CharacterPose> {
-        self.skins.iter().map(|skin| skin.pose(joints)).collect()
+        let joints = self.skin_joints(joints);
+        self.skins.iter().map(|skin| skin.pose(&joints)).collect()
     }
 }
 
@@ -664,6 +709,7 @@ impl CharacterAsset {
                 ),
             ]),
             skins: vec![Skin {
+                influences: None,
                 positions,
                 normals,
                 bones: vec![1; 3],
@@ -671,6 +717,7 @@ impl CharacterAsset {
             attachments: [Some(1), None, None],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         let pose = asset.pose("", 0.0);
         for (primitive, pose) in asset.primitives.iter_mut().zip(pose) {
@@ -851,6 +898,7 @@ pub(super) fn load_with_source(
             let material = staged.material.clone();
             // Bone-local, in the renderer's frame, where the joints act.
             skins.push(Skin {
+                influences: None,
                 positions: staged
                     .positions
                     .iter()
@@ -899,6 +947,7 @@ pub(super) fn load_with_source(
         attachments,
         cosmetics,
         head,
+        eqg: None,
     };
     let pose = asset.pose("", 0.0);
     for (primitive, pose) in asset.primitives.iter_mut().zip(pose) {
@@ -1181,6 +1230,7 @@ mod tests {
                 })],
             )]),
             skins: vec![Skin {
+                influences: None,
                 positions: vec![[1.0, 0.0, 0.0]],
                 normals: vec![[1.0, 0.0, 0.0]],
                 bones: vec![0],
@@ -1188,6 +1238,7 @@ mod tests {
             attachments: [Some(0), None, None],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         for time in [1.0, 1.5, 2.0, 10.0] {
             assert!((asset.pose_held("P02", time)[0].positions[0][0] + 1.0).abs() < 0.0001);
@@ -1231,6 +1282,7 @@ mod tests {
             attachments: [None; 3],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         assert!((asset.clip_seconds("C05").unwrap() - 0.8).abs() < 0.0001);
         // A clip with no tracks, or none at all, has no length.
@@ -1271,6 +1323,7 @@ mod tests {
             attachments: [None; 3],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         assert!(!asset.clip_moves_body("L01"));
         assert!(asset.clip_moves_body("L02"));
@@ -1344,6 +1397,7 @@ mod tests {
             attachments: [Some(0), None, None],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         let (_, attachments) = asset.pose_with_attachments("", 0.0, true, &[]);
         let hand = attachments[Attachment::RightHand.index()].unwrap();
@@ -1354,6 +1408,7 @@ mod tests {
     #[test]
     fn the_top_is_the_drawn_heads_else_the_highest_drawn_point() {
         let at = |heights: &[f32]| Skin {
+            influences: None,
             positions: heights.iter().map(|y| [0.0, *y, 0.0]).collect(),
             normals: vec![[0.0, 1.0, 0.0]; heights.len()],
             bones: vec![0; heights.len()],
@@ -1374,6 +1429,7 @@ mod tests {
             attachments: [None; 3],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         let still = [Mat4::IDENTITY];
         // Arms raised over a lowered head: the name stays with the head.
@@ -1425,6 +1481,7 @@ mod tests {
                 base_pose: vec![hip, hip],
                 clips,
                 skins: vec![Skin {
+                    influences: None,
                     positions: vec![foot],
                     normals: vec![[0.0, 1.0, 0.0]],
                     bones: vec![1],
@@ -1432,6 +1489,7 @@ mod tests {
                 attachments: [None; 3],
                 cosmetics: [None; 2],
                 head: None,
+                eqg: None,
             };
             let pose = asset.pose("", 0.0);
             asset.primitives[0].positions = pose[0].positions.clone();
@@ -1478,6 +1536,7 @@ mod tests {
             base_pose: vec![bone],
             clips: HashMap::new(),
             skins: vec![Skin {
+                influences: None,
                 positions: vec![crate::render(libeq_position)],
                 normals: vec![crate::render(libeq_normal)],
                 bones: vec![0],
@@ -1485,6 +1544,7 @@ mod tests {
             attachments: [None; 3],
             cosmetics: [None; 2],
             head: None,
+            eqg: None,
         };
         // Skinning in WLD space, then converting to the renderer's frame.
         let wld = bone.matrix();

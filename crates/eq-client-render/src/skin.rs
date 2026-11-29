@@ -22,7 +22,7 @@ impl Default for UiSkin {
 pub(crate) enum LoadSkin {
     /// Load the skin of this name: a folder of the installation's
     /// `uifiles`.
-    Skin(String),
+    Skin(String, bool),
     /// The words could not be read: no skin named, or more than a name and
     /// the official client's `0` or `1` after it.
     Usage,
@@ -32,8 +32,7 @@ impl LoadSkin {
     /// The request a typed line makes, if it is a `/loadskin`. The official
     /// client takes `/loadskin <skin> [0|1]`, the number choosing whether
     /// windows keep their saved places (1) or open where the skin puts them
-    /// (0); this client keeps the player's own placements either way, so
-    /// the number is read and set aside. How the official client reads the
+    /// (0). Without a number the client keeps the current layout. How the official client reads the
     /// words is not read from the program.
     pub(crate) fn typed(input: &str) -> Option<Self> {
         let mut words = input.split_whitespace();
@@ -41,7 +40,8 @@ impl LoadSkin {
             return None;
         }
         Some(match words.collect::<Vec<_>>().as_slice() {
-            [name] | [name, "0" | "1"] => Self::Skin((*name).to_owned()),
+            [name] | [name, "1"] => Self::Skin((*name).to_owned(), true),
+            [name, "0"] => Self::Skin((*name).to_owned(), false),
             _ => Self::Usage,
         })
     }
@@ -109,6 +109,7 @@ pub(super) fn register(app: &mut App) {
 /// installation's files.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn load(
+    mut commands: Commands,
     chat: Option<ResMut<super::chat::ChatState>>,
     settings: Res<super::ViewerSettings>,
     mut loaded: ResMut<Loaded>,
@@ -121,7 +122,7 @@ fn load(
     };
     let said = match asked {
         LoadSkin::Usage => "Usage: /loadskin <skin name>".to_owned(),
-        LoadSkin::Skin(name) => {
+        LoadSkin::Skin(name, keep_layout) => {
             match settings
                 .0
                 .eq_directory
@@ -130,6 +131,9 @@ fn load(
             {
                 None => format!("There is no UI skin named {name} in the uifiles folder."),
                 Some(folder) => {
+                    if !keep_layout {
+                        commands.queue(crate::windows::reset_skin_placements);
+                    }
                     let said = format!("Loading the {folder} UI skin.");
                     loaded.session = Some(folder.clone());
                     loaded.saved = Some(folder.clone());
@@ -348,7 +352,8 @@ mod tests {
         std::fs::write(ui.join("unrelated.txt"), "").unwrap();
         let mut app = app(&root, None);
         testing::install(&mut app);
-        app.init_resource::<Shown>()
+        app.init_resource::<crate::options::OptionsState>()
+            .init_resource::<Shown>()
             .init_resource::<browser::Selection>()
             .add_systems(Update, browser::input.before(load))
             .add_systems(Update, browser::fill.after(follow));
@@ -379,10 +384,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["default", "velious"]
         );
+        let frame = app
+            .world_mut()
+            .spawn((
+                WindowId::Inventory,
+                crate::windows::Frame::default(),
+                Node {
+                    left: px(777),
+                    ..default()
+                },
+            ))
+            .id();
         testing::click(&mut app, rows[1].0);
         assert_eq!(skin(&app), "default");
         testing::click(&mut app, apply);
         assert_eq!(skin(&app), "velious");
+        assert_eq!(app.world().get::<Node>(frame).unwrap().left, px(777));
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .keep_skin_layout = false;
+        testing::click(&mut app, open);
+        testing::click(&mut app, apply);
+        assert_ne!(app.world().get::<Node>(frame).unwrap().left, px(777));
         assert!(
             !app.world()
                 .resource::<Shown>()
@@ -395,15 +419,15 @@ mod tests {
     fn loadskin_reads_a_skin_name_and_the_official_clients_number() {
         assert_eq!(
             LoadSkin::typed("/loadskin default"),
-            Some(LoadSkin::Skin("default".into()))
+            Some(LoadSkin::Skin("default".into(), true))
         );
         assert_eq!(
             LoadSkin::typed("/LoadSkin velious 1"),
-            Some(LoadSkin::Skin("velious".into()))
+            Some(LoadSkin::Skin("velious".into(), true))
         );
         assert_eq!(
             LoadSkin::typed("/loadskin velious 0"),
-            Some(LoadSkin::Skin("velious".into()))
+            Some(LoadSkin::Skin("velious".into(), false))
         );
         assert_eq!(LoadSkin::typed("/loadskin"), Some(LoadSkin::Usage));
         assert_eq!(LoadSkin::typed("/loadskin a b"), Some(LoadSkin::Usage));
@@ -418,7 +442,7 @@ mod tests {
             super::super::chat::client_request(&spelled, &mut chat),
             Some(Ok(()))
         ));
-        assert_eq!(chat.load_skin, Some(LoadSkin::Skin("default".into())));
+        assert_eq!(chat.load_skin, Some(LoadSkin::Skin("default".into(), true)));
     }
 
     #[test]

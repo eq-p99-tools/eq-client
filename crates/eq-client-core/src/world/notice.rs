@@ -665,6 +665,8 @@ pub enum Notice {
     },
     /// Looted coins are now shared with the group (true) or kept.
     AutoSplit(bool),
+    /// Why the worker refused a point purchase or its catalog request.
+    PointPurchaseRefused(String),
     /// The network worker sent an unacknowledged corpse auto-consent change.
     CorpseAutoConsentRequested {
         /// The selected membership scope.

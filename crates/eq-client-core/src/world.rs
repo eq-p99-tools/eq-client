@@ -326,6 +326,7 @@ pub struct ClientWorld {
     session_id: Option<u64>,
     liquid_hazards: LiquidHazardInputs,
     alternate_advancement: crate::alternate_advancement::State,
+    point_purchases: crate::purchases::State,
     /// The session's interpreted stun state and latest revision; None is
     /// unknown/unconfigured, not proof of clear control.
     own_stun: Option<(u64, crate::control::StunState)>,
@@ -479,6 +480,12 @@ impl ClientWorld {
     /// environmental effects; nothing in them sends.
     pub const fn alternate_advancement(&self) -> &crate::alternate_advancement::State {
         &self.alternate_advancement
+    }
+
+    /// Received adventure and leadership points, offers, ranks and results.
+    #[must_use]
+    pub const fn point_purchases(&self) -> &crate::purchases::State {
+        &self.point_purchases
     }
 
     /// Applies one update from the session and says what a front end must redo.
@@ -1637,6 +1644,19 @@ impl ClientWorld {
             // change of it, which the official client always answers with a
             // line (R8).
             WorldEvent::AutoSplit(on) => self.auto_split = Some(*on),
+            WorldEvent::PointPurchases { session_id, update } => {
+                if self.session_id() == Some(*session_id) {
+                    if let crate::purchases::Update::Refused(_, reason) = update {
+                        news.notices.push(Notice::PointPurchaseRefused(reason.clone()));
+                    }
+                    if let crate::purchases::Update::NoAnswer(crate::purchases::Action::OpenAdventure { .. }) = update {
+                        news.notices.push(Notice::PointPurchaseRefused("No adventure merchant list arrived.".to_owned()));
+                    }
+                    self.point_purchases.apply(update.clone());
+                } else {
+                    news.ignored = true;
+                }
+            }
             WorldEvent::CorpseAutoConsent(reported) => {
                 self.corpse_auto_consent = *reported;
                 self.requested_auto_consent = [None; 3];
@@ -2628,6 +2648,7 @@ impl ClientWorld {
         }
         if ended {
             self.alternate_advancement = crate::alternate_advancement::State::default();
+            self.point_purchases = crate::purchases::State::default();
             self.spell_book = None;
             self.servers = None;
             self.characters = None;
@@ -2664,6 +2685,7 @@ impl ClientWorld {
     fn forget_admission(&mut self) {
         self.displayed_level = None;
         self.alternate_advancement = crate::alternate_advancement::State::default();
+        self.point_purchases = crate::purchases::State::default();
         self.liquid_hazards = LiquidHazardInputs::default();
         self.characters = None;
         self.last_consent_refusal = None;

@@ -352,22 +352,8 @@ fn hold(
             });
         let layers = character.layers.clone();
         let mut held = commands.spawn((super::character::HeldItem, placed, shown, layers.clone()));
-        if !model.actor_emitters.is_empty() {
-            held.insert(crate::spell_effects::actor::Mounted::new(Arc::clone(
-                &model.actor_emitters,
-            )));
-        }
-        let entity = held
-            .with_children(|parent| {
-                for (mesh, material) in &model.primitives {
-                    parent.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material.clone()),
-                        layers.clone(),
-                    ));
-                }
-            })
-            .id();
+        populate_held(&mut held, &model, &layers);
+        let entity = held.id();
         commands.entity(character.model).add_child(entity);
         character.held[hand] = Some(super::character::Held {
             number,
@@ -376,6 +362,43 @@ fn hold(
         });
     }
     ready
+}
+
+fn populate_held(
+    held: &mut EntityCommands<'_>,
+    model: &super::item_models::Shape,
+    layers: &bevy::camera::visibility::RenderLayers,
+) {
+    use crate::spell_effects::actor::{ItemJoint, Mounted};
+    use bevy::mesh::skinning::SkinnedMesh;
+
+    let mut joints = Vec::new();
+    held.with_children(|parent| {
+        if let Some(rig) = &model.rig {
+            joints.extend(rig.asset.joints("", 0.0, false).into_iter().map(|matrix| {
+                parent
+                    .spawn((ItemJoint, Transform::from_matrix(matrix)))
+                    .id()
+            }));
+        }
+        for (mesh, material) in &model.primitives {
+            let mut child = parent.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                layers.clone(),
+            ));
+            if let Some(rig) = &model.rig {
+                child.insert(SkinnedMesh {
+                    inverse_bindposes: rig.inverse_bindposes.clone(),
+                    joints: joints.clone(),
+                });
+            }
+        }
+    });
+    if !model.actor_emitters.is_empty() || model.rig.is_some() {
+        let rig = model.rig.as_ref().map(|shape| (Arc::clone(shape), joints));
+        held.insert(Mounted::on_item(Arc::clone(&model.actor_emitters), rig));
+    }
 }
 
 #[cfg(test)]
@@ -493,6 +516,7 @@ mod tests {
                                 bounds: None,
                                 flat: false,
                                 actor_emitters: std::sync::Arc::default(),
+                                rig: None,
                             }))
                         },
                     )

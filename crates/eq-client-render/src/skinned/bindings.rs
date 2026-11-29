@@ -287,18 +287,8 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
             _ => hot_button(id).map_or(Does::Nothing, Does::HotButton),
         });
     }
-    match (owner, id) {
-        (WindowId::AdvancedDisplay, id) => {
-            return Some(option_checkbox(id).map_or(Does::Nothing, Does::Option));
-        }
-        (WindowId::LoadSkin, "LoadButton") => {
-            return Some(Does::SkinBrowser(crate::skin::browser::Action::Apply));
-        }
-        (WindowId::Book, "LeftButton") => return Some(Does::TurnsPage(false)),
-        (WindowId::Book, "RightButton") => return Some(Does::TurnsPage(true)),
-        // Both bank windows name it so (skin reads R10, R10b).
-        (WindowId::Bank, "ChangeButton") => return Some(Does::ChangesCoins),
-        _ => (),
+    if let Some(button) = dialog_button(owner, id) {
+        return Some(button);
     }
     if owner == WindowId::Quantity {
         return Some(match id {
@@ -342,6 +332,22 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
             _ => return None,
         },
         _ => Does::Nothing,
+    })
+}
+
+fn dialog_button(owner: WindowId, id: &str) -> Option<Does> {
+    Some(match (owner, id) {
+        (WindowId::AdvancedDisplay, id) => option_checkbox(id).map_or(Does::Nothing, Does::Option),
+        (WindowId::LoadSkin, "INIButton") => {
+            Does::Option(eq_client_core::options::Toggle::KeepSkinLayout)
+        }
+        (WindowId::LoadSkin, "LoadButton") => {
+            Does::SkinBrowser(crate::skin::browser::Action::Apply)
+        }
+        (WindowId::Book, "LeftButton") => Does::TurnsPage(false),
+        (WindowId::Book, "RightButton") => Does::TurnsPage(true),
+        (WindowId::Bank, "ChangeButton") => Does::ChangesCoins,
+        _ => return None,
     })
 }
 
@@ -462,12 +468,24 @@ pub(super) fn hot_button(id: &str) -> Option<usize> {
 
 /// The skin's Options window checkboxes for the official client's options
 /// this client keeps, by screen ID.
-const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 19] = {
+const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 26] = {
     use eq_client_core::options::Toggle;
     [
         ("OGP_AllowAutoDuckCheckbox", Toggle::AutoDuck),
+        ("OGP_LeftClickHelpText", Toggle::TargetClickHelp),
+        ("OGP_AllowContextMenusCheckbox", Toggle::ContextMenus),
+        ("OGP_UseTellWindowsCheckbox", Toggle::TellWindows),
         ("OGP_GuildInvitesCheckbox", Toggle::ReceiveGuildInvites),
         ("OGP_Autojoin", Toggle::JoinGeneralChannels),
+        ("OGP_AANoConfirmCheckbox", Toggle::FastAaPurchase),
+        (
+            "OGP_AdvMerchantNoConfirmCheckbox",
+            Toggle::FastAdventurePurchase,
+        ),
+        (
+            "OGP_LeadershipNoConfirmCheckbox",
+            Toggle::FastLeadershipPurchase,
+        ),
         ("OGP_FastItemDestroyCheckbox", Toggle::FastItemDestroy),
         ("OGP_EnvSoundsCheckbox", Toggle::EnvironmentSounds),
         ("OGP_PetWindowPopupCheckbox", Toggle::PetWindowPopup),
@@ -480,6 +498,7 @@ const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 19] = {
         ("ODP_PCNamesCheckbox", Toggle::PcNames),
         ("ODP_NPCNamesCheckbox", Toggle::NpcNames),
         ("OMP_InvertYAxisCheckbox", Toggle::InvertY),
+        ("OMP_MouseHandedness", Toggle::RightHandedMouse),
         ("OMP_MouseWheelZoomCheckbox", Toggle::WheelZoom),
         (LOOK_SPRING_CHECKBOX, Toggle::LookSpring),
         (super::qol::LOOK_SPRING_FALLBACK, Toggle::LookSpring),

@@ -1,7 +1,9 @@
 //! The installed item models on the GPU, shared by everything that draws an
 //! item: items on the ground, items held in hand and projectile models.
 use crate::asset_loads::{Asset, Loads};
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
+use eq_client_assets::characters::CharacterAsset;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +16,13 @@ pub(super) struct Shape {
     /// Whether the model is flat like a shield.
     pub(super) flat: bool,
     pub(super) actor_emitters: Arc<[eq_client_assets::items::ItemEmitter]>,
+    /// The held pose uses these joints; ground items keep their bind mesh.
+    pub(super) rig: Option<Arc<Rig>>,
+}
+
+pub(super) struct Rig {
+    pub(super) asset: CharacterAsset,
+    pub(super) inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
 }
 
 /// The installed item models, opened when the first one is needed, and the
@@ -132,33 +141,59 @@ impl ItemLibrary {
 pub(super) fn poll(
     mut library: ResMut<ItemLibrary>,
     (mut images, mut meshes, mut materials): GpuAssets,
+    mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
 ) {
     if let Some((key, model)) = library.loads.poll() {
-        let shape =
-            model.map(|model| Arc::new(build(model, (&mut images, &mut meshes, &mut materials))));
+        let shape = model.map(|model| {
+            Arc::new(build(
+                model,
+                (&mut images, &mut meshes, &mut materials),
+                &mut binds,
+            ))
+        });
         library.shapes.insert(key, shape);
     }
 }
 
-fn build(model: eq_client_assets::items::ItemModel, (images, meshes, materials): Gpu) -> Shape {
+fn build(
+    model: eq_client_assets::items::ItemModel,
+    (images, meshes, materials): Gpu,
+    binds: &mut Assets<SkinnedMeshInverseBindposes>,
+) -> Shape {
     let bounds = bounds(model.primitives.iter().flat_map(|part| &part.positions));
     let textures = super::create_texture_images(model.textures, images);
+    // Held items hang under a spawn. The same geometry remains available in
+    // the render world for ground items and projectiles.
+    let primitives = super::create_render_primitives(
+        model.primitives,
+        &[],
+        &textures,
+        meshes,
+        materials,
+        true,
+        super::character::ON_A_SPAWN,
+    );
+    let rig = model.rig.and_then(|asset| {
+        let inverse = asset.inverse_bind()?.to_vec();
+        if primitives.iter().enumerate().any(|(index, (mesh, _))| {
+            meshes
+                .get_mut(mesh)
+                .and_then(|mut mesh| super::character::bind(&mut mesh, asset.skin(index)?))
+                .is_none()
+        }) {
+            return None;
+        }
+        Some(Arc::new(Rig {
+            asset: *asset,
+            inverse_bindposes: binds.add(SkinnedMeshInverseBindposes::from(inverse)),
+        }))
+    });
     Shape {
-        // Held items hang under a spawn. A shape is built once and shared
-        // with every holder and the ground, so it keeps its data from the
-        // start: data moved to the render world doesn't come back.
-        primitives: super::create_render_primitives(
-            model.primitives,
-            &[],
-            &textures,
-            meshes,
-            materials,
-            true,
-            super::character::ON_A_SPAWN,
-        ),
+        primitives,
         bounds,
         flat: model.flat,
         actor_emitters: model.actor_emitters.into(),
+        rig,
     }
 }
 
@@ -187,6 +222,7 @@ mod tests {
                 bounds: None,
                 flat: false,
                 actor_emitters: std::sync::Arc::default(),
+                rig: None,
             },
         );
         let active = library.shapes["IT1"].as_ref().unwrap().clone();
@@ -201,6 +237,67 @@ mod tests {
     }
     use bevy::asset::RenderAssetUsages;
     use eq_client_assets::{MaterialMode, ZonePrimitive, items::ItemModel};
+
+    #[test]
+    #[ignore = "requires EQ_PROBE_INSTALL with the installed Titanium equipment archives"]
+    fn installed_skeletal_item_uploads_weighted_geometry_and_cast_poses() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+        let mut items = eq_client_assets::items::ActorItems::open(&directory)
+            .unwrap()
+            .unwrap();
+        let model = items.model("IT10750").unwrap().unwrap();
+        let (mut images, mut meshes, mut materials, mut binds) = (
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+        );
+        let shape = build(
+            model,
+            (&mut images, &mut meshes, &mut materials),
+            &mut binds,
+        );
+        let rig = shape.rig.as_ref().unwrap();
+        assert_eq!(binds.get(&rig.inverse_bindposes).unwrap().len(), 9);
+        // This hinged item assigns each vertex to one of several joints.
+        let assigned: std::collections::HashSet<_> = shape
+            .primitives
+            .iter()
+            .flat_map(|(handle, _)| {
+                let mesh = meshes.get(handle).unwrap();
+                let Some(VertexAttributeValues::Uint16x4(joints)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                else {
+                    panic!("missing joint attributes");
+                };
+                joints.iter().map(|vertex| vertex[0])
+            })
+            .collect();
+        assert!(assigned.len() > 1);
+        let bones: Vec<_> = shape
+            .actor_emitters
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.timing,
+                    eq_client_assets::items::ActorTiming::Animation { clip: "T04", .. }
+                )
+            })
+            .filter_map(|row| row.bone)
+            .collect();
+        let length = rig.asset.clip_seconds("T04").unwrap();
+        let start = rig.asset.joints("T04", 0.0, false);
+        let moved = (1_u16..=4).any(|step| {
+            let at = length * f32::from(step) / 5.0;
+            let posed = rig.asset.joints("T04", at, false);
+            bones
+                .iter()
+                .any(|&bone| !posed[bone].abs_diff_eq(start[bone], 0.001))
+        });
+        assert!(moved);
+    }
 
     #[test]
     fn shapes_keep_their_vertices_where_clicks_are_picked() {
@@ -221,8 +318,13 @@ mod tests {
             textures: Vec::new(),
             flat: false,
             actor_emitters: Vec::new(),
+            rig: None,
         };
-        let shape = build(model, (&mut images, &mut meshes, &mut materials));
+        let shape = build(
+            model,
+            (&mut images, &mut meshes, &mut materials),
+            &mut Assets::default(),
+        );
         assert_eq!(shape.primitives.len(), 1);
         for (mesh, _) in &shape.primitives {
             let usage = meshes.get(mesh).unwrap().asset_usage;

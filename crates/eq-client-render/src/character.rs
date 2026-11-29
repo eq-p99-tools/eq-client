@@ -321,6 +321,9 @@ pub(super) fn prepare(
     let soles = asset.standing_bottom().unwrap_or_default();
     let lying = lying_length(&asset);
     let bounds = posed_bounds(&asset);
+    let inverse = asset
+        .inverse_bind()
+        .map_or_else(|| vec![Mat4::IDENTITY; bones], <[Mat4]>::to_vec);
     Some(PreparedCharacter {
         soles,
         lying,
@@ -331,17 +334,14 @@ pub(super) fn prepare(
             .zip(rendered)
             .map(|(index, (mesh, material))| (index, mesh, material))
             .collect(),
-        bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(vec![
-            Mat4::IDENTITY;
-            bones
-        ])),
+        bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
     })
 }
 
 /// Gives a mesh its skin: its vertices bone-local, each with its one bone
 /// at full weight, and the bounds the joints carry it within. None when the
 /// skin and the mesh differ in their vertices.
-fn bind(mesh: &mut Mesh, skin: eq_client_assets::characters::SkinBind) -> Option<()> {
+pub(super) fn bind(mesh: &mut Mesh, skin: eq_client_assets::characters::SkinBind) -> Option<()> {
     let vertices = mesh.count_vertices();
     let normals = mesh.contains_attribute(Mesh::ATTRIBUTE_NORMAL);
     if skin.positions.len() != vertices
@@ -350,10 +350,21 @@ fn bind(mesh: &mut Mesh, skin: eq_client_assets::characters::SkinBind) -> Option
     {
         return None;
     }
-    let joints = skin.bones[..vertices]
-        .iter()
-        .map(|bone| Some([u16::try_from(*bone).ok()?, 0, 0, 0]))
-        .collect::<Option<Vec<_>>>()?;
+    let (joints, weights) = if let Some(influences) = skin.influences {
+        if influences.len() != vertices {
+            return None;
+        }
+        influences
+            .iter()
+            .map(|vertex| (vertex.joints, vertex.weights))
+            .unzip()
+    } else {
+        let joints = skin.bones[..vertices]
+            .iter()
+            .map(|bone| Some([u16::try_from(*bone).ok()?, 0, 0, 0]))
+            .collect::<Option<Vec<_>>>()?;
+        (joints, vec![[1.0_f32, 0.0, 0.0, 0.0]; vertices])
+    };
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, skin.positions.to_vec());
     if normals {
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, skin.normals.to_vec());
@@ -362,10 +373,7 @@ fn bind(mesh: &mut Mesh, skin: eq_client_assets::characters::SkinBind) -> Option
         Mesh::ATTRIBUTE_JOINT_INDEX,
         VertexAttributeValues::Uint16x4(joints),
     );
-    mesh.insert_attribute(
-        Mesh::ATTRIBUTE_JOINT_WEIGHT,
-        vec![[1.0_f32, 0.0, 0.0, 0.0]; vertices],
-    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
     mesh.generate_skinned_mesh_bounds().ok()
 }
 
@@ -409,7 +417,12 @@ fn posed_bounds(asset: &CharacterAsset) -> Aabb {
         .flat_map(|skin| skin.positions)
         .map(|position| Vec3::from(*position).length())
         .fold(0.0, f32::max);
-    let reach = |joints: Vec<Mat4>| {
+    let reach = |mut joints: Vec<Mat4>| {
+        if let Some(inverse) = asset.inverse_bind() {
+            for (joint, bind) in joints.iter_mut().zip(inverse) {
+                *joint *= *bind;
+            }
+        }
         joints
             .iter()
             .map(|joint| {
@@ -836,6 +849,16 @@ pub(super) fn animate(
 }
 
 impl AnimatedCharacter {
+    pub(super) fn effect_pose(&self) -> (&'static str, f32, Option<f32>) {
+        let (clip, held) = self.clip;
+        let loop_length = (!held).then(|| self.asset.clip_seconds(clip)).flatten();
+        (clip, self.elapsed, loop_length)
+    }
+
+    pub(super) fn bone_entity(&self, index: usize) -> Option<Entity> {
+        self.joints.get(index).copied()
+    }
+
     /// The clip it shows next and the time in it when that is pinned, as
     /// [`chosen_clip`] picks it, carrying a rise from sitting on by the
     /// `step` seconds since its last pose.
@@ -1976,6 +1999,7 @@ mod tests {
                 positions: &[[0.0; 3]; 3],
                 normals: &[],
                 bones,
+                influences: None,
             }
         }
         let mut meshes = Assets::<Mesh>::default();

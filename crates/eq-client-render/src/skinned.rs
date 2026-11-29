@@ -127,6 +127,9 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         | WindowId::Scripts
         | WindowId::Runbook
         | WindowId::CombatAbilities
+        | WindowId::AlternateAdvancement
+        | WindowId::AdventureMerchant
+        | WindowId::Leadership
         | WindowId::ServerDialog
         | WindowId::PlayerInspection => return None,
     };

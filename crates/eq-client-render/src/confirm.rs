@@ -62,6 +62,8 @@ pub(crate) enum Question {
     GuildInvite,
     /// Frozen guild-window target/action owned by its management controller.
     GuildManagement { request_id: u64 },
+    /// An exact received offer and the price presented before submission.
+    Purchase(crate::purchases::OfferKey),
     /// Whether to send the surname named ([`crate::surname::Pending`] holds
     /// the word).
     Surname,
@@ -88,6 +90,7 @@ impl Question {
         names: &crate::spellbook::SpellNames,
         online: &OnlineState,
         messages: Option<&crate::hud::messages::Messages>,
+        titles: Option<&crate::purchases::Titles>,
     ) -> String {
         match self {
             Self::DeleteCharacter { .. } => online.deletion.prompt().filter(|request| crate::character_delete::question(request) == self).map_or_else(String::new, |request| format!("Delete character {}? This may permanently remove the character. Choose Yes to confirm this exact name, or No to cancel.", request.name())),
@@ -133,6 +136,7 @@ impl Question {
             // The invitation's and the surname's own words; see [`show`].
             Self::GuildInvite | Self::GuildManagement { .. } | Self::Surname => String::new(),
             Self::LootNoDrop { .. } => crate::trade::no_drop::text(online.world(), self, messages),
+            Self::Purchase(key) => crate::purchases::question(online.world(), key, titles),
             Self::BugReport => {
                 // The program asks with its own string (read R49-52b).
                 let ours = "Send your system information with this bug report?";
@@ -305,6 +309,7 @@ type Holders<'w> = (
     Option<Res<'w, crate::guild::Invitations>>,
     Option<Res<'w, crate::surname::Pending>>,
     Option<Res<'w, crate::guild::management::State>>,
+    Option<Res<'w, crate::purchases::Titles>>,
 );
 
 /// Shows the dialog's question.
@@ -316,7 +321,7 @@ pub(crate) fn show(
         Res<crate::ViewerSettings>,
         Option<Res<crate::options::OptionsState>>,
     ),
-    (messages, names, (invitations, surname, guild_management)): (
+    (messages, names, (invitations, surname, guild_management, titles)): (
         Option<Res<crate::hud::messages::Messages>>,
         Res<crate::spellbook::SpellNames>,
         Holders,
@@ -367,7 +372,9 @@ pub(crate) fn show(
                 .map(|state| state.question(request_id))
                 .unwrap_or_default(),
             question => question
-                .map(|question| question.text(&names, &online, messages.as_deref()))
+                .map(|question| {
+                    question.text(&names, &online, messages.as_deref(), titles.as_deref())
+                })
                 .unwrap_or_default(),
         },
     };

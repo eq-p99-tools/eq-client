@@ -212,6 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn titanium_f10_toggles_borderless_and_restores_the_resizable_window() {
+        let (mut app, entity) = app();
+        for expected in [
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+            WindowMode::Windowed,
+        ] {
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            buttons.reset(KeyCode::F10);
+            buttons.press(KeyCode::F10);
+            app.world_mut()
+                .write_message(event(KeyCode::F10, Key::F10, false));
+            app.update();
+            let window = app.world().get::<Window>(entity).unwrap();
+            assert_eq!(window.mode, expected);
+            assert!(window.resizable);
+        }
+    }
+
+    #[test]
     fn an_alt_enter_hold_and_native_repeats_toggle_fullscreen_only_once() {
         let (mut app, window) = app();
         press(&mut app, false);

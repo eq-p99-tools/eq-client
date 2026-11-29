@@ -366,6 +366,67 @@ fn parse_emitter(record: &[u8]) -> Option<Emitter> {
     (sane && !emitter.image.is_empty()).then_some(emitter)
 }
 
+/// An actor effect's emission settings from the installed EDD row.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ActorEmission {
+    /// Particle count on the first active tick.
+    pub initial: u16,
+    /// Births in each successive batch.
+    pub batch: u16,
+    /// Ticks per second.
+    pub ticks: f32,
+    /// Additional start delay in seconds.
+    pub delay: f32,
+    /// Signed duration. Negative overrides the requested lifetime.
+    pub duration: f32,
+}
+
+/// Actor effect definitions indexed by EQG particle rows.
+pub(crate) struct ActorEffects(Vec<Option<(Emitter, ActorEmission)>>);
+
+impl ActorEffects {
+    pub fn parse(bytes: &[u8]) -> Result<Self, EffectsError> {
+        if !bytes.starts_with(b"EDD\0") || bytes.len() < EMITTER_HEADER {
+            return Err(EffectsError::Header);
+        }
+        Ok(Self(
+            bytes[EMITTER_HEADER..]
+                .as_chunks::<EMITTER_RECORD>()
+                .0
+                .iter()
+                .map(|row| {
+                    let mut emitter = parse_emitter(row)?;
+                    let life = float(row, 0x7c);
+                    let delay = float(row, 0x8c);
+                    let duration = float(row, 0x78);
+                    if !life.is_finite() || !delay.is_finite() || !duration.is_finite() {
+                        return None;
+                    }
+                    // The actor catalog supplies a separate particle lifetime, birth
+                    // count and tick rate. Spell effect decoders keep their policy.
+                    emitter.life = life.max(0.0);
+                    let count = |field| u16::try_from(word(row, field)).unwrap_or(u16::MAX);
+                    let emission = ActorEmission {
+                        initial: count(0x80),
+                        batch: count(0x84),
+                        ticks: emitter.rate,
+                        delay: delay.max(0.0),
+                        duration,
+                    };
+                    Some((emitter, emission))
+                })
+                .collect(),
+        ))
+    }
+
+    pub fn get(&self, index: u32) -> Option<&(Emitter, ActorEmission)> {
+        if index == 0 {
+            return None;
+        }
+        self.0.get(usize::try_from(index).ok()?)?.as_ref()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

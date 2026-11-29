@@ -4,6 +4,7 @@
 
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
+pub(crate) mod context;
 #[cfg(test)]
 mod dialog_tests;
 mod layout;
@@ -34,6 +35,7 @@ pub(crate) struct PositionLocked;
 /// opens and closes the toggled ones and hides the ones the player hid.
 pub(super) fn register_layout(app: &mut App) {
     menu::install(app);
+    context::install(app);
     app.add_systems(
         Update,
         (
@@ -313,6 +315,29 @@ fn scripted_moves(
 
 #[derive(Component)]
 pub(super) struct TitleBar;
+
+/// Forget the character's customized geometry for skinnable windows. Removing
+/// Drawn makes even a reload of the same skin reapply its authored bounds.
+pub(crate) fn reset_skin_placements(world: &mut World) {
+    if let Some(mut layouts) = world.get_resource_mut::<Layouts>() {
+        layouts.0.retain(|id, _| id.official().is_none());
+    }
+    let mut rebuild = Vec::new();
+    for (entity, id, mut frame, mut node) in world
+        .query::<(Entity, &WindowId, &mut Frame, &mut Node)>()
+        .iter_mut(world)
+    {
+        if id.official().is_some() {
+            frame.placed = false;
+            frame.clear_size(&mut node);
+            id.describe().placement.apply(&mut node);
+            rebuild.push(entity);
+        }
+    }
+    for entity in rebuild {
+        world.entity_mut(entity).remove::<crate::skinned::Drawn>();
+    }
+}
 
 /// A button that minimizes its window, or restores it.
 #[derive(Component)]

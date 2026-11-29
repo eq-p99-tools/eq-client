@@ -1478,6 +1478,8 @@ pub struct OfficialOptions {
     /// Whether the first-person view springs back level: `LookSpring` in
     /// `[Options]` (Titanium 0x4af32c).
     pub look_spring: Option<bool>,
+    /// Whether the mouse uses its ordinary primary and secondary roles.
+    pub mouse_right_handed: Option<bool>,
     /// When a loot click on a NO DROP item asks first, as `/lootnodrop`
     /// sets it: `LootNoDrop`, read by the same options loader (Titanium
     /// 0x4af32c), unclamped here. The section it sits in is unread, so
@@ -1584,6 +1586,7 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         mouse_sensitivity: ini_value(text, "Options", "MouseSensitivity")
             .and_then(|v| v.trim().parse().ok()),
         look_spring: flag("Options", "LookSpring"),
+        mouse_right_handed: flag("Options", "MouseRightHanded"),
         loot_no_drop: ini_value(text, "Defaults", "LootNoDrop")
             .or_else(|| ini_value(text, "Options", "LootNoDrop"))
             .and_then(|v| v.trim().parse().ok()),
@@ -2575,6 +2578,7 @@ ClipPlane=15
 MaxFPS=100
 MouseSensitivity=4
 LookSpring=1
+MouseRightHanded=0
 "
             ),
             OfficialOptions {
@@ -2595,6 +2599,7 @@ LookSpring=1
                 max_fps: Some(100),
                 mouse_sensitivity: Some(4),
                 look_spring: Some(true),
+                mouse_right_handed: Some(false),
                 loot_no_drop: None,
                 luclin_models: [None; 28],
                 all_luclin_models_off: None,

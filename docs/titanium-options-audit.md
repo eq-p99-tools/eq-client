@@ -14,17 +14,12 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
-| Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
-| Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
-| Use Tell Windows | Missing binding | New feature | Detachable chat tabs exist. Automatically routing tells into individual conversations requires additional behavior. |
-| Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit an explicit rank-training request from a script. Native Fast AA controls the AA window's purchase confirmation. The window and its confirmation flow still need implementation. |
-| Auto Consent Group | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Auto Consent Raid | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Auto Consent Guild | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
-| Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
+| Auto Consent Group | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Auto Consent Raid | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Auto Consent Guild | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Fast AA Purchase | Interactive purchase on AA-enabled Titanium sessions | Partial | The option controls the interactive question. Servers that do not expose rank training stay disabled. |
+| Fast Advanced Merchant Purchase | LDoN adventure point merchants on Titanium EQEmu | Partial | The LDoN catalog and purchase path are implemented. PvP and crystal currencies share the native window but have separate balance and result packets. |
 | Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
 
 ## Display
@@ -37,10 +32,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Opacity | Rigid equipped effects | Partial | Controls continuous EQG effects attached to equipped items with installed model points. |
-| Filter | Equipped effects use owner filter | Partial | The held effect follows the player or spawn that owns the item. Effects on skeletal EQG models and animation triggers remain pending. |
-| Density | Independent equipped-effect births | Partial | Changes continuous actor effect rates, including off. |
-| Near Clip | Independent equipped-effect clip | Partial | Clips actor sprites by the camera distance setting. |
+| Player particle preset behavior | Supported EQG bodies and equipment | Partial | Opacity, Filter, Density and Near Clip affect continuous and timed animation emitters on supported rigid and skeletal assets. Unverified variant selectors, alternate emitters, and EQG material and animation variants remain outside this path. Compare ordinary and reduced settings on the same installed rig in game. |
 
 ### Display → Video Modes dialog
 
@@ -66,14 +58,13 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Mouse Look | Missing checkbox | New feature | Held RMB look exists. Verify the stock toggle and implement persistent look mode and its release rules. |
-| Right-handed mouse | Missing checkbox | New feature | Apply one consistent mapping across world input, UI clicks, dragging and mouselook without double-swapping OS input. |
+| Mouse Look | One held-button mode | Skip | Keep the existing held look. The native saved enable control and separate engage command are outside the chosen input model. |
 
 ## Keys
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Assignment list | Partial | New feature | Existing supported actions can be edited and filtered. Missing original commands need working input actions before adding their rows. |
+| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. The implemented actions include held zoom, cycling the two attached camera views, separate first-person and chase assignments, and separate Clear Target and Close Top Window assignments. Group member slots, nearest PC/NPC, separate category cycles and last-two target recall now use received actor and roster state. Repeated group or self selection uses received pet ownership. Native category line-of-sight and rider substitution edge cases, additional native camera modes and service windows without a client equivalent remain open. |
 
 ## Filters
 

@@ -116,6 +116,8 @@ pub enum Toggle {
     /// `[Options]` of `eqclient.ini`, off unless set on (Titanium 0x4af32c,
     /// read R13); this client per character.
     LookSpring,
+    /// Uses the primary button for ordinary clicks and the secondary button for look.
+    RightHandedMouse,
     /// Logs the chat, as the official client's `/log` does; it keeps the
     /// choice in `eqclient.ini`, this client per character.
     Log,
@@ -149,10 +151,24 @@ pub enum Toggle {
     /// missing). It gates only the player's own right-click inspects, not
     /// answering others'. This client keeps it per character.
     InspectOthers,
+    /// Open contextual action menus from a window.
+    ContextMenus,
+    /// Open private conversations in separate windows.
+    TellWindows,
+    /// Describe a target and its available interaction when clicked.
+    TargetClickHelp,
+    /// Keep window placements when a different skin loads.
+    KeepSkinLayout,
     /// Receive offers to join another guild.
     ReceiveGuildInvites,
     /// Join channels from the installed Titanium `AutoChannels` rules.
     JoinGeneralChannels,
+    /// Skip the confirmation in the interactive AA purchase window.
+    FastAaPurchase,
+    /// Skip the confirmation in the adventure point merchant window.
+    FastAdventurePurchase,
+    /// Skip the confirmation in the leadership purchase window.
+    FastLeadershipPurchase,
     /// Use cheaper model animation at a distance.
     LevelOfDetail,
     /// Cast scene shadows from the sun.
@@ -167,7 +183,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 23] = [
+    pub const OFFICIAL: [Self; 31] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -179,6 +195,7 @@ impl Toggle {
         Self::InvertY,
         Self::WheelZoom,
         Self::LookSpring,
+        Self::RightHandedMouse,
         Self::Log,
         Self::Sound,
         // Music and Environment Sounds are listed as the official client's
@@ -189,8 +206,15 @@ impl Toggle {
         Self::CombatMusic,
         Self::SpellEffects,
         Self::InspectOthers,
+        Self::ContextMenus,
+        Self::TellWindows,
+        Self::TargetClickHelp,
+        Self::KeepSkinLayout,
         Self::ReceiveGuildInvites,
         Self::JoinGeneralChannels,
+        Self::FastAaPurchase,
+        Self::FastAdventurePurchase,
+        Self::FastLeadershipPurchase,
         Self::LevelOfDetail,
         Self::SceneShadows,
         Self::AdvancedLighting,
@@ -219,6 +243,7 @@ impl Toggle {
             Self::InvertY => "invert_y",
             Self::WheelZoom => "wheel_zoom",
             Self::LookSpring => "look_spring",
+            Self::RightHandedMouse => "right_handed_mouse",
             Self::Log => "log",
             Self::Sound => "sound",
             Self::Music => "music",
@@ -226,8 +251,15 @@ impl Toggle {
             Self::CombatMusic => "combat_music",
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
+            Self::ContextMenus => "context_menus",
+            Self::TellWindows => "tell_windows",
+            Self::TargetClickHelp => "target_click_help",
+            Self::KeepSkinLayout => "keep_skin_layout",
             Self::ReceiveGuildInvites => "receive_guild_invites",
             Self::JoinGeneralChannels => "join_general_channels",
+            Self::FastAaPurchase => "fast_aa_purchase",
+            Self::FastAdventurePurchase => "fast_adventure_purchase",
+            Self::FastLeadershipPurchase => "fast_leadership_purchase",
             Self::LevelOfDetail => "level_of_detail",
             Self::SceneShadows => "scene_shadows",
             Self::AdvancedLighting => "advanced_lighting",
@@ -251,6 +283,7 @@ impl Toggle {
             | Self::InvertY
             | Self::WheelZoom
             | Self::LookSpring
+            | Self::RightHandedMouse
             | Self::Log
             | Self::Sound
             | Self::Music
@@ -260,9 +293,17 @@ impl Toggle {
             | Self::InspectOthers
             | Self::LevelOfDetail
             | Self::SceneShadows
+            | Self::ContextMenus
+            | Self::TellWindows
+            | Self::TargetClickHelp
+            | Self::KeepSkinLayout
             | Self::AdvancedLighting => None,
             Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
             Self::JoinGeneralChannels => Some(Capability::ChatChannels),
+            Self::FastAaPurchase => Some(Capability::AlternateAdvancement),
+            Self::FastAdventurePurchase | Self::FastLeadershipPurchase => {
+                Some(Capability::PointPurchases)
+            }
             Self::Qol(fix) => fix.needs(),
         }
     }
@@ -747,6 +788,8 @@ pub struct Options {
     pub wheel_zoom: bool,
     /// See [`Toggle::LookSpring`].
     pub look_spring: bool,
+    /// See [`Toggle::RightHandedMouse`].
+    pub right_handed_mouse: bool,
     /// See [`Toggle::Log`].
     pub log: bool,
     /// See [`Toggle::Sound`].
@@ -761,12 +804,26 @@ pub struct Options {
     pub spell_effects: bool,
     /// See [`Toggle::InspectOthers`].
     pub inspect_others: bool,
+    /// See [`Toggle::ContextMenus`].
+    pub context_menus: bool,
+    /// See [`Toggle::TellWindows`].
+    pub tell_windows: bool,
+    /// See [`Toggle::TargetClickHelp`].
+    pub target_click_help: bool,
+    /// See [`Toggle::KeepSkinLayout`].
+    pub keep_skin_layout: bool,
     /// See [`Toggle::ReceiveGuildInvites`].
     pub receive_guild_invites: bool,
     /// Which incoming player trade requests to take.
     pub player_trade: PlayerTrade,
     /// See [`Toggle::JoinGeneralChannels`].
     pub join_general_channels: bool,
+    /// Whether to skip the interactive AA purchase confirmation.
+    pub fast_aa_purchase: bool,
+    /// Whether to skip the adventure merchant confirmation.
+    pub fast_adventure_purchase: bool,
+    /// Whether to skip the leadership confirmation.
+    pub fast_leadership_purchase: bool,
     /// Which quality-of-life fixes are on ([`Toggle::Qol`]).
     pub qol: qol::Settings,
     /// How much of a player's name shows over their head, as `/shownames`
@@ -903,6 +960,7 @@ impl Default for Options {
             invert_y: false,
             wheel_zoom: true,
             look_spring: false,
+            right_handed_mouse: true,
             log: true,
             sound: true,
             music: true,
@@ -910,9 +968,16 @@ impl Default for Options {
             combat_music: true,
             spell_effects: true,
             inspect_others: true,
+            context_menus: true,
+            tell_windows: true,
+            target_click_help: false,
+            keep_skin_layout: true,
             receive_guild_invites: true,
             player_trade: PlayerTrade::Everyone,
             join_general_channels: false,
+            fast_aa_purchase: false,
+            fast_adventure_purchase: false,
+            fast_leadership_purchase: false,
             qol,
             show_names: ShowNames::Everything,
             loot_no_drop: LootNoDrop::Ask,
@@ -985,6 +1050,7 @@ impl Options {
             Toggle::InvertY => self.invert_y,
             Toggle::WheelZoom => self.wheel_zoom,
             Toggle::LookSpring => self.look_spring,
+            Toggle::RightHandedMouse => self.right_handed_mouse,
             Toggle::Log => self.log,
             Toggle::Sound => self.sound,
             Toggle::Music => self.music,
@@ -992,8 +1058,15 @@ impl Options {
             Toggle::CombatMusic => self.combat_music,
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
+            Toggle::ContextMenus => self.context_menus,
+            Toggle::TellWindows => self.tell_windows,
+            Toggle::TargetClickHelp => self.target_click_help,
+            Toggle::KeepSkinLayout => self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => self.receive_guild_invites,
             Toggle::JoinGeneralChannels => self.join_general_channels,
+            Toggle::FastAaPurchase => self.fast_aa_purchase,
+            Toggle::FastAdventurePurchase => self.fast_adventure_purchase,
+            Toggle::FastLeadershipPurchase => self.fast_leadership_purchase,
             Toggle::LevelOfDetail => self.presentation.lod,
             Toggle::SceneShadows => self.presentation.shadows,
             Toggle::AdvancedLighting => self.presentation.advanced_lighting,
@@ -1015,6 +1088,7 @@ impl Options {
             Toggle::InvertY => &mut self.invert_y,
             Toggle::WheelZoom => &mut self.wheel_zoom,
             Toggle::LookSpring => &mut self.look_spring,
+            Toggle::RightHandedMouse => &mut self.right_handed_mouse,
             Toggle::Log => &mut self.log,
             Toggle::Sound => &mut self.sound,
             Toggle::Music => &mut self.music,
@@ -1022,8 +1096,15 @@ impl Options {
             Toggle::CombatMusic => &mut self.combat_music,
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
+            Toggle::ContextMenus => &mut self.context_menus,
+            Toggle::TellWindows => &mut self.tell_windows,
+            Toggle::TargetClickHelp => &mut self.target_click_help,
+            Toggle::KeepSkinLayout => &mut self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
             Toggle::JoinGeneralChannels => &mut self.join_general_channels,
+            Toggle::FastAaPurchase => &mut self.fast_aa_purchase,
+            Toggle::FastAdventurePurchase => &mut self.fast_adventure_purchase,
+            Toggle::FastLeadershipPurchase => &mut self.fast_leadership_purchase,
             Toggle::LevelOfDetail => &mut self.presentation.lod,
             Toggle::SceneShadows => &mut self.presentation.shadows,
             Toggle::AdvancedLighting => &mut self.presentation.advanced_lighting,

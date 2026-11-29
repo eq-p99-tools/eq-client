@@ -172,3 +172,42 @@ fn look_spring_levels_the_first_person_view_unless_a_look_holds_it() {
     hold(&mut app, Some(KeyCode::PageDown), 30);
     assert!(camera(&mut app).view_pitch() < -0.1);
 }
+
+#[test]
+fn titanium_zoom_holds_use_frame_distance_without_the_mouse_wheel_setting() {
+    let mut app = app(View::Chase, 0.0);
+    app.world_mut()
+        .resource_mut::<options::OptionsState>()
+        .options
+        .wheel_zoom = false;
+    let radius = camera(&mut app).radius;
+    hold(&mut app, Some(KeyCode::Insert), 3);
+    assert!((camera(&mut app).radius - (radius - 2.0)).abs() < 0.02);
+    hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::Numpad1), 3);
+    assert!((camera(&mut app).radius - radius).abs() < 0.02);
+    assert!(!camera(&mut app).is_first_person());
+    assert!(!app.world().resource::<MouseLook>().held);
+}
+
+#[test]
+fn titanium_cycle_and_separate_view_keys_keep_chase_radius_and_mouse_ownership() {
+    use crate::keys::Chord;
+    let mut app = app(View::Chase, 0.17);
+    let radius = camera(&mut app).radius;
+    hold(&mut app, Some(KeyCode::F9), 1);
+    assert!(camera(&mut app).is_first_person());
+    hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::F9), 1);
+    assert!(!camera(&mut app).is_first_person());
+    crate::keys::testing::bind(&mut app, Act::FirstPersonView, Chord::key(KeyCode::F7));
+    crate::keys::testing::bind(&mut app, Act::ChaseView, Chord::key(KeyCode::F8));
+    hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::F7), 1);
+    assert!(camera(&mut app).is_first_person());
+    hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::F8), 1);
+    assert!(!camera(&mut app).is_first_person());
+    assert_eq!(camera(&mut app).radius.to_bits(), radius.to_bits());
+    assert!(!app.world().resource::<MouseLook>().held);
+}
