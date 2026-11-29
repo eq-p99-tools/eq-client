@@ -64,7 +64,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. The implemented actions include held zoom, cycling the two attached camera views, separate first-person and chase assignments, and separate Clear Target and Close Top Window assignments. Group member slots, nearest PC/NPC, separate category cycles and last-two target recall now use received actor and roster state. Group-member target-of-target on a repeated slot press still lacks a received field. Native category line-of-sight and mount substitution edge cases, additional native camera modes and service windows without a client equivalent remain open. |
+| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. The implemented actions include held zoom, cycling the two attached camera views, separate first-person and chase assignments, and separate Clear Target and Close Top Window assignments. Group member slots, nearest PC/NPC, separate category cycles and last-two target recall now use received actor and roster state. Repeated group or self selection uses received pet ownership. Native category line-of-sight and rider substitution edge cases, additional native camera modes and service windows without a client equivalent remain open. |
 
 ## Filters
 
