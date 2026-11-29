@@ -12,6 +12,8 @@ use std::sync::mpsc;
 
 const NPC: u16 = 42;
 
+mod range_custody;
+
 /// An admitted player beside an NPC, holding a sword on the cursor.
 fn app() -> (App, mpsc::Receiver<ClientCommand>) {
     let mut app = crate::testing::app();

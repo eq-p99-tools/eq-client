@@ -39,10 +39,10 @@ impl Model {
         }
     }
 
-    fn current(&self, world: &ClientWorld, corpse: u16) -> bool {
-        self.spawn_id == corpse
+    pub(crate) fn current(&self, world: &ClientWorld, spawn_id: u16) -> bool {
+        self.spawn_id == spawn_id
             && world
-                .spawn(corpse)
+                .spawn(spawn_id)
                 .is_some_and(|spawn| spawn.revision == self.revision)
             && self.zone_flag.is_some()
             && self.zone_flag == world.classic_model_scale_flag()
@@ -51,12 +51,45 @@ impl Model {
     }
 }
 
+/// Scaled origin height from the actual prepared model. A cached model
+/// still has to match the spawn revision and the zone's model scale.
 #[derive(Default)]
-pub(super) struct RangeClose {
-    identity: Option<(u64, u16)>,
+pub(crate) struct OriginHeight {
     model: Option<Model>,
     reference: Option<Basis>,
     reference_for: Option<String>,
+}
+
+impl OriginHeight {
+    pub(crate) fn get(
+        &mut self,
+        world: &ClientWorld,
+        settings: &ViewerConfig,
+        id: u16,
+        visible: Option<&Model>,
+    ) -> Option<f32> {
+        if let Some(model) = visible.filter(|model| model.current(world, id)) {
+            self.model = Some(model.clone());
+        }
+        let model = self
+            .model
+            .as_ref()
+            .filter(|model| model.current(world, id))?;
+        if self.reference_for.as_deref() != Some(model.code.as_str()) {
+            self.reference_for = Some(model.code.clone());
+            self.reference = settings
+                .eq_directory
+                .as_deref()
+                .and_then(|directory| Basis::load_model(directory, &model.code));
+        }
+        self.reference?.scaled(model.scale)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct RangeClose {
+    identity: Option<(u64, u16)>,
+    height: OriginHeight,
     next: Option<Instant>,
     queued: bool,
 }
@@ -104,30 +137,7 @@ impl RangeClose {
         let Some(player) = world.player() else {
             return;
         };
-        if let Some(model) = view.1.filter(|model| model.current(world, corpse_id)) {
-            self.model = Some(model.clone());
-        }
-        // Native S belongs to the spawn, so rendering it outside the view
-        // need not discard a previously checked basis. Revision/zone-scale
-        // changes still invalidate that basis until the new actor is known.
-        let Some(model) = self
-            .model
-            .as_ref()
-            .filter(|model| model.current(world, corpse_id))
-        else {
-            return;
-        };
-        if self.reference_for.as_deref() != Some(model.code.as_str()) {
-            self.reference_for = Some(model.code.clone());
-            self.reference = settings
-                .eq_directory
-                .as_deref()
-                .and_then(|directory| Basis::load_model(directory, &model.code));
-        }
-        let Some(reference) = self.reference else {
-            return;
-        };
-        let Some(offset) = reference.scaled(model.scale) else {
+        let Some(offset) = self.height.get(world, settings, corpse_id, view.1) else {
             return;
         };
         if !beyond(player.position, corpse.position, offset) {
