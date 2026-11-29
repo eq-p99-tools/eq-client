@@ -141,6 +141,11 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     assert!(neutral[0] > 30 && neutral[0] < 145);
     assert!(bright[0] > neutral[0] + 12);
     assert!(dark[0] + 12 < neutral[0]);
+    assert!(clear_sky[0] > 30, "outdoor sky must not render black");
+    assert!(
+        clear_sky[2] > clear_sky[0] + 6,
+        "offscreen sky color {clear_sky:?}"
+    );
     assert_ne!(clear_sky[..3], neutral[..3]);
     assert_eq!(restored, neutral);
 }
