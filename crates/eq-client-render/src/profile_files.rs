@@ -530,31 +530,111 @@ mod tests {
 
     #[test]
     fn concurrent_writers_publish_only_complete_files() {
+        const SIZE: usize = 32_768;
+        const NAME: &str = "options.txt";
+
         let directory = folder();
-        let path = directory.join("options.txt");
-        write(&directory, &path, &"0".repeat(32_768), None).unwrap();
+        let path = directory.join(NAME);
+        write(&directory, &path, &"0".repeat(SIZE), None).unwrap();
+        let complete = |text: &[u8]| {
+            assert_eq!(text.len(), SIZE);
+            assert!(text.iter().all(|byte| *byte == text[0]));
+        };
         std::thread::scope(|scope| {
-            let handles: Vec<_> = (b'1'..=b'4')
-                .map(|byte| {
-                    let (directory, path) = (&directory, &path);
+            let handles: Vec<_> = (0..4_u8)
+                .map(|writer| {
+                    let directory = &directory;
                     scope.spawn(move || {
-                        let text = char::from(byte).to_string().repeat(32_768);
-                        for _ in 0..8 {
-                            write(directory, path, &text, None).unwrap();
+                        let mut store = Store::default();
+                        store.open(Some(directory));
+                        let mut now = Instant::now();
+                        for round in 0..8 {
+                            let text = char::from(b'A' + writer * 8 + round)
+                                .to_string()
+                                .repeat(SIZE);
+                            store.save(NAME.to_owned(), text, now);
+                            // Advance the Store's clock through its normal backoff.
+                            // While another thread owns the file, a failed attempt
+                            // leaves this complete serialization dirty.
+                            for _ in 0..128 {
+                                if !store.pending(NAME) {
+                                    break;
+                                }
+                                std::thread::yield_now();
+                                now += MAX_RETRY;
+                                store.retry(now);
+                            }
+                            assert!(
+                                !store.pending(NAME),
+                                "writer {writer} did not publish round {round}"
+                            );
                         }
                     })
                 })
                 .collect();
             while handles.iter().any(|handle| !handle.is_finished()) {
-                let text = std::fs::read(&path).unwrap();
-                assert_eq!(text.len(), 32_768);
-                assert!(text.iter().all(|byte| *byte == text[0]));
+                complete(&std::fs::read(&path).unwrap());
                 std::thread::yield_now();
             }
             for handle in handles {
                 handle.join().unwrap();
             }
         });
+        let final_text = std::fs::read(&path).unwrap();
+        complete(&final_text);
+        assert!([b'H', b'P', b'X', b'`'].contains(&final_text[0]));
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_profile_retries_after_a_reader_releases_its_handle() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const NAME: &str = "options.txt";
+        const SHARE_READ: u32 = 0x01;
+        const ACCESS_DENIED: i32 = 5;
+        const SHARING_VIOLATION: i32 = 32;
+
+        let directory = folder();
+        let path = directory.join(NAME);
+        write(&directory, &path, "original", Some(16)).unwrap();
+        // Windows can refuse renames when an open handle omits delete sharing.
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ)
+            .open(&path)
+            .unwrap();
+        let first = write(&directory, &path, "replacement", Some(16)).unwrap_err();
+        assert!(
+            matches!(
+                first.raw_os_error(),
+                Some(ACCESS_DENIED | SHARING_VIOLATION)
+            ),
+            "{first}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+
+        let mut store = Store {
+            existing_file_limit: Some(16),
+            ..Store::default()
+        };
+        store.open(Some(&directory));
+        let now = Instant::now();
+        store.save(NAME.to_owned(), "replacement".to_owned(), now);
+        assert!(store.pending(NAME));
+        assert_eq!(store.read(NAME).as_deref(), Some("replacement"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+
+        drop(reader);
+        store.retry(now + RETRY / 2);
+        assert!(store.pending(NAME));
+        store.retry(now + RETRY);
+        assert!(!store.pending(NAME));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement");
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
         std::fs::remove_dir_all(directory).unwrap();
     }
