@@ -82,10 +82,9 @@ impl LookHold {
 /// mouse-look gesture. A detached or selection camera keeps its existing owner.
 fn attached_view_key(keys: &Keys, camera: &mut OrbitCamera) {
     let selected = match keys.first([Act::FirstPersonView, Act::ChaseView, Act::CycleView]) {
-        Some(Act::FirstPersonView) => View::FirstPerson,
         Some(Act::ChaseView) => View::Chase,
         Some(Act::CycleView) if camera.is_first_person() => View::Chase,
-        Some(Act::CycleView) => View::FirstPerson,
+        Some(Act::FirstPersonView | Act::CycleView) => View::FirstPerson,
         _ => return,
     };
     camera.view = selected;
