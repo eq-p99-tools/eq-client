@@ -1267,25 +1267,24 @@ pub(super) fn sync_tabs(
     }
 }
 
-/// The skin's input box, with a top edge where its layout has no divider.
-pub(super) fn skinned_input(
-    parent: &mut ChildSpawnerCommands,
-    node: Node,
-    divider: bool,
-    id: WindowId,
-) {
-    let divider = if divider { 1.0 } else { 0.0 };
+/// The colour of the line the client draws between the chat's lines and the
+/// input box where the skin's layout has no edge there.
+pub(crate) fn divider() -> Color {
+    theme::EDGE_LIGHT.with_alpha(0.6)
+}
+
+/// The skin's input box. Its top row is left for the divider, which the
+/// window draws across its whole width.
+pub(super) fn skinned_input(parent: &mut ChildSpawnerCommands, node: Node, id: WindowId) {
     parent
         .spawn((
             Button,
             InputBox,
             InGroup(id),
             Bare,
-            BorderColor::all(theme::EDGE_LIGHT.with_alpha(0.6)),
             Node {
-                border: UiRect::top(px(divider)),
                 padding: UiRect {
-                    top: px(1.0 - divider),
+                    top: px(1),
                     ..UiRect::axes(px(4), px(1))
                 },
                 align_items: AlignItems::Center,
@@ -3413,7 +3412,7 @@ mod tests {
                 .commands()
                 .entity(panel)
                 .with_children(|row| {
-                    skinned_input(row, Node::default(), false, *peer);
+                    skinned_input(row, Node::default(), *peer);
                 });
             app.world_mut().flush();
             let mut boxes = app
@@ -5731,7 +5730,7 @@ mod tests {
                         (&mut art, Some(&tab_frame)),
                         WindowId::Chat,
                     );
-                    skinned_input(window, Node::default(), false, WindowId::Chat);
+                    skinned_input(window, Node::default(), WindowId::Chat);
                 });
             })
             .unwrap();

@@ -169,16 +169,12 @@ pub(super) fn pieces(
             }
             Element::Listbox(list) => controls::listbox(window, art, list, &inside, context.id),
             Element::TextBox(text) if context.id.is_chat() => {
-                let divider = text.id.as_deref() == Some("CWChatInput")
-                    && chat_needs_divider(art, text, pieces);
-                chat_box(
-                    window,
-                    art,
-                    text,
-                    (&inside, context.tab_frame),
-                    divider,
-                    context.id,
-                );
+                if text.id.as_deref() == Some("CWChatInput")
+                    && chat_needs_divider(art, text, pieces)
+                {
+                    chat_divider(window, text, &inside);
+                }
+                chat_box(window, art, text, (&inside, context.tab_frame), context.id);
             }
             Element::TextBox(text) => text_box(window, art, text, &inside, context.id),
             Element::Tabs(tabs) if TABBED.contains(&context.id) => {
@@ -376,6 +372,41 @@ fn chat_needs_divider(
         .all(|edge| art.cut(edge).is_none())
 }
 
+/// The line the client draws between the chat's lines and its input box.
+#[derive(Component)]
+pub(super) struct ChatDivider;
+
+/// The line between the chat's lines and the input box, along the input's
+/// top edge and across the window's whole client width, so it meets the
+/// window's frame on both sides however the skin insets the input.
+fn chat_divider(
+    window: &mut ChildSpawnerCommands,
+    input: &eq_client_assets::sidl::TextBox,
+    inside: &Area,
+) {
+    use eq_client_assets::sidl::Anchor;
+    let (top, bottom) = match input.anchors.map(|anchors| anchors.top) {
+        Some(Anchor::End(offset)) => (Anchor::End(offset), Anchor::End(offset - 1.0)),
+        Some(Anchor::Start(offset)) => (Anchor::Start(offset), Anchor::Start(offset + 1.0)),
+        None => (
+            Anchor::Start(input.area.y),
+            Anchor::Start(input.area.y + 1.0),
+        ),
+    };
+    let y = top.along(inside.height);
+    window.spawn((
+        at(inside.x, inside.y + y, inside.width, 1.0),
+        Geometry(eq_client_assets::sidl::Anchors {
+            left: Anchor::Start(inside.x),
+            top,
+            right: Anchor::End(0.0),
+            bottom,
+        }),
+        BackgroundColor(crate::chat::divider()),
+        ChatDivider,
+    ));
+}
+
 /// One of the chat window's boxes, filled with the client's chat: its tabs
 /// and lines in the output box, and the line the player types in the input
 /// box.
@@ -384,7 +415,6 @@ pub(super) fn chat_box(
     art: &mut crate::sheets::Art,
     text: &eq_client_assets::sidl::TextBox,
     (inside, tab_frame): (&Area, Option<&eq_client_assets::sidl::FrameLook>),
-    divider: bool,
     group: WindowId,
 ) {
     let area = text.anchors.map_or(text.area, |anchors| {
@@ -474,7 +504,6 @@ pub(super) fn chat_box(
                                 position_type: PositionType::Absolute,
                                 ..default()
                             },
-                            divider,
                             group,
                         ),
                         _ => (),
