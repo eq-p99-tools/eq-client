@@ -11,7 +11,8 @@ use libeq::pfs::PfsReader;
 use crate::{LoadError, StagedPrimitive, ZonePrimitive, ZoneTexture, model_key};
 
 mod actor;
-pub use actor::{ActorItems, ItemEmitter};
+pub use actor::{ActorItems, ActorTiming, ItemEmitter};
+pub(crate) use actor::{classic_clip, model_emitters};
 
 /// One item model with its own textures, ready to draw.
 #[derive(Clone, Debug)]
@@ -25,8 +26,10 @@ pub struct ItemModel {
     /// Whether the model is flat like a shield: two sides of similar length
     /// and a much thinner third.
     pub flat: bool,
-    /// Authored continuous actor emitters on this model.
+    /// Authored actor emitters on this model.
     pub actor_emitters: Vec<ItemEmitter>,
+    /// Optional weighted geometry and motion, for held equipment.
+    pub rig: Option<Box<crate::characters::CharacterAsset>>,
 }
 
 /// Whether geometry is flat like a shield: the middle extent is over 60% of
@@ -149,6 +152,7 @@ impl ItemModels {
             primitives,
             textures,
             actor_emitters: Vec::new(),
+            rig: None,
         }))
     }
 }

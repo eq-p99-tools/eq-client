@@ -264,6 +264,7 @@ mod tests {
                 bounds: Some((Vec3::new(-0.3, 0.0, -0.3), Vec3::new(0.3, 0.8, 0.3))),
                 flat: false,
                 actor_emitters: std::sync::Arc::default(),
+                rig: None,
             },
         );
         let mut app = App::new();

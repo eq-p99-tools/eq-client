@@ -33,10 +33,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Opacity | Rigid equipped effects | Partial | Controls continuous EQG effects attached to equipped items with installed model points. |
-| Filter | Equipped effects use owner filter | Partial | The held effect follows the player or spawn that owns the item. Effects on skeletal EQG models and animation triggers remain pending. |
-| Density | Independent equipped-effect births | Partial | Changes continuous actor effect rates, including off. |
-| Near Clip | Independent equipped-effect clip | Partial | Clips actor sprites by the camera distance setting. |
+| Player particle preset behavior | Supported EQG bodies and equipment | Partial | Opacity, Filter, Density and Near Clip affect continuous and timed animation emitters on supported rigid and skeletal assets. Unverified variant selectors, alternate emitters, and EQG material and animation variants remain outside this path. Compare ordinary and reduced settings on the same installed rig in game. |
 
 ### Display → Video Modes dialog
 

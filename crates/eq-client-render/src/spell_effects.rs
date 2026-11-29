@@ -744,14 +744,21 @@ impl Particles {
             return 0;
         }
         self.owed += emitter.rate * rate_scale * dt;
-        let mut started = 0;
-        let velocity = Vec3::from_array(eq_client_core::render_vector(emitter.velocity));
+        let mut count = 0;
         while self.owed >= 1.0 {
             self.owed -= 1.0;
-            if self.live.len() >= EMITTER_CAP || *room == 0 {
-                continue;
-            }
-            *room -= 1;
+            count += 1;
+        }
+        self.burst(emitter, at, count, room)
+    }
+
+    fn burst(&mut self, emitter: &Emitter, at: Vec3, count: usize, room: &mut usize) -> usize {
+        let count = count
+            .min(*room)
+            .min(EMITTER_CAP.saturating_sub(self.live.len()));
+        *room -= count;
+        let velocity = Vec3::from_array(eq_client_core::render_vector(emitter.velocity));
+        for _ in 0..count {
             let offset = self.random_direction() * emitter.spread * self.random().abs();
             let scatter = self.random_direction() * velocity.length() * SCATTER;
             self.live.push(Particle {
@@ -759,9 +766,8 @@ impl Particles {
                 velocity: velocity + scatter,
                 age: 0.0,
             });
-            started += 1;
         }
-        started
+        count
     }
 
     /// The live particles as camera-facing quads.

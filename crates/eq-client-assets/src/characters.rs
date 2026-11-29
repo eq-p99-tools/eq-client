@@ -1,9 +1,11 @@
 //! Classic character archive discovery, independent of the renderer and session.
 
 mod model;
+pub(crate) use model::load_eqg_item;
 pub use model::{
-    Attachment, CharacterAsset, CharacterPose, CreationAppearance, Piece, STANDING_CLIP, SkinBind,
-    load_character, load_creation_character, load_luclin_character, luclin_source,
+    Attachment, CharacterAsset, CharacterPose, CreationAppearance, Influences, Piece,
+    STANDING_CLIP, SkinBind, load_character, load_creation_character, load_luclin_character,
+    luclin_source,
 };
 
 use std::{
@@ -65,6 +67,7 @@ pub fn load_installed_character(
     let mut archives = vec![crate::archives::zone_characters(zone)];
     archives.extend(crate::archives::global_characters());
     load_from(directory, archives, model, donors)
+        .or_else(|classic| model::load_eqg(directory, Some(zone), model).ok_or(classic))
 }
 
 /// Finds a classic model in the installation's global archives alone, as
@@ -84,6 +87,7 @@ pub fn load_global_character(
         model,
         donors,
     )
+    .or_else(|classic| model::load_eqg(directory, None, model).ok_or(classic))
 }
 
 /// The model from the first of `archives` (by stem) under `directory` that

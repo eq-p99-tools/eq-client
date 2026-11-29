@@ -429,6 +429,7 @@ fn apply_attachments(
         asset.textures.extend(item.textures);
         for mut primitive in item.primitives {
             let skin = Skin {
+                influences: None,
                 positions: primitive.positions.clone(),
                 normals: primitive.normals.clone(),
                 bones: vec![bone; primitive.positions.len()],

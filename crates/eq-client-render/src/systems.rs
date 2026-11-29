@@ -574,6 +574,7 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     spell_effects::update,
                     spell_effects::ambient::update,
+                    spell_effects::actor::pose_equipment,
                     spell_effects::actor::update,
                 )
                     .chain(),

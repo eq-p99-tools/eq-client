@@ -198,6 +198,36 @@ pub(crate) fn rigid_item(
     Ok((!staged.primitives.is_empty()).then_some((staged.primitives, textures)))
 }
 
+/// Geometry grouped by material, with the corresponding authored vertex
+/// indices after the normal EQG winding and material remap.
+pub(crate) type RigGeometry = Vec<(ZonePrimitive, Vec<usize>)>;
+
+pub(crate) fn rig_geometry(
+    mesh: &Mesh<'_>,
+    archive: &mut PfsReader<File>,
+    textures: &mut Vec<ZoneTexture>,
+    texture_indices: &mut HashMap<String, usize>,
+) -> Result<RigGeometry, LoadError> {
+    let staged =
+        Staged::from(mesh, archive, textures, texture_indices).map_err(|error| match error {
+            Failure::Load(error) => error,
+            Failure::Mesh(error) => unreadable("character geometry", &error),
+        })?;
+    let mut vertices = vec![Vec::new(); mesh.materials.len()];
+    for triangle in &mesh.triangles {
+        if let Some(indices) = vertices.get_mut(triangle.material_index as usize) {
+            indices.extend(eq_client_axes::wld_triangle(
+                triangle.vertex_indices.map(|index| index as usize),
+            ));
+        }
+    }
+    Ok(staged
+        .primitives
+        .into_iter()
+        .zip(vertices.into_iter().filter(|vertices| !vertices.is_empty()))
+        .collect())
+}
+
 fn unreadable(zone: &str, error: &dyn std::fmt::Display) -> LoadError {
     LoadError::Unreadable {
         zone: zone.to_owned(),

@@ -5,8 +5,8 @@ use super::{
 };
 use bevy::{prelude::*, transform::helper::TransformHelper};
 use eq_client_assets::{
-    items::ItemEmitter,
-    spells::effects::{ImageFamily, Placement},
+    items::{ActorTiming, ItemEmitter},
+    spells::effects::{ActorEmission, ImageFamily, Placement},
     ui::InstalledClient,
 };
 use std::{
@@ -16,40 +16,226 @@ use std::{
 
 /// A rigid item with points supplied by the same installed archive as its mesh.
 #[derive(Component)]
-pub(crate) struct Mounted(Arc<[ItemEmitter]>);
+pub(crate) struct Mounted {
+    emitters: Arc<[ItemEmitter]>,
+    rig: Option<HeldRig>,
+}
+
+struct HeldRig {
+    shape: Arc<crate::item_models::Rig>,
+    joints: Vec<Entity>,
+}
+
+#[derive(Component)]
+pub(crate) struct ItemJoint;
 
 impl Mounted {
+    #[cfg(test)]
     pub(crate) const fn new(emitters: Arc<[ItemEmitter]>) -> Self {
-        Self(emitters)
+        Self {
+            emitters,
+            rig: None,
+        }
     }
 
-    fn sprays(&self, id: Entity) -> Vec<ItemSpray> {
-        self.0
-            .iter()
-            .enumerate()
-            .map(|(index, emitter)| ItemSpray {
-                offset: Vec3::from_array(emitter.offset),
-                spray: Spray {
-                    emitter: emitter.emitter.clone(),
-                    family: ImageFamily::Actor,
-                    placement: Placement::Feet,
-                    floor: None,
-                    source: 0,
-                    caster: false,
-                    until: None,
-                    particles: Particles::new(
-                        id.index().index() ^ u32::try_from(index).unwrap_or_default(),
-                    ),
-                    drawn: None,
-                },
-            })
-            .collect()
+    pub(crate) fn on_item(
+        emitters: Arc<[ItemEmitter]>,
+        rig: Option<(Arc<crate::item_models::Rig>, Vec<Entity>)>,
+    ) -> Self {
+        Self {
+            emitters,
+            rig: rig.map(|(shape, joints)| HeldRig { shape, joints }),
+        }
+    }
+
+    fn carrier(&self, origin: Entity, bone: Option<usize>) -> Option<Entity> {
+        match bone {
+            None => Some(origin),
+            Some(index) => self.rig.as_ref()?.joints.get(index).copied(),
+        }
+    }
+}
+
+/// Poses each rigged item on its own bones from the animation its owner drew.
+/// This runs even with actor particles disabled.
+pub(crate) fn pose_equipment(
+    bodies: Bodies,
+    mounted: Query<&Mounted>,
+    mut joints: Query<&mut Transform, With<ItemJoint>>,
+) {
+    for (body, _, _) in &bodies {
+        let (clip, elapsed, length) = body.effect_pose();
+        for held in body.held.iter().flatten() {
+            let Ok(mounted) = mounted.get(held.entity) else {
+                continue;
+            };
+            let Some(rig) = &mounted.rig else { continue };
+            let asset = &rig.shape.asset;
+            let (clip, looping) = if asset.clip_seconds(clip).is_some() {
+                (clip, length.is_some())
+            } else {
+                (eq_client_assets::characters::STANDING_CLIP, true)
+            };
+            for (&entity, matrix) in rig.joints.iter().zip(asset.joints(clip, elapsed, looping)) {
+                if let Ok(mut joint) = joints.get_mut(entity) {
+                    joint.set_if_neq(Transform::from_matrix(matrix));
+                }
+            }
+        }
     }
 }
 
 struct ItemSpray {
     offset: Vec3,
+    bone: Option<usize>,
+    floor: bool,
+    timing: ActorTiming,
+    emission: ActorEmission,
+    playback: Option<Playback>,
+    window: Option<Window>,
     spray: Spray,
+}
+
+#[derive(Clone, Copy)]
+struct Playback {
+    clip: &'static str,
+    at: f32,
+    cycle: f32,
+}
+
+impl Playback {
+    fn new((clip, elapsed, length): (&'static str, f32, Option<f32>)) -> Self {
+        let (at, cycle) = length
+            .filter(|length| *length > 0.0)
+            .map_or((elapsed, 0.0), |length| {
+                (elapsed % length, (elapsed / length).floor())
+            });
+        Self { clip, at, cycle }
+    }
+
+    fn started_after(self, last: Self) -> bool {
+        self.clip != last.clip || self.cycle.total_cmp(&last.cycle).is_ne() || self.at < last.at
+    }
+}
+
+struct Window {
+    first: f32,
+    end: f32,
+    initial: bool,
+    next_tick: f32,
+}
+
+impl Window {
+    fn new(first: f32, end: f32) -> Self {
+        Self {
+            first,
+            end,
+            initial: true,
+            next_tick: first,
+        }
+    }
+
+    #[allow(
+        clippy::cast_sign_loss,
+        clippy::cast_possible_truncation,
+        reason = "nonnegative bounded particle counts"
+    )]
+    fn births(&mut self, now: f32, emission: ActorEmission, density: f32) -> usize {
+        if now < self.first || now >= self.end {
+            return 0;
+        }
+        let interval = tick_interval(emission, density);
+        if std::mem::take(&mut self.initial) {
+            let initial = f32::from(emission.initial);
+            self.next_tick = now + interval;
+            return (initial * density).floor().max(initial.min(16.0)) as usize;
+        }
+        if now < self.next_tick || !interval.is_finite() {
+            return 0;
+        }
+        let ticks = ((now - self.next_tick) / interval).floor() + 1.0;
+        self.next_tick += ticks * interval;
+        let batch = f32::from(emission.batch);
+        let batch = if emission.batch < 16 {
+            batch
+        } else {
+            (batch * density).floor()
+        };
+        (ticks * batch) as usize
+    }
+}
+
+fn tick_interval(emission: ActorEmission, density: f32) -> f32 {
+    let rate = if emission.batch < 16 {
+        emission.ticks * density
+    } else {
+        emission.ticks
+    };
+    rate.recip()
+}
+
+impl ItemSpray {
+    fn new(source: &ItemEmitter, seed: u32) -> Self {
+        Self {
+            offset: Vec3::from_array(source.offset),
+            bone: source.bone,
+            floor: source.floor,
+            timing: source.timing,
+            emission: source.emission,
+            playback: None,
+            window: None,
+            spray: Spray {
+                emitter: source.emitter.clone(),
+                family: ImageFamily::Actor,
+                placement: Placement::Feet,
+                floor: None,
+                source: 0,
+                caster: false,
+                until: None,
+                particles: Particles::new(seed),
+                drawn: None,
+            },
+        }
+    }
+
+    fn action(&mut self, now: f32, playing: Playback) {
+        let begins = self
+            .playback
+            .replace(playing)
+            .is_none_or(|last| playing.started_after(last));
+        match self.timing {
+            ActorTiming::Continuous if self.window.is_none() => {
+                self.window = Some(Window::new(now + self.emission.delay, f32::INFINITY));
+            }
+            ActorTiming::Animation {
+                clip,
+                delay,
+                duration,
+            } if begins && playing.clip == clip => {
+                let start = now - playing.at + delay;
+                let length = if self.emission.duration < 0.0 {
+                    -self.emission.duration
+                } else if duration > 0.0 {
+                    duration
+                } else {
+                    self.emission.duration
+                };
+                self.window = Some(Window::new(start + self.emission.delay, start + length));
+            }
+            ActorTiming::Animation { .. } | ActorTiming::Continuous => {}
+        }
+    }
+}
+
+fn sprays(emitters: &[ItemEmitter], id: Entity) -> Vec<ItemSpray> {
+    emitters
+        .iter()
+        .enumerate()
+        .map(|(index, emitter)| {
+            let seed = id.index().index() ^ u32::try_from(index).unwrap_or_default();
+            ItemSpray::new(emitter, seed)
+        })
+        .collect()
 }
 
 /// Presentation ownership follows the exact item entity and current admission.
@@ -85,13 +271,31 @@ type ActorFrame<'w> = (
     Res<'w, Time>,
 );
 
-#[allow(clippy::needless_pass_by_value, reason = "Bevy system parameters")]
+struct Frame<'a> {
+    now: f32,
+    dt: f32,
+    rate: f32,
+    facing: (Vec3, Vec3),
+    paint: (f32, Option<(Vec3, f32)>),
+    terrain: Option<&'a crate::scene_collision::TerrainSurface>,
+}
+
+type Scenery<'w, 's> = (
+    Query<'w, 's, &'static GlobalTransform, With<crate::OrbitCamera>>,
+    Option<Res<'w, crate::scene_collision::TerrainSurface>>,
+);
+
+#[allow(
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    reason = "Bevy actor ownership and attachment frame"
+)]
 pub(crate) fn update(
     mut commands: Commands,
     (online, settings, options, time): ActorFrame,
     (mut effects, mut pictures): (ResMut<HeldEffects>, ResMut<SpellParticles>),
     (bodies, items, poses): Models,
-    camera: Query<&GlobalTransform, With<crate::OrbitCamera>>,
+    (camera, terrain): Scenery,
     (mut meshes, mut materials, mut images): Drawing,
 ) {
     let world = online.world();
@@ -119,9 +323,14 @@ pub(crate) fn update(
         return;
     };
     let near = 2.0 * f32::from(1 + options.options.actor_particle_near_clip.min(3));
-    let facing = (eye.right().into(), eye.up().into());
-    let paint = (opacity, Some((eye.translation(), near * near)));
-    let dt = time.delta_secs().min(0.1);
+    let frame = Frame {
+        now: time.elapsed_secs(),
+        dt: time.delta_secs().min(0.1),
+        rate,
+        facing: (eye.right().into(), eye.up().into()),
+        paint: (opacity, Some((eye.translation(), near * near))),
+        terrain: terrain.as_deref(),
+    };
     let mut live = HashSet::new();
     let mut room = TOTAL_CAP.saturating_sub(
         effects
@@ -143,35 +352,68 @@ pub(crate) fn update(
         if !caster_visible(world, actor.id, options.options.actor_particle_filter) {
             continue;
         }
+        let playing = Playback::new(character.effect_pose());
+        let emitters = character.asset.actor_emitters();
+        if !emitters.is_empty() {
+            let entity = character.model;
+            live.insert(entity);
+            let state = effects
+                .items
+                .entry(entity)
+                .or_insert_with(|| sprays(emitters, entity));
+            for item in state {
+                let bone = item.bone.and_then(|index| character.bone_entity(index));
+                if let Ok(pose) = poses.compute_global_transform(bone.unwrap_or(entity)) {
+                    step_item(
+                        item,
+                        &frame,
+                        playing,
+                        pose.transform_point(item.offset),
+                        &mut room,
+                        (
+                            &mut commands,
+                            &mut pictures,
+                            &mut materials,
+                            &mut images,
+                            &mut meshes,
+                            &character.layers,
+                        ),
+                    );
+                }
+            }
+        }
         for held in character.held.iter().flatten() {
             let Ok((mounted, Visibility::Inherited | Visibility::Visible)) = items.get(held.entity)
             else {
-                continue;
-            };
-            let Ok(pose) = poses.compute_global_transform(held.entity) else {
                 continue;
             };
             live.insert(held.entity);
             let sprays = effects
                 .items
                 .entry(held.entity)
-                .or_insert_with(|| mounted.sprays(held.entity));
+                .or_insert_with(|| sprays(&mounted.emitters, held.entity));
             for item in sprays {
-                let spray = &mut item.spray;
-                let position = pose.transform_point(item.offset);
-                spray
-                    .particles
-                    .step(&spray.emitter, position, dt, rate, &mut room);
-                if spray.particles.len() > 0 || spray.drawn.is_some() {
-                    draw(
+                let Some(carrier) = mounted.carrier(held.entity, item.bone) else {
+                    continue;
+                };
+                let Ok(pose) = poses.compute_global_transform(carrier) else {
+                    continue;
+                };
+                step_item(
+                    item,
+                    &frame,
+                    playing,
+                    pose.transform_point(item.offset),
+                    &mut room,
+                    (
                         &mut commands,
-                        spray,
-                        (&mut pictures, &mut materials, &mut images),
+                        &mut pictures,
+                        &mut materials,
+                        &mut images,
                         &mut meshes,
-                        (facing, &character.layers),
-                        paint,
-                    );
-                }
+                        &character.layers,
+                    ),
+                );
             }
         }
     }
@@ -182,6 +424,52 @@ pub(crate) fn update(
         remove_sprays(&mut commands, sprays);
         false
     });
+}
+
+type Paint<'a, 'w, 's> = (
+    &'a mut Commands<'w, 's>,
+    &'a mut SpellParticles,
+    &'a mut Assets<StandardMaterial>,
+    &'a mut Assets<Image>,
+    &'a mut Assets<Mesh>,
+    &'a bevy::camera::visibility::RenderLayers,
+);
+
+fn step_item(
+    item: &mut ItemSpray,
+    frame: &Frame<'_>,
+    playback: Playback,
+    mut position: Vec3,
+    room: &mut usize,
+    (commands, pictures, materials, images, meshes, layers): Paint<'_, '_, '_>,
+) {
+    item.action(frame.now, playback);
+    let spray = &mut item.spray;
+    spray
+        .particles
+        .step(&spray.emitter, position, frame.dt, 0.0, room);
+    let floor = !item.floor
+        || frame
+            .terrain
+            .and_then(|terrain| terrain.height_below(position.x, position.z, position.y + 0.1))
+            .is_some_and(|height| {
+                position.y = height;
+                true
+            });
+    if floor && let Some(window) = item.window.as_mut() {
+        let count = window.births(frame.now, item.emission, frame.rate);
+        spray.particles.burst(&spray.emitter, position, count, room);
+    }
+    if spray.particles.len() > 0 || spray.drawn.is_some() {
+        draw(
+            commands,
+            spray,
+            (pictures, materials, images),
+            meshes,
+            (frame.facing, layers),
+            frame.paint,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +483,51 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use eq_client_assets::{characters::Attachment, spells::effects::Emitter};
     use std::{path::PathBuf, time::Duration};
+
+    #[test]
+    fn attack_and_cast_windows_start_once_and_stop_at_authored_deadlines() {
+        let mut world = scene().0;
+        let mut query = world.query::<&Mounted>();
+        let mut source = query.single(&world).unwrap().emitters[0].clone();
+        source.timing = ActorTiming::Animation {
+            clip: "C05",
+            delay: 0.5,
+            duration: 0.25,
+        };
+        source.emission.initial = 3;
+        let mut attack = ItemSpray::new(&source, 1);
+        let play = |clip, at| Playback::new((clip, at, None));
+        attack.action(1.0, play("P01", 0.0));
+        assert!(attack.window.is_none());
+        attack.action(1.0, play("C05", 0.0));
+        let births = |spray: &mut ItemSpray, now| {
+            spray
+                .window
+                .as_mut()
+                .unwrap()
+                .births(now, spray.emission, 1.0)
+        };
+        assert_eq!(births(&mut attack, 1.49), 0);
+        assert_eq!(births(&mut attack, 1.50), 3);
+        attack.action(1.51, play("C05", 0.51));
+        assert_eq!(births(&mut attack, 1.51), 0);
+        assert_eq!(births(&mut attack, 1.75), 0);
+        attack.action(2.0, play("C05", 0.0));
+        assert_eq!(births(&mut attack, 2.5), 3);
+
+        source.timing = ActorTiming::Animation {
+            clip: "T04",
+            delay: 0.0,
+            duration: 5.0,
+        };
+        source.emission.duration = -0.25;
+        let mut cast = ItemSpray::new(&source, 1);
+        cast.action(3.0, play("C05", 0.0));
+        assert!(cast.window.is_none());
+        cast.action(3.0, play("T04", 0.0));
+        assert_eq!(births(&mut cast, 3.0), 3);
+        assert_eq!(births(&mut cast, 3.25), 0);
+    }
 
     fn scene() -> (World, Entity) {
         let mut world = World::new();
@@ -244,6 +577,15 @@ mod tests {
                 HeldItem,
                 Mounted::new(Arc::from([ItemEmitter {
                     offset: [1.0, 0.0, 0.0],
+                    bone: None,
+                    timing: ActorTiming::Continuous,
+                    floor: false,
+                    emission: ActorEmission {
+                        initial: 1,
+                        batch: 1,
+                        ticks: 20.0,
+                        ..ActorEmission::default()
+                    },
                     emitter: Emitter {
                         name: "Synthetic".into(),
                         image: "test.tga".into(),
