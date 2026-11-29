@@ -2125,6 +2125,12 @@ pub(super) fn background(steps: Vec<Step>) -> (App, Entity) {
                 .in_set(bevy::input::InputSystems),
         )
         .add_systems(Update, collect_keys);
+    app.add_systems(
+        PreUpdate,
+        crate::keys::release_on_focus_loss
+            .after(bevy::input::InputSystems)
+            .before(drive),
+    );
     crate::install_script(&mut app, (None, None), true, InputMode::Background);
     app.insert_resource(Script::new(steps).input_mode(InputMode::Background));
     let window = app
@@ -2196,6 +2202,7 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
         vec![KeyCode::KeyW],
         Duration::from_millis(100),
     )]);
+    set_focus(&mut app, window, true);
     frame_at(&mut app, 0);
     assert!(app.world().resource::<Script>().unattended());
     assert!(!app.world().resource::<Script>().local);
@@ -2206,6 +2213,9 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
             .run_system_once(|keys: crate::keys::Keys| keys.focused())
             .unwrap()
     );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Middle);
     set_focus(&mut app, window, false);
     app.world_mut()
         .write_message(bevy::input::keyboard::KeyboardFocusLost);
@@ -2213,6 +2223,11 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
     let keys = app.world().resource::<ButtonInput<KeyCode>>();
     assert!(keys.pressed(KeyCode::KeyW));
     assert!(!keys.just_pressed(KeyCode::KeyW));
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .pressed(MouseButton::Middle)
+    );
     set_focus(&mut app, window, true);
     app.world_mut()
         .get_mut::<Window>(window)
