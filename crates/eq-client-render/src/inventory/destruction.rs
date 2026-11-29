@@ -665,13 +665,13 @@ mod tests {
         let messages =
             crate::hud::messages::Messages::parse("EQST0002\n0 1\n2061 Synthetic coin question?\n");
         assert_eq!(
-            question.text(&names, &online, Some(&messages)),
+            question.text(&names, &online, Some(&messages), None),
             "Synthetic coin question?"
         );
         let ours = "Destroy 3 platinum? This cannot be undone. 2 gold stays on the cursor.";
-        assert_eq!(question.text(&names, &online, None), ours);
+        assert_eq!(question.text(&names, &online, None, None), ours);
         let lacking = crate::hud::messages::Messages::parse("EQST0002\n0 0\n");
-        assert_eq!(question.text(&names, &online, Some(&lacking)), ours);
+        assert_eq!(question.text(&names, &online, Some(&lacking), None), ours);
     }
 
     #[test]

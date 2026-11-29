@@ -64,7 +64,17 @@ window-layout file.
 
 General uses the existing autosplit and presence commands and displays the received state. Allow Auto-Duck controls automatic crouching for low passages. Fast Item Destroy starts off. Enabling it skips the cursor **item** question and keeps the current item and session checks. Coins still require confirmation. Item Dropping uses the same saved choice as `/fastdrop`.
 
-Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments.
+Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments. Titanium window shortcuts can be reassigned in Keyboard. Titanium's F10 and the existing Alt+Enter both switch between resizable windowed mode and borderless fullscreen.
+
+Mouse → Right-handed Mouse uses Windows' current primary and secondary mouse roles when checked. Clear it to swap those roles inside the client, including which button starts the usual held mouse look. An ongoing mouse gesture keeps its roles through release.
+
+### General and Load UI Skin
+
+With **Use Tell Windows** enabled, the first tell from or to a character opens a conversation. Its Send button addresses that character. Each conversation keeps its own draft, and the Tell tab retains the full history. Incoming tells leave the keyboard in the window where you were typing.
+
+**Allow Context Menus** enables the window menu on a secondary click on a draggable frame or title. Use it to reset that window’s position or minimize and restore windows that support it. **Target Click Shows Help** displays the target description and action hint from the installed string table when you select a character with a primary click.
+
+Clear **Keep Your Layout** in Load UI Skin to return skinned windows to the selected skin’s placements when the skin loads. The equivalent command is `/loadskin name 0`. Leave it checked to retain the current placements.
 
 ## Colors
 
@@ -129,7 +139,7 @@ Display → Max FPS changes the in-game frame cap in both a resizable window and
 
 Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of Detail reduces distant actors' skeletal update rate. LOD Bias increases the distance at which they retain their normal rate. Sky offers a flat background, a directional daytime gradient, or the gradient with drifting cloud layers. Loading Screen offers Loading Art or a blank cover, both timed to the same zone admission and loading steps.
 
-Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the character wearing the emitting item. Character settings take precedence over installed particle preferences.
+Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the owner of the emitting model or equipped item. On Titanium, supported installed EQG models can start continuous effects and effects attached to the animation they draw. The latter start after their authored delay and stop starting particles at their deadline. Character settings take precedence over installed particle preferences.
 
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
 
@@ -143,12 +153,10 @@ Zero leaves pacing to vsync. `--camera-distance` sets the initial distance;
 the character's compatible installed skin/settings can be used. Missing or
 unsupported controls may use this client's own presentation.
 
-In General, choose **Load UI Skin**, select an installed folder, then press **Load Skin**. Closing the dialog keeps the current skin. The browser and the slash command both keep saved window placements.
+In General, choose **Load UI Skin**, select an installed folder, then press **Load Skin**. Closing the dialog keeps the current skin. The browser applies the selected Keep Your Layout setting.
 
 `/loadskin <name>` switches to another skin under `uifiles` in game, as the
-official client's command does, and the windows redraw at once. The trailing
-`0` or `1` the official client takes is accepted, and window placements stay
-either way. The choice is kept per character in this client's settings folder
+official client's command does, and the windows redraw at once. A trailing `0` restores the skin’s window placements. A trailing `1` keeps your layout. The choice is kept per character in this client's settings folder
 (`skin.v2-…txt`), never in the installation's `UI_<character>_<world>.ini`.
 It applies each time that character enters the world, unless `--ui-skin`
 names another skin for that run. A skin loaded in game wins over `--ui-skin`
@@ -206,8 +214,9 @@ original program does. Where regions overlap, the smallest one you stand in
 plays; outside every region no zone music plays. Night (hours before 5 AM
 and after 6 PM) takes a region's night track where it has one. A change of
 track fades the old one over 1.5 seconds, and leaving every region fades it
-over the region's own time, at most 20 seconds. A region that names an
-entry of the installation's mp3 list (a negative number) plays nothing yet.
+over the region's own time, at most 20 seconds. A region with a negative
+music number plays the corresponding MP3 in the installation's
+`mp3index.txt`.
 
 These options are saved for each character, under Options → General where the
 skin has the controls. A character with no choice of their own starts from the
@@ -474,3 +483,18 @@ described in [Controls](controls.md#keyboard).
   using EQEmu. The initial checkmarks come from the received character profile.
   A change requests the corresponding server preference and shows the last
   submitted choice on this visit. The next profile reports the server's value.
+- **Fast AA Purchase** skips the question when you select an offered rank in
+  Alternate Advancement in the EQ menu. This requires a Titanium session with
+  rank training enabled. The worker still checks the current rank, points,
+  level and class. Explicit scripted training keeps its existing behavior.
+- **Fast Advanced Merchant Purchase** skips the question when you select a
+  server-listed item from a Titanium EQEmu adventure merchant. Right-click or
+  interact with a nearby adventure merchant to request its offers. The client
+  sends the current item and point price after checking the reported total and
+  required theme balance. The server gives the item and changes the points
+  through their ordinary updates.
+- **Fast Leadership Purchase** skips the question when you select the next rank
+  in Leadership in the EQ menu on Titanium with EQEmu. Group and raid points
+  are separate. The displayed rank and balance update from the server's reply.
+
+All three Fast Purchase options start off and are saved per character.

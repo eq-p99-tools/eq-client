@@ -18,8 +18,9 @@ pub(super) struct Group {
 /// A tab appears in exactly one group. The main dock always has a frame.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Groups {
-    groups: BTreeMap<WindowId, Group>,
+    frames: BTreeMap<WindowId, Group>,
     owner: WindowId,
+    conversations: BTreeMap<WindowId, (String, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +33,7 @@ pub(super) enum Insert {
 impl Default for Groups {
     fn default() -> Self {
         Self {
-            groups: BTreeMap::from([(
+            frames: BTreeMap::from([(
                 MAIN,
                 Group {
                     tabs: ChatTab::ALL.to_vec(),
@@ -40,21 +41,70 @@ impl Default for Groups {
                 },
             )]),
             owner: MAIN,
+            conversations: BTreeMap::new(),
         }
     }
 }
 
 impl Groups {
+    pub(super) fn conversation(&self, id: WindowId) -> Option<(&str, u64)> {
+        self.conversations
+            .get(&id)
+            .map(|(peer, first)| (peer.as_str(), *first))
+    }
+
+    /// Incoming tells open a frame without taking the keyboard from another conversation.
+    pub(super) fn open_tell(&mut self, peer: &str, first: u64) {
+        if peer.is_empty()
+            || peer.len() > 64
+            || peer.chars().any(|c| c.is_whitespace() || c.is_control())
+            || self
+                .conversations
+                .values()
+                .any(|(name, _)| name.eq_ignore_ascii_case(peer))
+        {
+            return;
+        }
+        let first_peer_slot = u8::try_from(ChatTab::ALL.len() + 1).expect("bounded channel count");
+        let Some(id) = (first_peer_slot..=u8::MAX)
+            .map(WindowId::ChatGroup)
+            .find(|id| !self.contains(*id))
+        else {
+            return;
+        };
+        self.conversations.insert(id, (peer.to_owned(), first));
+        self.frames.insert(
+            id,
+            Group {
+                tabs: vec![ChatTab::Tell],
+                active: Some(ChatTab::Tell),
+            },
+        );
+    }
+
+    pub(crate) fn is_conversation(&self, id: WindowId) -> bool {
+        self.conversations.contains_key(&id)
+    }
+
+    pub(super) fn close_tells(&mut self) {
+        self.frames
+            .retain(|id, _| !self.conversations.contains_key(id));
+        if self.conversations.contains_key(&self.owner) {
+            self.owner = MAIN;
+        }
+        self.conversations.clear();
+    }
+
     pub(super) fn get(&self, id: WindowId) -> Option<&Group> {
-        self.groups.get(&id)
+        self.frames.get(&id)
     }
 
     pub(crate) fn contains(&self, id: WindowId) -> bool {
-        self.groups.contains_key(&id)
+        self.frames.contains_key(&id)
     }
 
     pub(crate) fn detached(&self) -> impl Iterator<Item = WindowId> + '_ {
-        self.groups.keys().copied().filter(|id| *id != MAIN)
+        self.frames.keys().copied().filter(|id| *id != MAIN)
     }
 
     pub(super) const fn owner(&self) -> WindowId {
@@ -74,7 +124,7 @@ impl Groups {
     }
 
     pub(super) fn select(&mut self, id: WindowId, tab: ChatTab) {
-        if let Some(group) = self.groups.get_mut(&id)
+        if let Some(group) = self.frames.get_mut(&id)
             && group.tabs.contains(&tab)
         {
             group.active = Some(tab);
@@ -85,6 +135,9 @@ impl Groups {
     /// Move one tab, using a tab identity as an insertion anchor so removing
     /// the source works the same for leftward and rightward reorders.
     pub(super) fn move_tab(&mut self, source: WindowId, tab: ChatTab, to: WindowId, at: Insert) {
+        if self.conversations.contains_key(&source) || self.conversations.contains_key(&to) {
+            return;
+        }
         let anchor = match at {
             Insert::Before(anchor) | Insert::After(anchor) => Some(anchor),
             Insert::End => None,
@@ -96,7 +149,7 @@ impl Groups {
         {
             return;
         }
-        let Some(group) = self.groups.get_mut(&source) else {
+        let Some(group) = self.frames.get_mut(&source) else {
             return;
         };
         let Some(index) = group.tabs.iter().position(|other| *other == tab) else {
@@ -106,7 +159,7 @@ impl Groups {
         if group.active == Some(tab) {
             group.active = group.tabs.get(index).or_else(|| group.tabs.last()).copied();
         }
-        let destination = self.groups.get_mut(&to).expect("validated destination");
+        let destination = self.frames.get_mut(&to).expect("validated destination");
         let index = anchor
             .and_then(|anchor| destination.tabs.iter().position(|other| *other == anchor))
             .map_or(destination.tabs.len(), |index| {
@@ -115,14 +168,16 @@ impl Groups {
         destination.tabs.insert(index, tab);
         destination.active = Some(tab);
         self.owner = to;
-        if source != MAIN && self.groups[&source].tabs.is_empty() {
-            self.groups.remove(&source);
+        if source != MAIN && self.frames[&source].tabs.is_empty() {
+            self.frames.remove(&source);
         }
     }
 
     pub(super) fn can_detach(&self, source: WindowId) -> bool {
-        self.get(source)
-            .is_some_and(|group| source == MAIN || group.tabs.len() > 1)
+        !self.conversations.contains_key(&source)
+            && self
+                .get(source)
+                .is_some_and(|group| source == MAIN || group.tabs.len() > 1)
     }
 
     /// A lone floating tab already has its own movable frame.
@@ -134,7 +189,7 @@ impl Groups {
         let id = (1..=limit)
             .map(WindowId::ChatGroup)
             .find(|id| !self.contains(*id))?;
-        self.groups.insert(id, Group::default());
+        self.frames.insert(id, Group::default());
         self.move_tab(source, tab, id, Insert::End);
         Some(id)
     }
@@ -144,10 +199,16 @@ impl Groups {
         if id == MAIN {
             return;
         }
-        let Some(group) = self.groups.remove(&id) else {
+        let Some(group) = self.frames.remove(&id) else {
             return;
         };
-        let main = self.groups.get_mut(&MAIN).expect("permanent main dock");
+        if self.conversations.remove(&id).is_some() {
+            if self.owner == id {
+                self.owner = MAIN;
+            }
+            return;
+        }
+        let main = self.frames.get_mut(&MAIN).expect("permanent main dock");
         main.tabs.extend(group.tabs);
         if self.owner == id || main.active.is_none() {
             main.active = group.active;
@@ -159,7 +220,10 @@ impl Groups {
 
     /// Appends arrangement records to the same profile file as the placements.
     pub(crate) fn write(&self, text: &mut String) {
-        for (id, group) in &self.groups {
+        for (id, group) in &self.frames {
+            if self.conversations.contains_key(id) {
+                continue;
+            }
             let active = group.active.map_or("-", ChatTab::label);
             let _ = write!(text, "{PREFIX}{} {active}", id.key());
             for tab in &group.tabs {
@@ -216,7 +280,11 @@ impl Groups {
                 .find(|id| **id != MAIN)
                 .expect("all tabs are assigned")
         };
-        Self { groups, owner }
+        Self {
+            frames: groups,
+            owner,
+            conversations: BTreeMap::new(),
+        }
     }
 }
 
@@ -247,7 +315,7 @@ mod tests {
         assert_eq!(layout.active(MAIN), Some(ChatTab::Auction));
         assert_eq!(
             layout
-                .groups
+                .frames
                 .values()
                 .map(|group| group.tabs.len())
                 .sum::<usize>(),

@@ -93,6 +93,12 @@ pub(crate) enum WindowId {
     /// official client's Combat Abilities window uses them (read R48 c).
     /// Drawn by this client: the skin's own is not read yet.
     CombatAbilities,
+    /// Alternate Advancement ranks offered for training in this admission.
+    AlternateAdvancement,
+    /// The adventure merchant offers received for this visit.
+    AdventureMerchant,
+    /// The player's group and raid leadership ranks.
+    Leadership,
     /// The skin's confirmation dialog: a question to answer Yes or No, such
     /// as a resurrection's.
     Confirmation,
@@ -376,6 +382,9 @@ impl WindowId {
                 | Self::Tracking
                 | Self::SkillSelect
                 | Self::ServerDialog
+                | Self::AlternateAdvancement
+                | Self::AdventureMerchant
+                | Self::Leadership
         )
     }
 
@@ -387,7 +396,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 45] = [
+    pub(crate) const ALL: [Self; 48] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -420,6 +429,9 @@ impl WindowId {
         Self::SkillSelect,
         Self::Skills,
         Self::CombatAbilities,
+        Self::AlternateAdvancement,
+        Self::AdventureMerchant,
+        Self::Leadership,
         Self::Confirmation,
         Self::ServerDialog,
         Self::PlayerInspection,
@@ -477,6 +489,9 @@ impl WindowId {
             Self::SkillSelect => Some("SkillsSelectWindow"),
             Self::LoadSkin => Some("LoadskinWnd"),
             Self::Skills => Some("SkillsWindow"),
+            Self::AlternateAdvancement => Some("AAWindow"),
+            Self::AdventureMerchant => Some("PointMerchantWnd"),
+            Self::Leadership => Some("LeadershipWindow"),
             Self::Confirmation => Some("ConfirmationDialogBox"),
             Self::Note => Some("NoteWindow"),
             Self::BugReport => Some("BugReportWindow"),
@@ -556,6 +571,9 @@ impl WindowId {
             Self::LoadSkin => "load_skin",
             Self::Skills => "skills",
             Self::CombatAbilities => "combat-abilities",
+            Self::AlternateAdvancement => "alternate-advancement",
+            Self::AdventureMerchant => "adventure-merchant",
+            Self::Leadership => "leadership",
             Self::Confirmation => "confirmation",
             Self::ServerDialog => "server-dialog",
             Self::PlayerInspection => "player-inspection",
@@ -603,15 +621,21 @@ impl WindowId {
                 ..floating("RUNBOOK", Placement::TopRight(20.0, 120.0), true, &[])
             },
             Self::Status => hud("", Placement::TopLeft(56.0, 16.0), &["POSITION"]),
-            Self::Target => hud(
-                "",
-                Placement::TopCentre {
-                    top: 16.0,
-                    width: 280.0,
-                },
-                &["TARGET"],
-            ),
-            Self::Player => hud("", Placement::Docked, &["CHARACTER"]),
+            Self::Target => Description {
+                toggle: Toggle::Hides,
+                ..hud(
+                    "",
+                    Placement::TopCentre {
+                        top: 16.0,
+                        width: 280.0,
+                    },
+                    &["TARGET"],
+                )
+            },
+            Self::Player => Description {
+                toggle: Toggle::Hides,
+                ..hud("", Placement::Docked, &["CHARACTER"])
+            },
             Self::Spells => Description {
                 toggle: Toggle::Hides,
                 ..hud("SPELLS", Placement::Docked, &["SPELLS"])
@@ -646,7 +670,10 @@ impl WindowId {
                 opening: Opening::Own,
                 ..floating(
                     "CHAT",
-                    Placement::TopLeft(36.0 + slot as f32 * 20.0, 48.0 + slot as f32 * 20.0),
+                    Placement::TopLeft(
+                        36.0 + (slot % 12) as f32 * 20.0,
+                        48.0 + (slot % 12) as f32 * 20.0,
+                    ),
                     false,
                     &[],
                 )
@@ -734,6 +761,7 @@ impl WindowId {
             // with an invitation or a group and closes when neither is left,
             // so Escape leaves it (inferred).
             Self::Group => Description {
+                toggle: Toggle::Hides,
                 closes_on_escape: false,
                 ..floating("GROUP", Placement::TopLeft(516.0, 78.0), false, &[])
             },
@@ -771,6 +799,28 @@ impl WindowId {
             Self::Skills => floating("SKILLS", Placement::TopLeft(120.0, 445.0), true, &[]),
             // Where the official client opens it is not read; here, right of
             // the Actions window's place.
+            Self::AlternateAdvancement => Description {
+                opening: Opening::Own,
+                ..floating(
+                    "Alternate Advancement",
+                    Placement::TopLeft(280.0, 140.0),
+                    true,
+                    &[],
+                )
+            },
+            Self::AdventureMerchant => Description {
+                opening: Opening::Own,
+                ..floating(
+                    "Adventure Merchant",
+                    Placement::TopLeft(320.0, 100.0),
+                    false,
+                    &[],
+                )
+            },
+            Self::Leadership => Description {
+                opening: Opening::Own,
+                ..floating("Leadership", Placement::TopLeft(300.0, 160.0), true, &[])
+            },
             Self::CombatAbilities => Description {
                 opening: Opening::Own,
                 ..floating(

@@ -157,13 +157,14 @@ fn entries(panel: &mut ChildSpawnerCommands, has_runbook: bool) {
 /// Close after choosing an entry, clicking outside, or consuming this layer's Escape.
 #[allow(clippy::needless_pass_by_value)]
 fn input(
+    keys: crate::keys::Keys,
     launcher: crate::clicks::Clicks<Launcher>,
     outside: crate::clicks::Clicks<Dismiss>,
     entries: crate::clicks::Clicks<Entry>,
     escape: Res<crate::escape::Escape>,
     mut menu: ResMut<Menu>,
 ) {
-    if launcher.any() {
+    if launcher.any() || keys.pressed(crate::keys::Act::Toggle(WindowId::Selector)) {
         menu.open = !menu.open;
     } else if outside.any()
         || entries.any()
@@ -484,6 +485,20 @@ mod tests {
             .set_physical_cursor_position(None);
         for ms in [42_001, 42_251, 42_252] {
             menu_frame(app, ms);
+        }
+    }
+
+    #[test]
+    fn titanium_selector_shortcut_toggles_the_live_corner_menu() {
+        let mut app = crate::testing::app();
+        app.add_systems(Update, input);
+        for expected in [true, false] {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::AltLeft);
+            keys.press(KeyCode::KeyW);
+            app.update();
+            assert_eq!(app.world().resource::<Menu>().open, expected);
         }
     }
 

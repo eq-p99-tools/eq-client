@@ -8,7 +8,9 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use eq_client_assets::ui::InstalledClient;
-use eq_client_core::{Capability, ClientCommand, SpawnKind, world::ClientWorld};
+use eq_client_core::{
+    Capability, ClientCommand, SpawnKind, purchases::ADVENTURE_MERCHANT_CLASS, world::ClientWorld,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
@@ -70,6 +72,7 @@ fn eligible(world: &ClientWorld, client: InstalledClient, id: u16) -> Result<Use
     }
     let capability = match (spawn.kind, spawn.class) {
         (SpawnKind::Npc, Some(MERCHANT_CLASS)) => Capability::Trading,
+        (SpawnKind::Npc, Some(ADVENTURE_MERCHANT_CLASS)) => Capability::PointPurchases,
         (SpawnKind::Npc, Some(BANKER_CLASS)) => Capability::Inventory,
         (SpawnKind::Npc, class) if crate::training::is_guildmaster(class) => Capability::Training,
         _ => return Err("Target a merchant, banker, trainer or corpse"),
@@ -128,6 +131,9 @@ impl TradeState {
             (Use::Loot(id), _) => {
                 let name = eq_client_core::entities::display_name(&spawn.state.name);
                 self.open_loot(online, outbox, stamp, id, name)
+            }
+            (Use::Trade(id), Some(ADVENTURE_MERCHANT_CLASS)) => {
+                crate::purchases::open_adventure(world, outbox, id)
             }
             (Use::Trade(id), Some(MERCHANT_CLASS)) => self.open_shop(
                 world,

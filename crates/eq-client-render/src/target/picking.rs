@@ -174,15 +174,30 @@ impl Picker<'_, '_> {
         else {
             return None;
         };
+        let Some(VertexAttributeValues::Float32x4(weights)) = mesh
+            .try_attribute_option(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+            .ok()
+            .flatten()
+        else {
+            return None;
+        };
         positions(mesh)?
             .iter()
             .zip(bones)
-            .map(|(position, [bone, ..])| {
-                Some(
-                    joints
-                        .get(usize::from(*bone))?
-                        .transform_point3(Vec3::from_array(*position)),
-                )
+            .zip(weights)
+            .map(|((position, bones), weights)| {
+                let position = Vec3::from_array(*position);
+                bones
+                    .iter()
+                    .zip(weights)
+                    .filter(|(_, weight)| **weight > 0.0)
+                    .try_fold(Vec3::ZERO, |placed, (&bone, &weight)| {
+                        Some(
+                            placed
+                                + joints.get(usize::from(bone))?.transform_point3(position)
+                                    * weight,
+                        )
+                    })
             })
             .collect()
     }

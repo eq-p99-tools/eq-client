@@ -42,6 +42,7 @@ use std::{
 use super::{background::Background, sounds::realism::SpatialSound};
 
 mod combat;
+mod mp3_regions;
 #[cfg(test)]
 mod transitions;
 use combat::{CombatTheme, ThemeKind};
@@ -163,6 +164,7 @@ struct Loaded {
     emitters: Vec<Emitter>,
     names: Vec<[SoundRef; 2]>,
     sequences: Vec<Arc<MidiFile>>,
+    mp3: HashMap<i32, AudioSource>,
 }
 
 /// Reads a zone's files off the frame: a missing or broken file is one log
@@ -198,6 +200,7 @@ fn load(directory: &Path, zone: &str, numbers: &eq_client_assets::sounds::SoundN
         })
         .unwrap_or_default();
     Loaded {
+        mp3: mp3_regions::read(directory, &sounds.emitters),
         emitters: sounds.emitters,
         names,
         sequences,
@@ -336,8 +339,8 @@ fn distance(emitter: &Emitter, at: [f32; 3]) -> f32 {
 /// smallest sphere does; a tie goes to the earlier record [I]. Returns the
 /// record and side, and the `<zone>.xmi` sequence it plays: its sound
 /// number when 0 or more and within the file. A negative number names the
-/// `mp3index.txt` list, which this client does not play, so that node wins
-/// and plays nothing. The program keeps a node that is still active even
+/// `mp3index.txt` list and is resolved separately on the selected region.
+/// The program keeps a node that is still active even
 /// when a later one is smaller only until the next choice; this client
 /// chooses afresh each frame, which picks the same node [I].
 fn choose_music(
@@ -716,6 +719,12 @@ pub(super) fn update(
         .then(|| font(&mut audio.font, settings.0.music_soundfont.as_deref()))
         .flatten();
     let combat_kind = combat_kind.filter(|kind| *kind == ThemeKind::Mp3 || font.is_some());
+    let region_mp3 = zone_choice.and_then(|((index, side), sequence)| {
+        sequence
+            .is_none()
+            .then(|| loaded.mp3.get(&loaded.emitters[index].ids[side]))
+            .flatten()
+    });
     let (chosen, midi) = match combat_kind {
         Some(kind) => (Some(MusicNode::Combat(kind)), audio.combat.midi()),
         None => match zone_choice {
@@ -783,6 +792,10 @@ pub(super) fn update(
             if let Some(handle) = audio.combat.mp3() {
                 commands.spawn((voice, AudioPlayer(handle), playback));
             }
+        } else if matches!(node, MusicNode::Region(..))
+            && let (Some(source), Some(assets)) = (region_mp3, mp3_assets.as_deref_mut())
+        {
+            commands.spawn((voice, AudioPlayer(assets.add(source.clone())), playback));
         } else if let (Some(midi), Some(font), Some(mut assets)) = (midi, font, music_assets) {
             let handle = assets.add(MidiMusic { font, midi });
             commands.spawn((

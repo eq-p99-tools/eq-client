@@ -1,0 +1,214 @@
+//! Context actions on a window's background or title bar. Controls inside
+//! the frame retain their own secondary-click actions.
+use super::{DragHandle, Frame, KeepsPress, Layouts, Minimize, WindowId, pointer::PointerUi};
+use crate::{clicks::Clicks, escape::Escape, options::OptionsState, theme};
+use bevy::{prelude::*, window::PrimaryWindow};
+
+#[derive(Resource, Default)]
+pub(crate) struct ContextMenu(Option<(Entity, Entity)>);
+
+impl ContextMenu {
+    pub(crate) const fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+#[derive(Component)]
+struct ResetPosition;
+#[derive(Component)]
+struct Dismiss;
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<ContextMenu>().add_systems(
+        Update,
+        input
+            .after(crate::escape::route)
+            .in_set(crate::Stage::Route),
+    );
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn input(
+    mut commands: Commands,
+    (options, escape, scale): (Res<OptionsState>, Res<Escape>, Option<Res<UiScale>>),
+    (mouse, pointer): (Res<ButtonInput<MouseButton>>, PointerUi),
+    windows: Query<&Window, With<PrimaryWindow>>,
+    (handles, frames): (Query<&DragHandle>, Query<(&WindowId, &Frame, &Node)>),
+    (reset, dismiss): (Clicks<ResetPosition>, Clicks<Dismiss>),
+    mut menu: ResMut<ContextMenu>,
+) {
+    let window = windows.single().ok().filter(|w| w.focused);
+    if let Some((panel, frame)) = menu.0 {
+        let visible = frames
+            .get(frame)
+            .is_ok_and(|(_, _, node)| node.display != Display::None);
+        if reset.any() && visible && options.options.context_menus && window.is_some() {
+            commands.queue(move |world: &mut World| reset_position(world, frame));
+        }
+        let outside = mouse.just_pressed(MouseButton::Left)
+            && window
+                .and_then(Window::physical_cursor_position)
+                .and_then(|p| pointer.top_at(p))
+                .is_none_or(|hit| !pointer.descends_from(hit, panel));
+        if reset.any()
+            || dismiss.any()
+            || outside
+            || !options.options.context_menus
+            || window.is_none()
+            || !visible
+            || *escape == Escape::ContextMenu
+            || mouse.just_pressed(MouseButton::Right)
+        {
+            commands.entity(panel).despawn();
+            menu.0 = None;
+        }
+        return;
+    }
+    if !options.options.context_menus || !mouse.just_pressed(MouseButton::Right) {
+        return;
+    }
+    let Some(window) = window else {
+        return;
+    };
+    let Some(point) = window.physical_cursor_position() else {
+        return;
+    };
+    let Some(frame) = pointer
+        .top_at(point)
+        .and_then(|hit| handles.get(hit).ok())
+        .map(|handle| handle.0)
+    else {
+        return;
+    };
+    let Ok((id, state, _)) = frames.get(frame) else {
+        return;
+    };
+    if !id.describe().persists || *id == WindowId::ServerDialog {
+        return;
+    }
+    let ui_scale = scale.as_deref().map_or(1.0, |scale| scale.0);
+    let logical = point / (window.scale_factor() * ui_scale);
+    let bounds = Vec2::new(window.width(), window.height()) / ui_scale;
+    let panel = commands
+        .spawn((
+            KeepsPress,
+            Button,
+            Name::new("Window context menu"),
+            GlobalZIndex(852),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(logical.x.min((bounds.x - 160.0).max(0.0))),
+                top: px(logical.y.min((bounds.y - 64.0).max(0.0))),
+                width: px(160),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            BackgroundColor(theme::COVER),
+        ))
+        .with_children(|ui| {
+            theme::button_with(
+                ui,
+                ResetPosition,
+                "Reset window position",
+                theme::Size::Small,
+            );
+            if id.can_minimize() {
+                theme::button_with(
+                    ui,
+                    (Minimize(frame), Dismiss),
+                    if state.minimized() {
+                        "Restore window"
+                    } else {
+                        "Minimize window"
+                    },
+                    theme::Size::Small,
+                );
+            }
+        })
+        .id();
+    menu.0 = Some((panel, frame));
+}
+
+fn reset_position(world: &mut World, entity: Entity) {
+    let Ok((id, mut frame, mut node)) = world
+        .query::<(&WindowId, &mut Frame, &mut Node)>()
+        .get_mut(world, entity)
+    else {
+        return;
+    };
+    let id = *id;
+    frame.placed = false;
+    frame.clear_size(&mut node);
+    id.describe().placement.apply(&mut node);
+    if let Some(mut layouts) = world.get_resource_mut::<Layouts>() {
+        layouts.0.remove(&id);
+    }
+    world.entity_mut(entity).remove::<crate::skinned::Drawn>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ui::ComputedStackIndex;
+
+    #[test]
+    fn only_enabled_secondary_clicks_on_the_frame_open_its_menu() {
+        let mut app = crate::testing::app();
+        app.init_resource::<ContextMenu>()
+            .add_systems(Update, input);
+        let size = Vec2::splat(100.0);
+        let surface = || {
+            (
+                ComputedNode {
+                    size,
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                Node::default(),
+                UiGlobalTransform::default(),
+                InheritedVisibility::VISIBLE,
+            )
+        };
+        let frame = app
+            .world_mut()
+            .spawn((WindowId::Inventory, Frame::default(), surface()))
+            .id();
+        app.world_mut().entity_mut(frame).insert(DragHandle(frame));
+        let w = app.world_mut();
+        w.query::<&mut Window>()
+            .single_mut(w)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::splat(10.0)));
+        let right_click = |app: &mut App| {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.reset_all();
+            mouse.press(MouseButton::Right);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .reset_all();
+        };
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .context_menus = false;
+        right_click(&mut app);
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .context_menus = true;
+        let control = app
+            .world_mut()
+            .spawn((Button, surface(), ComputedStackIndex(42)))
+            .id();
+        right_click(&mut app);
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+        app.world_mut().despawn(control);
+        right_click(&mut app);
+        assert!(app.world().resource::<ContextMenu>().is_open());
+        *app.world_mut().resource_mut::<Escape>() = Escape::ContextMenu;
+        app.update();
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+    }
+}

@@ -27,6 +27,14 @@ pub(crate) enum Act {
     /// Switches between borderless fullscreen and the previous windowed bounds.
     Fullscreen,
     TargetSelf,
+    TargetParty(u8),
+    NearestPlayer,
+    NearestNpc,
+    CyclePlayers,
+    CycleNpcs,
+    LastTarget,
+    ClearTarget,
+    CloseTopWindow,
     TargetNext,
     TargetPrevious,
     Consider,
@@ -68,6 +76,11 @@ pub(crate) enum Act {
     LookUp,
     LookDown,
     CenterView,
+    ZoomIn,
+    ZoomOut,
+    CycleView,
+    FirstPersonView,
+    ChaseView,
     TurnLeft,
     TurnRight,
     Jump,
@@ -100,9 +113,24 @@ impl Act {
             Self::Toggle(WindowId::Inventory) => "Inventory Window",
             Self::Toggle(WindowId::Spellbook) => "Spellbook",
             Self::Toggle(WindowId::Options) => "Options Window",
+            Self::Toggle(WindowId::Actions) => "Hotbar Window",
+            Self::Toggle(WindowId::Spells) => "Spell Gems Window",
+            Self::Toggle(WindowId::Effects) => "Buffs Window",
+            Self::Toggle(WindowId::ShortEffects) => "Short Duration Buffs Window",
+            Self::Toggle(WindowId::PetInfo) => "Pet Information Window",
+            Self::Toggle(WindowId::Selector) => "Window Selector",
+            Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
+            Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
+            Self::NearestPlayer => "Target Nearest Player",
+            Self::NearestNpc => "Target Nearest NPC",
+            Self::CyclePlayers => "Cycle Player Targets",
+            Self::CycleNpcs => "Cycle NPC Targets",
+            Self::LastTarget => "Toggle Last Two Targets",
+            Self::ClearTarget => "Clear Target",
+            Self::CloseTopWindow => "Close Top Window",
             Self::TargetNext => "Target Next",
             Self::TargetPrevious => "Target Previous",
             Self::Consider => "Consider",
@@ -134,6 +162,11 @@ impl Act {
             Self::LookUp => "Look Up",
             Self::LookDown => "Look Down",
             Self::CenterView => "Center View",
+            Self::ZoomIn => "Zoom In",
+            Self::ZoomOut => "Zoom Out",
+            Self::CycleView => "Cycle Attached Camera",
+            Self::FirstPersonView => "First Person Camera",
+            Self::ChaseView => "Chase Camera",
             Self::TurnLeft => "Turn Left",
             Self::TurnRight => "Turn Right",
             Self::Jump => "Jump",
@@ -146,8 +179,17 @@ impl Act {
     /// The key list's group for it.
     pub(crate) const fn group(self) -> KeyGroup {
         match self {
-            Self::Toggle(_) | Self::Fullscreen => KeyGroup::Ui,
-            Self::TargetSelf | Self::TargetNext | Self::TargetPrevious => KeyGroup::Target,
+            Self::Toggle(_) | Self::Fullscreen | Self::CloseTopWindow => KeyGroup::Ui,
+            Self::TargetSelf
+            | Self::TargetParty(_)
+            | Self::NearestPlayer
+            | Self::NearestNpc
+            | Self::CyclePlayers
+            | Self::CycleNpcs
+            | Self::LastTarget
+            | Self::TargetNext
+            | Self::TargetPrevious
+            | Self::ClearTarget => KeyGroup::Target,
             Self::Consider | Self::Hail | Self::Attack | Self::Loot | Self::Trade | Self::Use => {
                 KeyGroup::Commands
             }
@@ -160,7 +202,12 @@ impl Act {
             | Self::CameraDown
             | Self::LookUp
             | Self::LookDown
-            | Self::CenterView => KeyGroup::Camera,
+            | Self::CenterView
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::CycleView
+            | Self::FirstPersonView
+            | Self::ChaseView => KeyGroup::Camera,
             Self::Sit
             | Self::SitStand
             | Self::Duck
@@ -285,7 +332,17 @@ impl Default for KeyMap {
 /// separate sit/stand are extensions. Camera-relative native commands use
 /// modifiers that this client's held movement currently ignores, so their
 /// equivalence is not established and no substitute W/A/S/D keys are added.
-const UNBOUND: [Act; 14] = [
+const UNBOUND: [Act; 22] = [
+    Act::CyclePlayers,
+    Act::CycleNpcs,
+    Act::LastTarget,
+    // Escape already owns the ordered UI/target action by default. Separate
+    // bindings let the player go directly to either operation (199/200).
+    Act::ClearTarget,
+    Act::CloseTopWindow,
+    Act::FirstPersonView,
+    Act::ChaseView,
+    Act::Toggle(WindowId::Skills),
     Act::TargetPrevious,
     Act::Loot,
     Act::Trade,
@@ -307,6 +364,18 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
     use eq_client_assets::keys::Command;
     Some(match command {
         Command::Autorun => Act::Autorun,
+        Command::Fullscreen => Act::Fullscreen,
+        Command::PetInfo => Act::Toggle(WindowId::PetInfo),
+        Command::Selector => Act::Toggle(WindowId::Selector),
+        Command::ShortEffects => Act::Toggle(WindowId::ShortEffects),
+        Command::Guild => Act::Toggle(WindowId::Guild),
+        Command::CombatAbilities => Act::Toggle(WindowId::CombatAbilities),
+        Command::Hotbar => Act::Toggle(WindowId::Actions),
+        Command::Effects => Act::Toggle(WindowId::Effects),
+        Command::GemsWindow => Act::Toggle(WindowId::Spells),
+        Command::TargetWindow => Act::Toggle(WindowId::Target),
+        Command::Group => Act::Toggle(WindowId::Group),
+        Command::Player => Act::Toggle(WindowId::Player),
         Command::Jump => Act::Jump,
         Command::Forward => Act::Forward,
         Command::Back => Act::Back,
@@ -316,6 +385,9 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::LookUp => Act::LookUp,
         Command::LookDown => Act::LookDown,
         Command::CenterView => Act::CenterView,
+        Command::ZoomIn => Act::ZoomIn,
+        Command::ZoomOut => Act::ZoomOut,
+        Command::CycleView => Act::CycleView,
         Command::AutoAttack => Act::Attack,
         Command::Consider => Act::Consider,
         Command::Duck => Act::Duck,
@@ -328,6 +400,9 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::SitStand => Act::SitStand,
         Command::Use => Act::Use,
         Command::TargetSelf => Act::TargetSelf,
+        Command::TargetParty(place) => Act::TargetParty(place),
+        Command::NearestPlayer => Act::NearestPlayer,
+        Command::NearestNpc => Act::NearestNpc,
         Command::TargetNext => Act::TargetNext,
         // This client keeps eight gems.
         Command::Gem(gem) if gem < 8 => Act::Gem(gem),
@@ -498,7 +573,8 @@ impl KeyMap {
                 .filter(|chord| !reserved.contains(chord));
             entry.insert([fallback.next(), fallback.next()]);
         }
-        read.insert(Act::Fullscreen, [Some(Chord::alt(KeyCode::Enter)), None]);
+        let fullscreen = read.entry(Act::Fullscreen).or_default();
+        *fullscreen = [Some(Chord::alt(KeyCode::Enter)), fullscreen[0]];
         Self(read)
     }
     /// Every action with its keys, in the key map's order.
@@ -1031,16 +1107,43 @@ mod tests {
     }
 
     #[test]
+    fn titanium_window_shortcuts_use_the_native_chords_and_fullscreen_keeps_alt_enter() {
+        use eq_client_assets::ui::InstalledClient;
+        let map = KeyMap::for_client(InstalledClient::Titanium);
+        for (id, key) in [
+            (WindowId::Player, KeyCode::KeyY),
+            (WindowId::Group, KeyCode::KeyP),
+            (WindowId::Target, KeyCode::KeyT),
+            (WindowId::Spells, KeyCode::KeyS),
+            (WindowId::Effects, KeyCode::KeyB),
+            (WindowId::Actions, KeyCode::KeyH),
+            (WindowId::PetInfo, KeyCode::F1),
+            (WindowId::Selector, KeyCode::KeyW),
+            (WindowId::ShortEffects, KeyCode::KeyE),
+            (WindowId::Guild, KeyCode::KeyG),
+            (WindowId::CombatAbilities, KeyCode::KeyC),
+        ] {
+            assert_eq!(map.chords(Act::Toggle(id)), [Chord::alt(key)], "{id:?}");
+        }
+        assert_eq!(
+            map.chords(Act::Fullscreen),
+            [Chord::alt(KeyCode::Enter), Chord::key(KeyCode::F10),]
+        );
+    }
+
+    #[test]
     fn unsupported_native_commands_reserve_keys_against_unrelated_defaults() {
         use eq_client_assets::ui::InstalledClient;
         for client in [InstalledClient::Titanium, InstalledClient::EqMac] {
             let map = KeyMap::for_client(client);
             for chord in [
                 Chord::ctrl(KeyCode::KeyM),
-                Chord::key(KeyCode::F9),
                 Chord::shift(KeyCode::PageUp),
                 Chord::shift(KeyCode::PageDown),
-            ] {
+            ]
+            .into_iter()
+            .chain((client == InstalledClient::EqMac).then_some(Chord::key(KeyCode::F9)))
+            {
                 assert!(client.default_keys().unwrap().iter().any(|entry| {
                     matches!(entry.command, eq_client_assets::keys::Command::Reserved(_))
                         && table_chord(entry.key) == Some(chord)

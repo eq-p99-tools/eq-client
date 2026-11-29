@@ -658,8 +658,18 @@ pub(super) fn input(
                 *kind == SpawnKind::Npc && !invisible && super::training::is_guildmaster(*class)
             })
             .map(|(trainer, ..)| *trainer);
+        let adventure = targeted
+            .as_ref()
+            .filter(|(_, kind, class, invisible, _)| {
+                *kind == SpawnKind::Npc
+                    && *class == Some(eq_client_core::purchases::ADVENTURE_MERCHANT_CLASS)
+                    && !invisible
+            })
+            .map(|(merchant, ..)| *merchant);
         if trade.merchant.is_some() {
             clicked.push(Action::EndShop);
+        } else if let Some(merchant) = adventure {
+            let _ = crate::purchases::open_adventure(online.world(), &outbox, merchant);
         } else if let Some((merchant_id, ..)) = targeted.filter(|(_, kind, class, invisible, _)| {
             *kind == SpawnKind::Npc
                 && !invisible

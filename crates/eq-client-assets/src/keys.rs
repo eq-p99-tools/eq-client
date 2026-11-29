@@ -59,6 +59,36 @@ pub enum Command {
     Raid,
     /// Opens or closes the map window.
     Map,
+    /// Brings the chase view closer while held.
+    ZoomIn,
+    /// Moves the chase view back while held.
+    ZoomOut,
+    /// Cycles the camera mode.
+    CycleView,
+    /// Switches display mode.
+    Fullscreen,
+    /// Toggles the pet window.
+    PetInfo,
+    /// Toggles the window selector.
+    Selector,
+    /// Toggles the short-duration buff window.
+    ShortEffects,
+    /// Toggles the guild management window.
+    Guild,
+    /// Toggles the player window.
+    Player,
+    /// Toggles the group window.
+    Group,
+    /// Toggles the target window.
+    TargetWindow,
+    /// Toggles the spell gems.
+    GemsWindow,
+    /// Toggles the buff window.
+    Effects,
+    /// Toggles the first hotbar.
+    Hotbar,
+    /// Toggles the combat abilities window.
+    CombatAbilities,
     /// Switches between sitting and standing.
     SitStand,
     /// Uses whatever is under the mouse: a spawn's right-click action, or a
@@ -66,6 +96,12 @@ pub enum Command {
     Use,
     /// Targets the player themselves.
     TargetSelf,
+    /// Targets a member of the group by their displayed place, from zero.
+    TargetParty(u8),
+    /// Targets the closest eligible player.
+    NearestPlayer,
+    /// Targets the closest eligible NPC.
+    NearestNpc,
     /// Targets the next spawn (the order is unread, 6.361).
     TargetNext,
     /// Casts the spell in this gem, from 0.
@@ -289,20 +325,20 @@ pub const TITANIUM: &[DefaultKey] = &[
     // Native chords remain reserved even when their action is unsupported.
     reserved(8, false, 0x58, 0),
     reserved(15, false, 0x14, 0),
-    reserved(20, false, 0x47, 0),
-    reserved(20, true, 0xd2, 0),
-    reserved(21, false, 0x4f, 0),
-    reserved(21, true, 0xd3, 0),
-    reserved(22, false, 0x43, 0),
-    reserved(23, false, 0x44, 0),
-    reserved(25, false, 0x3c, 0),
-    reserved(26, false, 0x3d, 0),
-    reserved(27, false, 0x3e, 0),
-    reserved(28, false, 0x3f, 0),
-    reserved(29, false, 0x40, 0),
-    reserved(30, false, 0x41, 0),
-    reserved(32, false, 0x42, 0),
-    reserved(32, true, 0x29, 0),
+    primary(Command::ZoomIn, 0x47),
+    alternate(Command::ZoomIn, 0xd2),
+    primary(Command::ZoomOut, 0x4f),
+    alternate(Command::ZoomOut, 0xd3),
+    primary(Command::CycleView, 0x43),
+    primary(Command::Fullscreen, 0x44),
+    primary(Command::TargetParty(0), 0x3c),
+    primary(Command::TargetParty(1), 0x3d),
+    primary(Command::TargetParty(2), 0x3e),
+    primary(Command::TargetParty(3), 0x3f),
+    primary(Command::TargetParty(4), 0x40),
+    primary(Command::NearestPlayer, 0x41),
+    primary(Command::NearestNpc, 0x42),
+    alternate(Command::NearestNpc, 0x29),
     reserved(34, false, 0x57, 0),
     reserved(124, false, 0x13, 0),
     reserved(125, false, 0x0f, 0),
@@ -330,12 +366,12 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(148, false, 0x28, 0),
     reserved(149, false, 0x27, 2),
     reserved(150, false, 0x26, 4),
-    reserved(151, false, 0x15, 4),
-    reserved(152, false, 0x19, 4),
-    reserved(153, false, 0x14, 4),
-    reserved(154, false, 0x1f, 4),
-    reserved(155, false, 0x30, 4),
-    reserved(156, false, 0x23, 4),
+    modified(Command::Player, ScanKey::alt(0x15)),
+    modified(Command::Group, ScanKey::alt(0x19)),
+    modified(Command::TargetWindow, ScanKey::alt(0x14)),
+    modified(Command::GemsWindow, ScanKey::alt(0x1f)),
+    modified(Command::Effects, ScanKey::alt(0x30)),
+    modified(Command::Hotbar, ScanKey::alt(0x23)),
     reserved(161, false, 0x12, 1),
     reserved(162, false, 0x31, 1),
     reserved(163, false, 0x32, 4),
@@ -343,8 +379,8 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(165, false, 0x17, 4),
     reserved(166, false, 0x14, 1),
     reserved(167, false, 0x21, 4),
-    reserved(168, false, 0x3b, 4),
-    reserved(171, false, 0x11, 4),
+    modified(Command::PetInfo, ScanKey::alt(0x3b)),
+    modified(Command::Selector, ScanKey::alt(0x11)),
     reserved(173, false, 0x1e, 4),
     reserved(174, false, 0x20, 4),
     reserved(176, false, 0x25, 4),
@@ -361,10 +397,10 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(182, false, 0x51, 4),
     reserved(182, true, 0xd1, 4),
     reserved(183, false, 0x24, 4),
-    reserved(184, false, 0x12, 4),
+    modified(Command::ShortEffects, ScanKey::alt(0x12)),
     reserved(185, false, 0x13, 6),
     reserved(186, false, 0x31, 4),
-    reserved(188, false, 0x22, 4),
+    modified(Command::Guild, ScanKey::alt(0x22)),
     reserved(198, false, 0x2f, 4),
     reserved(199, false, 0x01, 0),
     reserved(200, false, 0x01, 0),
@@ -379,7 +415,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(209, false, 0x07, 1),
     reserved(210, false, 0x08, 1),
     reserved(211, false, 0x09, 1),
-    reserved(212, false, 0x2e, 4),
+    modified(Command::CombatAbilities, ScanKey::alt(0x2e)),
     reserved(213, false, 0x2c, 4),
     reserved(214, false, 0x19, 1),
     reserved(215, false, 0x10, 4),

@@ -1,5 +1,7 @@
 //! Target selection never moves, attacks, casts, or sends chat.
 mod door_click;
+mod help;
+mod keyboard;
 pub(super) mod marker;
 pub(super) mod picking;
 mod world_drop;
@@ -116,7 +118,7 @@ pub(super) fn centered_line(parent: &mut ChildSpawnerCommands, bounds: Node, tex
 pub(super) fn input(
     scene: Scene,
     mut scripted: ResMut<ScenePointer>,
-    mut attempted: Local<bool>,
+    (mut attempted, mut native_keys): (Local<bool>, Local<keyboard::TargetKeys>),
     mut door_clicks: Local<DoorClicks>,
     mut world_drop: Local<world_drop::WorldDrop>,
     keys: super::keys::Keys,
@@ -153,6 +155,7 @@ pub(super) fn input(
             .map(|event| event.state.is_pressed())
             .collect()
     });
+    native_keys.observe(online.world());
     let requested = chat.requested_target.take();
     // The server's answer to an assist names a spawn it knows near the one
     // assisted, which may lie past the drawn ones.
@@ -373,10 +376,20 @@ pub(super) fn input(
         }
     } else if let Some(id) = assisted {
         proposal = Some(Some(id));
-    } else if *escape == super::escape::Escape::Target {
+    } else if *escape == super::escape::Escape::Target || keys.pressed(Act::ClearTarget) {
         proposal = Some(None);
     } else if keys.pressed(Act::TargetSelf) {
-        proposal = own_id.map(Some);
+        proposal = own_id.map(|own| {
+            Some(match scene.client() {
+                InstalledClient::Titanium if current == own_id => {
+                    keyboard::owned_pet(&online, own).unwrap_or(own)
+                }
+                InstalledClient::Titanium | InstalledClient::EqMac | InstalledClient::Rof2 => own,
+            })
+        });
+    } else if let Some(action) = keyboard::TargetKeys::pressed(&keys) {
+        native_keys.apply(action, &mut online, &outbox);
+        return;
     } else if let Some(act) = keys.first([Act::TargetNext, Act::TargetPrevious]) {
         proposal = Some(cycle(&ids, current, act == Act::TargetPrevious));
     } else if keys.pressed(Act::Use)
@@ -449,6 +462,14 @@ pub(super) fn input(
                 // current target, with no line and nothing sent (R44).
                 Choice::Spawn(id, _) if refused_by_body(&online, id) => {}
                 Choice::Spawn(id, _) => {
+                    if left_click
+                        && options
+                            .as_ref()
+                            .is_some_and(|state| state.options.target_click_help)
+                        && let Some(messages) = messages.as_deref()
+                    {
+                        help::describe(online.world(), id, messages, &mut chat);
+                    }
                     // An NPC clicked with an item on the cursor is asked to
                     // take it, as well as targeted.
                     if let Err(super::give::OfferFailure::Refused(refusal)) =
@@ -1893,6 +1914,218 @@ mod tests {
                 .selected,
             None
         );
+    }
+
+    #[test]
+    fn a_separately_bound_clear_target_uses_the_existing_target_owner() {
+        let (mut app, receiver, _, _) = target_app();
+        crate::keys::testing::bind(
+            &mut app,
+            Act::ClearTarget,
+            crate::keys::Chord::key(KeyCode::KeyK),
+        );
+        app.world_mut()
+            .resource_mut::<OnlineState>()
+            .select_target(Some(7));
+        let selected = |app: &App| {
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected
+        };
+        let press = |app: &mut App| {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(KeyCode::KeyK);
+            app.update();
+        };
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = true;
+        press(&mut app);
+        assert_eq!(selected(&app), Some(7));
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = false;
+        press(&mut app);
+        assert_eq!(selected(&app), None);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget { spawn_id: None, .. })
+        ));
+    }
+
+    fn target_key(app: &mut App, key: KeyCode) -> Option<u16> {
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.reset_all();
+        input.press(key);
+        app.update();
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .target()
+            .selected
+    }
+
+    fn target_key_actor(
+        online: &mut OnlineState,
+        id: u16,
+        name: &str,
+        kind: SpawnKind,
+        x: f32,
+        pet_owner: Option<u16>,
+    ) {
+        let mut actor = crate::online::testing::pet(id, 7);
+        actor.name = name.to_owned();
+        actor.kind = kind;
+        actor.position.x = x;
+        actor.pet_owner = pet_owner;
+        crate::online::testing::spawn_entry(online, id, actor);
+    }
+
+    #[test]
+    fn titanium_party_keys_use_the_received_roster_order() {
+        use eq_client_core::{WorldEvent, group::GroupUpdate};
+        let (mut app, receiver, _, _) = target_app();
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            target_key_actor(&mut online, 9, "First", SpawnKind::Player, 21.0, None);
+            target_key_actor(&mut online, 8, "Second", SpawnKind::Player, 20.0, None);
+            target_key_actor(&mut online, 12, "Group Pet", SpawnKind::Npc, 22.0, Some(9));
+            target_key_actor(&mut online, 13, "Own Pet", SpawnKind::Npc, 5.0, Some(7));
+            crate::online::testing::news(
+                &mut online,
+                ["FIRST", "Second", "Out Of Zone"].map(|member| {
+                    WorldEvent::Group(GroupUpdate::Joined {
+                        member: member.into(),
+                    })
+                }),
+            );
+        }
+        assert_eq!(target_key(&mut app, KeyCode::F2), Some(9));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget {
+                spawn_id: Some(9),
+                ..
+            })
+        ));
+        assert_eq!(target_key(&mut app, KeyCode::F2), Some(12));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget {
+                spawn_id: Some(12),
+                ..
+            })
+        ));
+        assert_eq!(target_key(&mut app, KeyCode::F3), Some(8));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget {
+                spawn_id: Some(8),
+                ..
+            })
+        ));
+        assert_eq!(target_key(&mut app, KeyCode::F6), Some(8));
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(target_key(&mut app, KeyCode::F4), None);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget { spawn_id: None, .. })
+        ));
+        assert_eq!(target_key(&mut app, KeyCode::F1), Some(7));
+        assert!(receiver.try_recv().is_ok());
+        assert_eq!(target_key(&mut app, KeyCode::F1), Some(13));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::SelectTarget {
+                spawn_id: Some(13),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn titanium_nearest_and_category_cycle_keep_independent_distance_ranked_lists() {
+        let (mut app, receiver, _, _) = target_app();
+        crate::keys::testing::bind(
+            &mut app,
+            Act::CyclePlayers,
+            crate::keys::Chord::key(KeyCode::KeyK),
+        );
+        crate::keys::testing::bind(
+            &mut app,
+            Act::CycleNpcs,
+            crate::keys::Chord::key(KeyCode::KeyJ),
+        );
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            for (id, kind, distance, owner) in [
+                (8, SpawnKind::Player, 37.0, None),
+                (9, SpawnKind::Player, 18.0, None),
+                (10, SpawnKind::Npc, 40.0, None),
+                (11, SpawnKind::Npc, 21.0, None),
+                (12, SpawnKind::Npc, 3.0, Some(7)),
+                (13, SpawnKind::Npc, 501.0, None),
+            ] {
+                target_key_actor(&mut online, id, "Candidate", kind, distance, owner);
+            }
+        }
+        for (key, expected) in [
+            (KeyCode::F7, 9),
+            (KeyCode::F8, 11),
+            (KeyCode::KeyK, 8),
+            (KeyCode::KeyJ, 10),
+            (KeyCode::KeyK, 9),
+            (KeyCode::KeyJ, 11),
+        ] {
+            assert_eq!(target_key(&mut app, key), Some(expected), "{key:?}");
+            assert!(
+                matches!(receiver.try_recv(), Ok(ClientCommand::SelectTarget { spawn_id: Some(id), .. }) if id == expected)
+            );
+        }
+    }
+
+    #[test]
+    fn recall_swaps_two_targets_but_rejects_recycled_ids_and_new_admissions() {
+        let (mut app, receiver, _, _) = target_app();
+        crate::keys::testing::bind(
+            &mut app,
+            Act::LastTarget,
+            crate::keys::Chord::key(KeyCode::KeyK),
+        );
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            target_key_actor(&mut online, 8, "Nearby", SpawnKind::Player, 10.0, None);
+            online.select_target(Some(8));
+        }
+        assert_eq!(target_key(&mut app, KeyCode::F1), Some(7));
+        assert!(receiver.try_recv().is_ok());
+        assert_eq!(target_key(&mut app, KeyCode::KeyK), Some(8));
+        assert!(receiver.try_recv().is_ok());
+        assert_eq!(target_key(&mut app, KeyCode::KeyK), Some(7));
+        assert!(receiver.try_recv().is_ok());
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            target_key_actor(&mut online, 8, "Replacement", SpawnKind::Player, 3.0, None);
+        }
+        assert_eq!(target_key(&mut app, KeyCode::KeyK), Some(7));
+        assert!(receiver.try_recv().is_err());
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            crate::online::testing::admit(&mut online, 2, crate::online::testing::player(7));
+            target_key_actor(
+                &mut online,
+                8,
+                "New Admission",
+                SpawnKind::Player,
+                3.0,
+                None,
+            );
+        }
+        assert_eq!(target_key(&mut app, KeyCode::KeyK), None);
+        assert!(receiver.try_recv().is_err());
     }
 
     fn target_app() -> (

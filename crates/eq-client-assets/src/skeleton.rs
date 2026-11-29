@@ -181,16 +181,39 @@ pub(crate) struct Skin {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub bones: Vec<usize>,
+    pub influences: Option<Vec<crate::characters::Influences>>,
 }
 
 impl Skin {
+    pub fn point(&self, index: usize, joints: &[Mat4]) -> Option<Vec3> {
+        let position = Vec3::from_array(*self.positions.get(index)?);
+        self.matrix(index, joints)
+            .map(|joint| joint.transform_point3(position))
+    }
+
+    fn matrix(&self, index: usize, joints: &[Mat4]) -> Option<Mat4> {
+        if let Some(influences) = &self.influences {
+            let vertex = influences.get(index)?;
+            return vertex
+                .joints
+                .iter()
+                .zip(vertex.weights)
+                .filter(|(_, weight)| *weight > 0.0)
+                .try_fold(Mat4::ZERO, |sum, (&joint, weight)| {
+                    Some(sum + *joints.get(usize::from(joint))? * weight)
+                });
+        }
+        joints.get(*self.bones.get(index)?).copied()
+    }
+
     /// Poses this primitive with these joints.
     pub fn pose(&self, joints: &[Mat4]) -> CharacterPose {
         let mut positions = Vec::with_capacity(self.positions.len());
         let mut normals = Vec::with_capacity(self.normals.len());
-        for ((position, normal), bone) in self.positions.iter().zip(&self.normals).zip(&self.bones)
-        {
-            let joint = joints[*bone];
+        for (index, (position, normal)) in self.positions.iter().zip(&self.normals).enumerate() {
+            let Some(joint) = self.matrix(index, joints) else {
+                continue;
+            };
             positions.push(
                 joint
                     .transform_point3(Vec3::from_array(*position))

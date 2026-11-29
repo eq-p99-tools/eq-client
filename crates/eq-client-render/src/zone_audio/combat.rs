@@ -108,13 +108,8 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn load(directory: &Path, name: &str) -> Option<LoadedTheme> {
-    if let Ok(bytes) = read(&directory.join(name)) {
-        let source = AudioSource {
-            bytes: bytes.into(),
-        };
-        if mp3_seconds(&source).is_ok() {
-            return Some(LoadedTheme::Mp3(source));
-        }
+    if let Some(source) = load_mp3(&directory.join(name)) {
+        return Some(LoadedTheme::Mp3(source));
     }
 
     // Node 2 falls back to gl.xmi sequence 0 (0x44b8c5).
@@ -129,6 +124,13 @@ fn load(directory: &Path, name: &str) -> Option<LoadedTheme> {
         );
     }
     midi.map(|midi| LoadedTheme::Midi(Arc::new(midi)))
+}
+
+pub(super) fn load_mp3(path: &Path) -> Option<AudioSource> {
+    let source = AudioSource {
+        bytes: read(path).ok()?.into(),
+    };
+    mp3_seconds(&source).is_ok().then_some(source)
 }
 
 #[cfg(test)]

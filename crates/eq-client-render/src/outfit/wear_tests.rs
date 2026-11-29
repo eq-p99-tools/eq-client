@@ -39,6 +39,7 @@ fn submitted_hand_changes_redress_the_avatar_and_paperdoll_in_the_same_zone() {
                 bounds: None,
                 flat: false,
                 actor_emitters: std::sync::Arc::default(),
+                rig: None,
             },
         );
     }
@@ -183,6 +184,7 @@ fn draw_held(world: &mut World, root: Entity, look: Appearance) {
                             bounds: None,
                             flat: false,
                             actor_emitters: std::sync::Arc::default(),
+                            rig: None,
                         }))
                     },
                 )
