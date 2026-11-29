@@ -779,16 +779,16 @@ mod tests {
         let mut app = App::new();
         schedule(&mut app);
         features(&mut app);
-        let refused = app
+        // As a run does, take the schedule out of the world while it builds.
+        let mut frame = app
             .world_mut()
-            .resource_scope(|world, mut schedules: Mut<Schedules>| {
-                schedules
-                    .get_mut(Update)
-                    .expect("the frame's schedule exists")
-                    .initialize(world)
-                    .err()
-                    .map(|error| format!("{error}"))
-            });
+            .resource_mut::<Schedules>()
+            .remove(Update)
+            .expect("the frame's schedule exists");
+        let refused = frame
+            .initialize(app.world_mut())
+            .err()
+            .map(|error| format!("{error}"));
         assert_eq!(refused, None, "the frame's schedule has no order");
     }
 }
