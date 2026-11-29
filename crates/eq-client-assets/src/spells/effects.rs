@@ -210,6 +210,30 @@ impl SpellEffects {
         self.effects.get(usize::try_from(number).ok()?)
     }
 
+    /// Looks up the emitter referenced by an authored environment placement.
+    /// Returns the emitter and its EQ position for each well-formed row.
+    /// Invalid rows and missing definitions do not affect the other placements.
+    #[must_use]
+    pub fn environment_placements(&self, text: &str) -> Vec<(&Emitter, [f32; 3], f32)> {
+        text.lines()
+            .filter_map(|line| {
+                let mut fields = line.trim().split('^');
+                let _name = fields.next()?;
+                let id: u32 = fields.next()?.parse().ok()?;
+                let mut number = || fields.next()?.parse::<f32>().ok();
+                let position = [number()?, number()?, number()?];
+                let lifespan = number()?;
+                if !position.iter().all(|v| v.is_finite())
+                    || !lifespan.is_finite()
+                    || lifespan <= 0.0
+                {
+                    return None;
+                }
+                Some((self.emitter(id)?, position, lifespan))
+            })
+            .collect()
+    }
+
     /// An emitter by its number; none for 0, which is the empty record.
     #[must_use]
     pub fn emitter(&self, number: u32) -> Option<&Emitter> {
@@ -227,11 +251,38 @@ impl SpellEffects {
 /// Rejects names that would leave the folder and unreadable or undecodable
 /// images.
 pub fn effect_image(eq_directory: &Path, name: &str) -> Result<image::RgbaImage, EffectsError> {
-    if !crate::ui::plain_name(name) || name.chars().all(|c| c == '.') {
-        return Err(EffectsError::InvalidImage(name.to_owned()));
+    ImageFamily::Spell.read(eq_directory, name)
+}
+
+/// Installed directory for the three independent particle families.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ImageFamily {
+    /// Spell effects on their casters and targets.
+    Spell,
+    /// Emitters placed by the zone environment file.
+    Environment,
+    /// Emitters attached to actor or equipment models.
+    Actor,
+}
+
+impl ImageFamily {
+    /// Reads an image from this family's texture directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsafe names, missing files or undecodable textures.
+    pub fn read(self, eq_directory: &Path, name: &str) -> Result<image::RgbaImage, EffectsError> {
+        if !crate::ui::plain_name(name) || name.chars().all(|c| c == '.') {
+            return Err(EffectsError::InvalidImage(name.to_owned()));
+        }
+        let folder = match self {
+            Self::Spell => "SpellEffects",
+            Self::Environment => "EnvEmitterEffects",
+            Self::Actor => "ActorEffects",
+        };
+        let path = eq_directory.join(folder).join(name);
+        crate::dds::open_image(&path).map_err(|source| EffectsError::Image { path, source })
     }
-    let path = eq_directory.join("SpellEffects").join(name);
-    crate::dds::open_image(&path).map_err(|source| EffectsError::Image { path, source })
 }
 
 /// A NUL-ended name in a fixed field; text past the NUL is an editor's
@@ -352,6 +403,18 @@ mod tests {
         put(record, stage(0, 0) - 4, 104);
         put(record, stage(2, 0) - 4, 137);
         bytes
+    }
+
+    #[test]
+    fn environmental_placements_select_the_authored_definition_and_finite_point() {
+        let definitions = SpellEffects::parse(&[], &emitter_file()).unwrap();
+        let rows = definitions.environment_placements(
+            "Name^EmitterDefIdx^X^Y^Z^Lifespan\nsmoke^1^-3^4^12^1500\nvoid^0^1^2^3^1\nbad^1^NaN^2^3^1"
+        );
+        assert_eq!(
+            rows,
+            [(definitions.emitter(1).unwrap(), [-3., 4., 12.], 1500.)]
+        );
     }
 
     fn emitter_file() -> Vec<u8> {

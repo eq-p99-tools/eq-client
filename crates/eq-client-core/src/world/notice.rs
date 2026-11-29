@@ -665,6 +665,13 @@ pub enum Notice {
     },
     /// Looted coins are now shared with the group (true) or kept.
     AutoSplit(bool),
+    /// The network worker sent an unacknowledged corpse auto-consent change.
+    CorpseAutoConsentRequested {
+        /// The selected membership scope.
+        audience: crate::corpses::ConsentAudience,
+        /// What the player requested.
+        enabled: bool,
+    },
     /// News of a duel the player is part of.
     Duel(DuelNotice),
     /// A player near the player yelled for help, by name. The server sends

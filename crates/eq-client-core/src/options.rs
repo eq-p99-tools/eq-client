@@ -5,6 +5,7 @@
 
 use crate::{
     Capability,
+    exchange::PlayerTrade,
     food::AutoEat,
     movement::RunSpeedMultiplier,
     names::ShowNames,
@@ -72,6 +73,7 @@ const TRACK_FILTER: &str = "track_filter";
 const TRACK_PLAYERS: &str = "track_players";
 /// The name a file keeps [`Options::channel_autojoin`] under.
 const CHANNEL_AUTOJOIN: &str = "channel_autojoin";
+const PLAYER_TRADE: &str = "player_trade";
 
 /// An option the player turns on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -147,6 +149,16 @@ pub enum Toggle {
     /// missing). It gates only the player's own right-click inspects, not
     /// answering others'. This client keeps it per character.
     InspectOthers,
+    /// Receive offers to join another guild.
+    ReceiveGuildInvites,
+    /// Join channels from the installed Titanium `AutoChannels` rules.
+    JoinGeneralChannels,
+    /// Use cheaper model animation at a distance.
+    LevelOfDetail,
+    /// Cast scene shadows from the sun.
+    SceneShadows,
+    /// Apply the scene's native dynamic vertex lighting.
+    AdvancedLighting,
     /// A quality-of-life setting, on the Options window's quality-of-life
     /// page, which only this client has.
     Qol(Fix),
@@ -155,7 +167,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 18] = [
+    pub const OFFICIAL: [Self; 23] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -177,6 +189,11 @@ impl Toggle {
         Self::CombatMusic,
         Self::SpellEffects,
         Self::InspectOthers,
+        Self::ReceiveGuildInvites,
+        Self::JoinGeneralChannels,
+        Self::LevelOfDetail,
+        Self::SceneShadows,
+        Self::AdvancedLighting,
     ];
 
     /// Every toggle, in the order a file lists them: the official client's,
@@ -209,6 +226,11 @@ impl Toggle {
             Self::CombatMusic => "combat_music",
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
+            Self::ReceiveGuildInvites => "receive_guild_invites",
+            Self::JoinGeneralChannels => "join_general_channels",
+            Self::LevelOfDetail => "level_of_detail",
+            Self::SceneShadows => "scene_shadows",
+            Self::AdvancedLighting => "advanced_lighting",
             Self::Qol(fix) => fix.key(),
         }
     }
@@ -235,7 +257,12 @@ impl Toggle {
             | Self::EnvironmentSounds
             | Self::CombatMusic
             | Self::SpellEffects
-            | Self::InspectOthers => None,
+            | Self::InspectOthers
+            | Self::LevelOfDetail
+            | Self::SceneShadows
+            | Self::AdvancedLighting => None,
+            Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
+            Self::JoinGeneralChannels => Some(Capability::ChatChannels),
             Self::Qol(fix) => fix.needs(),
         }
     }
@@ -244,6 +271,28 @@ impl Toggle {
 /// An option the player sets along one of the Options window's sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
+    /// Opacity of spell particles, in percent.
+    SpellParticleOpacity,
+    /// Environment particle opacity.
+    EnvironmentParticleOpacity,
+    /// Actor particle opacity.
+    ActorParticleOpacity,
+    /// Spell emission rate, from off to high.
+    SpellParticleDensity,
+    /// Environment particle density.
+    EnvironmentParticleDensity,
+    /// Actor particle density.
+    ActorParticleDensity,
+    /// Camera near clipping preset for spell particles.
+    SpellParticleNearClip,
+    /// Environment particle near clipping preset.
+    EnvironmentParticleNearClip,
+    /// Actor particle near clipping preset.
+    ActorParticleNearClip,
+    /// Index of the selected caster group on the Spell page.
+    SpellParticleFilter,
+    /// Actor particle filter.
+    ActorParticleFilter,
     /// Global window background override for fade delay ms.
     FadeDelay,
     /// Global window background override for fade duration ms.
@@ -256,6 +305,14 @@ pub enum Level {
     /// How far away spawns are drawn, as a percentage of the farthest the
     /// zone and the client allow (the Display page's Far Clip Plane).
     ClipPlane,
+    /// Display gamma in hundredths, with neutral at 100.
+    Gamma,
+    /// How far from the camera full-rate actor posing extends.
+    LodBias,
+    /// How much of the scene far distance remote actors can be drawn across.
+    ActorClipPlane,
+    /// How much of the shadow distance is rendered.
+    ShadowClipPlane,
     /// The most frames drawn each second, or 0 to leave the rate to the
     /// display (the Display page's Max. Frames Per Second).
     MaxFps,
@@ -275,6 +332,8 @@ pub enum Level {
     /// scale not yet known, so this client's own starts at 100 (inferred, item
     /// 6.259).
     SoundVolume,
+    /// Spatial samples' reverberation send, from dry to full in 5% steps.
+    SoundRealism,
     /// How loud the zone's music plays, as a percentage of the synthesizer's
     /// own loudness (the General page's music volume slider). The official
     /// client's key, scale and default are pending read R49-7 c (recording
@@ -311,17 +370,33 @@ const MAX_RUN_SPEED: u16 = RunSpeedMultiplier::MAX.percent();
 
 impl Level {
     /// Every level, in the order a file lists them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 33] = [
+        Self::SpellParticleOpacity,
+        Self::EnvironmentParticleOpacity,
+        Self::ActorParticleOpacity,
+        Self::SpellParticleDensity,
+        Self::EnvironmentParticleDensity,
+        Self::ActorParticleDensity,
+        Self::SpellParticleNearClip,
+        Self::EnvironmentParticleNearClip,
+        Self::ActorParticleNearClip,
+        Self::SpellParticleFilter,
+        Self::ActorParticleFilter,
         Self::FadeDelay,
         Self::FadeDuration,
         Self::WindowAlpha,
         Self::FadeToAlpha,
         Self::ClipPlane,
+        Self::Gamma,
+        Self::LodBias,
+        Self::ActorClipPlane,
+        Self::ShadowClipPlane,
         Self::MaxFps,
         Self::MouseSensitivity,
         Self::UiScale,
         Self::RunSpeed,
         Self::SoundVolume,
+        Self::SoundRealism,
         Self::MusicVolume,
         Self::CombatTextOutgoingRed,
         Self::CombatTextOutgoingGreen,
@@ -340,11 +415,27 @@ impl Level {
             Self::WindowAlpha => "window_alpha",
             Self::FadeToAlpha => "fade_to_alpha",
             Self::ClipPlane => "clip_plane",
+            Self::Gamma => "gamma",
+            Self::LodBias => "lod_bias",
+            Self::ActorClipPlane => "actor_clip_plane",
+            Self::ShadowClipPlane => "shadow_clip_plane",
             Self::MaxFps => "max_fps",
             Self::MouseSensitivity => "mouse_sensitivity",
             Self::UiScale => "ui_scale",
             Self::RunSpeed => "run_boost",
             Self::SoundVolume => "sound_volume",
+            Self::SpellParticleOpacity => "spell_particle_opacity",
+            Self::EnvironmentParticleOpacity => "environment_particle_opacity",
+            Self::ActorParticleOpacity => "actor_particle_opacity",
+            Self::SpellParticleDensity => "spell_particle_density",
+            Self::EnvironmentParticleDensity => "environment_particle_density",
+            Self::ActorParticleDensity => "actor_particle_density",
+            Self::SpellParticleNearClip => "spell_particle_near_clip",
+            Self::EnvironmentParticleNearClip => "environment_particle_near_clip",
+            Self::ActorParticleNearClip => "actor_particle_near_clip",
+            Self::SpellParticleFilter => "spell_particle_filter",
+            Self::ActorParticleFilter => "actor_particle_filter",
+            Self::SoundRealism => "sound_realism",
             Self::MusicVolume => "music_volume",
             Self::CombatTextOutgoingRed => "combat_text_outgoing_red",
             Self::CombatTextOutgoingGreen => "combat_text_outgoing_green",
@@ -378,16 +469,31 @@ impl Level {
         match self {
             Self::FadeDelay | Self::FadeDuration => (0..=10000).step_by(100).collect(),
             Self::WindowAlpha | Self::FadeToAlpha => (0..=255).rev().collect(),
+            Self::SoundRealism => (0..=100).step_by(5).collect(),
+            Self::Gamma => (50..=200).step_by(5).collect(),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
+            | Self::EnvironmentParticleOpacity
+            | Self::ActorParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
             | Self::CombatTextIncomingBlue => (0..=100).collect(),
+            Self::SpellParticleDensity
+            | Self::SpellParticleNearClip
+            | Self::EnvironmentParticleDensity
+            | Self::EnvironmentParticleNearClip
+            | Self::ActorParticleDensity
+            | Self::ActorParticleNearClip => (0..=3).collect(),
+            Self::SpellParticleFilter | Self::ActorParticleFilter => (0..=7).collect(),
             Self::MaxFps => (MIN_FPS..=MAX_FPS)
                 .step_by(FPS_STEP)
                 .chain(std::iter::once(0))
@@ -409,15 +515,30 @@ impl Level {
                 f32::from(255_u16.saturating_sub(value)) / 255.0
             }
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
+            | Self::EnvironmentParticleOpacity
+            | Self::ActorParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
-            | Self::CombatTextIncomingBlue => f32::from(value.min(100)) / 100.0,
+            | Self::CombatTextIncomingBlue
+            | Self::SoundRealism => f32::from(value.min(100)) / 100.0,
+            Self::SpellParticleDensity
+            | Self::SpellParticleNearClip
+            | Self::EnvironmentParticleDensity
+            | Self::EnvironmentParticleNearClip
+            | Self::ActorParticleDensity
+            | Self::ActorParticleNearClip => f32::from(value.min(3)) / 3.0,
+            Self::SpellParticleFilter | Self::ActorParticleFilter => f32::from(value.min(7)) / 7.0,
+            Self::Gamma => f32::from(value.clamp(50, 200) - 50) / 150.0,
             Self::MaxFps if value == 0 => 1.0,
             Self::MaxFps => {
                 let span = f32::from(MAX_FPS - MIN_FPS);
@@ -461,10 +582,18 @@ impl Level {
         match self {
             Self::FadeDelay | Self::FadeDuration => format!("{:.1}", f32::from(value) / 1000.0),
             Self::MouseSensitivity => mouse_step(value).to_string(),
+            Self::Gamma => format!("{:.2}", f32::from(value) / 100.0),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::UiScale
+            | Self::SoundRealism
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
+            | Self::EnvironmentParticleOpacity
+            | Self::ActorParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
@@ -478,26 +607,50 @@ impl Level {
                 "{} %",
                 (u32::from(255_u16.saturating_sub(value)) * 100 + 127) / 255
             ),
-            Self::MaxFps => value.to_string(),
+            Self::SpellParticleDensity
+            | Self::EnvironmentParticleDensity
+            | Self::ActorParticleDensity
+            | Self::SpellParticleNearClip
+            | Self::EnvironmentParticleNearClip
+            | Self::ActorParticleNearClip
+            | Self::SpellParticleFilter
+            | Self::ActorParticleFilter
+            | Self::MaxFps => value.to_string(),
             Self::RunSpeed => format!("{}.{:02}x", value / 100, value % 100),
         }
     }
 
-    /// Whether a file's value is one the option takes.
-    fn takes(self, value: u16) -> bool {
+    /// Whether this setting accepts the supplied value from a file or a control.
+    #[must_use]
+    pub fn accepts(self, value: u16) -> bool {
         match self {
             Self::FadeDelay | Self::FadeDuration => value <= 10000,
             Self::WindowAlpha | Self::FadeToAlpha => value <= 255,
+            Self::SoundRealism => value <= 100 && value.is_multiple_of(5),
+            Self::Gamma => (50..=200).contains(&value),
             Self::ClipPlane
+            | Self::LodBias
+            | Self::ActorClipPlane
+            | Self::ShadowClipPlane
             | Self::MouseSensitivity
             | Self::SoundVolume
             | Self::MusicVolume
+            | Self::SpellParticleOpacity
+            | Self::EnvironmentParticleOpacity
+            | Self::ActorParticleOpacity
             | Self::CombatTextOutgoingRed
             | Self::CombatTextOutgoingGreen
             | Self::CombatTextOutgoingBlue
             | Self::CombatTextIncomingRed
             | Self::CombatTextIncomingGreen
             | Self::CombatTextIncomingBlue => value <= 100,
+            Self::SpellParticleDensity
+            | Self::SpellParticleNearClip
+            | Self::EnvironmentParticleDensity
+            | Self::EnvironmentParticleNearClip
+            | Self::ActorParticleDensity
+            | Self::ActorParticleNearClip => value <= 3,
+            Self::SpellParticleFilter | Self::ActorParticleFilter => value <= 7,
             Self::MaxFps => value == 0 || (1..=1000).contains(&value),
             Self::UiScale => (MIN_UI_SCALE..=MAX_UI_SCALE).contains(&value),
             Self::RunSpeed => RunSpeedMultiplier::from_percent(value).is_some(),
@@ -509,7 +662,7 @@ impl Level {
         match (self, value.trim()) {
             (Self::RunSpeed, "true") => Some(110),
             (Self::RunSpeed, "false") => Some(MIN_RUN_SPEED),
-            (_, value) => value.parse().ok().filter(|n| self.takes(*n)),
+            (_, value) => value.parse().ok().filter(|n| self.accepts(*n)),
         }
     }
 }
@@ -551,6 +704,9 @@ impl AutoJoin {
     }
 }
 
+mod presentation;
+pub use presentation::{DisplayChoice, Presentation, UiFont};
+
 /// Every option the client keeps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(
@@ -558,6 +714,8 @@ impl AutoJoin {
     reason = "each is one of the Options window's checkboxes"
 )]
 pub struct Options {
+    /// Display and interface presentation settings.
+    pub presentation: Presentation,
     /// Override of imported fade delay ms where explicitly set.
     pub fade_delay_ms: Option<u16>,
     /// Override of imported fade duration ms where explicitly set.
@@ -603,6 +761,12 @@ pub struct Options {
     pub spell_effects: bool,
     /// See [`Toggle::InspectOthers`].
     pub inspect_others: bool,
+    /// See [`Toggle::ReceiveGuildInvites`].
+    pub receive_guild_invites: bool,
+    /// Which incoming player trade requests to take.
+    pub player_trade: PlayerTrade,
+    /// See [`Toggle::JoinGeneralChannels`].
+    pub join_general_channels: bool,
     /// Which quality-of-life fixes are on ([`Toggle::Qol`]).
     pub qol: qol::Settings,
     /// How much of a player's name shows over their head, as `/shownames`
@@ -649,6 +813,8 @@ pub struct Options {
     pub ui_scale: u16,
     /// See [`Level::SoundVolume`].
     pub sound_volume: u16,
+    /// See [`Level::SoundRealism`].
+    pub sound_realism: u16,
     /// The chat's font size, 0 to 6, as `/chatfontsize` sets it; none
     /// keeps the one the official UI file names. Labelled departure: the
     /// official client sets only the active chat window's size and keeps it
@@ -665,6 +831,28 @@ pub struct Options {
     /// them as `User_<kind>_Red`, `_Green` and `_Blue` in `[TextColors]` of
     /// `eqclient.ini` (read R49-22c, 0x46b1b2), this client per character.
     pub user_colors: [Option<[u8; 3]>; USER_COLOR_KINDS],
+    /// Opacity of spell particles, in percent.
+    pub spell_particle_opacity: u16,
+    /// Environment particle opacity.
+    pub environment_particle_opacity: u16,
+    /// Actor particle opacity.
+    pub actor_particle_opacity: u16,
+    /// Spell emission rate, from off to high.
+    pub spell_particle_density: u16,
+    /// Environment particle density.
+    pub environment_particle_density: u16,
+    /// Actor particle density.
+    pub actor_particle_density: u16,
+    /// Camera near clipping preset for spell particles.
+    pub spell_particle_near_clip: u16,
+    /// Environment particle near clipping preset.
+    pub environment_particle_near_clip: u16,
+    /// Actor particle near clipping preset.
+    pub actor_particle_near_clip: u16,
+    /// Index of the selected caster group on the Spell page.
+    pub spell_particle_filter: u16,
+    /// Actor particle filter.
+    pub actor_particle_filter: u16,
     /// See [`Level::MusicVolume`].
     pub music_volume: u16,
     /// RGB percentages for damage to other known targets.
@@ -722,6 +910,9 @@ impl Default for Options {
             combat_music: true,
             spell_effects: true,
             inspect_others: true,
+            receive_guild_invites: true,
+            player_trade: PlayerTrade::Everyone,
+            join_general_channels: false,
             qol,
             show_names: ShowNames::Everything,
             loot_no_drop: LootNoDrop::Ask,
@@ -732,6 +923,7 @@ impl Default for Options {
             track_players: TrackPlayers::On,
             channel_autojoin: None,
             clip_plane: 100,
+            presentation: Presentation::default(),
             max_fps: if qol.on(Fix::FrameCap) { 60 } else { 0 },
             // The program's default sensitivity, 4 (R49-24 d).
             mouse_sensitivity: 43,
@@ -741,9 +933,21 @@ impl Default for Options {
             window_alpha: None,
             fade_to_alpha: None,
             sound_volume: 100,
+            sound_realism: 0,
             chat_font_size: None,
             mouse_pointer_speed: None,
             user_colors: [None; USER_COLOR_KINDS],
+            spell_particle_opacity: 100,
+            environment_particle_opacity: 100,
+            actor_particle_opacity: 100,
+            spell_particle_density: 3,
+            environment_particle_density: 3,
+            actor_particle_density: 3,
+            spell_particle_near_clip: 0,
+            environment_particle_near_clip: 0,
+            actor_particle_near_clip: 0,
+            spell_particle_filter: 7,
+            actor_particle_filter: 7,
             music_volume: 100,
             combat_text_outgoing: [100, 90, 30],
             combat_text_incoming: [100, 30, 25],
@@ -788,6 +992,11 @@ impl Options {
             Toggle::CombatMusic => self.combat_music,
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
+            Toggle::ReceiveGuildInvites => self.receive_guild_invites,
+            Toggle::JoinGeneralChannels => self.join_general_channels,
+            Toggle::LevelOfDetail => self.presentation.lod,
+            Toggle::SceneShadows => self.presentation.shadows,
+            Toggle::AdvancedLighting => self.presentation.advanced_lighting,
             Toggle::Qol(fix) => self.qol.on(fix),
         }
     }
@@ -813,6 +1022,11 @@ impl Options {
             Toggle::CombatMusic => &mut self.combat_music,
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
+            Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
+            Toggle::JoinGeneralChannels => &mut self.join_general_channels,
+            Toggle::LevelOfDetail => &mut self.presentation.lod,
+            Toggle::SceneShadows => &mut self.presentation.shadows,
+            Toggle::AdvancedLighting => &mut self.presentation.advanced_lighting,
             Toggle::Qol(fix) => {
                 self.qol.set(fix, on);
                 return;
@@ -826,6 +1040,10 @@ impl Options {
     pub const fn level(&self, level: Level) -> u16 {
         match level {
             Level::ClipPlane => self.clip_plane,
+            Level::Gamma => self.presentation.gamma,
+            Level::LodBias => self.presentation.lod_bias,
+            Level::ActorClipPlane => self.presentation.actor_clip,
+            Level::ShadowClipPlane => self.presentation.shadow_clip,
             Level::MaxFps => self.max_fps,
             Level::MouseSensitivity => self.mouse_sensitivity,
             Level::UiScale => self.ui_scale,
@@ -847,6 +1065,18 @@ impl Options {
                 None => 255,
             },
             Level::SoundVolume => self.sound_volume,
+            Level::SpellParticleOpacity => self.spell_particle_opacity,
+            Level::EnvironmentParticleOpacity => self.environment_particle_opacity,
+            Level::ActorParticleOpacity => self.actor_particle_opacity,
+            Level::SpellParticleDensity => self.spell_particle_density,
+            Level::EnvironmentParticleDensity => self.environment_particle_density,
+            Level::ActorParticleDensity => self.actor_particle_density,
+            Level::SpellParticleNearClip => self.spell_particle_near_clip,
+            Level::EnvironmentParticleNearClip => self.environment_particle_near_clip,
+            Level::ActorParticleNearClip => self.actor_particle_near_clip,
+            Level::SpellParticleFilter => self.spell_particle_filter,
+            Level::ActorParticleFilter => self.actor_particle_filter,
+            Level::SoundRealism => self.sound_realism,
             Level::MusicVolume => self.music_volume,
             Level::CombatTextOutgoingRed => self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => self.combat_text_outgoing[1],
@@ -861,6 +1091,10 @@ impl Options {
     pub const fn set_level(&mut self, level: Level, value: u16) {
         let option = match level {
             Level::ClipPlane => &mut self.clip_plane,
+            Level::Gamma => &mut self.presentation.gamma,
+            Level::LodBias => &mut self.presentation.lod_bias,
+            Level::ActorClipPlane => &mut self.presentation.actor_clip,
+            Level::ShadowClipPlane => &mut self.presentation.shadow_clip,
             Level::MaxFps => &mut self.max_fps,
             Level::MouseSensitivity => &mut self.mouse_sensitivity,
             Level::UiScale => &mut self.ui_scale,
@@ -887,6 +1121,18 @@ impl Options {
                 return;
             }
             Level::SoundVolume => &mut self.sound_volume,
+            Level::SpellParticleOpacity => &mut self.spell_particle_opacity,
+            Level::EnvironmentParticleOpacity => &mut self.environment_particle_opacity,
+            Level::ActorParticleOpacity => &mut self.actor_particle_opacity,
+            Level::SpellParticleDensity => &mut self.spell_particle_density,
+            Level::EnvironmentParticleDensity => &mut self.environment_particle_density,
+            Level::ActorParticleDensity => &mut self.actor_particle_density,
+            Level::SpellParticleNearClip => &mut self.spell_particle_near_clip,
+            Level::EnvironmentParticleNearClip => &mut self.environment_particle_near_clip,
+            Level::ActorParticleNearClip => &mut self.actor_particle_near_clip,
+            Level::SpellParticleFilter => &mut self.spell_particle_filter,
+            Level::ActorParticleFilter => &mut self.actor_particle_filter,
+            Level::SoundRealism => &mut self.sound_realism,
             Level::MusicVolume => &mut self.music_volume,
             Level::CombatTextOutgoingRed => &mut self.combat_text_outgoing[0],
             Level::CombatTextOutgoingGreen => &mut self.combat_text_outgoing[1],
@@ -981,7 +1227,9 @@ impl Options {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
-            if options.read_chat_setting(key.trim(), value.trim()) {
+            if options.read_chat_setting(key.trim(), value.trim())
+                || options.presentation.read(key.trim(), value.trim())
+            {
                 continue;
             }
             if key.trim() == LUCLIN_MODELS || key.trim() == CLASSIC_MODELS {
@@ -1012,6 +1260,15 @@ impl Options {
                     .trim()
                     .parse::<i8>()
                     .map_or(NoSafeDrop::Ask, NoSafeDrop::from_saved);
+                continue;
+            }
+            if key.trim() == PLAYER_TRADE {
+                options.player_trade = match value.trim() {
+                    "everyone" => PlayerTrade::Everyone,
+                    "party_only" => PlayerTrade::PartyOnly,
+                    "no_one" => PlayerTrade::NoOne,
+                    _ => options.player_trade,
+                };
                 continue;
             }
             if key.trim() == CHANNEL_AUTOJOIN {
@@ -1131,11 +1388,20 @@ impl Options {
         let _ = writeln!(text, "{TRACK_SORT} = {}", self.track_sort.word());
         let _ = writeln!(text, "{TRACK_FILTER} = {}", self.track_filter.0);
         let _ = writeln!(text, "{TRACK_PLAYERS} = {}", self.track_players.word());
+        let trade = match self.player_trade {
+            PlayerTrade::Everyone => "everyone",
+            PlayerTrade::PartyOnly => "party_only",
+            PlayerTrade::NoOne => "no_one",
+        };
+        for part in [PLAYER_TRADE, " = ", trade, "\n"] {
+            text.push_str(part);
+        }
         if let Some(list) = &self.channel_autojoin {
             for part in [CHANNEL_AUTOJOIN, " = ", list.as_str(), "\n"] {
                 text.push_str(part);
             }
         }
+        self.presentation.write(&mut text);
         for level in Level::ALL {
             if matches!(level, Level::FadeDelay if self.fade_delay_ms.is_none())
                 || matches!(level, Level::FadeDuration if self.fade_duration_ms.is_none())
@@ -1398,12 +1664,49 @@ mod tests {
     }
 
     #[test]
+    fn sound_realism_is_dry_by_default_and_persists_native_five_percent_stops() {
+        let level = Level::SoundRealism;
+        let defaults = Options::default();
+        assert_eq!(defaults.level(level), 0);
+        assert_eq!(level.at(0.48), 50);
+        assert_eq!(level.at(1.0), 100);
+        assert_eq!(level.words(65), "65 %");
+        let mut options = defaults;
+        options.set_level(level, 65);
+        assert_eq!(Options::read(&options.text(), defaults).level(level), 65);
+        assert_eq!(
+            Options::read("sound_realism = 64\n", defaults).level(level),
+            0
+        );
+    }
+
+    #[test]
     fn skipping_modified_food_is_what_the_session_eats() {
         let mut options = Options::default();
         assert_eq!(options.auto_eat(), AutoEat::Plain);
         options.set(Toggle::Qol(Fix::SkipModifiedFood), false);
         assert_eq!(options.auto_eat(), AutoEat::Anything);
         assert!(!options.get(Toggle::Qol(Fix::SkipModifiedFood)));
+    }
+
+    #[test]
+    fn social_preferences_round_trip_in_character_options() {
+        for policy in [
+            PlayerTrade::Everyone,
+            PlayerTrade::PartyOnly,
+            PlayerTrade::NoOne,
+        ] {
+            let expected = Options {
+                player_trade: policy,
+                receive_guild_invites: false,
+                join_general_channels: true,
+                ..Options::default()
+            };
+            assert_eq!(
+                Options::read(&expected.text(), Options::default()),
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1452,11 +1755,13 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), count);
-        // Only a quality-of-life setting can need what the session offers.
-        assert!(
-            Toggle::OFFICIAL
-                .iter()
-                .all(|toggle| toggle.needs().is_none())
+        assert_eq!(
+            Toggle::ReceiveGuildInvites.needs(),
+            Some(Capability::GuildRoster)
+        );
+        assert_eq!(
+            Toggle::JoinGeneralChannels.needs(),
+            Some(Capability::ChatChannels)
         );
         assert_eq!(
             Toggle::Qol(Fix::SkipModifiedFood).needs(),
@@ -1473,7 +1778,12 @@ mod tests {
         let defaults = Options::default();
         assert_eq!(defaults.combat_text_outgoing, [100, 90, 30]);
         assert_eq!(defaults.combat_text_incoming, [100, 30, 25]);
-        assert!(!defaults.qol.on(Fix::FloatingCombatText));
+        for fix in [Fix::BetterWater, Fix::RichLighting, Fix::FloatingCombatText] {
+            assert!(defaults.qol.on(fix));
+            let mut disabled = defaults;
+            disabled.qol.set(fix, false);
+            assert!(!Options::read(&disabled.text(), defaults).qol.on(fix));
+        }
         let levels = [
             Level::CombatTextOutgoingRed,
             Level::CombatTextOutgoingGreen,

@@ -21,6 +21,10 @@ pub(crate) struct Scrollbar {
     scrolled: Entity,
 }
 
+/// A page bar follows the measured viewport below the wrapping tab strip.
+#[derive(Component)]
+pub(crate) struct PageBar;
+
 /// An arrow at an end of a scrollbar.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct ScrollArrow {
@@ -80,6 +84,51 @@ pub(super) fn retained(
     draw(parent, art, look, inside, target, Some(parent_size));
 }
 
+/// Draw the normal interactive scrollbar alongside a tab page. Its viewport
+/// owns wheel scrolling and can change height as the tab strip wraps.
+pub(super) fn page(
+    parent: &mut ChildSpawnerCommands,
+    art: &mut crate::sheets::Art,
+    look: &ScrollbarLook,
+    inside: &Area,
+    scrolled: Entity,
+) {
+    let bar = draw(
+        parent,
+        art,
+        look,
+        inside,
+        (scrolled, Some(WindowId::Options)),
+        None,
+    );
+    parent.commands().entity(bar).insert(PageBar);
+}
+
+pub(crate) fn page_layout(
+    boxes: Query<(&ComputedNode, &ScrollPosition)>,
+    mut bars: Query<(&Scrollbar, &mut Node), With<PageBar>>,
+) {
+    for (bar, mut node) in &mut bars {
+        let Ok((viewport, offset)) = boxes.get(bar.scrolled) else {
+            continue;
+        };
+        let view = View::of(viewport, offset);
+        let display = if view.shown > 0.0 && view.travel > 0.5 {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display || node.height != px(view.shown) || node.top != Val::Auto {
+            node.display = display;
+            node.top = Val::Auto;
+            node.left = Val::Auto;
+            node.right = px(0);
+            node.bottom = px(0);
+            node.height = px(view.shown);
+        }
+    }
+}
+
 fn draw(
     parent: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
@@ -87,7 +136,7 @@ fn draw(
     inside: &Area,
     (scrolled, window): (Entity, Option<WindowId>),
     parent_size: Option<Vec2>,
-) {
+) -> Entity {
     let width = width(look);
     let height = |piece: Option<&Piece>| piece.map_or(width, |piece| to_f32(piece.height));
     let up = height(look.up.normal.as_ref());
@@ -130,6 +179,8 @@ fn draw(
             ));
             if let Some(image) = look.normal.as_ref().and_then(|piece| art.cut(piece)) {
                 arrow.insert(image);
+            } else {
+                arrow.insert(BackgroundColor(crate::theme::INSET));
             }
         };
         arrow(bar, art, &look.up, (at(0.0, 0.0, width, up), true));
@@ -153,6 +204,7 @@ fn draw(
             ),
         );
     });
+    outer.id()
 }
 
 /// A scrollbar's gutter, this far down it and this long, with its thumb.
@@ -193,6 +245,11 @@ fn gutter(
         gutter
             .spawn((
                 Thumb { bar: id, ends },
+                BackgroundColor(if look.thumb.iter().all(Option::is_none) {
+                    crate::theme::INK_BRIGHT
+                } else {
+                    Color::NONE
+                }),
                 Button,
                 Node {
                     position_type: PositionType::Absolute,

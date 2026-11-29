@@ -33,7 +33,8 @@ enum Colouring {
     White,
     /// By the engine's sum at these inputs, or, with Rich Lighting, by the
     /// base alone, which the GPU's per-pixel lights add to (`rich_light`).
-    Lit(BaseInputs, bool),
+    /// The final flag records whether the native-style dynamic passes are on.
+    Lit(BaseInputs, bool, bool),
 }
 
 /// One drawn zone mesh whose vertices the zone light colours.
@@ -534,6 +535,7 @@ pub(super) fn update(
             && in_scene(Some(&scene), world)
             && world.sky().is_some_and(|sky| sky.sky == 0));
     let rich = lit && rich_on;
+    let dynamic = options.options.presentation.advanced_lighting;
     let inputs = world.sky().filter(|_| lit).map(|sky| {
         let minute = crate::daylight::sky_minute(
             settings.0.installed_client.clock(),
@@ -549,7 +551,7 @@ pub(super) fn update(
     });
     // With Rich Lighting the GPU lights each pixel; the colours hold the
     // base alone and no carried light rewrites them.
-    let carried = match (inputs.filter(|_| !rich), player.single()) {
+    let carried = match (inputs.filter(|_| !rich && dynamic), player.single()) {
         (Some(_), Ok((own, body))) => {
             let eye = eye
                 .single()
@@ -594,7 +596,9 @@ pub(super) fn update(
             .collect();
         scene.applied = None;
     }
-    let colouring = inputs.map_or(Colouring::White, |inputs| Colouring::Lit(inputs, rich));
+    let colouring = inputs.map_or(Colouring::White, |inputs| {
+        Colouring::Lit(inputs, rich, dynamic)
+    });
     let refresh = scene.applied != Some(colouring);
     // Nothing a draw takes can have changed: the placed lights stay put.
     if !refresh && carried == scene.carried {
@@ -631,7 +635,7 @@ pub(super) fn update(
             };
         }
         let assigned = match (worked.bounds, worked.base.is_empty()) {
-            (Some(bounds), false) if !rich => {
+            (Some(bounds), false) if !rich && dynamic => {
                 assign(bounds, worked.placed.iter().chain(&carried).copied())
             }
             _ => Vec::new(),
@@ -768,6 +772,11 @@ mod tests {
             look: 0.0,
         });
 
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .qol
+            .set(eq_client_core::qol::Fix::RichLighting, false);
         let inputs = interior_inputs(4, None, Vision::Ordinary, None);
         let base = zone_light::base_light(baked, inputs);
         let expect = |lights: &[PassLight], index: usize| {

@@ -554,6 +554,17 @@ type Animated<'w, 's> = Query<
     ),
 >;
 
+type PoseContext<'w, 's> = (
+    Option<Res<'w, super::Collision>>,
+    Option<Res<'w, super::options::OptionsState>>,
+    Query<
+        'w,
+        's,
+        &'static Transform,
+        (With<super::OrbitCamera>, Without<Joint>, Without<HeldItem>),
+    >,
+);
+
 /// Updates local animation only; it cannot send movement or gameplay commands.
 #[allow(clippy::needless_pass_by_value)]
 #[allow(
@@ -567,7 +578,7 @@ pub(super) fn animate(
         Res<super::spellbook::SpellNames>,
         Option<Res<super::motion::Controls>>,
     ),
-    collision: Option<Res<super::Collision>>,
+    (collision, options, camera): PoseContext,
     mut characters: Animated,
     mut held_items: HeldItems,
     (mut joints, placed): (Joints, Placed),
@@ -575,6 +586,10 @@ pub(super) fn animate(
     let now = std::time::Instant::now();
     let world = online.world();
     let measuring = bevy::log::tracing::enabled!(bevy::log::Level::DEBUG);
+    let lod = options
+        .as_deref()
+        .map(|options| &options.options.presentation);
+    let eye = camera.single().ok().map(|camera| camera.translation);
     for (transform, mut character, overhead, remote, own, corpse) in &mut characters {
         let id = remote.map(|entity| entity.id).or_else(|| {
             own.then(|| world.player().map(|player| player.spawn_id))
@@ -686,7 +701,10 @@ pub(super) fn animate(
             .flatten();
         let stopped = own_pose == Some(super::motion::pose::Snapshot::default())
             && matches!(character.clip.0, "L01" | "L02");
-        let pose_due = character.since_pose >= 1.0 / 30.0;
+        let distance = remote
+            .and(eye)
+            .map(|eye| eye.distance(transform.translation));
+        let pose_due = character.since_pose >= crate::display_options::pose_interval(lod, distance);
         let gesture = if (pose_due || new_gesture || character.showing_gesture)
             && lying.is_none()
             && !posed(posture)

@@ -641,6 +641,8 @@ pub(crate) fn show(outbox: Res<Outbox>, mut chat: ResMut<super::chat::ChatState>
 pub(crate) enum Needs {
     /// Something the session lets the player do, such as casting.
     Capability(Capability),
+    /// A supported and reported corpse auto-consent value.
+    AutoConsent(eq_client_core::corpses::ConsentAudience),
     /// Automatic looting requires item results, not receipt-only echoes.
     AutomaticLoot,
     /// The local air simulation belongs to Titanium.
@@ -675,6 +677,10 @@ impl Needs {
     pub(crate) fn offered(self, world: &ClientWorld) -> bool {
         match self {
             Self::Capability(capability) => offered(world, capability),
+            Self::AutoConsent(audience) => {
+                offered(world, Capability::CorpseAutoConsent)
+                    && world.corpse_auto_consent(audience).is_some()
+            }
             Self::AutomaticLoot => {
                 offered(world, Capability::Looting) && world.loot_continuation().automatic()
             }
@@ -709,6 +715,10 @@ impl Needs {
                 "Automatic looting needs supported item results on this session.".to_owned()
             }
             Self::TitaniumBreath => "Local breath simulation uses the Titanium client.".to_owned(),
+            Self::AutoConsent(_) => {
+                "This session has not reported a supported corpse auto-consent preference."
+                    .to_owned()
+            }
             Self::Capability(_)
             | Self::Ability(_)
             | Self::KnightAbility(_)
@@ -1028,6 +1038,7 @@ mod tests {
         let choose = ClientCommand::SelectCharacter {
             selection_id: 1,
             slot: 0,
+            player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
         };
         assert_eq!(outbox.send(&ClientWorld::default(), choose), Ok(()));
     }

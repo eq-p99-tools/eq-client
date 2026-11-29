@@ -296,7 +296,12 @@ pub(super) fn update(
             // RoF2's no-sky clear is unread too; do not infer Titanium's rule.
             eq_client_assets::ui::InstalledClient::Rof2 => false,
         };
-        let background = if fog_background {
+        let sky_off = options
+            .options
+            .presentation
+            .selected(eq_client_core::options::DisplayChoice::Sky)
+            == 0;
+        let background = if fog_background || sky_off {
             lit.fog.map_or(lit.sky, |(tint, _, _)| tint)
         } else {
             lit.sky

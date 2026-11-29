@@ -109,6 +109,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Effects => "EQUI_BuffWindow.xml",
         WindowId::ShortEffects => "EQUI_ShortDurationBuffWindow.xml",
         WindowId::Options => "EQUI_OptionsWindow.xml",
+        WindowId::AdvancedDisplay => "EQUI_AdvancedDisplayOptionsWnd.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
@@ -1255,12 +1256,19 @@ fn behave(
             skin(),
         )),
         Does::SkinBrowser(action) => drawn.insert((Button, action, skin())),
+        Does::AcceptFont => drawn.insert((Button, crate::theme::ApplyFont, skin())),
         Does::ReloadKeys => drawn.insert((Button, crate::keys::bindings::ReloadDefaults, skin())),
         Does::ScreenMode(full) => {
             drawn.insert((Button, crate::window_mode::SetFullscreen(full), skin()))
         }
         Does::ResetColors => drawn.insert((Button, color_picker::ResetColors, skin())),
         Does::OutlineTracked => drawn.insert((Button, crate::map::OutlineCheckbox, skin())),
+        Does::AutoConsent(audience) => drawn.insert((
+            Button,
+            super::options::AutoConsent(audience),
+            crate::outbox::Needs::AutoConsent(audience),
+            skin(),
+        )),
         Does::Option(toggle) => {
             drawn.insert((Button, super::options::OptionCheckbox(toggle), skin()));
             // Greyed where the session does not offer what it is for.
@@ -1554,9 +1562,11 @@ fn caption(
         | Does::SkinBrowser(_)
         | Does::ReloadKeys
         | Does::ScreenMode(_)
+        | Does::AcceptFont
         | Does::ResetColors
         | Does::OutlineTracked
         | Does::Option(_)
+        | Does::AutoConsent(_)
         | Does::Filter(_)
         | Does::Trains
         | Does::Tracks
@@ -1660,6 +1670,7 @@ type Stateful<'w, 's> = Query<
         (
             Option<&'static SlashButton>,
             Option<&'static crate::options::FilterButton>,
+            Option<&'static crate::options::AutoConsent>,
             Has<Greyed>,
             Has<crate::hud::hotbar::scripts::Latched>,
             Has<scrollbar::ScrollArrow>,
@@ -1700,7 +1711,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, greyed, latched, arrow, character, report),
+        (slash, filter, consent, greyed, latched, arrow, character, report),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1723,6 +1734,7 @@ pub(crate) fn buttons(
             {
                 on
             }
+            _ if let Some(consent) = consent => consent.checked(online.world()).unwrap_or(false),
             _ if let Some(filter) = filter => {
                 options.options.chat_filters.get(filter.0)
                     == eq_client_core::filters::FilterMode::Show
@@ -2431,6 +2443,19 @@ fn label(
     );
     // The player's own name in the trade window, lit once they click Trade.
     let trader = owner == WindowId::Trade && name == "TRDW_MyName";
+    if (owner, name) == (WindowId::Options, "OGP_CurrentFont") {
+        aligned_in(
+            window,
+            label_node(label, inside),
+            label.align,
+            (
+                crate::theme::CurrentFont,
+                theme::text("", font(label.font), theme::INK_BRIGHT),
+            ),
+            None::<reflow::Geometry>,
+        );
+        return;
+    }
     let named = window_label(owner, name);
     // The Training window's practice points and the coins the player carries.
     let counted = training_label(owner, name);
@@ -4378,10 +4403,20 @@ mod tests {
             does("ODP_ShowHelmCheckbox", WindowId::Options),
             Some(Does::Option(Toggle::ShowHelm))
         ));
-        // What this client does not keep yet is greyed out, and of the two
-        // window-mode buttons the skin stacks, only fullscreen shows.
         assert!(matches!(
             does("ODP_LevelOfDetailCheckbox", WindowId::Options),
+            Some(Does::Option(Toggle::LevelOfDetail))
+        ));
+        assert!(matches!(
+            does("ODP_AdvancedButton", WindowId::Options),
+            Some(Does::Toggles(WindowId::AdvancedDisplay))
+        ));
+        assert!(matches!(
+            does("ADOW_ShadowsCheckbox", WindowId::AdvancedDisplay),
+            Some(Does::Option(Toggle::SceneShadows))
+        ));
+        assert!(matches!(
+            does("ADOW_WaterSwapCheckbox", WindowId::AdvancedDisplay),
             Some(Does::Nothing)
         ));
         assert!(matches!(

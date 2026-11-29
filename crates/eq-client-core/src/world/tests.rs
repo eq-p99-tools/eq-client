@@ -108,6 +108,43 @@ fn game(world: &mut ClientWorld, event: WorldEvent) -> Changes {
 }
 
 #[test]
+fn corpse_auto_consent_keeps_profile_and_submitted_preferences_separate() {
+    use crate::corpses::ConsentAudience::{Group, Guild, Raid};
+    let mut world = admitted();
+    game(
+        &mut world,
+        WorldEvent::CorpseAutoConsent([Some(true), Some(false), None]),
+    );
+    assert_eq!(world.corpse_auto_consent(Group), Some(true));
+    assert_eq!(world.corpse_auto_consent(Raid), Some(false));
+    assert_eq!(world.corpse_auto_consent(Guild), None);
+    let session_id = world.session_id().unwrap();
+    let sent = |session_id| WorldEvent::CorpseAutoConsentSent {
+        session_id,
+        audience: Group,
+        enabled: false,
+    };
+    assert!(game(&mut world, sent(session_id + 1)).ignored);
+    assert_eq!(world.requested_auto_consent(Group), None);
+    let change = game(&mut world, sent(session_id));
+    assert!(matches!(
+        change.notices.as_slice(),
+        [Notice::CorpseAutoConsentRequested {
+            audience: Group,
+            enabled: false
+        }]
+    ));
+    assert_eq!(world.corpse_auto_consent(Group), Some(true));
+    assert_eq!(world.requested_auto_consent(Group), Some(false));
+    game(
+        &mut world,
+        WorldEvent::CorpseAutoConsent([Some(false), None, None]),
+    );
+    assert_eq!(world.corpse_auto_consent(Group), Some(false));
+    assert_eq!(world.requested_auto_consent(Group), None);
+}
+
+#[test]
 fn a_same_zone_relocation_requires_the_current_character_and_admission() {
     let mut world = admitted();
     let destination = WorldPosition {

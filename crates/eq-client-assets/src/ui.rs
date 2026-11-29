@@ -1139,6 +1139,11 @@ pub trait OfficialSettings {
         None
     }
 
+    /// The installed Titanium client's automatic help-channel rules, where present.
+    fn auto_channels(&self) -> Option<String> {
+        None
+    }
+
     /// The account and world the official login screen last used.
     fn login(&self) -> LoginMemory {
         LoginMemory::default()
@@ -1310,6 +1315,10 @@ impl OfficialSettings for Titanium<'_> {
         .ok()
     }
 
+    fn auto_channels(&self) -> Option<String> {
+        std::fs::read_to_string(self.0.join("AutoChannels.txt")).ok()
+    }
+
     fn channel_autojoin(&self, character: &str, world: &str) -> Option<String> {
         if !plain_name(character) || !plain_name(world) {
             return None;
@@ -1367,6 +1376,55 @@ struct Unchecked;
 
 impl OfficialSettings for Unchecked {}
 
+/// Particle preferences supplied by an installed client for one family.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ParticleOptions {
+    /// Particle alpha as an integer percentage.
+    pub opacity: Option<u16>,
+    /// Off, low, medium or high density.
+    pub density: Option<u16>,
+    /// Near clip preset index.
+    pub near_clip: Option<u16>,
+    /// Caster group preset index.
+    pub filter: Option<u16>,
+}
+
+fn particle_options(text: &str, family: &str) -> ParticleOptions {
+    let number = |suffix: &str| {
+        ini_value(text, "Defaults", &format!("{family}Particle{suffix}"))
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let preset = |value: Option<f32>, entries: &[f32]| {
+        let value = value?;
+        entries
+            .iter()
+            .position(|e| (*e - value).abs() <= f32::EPSILON)
+            .and_then(|index| u16::try_from(index).ok())
+    };
+    let opacity = number("Opacity")
+        .filter(|v| (0.0..=1.0).contains(v))
+        .map(|v| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "validated unit fraction, rounded to integer percent"
+            )]
+            {
+                (v * 100.0).round() as u16
+            }
+        });
+    ParticleOptions {
+        opacity,
+        density: preset(number("Density"), &[0.0, 0.25, 0.5, 1.0]),
+        near_clip: preset(number("NearClipPlane"), &[2.0, 4.0, 6.0, 8.0]),
+        filter: preset(
+            number("CastFilter"),
+            &[1.0, 2.0, 4.0, 8.0, 17.0, 18.0, 20.0, 24.0],
+        ),
+    }
+}
+
 /// What the official client's `eqclient.ini` says of the options this
 /// client keeps per character; each None when the file or setting is missing
 /// or says neither on nor off.
@@ -1389,6 +1447,8 @@ pub struct OfficialOptions {
     /// Whether combat music plays: `CombatMusic` in `[Defaults]` (read
     /// R49-7 c), TRUE when missing.
     pub combat_music: Option<bool>,
+    /// Reverb send: `Realism` in `[Options]`, on the native 0 to 20 scale.
+    pub sound_realism: Option<u32>,
     /// Whether the player's right-click inspects other players:
     /// `InspectOthers` in `[Defaults]` (read R49-16), on when its first
     /// letter is t, T or 1 and off otherwise, TRUE when missing.
@@ -1397,6 +1457,8 @@ pub struct OfficialOptions {
     /// `[Defaults]`, or a non-zero `SpellParticleDensity` where that is the
     /// key the installation carries.
     pub spell_effects: Option<bool>,
+    /// Preferences for spell, environment and actor particle systems respectively.
+    pub particles: [ParticleOptions; 3],
     /// The Display page's Show PC Names: `PCNames` in `[Options]`.
     pub pc_names: Option<bool>,
     /// The Display page's Show NPC Names: `NPCNames` in `[Options]`.
@@ -1445,6 +1507,12 @@ pub struct OfficialOptions {
     /// none of its own: `ChannelAutoJoin` in `[Defaults]` (read R49-12 c),
     /// as written. The program's default is `NONE`.
     pub channel_autojoin: Option<String>,
+    /// Titanium's `[Options] GuildInvites` switch.
+    pub guild_invites: Option<bool>,
+    /// Titanium's `[Options] Trade` setting (2 everyone, 1 party, 0 nobody).
+    pub player_trade: Option<u8>,
+    /// Titanium's `[Defaults] AutojoinHelp` switch.
+    pub autojoin_help: Option<bool>,
 }
 
 /// The `[Defaults]` keys the official client takes its Luclin model choice
@@ -1495,8 +1563,11 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         music: ini_value(text, "Defaults", "Music").and_then(|v| v.trim().parse().ok()),
         env_sounds: flag("Defaults", "EnvSounds"),
         combat_music: flag("Defaults", "CombatMusic"),
+        sound_realism: ini_value(text, "Options", "Realism")
+            .and_then(|value| value.trim().parse().ok()),
         inspect_others: ini_value(text, "Defaults", "InspectOthers")
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
+        particles: ["Spell", "Environment", "Actor"].map(|family| particle_options(text, family)),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {
             // Some installations carry the choice as the particles page's
             // density instead; zero density means the same "off".
@@ -1532,6 +1603,10 @@ fn options_from_ini(text: &str) -> OfficialOptions {
             .and_then(|mask| mask.trim().parse().ok()),
         track_players: ini_value(text, "Defaults", "TrackPlayers")
             .and_then(|word| word.trim().chars().next()),
+        guild_invites: flag("Options", "GuildInvites"),
+        player_trade: ini_value(text, "Options", "Trade")
+            .and_then(|value| value.trim().parse().ok()),
+        autojoin_help: flag("Defaults", "AutojoinHelp"),
         channel_autojoin: ini_value(text, "Defaults", "ChannelAutoJoin")
             .map(|list| list.trim().to_owned()),
     }
@@ -2282,6 +2357,31 @@ Log=maybe
     }
 
     #[test]
+    fn particle_options_keep_the_three_installed_groups_independent() {
+        let prefs = options_from_ini(
+            "[Defaults]\nSpellParticleOpacity=0.45\nSpellParticleDensity=0.25\nEnvironmentParticleNearClipPlane=6.0\nActorParticleCastFilter=18\nActorParticleOpacity=nan\n",
+        );
+        assert_eq!(
+            prefs.particles,
+            [
+                ParticleOptions {
+                    opacity: Some(45),
+                    density: Some(1),
+                    ..ParticleOptions::default()
+                },
+                ParticleOptions {
+                    near_clip: Some(2),
+                    ..ParticleOptions::default()
+                },
+                ParticleOptions {
+                    filter: Some(5),
+                    ..ParticleOptions::default()
+                }
+            ]
+        );
+    }
+
+    #[test]
     fn spell_effects_preference_uses_its_flag_then_density_fallback() {
         let effects = |text| options_from_ini(text).spell_effects;
         assert_eq!(
@@ -2438,6 +2538,10 @@ Log=maybe
 
     #[test]
     fn eqclient_ini_says_whether_music_ambient_and_combat_music_play() {
+        let sound_realism = |ini| options_from_ini(ini).sound_realism;
+        assert_eq!(sound_realism("[Options]\nRealism=9\n"), Some(9));
+        assert_eq!(sound_realism("[Defaults]\nRealism=9\n"), None);
+        assert_eq!(sound_realism("[Options]\nRealism=invalid\n"), None);
         let read = options_from_ini("[Defaults]\nMusic=0\nEnvSounds=FALSE\nCombatMusic=TRUE\n");
         assert_eq!(
             (read.music, read.env_sounds, read.combat_music),
@@ -2480,8 +2584,10 @@ LookSpring=1
                 music: None,
                 env_sounds: None,
                 combat_music: None,
+                sound_realism: None,
                 inspect_others: None,
                 spell_effects: None,
+                particles: [ParticleOptions::default(); 3],
                 pc_names: Some(true),
                 npc_names: Some(false),
                 show_names_level: Some(4),
@@ -2498,6 +2604,9 @@ LookSpring=1
                 track_filter: None,
                 track_players: None,
                 channel_autojoin: None,
+                guild_invites: None,
+                player_trade: None,
+                autojoin_help: None,
             }
         );
         assert_eq!(options_from_ini(""), OfficialOptions::default());

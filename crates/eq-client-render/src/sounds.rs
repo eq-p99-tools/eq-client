@@ -21,6 +21,9 @@ use std::{
 
 use super::background::Background;
 
+pub(super) mod realism;
+use realism::{Realism, SpatialSound};
+
 /// The most bytes of sound files kept between plays; past it the least
 /// recently played are let go, and read again when next asked for.
 const BUDGET: usize = 32 * 1024 * 1024;
@@ -80,6 +83,7 @@ pub(super) struct Sounds {
     generation: u64,
     /// How loud sounds play, from 0 for silent to 1 for as loud as the file.
     pub(super) volume: f32,
+    pub(super) realism: Realism,
     /// Whether there is no audio output to play on, as found when a sound
     /// never started; nothing more is asked for then.
     no_output: bool,
@@ -98,6 +102,7 @@ impl Default for Sounds {
             asked: Vec::new(),
             generation: 0,
             volume: 1.0,
+            realism: Realism::default(),
             no_output: false,
         }
     }
@@ -377,7 +382,7 @@ fn decoder(
         .build()
 }
 
-fn mp3_seconds(source: &AudioSource) -> Result<f32, rodio::decoder::DecoderError> {
+pub(super) fn mp3_seconds(source: &AudioSource) -> Result<f32, rodio::decoder::DecoderError> {
     use rodio::decoder::DecoderError::UnrecognizedFormat;
     // With the enabled decoders, a RIFF WAVE would otherwise pass autodetection.
     if source.bytes.starts_with(b"RIFF") {
@@ -413,8 +418,11 @@ pub(super) fn update(
         Res<super::options::OptionsState>,
         Option<Res<super::ViewerSettings>>,
     ),
-    mut sources: ResMut<Assets<AudioSource>>,
-    playing: Query<(Entity, &Playing, Has<AudioSink>, Has<SpatialAudioSink>)>,
+    (mut sources, mut spatial_sources): (
+        ResMut<Assets<AudioSource>>,
+        Option<ResMut<Assets<SpatialSound>>>,
+    ),
+    playing: PlayingVoices,
     listener: Query<&GlobalTransform, With<SpatialListener>>,
 ) {
     // An installation's nosound.txt silences it all (read R49-7 c).
@@ -423,6 +431,9 @@ pub(super) fn update(
     } else {
         options.options.sound_volume()
     };
+    sounds
+        .realism
+        .set(eq_client_core::options::Level::SoundRealism.fraction(options.options.sound_realism));
     let now = time.elapsed_secs();
     let Some(bank) = sounds.bank.clone() else {
         if sounds.open.pending(Some(0)) {
@@ -435,25 +446,7 @@ pub(super) fn update(
     let sounds = &mut *sounds;
     let mut reading = sounds.poll_reads(&mut sources);
     let ears = listener.iter().next().map(GlobalTransform::translation);
-    let mut voices = 0;
-    let mut mp3_voices = 0;
-    for (entity, sound, started, started_spatial) in &playing {
-        let no_sink = !(started || started_spatial);
-        if sound.generation != sounds.generation {
-            commands.entity(entity).try_despawn();
-        } else if no_sink && now > sound.started_by {
-            commands.entity(entity).try_despawn();
-            if !sounds.no_output {
-                warn!("Sounds are off: there is no audio output to play them on.");
-                sounds.no_output = true;
-            }
-        } else if now > sound.until {
-            commands.entity(entity).try_despawn();
-        } else {
-            voices += 1;
-            mp3_voices += usize::from(sound.mp3);
-        }
-    }
+    let (mut voices, mut mp3_voices) = reap_voices(&mut commands, sounds, &playing, now);
     if sounds.no_output {
         sounds.asked.clear();
     }
@@ -484,17 +477,26 @@ pub(super) fn update(
                 *played = sounds.plays;
                 voices += 1;
                 mp3_voices += usize::from(mp3);
-                commands.spawn((
+                let mut voice = commands.spawn((
                     Playing {
                         generation: sounds.generation,
                         mp3,
                         started_by: now + SILENT,
                         until: now + *seconds + SILENT,
                     },
-                    AudioPlayer::new(source.clone()),
                     settings(asked.at.is_some(), sounds.volume),
                     Transform::from_translation(asked.at.unwrap_or_default()),
                 ));
+                if asked.at.is_none()
+                    || !sounds.realism.attach(
+                        &mut voice,
+                        sources.get(&*source),
+                        spatial_sources.as_deref_mut(),
+                        false,
+                    )
+                {
+                    voice.insert(AudioPlayer(source.clone()));
+                }
             }
             Some(Clip::Missing) => {}
             Some(Clip::Reading(_)) => sounds.asked.push(asked),
@@ -513,6 +515,46 @@ pub(super) fn update(
         }
     }
     sounds.trim();
+}
+
+type PlayingVoices<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Playing,
+        Has<AudioSink>,
+        Has<SpatialAudioSink>,
+    ),
+>;
+
+/// Retire obsolete or finished voices and count the ones still using the mixer.
+fn reap_voices(
+    commands: &mut Commands,
+    sounds: &mut Sounds,
+    playing: &PlayingVoices,
+    now: f32,
+) -> (usize, usize) {
+    let mut voices = 0;
+    let mut mp3_voices = 0;
+    for (entity, sound, started, started_spatial) in playing {
+        let no_sink = !(started || started_spatial);
+        if sound.generation != sounds.generation {
+            commands.entity(entity).try_despawn();
+        } else if no_sink && now > sound.started_by {
+            commands.entity(entity).try_despawn();
+            if !sounds.no_output {
+                warn!("Sounds are off: there is no audio output to play them on.");
+                sounds.no_output = true;
+            }
+        } else if now > sound.until {
+            commands.entity(entity).try_despawn();
+        } else {
+            voices += 1;
+            mp3_voices += usize::from(sound.mp3);
+        }
+    }
+    (voices, mp3_voices)
 }
 
 /// How a sound plays: once, gone when done, at the volume chosen, and placed
@@ -537,7 +579,7 @@ pub(super) fn listener() -> SpatialListener {
 mod tests {
     use super::*;
 
-    fn wav(code: u16) -> Vec<u8> {
+    pub(super) fn wav(code: u16) -> Vec<u8> {
         let mut bytes = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
         for word in [code, 1] {
             bytes.extend_from_slice(&word.to_le_bytes());

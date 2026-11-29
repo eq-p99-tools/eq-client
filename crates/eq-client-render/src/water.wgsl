@@ -19,6 +19,7 @@ struct Water {
     deep: vec4<f32>,
     timing: vec4<f32>,
     rich: vec4<f32>,
+    has_reflection: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water: Water;
@@ -26,6 +27,8 @@ struct Water {
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var frame_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var next_texture: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var next_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var reflection_texture: texture_cube<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var reflection_sampler: sampler;
 
 // A hash of a lattice point, 0 to 1, that holds up at zone-sized coordinates.
 fn hash(p: vec2<f32>) -> f32 {
@@ -305,7 +308,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // nothing.
         let horizon = water.sky.rgb;
         let zenith = horizon * vec3(0.45, 0.6, 0.9);
-        var reflected = mix(horizon, zenith, smoothstep(0.0, 0.35, mirrored.y)) * 0.85;
+        let solid_sky = mix(horizon, zenith, smoothstep(0.0, 0.35, mirrored.y));
+        let direction = mirrored * vec3(1.0, 1.0, -1.0);
+        let sky_image = textureSampleLevel(reflection_texture, reflection_sampler, direction, 0.0).rgb;
+        var reflected = mix(solid_sky, sky_image, water.has_reflection.x) * 0.85;
 #ifdef DEPTH_PREPASS
         if water.timing.w > 0.5 {
             let found = trace(world, mirrored, distance);

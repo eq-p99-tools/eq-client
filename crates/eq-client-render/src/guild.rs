@@ -11,7 +11,7 @@
 //! rank to one above it with a line. The official client's dialog closes by
 //! itself after ten seconds; what it answers then is not read, so this one
 //! withdraws the question and sends nothing (recording checklist 6.412).
-//! Its option to refuse every guild invitation is not offered yet. An
+//! Receive Guild Invites off declines offers from another guild. An
 //! invitation that arrives while the dialog asks something of this
 //! client's own is answered as busy, the answer the official client gives
 //! while its own invitation dialog is open; what it does then is not read
@@ -50,6 +50,8 @@ mod lines {
     pub(super) const PROMOTED: [u32; 2] = [0x224, 0x225];
     /// An offer of a member's rank to one who holds more.
     pub(super) const DEMOTED: u32 = 0x223;
+    /// Automatically declined invitations from another guild (Titanium 0x4551dd).
+    pub(super) const AUTO_DECLINED: [u32; 3] = [543, 544, 545];
     /// Not in a guild.
     pub(super) const NO_GUILD: u32 = 0x2fd2;
     /// `/getguildmotd` and `/guildmotd` outside a guild.
@@ -117,7 +119,7 @@ enum Handling {
 fn handling(
     invitation: &GuildInvitation,
     world: &ClientWorld,
-    busy: bool,
+    (busy, receive): (bool, bool),
     messages: &Messages,
 ) -> Handling {
     let listing = world.player().map(|player| player.listing);
@@ -155,7 +157,18 @@ fn handling(
     let name = world
         .guild_name(invitation.guild_id)
         .map_or_else(|| "their guild".to_owned(), str::to_owned);
-    let id = lines::INVITED[usize::try_from(offered.min(2)).unwrap_or(0)];
+    let rank = usize::try_from(offered.min(2)).unwrap_or(0);
+    if !receive {
+        return Handling::Answer(
+            InviteAnswer::Decline,
+            Some(messages.said_or(
+                lines::AUTO_DECLINED[rank],
+                &[inviter.clone(), name.clone()],
+                &format!("You automatically declined {inviter}'s invitation to join {name}."),
+            )),
+        );
+    }
+    let id = lines::INVITED[rank];
     let said = messages.said_or(
         id,
         &[inviter.clone(), name.clone()],
@@ -187,6 +200,7 @@ pub(crate) fn invitations(
     (mut dialog, mut pending): (ResMut<Dialog>, ResMut<Invitations>),
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
+    options: Option<Res<crate::options::OptionsState>>,
 ) {
     let empty = Messages::default();
     let messages = messages.as_deref().unwrap_or(&empty);
@@ -209,8 +223,13 @@ pub(crate) fn invitations(
         }
     }
     while let Some(invitation) = online.take_guild_invitation() {
+        let world = online.world();
+        let receive = options.as_ref().is_none_or(|options| {
+            let playing = crate::profile_files::playing(world);
+            options.of(playing.as_ref()).receive_guild_invites
+        });
         let busy = pending.asking.is_some();
-        match handling(&invitation, online.world(), busy, messages) {
+        match handling(&invitation, online.world(), (busy, receive), messages) {
             Handling::Ask(said) => {
                 if dialog.ask(Question::GuildInvite) {
                     pending.asking = Some((invitation, Instant::now(), said));
@@ -512,13 +531,29 @@ mod tests {
         };
         // No player yet: the player is in no guild, so the dialog asks.
         assert!(matches!(
-            handling(&invitation(GuildRank::Member), &world, false, &messages),
+            handling(
+                &invitation(GuildRank::Member),
+                &world,
+                (false, true),
+                &messages
+            ),
             Handling::Ask(_)
         ));
         assert!(matches!(
-            handling(&invitation(GuildRank::Member), &world, true, &messages),
+            handling(
+                &invitation(GuildRank::Member),
+                &world,
+                (true, true),
+                &messages
+            ),
             Handling::Answer(InviteAnswer::Busy, Some(_))
         ));
+        for rank in [GuildRank::Member, GuildRank::Officer, GuildRank::Leader] {
+            assert!(matches!(
+                handling(&invitation(rank), &world, (false, false), &messages),
+                Handling::Answer(InviteAnswer::Decline, Some(_))
+            ));
+        }
         assert_eq!(rank_number(GuildRank::Leader), 2);
         assert_eq!(InviteAnswer::AlreadyHeld.wire(GuildRank::Officer), 11);
     }
@@ -539,16 +574,40 @@ mod tests {
             rank,
         };
         assert_eq!(
-            handling(&offer(GuildRank::Officer), online.world(), false, &messages),
+            handling(
+                &offer(GuildRank::Officer),
+                online.world(),
+                (false, true),
+                &messages
+            ),
+            Handling::Answer(InviteAnswer::Accept, None)
+        );
+        assert_eq!(
+            handling(
+                &offer(GuildRank::Officer),
+                online.world(),
+                (false, false),
+                &messages
+            ),
             Handling::Answer(InviteAnswer::Accept, None)
         );
         assert_eq!(InviteAnswer::Accept.wire(GuildRank::Officer), 1);
         assert!(matches!(
-            handling(&offer(GuildRank::Member), online.world(), false, &messages),
+            handling(
+                &offer(GuildRank::Member),
+                online.world(),
+                (false, true),
+                &messages
+            ),
             Handling::Answer(InviteAnswer::Accept, Some(_))
         ));
         assert_eq!(
-            handling(&offer(GuildRank::Leader), online.world(), false, &messages),
+            handling(
+                &offer(GuildRank::Leader),
+                online.world(),
+                (false, true),
+                &messages
+            ),
             Handling::Answer(InviteAnswer::AlreadyHeld, None)
         );
     }

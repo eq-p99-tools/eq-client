@@ -126,6 +126,14 @@ and step it with `click("filter", "<kind>")`, by the kind's stable name
 ## Display and audio
 
 Display → Max FPS changes the in-game frame cap in both a resizable window and borderless fullscreen. Windows supplies the display resolution and refresh rate. Options also provides Far Clip Plane and Mouselook Sensitivity.
+
+Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of Detail reduces distant actors' skeletal update rate. LOD Bias increases the distance at which they retain their normal rate. Sky offers a flat background, a directional daytime gradient, or the gradient with drifting cloud layers. Loading Screen offers Loading Art or a blank cover, both timed to the same zone admission and loading steps.
+
+Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the character wearing the emitting item. Character settings take precedence over installed particle preferences.
+
+Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
+
+General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
 The frame cap starts from the installed `eqclient.ini` `MaxFPS`, or 60 if absent;
 `--max-fps` overrides it, and the character's saved Options choice takes priority.
 Zero leaves pacing to vsync. `--camera-distance` sets the initial distance;
@@ -203,9 +211,9 @@ entry of the installation's mp3 list (a negative number) plays nothing yet.
 
 These options are saved for each character, under Options → General where the
 skin has the controls. A character with no choice of their own starts from the
-installation's `eqclient.ini` `[Defaults]`, where it has the key:
+installation's `eqclient.ini` when it supplies the key.
 
-- **Music** (`music`, on): plays the zone's music. `Music=0` in
+- **Music** (`music`, on) enables zone and combat music. `Music=0` in
   `eqclient.ini` starts it off; its scale is unread, so other values leave it
   on.
 - **Music Volume** (`music_volume`, 100): the music's own volume, separate
@@ -214,8 +222,13 @@ installation's `eqclient.ini` `[Defaults]`, where it has the key:
   emitters at the Sound Volume. As in the original client, turning it off
   also silences the zone's music regions. `EnvSounds` in `eqclient.ini` is read as TRUE
   or FALSE, which is this client's estimate; its reader is unread.
-- **Combat Music** (`combat_music`, on): `CombatMusic` in `eqclient.ini`, and
-  `/combatmusic` turns it on or off. This client plays no combat music yet.
+- **Sound Realism** (`sound_realism`, 0) sets spatial reverb in 5% steps,
+  seeded by `[Options] Realism` in `eqclient.ini` when present. Music and
+  interface sounds stay dry.
+- **Combat Music** (`combat_music`, on) starts from `CombatMusic` in
+  `eqclient.ini`. The `/combatmusic` command turns it on or off. With a Titanium installation, auto-attack
+  plays one of the installed combat themes at Music Volume. The legacy MIDI
+  fallback uses the configured SoundFont.
 
 A `nosound.txt` in the installation folder turns all sound off, as it does
 for the original client; this client takes that to silence music too.
@@ -275,11 +288,11 @@ from 50 to 200) or `/uiscale` alone for 100% when the slider is hard to reach.
 | Long Chase Camera | `long_chase_camera` | On | Extends chase zoom beyond the classic 200-unit limit, up to 20,000 |
 | Free Camera | `free_camera` | On | Lets a user-assigned Toggle Free Camera key detach the camera and fly it; off, the key does nothing |
 | See the World Clearly | `clear_view` | Off | Lights outdoor night as noon, brightens supported Titanium interiors and hides distance fog, rain and snow |
-| Rich Lighting | `rich_lighting` | Off | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
+| Rich Lighting | `rich_lighting` | On | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
-| Better Water | `better_water` | Off | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
+| Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
 | Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting |
-| Floating Combat Text | `floating_combat_text` | Off | Draws received positive damage above known targets, in addition to chat |
+| Floating Combat Text | `floating_combat_text` | On | Draws received positive damage above known targets, in addition to chat |
 | Read the Spellbook Standing | `read_while_standing` | Off | Reads the spellbook without automatic sitting |
 | Show Invisible Entities | `show_invisible` | Off | Draws known invisible spawns with parenthesized names; targeting rules remain unchanged |
 | Answer List Presence Polls | `answer_list_polls` | Off | Answers supported P99 presence polls after a local delay; does not join a list or answer numeric challenges |
@@ -440,3 +453,24 @@ choices and any server-supported helm notification are separate concerns.
 Definitions, keys and defaults live in
 [`eq-client-core::qol`](../crates/eq-client-core/src/qol.rs); key bindings are
 described in [Controls](controls.md#keyboard).
+
+### Social options
+
+- **Receive Guild Invites** controls new offers to join another guild. When off,
+  the client answers those offers with a decline. Rank changes in your current
+  guild use the normal rank rules.
+- **Join General Channels** uses the installed Titanium `AutoChannels.txt`
+  rules for automatic help, class and regional channels. The client evaluates
+  the rules from your received level, class and zone, and asks the connected
+  chat server to join or leave eligible channels. The chat server reports actual
+  membership. Your saved `/autojoin` list works independently.
+- **Player Trade** chooses who can open a trade with you. Pick Everyone,
+  Party members only, or No one. Party members only uses the received group
+  roster. The option applies to incoming player requests. Outgoing trades and
+  NPC hand-ins follow their usual rules. When a launch enters a configured
+  character automatically, the client's saved policy loads as soon as the
+  server reports the world's short name.
+- **Auto Consent Group, Raid and Guild** are available on Titanium sessions
+  using EQEmu. The initial checkmarks come from the received character profile.
+  A change requests the corresponding server preference and shows the last
+  submitted choice on this visit. The next profile reports the server's value.

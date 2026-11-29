@@ -601,6 +601,9 @@ impl Fix {
             | Self::FreeCamera
             // The original client stands a sitter when hit (read R19 b).
             | Self::StandWhenHit
+            | Self::RichLighting
+            | Self::BetterWater
+            | Self::FloatingCombatText
             // Adam's choice (11-23): the card, on by default.
             | Self::DuelAnswerCard => Availability::Setting { default: true },
             // A comfort the player has to ask for starts as the official
@@ -608,9 +611,7 @@ impl Fix {
             Self::HiddenWindows
             | Self::ShowTimesInChat
             | Self::ClearView
-            | Self::RichLighting
             | Self::TorchShadows
-            | Self::BetterWater
             | Self::WalkWhileWinded
             | Self::MoveWhileFeigned
             | Self::AutoLoot
@@ -626,7 +627,6 @@ impl Fix {
             | Self::ZoneAnywhere
             // The program's centre ray unless the player asks (6.609).
             | Self::UsePicksNearest
-            | Self::FloatingCombatText
             | Self::ShowFps => Availability::Setting { default: false },
             Self::MapEverywhere
             | Self::FrameCap
@@ -806,14 +806,11 @@ mod tests {
         let settings = Settings::default();
         for fix in [
             Fix::ClearView,
-            Fix::RichLighting,
             Fix::TorchShadows,
-            Fix::BetterWater,
             Fix::WalkWhileWinded,
             Fix::MoveWhileFeigned,
             Fix::AutoLoot,
             Fix::MeleePositioning,
-            Fix::FloatingCombatText,
             Fix::ReadWhileStanding,
             Fix::MemorizeWhileStanding,
             Fix::ShowInvisible,

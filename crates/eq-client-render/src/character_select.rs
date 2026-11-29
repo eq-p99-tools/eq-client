@@ -201,7 +201,12 @@ impl Selection {
         &mut self,
         outbox: &Outbox,
         world: &eq_client_core::world::ClientWorld,
-        filters: impl FnOnce(&str) -> Option<eq_client_core::filters::ServerFilters>,
+        saved: impl FnOnce(
+            &str,
+        ) -> (
+            Option<eq_client_core::filters::ServerFilters>,
+            eq_client_core::exchange::PlayerTrade,
+        ),
     ) -> Option<Entered> {
         if self.submitted || self.held {
             return None;
@@ -213,7 +218,8 @@ impl Selection {
             .find(|entry| entry.slot == slot)?
             .name
             .clone();
-        let given = filters(&name).filter(|filters| {
+        let (filters, player_trade) = saved(&name);
+        let given = filters.filter(|filters| {
             outbox.tell(
                 world,
                 ClientCommand::ChooseServerFilters {
@@ -225,6 +231,7 @@ impl Selection {
         let command = ClientCommand::SelectCharacter {
             selection_id: self.id,
             slot,
+            player_trade,
         };
         match outbox.send(world, command) {
             Ok(()) => {
@@ -368,15 +375,18 @@ pub(super) fn update(
     let (choosing, world) = online.choosing();
     // The character's saved filters, for the generation the world speaks.
     let saved = |name: &str| {
+        let Some(world_name) = world.world_name() else {
+            return (None, eq_client_core::exchange::PlayerTrade::Everyone);
+        };
         let profile = crate::profile_files::CharacterProfile {
-            world: world.world_name()?.to_owned(),
+            world: world_name.to_owned(),
             character: name.to_owned(),
         };
-        Some(options.saved_filters(
-            settings.0.settings_directory.as_ref(),
-            &profile,
-            world.generation(),
-        ))
+        let saved = options.saved_options(settings.0.settings_directory.as_ref(), Some(&profile));
+        (
+            Some(saved.chat_filters.for_session(world.generation())),
+            saved.player_trade,
+        )
     };
     if visible
         && focused
@@ -456,8 +466,13 @@ pub(super) fn update(
     let fallback_confirmation = !skinned.has(WindowId::Confirmation);
     let skinned = skinned.has(WindowId::CharacterSelect);
     let showing = preview.showing();
+    let mode = options
+        .options
+        .presentation
+        .selected(eq_client_core::options::DisplayChoice::LoadingScreen);
+    let revision = screen.revision();
     let signature = format!(
-        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{status}:{:?}",
+        "{visible}:{skinned}:{fallback_confirmation}:{showing}:{status}:{mode}:{revision}:{:?}",
         online.selection.as_ref().map(|s| (
             s.id,
             s.selected,
@@ -490,7 +505,7 @@ pub(super) fn update(
     // the list kept from before is never shown, being one the server has not
     // sent (inferred, 6.331).
     if online.selection.as_ref().is_none_or(Selection::entering) {
-        crate::loading::cover(&mut commands, &screen, Root, Display::Flex);
+        crate::loading::cover(&mut commands, &screen, Root, Display::Flex, mode);
     } else {
         let line = character_line(online.selection.as_ref(), &messages);
         spawn(
@@ -1249,7 +1264,8 @@ mod tests {
             rx.try_recv().unwrap(),
             ClientCommand::SelectCharacter {
                 selection_id: 7,
-                slot: 3
+                slot: 3,
+                player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
             }
         );
         app.update();
@@ -1432,26 +1448,36 @@ mod tests {
         // The list arrives with its first character highlighted.
         assert_eq!(selection.chosen(), Some(3));
         selection.selected = None;
-        selection.enter(&sender, &world, |_| None);
+        selection.enter(&sender, &world, |_| {
+            (None, eq_client_core::exchange::PlayerTrade::Everyone)
+        });
         assert!(rx.try_recv().is_err());
         selection.selected = Some(3);
         queue
             .try_send(ClientCommand::SelectCharacter {
                 selection_id: 6,
                 slot: 1,
+                player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
             })
             .unwrap();
-        selection.enter(&sender, &world, |_| None);
+        selection.enter(&sender, &world, |_| {
+            (None, eq_client_core::exchange::PlayerTrade::Everyone)
+        });
         assert!(!selection.submitted);
         rx.try_recv().unwrap();
-        selection.enter(&sender, &world, |_| None);
-        selection.enter(&sender, &world, |_| None);
+        selection.enter(&sender, &world, |_| {
+            (None, eq_client_core::exchange::PlayerTrade::Everyone)
+        });
+        selection.enter(&sender, &world, |_| {
+            (None, eq_client_core::exchange::PlayerTrade::Everyone)
+        });
         assert!(selection.submitted);
         assert_eq!(
             rx.try_recv().unwrap(),
             ClientCommand::SelectCharacter {
                 selection_id: 7,
-                slot: 3
+                slot: 3,
+                player_trade: eq_client_core::exchange::PlayerTrade::Everyone,
             }
         );
         assert!(rx.try_recv().is_err());
@@ -1478,7 +1504,10 @@ mod tests {
         let mut asked = Vec::new();
         let given = selection.enter(&sender, &world, |name| {
             asked.push(name.to_owned());
-            Some(saved.clone())
+            (
+                Some(saved.clone()),
+                eq_client_core::exchange::PlayerTrade::NoOne,
+            )
         });
         assert_eq!(asked, ["Example"]);
         assert_eq!(
@@ -1496,12 +1525,19 @@ mod tests {
                 },
                 ClientCommand::SelectCharacter {
                     selection_id: 7,
-                    slot: 3
+                    slot: 3,
+                    player_trade: eq_client_core::exchange::PlayerTrade::NoOne,
                 }
             ]
         );
         // Once entering, nothing more is given.
-        assert_eq!(selection.enter(&sender, &world, |_| None), None);
+        assert_eq!(
+            selection.enter(&sender, &world, |_| (
+                None,
+                eq_client_core::exchange::PlayerTrade::Everyone
+            )),
+            None
+        );
     }
 
     #[test]

@@ -5,11 +5,13 @@
 //! quads, rebuilt every frame from particles kept on the CPU. Nothing here
 //! sends anything.
 use bevy::{asset::RenderAssetUsages, camera::visibility::NoFrustumCulling, prelude::*};
-use eq_client_assets::spells::effects::{Emitter, Placement, SpellEffects};
+use eq_client_assets::spells::effects::{Emitter, ImageFamily, Placement, SpellEffects};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use super::background::Background;
 
+pub(super) mod actor;
+pub(super) mod ambient;
 #[cfg(test)]
 mod lifecycle;
 
@@ -40,7 +42,7 @@ pub(super) struct SpellParticles {
     effects: Option<Arc<SpellEffects>>,
     /// Each image by its file name, kept for the installation's life: there
     /// are a few hundred at most, and a failed read is kept as failed.
-    images: HashMap<String, Picture>,
+    images: HashMap<(ImageFamily, String), Picture>,
     /// The particles alive in all at the last frame.
     alive: usize,
     /// Effect state outlives a render root: death redraws our model, while
@@ -110,10 +112,13 @@ pub(super) struct Running {
 /// One running emitter at one placement.
 struct Spray {
     emitter: Emitter,
+    family: ImageFamily,
     placement: Placement,
     /// Floor-point emitters stay where first placed, rather than following
     /// a corpse drag. Existing EFF placement decoding remains inferred.
     floor: Option<Vec3>,
+    /// Owner of the cast that created this spray (also on its target stage).
+    source: u16,
     /// Whether it belongs to the caster stage, which stops with the cast.
     caster: bool,
     /// Until when it starts particles; None while its cast runs.
@@ -216,8 +221,16 @@ pub(super) fn update(
     let facing = camera.iter().next().map_or((Vec3::X, Vec3::Y), |camera| {
         (camera.right().into(), camera.up().into())
     });
-    let drawn = options.on(eq_client_core::options::Toggle::SpellEffects)
-        && density.as_deref().is_none_or(|density| density.draws());
+    let level = density
+        .as_deref()
+        .and_then(|d| d.0)
+        .map_or(options.options.spell_particle_density, u16::from);
+    let rate = rate_scale(level);
+    let drawn = options.on(eq_client_core::options::Toggle::SpellEffects) && rate > 0.0;
+    let near = 2.0 * f32::from(1 + options.options.spell_particle_near_clip.min(3));
+    let eye = camera.iter().next().map(GlobalTransform::translation);
+    let clip = eye.map(|eye| (eye, near * near));
+    let opacity = f32::from(options.options.spell_particle_opacity.min(100)) / 100.0;
     // Keep controllers separate from the short-lived render roots. A corpse
     // redraw, including one before this presentation frame, keeps its clock.
     let mut running = std::mem::take(&mut particles.running);
@@ -303,12 +316,14 @@ pub(super) fn update(
             });
             // A missing model pauses new births, never the finite particle
             // clock. Its replacement may still attach during the same effect.
-            let starting = at.is_some() && spray.until.is_none_or(|until| now < until);
+            let allowed =
+                caster_visible(world, spray.source, options.options.spell_particle_filter);
+            let starting = allowed && at.is_some() && spray.until.is_none_or(|until| now < until);
             spray.particles.step(
                 &spray.emitter,
                 at.unwrap_or(Vec3::ZERO),
                 dt,
-                starting,
+                if starting { rate } else { 0.0 },
                 &mut room,
             );
             alive += spray.particles.len();
@@ -318,6 +333,7 @@ pub(super) fn update(
                 (&mut particles, &mut materials, &mut images),
                 &mut meshes,
                 (facing, &state.layers),
+                (if allowed { opacity } else { 0.0 }, clip),
             );
         }
         state.sprays.retain(|spray| {
@@ -365,7 +381,7 @@ impl Running {
                 spray.until.get_or_insert(now);
             }
             if let Some(effect) = casting.and_then(effect_of) {
-                let started = start(effects, effect.caster_slots(level), true, None);
+                let started = start(effects, effect.caster_slots(level), id, true, None);
                 self.sprays.extend(started);
                 heard.extend(effect.caster_sound);
             }
@@ -378,7 +394,13 @@ impl Running {
                 && let Some(effect) = effect_of(landing.spell_id)
             {
                 let slots = effect.target_slots(landing.caster_level);
-                let started = start(effects, slots, false, Some(now + TARGET_SECONDS));
+                let started = start(
+                    effects,
+                    slots,
+                    landing.caster_id,
+                    false,
+                    Some(now + TARGET_SECONDS),
+                );
                 self.sprays.extend(started);
                 heard.extend(effect.target_sound);
             }
@@ -386,6 +408,43 @@ impl Running {
         }
         heard
     }
+}
+
+fn rate_scale(level: u16) -> f32 {
+    match level {
+        0 => 0.0,
+        1 => 0.25,
+        2 => 0.5,
+        _ => 1.0,
+    }
+}
+
+/// Classify the caster, including when the spray is attached to a different target.
+fn caster_visible(world: &eq_client_core::world::ClientWorld, source: u16, filter: u16) -> bool {
+    if filter == 7 || world.is_player(source) {
+        return true;
+    }
+    let Some(spawn) = world.spawn(source) else {
+        return false;
+    };
+    let state = &spawn.state;
+    if state.kind != eq_client_core::SpawnKind::Player {
+        return state.kind == eq_client_core::SpawnKind::Npc && filter >= 4;
+    }
+    let scope = filter % 4;
+    scope == 3
+        || (scope >= 1
+            && world.group().is_some_and(|g| {
+                g.members
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(&state.name))
+            }))
+        || (scope == 2
+            && world.raid().is_some_and(|r| {
+                r.members
+                    .iter()
+                    .any(|m| m.name.eq_ignore_ascii_case(&state.name))
+            }))
 }
 
 /// Where the placements are on a drawn body this frame.
@@ -430,14 +489,17 @@ impl Body {
 fn start<'a>(
     effects: &'a SpellEffects,
     slots: impl Iterator<Item = &'a eq_client_assets::spells::effects::Slot> + 'a,
+    source: u16,
     caster: bool,
     until: Option<f32>,
 ) -> impl Iterator<Item = Spray> + 'a {
     slots.filter_map(move |slot| {
         Some(Spray {
             emitter: effects.emitter(slot.emitter)?.clone(),
+            family: ImageFamily::Spell,
             placement: slot.placement,
             floor: None,
+            source,
             caster,
             until,
             particles: Particles::new(slot.emitter),
@@ -457,10 +519,12 @@ fn draw(
     ),
     meshes: &mut Assets<Mesh>,
     (facing, layers): ((Vec3, Vec3), &bevy::camera::visibility::RenderLayers),
+    (opacity, near): (f32, Option<(Vec3, f32)>),
 ) {
-    let quads = spray.particles.quads(&spray.emitter, facing);
+    let quads = spray.particles.quads(&spray.emitter, facing, opacity, near);
     let Some(drawn) = &mut spray.drawn else {
-        if let Some(material) = particles.material(&spray.emitter.image, materials, images)
+        if let Some(material) =
+            particles.material(spray.family, &spray.emitter.image, materials, images)
             && let Some(mesh) = spray_mesh(quads)
         {
             let mesh = meshes.add(mesh);
@@ -545,21 +609,26 @@ impl SpellParticles {
     /// for; None until it is ready or when it cannot be read.
     fn material(
         &mut self,
+        family: ImageFamily,
         name: &str,
         materials: &mut Assets<StandardMaterial>,
         images: &mut Assets<Image>,
     ) -> Option<Handle<StandardMaterial>> {
         let directory = self.directory.clone()?;
-        let picture = self.images.entry(name.to_owned()).or_insert_with(|| {
-            let mut read = Background::default();
-            let file = name.to_owned();
-            read.start(0, move || {
-                eq_client_assets::spells::effects::effect_image(&directory, &file)
-                    .map_err(|error| warn!("spell particle image unread: {error}"))
-                    .ok()
+        let picture = self
+            .images
+            .entry((family, name.to_owned()))
+            .or_insert_with(|| {
+                let mut read = Background::default();
+                let file = name.to_owned();
+                read.start(0, move || {
+                    family
+                        .read(&directory, &file)
+                        .map_err(|error| warn!("spell particle image unread: {error}"))
+                        .ok()
+                });
+                Picture::Reading(read)
             });
-            Picture::Reading(read)
-        });
         if let Picture::Reading(read) = picture {
             match read.poll(Some(0)) {
                 Some(Some(pixels)) => {
@@ -660,7 +729,7 @@ impl Particles {
         emitter: &Emitter,
         at: Vec3,
         dt: f32,
-        starting: bool,
+        rate_scale: f32,
         room: &mut usize,
     ) -> usize {
         let acceleration = Vec3::from_array(eq_client_core::render_vector(emitter.acceleration));
@@ -670,11 +739,11 @@ impl Particles {
             particle.position += particle.velocity * dt;
         }
         self.live.retain(|particle| particle.age < emitter.life);
-        if !starting {
+        if rate_scale == 0.0 {
             self.owed = 0.0;
             return 0;
         }
-        self.owed += emitter.rate * dt;
+        self.owed += emitter.rate * rate_scale * dt;
         let mut started = 0;
         let velocity = Vec3::from_array(eq_client_core::render_vector(emitter.velocity));
         while self.owed >= 1.0 {
@@ -696,7 +765,13 @@ impl Particles {
     }
 
     /// The live particles as camera-facing quads.
-    fn quads(&self, emitter: &Emitter, (right, up): (Vec3, Vec3)) -> Quads {
+    fn quads(
+        &self,
+        emitter: &Emitter,
+        (right, up): (Vec3, Vec3),
+        opacity: f32,
+        near: Option<(Vec3, f32)>,
+    ) -> Quads {
         let count = self.live.len();
         let mut quads = Quads {
             positions: Vec::with_capacity(count * 4),
@@ -716,6 +791,13 @@ impl Particles {
         #[allow(clippy::cast_precision_loss)] // At most 4 cells a side.
         let cell = 1.0 / side as f32;
         for particle in &self.live {
+            if opacity <= 0.0
+                || near.is_some_and(|(eye, radius_sq)| {
+                    eye.distance_squared(particle.position) < radius_sq
+                })
+            {
+                continue;
+            }
             let life = (particle.age / emitter.life.max(f32::EPSILON)).clamp(0.0, 1.0);
             let fade = ((1.0 - life) / FADE).min(1.0);
             let color = start.lerp(end, life) * fade;
@@ -736,7 +818,9 @@ impl Particles {
                     u + if x > 0.0 { cell } else { 0.0 },
                     v + if y > 0.0 { 0.0 } else { cell },
                 ]);
-                quads.colors.push([color.x, color.y, color.z, fade]);
+                quads
+                    .colors
+                    .push([color.x, color.y, color.z, fade * opacity]);
             }
             quads
                 .indices
@@ -762,6 +846,33 @@ mod tests {
             size: 1.0,
             colors: [[255, 255, 255], [0, 0, 255]],
             cells: 16,
+        }
+    }
+
+    #[test]
+    fn density_changes_births_and_opacity_and_near_clip_change_only_the_draw() {
+        let emitter = Emitter {
+            spread: 0.0,
+            ..emitter(40.0, 2.0)
+        };
+        for (level, expected) in [(0, 0), (1, 1), (2, 2), (3, 4)] {
+            let mut particles = Particles::new(1);
+            assert_eq!(
+                particles.step(&emitter, Vec3::ZERO, 0.1, rate_scale(level), &mut 256),
+                expected
+            );
+            let facing = (Vec3::X, Vec3::Y);
+            let visible = particles.quads(&emitter, facing, 0.4, Some((Vec3::Z * 2.0, 4.0)));
+            assert_eq!(visible.positions.len(), 4 * expected);
+            assert!(
+                visible
+                    .colors
+                    .iter()
+                    .all(|rgba| (rgba[3] - 0.4).abs() < 1e-5)
+            );
+            let clipped = particles.quads(&emitter, facing, 1.0, Some((Vec3::Z, 4.0)));
+            assert_eq!(clipped.positions.len(), 0);
+            assert_eq!(particles.len(), expected);
         }
     }
 
@@ -842,12 +953,12 @@ mod tests {
         let mut room = TOTAL_CAP;
         let mut started = 0;
         for _ in 0..10 {
-            started += particles.step(&emitter, Vec3::ZERO, 0.05, true, &mut room);
+            started += particles.step(&emitter, Vec3::ZERO, 0.05, 1.0, &mut room);
         }
         assert_eq!(started, 5);
         assert_eq!(particles.len(), 5);
         for _ in 0..30 {
-            particles.step(&emitter, Vec3::ZERO, 0.05, false, &mut room);
+            particles.step(&emitter, Vec3::ZERO, 0.05, 0.0, &mut room);
         }
         assert_eq!(particles.len(), 0);
     }
@@ -857,9 +968,9 @@ mod tests {
         let emitter = emitter(100.0, 5.0);
         let mut particles = Particles::new(2);
         let mut room = TOTAL_CAP;
-        particles.step(&emitter, Vec3::ZERO, 0.02, true, &mut room);
+        particles.step(&emitter, Vec3::ZERO, 0.02, 1.0, &mut room);
         let first = particles.live[0];
-        particles.step(&emitter, Vec3::ZERO, 0.1, false, &mut room);
+        particles.step(&emitter, Vec3::ZERO, 0.1, 0.0, &mut room);
         // Up in the world is the renderer's Y, so they rise then fall back.
         assert!(particles.live[0].position.y > first.position.y);
         assert!(particles.live[0].velocity.y < first.velocity.y);
@@ -870,11 +981,11 @@ mod tests {
         let emitter = emitter(1_000.0, 30.0);
         let mut particles = Particles::new(3);
         let mut room = TOTAL_CAP;
-        particles.step(&emitter, Vec3::ZERO, 1.0, true, &mut room);
+        particles.step(&emitter, Vec3::ZERO, 1.0, 1.0, &mut room);
         assert_eq!(particles.len(), EMITTER_CAP);
         let mut crowded = Particles::new(4);
         let mut none = 0;
-        assert_eq!(crowded.step(&emitter, Vec3::ZERO, 1.0, true, &mut none), 0);
+        assert_eq!(crowded.step(&emitter, Vec3::ZERO, 1.0, 1.0, &mut none), 0);
     }
 
     #[test]
@@ -886,7 +997,7 @@ mod tests {
             velocity: Vec3::ZERO,
             age: 0.0,
         });
-        let quads = particles.quads(&emitter, (Vec3::X, Vec3::Y));
+        let quads = particles.quads(&emitter, (Vec3::X, Vec3::Y), 1.0, None);
         assert_eq!(quads.positions.len(), 4);
         assert_eq!(quads.indices, [0, 1, 2, 0, 2, 3]);
         assert!(quads.positions.iter().all(|corner| corner[2] == 0.0));
@@ -895,7 +1006,7 @@ mod tests {
         assert_eq!(quads.colors[0], [1.0, 1.0, 1.0, 1.0]);
         // Late in life it is a later cell, bluer and fading.
         particles.live[0].age = 0.9;
-        let late = particles.quads(&emitter, (Vec3::X, Vec3::Y));
+        let late = particles.quads(&emitter, (Vec3::X, Vec3::Y), 1.0, None);
         assert!(late.uvs[0][1] >= 0.75);
         assert!(late.colors[0][3] < 0.5);
         assert!(late.colors[0][0] < late.colors[0][2]);
@@ -906,14 +1017,17 @@ mod tests {
         let emitter = emitter(10.0, 1.0);
         let mut particles = Particles::new(6);
         let mut room = TOTAL_CAP;
-        particles.step(&emitter, Vec3::ZERO, 0.5, true, &mut room);
+        particles.step(&emitter, Vec3::ZERO, 0.5, 1.0, &mut room);
         let empty = Particles::new(7);
-        assert!(spray_mesh(empty.quads(&emitter, (Vec3::X, Vec3::Y))).is_none());
-        let mut mesh =
-            spray_mesh(particles.quads(&emitter, (Vec3::X, Vec3::Y))).expect("it has particles");
+        assert!(spray_mesh(empty.quads(&emitter, (Vec3::X, Vec3::Y), 1.0, None)).is_none());
+        let mut mesh = spray_mesh(particles.quads(&emitter, (Vec3::X, Vec3::Y), 1.0, None))
+            .expect("it has particles");
         assert!(mesh.get_vertex_buffer_size() > 0);
         for _ in 0..2 {
-            rewrite(&mut mesh, particles.quads(&emitter, (Vec3::X, Vec3::Y)));
+            rewrite(
+                &mut mesh,
+                particles.quads(&emitter, (Vec3::X, Vec3::Y), 1.0, None),
+            );
             // What extraction does each frame: a render-world-only mesh
             // gives its data up, any other is copied.
             if mesh.asset_usage == RenderAssetUsages::RENDER_WORLD {

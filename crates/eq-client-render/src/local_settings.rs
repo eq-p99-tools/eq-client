@@ -220,13 +220,13 @@ fn user_color(words: &[&str]) -> UserColor {
 /// The particle density `/particledensity` set this session, 0 to 3; none
 /// until then. It is not saved, as the program saves it nowhere. It is its
 /// own flag: level 0 hides spell particles without changing what
-/// `/showspelleffects` says. This client draws particles fully or not at
-/// all, so levels 1 to 3 all draw them.
+/// `/showspelleffects` says. It overrides the saved Spell page density until the player changes that control.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ParticleDensity(pub(crate) Option<u8>);
 
 impl ParticleDensity {
     /// Whether spell particles are drawn at this density.
+    #[cfg(test)]
     pub(crate) fn draws(self) -> bool {
         self.0 != Some(0)
     }
@@ -378,9 +378,7 @@ pub(crate) fn apply(
         )),
         LocalSetting::ParticleDensity(Some((level, typed))) => {
             density.0 = Some(level);
-            lines.push(own(format!(
-                "Particle density is now {typed}. This client draws spell particles fully, or not at all at 0."
-            )));
+            lines.push(own(format!("Particle density is now {typed}.")));
         }
         LocalSetting::MouseSpeed(speed) => {
             if let Some(speed) = speed {

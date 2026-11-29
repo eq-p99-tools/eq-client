@@ -10,7 +10,7 @@ use crate::options::OptionsState;
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::RelativeCursorPosition};
 use eq_client_assets::sidl::{Combobox, Listbox, Slider};
-use eq_client_core::options::Level;
+use eq_client_core::options::{DisplayChoice, Level, UiFont};
 
 /// The quality-of-life page's interface scale slider and the label that shows its
 /// value, cut from the skin's own.
@@ -21,7 +21,7 @@ pub(super) const RUN_SPEED_VALUE: &str = "EQC_QoL_RunSpeedValueLabel";
 
 /// The Options window's sliders this client keeps settings for, with the
 /// labels that show their values, by screen ID.
-const LEVEL_SLIDERS: [(&str, &str, Level); 11] = [
+const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
     (
         "ODP_FadeDelaySlider",
         "ODP_FadeDelayValueLabel",
@@ -57,12 +57,38 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 11] = [
         "OMP_MouseSensitivityValueLabel",
         Level::MouseSensitivity,
     ),
+    (
+        "ODP_SpellParticlesOpacitySlider",
+        "ODP_SpellParticlesOpacityValueLabel",
+        Level::SpellParticleOpacity,
+    ),
+    (
+        "ODP_EnvironmentParticlesOpacitySlider",
+        "ODP_EnvironmentParticlesOpacityValueLabel",
+        Level::EnvironmentParticleOpacity,
+    ),
+    (
+        "ODP_ActorParticlesOpacitySlider",
+        "ODP_ActorParticlesOpacityValueLabel",
+        Level::ActorParticleOpacity,
+    ),
+    ("ODP_GammaSlider", "ODP_GammaValueLabel", Level::Gamma),
+    (
+        "ODP_LODBiasSlider",
+        "ODP_LODBiasSliderValueLabel",
+        Level::LodBias,
+    ),
     (UI_SCALE_SLIDER, UI_SCALE_VALUE, Level::UiScale),
     (RUN_SPEED_SLIDER, RUN_SPEED_VALUE, Level::RunSpeed),
     (
         "OGP_SoundVolumeSlider",
         "OGP_SoundVolumeValueLabel",
         Level::SoundVolume,
+    ),
+    (
+        "OGP_SoundRealismSlider",
+        "OGP_SoundRealismValueLabel",
+        Level::SoundRealism,
     ),
     (
         "OGP_MusicVolumeSlider",
@@ -100,6 +126,11 @@ pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
             .iter()
             .find(|(slider, _, _)| *slider == id)
             .map(|(_, _, level)| Sets::Level(*level)),
+        WindowId::AdvancedDisplay => match id {
+            "ADOW_ActorClipPlaneSlider" => Some(Sets::Level(Level::ActorClipPlane)),
+            "ADOW_ShadowClipPlaneSlider" => Some(Sets::Level(Level::ShadowClipPlane)),
+            _ => None,
+        },
         WindowId::Quantity => (id == QUANTITY_SLIDER).then_some(Sets::Quantity),
         _ => None,
     }
@@ -552,7 +583,13 @@ pub(crate) fn show_amount(
 pub(crate) enum Choosing {
     /// Which keys the Keyboard page lists.
     KeyFilter,
+    /// Stock dropdown whose selected index is stored in the character options.
+    OptionLevel(Level),
     ItemDropping,
+    Display(DisplayChoice),
+    Font,
+    /// Which incoming player trade requests to take.
+    PlayerTrade,
     FilterMode(Option<eq_client_core::filters::FilterCategory>),
     /// The bug report's category.
     BugType,
@@ -602,8 +639,44 @@ impl DropDown {
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
     match (owner, id) {
         (WindowId::Options, Some("OGP_ItemDroppingCombobox")) => Some(Choosing::ItemDropping),
+        (WindowId::Options, Some("OGP_FontSelector")) => Some(Choosing::Font),
+        (WindowId::Options, Some("ODP_SkyCombobox")) => Some(Choosing::Display(DisplayChoice::Sky)),
+        (WindowId::Options, Some("ODP_LoadScreenCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::LoadingScreen))
+        }
+        (WindowId::AdvancedDisplay, Some("ADOW_SkyReflectionSizeCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+        }
+        (WindowId::AdvancedDisplay, Some("ADOW_SkyUpdateIntervalCombobox")) => {
+            Some(Choosing::Display(DisplayChoice::SkyUpdateInterval))
+        }
+        (WindowId::Options, Some("OGP_PlayerTradeCombobox")) => Some(Choosing::PlayerTrade),
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
+        }
+        (WindowId::Options, Some("ODP_SpellParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleDensity))
+        }
+        (WindowId::Options, Some("ODP_EnvironmentParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::EnvironmentParticleDensity))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesDensityCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleDensity))
+        }
+        (WindowId::Options, Some("ODP_SpellParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleNearClip))
+        }
+        (WindowId::Options, Some("ODP_EnvironmentParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::EnvironmentParticleNearClip))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesNearClipCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleNearClip))
+        }
+        (WindowId::Options, Some("ODP_SpellParticlesFilterCombobox")) => {
+            Some(Choosing::OptionLevel(Level::SpellParticleFilter))
+        }
+        (WindowId::Options, Some("ODP_ActorParticlesFilterCombobox")) => {
+            Some(Choosing::OptionLevel(Level::ActorParticleFilter))
         }
         (WindowId::Options, Some(KEY_FILTER)) => Some(Choosing::KeyFilter),
         (WindowId::Options, Some(id)) => {
@@ -611,6 +684,28 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
         }
         (WindowId::BugReport, Some("BugTypes")) => Some(Choosing::BugType),
         _ => None,
+    }
+}
+
+fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
+    match choosing {
+        Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
+        Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
+        Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
+            combobox.choices.clone()
+        }
+        Choosing::ItemDropping => ["With confirmation", "Without confirmation", "Never"]
+            .map(str::to_owned)
+            .into(),
+        Choosing::PlayerTrade => ["Everyone", "Party members only", "No one"]
+            .map(str::to_owned)
+            .into(),
+        Choosing::BugType => crate::report_windows::category_names(),
+        Choosing::Display(kind) => kind
+            .labels()
+            .iter()
+            .map(|label| (*label).to_owned())
+            .collect(),
     }
 }
 
@@ -639,19 +734,7 @@ pub(super) fn combobox(
                 choosing,
                 // The program fills the bug categories itself; this client
                 // lists them in its own words.
-                choices: match choosing {
-                    Choosing::KeyFilter => combobox.choices.clone(),
-                    Choosing::FilterMode(_) => Vec::new(),
-                    Choosing::ItemDropping if combobox.choices.len() == 3 => {
-                        combobox.choices.clone()
-                    }
-                    Choosing::ItemDropping => {
-                        ["With confirmation", "Without confirmation", "Never"]
-                            .map(str::to_owned)
-                            .into()
-                    }
-                    Choosing::BugType => crate::report_windows::category_names(),
-                },
+                choices: stock_choices(choosing, combobox),
                 list_height: combobox.list_height,
                 filter_labels: if matches!(choosing, Choosing::FilterMode(Some(_))) {
                     combobox.choices.clone()
@@ -724,11 +807,13 @@ pub(crate) fn drop_downs(
     mut art: crate::sheets::Art,
     mut drop_downs: Query<(Entity, Ref<Interaction>, &mut DropDown, &ComputedNode)>,
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
-    (options, selected, online): super::option_lists::ChoiceData,
+    (mut options, selected, online): super::option_lists::ChoiceData,
     mut filter: ResMut<KeyFilter>,
-    mut reports: ResMut<crate::report_windows::ReportWindows>,
+    (mut reports, mut fonts): (
+        ResMut<crate::report_windows::ReportWindows>,
+        Option<ResMut<theme::FontChoice>>,
+    ),
 ) {
-    let mut options = options;
     for (interaction, choice) in &choices {
         if *interaction != Interaction::Pressed {
             continue;
@@ -759,8 +844,45 @@ pub(crate) fn drop_downs(
                     options.options.no_safe_drop = *mode;
                 }
             }
+            Choosing::OptionLevel(level) => {
+                if let (Some(o), Ok(index)) = (options.as_deref_mut(), u16::try_from(choice.index))
+                    && level.accepts(index)
+                {
+                    o.options.set_level(level, index);
+                    if level == Level::SpellParticleDensity {
+                        commands.insert_resource(crate::local_settings::ParticleDensity::default());
+                    }
+                }
+            }
+            Choosing::PlayerTrade => {
+                use eq_client_core::exchange::PlayerTrade;
+                if let Some(options) = options.as_deref_mut()
+                    && let Some(policy) = [
+                        PlayerTrade::Everyone,
+                        PlayerTrade::PartyOnly,
+                        PlayerTrade::NoOne,
+                    ]
+                    .get(choice.index)
+                {
+                    options.options.player_trade = *policy;
+                }
+            }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
             Choosing::BugType => reports.bug.category = choice.index,
+            Choosing::Display(kind) => {
+                if let Some(options) = options.as_deref_mut() {
+                    options.options.presentation.select(kind, choice.index);
+                }
+            }
+            Choosing::Font => {
+                if let Some(fonts) = fonts.as_deref_mut() {
+                    fonts.pending = UiFont::named(if choice.index == 0 {
+                        ""
+                    } else {
+                        &choice.choice
+                    });
+                }
+            }
         }
         if let Ok((_, _, mut drop_down, _)) = drop_downs.get_mut(choice.drop_down)
             && let Some(list) = drop_down.open.take()
@@ -776,18 +898,13 @@ pub(crate) fn drop_downs(
             commands.entity(list).despawn();
             continue;
         }
-        let mut chosen = drop_down.choosing;
-        if let Choosing::FilterMode(category) = chosen
-            && let Some((s, online)) = selected.as_deref().zip(online.as_deref())
-        {
-            let category = category.unwrap_or(s.filter);
-            chosen = Choosing::FilterMode(Some(category));
-            drop_down.choices = category
-                .modes(online.world().generation())
-                .into_iter()
-                .map(|mode| super::filters::mode_label(&drop_down.filter_labels, mode).to_owned())
-                .collect();
-        }
+        let Some(chosen) = choices_for_open(
+            &mut drop_down,
+            selected.as_deref().zip(online.as_deref()),
+            fonts.as_deref(),
+        ) else {
+            continue;
+        };
         let list = open_choices(
             &mut commands,
             &mut art,
@@ -797,6 +914,30 @@ pub(crate) fn drop_downs(
         );
         drop_down.open = Some(list);
     }
+}
+
+fn choices_for_open(
+    drop_down: &mut DropDown,
+    source: Option<(&super::option_lists::Selection, &crate::online::OnlineState)>,
+    fonts: Option<&theme::FontChoice>,
+) -> Option<Choosing> {
+    let mut chosen = drop_down.choosing;
+    if let Choosing::FilterMode(category) = chosen
+        && let Some((s, online)) = source
+    {
+        let category = category.unwrap_or(s.filter);
+        chosen = Choosing::FilterMode(Some(category));
+        drop_down.choices = category
+            .modes(online.world().generation())
+            .into_iter()
+            .map(|mode| super::filters::mode_label(&drop_down.filter_labels, mode).to_owned())
+            .collect();
+    }
+    if chosen == Choosing::Font {
+        let fonts = fonts?;
+        drop_down.choices.clone_from(&fonts.families);
+    }
+    Some(chosen)
 }
 
 fn open_choices(
@@ -833,9 +974,12 @@ fn open_choices(
             } else {
                 UiRect::ZERO
             },
-            overflow: Overflow::clip(),
+            overflow: Overflow::scroll_y(),
             ..default()
         },
+        ScrollPosition::default(),
+        super::ScrolledView,
+        crate::windows::pointer::TakesWheel,
         GlobalZIndex(100),
         ChildOf(entity),
     ));
@@ -927,12 +1071,14 @@ pub(crate) fn light_choices(
 /// choice, "All", until one is made.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show_choices(
+    density: Option<Res<crate::local_settings::ParticleDensity>>,
     (options, selected): (
         Option<Res<OptionsState>>,
         Option<Res<super::option_lists::Selection>>,
     ),
     filter: Res<KeyFilter>,
     reports: Res<crate::report_windows::ReportWindows>,
+    fonts: Option<Res<theme::FontChoice>>,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {
@@ -956,11 +1102,47 @@ pub(crate) fn show_choices(
                 };
                 drop_down.choices.get(n).cloned()
             }),
+            Choosing::OptionLevel(level) => options.as_deref().and_then(|state| {
+                let index = if level == Level::SpellParticleDensity {
+                    density.as_deref().and_then(|d| d.0).map(u16::from)
+                } else {
+                    None
+                };
+                drop_down
+                    .choices
+                    .get(usize::from(
+                        index.unwrap_or_else(|| state.options.level(level)),
+                    ))
+                    .cloned()
+            }),
+            Choosing::PlayerTrade => options.as_deref().and_then(|s| {
+                use eq_client_core::exchange::PlayerTrade;
+                let n = match s.options.player_trade {
+                    PlayerTrade::Everyone => 0,
+                    PlayerTrade::PartyOnly => 1,
+                    PlayerTrade::NoOne => 2,
+                };
+                drop_down.choices.get(n).cloned()
+            }),
             Choosing::KeyFilter => filter
                 .0
                 .clone()
                 .or_else(|| drop_down.choices.last().cloned()),
             Choosing::BugType => Some(reports.bug.category().name().to_owned()),
+            Choosing::Display(kind) => options.as_deref().and_then(|options| {
+                drop_down
+                    .choices
+                    .get(options.options.presentation.selected(kind))
+                    .cloned()
+            }),
+            Choosing::Font => options.as_deref().map(|options| {
+                let active = options.options.presentation.ui_font;
+                let name = fonts
+                    .as_deref()
+                    .and_then(|fonts| fonts.pending)
+                    .unwrap_or(active);
+                theme::font_caption(&name).to_owned()
+            }),
         }
         .unwrap_or_default();
         for child in children {
@@ -1688,12 +1870,16 @@ mod tests {
             Some(Sets::Level(Level::SoundVolume))
         );
         assert_eq!(
+            slider_sets(Some("OGP_SoundRealismSlider"), WindowId::Options),
+            Some(Sets::Level(Level::SoundRealism))
+        );
+        assert_eq!(
             slider_sets(Some("OGP_MusicVolumeSlider"), WindowId::Options),
             Some(Sets::Level(Level::MusicVolume))
         );
         assert_eq!(
             slider_sets(Some("ODP_GammaSlider"), WindowId::Options),
-            None
+            Some(Sets::Level(Level::Gamma))
         );
         assert_eq!(
             slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Inventory),
@@ -1710,14 +1896,32 @@ mod tests {
         ));
         assert!(matches!(
             value_label("ODP_GammaValueLabel", WindowId::Options),
-            Some(ValueLabel::Blank)
+            Some(ValueLabel::Shows(Level::Gamma))
         ));
         assert!(value_label("ODP_GammaLabel", WindowId::Options).is_none());
         assert_eq!(
             choosing(Some(KEY_FILTER), WindowId::Options),
             Some(Choosing::KeyFilter)
         );
-        assert_eq!(choosing(Some("ODP_SkyCombobox"), WindowId::Options), None);
+        assert_eq!(
+            choosing(Some("ODP_SkyCombobox"), WindowId::Options),
+            Some(Choosing::Display(DisplayChoice::Sky))
+        );
+        assert_eq!(
+            choosing(
+                Some("ADOW_SkyReflectionSizeCombobox"),
+                WindowId::AdvancedDisplay
+            ),
+            Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+        );
+        assert_eq!(
+            slider_sets(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
+            Some(Sets::Level(Level::ActorClipPlane))
+        );
+        assert_eq!(
+            choosing(Some("OGP_FontSelector"), WindowId::Options),
+            Some(Choosing::Font)
+        );
         assert_eq!(
             choosing(Some("BugTypes"), WindowId::BugReport),
             Some(Choosing::BugType)

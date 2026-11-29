@@ -64,6 +64,7 @@ mod daylight;
 mod device_pixels;
 mod dialogs;
 mod disciplines;
+mod display_options;
 mod display_report;
 mod doors;
 mod duel;
@@ -101,6 +102,7 @@ mod navmesh_prebuild;
 mod notices;
 mod online;
 mod options;
+pub use options::initial_player_trade;
 mod outbox;
 mod outfit;
 mod paperdoll;
@@ -404,6 +406,8 @@ fn seed_official_options(
             (Toggle::EnvironmentSounds, official.env_sounds),
             (Toggle::CombatMusic, official.combat_music),
             (Toggle::InspectOthers, official.inspect_others),
+            (Toggle::ReceiveGuildInvites, official.guild_invites),
+            (Toggle::JoinGeneralChannels, official.autojoin_help),
             // A music volume of 0 is silent; another value leaves music on,
             // its scale unread [I].
             (
@@ -419,6 +423,7 @@ fn seed_official_options(
                 option_defaults.set(toggle, on);
             }
         }
+        option_defaults.player_trade = options::native_trade_default(official.player_trade);
         // Only a race and gender the file names is seeded; one it lacks
         // stays unset, so the server's mask decides it (read R49-44 a).
         for (&(_, race, gender), said) in eq_client_assets::ui::LUCLIN_MODEL_KEYS
@@ -573,12 +578,14 @@ pub fn run(
     // The zones' music plays through a synthesizer on the player's SoundFont.
     {
         use bevy::audio::AddAudioSource as _;
-        app.add_audio_source::<zone_audio::MidiMusic>();
+        app.add_audio_source::<zone_audio::MidiMusic>()
+            .add_audio_source::<sounds::realism::SpatialSound>();
     }
     if let Some(build) = app.world().resource::<ViewerSettings>().0.build_identity {
         info!(build, "Client build identity");
     }
     theme::install_font(&mut app, installed_client);
+    theme::install_font_options(&mut app);
     app.add_systems(
         Startup,
         (
@@ -592,6 +599,7 @@ pub fn run(
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     frame_limit::install(&mut app);
+    display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
     attention::install(&mut app);
     if let Some(size) = window_size {
@@ -719,9 +727,48 @@ fn seed_levels(
     official: &eq_client_assets::ui::OfficialOptions,
 ) {
     use eq_client_core::options::Level;
+    let groups = [
+        [
+            Level::SpellParticleOpacity,
+            Level::SpellParticleDensity,
+            Level::SpellParticleNearClip,
+        ],
+        [
+            Level::EnvironmentParticleOpacity,
+            Level::EnvironmentParticleDensity,
+            Level::EnvironmentParticleNearClip,
+        ],
+        [
+            Level::ActorParticleOpacity,
+            Level::ActorParticleDensity,
+            Level::ActorParticleNearClip,
+        ],
+    ];
+    for (levels, prefs) in groups.into_iter().zip(official.particles) {
+        for (level, value) in
+            levels
+                .into_iter()
+                .zip([prefs.opacity, prefs.density, prefs.near_clip])
+        {
+            if let Some(value) = value {
+                options.set_level(level, value);
+            }
+        }
+    }
+    for (level, filter) in [
+        (Level::SpellParticleFilter, official.particles[0].filter),
+        (Level::ActorParticleFilter, official.particles[2].filter),
+    ] {
+        if let Some(value) = filter {
+            options.set_level(level, value);
+        }
+    }
     let share = |value: u32, top: u32| u16::try_from(value.min(top) * 100 / top).unwrap_or(100);
     if let Some(clip) = official.clip_plane {
         options.set_level(Level::ClipPlane, share(clip, 20));
+    }
+    if let Some(realism) = official.sound_realism {
+        options.set_level(Level::SoundRealism, share(realism, 20));
     }
     if let Some(fps) = official.max_fps {
         options.set_level(Level::MaxFps, u16::try_from(fps.min(1000)).unwrap_or(1000));

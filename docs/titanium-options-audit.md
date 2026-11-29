@@ -2,70 +2,45 @@
 
 Remaining differences from the installed Titanium Options window. Titanium default and Velious have the same seven stock tabs. Update these tables in the PR that implements each option. Remove completed rows and narrow partial rows to the behavior still missing.
 
-**Pending in-game checks.** On Titanium default and Velious, check picker dismissal, Colors row alignment, QoL spacing and skin switching. On TAKP, check the numbered Colors controls with an installed skin.
+**Pending in-game checks.** On Titanium default and Velious, check picker dismissal, Colors row alignment, QoL spacing and skin switching. Verify the page scrollbar appears on overflow and can reach the marked additions. Compare Spell and Env density, opacity and near clipping with both families visible, and check the spell caster filter. On TAKP, check the numbered Colors controls with an installed skin.
 
 **Trivial** means a local UI or binding change. **New feature** means the underlying behavior or service still needs work. **Skip** records a deliberate difference. For controls already supported and their placement, see [Settings](settings.md) and [Skin extensions](skin-extensions.md).
+
+**Pending display checks.** In default and Velious, exercise the live font selector, gamma, sky, LOD and clipping, and verify saved values after restarting. Compare shadows and Advanced Lighting in equivalent outdoor and interior views. Compare Better Water reflections across sizes and intervals, and check Loading Screen on admission and zoning. Verify measured pacing with the existing Max FPS cap in a window and in borderless fullscreen.
+
+**Remaining native detail.** The renderer uses its own directional sky gradient and cloud layers. Correspondence to the original client's zone-authored sky recipes, Advanced Lighting path and native LOD thresholds remains unverified.
 
 ## General
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Client-added option markers | No blue asterisks visible on General, Display or Mouse in default, or on General in Velious, in the latest in-game check | Trivial | The added rows should show a blue asterisk beside Ask Before Deleting Spells, Show Times in Chat, Flash on Tells and Show FPS. Red is reserved for unsafe additions. |
-| Receive Guild Invites | Missing binding | New feature | Receiving an invitation is separate from saving and honoring an invitation policy. Verify who enforces the preference. |
 | Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
-| Combat Music | Preference only | New feature | The option and slash command already exist. Encounter track selection and playback are missing. |
 | Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
 | Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
 | Use Tell Windows | Missing binding | New feature | Detachable chat tabs exist. Automatically routing tells into individual conversations requires additional behavior. |
-| Fast AA Purchase | Missing binding | New feature | Requires a working AA purchase/confirmation path for the active server dialect. |
-| Join General Channels | Missing binding | New feature | Implement or verify automatic channel enrollment on login and how failures are shown. |
-| Auto Consent Group | Missing binding | New feature | Establish the group-specific corpse consent setting and its server update. |
-| Auto Consent Raid | Missing binding | New feature | Same consent work with raid membership and server support. |
-| Auto Consent Guild | Missing binding | New feature | Same consent work with guild membership and server support. |
-| Fast Advanced Merchant Purchase | Missing binding | New feature | Verify alternate-currency purchases and their confirmation rules. Ordinary coin sales are a different path. |
-| Fast Leadership Purchase | Missing binding | New feature | Requires leadership ability purchase and confirmation support. |
-| Sound Realism | Missing slider | New feature | Identify the native audible effect and map it to the mixer. A second volume slider would give the wrong behavior. |
-| Font selector and Accept | Missing selection and apply | New feature | The client has font sizes. Changing the UI font family requires font discovery, loading and reflow. |
-| Player Trade | Missing selector | New feature | Define the selectable trade policies and how incoming offers obey them. |
+| Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit an explicit rank-training request from a script. Native Fast AA controls the AA window's purchase confirmation. The window and its confirmation flow still need implementation. |
+| Auto Consent Group | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
+| Auto Consent Raid | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
+| Auto Consent Guild | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
+| Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
+| Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
+| Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
 
 ## Display
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Level of Detail | Missing binding | New feature | Implement or identify a model-detail policy with a visible effect. |
-| LOD Bias | Missing slider | New feature | Needs the same working detail-selection policy. |
-| Gamma | Missing slider | New feature | Add calibrated output adjustment. Zone lighting math alone does not implement a user gamma control. |
 | Video Modes | No exclusive display-mode dialog | Skip | Resizing the window sets its size. Borderless fullscreen follows the desktop mode. The in-game Max FPS control sets the frame cap independently. |
-| Advanced | Missing opener | New feature | Needs a useful set of supported renderer controls. |
-| Sky | Missing selector | New feature | Define and render the supported sky detail levels. |
-| Loading Screen | Missing selector | New feature | Implement the stock choices where corresponding loading presentations exist. |
-
-### Display → Spell
-
-| Option | Remaining difference | Rating | Work or reason |
-| --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply a saved multiplier to spell particle rendering. |
-| Filter | Missing | New feature | Select effects by caster or target according to the native modes. |
-| Density | Partial via command | New feature | The current particle-density command separates off from on. Implement the distinct active densities. |
-| Near Clip | Missing | New feature | Apply camera-distance clipping to the correct emitters. |
-
-### Display → Env
-
-| Option | Remaining difference | Rating | Work or reason |
-| --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply opacity to environment emitters independently of spells. |
-| Density | Missing | New feature | Implement the environment emission levels. |
-| Near Clip | Missing | New feature | Identify and clip the environment effect group. |
 
 ### Display → Player
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Opacity | Missing | New feature | Apply opacity to actor effects. |
-| Filter | Missing | New feature | Select actor effects according to the native filter. |
-| Density | Missing | New feature | Implement actor-effect emission levels. |
-| Near Clip | Missing | New feature | Clip actor effects independently of spell and environment effects. |
+| Opacity | Rigid equipped effects | Partial | Controls continuous EQG effects attached to equipped items with installed model points. |
+| Filter | Equipped effects use owner filter | Partial | The held effect follows the player or spawn that owns the item. Effects on skeletal EQG models and animation triggers remain pending. |
+| Density | Independent equipped-effect births | Partial | Changes continuous actor effect rates, including off. |
+| Near Clip | Independent equipped-effect clip | Partial | Clips actor sprites by the camera distance setting. |
 
 ### Display → Video Modes dialog
 
@@ -80,18 +55,12 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Shadows | Missing stock control | New feature | Torch Shadows handles one player light. Stock scene shadow scope needs a separate renderer policy. |
 | Water swap | Missing stock control | Skip | No equivalent legacy rendering path has been identified. Keep Better Water as its own option. |
 | Vertex shaders | Missing | Skip | The modern renderer requires shaders. |
 | Pixel shaders 1.1 | Missing | Skip | No selectable DirectX 8 shader-model path. |
 | Pixel shaders 1.4 | Missing | Skip | Same obsolete hardware path. |
 | Pixel shaders 2.0 | Missing | Skip | Same obsolete hardware path. |
-| Actor clip plane | Missing slider | New feature | Entity loading distance already exists. Verify drawing, culling and reload behavior before binding it as actor clipping. |
-| Shadow clip plane | Missing slider | New feature | Requires a supported shadow-distance policy. |
-| Sky reflection size | Missing selector | New feature | Requires configurable reflection resolution in a supported water/render path. |
-| Sky update interval | Missing selector | New feature | Requires configurable reflection/sky update scheduling. |
 | Card features list | Missing | Skip | A historical GPU capability checklist would describe the wrong graphics API. |
-| Advanced lighting | Missing stock control | New feature | Establish which native lighting changes it controls. Rich Lighting is a separate visual departure. |
 
 ## Mouse
 
@@ -123,10 +92,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
 | Address-book path and Browse | Missing | Skip | A legacy local path chooser adds little on its own. Revisit storage if an address book is implemented. |
-| Mail forwarding | Missing | New feature | Needs an account/service implementation that can actually configure forwarding. |
-| New mail notification | Missing | New feature | Needs a received new-mail event and UI notification. |
-| New mail audio notification | Missing | New feature | Needs the same event, sound choice and playback. |
-| Confirm address-book deletion | Missing | New feature | Needs editable contacts and an actual deletion operation. |
+| Mail forwarding, notifications and address-book deletion confirmation | No supported account mail service is identified | Skip | Keep these controls inactive. Revisit if a supported server offers mail. |
 
 ## QoL (client-added tab)
 
