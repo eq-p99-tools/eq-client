@@ -486,7 +486,8 @@ mod tests {
 
     #[test]
     fn attack_and_cast_windows_start_once_and_stop_at_authored_deadlines() {
-        let mut world = scene().0;
+        let (mut world, root) = scene();
+        mount(&mut world, root);
         let mut query = world.query::<&Mounted>();
         let mut source = query.single(&world).unwrap().emitters[0].clone();
         source.timing = ActorTiming::Animation {

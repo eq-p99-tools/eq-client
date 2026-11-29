@@ -239,6 +239,49 @@ mod tests {
     use eq_client_assets::{MaterialMode, ZonePrimitive, items::ItemModel};
 
     #[test]
+    #[ignore = "requires EQ_PROBE_INSTALL with the installed Titanium equipment archives"]
+    fn installed_skeletal_item_uploads_weighted_geometry_and_cast_poses() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+        let mut items = eq_client_assets::items::ActorItems::open(&directory)
+            .unwrap()
+            .unwrap();
+        let model = items.model("IT10750").unwrap().unwrap();
+        let (mut images, mut meshes, mut materials, mut binds) = (
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+        );
+        let shape = build(
+            model,
+            (&mut images, &mut meshes, &mut materials),
+            &mut binds,
+        );
+        let rig = shape.rig.as_ref().unwrap();
+        assert_eq!(binds.get(&rig.inverse_bindposes).unwrap().len(), 9);
+        assert!(shape.primitives.iter().any(|(handle, _)| {
+            let mesh = meshes.get(handle).unwrap();
+            matches!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT),
+                Some(VertexAttributeValues::Float32x4(weights))
+                if weights.iter().any(|vertex| vertex[1] > 0.0))
+        }));
+        let bone = shape
+            .actor_emitters
+            .iter()
+            .find_map(|row| row.bone)
+            .unwrap();
+        let length = rig.asset.clip_seconds("T04").unwrap();
+        let start = rig.asset.joints("T04", 0.0, false);
+        let moved = (1..=4).any(|step| {
+            let at = length * f32::from(step as u16) / 5.0;
+            !rig.asset.joints("T04", at, false)[bone].abs_diff_eq(start[bone], 0.001)
+        });
+        assert!(moved);
+    }
+
+    #[test]
     fn shapes_keep_their_vertices_where_clicks_are_picked() {
         let mut images = Assets::<Image>::default();
         let mut meshes = Assets::<Mesh>::default();
