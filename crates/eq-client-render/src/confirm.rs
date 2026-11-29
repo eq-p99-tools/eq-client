@@ -309,6 +309,7 @@ type Holders<'w> = (
     Option<Res<'w, crate::guild::Invitations>>,
     Option<Res<'w, crate::surname::Pending>>,
     Option<Res<'w, crate::guild::management::State>>,
+    Option<Res<'w, crate::purchases::Titles>>,
 );
 
 /// Shows the dialog's question.
@@ -320,11 +321,10 @@ pub(crate) fn show(
         Res<crate::ViewerSettings>,
         Option<Res<crate::options::OptionsState>>,
     ),
-    (messages, names, (invitations, surname, guild_management), titles): (
+    (messages, names, (invitations, surname, guild_management, titles)): (
         Option<Res<crate::hud::messages::Messages>>,
         Res<crate::spellbook::SpellNames>,
         Holders,
-        Option<Res<crate::purchases::Titles>>,
     ),
     mut texts: Query<&mut Text, With<QuestionText>>,
     controls: Query<Entity, With<AnswerButton>>,

@@ -657,7 +657,7 @@ mod tests {
         (app, commands, offer)
     }
 
-    fn assert_leadership_command(received: Result<ClientCommand, TryRecvError>) {
+    fn assert_leadership_command(received: &Result<ClientCommand, TryRecvError>) {
         assert!(matches!(
             received,
             Ok(ClientCommand::PointPurchase {
@@ -686,14 +686,14 @@ mod tests {
         crate::clicks::testing::click(&mut app, offer);
         app.world_mut().resource_mut::<Asked>().give(true);
         app.update();
-        assert_leadership_command(commands.try_recv());
+        assert_leadership_command(&commands.try_recv());
         crate::clicks::testing::click(&mut app, offer);
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
 
         let (mut app, commands, offer) = fixture(true);
         crate::clicks::testing::click(&mut app, offer);
         assert_eq!(app.world().resource::<Asked>().question(), None);
-        assert_leadership_command(commands.try_recv());
+        assert_leadership_command(&commands.try_recv());
     }
 
     #[test]

@@ -29,8 +29,9 @@ impl Actor {
     }
 }
 
+/// Admission-scoped keyboard targeting state.
 #[derive(Default)]
-pub(super) struct TargetKeys {
+pub(crate) struct TargetKeys {
     admission: Option<u64>,
     current: Option<Actor>,
     previous: Option<Actor>,
