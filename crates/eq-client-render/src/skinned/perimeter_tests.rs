@@ -367,6 +367,29 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
             .collect();
         let old_input = bounds(world, input);
         let old_lines = bounds(world, lines);
+        let divider = world
+            .query_filtered::<Entity, With<super::tree::ChatDivider>>()
+            .single(world)
+            .unwrap();
+        // The divider runs along the input's top across the whole client
+        // width, past the input's own six-pixel insets on both sides.
+        let spans = |world: &World| (bounds(world, divider), bounds(world, input));
+        let check_divider = |(line, input): (Rect, Rect)| {
+            assert!(
+                (line.min.y - input.min.y).abs() <= 0.5,
+                "{line:?} {input:?}"
+            );
+            assert!((line.height() - scale).abs() <= 0.5, "{line:?}");
+            assert!(
+                (input.min.x - line.min.x - 6.0 * scale).abs() <= 1.0,
+                "{line:?} {input:?}"
+            );
+            assert!(
+                (line.max.x - input.max.x - 6.0 * scale).abs() <= 1.0,
+                "{line:?} {input:?}"
+            );
+        };
+        check_divider(spans(world));
         let label_box = world
             .query::<(&Text, &ChildOf)>()
             .iter(world)
@@ -384,6 +407,7 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
         let world = app.world_mut();
         let new_input = bounds(world, input);
         let new_lines = bounds(world, lines);
+        check_divider(spans(world));
         let near = |actual: f32, expected: f32| {
             assert!(
                 (actual - expected).abs() <= 1.0,
