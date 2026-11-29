@@ -151,7 +151,7 @@ Zero leaves pacing to vsync. `--camera-distance` sets the initial distance;
 the character's compatible installed skin/settings can be used. Missing or
 unsupported controls may use this client's own presentation.
 
-In General, choose **Load UI Skin**, select an installed folder, then press **Load Skin**. Closing the dialog keeps the current skin. The browser and the slash command both keep saved window placements.
+In General, choose **Load UI Skin**, select an installed folder, then press **Load Skin**. Closing the dialog keeps the current skin. The browser applies the selected Keep Your Layout setting.
 
 `/loadskin <name>` switches to another skin under `uifiles` in game, as the
 official client's command does, and the windows redraw at once. A trailing `0` restores the skin’s window placements. A trailing `1` keeps your layout. The choice is kept per character in this client's settings folder
