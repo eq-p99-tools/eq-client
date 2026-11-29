@@ -29,6 +29,7 @@ pub(super) struct LibraryPane;
 pub(super) struct PickLine(pub(super) usize);
 
 #[derive(Component)]
+#[require(crate::inventory::cursor::TextCursor)]
 pub(super) enum Field {
     Path,
     Source,

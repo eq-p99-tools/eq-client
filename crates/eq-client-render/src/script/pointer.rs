@@ -9,13 +9,13 @@
 //! is outside, or while explicit background ownership isolates native hit
 //! testing, and is drawn as an arrow of its own: the
 //! skin's `arrow.cur`, or this client's own arrow when the skin has none.
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use bevy::{
     ecs::system::SystemParam,
     prelude::*,
     ui::{ComputedStackIndex, FocusPolicy},
-    window::PrimaryWindow,
+    window::{PrimaryWindow, SystemCursorIcon},
 };
 
 use crate::windows::pointer::{LINE_PIXELS, TakesWheel, Wheel};
@@ -276,14 +276,14 @@ const ARROW: Vec2 = Vec2::new(12.0, 19.0);
 /// sharp on a high-density display.
 const ARROW_DENSITY: u8 = 2;
 
-/// The skin's arrow cursor, `arrow.cur`, read again when the skin changes;
-/// None when the skin and the default skin have none that decodes.
+/// Cursors read from the active skin and its default fallback.
+/// Missing images fall back to the matching window-system cursor.
 #[derive(Resource, Default)]
-pub(crate) struct SkinArrow(Option<SkinCursor>);
+pub(crate) struct SkinCursors(HashMap<SystemCursorIcon, SkinCursor>);
 
-impl SkinArrow {
-    pub(crate) fn native_icon(&self) -> Option<bevy::window::CursorIcon> {
-        let cursor = self.0.as_ref()?;
+impl SkinCursors {
+    pub(crate) fn native_icon(&self, shape: SystemCursorIcon) -> Option<bevy::window::CursorIcon> {
+        let cursor = self.0.get(&shape)?;
         Some(
             bevy::window::CustomCursor::Image(bevy::window::CustomCursorImage {
                 handle: cursor.image.clone(),
@@ -361,53 +361,51 @@ pub(crate) struct SkinCursor {
     hotspot: (u16, u16),
 }
 
-/// Reads the skin's `arrow.cur` again when the skin changes.
+/// Reloads each cursor shape when the active skin changes.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(crate) fn read_arrow(
+pub(crate) fn read_cursors(
     skin: Res<crate::skin::UiSkin>,
     settings: Res<crate::ViewerSettings>,
     mut images: ResMut<Assets<Image>>,
-    mut arrow: ResMut<SkinArrow>,
+    mut cursors: ResMut<SkinCursors>,
 ) {
     if !skin.is_changed() {
         return;
     }
-    let read = settings
-        .0
-        .eq_directory
-        .as_deref()
-        .map(|directory| eq_client_assets::ui::cursor(directory, &skin.0, "arrow.cur"));
-    arrow.0 = match read {
-        Some(Ok(cursor))
-            if u32::from(cursor.hotspot.0) < cursor.pixels.width()
-                && u32::from(cursor.hotspot.1) < cursor.pixels.height() =>
-        {
-            let (width, height) = cursor.pixels.dimensions();
-            let mut image = crate::sheets::image(cursor.pixels);
-            // Winit reads the pixels on the CPU to install the native cursor.
-            image.asset_usage |= bevy::asset::RenderAssetUsages::MAIN_WORLD;
-            Some(SkinCursor {
-                image: images.add(image),
-                #[allow(clippy::cast_precision_loss, reason = "a cursor is small")]
-                size: Vec2::new(width as f32, height as f32),
-                hotspot: cursor.hotspot,
-            })
-        }
-        Some(Err(eq_client_assets::ui::UiLayoutError::Read { .. })) | None => {
-            info!(
-                "UI skin {} has no arrow.cur; the script pointer is this client's own arrow",
-                skin.0
-            );
-            None
-        }
-        Some(Err(_) | Ok(_)) => {
-            info!(
-                "UI skin {}'s arrow.cur does not decode; the script pointer is this client's own arrow",
-                skin.0
-            );
-            None
-        }
+    cursors.0.clear();
+    let Some(directory) = settings.0.eq_directory.as_deref() else {
+        return;
     };
+    for (shape, file) in [
+        (SystemCursorIcon::Default, "arrow.cur"),
+        (SystemCursorIcon::EwResize, "ew.cur"),
+        (SystemCursorIcon::NsResize, "ns.cur"),
+        (SystemCursorIcon::NwseResize, "nwse.cur"),
+        (SystemCursorIcon::NeswResize, "nesw.cur"),
+        (SystemCursorIcon::Move, "move.cur"),
+        (SystemCursorIcon::Text, "ibeam.cur"),
+    ] {
+        let Ok(cursor) = eq_client_assets::ui::cursor(directory, &skin.0, file) else {
+            continue;
+        };
+        let (width, height) = cursor.pixels.dimensions();
+        if u32::from(cursor.hotspot.0) >= width || u32::from(cursor.hotspot.1) >= height {
+            continue;
+        }
+        let mut image = crate::sheets::image(cursor.pixels);
+        // Winit needs the CPU pixels to install a native cursor.
+        image.asset_usage |= bevy::asset::RenderAssetUsages::MAIN_WORLD;
+        #[allow(clippy::cast_precision_loss, reason = "a cursor is small")]
+        let size = Vec2::new(width as f32, height as f32);
+        cursors.0.insert(
+            shape,
+            SkinCursor {
+                image: images.add(image),
+                size,
+                hotspot: cursor.hotspot,
+            },
+        );
+    }
 }
 
 /// Spawns the hidden arrow above every window and the tooltip. It takes no
@@ -431,13 +429,13 @@ pub(crate) fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<SkinArrow>()
+    app.init_resource::<SkinCursors>()
         .init_resource::<LastPointer>()
         .add_systems(Startup, spawn)
         .add_systems(PreUpdate, remember_pointer)
         .add_systems(
             Update,
-            read_arrow
+            read_cursors
                 .before(draw)
                 .before(crate::inventory::cursor::update),
         );
@@ -449,7 +447,7 @@ pub(crate) struct PointerView<'w, 's> {
     scale: Option<Res<'w, UiScale>>,
     settings: Res<'w, crate::ViewerSettings>,
     last: Option<Res<'w, LastPointer>>,
-    skin: Option<Res<'w, SkinArrow>>,
+    skin: Option<Res<'w, SkinCursors>>,
 }
 
 /// Draw the scripted or parked arrow at its hotspot. The focused native
@@ -480,7 +478,10 @@ pub(crate) fn draw(
     // The skin's cursor in the UI's pixels: its own pixels are the
     // display's, not the window's logical ones.
     let pixel = 1.0 / (window.map_or(1.0, |(_, win)| win.scale_factor()) * factor);
-    let cursor = view.skin.as_ref().and_then(|skin| skin.0.as_ref());
+    let cursor = view
+        .skin
+        .as_ref()
+        .and_then(|skin| skin.0.get(&SystemCursorIcon::Default));
     for (mut node, mut picture, art) in &mut arrows {
         let (image, size, hotspot) = cursor.map_or((&art.own, ARROW, Vec2::ZERO), |cursor| {
             let (x, y) = cursor.hotspot;
@@ -610,7 +611,7 @@ mod tests {
     #[test]
     fn the_skins_cursor_points_with_its_hotspot_else_the_own_arrow_with_its_tip() {
         let mut app = crate::testing::app();
-        app.init_resource::<SkinArrow>()
+        app.init_resource::<SkinCursors>()
             .insert_resource(super::super::Script::new(Vec::new()))
             .insert_resource(ScriptPointer(Vec2::new(100.0, 50.0)))
             .add_systems(Startup, spawn)
@@ -619,11 +620,14 @@ mod tests {
             .world_mut()
             .resource_mut::<Assets<Image>>()
             .add(crate::sheets::image(image::RgbaImage::new(32, 32)));
-        app.world_mut().resource_mut::<SkinArrow>().0 = Some(SkinCursor {
-            image: skin.clone(),
-            size: Vec2::splat(32.0),
-            hotspot: (3, 5),
-        });
+        app.world_mut().resource_mut::<SkinCursors>().0.insert(
+            SystemCursorIcon::Default,
+            SkinCursor {
+                image: skin.clone(),
+                size: Vec2::splat(32.0),
+                hotspot: (3, 5),
+            },
+        );
         let arrow = |app: &mut App| {
             let world = app.world_mut();
             let mut arrows = world.query::<(&Node, &ImageNode, &PointerArt)>();
@@ -638,13 +642,19 @@ mod tests {
         let (placed, image, _) = arrow(&mut app);
         assert_eq!(placed, (Display::Flex, px(97), px(45), px(32), px(32)));
         assert_eq!(image, skin);
-        let icon = app.world().resource::<SkinArrow>().native_icon();
+        let icon = app
+            .world()
+            .resource::<SkinCursors>()
+            .native_icon(SystemCursorIcon::Default);
         assert!(matches!(icon, Some(bevy::window::CursorIcon::Custom(
             bevy::window::CustomCursor::Image(cursor)
         )) if cursor.handle == skin && cursor.hotspot == (3, 5)));
         // Without the skin's cursor, this client's own arrow points with its
         // tip at the top left.
-        app.world_mut().resource_mut::<SkinArrow>().0 = None;
+        app.world_mut()
+            .resource_mut::<SkinCursors>()
+            .0
+            .remove(&SystemCursorIcon::Default);
         app.update();
         let (placed, image, own) = arrow(&mut app);
         assert_eq!(
@@ -652,6 +662,86 @@ mod tests {
             (Display::Flex, px(100), px(50), px(ARROW.x), px(ARROW.y))
         );
         assert_eq!(image, own);
+    }
+
+    #[test]
+    fn the_os_cursor_uses_the_skin_only_while_the_game_is_focused() {
+        use bevy::window::{CursorIcon, PrimaryWindow};
+        let mut app = crate::testing::app();
+        app.world_mut().spawn((
+            crate::inventory::cursor::Overlay,
+            Node::default(),
+            BackgroundColor::default(),
+        ));
+        app.insert_resource(SkinCursors(HashMap::from([(
+            SystemCursorIcon::Default,
+            SkinCursor {
+                image: Handle::default(),
+                size: Vec2::splat(32.0),
+                hotspot: (3, 5),
+            },
+        )])))
+        .add_systems(Update, crate::inventory::cursor::update);
+        let window = app
+            .world_mut()
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(app.world())
+            .unwrap();
+        for focused in [true, false, true] {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+            app.update();
+            let icon = app.world().get::<CursorIcon>(window).unwrap();
+            if focused {
+                assert!(matches!(icon, CursorIcon::Custom(_)));
+            } else {
+                assert_eq!(*icon, CursorIcon::default());
+            }
+        }
+        // A skin may supply some shapes and leave the others to the OS.
+        app.world_mut()
+            .spawn((crate::inventory::cursor::TextCursor, Interaction::Hovered));
+        app.update();
+        assert_eq!(
+            app.world().get::<CursorIcon>(window),
+            Some(&CursorIcon::System(SystemCursorIcon::Text))
+        );
+        for shape in [
+            SystemCursorIcon::EwResize,
+            SystemCursorIcon::NsResize,
+            SystemCursorIcon::NwseResize,
+            SystemCursorIcon::NeswResize,
+            SystemCursorIcon::Move,
+        ] {
+            app.world_mut()
+                .resource_mut::<crate::windows::DragState>()
+                .cursor = Some(shape);
+            app.update();
+            assert_eq!(
+                app.world().get::<CursorIcon>(window),
+                Some(&CursorIcon::System(shape))
+            );
+            app.world_mut().resource_mut::<SkinCursors>().0.insert(
+                shape,
+                SkinCursor {
+                    image: Handle::default(),
+                    size: Vec2::splat(24.0),
+                    hotspot: (10, 12),
+                },
+            );
+            app.update();
+            let expected = app
+                .world()
+                .resource::<SkinCursors>()
+                .native_icon(shape)
+                .unwrap();
+            assert_eq!(app.world().get::<CursorIcon>(window), Some(&expected));
+        }
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        app.update();
+        assert_eq!(
+            app.world().get::<CursorIcon>(window),
+            Some(&CursorIcon::default())
+        );
     }
 
     #[test]

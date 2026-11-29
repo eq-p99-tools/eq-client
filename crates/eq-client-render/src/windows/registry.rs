@@ -870,7 +870,7 @@ impl WindowId {
             },
             Self::ServerDialog => Description {
                 layer: Layer::Dialog,
-                closes_on_escape: false,
+                closes_on_escape: true,
                 persists: false,
                 ..floating(
                     "",

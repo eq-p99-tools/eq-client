@@ -32,6 +32,7 @@ const NO_SUCH_SET: u32 = 0xd0e;
 const NUMBERED_SETS: usize = 10;
 
 #[derive(Component)]
+#[require(crate::inventory::cursor::TextCursor)]
 pub(crate) struct NameField;
 
 impl Sets {

@@ -5,6 +5,8 @@ use bevy::prelude::Vec3;
 use eq_client_core::{SpawnKind, world::ClientWorld};
 use std::collections::BTreeSet;
 
+// Both limits are inferred for keyboard targeting. Titanium's exact search
+// radius and the size of its nearest/cycle candidate list remain unverified.
 const CATEGORY_REACH: f32 = 500.0;
 const CATEGORY_LIMIT: usize = 10;
 
