@@ -450,7 +450,7 @@ impl ChatState {
             return serde_json::Value::Null;
         };
         let owner = self.groups.owner();
-        let composition_window = if typing.composing && self.groups.active(owner).is_some() {
+        let owner_window = if self.groups.active(owner).is_some() {
             match owner {
                 WindowId::Chat => serde_json::json!({ "kind": "main" }),
                 WindowId::ChatGroup(slot) => {
@@ -463,7 +463,9 @@ impl ChatState {
         };
         serde_json::json!({
             "composing": typing.composing,
-            "composition_window": composition_window,
+            "composition_window": typing.composing.then_some(&owner_window),
+            "owner_window": owner_window,
+            "tell_recipient": self.groups.conversation(owner).map(|(peer, _)| peer),
             "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting
                 || typing.spell_search || typing.spell_search_claimed || typing.spell_set_name
                 || typing.rebinding || typing.editing_script || typing.creating_character,
@@ -1391,7 +1393,16 @@ pub(super) fn input(
         crate::clicks::Clicks<TabButton>,
         crate::clicks::Clicks<Latest>,
     ),
-    input_box: Query<(Entity, Ref<Interaction>, &InGroup), With<InputBox>>,
+    input_box: Query<
+        (
+            Entity,
+            Ref<Interaction>,
+            &InGroup,
+            Option<(&ComputedNode, &UiGlobalTransform)>,
+            Option<&InheritedVisibility>,
+        ),
+        With<InputBox>,
+    >,
     send: crate::clicks::Clicks<Send>,
     viewports: Query<(&ComputedNode, Option<&InGroup>), With<Viewport>>,
     (drag, messages): (
@@ -1416,17 +1427,25 @@ pub(super) fn input(
         state.hovered = false;
         return;
     }
-    let top = windows
+    let cursor = windows
         .single()
         .ok()
-        .and_then(Window::physical_cursor_position)
-        .and_then(|cursor| pointer.top_at(cursor));
-    state.hovered = drag.as_deref().is_some_and(TabDrag::dragging)
-        || top.is_some_and(|top| {
-            panels
-                .iter()
-                .any(|(panel, _)| pointer.descends_from(top, panel))
-        });
+        .and_then(Window::physical_cursor_position);
+    let top = cursor.and_then(|cursor| pointer.top_at(cursor));
+    let pointed_group = top.and_then(|hit| {
+        panels
+            .iter()
+            .find(|(panel, _)| pointer.descends_from(hit, *panel))
+            .map(|(_, marker)| group(marker))
+    });
+    state.hovered = drag.as_deref().is_some_and(TabDrag::dragging) || pointed_group.is_some();
+    if mouse.just_pressed(MouseButton::Left)
+        && let Some(id) = pointed_group
+    {
+        let previous = state.groups.owner();
+        state.groups.focus(id);
+        trace!(target: "eq_client_render::chat_focus", ?top, ?previous, owner = ?state.groups.owner(), "Chat frame pressed");
+    }
     // A click on the game, anywhere outside the chat window, acts as any
     // click does and gives the keyboard back to the game; the line keeps
     // what was typed, which Enter brings back (Titanium per Adam, 10-19;
@@ -1449,13 +1468,20 @@ pub(super) fn input(
     let clicked_editor = if let Some(top) = top.filter(|_| mouse.just_pressed(MouseButton::Left)) {
         input_box
             .iter()
-            .find(|(entity, ..)| pointer.descends_from(top, *entity))
+            .find(|(entity, _, marker, bounds, visibility)| {
+                pointer.descends_from(top, *entity)
+                    || (pointed_group == Some(marker.0)
+                        && visibility.is_none_or(|value| value.get())
+                        && bounds.is_some_and(|(node, transform)| {
+                            cursor.is_some_and(|at| node.contains_point(*transform, at))
+                        }))
+            })
     } else {
         input_box
             .iter()
-            .find(|(_, value, _)| value.is_changed() && **value == Interaction::Pressed)
+            .find(|(_, value, ..)| value.is_changed() && **value == Interaction::Pressed)
     };
-    if let Some((_, _, marker)) = clicked_editor
+    if let Some((_, _, marker, ..)) = clicked_editor
         && state.groups.focus(marker.0)
     {
         typing.composing = true;
@@ -3333,9 +3359,11 @@ mod tests {
         ui::ComputedStackIndex,
     };
 
-    #[test]
-    fn clicking_the_second_tell_editor_changes_the_recipient_before_enter() {
+    fn overlapping_tell_windows() -> (App, std::sync::mpsc::Receiver<ClientCommand>, Entity) {
+        use bevy::input::mouse::{MouseButtonInput, mouse_button_input_system};
         let (mut app, receiver) = slash_app(true);
+        app.add_message::<MouseButtonInput>()
+            .add_systems(PreUpdate, mouse_button_input_system);
         let peers = {
             let mut chat = app.world_mut().resource_mut::<ChatState>();
             chat.tells.enabled = true;
@@ -3353,8 +3381,32 @@ mod tests {
             .world_mut()
             .spawn((Window::default(), PrimaryWindow))
             .id();
-        for (peer, y) in peers.iter().zip([40.0, 100.0]) {
-            let panel = app.world_mut().spawn((Panel, InGroup(*peer))).id();
+        {
+            let mut chat = app.world_mut().resource_mut::<ChatState>();
+            chat.groups.focus(peers[0]);
+            chat.sync_draft_owner();
+            chat.draft.replace("draft for Ayla");
+        }
+        for ((peer, shift), stack) in peers
+            .iter()
+            .zip([Vec2::ZERO, Vec2::new(20., 11.)])
+            .zip([2, 6])
+        {
+            let panel = app
+                .world_mut()
+                .spawn((
+                    Panel,
+                    InGroup(*peer),
+                    crate::windows::Frame::default(),
+                    UiGlobalTransform::from_translation(Vec2::new(210., 101.) + shift),
+                    ComputedNode {
+                        size: Vec2::new(420., 202.),
+                        ..default()
+                    },
+                    ComputedStackIndex(stack),
+                    InheritedVisibility::VISIBLE,
+                ))
+                .id();
             app.world_mut()
                 .commands()
                 .entity(panel)
@@ -3371,36 +3423,88 @@ mod tests {
                 .unwrap();
             app.world_mut().entity_mut(entity).insert((
                 ComputedNode {
-                    size: Vec2::new(160.0, 24.0),
+                    size: Vec2::new(200.0, 24.0),
                     ..default()
                 },
-                UiGlobalTransform::from_translation(Vec2::new(100.0, y)),
-                ComputedStackIndex(5),
+                UiGlobalTransform::from_translation(Vec2::new(100.0, 175.) + shift),
+                ComputedStackIndex(stack + 1),
                 InheritedVisibility::VISIBLE,
             ));
             if Some(peer) == peers.first() {
                 app.world_mut()
                     .entity_mut(entity)
                     .insert(Interaction::Pressed);
+            } else {
+                // A skin surface in the same frame can be above the editor
+                // without being a child of its Button.
+                app.world_mut().spawn((
+                    crate::windows::KeepsPress,
+                    ChildOf(panel),
+                    ComputedNode {
+                        size: Vec2::new(95., 25.),
+                        ..default()
+                    },
+                    UiGlobalTransform::from_translation(Vec2::new(120., 186.)),
+                    ComputedStackIndex(stack + 2),
+                    InheritedVisibility::VISIBLE,
+                ));
             }
         }
-        for (y, peer) in [(40.0, "Ayla"), (100.0, "Bren"), (40.0, "Ayla")] {
-            app.world_mut()
-                .get_mut::<Window>(window)
-                .unwrap()
-                .set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, y)));
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.clear();
-            mouse.press(MouseButton::Left);
-            mouse.release(MouseButton::Left);
-            app.update();
+        (app, receiver, window)
+    }
+
+    fn press_tell_at(app: &mut App, window: Entity, x: f64, y: f64) {
+        use bevy::input::mouse::MouseButtonInput;
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_physical_cursor_position(Some(bevy::math::DVec2::new(x, y)));
+        for state in [
+            bevy::input::ButtonState::Pressed,
+            bevy::input::ButtonState::Released,
+        ] {
+            app.world_mut().write_message(MouseButtonInput {
+                button: MouseButton::Left,
+                state,
+                window,
+            });
+        }
+        app.update();
+    }
+
+    #[test]
+    fn clicking_the_second_tell_editor_changes_the_recipient_before_enter() {
+        for click_body_first in [false, true] {
+            let (mut app, receiver, window) = overlapping_tell_windows();
+            if click_body_first {
+                press_tell_at(&mut app, window, 22.0, 170.0);
+                let typing = app.world().resource::<crate::keys::Typing>();
+                let chat = app.world().resource::<ChatState>();
+                assert!(!typing.composing);
+                assert_eq!(chat.editor_line("reply"), "/tell Bren reply");
+            }
+            press_tell_at(&mut app, window, 75.0, 182.0);
+            let typing = app.world().resource::<crate::keys::Typing>();
+            assert!(typing.composing);
             let chat = app.world().resource::<ChatState>();
-            assert_eq!(chat.editor_line("reply"), format!("/tell {peer} reply"));
-            assert!(app.world().resource::<crate::keys::Typing>().composing);
-            app.world_mut()
-                .resource_mut::<ButtonInput<MouseButton>>()
-                .clear();
-            send_typed(&mut app, "reply");
+            assert_eq!(chat.editor_line("reply"), "/tell Bren reply");
+            assert_eq!(chat.input_report(Some(typing))["tell_recipient"], "Bren");
+            assert_eq!(chat.draft(), "");
+            for (code, key, text) in [
+                (KeyCode::KeyY, Key::Character("y".into()), Some("y".into())),
+                (KeyCode::KeyO, Key::Character("o".into()), Some("o".into())),
+                (KeyCode::Enter, Key::Enter, None),
+            ] {
+                app.world_mut().write_message(KeyboardInput {
+                    key_code: code,
+                    logical_key: key,
+                    text,
+                    window,
+                    repeat: false,
+                    state: bevy::input::ButtonState::Pressed,
+                });
+            }
+            app.update();
             let sent = match receiver.try_recv().unwrap() {
                 ClientCommand::SendChat(message)
                 | ClientCommand::SendChatInAdmission { message, .. } => message,
@@ -3409,11 +3513,15 @@ mod tests {
             assert_eq!(
                 sent,
                 OutboundChat::Tell {
-                    recipient: peer.into(),
-                    message: "reply".into()
+                    recipient: "Bren".into(),
+                    message: "yo".into()
                 }
             );
             assert!(receiver.try_recv().is_err());
+            press_tell_at(&mut app, window, 10.0, 175.0);
+            let chat = app.world().resource::<ChatState>();
+            assert_eq!(chat.editor_line("reply"), "/tell Ayla reply");
+            assert_eq!(chat.draft(), "draft for Ayla");
         }
     }
 
@@ -3469,6 +3577,8 @@ mod tests {
             serde_json::json!({
                 "composing": false,
                 "composition_window": null,
+                "owner_window": { "kind": "main" },
+                "tell_recipient": null,
                 "other_text_input_active": false,
             })
         );

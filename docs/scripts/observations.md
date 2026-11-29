@@ -9,6 +9,8 @@ it does not change input routing. Its JSON value is null if the `Typing`
 resource is absent. Otherwise it has:
 
 - `composing`: the actual boolean chat-composition flag.
+- `owner_window` identifies the active chat group even while its editor is closed.
+- `tell_recipient` gives the peer of the active tell window, or null for ordinary chat.
 - `composition_window`: null when not composing or no active chat group is
   resolved; otherwise `{"kind":"main"}` or
   `{"kind":"detached","slot":N}`, where N is the local u8 group slot.
