@@ -481,7 +481,7 @@ fn display(
                 .catalog
                 .iter()
                 .flat_map(|catalog| {
-                    catalog.offers.iter().map(|offer| {
+                    catalog.offers.iter().map(move |offer| {
                         entry(
                             Purchase::Points(Action::BuyAdventure {
                                 merchant: catalog.merchant,
