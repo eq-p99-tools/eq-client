@@ -145,3 +145,68 @@ fn reset_position(world: &mut World, entity: Entity) {
     }
     world.entity_mut(entity).remove::<crate::skinned::Drawn>();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ui::ComputedStackIndex;
+
+    #[test]
+    fn only_enabled_secondary_clicks_on_the_frame_open_its_menu() {
+        let mut app = crate::testing::app();
+        app.init_resource::<ContextMenu>()
+            .add_systems(Update, input);
+        let size = Vec2::splat(100.0);
+        let surface = || {
+            (
+                ComputedNode {
+                    size,
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                UiGlobalTransform::default(),
+            )
+        };
+        let frame = app
+            .world_mut()
+            .spawn((WindowId::Inventory, Frame::default(), surface()))
+            .id();
+        app.world_mut().entity_mut(frame).insert(DragHandle(frame));
+        let w = app.world_mut();
+        w.query::<&mut Window>()
+            .single_mut(w)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::splat(10.0)));
+        let right_click = |app: &mut App| {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.reset_all();
+            mouse.press(MouseButton::Right);
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .reset_all();
+        };
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .context_menus = false;
+        right_click(&mut app);
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .context_menus = true;
+        let control = app
+            .world_mut()
+            .spawn((Button, surface(), ComputedStackIndex(42)))
+            .id();
+        right_click(&mut app);
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+        app.world_mut().despawn(control);
+        right_click(&mut app);
+        assert!(app.world().resource::<ContextMenu>().is_open());
+        *app.world_mut().resource_mut::<Escape>() = Escape::ContextMenu;
+        app.update();
+        assert!(!app.world().resource::<ContextMenu>().is_open());
+    }
+}
