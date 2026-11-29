@@ -140,8 +140,15 @@ impl Window {
         clippy::cast_possible_truncation,
         reason = "nonnegative bounded particle counts"
     )]
-    fn births(&mut self, now: f32, emission: ActorEmission, density: f32) -> usize {
-        if now < self.first || now >= self.end {
+    fn births(&mut self, now: f32, step: f32, emission: ActorEmission, density: f32) -> usize {
+        if now < self.first {
+            return 0;
+        }
+        // Some installed hit effects request just 1 ms and only an initial
+        // batch. A rendered frame crossing that marker still gives the batch
+        // its one turn. A missed window older than this frame stays expired.
+        let crossed = self.initial && now - step <= self.first;
+        if now >= self.end && !crossed {
             return 0;
         }
         let interval = tick_interval(emission, density);
@@ -457,7 +464,7 @@ fn step_item(
                 true
             });
     if floor && let Some(window) = item.window.as_mut() {
-        let count = window.births(frame.now, item.emission, frame.rate);
+        let count = window.births(frame.now, frame.dt, item.emission, frame.rate);
         spray.particles.burst(&spray.emitter, position, count, room);
     }
     if spray.particles.len() > 0 || spray.drawn.is_some() {
@@ -506,7 +513,7 @@ mod tests {
                 .window
                 .as_mut()
                 .unwrap()
-                .births(now, spray.emission, 1.0)
+                .births(now, 0.01, spray.emission, 1.0)
         };
         assert_eq!(births(&mut attack, 1.49), 0);
         assert_eq!(births(&mut attack, 1.50), 3);
@@ -528,6 +535,20 @@ mod tests {
         cast.action(3.0, play("T04", 0.0));
         assert_eq!(births(&mut cast, 3.0), 3);
         assert_eq!(births(&mut cast, 3.25), 0);
+    }
+
+    #[test]
+    fn a_frame_crossing_a_subframe_attack_emits_the_initial_batch_once() {
+        let emission = ActorEmission {
+            initial: 15,
+            ..ActorEmission::default()
+        };
+        let mut burst = Window::new(1.2, 1.201);
+        assert_eq!(burst.births(1.19, 0.03, emission, 1.0), 0);
+        assert_eq!(burst.births(1.22, 0.03, emission, 1.0), 15);
+        assert_eq!(burst.births(1.23, 0.03, emission, 1.0), 0);
+        let mut missed = Window::new(1.2, 1.201);
+        assert_eq!(missed.births(1.4, 0.1, emission, 1.0), 0);
     }
 
     fn scene() -> (World, Entity) {
