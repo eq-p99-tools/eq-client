@@ -1999,6 +1999,7 @@ mod tests {
                 positions: &[[0.0; 3]; 3],
                 normals: &[],
                 bones,
+                influences: None,
             }
         }
         let mut meshes = Assets::<Mesh>::default();

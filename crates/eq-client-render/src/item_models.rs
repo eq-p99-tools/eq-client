@@ -178,7 +178,7 @@ fn build(
         if primitives.iter().enumerate().any(|(index, (mesh, _))| {
             meshes
                 .get_mut(mesh)
-                .and_then(|mesh| super::character::bind(mesh, asset.skin(index)?))
+                .and_then(|mut mesh| super::character::bind(&mut mesh, asset.skin(index)?))
                 .is_none()
         }) {
             return None;
