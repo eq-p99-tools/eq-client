@@ -27,6 +27,12 @@ pub(crate) enum Act {
     /// Switches between borderless fullscreen and the previous windowed bounds.
     Fullscreen,
     TargetSelf,
+    TargetParty(u8),
+    NearestPlayer,
+    NearestNpc,
+    CyclePlayers,
+    CycleNpcs,
+    LastTarget,
     ClearTarget,
     CloseTopWindow,
     TargetNext,
@@ -117,6 +123,12 @@ impl Act {
             Self::Toggle(window) => return format!("{window:?} Window"),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
+            Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
+            Self::NearestPlayer => "Target Nearest Player",
+            Self::NearestNpc => "Target Nearest NPC",
+            Self::CyclePlayers => "Cycle Player Targets",
+            Self::CycleNpcs => "Cycle NPC Targets",
+            Self::LastTarget => "Toggle Last Two Targets",
             Self::ClearTarget => "Clear Target",
             Self::CloseTopWindow => "Close Top Window",
             Self::TargetNext => "Target Next",
@@ -168,9 +180,16 @@ impl Act {
     pub(crate) const fn group(self) -> KeyGroup {
         match self {
             Self::Toggle(_) | Self::Fullscreen | Self::CloseTopWindow => KeyGroup::Ui,
-            Self::TargetSelf | Self::TargetNext | Self::TargetPrevious | Self::ClearTarget => {
-                KeyGroup::Target
-            }
+            Self::TargetSelf
+            | Self::TargetParty(_)
+            | Self::NearestPlayer
+            | Self::NearestNpc
+            | Self::CyclePlayers
+            | Self::CycleNpcs
+            | Self::LastTarget
+            | Self::TargetNext
+            | Self::TargetPrevious
+            | Self::ClearTarget => KeyGroup::Target,
             Self::Consider | Self::Hail | Self::Attack | Self::Loot | Self::Trade | Self::Use => {
                 KeyGroup::Commands
             }
@@ -313,7 +332,10 @@ impl Default for KeyMap {
 /// separate sit/stand are extensions. Camera-relative native commands use
 /// modifiers that this client's held movement currently ignores, so their
 /// equivalence is not established and no substitute W/A/S/D keys are added.
-const UNBOUND: [Act; 19] = [
+const UNBOUND: [Act; 22] = [
+    Act::CyclePlayers,
+    Act::CycleNpcs,
+    Act::LastTarget,
     // Escape already owns the ordered UI/target action by default. Separate
     // bindings let the player go directly to either operation (199/200).
     Act::ClearTarget,
@@ -378,6 +400,9 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::SitStand => Act::SitStand,
         Command::Use => Act::Use,
         Command::TargetSelf => Act::TargetSelf,
+        Command::TargetParty(place) => Act::TargetParty(place),
+        Command::NearestPlayer => Act::NearestPlayer,
+        Command::NearestNpc => Act::NearestNpc,
         Command::TargetNext => Act::TargetNext,
         // This client keeps eight gems.
         Command::Gem(gem) if gem < 8 => Act::Gem(gem),
