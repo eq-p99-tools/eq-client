@@ -8,6 +8,7 @@ mod carrier_walls;
 mod choices;
 mod falls;
 mod flight;
+pub mod frame;
 mod ground;
 pub use ground::GroundMotion;
 mod headroom;
