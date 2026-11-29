@@ -261,22 +261,40 @@ mod tests {
         );
         let rig = shape.rig.as_ref().unwrap();
         assert_eq!(binds.get(&rig.inverse_bindposes).unwrap().len(), 9);
-        assert!(shape.primitives.iter().any(|(handle, _)| {
-            let mesh = meshes.get(handle).unwrap();
-            matches!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT),
-                Some(VertexAttributeValues::Float32x4(weights))
-                if weights.iter().any(|vertex| vertex[1] > 0.0))
-        }));
-        let bone = shape
+        // This hinged item assigns each vertex to one of several joints.
+        let assigned: std::collections::HashSet<_> = shape
+            .primitives
+            .iter()
+            .flat_map(|(handle, _)| {
+                let mesh = meshes.get(handle).unwrap();
+                let Some(VertexAttributeValues::Uint16x4(joints)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                else {
+                    panic!("missing joint attributes");
+                };
+                joints.iter().map(|vertex| vertex[0])
+            })
+            .collect();
+        assert!(assigned.len() > 1);
+        let bones: Vec<_> = shape
             .actor_emitters
             .iter()
-            .find_map(|row| row.bone)
-            .unwrap();
+            .filter(|row| {
+                matches!(
+                    row.timing,
+                    eq_client_assets::items::ActorTiming::Animation { clip: "T04", .. }
+                )
+            })
+            .filter_map(|row| row.bone)
+            .collect();
         let length = rig.asset.clip_seconds("T04").unwrap();
         let start = rig.asset.joints("T04", 0.0, false);
-        let moved = (1..=4).any(|step| {
-            let at = length * f32::from(step as u16) / 5.0;
-            !rig.asset.joints("T04", at, false)[bone].abs_diff_eq(start[bone], 0.001)
+        let moved = (1_u16..=4).any(|step| {
+            let at = length * f32::from(step) / 5.0;
+            let posed = rig.asset.joints("T04", at, false);
+            bones
+                .iter()
+                .any(|&bone| !posed[bone].abs_diff_eq(start[bone], 0.001))
         });
         assert!(moved);
     }
