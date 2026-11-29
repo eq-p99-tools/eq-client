@@ -148,13 +148,13 @@ impl ChatState {
     fn sync_draft_owner(&mut self) {
         let owner = self.groups.owner();
         let peer = self.groups.is_conversation(owner).then_some(owner);
-        if peer != self.draft_peer {
-            let next = self.parked_drafts.remove(&peer).unwrap_or_default();
+        if peer != self.tells.draft_peer {
+            let next = self.tells.drafts.remove(&peer).unwrap_or_default();
             let previous = std::mem::replace(&mut self.draft, next);
             if !previous.text().is_empty() {
-                self.parked_drafts.insert(self.draft_peer, previous);
+                self.tells.drafts.insert(self.tells.draft_peer, previous);
             }
-            self.draft_peer = peer;
+            self.tells.draft_peer = peer;
         }
     }
 
@@ -164,8 +164,8 @@ impl ChatState {
         }
         self.groups.close(id);
         self.sync_draft_owner();
-        self.parked_drafts.remove(&Some(id));
-        self.tell_views.remove(&id);
+        self.tells.drafts.remove(&Some(id));
+        self.tells.views.remove(&id);
         self.recall.retain(|window| window != id);
     }
 
@@ -175,14 +175,14 @@ impl ChatState {
         }
         self.groups.close_tells();
         self.sync_draft_owner();
-        self.parked_drafts.clear();
-        self.tell_views.clear();
+        self.tells.drafts.clear();
+        self.tells.views.clear();
         self.recall.retain(|id| self.groups.contains(id));
     }
 
     fn view_mut(&mut self, id: WindowId, tab: ChatTab) -> &mut TabView {
         if self.groups.conversation(id).is_some() {
-            self.tell_views.entry(id).or_default()
+            self.tells.views.entry(id).or_default()
         } else {
             self.views.entry(tab).or_default()
         }
@@ -190,7 +190,7 @@ impl ChatState {
 
     fn view(&self, id: WindowId, tab: ChatTab) -> TabView {
         if self.groups.conversation(id).is_some() {
-            self.tell_views.get(&id)
+            self.tells.views.get(&id)
         } else {
             self.views.get(&tab)
         }
@@ -222,6 +222,14 @@ impl Default for TabView {
         }
     }
 }
+#[derive(Default)]
+struct TellWindows {
+    enabled: bool,
+    views: BTreeMap<WindowId, TabView>,
+    // Ordinary tabs share the main draft. A conversation owns its own draft.
+    draft_peer: Option<WindowId>,
+    drafts: BTreeMap<Option<WindowId>, draft::Draft>,
+}
 #[derive(Resource, Default)]
 pub(super) struct ChatState {
     script_requests: ScriptRequests,
@@ -232,11 +240,7 @@ pub(super) struct ChatState {
     /// The smaller admission-scoped index exposed in script reports.
     script_link_messages: VecDeque<(u64, u64)>,
     pub(crate) groups: Groups,
-    tell_windows: bool,
-    tell_views: BTreeMap<WindowId, TabView>,
-    // Ordinary tabs share the main draft. A private conversation owns its own draft.
-    draft_peer: Option<WindowId>,
-    parked_drafts: BTreeMap<Option<WindowId>, draft::Draft>,
+    tells: TellWindows,
     views: BTreeMap<ChatTab, TabView>,
     pub hovered: bool,
     /// A `/target Name` request waiting for target selection to resolve it.
@@ -546,7 +550,7 @@ impl ChatState {
                 self.hear_tongue(&mut line, world, &sender);
             }
         }
-        if self.tell_windows
+        if self.tells.enabled
             && let Some(peer) = tell_peer(&line)
         {
             self.groups
@@ -588,7 +592,7 @@ impl ChatState {
         self.received_links.clear();
         self.script_link_messages.clear();
         self.draft.demote_links();
-        for draft in self.parked_drafts.values_mut() {
+        for draft in self.tells.drafts.values_mut() {
             draft.demote_links();
         }
         self.recall.demote_links();
@@ -712,10 +716,7 @@ impl ChatState {
             received_links: _,
             script_link_messages: _,
             groups: _,
-            tell_windows: _,
-            tell_views: _,
-            draft_peer: _,
-            parked_drafts: _,
+            tells: _,
             views: _,
             hovered: _,
             log_toggle: _,
@@ -1759,9 +1760,9 @@ pub(super) fn follow_options(
     options: Res<super::options::OptionsState>,
     mut state: ResMut<ChatState>,
 ) {
-    if state.tell_windows != options.options.tell_windows {
-        state.tell_windows = options.options.tell_windows;
-        if !state.tell_windows {
+    if state.tells.enabled != options.options.tell_windows {
+        state.tells.enabled = options.options.tell_windows;
+        if !state.tells.enabled {
             state.close_tells();
         }
     }
@@ -1860,7 +1861,7 @@ pub(super) fn refresh(
     let ChatState {
         groups,
         views,
-        tell_views,
+        tells,
         ..
     } = &mut *state;
     for (_, _, _, marker, node) in &contents {
@@ -1869,7 +1870,7 @@ pub(super) fn refresh(
         }
         let id = group(marker);
         if groups.conversation(id).is_some() {
-            let view = tell_views.entry(id).or_default();
+            let view = tells.views.entry(id).or_default();
             if view.follow {
                 view.seen = revision;
             }
@@ -3325,8 +3326,13 @@ mod tests {
     #[test]
     fn tell_windows_separate_recipients_drafts_and_session_state() {
         let online = OnlineState::new(true);
-        let mut chat = ChatState::default();
-        chat.tell_windows = true;
+        let mut chat = ChatState {
+            tells: TellWindows {
+                enabled: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         chat.draft.replace("ordinary draft");
         for name in ["Ayla", "Bren", "ayla"] {
             let mut line = system_line(Said::official("hello"));

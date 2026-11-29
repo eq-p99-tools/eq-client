@@ -287,23 +287,8 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
             _ => hot_button(id).map_or(Does::Nothing, Does::HotButton),
         });
     }
-    match (owner, id) {
-        (WindowId::AdvancedDisplay, id) => {
-            return Some(option_checkbox(id).map_or(Does::Nothing, Does::Option));
-        }
-        (WindowId::LoadSkin, "INIButton") => {
-            return Some(Does::Option(
-                eq_client_core::options::Toggle::KeepSkinLayout,
-            ));
-        }
-        (WindowId::LoadSkin, "LoadButton") => {
-            return Some(Does::SkinBrowser(crate::skin::browser::Action::Apply));
-        }
-        (WindowId::Book, "LeftButton") => return Some(Does::TurnsPage(false)),
-        (WindowId::Book, "RightButton") => return Some(Does::TurnsPage(true)),
-        // Both bank windows name it so (skin reads R10, R10b).
-        (WindowId::Bank, "ChangeButton") => return Some(Does::ChangesCoins),
-        _ => (),
+    if let Some(button) = dialog_button(owner, id) {
+        return Some(button);
     }
     if owner == WindowId::Quantity {
         return Some(match id {
@@ -347,6 +332,22 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
             _ => return None,
         },
         _ => Does::Nothing,
+    })
+}
+
+fn dialog_button(owner: WindowId, id: &str) -> Option<Does> {
+    Some(match (owner, id) {
+        (WindowId::AdvancedDisplay, id) => option_checkbox(id).map_or(Does::Nothing, Does::Option),
+        (WindowId::LoadSkin, "INIButton") => {
+            Does::Option(eq_client_core::options::Toggle::KeepSkinLayout)
+        }
+        (WindowId::LoadSkin, "LoadButton") => {
+            Does::SkinBrowser(crate::skin::browser::Action::Apply)
+        }
+        (WindowId::Book, "LeftButton") => Does::TurnsPage(false),
+        (WindowId::Book, "RightButton") => Does::TurnsPage(true),
+        (WindowId::Bank, "ChangeButton") => Does::ChangesCoins,
+        _ => return None,
     })
 }
 

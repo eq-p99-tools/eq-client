@@ -18,7 +18,7 @@ pub(super) struct Group {
 /// A tab appears in exactly one group. The main dock always has a frame.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Groups {
-    groups: BTreeMap<WindowId, Group>,
+    frames: BTreeMap<WindowId, Group>,
     owner: WindowId,
     conversations: BTreeMap<WindowId, (String, u64)>,
 }
@@ -33,7 +33,7 @@ pub(super) enum Insert {
 impl Default for Groups {
     fn default() -> Self {
         Self {
-            groups: BTreeMap::from([(
+            frames: BTreeMap::from([(
                 MAIN,
                 Group {
                     tabs: ChatTab::ALL.to_vec(),
@@ -73,7 +73,7 @@ impl Groups {
             return;
         };
         self.conversations.insert(id, (peer.to_owned(), first));
-        self.groups.insert(
+        self.frames.insert(
             id,
             Group {
                 tabs: vec![ChatTab::Tell],
@@ -87,7 +87,7 @@ impl Groups {
     }
 
     pub(super) fn close_tells(&mut self) {
-        self.groups
+        self.frames
             .retain(|id, _| !self.conversations.contains_key(id));
         if self.conversations.contains_key(&self.owner) {
             self.owner = MAIN;
@@ -96,15 +96,15 @@ impl Groups {
     }
 
     pub(super) fn get(&self, id: WindowId) -> Option<&Group> {
-        self.groups.get(&id)
+        self.frames.get(&id)
     }
 
     pub(crate) fn contains(&self, id: WindowId) -> bool {
-        self.groups.contains_key(&id)
+        self.frames.contains_key(&id)
     }
 
     pub(crate) fn detached(&self) -> impl Iterator<Item = WindowId> + '_ {
-        self.groups.keys().copied().filter(|id| *id != MAIN)
+        self.frames.keys().copied().filter(|id| *id != MAIN)
     }
 
     pub(super) const fn owner(&self) -> WindowId {
@@ -124,7 +124,7 @@ impl Groups {
     }
 
     pub(super) fn select(&mut self, id: WindowId, tab: ChatTab) {
-        if let Some(group) = self.groups.get_mut(&id)
+        if let Some(group) = self.frames.get_mut(&id)
             && group.tabs.contains(&tab)
         {
             group.active = Some(tab);
@@ -149,7 +149,7 @@ impl Groups {
         {
             return;
         }
-        let Some(group) = self.groups.get_mut(&source) else {
+        let Some(group) = self.frames.get_mut(&source) else {
             return;
         };
         let Some(index) = group.tabs.iter().position(|other| *other == tab) else {
@@ -159,7 +159,7 @@ impl Groups {
         if group.active == Some(tab) {
             group.active = group.tabs.get(index).or_else(|| group.tabs.last()).copied();
         }
-        let destination = self.groups.get_mut(&to).expect("validated destination");
+        let destination = self.frames.get_mut(&to).expect("validated destination");
         let index = anchor
             .and_then(|anchor| destination.tabs.iter().position(|other| *other == anchor))
             .map_or(destination.tabs.len(), |index| {
@@ -168,8 +168,8 @@ impl Groups {
         destination.tabs.insert(index, tab);
         destination.active = Some(tab);
         self.owner = to;
-        if source != MAIN && self.groups[&source].tabs.is_empty() {
-            self.groups.remove(&source);
+        if source != MAIN && self.frames[&source].tabs.is_empty() {
+            self.frames.remove(&source);
         }
     }
 
@@ -189,7 +189,7 @@ impl Groups {
         let id = (1..=limit)
             .map(WindowId::ChatGroup)
             .find(|id| !self.contains(*id))?;
-        self.groups.insert(id, Group::default());
+        self.frames.insert(id, Group::default());
         self.move_tab(source, tab, id, Insert::End);
         Some(id)
     }
@@ -199,7 +199,7 @@ impl Groups {
         if id == MAIN {
             return;
         }
-        let Some(group) = self.groups.remove(&id) else {
+        let Some(group) = self.frames.remove(&id) else {
             return;
         };
         if self.conversations.remove(&id).is_some() {
@@ -208,7 +208,7 @@ impl Groups {
             }
             return;
         }
-        let main = self.groups.get_mut(&MAIN).expect("permanent main dock");
+        let main = self.frames.get_mut(&MAIN).expect("permanent main dock");
         main.tabs.extend(group.tabs);
         if self.owner == id || main.active.is_none() {
             main.active = group.active;
@@ -220,7 +220,7 @@ impl Groups {
 
     /// Appends arrangement records to the same profile file as the placements.
     pub(crate) fn write(&self, text: &mut String) {
-        for (id, group) in &self.groups {
+        for (id, group) in &self.frames {
             if self.conversations.contains_key(id) {
                 continue;
             }
@@ -281,7 +281,7 @@ impl Groups {
                 .expect("all tabs are assigned")
         };
         Self {
-            groups,
+            frames: groups,
             owner,
             conversations: BTreeMap::new(),
         }
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(layout.active(MAIN), Some(ChatTab::Auction));
         assert_eq!(
             layout
-                .groups
+                .frames
                 .values()
                 .map(|group| group.tabs.len())
                 .sum::<usize>(),
