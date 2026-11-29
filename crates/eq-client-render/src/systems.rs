@@ -787,7 +787,7 @@ mod tests {
                     .expect("the frame's schedule exists")
                     .initialize(world)
                     .err()
-                    .map(|error| error.to_string())
+                    .map(|error| format!("{error}"))
             });
         assert_eq!(refused, None, "the frame's schedule has no order");
     }
