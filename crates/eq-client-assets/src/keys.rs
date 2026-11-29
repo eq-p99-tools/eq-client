@@ -96,6 +96,12 @@ pub enum Command {
     Use,
     /// Targets the player themselves.
     TargetSelf,
+    /// Targets a member of the group by their displayed place, from zero.
+    TargetParty(u8),
+    /// Targets the closest eligible player.
+    NearestPlayer,
+    /// Targets the closest eligible NPC.
+    NearestNpc,
     /// Targets the next spawn (the order is unread, 6.361).
     TargetNext,
     /// Casts the spell in this gem, from 0.
@@ -325,14 +331,14 @@ pub const TITANIUM: &[DefaultKey] = &[
     alternate(Command::ZoomOut, 0xd3),
     primary(Command::CycleView, 0x43),
     primary(Command::Fullscreen, 0x44),
-    reserved(25, false, 0x3c, 0),
-    reserved(26, false, 0x3d, 0),
-    reserved(27, false, 0x3e, 0),
-    reserved(28, false, 0x3f, 0),
-    reserved(29, false, 0x40, 0),
-    reserved(30, false, 0x41, 0),
-    reserved(32, false, 0x42, 0),
-    reserved(32, true, 0x29, 0),
+    primary(Command::TargetParty(0), 0x3c),
+    primary(Command::TargetParty(1), 0x3d),
+    primary(Command::TargetParty(2), 0x3e),
+    primary(Command::TargetParty(3), 0x3f),
+    primary(Command::TargetParty(4), 0x40),
+    primary(Command::NearestPlayer, 0x41),
+    primary(Command::NearestNpc, 0x42),
+    alternate(Command::NearestNpc, 0x29),
     reserved(34, false, 0x57, 0),
     reserved(124, false, 0x13, 0),
     reserved(125, false, 0x0f, 0),
