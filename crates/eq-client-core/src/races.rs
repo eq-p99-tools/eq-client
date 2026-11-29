@@ -1,13 +1,12 @@
-//! Which classic model draws a race: the three-letter code its skeleton and
+//! Which installed model draws a race: the three-letter code its skeleton and
 //! meshes are named by in the client's character archives, such as `QCM` for
 //! a male Qeynos citizen (`QCM_HS_DEF`). A zone's own archive
 //! (`qeytoqrg_chr.s3d`) or the global ones hold each model; the race numbers
 //! are the servers' (`EQEmu` common/races.h).
 
 /// Per race: its male, female and neuter models, empty where it has none.
-/// Covers the playable races and the creatures of the classic, Kunark and
-/// Velious zones.
-const MODELS: [(u32, [&str; 3]); 181] = [
+/// Covers the classic roster and the later models verified in Titanium.
+const MODELS: [(u32, [&str; 3]); 184] = [
     (1, ["HUM", "HUF", ""]),
     (2, ["BAM", "BAF", ""]),
     (3, ["ERM", "ERF", ""]),
@@ -190,6 +189,11 @@ const MODELS: [(u32, [&str; 3]); 181] = [
     (330, ["FRM", "FRF", ""]),    // Froglok (player)
     // A later skeleton, which classic clients draw as the original.
     (367, ["", "", "SKE"]),
+    // The installed Titanium model registration at 0x48eb65, 0x48eea1
+    // and 0x48efd0 ties each race to its skeletal EQG asset.
+    (407, ["", "", "MUR"]), // Lightning Warrior
+    (457, ["", "", "CWG"]), // Clockwork Gnome
+    (472, ["", "", "CWR"]), // Clockwork Boar
 ];
 
 /// A playable race's name, as `/who` shows it.
@@ -343,5 +347,12 @@ mod tests {
                 .iter()
                 .all(|(_, codes)| codes.iter().any(|code| code.len() == 3))
         );
+    }
+}
+#[test]
+fn titanium_eqg_actor_races_choose_their_registered_model() {
+    for (race, code) in [(407, "MUR"), (457, "CWG"), (472, "CWR")] {
+        assert_eq!(model(race, 2), Some(code));
+        assert!(drawn(race));
     }
 }
