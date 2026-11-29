@@ -10,6 +10,7 @@
 //! stack toggles any window, and a raid invitation opens it (inferred: the
 //! installed line for one points the player to its Accept button).
 use super::{
+    Slot,
     hud::messages::Messages,
     online::OnlineState,
     outbox::Outbox,
@@ -19,7 +20,7 @@ use super::{
 use bevy::prelude::*;
 use eq_client_core::{
     ClientCommand,
-    raid::RaidMember,
+    raid::{RaidCommand, RaidMember},
     world::{ClientWorld, Raid, RaidRank},
 };
 
@@ -48,6 +49,29 @@ pub(crate) struct RaidRows {
 #[derive(Resource, Default)]
 pub(crate) struct RaidChoice(pub(crate) Option<String>);
 
+/// The Raid window's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<RaidChoice>();
+}
+
+/// Registers the Raid window: an invitation opens it, its buttons act, and
+/// its lists are filled while it shows.
+pub(crate) struct RaidPlugin;
+
+impl Plugin for RaidPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                window.in_set(Slot::Answers),
+                buttons.in_set(Slot::Buttons),
+                fill.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
+
 /// A row of a Raid window list, which a click chooses: the member it shows,
 /// and its list and place from the top.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -74,26 +98,21 @@ pub(crate) enum RaidAction {
 impl RaidAction {
     /// The command it sends, for the member chosen. With no member chosen,
     /// a command that needs one names no one, and the session says so.
-    fn command(self, chosen: Option<&str>, session_id: u64) -> ClientCommand {
+    fn command(self, chosen: Option<&str>) -> RaidCommand {
         let name = || chosen.unwrap_or_default().to_owned();
         match self {
             Self::Disband => match chosen {
-                Some(name) => ClientCommand::RaidRemove {
-                    session_id,
+                Some(name) => RaidCommand::Remove {
                     name: name.to_owned(),
                 },
-                None => ClientCommand::RaidLeave { session_id },
+                None => RaidCommand::Leave,
             },
-            Self::Lock(locked) => ClientCommand::RaidLock { session_id, locked },
-            Self::Move(group) => ClientCommand::RaidMove {
-                session_id,
+            Self::Lock(locked) => RaidCommand::Lock { locked },
+            Self::Move(group) => RaidCommand::Move {
                 name: name(),
                 group,
             },
-            Self::MakeLeader => ClientCommand::RaidMakeLeader {
-                session_id,
-                name: name(),
-            },
+            Self::MakeLeader => RaidCommand::MakeLeader { name: name() },
         }
     }
 }
@@ -274,7 +293,9 @@ pub(crate) fn buttons(
     }
     for action in actions.iter() {
         let chosen = choice.0.as_deref();
-        let _ = outbox.post(world, |stamp| action.command(chosen, stamp.session_id));
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Raid(stamp.on(action.command(chosen)))
+        });
     }
 }
 
@@ -394,7 +415,7 @@ mod tests {
         press(&mut app, disband);
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::RaidLeave { .. })
+            Ok(ClientCommand::Raid(stamped)) if stamped.command == RaidCommand::Leave
         ));
         press(&mut app, row);
         assert_eq!(
@@ -404,12 +425,14 @@ mod tests {
         press(&mut app, first_group);
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::RaidMove { name, group: Some(0), .. }) if name == "Friend"
+            Ok(ClientCommand::Raid(stamped))
+                if stamped.command == RaidCommand::Move { name: "Friend".into(), group: Some(0) }
         ));
         press(&mut app, disband);
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::RaidRemove { name, .. }) if name == "Friend"
+            Ok(ClientCommand::Raid(stamped))
+                if stamped.command == RaidCommand::Remove { name: "Friend".into() }
         ));
         // A member who left is no longer chosen.
         news(

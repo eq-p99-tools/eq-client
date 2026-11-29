@@ -137,6 +137,26 @@ and world-to-label and gauge updates in
 `skinned::presentation`. The crate root composes startup and the shared scene.
 These modules keep their helpers internal rather than expanding the public API.
 
+A feature registers itself. Its module holds a `Plugin` that adds its state
+and its systems, and each system joins a `Slot` of the frame: `Answers` and
+`Buttons` in `Stage::Input`, and `Opening`, `Frames` and `Fill` in
+`Stage::Present`. Systems in one slot run in no order among themselves, and
+`systems::configure_stages` places each slot between the same neighbors its
+group has in the listing. A new window therefore adds one plugin to
+`systems::features` and no line to the listing or to the resource list; a
+feature whose state the windows' tests need also lists its `state` function in
+`systems::FEATURE_STATE`. A system that must run before or after a named
+system keeps its place in the listing. The raid, reading, tracking, tradeskill
+and training windows register this way; the rest of the listing moves a
+feature at a time. A test builds the frame's schedule with every plugin, so an
+edge that contradicts the listing fails there.
+
+The decisions a movement frame makes before it reads a direction live in
+`eq-client-core::movement::frame` as functions of plain facts: whether the
+frame runs at all (`entry`) and the autorun latch after the frame's presses
+(`autorun`). `motion::input` gathers the facts and applies the verdict. The
+rest of that system moves the same way, a phase at a time.
+
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position
 updates or gravity. Zone/session changes reset the view. `keys::bindings` owns

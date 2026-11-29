@@ -24,12 +24,9 @@ use std::{
     time::Instant,
 };
 
-/// What a command must carry: the admission it was made in, and when.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stamp {
-    pub session_id: u64,
-    pub created: Instant,
-}
+/// What a command must carry: the admission it was made in, and when. A
+/// feature's command group goes out under it whole (`stamp.on(command)`).
+pub(crate) use eq_client_core::stamp::Stamp;
 
 /// Why a command did not leave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

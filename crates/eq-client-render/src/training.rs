@@ -5,6 +5,7 @@
 //! decides what may be practiced; this module keeps the window with the
 //! world's training.
 use crate::{
+    Slot,
     online::OnlineState,
     outbox::Outbox,
     theme,
@@ -28,6 +29,29 @@ pub(crate) fn is_guildmaster(class: Option<u8>) -> bool {
 /// The skill chosen in the Training window's list, which Train practices.
 #[derive(Resource, Default)]
 pub(crate) struct Chosen(pub(crate) Option<TrainingSubject>);
+
+/// The Training window's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Chosen>();
+}
+
+/// Registers the Training window: the guildmaster's answer opens it, its
+/// buttons act, and its list is filled while it shows.
+pub(crate) struct TrainingPlugin;
+
+impl Plugin for TrainingPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                buttons.in_set(Slot::Buttons),
+                window.in_set(Slot::Opening),
+                fill.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
 
 /// The Training window's Train button.
 #[derive(Component)]

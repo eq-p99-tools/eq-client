@@ -24,8 +24,8 @@ pub use scene_collision::{
 };
 use scene_collision::{TerrainSurface, collision_triangles, collision_world, object_transform};
 pub use spell_provider::SightProvider;
-pub(crate) use systems::Stage;
-use systems::{init_presentation, install_overlays, schedule};
+pub(crate) use systems::{Slot, Stage};
+use systems::{features, init_presentation, install_overlays, schedule};
 
 #[cfg(test)]
 use bevy::input::mouse::MouseMotion;
@@ -603,6 +603,7 @@ pub fn run(
     )
     .add_systems(Update, exit_log::close_requests);
     schedule(&mut app);
+    features(&mut app);
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     frame_limit::install(&mut app);

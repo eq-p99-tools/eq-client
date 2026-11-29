@@ -78,7 +78,7 @@ use eq_client_core::{
     JumpPosture, MovementMode, MovementRequest, Pace, Posture, StrafeSide, Support,
     hazards::Hazard,
     movement::{
-        AirborneController, CollisionWorld, Landing, PROVISIONAL_PHYSICS, VerticalPhysics,
+        AirborneController, CollisionWorld, Landing, PROVISIONAL_PHYSICS, VerticalPhysics, frame,
         swim_speed,
     },
     qol::{Fix, Settings},
@@ -2364,49 +2364,52 @@ pub(super) fn input(
     {
         controls.following = None;
     }
-    // HP control skips the whole movement/report pass (0x4ac9xx), even
-    // swimming, turning or passive reports; stun/feign departures do not
-    // bypass it. Keep the received calibration for ordinary wake recovery.
-    if online.world().is_unconscious() {
-        controls.following = None;
-        controls.reset(None);
-        if let Some(grant) = online.world().motion() {
-            controls.grant(grant, online.world().generation().root());
+    match frame::entry(frame::EntryFacts::of(
+        online.world(),
+        online.enabled,
+        controls.pad.is_some(),
+    )) {
+        // HP control skips the whole movement/report pass (0x4ac9xx), even
+        // swimming, turning or passive reports; stun/feign departures do not
+        // bypass it. Keep the received calibration for ordinary wake recovery.
+        frame::Entry::Unconscious => {
+            controls.following = None;
+            controls.reset(None);
+            if let Some(grant) = online.world().motion() {
+                controls.grant(grant, online.world().generation().root());
+            }
+            controls.held = Some(Held::Gate);
+            return;
         }
-        controls.held = Some(Held::Gate);
-        return;
-    }
-    // An arrival aboard holds the player until the session places them
-    // (read R36 §3): no frames run in the program meanwhile.
-    if !online.enabled
-        || !online.world().connected()
-        || online.world().is_dead()
-        || online.world().arrival_held()
-    {
-        if trace_melee {
-            melee::held("world_or_arrival_unavailable");
+        // An arrival aboard holds the player until the session places them
+        // (read R36 §3): no frames run in the program meanwhile.
+        frame::Entry::Withdrawn => {
+            if trace_melee {
+                melee::held("world_or_arrival_unavailable");
+            }
+            controls.following = None;
+            *told_wait = None;
+            controls.reset(None);
+            controls.held = Some(Held::Withdrawn);
+            return;
         }
-        controls.following = None;
-        *told_wait = None;
-        controls.reset(None);
-        controls.held = Some(Held::Withdrawn);
-        return;
-    }
-    // The pad floor step precedes ordinary input/cadence gates and uses
-    // the unmodified collision world, even with no voluntary input.
-    if controls.pad.is_some() {
-        if trace_melee {
-            melee::held("pad_motion");
+        // The pad floor step precedes ordinary input/cadence gates and uses
+        // the unmodified collision world, even with no voluntary input.
+        frame::Entry::Pad => {
+            if trace_melee {
+                melee::held("pad_motion");
+            }
+            if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
+                controls.prepare_pad(world, body.feet_offset);
+                controls.submit_pad(&outbox, online.world());
+            }
+            if let Some(notice) = controls.take_pad_notice() {
+                chat.history.push(crate::chat::system_line(notice));
+            }
+            controls.held = Some(Held::Waiting);
+            return;
         }
-        if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
-            controls.prepare_pad(world, body.feet_offset);
-            controls.submit_pad(&outbox, online.world());
-        }
-        if let Some(notice) = controls.take_pad_notice() {
-            chat.history.push(crate::chat::system_line(notice));
-        }
-        controls.held = Some(Held::Waiting);
-        return;
+        frame::Entry::Open => (),
     }
     if let Some(fall) = controls.pad_landing.take()
         && let (Some(world), Ok((body, _)), Some(player)) = (
@@ -2595,14 +2598,16 @@ pub(super) fn input(
     let standing = posture.is_none_or(|posture| posture == eq_client_core::PostureState::Standing);
     let moves_ducked = online.world().generation().ducking().moves_ducked
         && posture == Some(eq_client_core::PostureState::Ducking);
-    if focused && keys.pressed(Act::Autorun) {
-        controls.autorun = !controls.autorun;
-    } else if keys.pressed(Act::Forward) || keys.pressed(Act::Back) || posture_changed {
-        controls.autorun = false;
-    }
-    if !(standing || lying || moves_ducked) {
-        controls.autorun = false;
-    }
+    controls.autorun = frame::autorun(
+        controls.autorun,
+        frame::AutorunFacts {
+            focused,
+            toggled: keys.pressed(Act::Autorun),
+            stepped: keys.pressed(Act::Forward) || keys.pressed(Act::Back),
+            posture_changed,
+            may_latch: standing || lying || moves_ducked,
+        },
+    );
     let now = controls.now();
     controls.restore_surface_trial();
     controls.settle(now);
