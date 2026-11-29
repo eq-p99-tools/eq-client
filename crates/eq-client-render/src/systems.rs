@@ -772,6 +772,20 @@ pub(super) fn install_overlays(app: &mut App) {
 mod tests {
     use super::*;
 
+    /// Why the frame's schedule cannot be ordered, if it cannot. As a run
+    /// does, this takes the schedule out of the world while it builds.
+    fn refusal(app: &mut App) -> Option<String> {
+        let mut frame = app
+            .world_mut()
+            .resource_mut::<Schedules>()
+            .remove(Update)
+            .expect("the frame's schedule exists");
+        frame
+            .initialize(app.world_mut())
+            .err()
+            .map(|error| format!("{error}"))
+    }
+
     /// The listing and the slots make one order: no slot's edge contradicts
     /// the listing, with every feature's plugin added.
     #[test]
@@ -779,16 +793,17 @@ mod tests {
         let mut app = App::new();
         schedule(&mut app);
         features(&mut app);
-        // As a run does, take the schedule out of the world while it builds.
-        let mut frame = app
-            .world_mut()
-            .resource_mut::<Schedules>()
-            .remove(Update)
-            .expect("the frame's schedule exists");
-        let refused = frame
-            .initialize(app.world_mut())
-            .err()
-            .map(|error| format!("{error}"));
-        assert_eq!(refused, None, "the frame's schedule has no order");
+        assert_eq!(refusal(&mut app), None, "the frame's schedule has no order");
+    }
+
+    /// A slot holds its place: an edge that puts it on the other side of a
+    /// neighbor is refused when the schedule builds.
+    #[test]
+    fn a_slot_edge_against_the_listing_is_refused() {
+        let mut app = App::new();
+        schedule(&mut app);
+        features(&mut app);
+        app.configure_sets(Update, Slot::Answers.after(combat::input));
+        assert!(refusal(&mut app).is_some());
     }
 }
