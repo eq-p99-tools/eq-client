@@ -15,12 +15,11 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
-| Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit an explicit rank-training request from a script. Native Fast AA controls the AA window's purchase confirmation. The window and its confirmation flow still need implementation. |
-| Auto Consent Group | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Auto Consent Raid | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Auto Consent Guild | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
-| Fast Advanced Merchant Purchase | No adventure merchant purchase flow | New feature | The stock row covers adventure merchant purchases. The client currently exposes ordinary coin merchants. Implement adventure offers, price and point custody, purchase results and confirmation before adding this row. |
-| Fast Leadership Purchase | No leadership purchase flow | New feature | Decode leadership points, ranks and purchase results and add the purchase and confirmation flow. |
+| Auto Consent Group | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Auto Consent Raid | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Auto Consent Guild | Available on Titanium with EQEmu | New feature | The RoF2 EQEmu encoder carries the saved preference, and the shared EQEmu handler can store it. RoF2 does not yet wire the consent worker to that profile and its appearance request. The EQMac and Project 1999 update paths remain unverified. |
+| Fast AA Purchase | Interactive purchase on AA-enabled Titanium sessions | Partial | The option controls the interactive question. Servers that do not expose rank training stay disabled. |
+| Fast Advanced Merchant Purchase | LDoN adventure point merchants on Titanium EQEmu | Partial | The LDoN catalog and purchase path are implemented. PvP and crystal currencies share the native window but have separate balance and result packets. |
 | Sound Realism | Software reverb | Partial | Titanium's 0-100% control scales spatial reverb separately from volume. The modern audio backend uses its own short room reflections. Miles room response remains unverified. |
 
 ## Display

@@ -105,6 +105,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<crate::window_mode::Windowed>()
         .init_resource::<character_create::Editor>()
         .init_resource::<training::Chosen>()
+        .init_resource::<crate::purchases::PurchaseState>()
         .init_resource::<raid::RaidChoice>()
         .init_resource::<confirm::Asked>()
         .init_resource::<reading::Page>()
@@ -330,6 +331,7 @@ pub(super) fn schedule(app: &mut App) {
                     abilities::picker::right_click,
                     abilities::input,
                     crate::combat_abilities::input,
+                    crate::purchases::input,
                     abilities::picker::choose,
                     abilities::picker::window,
                 )
@@ -485,6 +487,7 @@ pub(super) fn schedule(app: &mut App) {
                     abilities::picker::frame,
                     guild::roster::window,
                     crate::combat_abilities::window,
+                    crate::purchases::window,
                 ),
                 (
                     chat::reconcile,
@@ -538,6 +541,7 @@ pub(super) fn schedule(app: &mut App) {
                             guild::roster::fill,
                             guild::management::present,
                             crate::combat_abilities::fill,
+                            crate::purchases::fill,
                         ),
                         confirm::show,
                         reading::show,

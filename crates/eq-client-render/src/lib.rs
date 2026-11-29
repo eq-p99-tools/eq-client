@@ -103,6 +103,7 @@ mod navmesh_prebuild;
 mod notices;
 mod online;
 mod options;
+mod purchases;
 pub use options::initial_player_trade;
 mod outbox;
 mod outfit;
@@ -550,6 +551,10 @@ pub fn run(
     online_state.plan_inventory_as(inventory_move_rules);
     outbox.set_spell_ready(spells.ready());
     app.insert_resource(spells);
+    app.insert_resource(purchases::Titles::load(
+        config.eq_directory.as_deref(),
+        config.installed_client,
+    ));
     app.insert_resource(hud::messages::Messages::load(
         config.eq_directory.as_deref(),
         config.installed_client,

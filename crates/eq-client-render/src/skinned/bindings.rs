@@ -477,6 +477,15 @@ const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 23] = {
         ("OGP_UseTellWindowsCheckbox", Toggle::TellWindows),
         ("OGP_GuildInvitesCheckbox", Toggle::ReceiveGuildInvites),
         ("OGP_Autojoin", Toggle::JoinGeneralChannels),
+        ("OGP_AANoConfirmCheckbox", Toggle::FastAaPurchase),
+        (
+            "OGP_AdvMerchantNoConfirmCheckbox",
+            Toggle::FastAdventurePurchase,
+        ),
+        (
+            "OGP_LeadershipNoConfirmCheckbox",
+            Toggle::FastLeadershipPurchase,
+        ),
         ("OGP_FastItemDestroyCheckbox", Toggle::FastItemDestroy),
         ("OGP_EnvSoundsCheckbox", Toggle::EnvironmentSounds),
         ("OGP_PetWindowPopupCheckbox", Toggle::PetWindowPopup),

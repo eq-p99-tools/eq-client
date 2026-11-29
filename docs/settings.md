@@ -483,3 +483,18 @@ described in [Controls](controls.md#keyboard).
   using EQEmu. The initial checkmarks come from the received character profile.
   A change requests the corresponding server preference and shows the last
   submitted choice on this visit. The next profile reports the server's value.
+- **Fast AA Purchase** skips the question when you select an offered rank in
+  Alternate Advancement in the EQ menu. This requires a Titanium session with
+  rank training enabled. The worker still checks the current rank, points,
+  level and class. Explicit scripted training keeps its existing behavior.
+- **Fast Advanced Merchant Purchase** skips the question when you select a
+  server-listed item from a Titanium EQEmu adventure merchant. Right-click or
+  interact with a nearby adventure merchant to request its offers. The client
+  sends the current item and point price after checking the reported total and
+  required theme balance. The server gives the item and changes the points
+  through their ordinary updates.
+- **Fast Leadership Purchase** skips the question when you select the next rank
+  in Leadership in the EQ menu on Titanium with EQEmu. Group and raid points
+  are separate. The displayed rank and balance update from the server's reply.
+
+All three Fast Purchase options start off and are saved per character.

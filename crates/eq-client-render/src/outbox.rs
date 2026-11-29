@@ -645,6 +645,8 @@ pub(crate) enum Needs {
     AutoConsent(eq_client_core::corpses::ConsentAudience),
     /// Automatic looting requires item results, not receipt-only echoes.
     AutomaticLoot,
+    /// A Titanium session offering interactive AA rank training.
+    InteractiveAa,
     /// The local air simulation belongs to Titanium.
     TitaniumBreath,
     /// An ability, which the server type must also list.
@@ -668,6 +670,7 @@ impl Needs {
         use eq_client_core::{options::Toggle, qol::Fix};
         match toggle {
             Toggle::Qol(Fix::AutoLoot) => Some(Self::AutomaticLoot),
+            Toggle::FastAaPurchase => Some(Self::InteractiveAa),
             Toggle::Qol(Fix::GillsForDays) => Some(Self::TitaniumBreath),
             _ => toggle.needs().map(Self::Capability),
         }
@@ -681,6 +684,7 @@ impl Needs {
                 offered(world, Capability::CorpseAutoConsent)
                     && world.corpse_auto_consent(audience).is_some()
             }
+            Self::InteractiveAa => crate::purchases::aa_available(world),
             Self::AutomaticLoot => {
                 offered(world, Capability::Looting) && world.loot_continuation().automatic()
             }
@@ -720,6 +724,7 @@ impl Needs {
                     .to_owned()
             }
             Self::Capability(_)
+            | Self::InteractiveAa
             | Self::Ability(_)
             | Self::KnightAbility(_)
             | Self::Discipline(_)

@@ -163,6 +163,12 @@ pub enum Toggle {
     ReceiveGuildInvites,
     /// Join channels from the installed Titanium `AutoChannels` rules.
     JoinGeneralChannels,
+    /// Skip the confirmation in the interactive AA purchase window.
+    FastAaPurchase,
+    /// Skip the confirmation in the adventure point merchant window.
+    FastAdventurePurchase,
+    /// Skip the confirmation in the leadership purchase window.
+    FastLeadershipPurchase,
     /// Use cheaper model animation at a distance.
     LevelOfDetail,
     /// Cast scene shadows from the sun.
@@ -177,7 +183,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 28] = [
+    pub const OFFICIAL: [Self; 31] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -206,6 +212,9 @@ impl Toggle {
         Self::KeepSkinLayout,
         Self::ReceiveGuildInvites,
         Self::JoinGeneralChannels,
+        Self::FastAaPurchase,
+        Self::FastAdventurePurchase,
+        Self::FastLeadershipPurchase,
         Self::LevelOfDetail,
         Self::SceneShadows,
         Self::AdvancedLighting,
@@ -248,6 +257,9 @@ impl Toggle {
             Self::KeepSkinLayout => "keep_skin_layout",
             Self::ReceiveGuildInvites => "receive_guild_invites",
             Self::JoinGeneralChannels => "join_general_channels",
+            Self::FastAaPurchase => "fast_aa_purchase",
+            Self::FastAdventurePurchase => "fast_adventure_purchase",
+            Self::FastLeadershipPurchase => "fast_leadership_purchase",
             Self::LevelOfDetail => "level_of_detail",
             Self::SceneShadows => "scene_shadows",
             Self::AdvancedLighting => "advanced_lighting",
@@ -288,6 +300,10 @@ impl Toggle {
             | Self::AdvancedLighting => None,
             Self::ReceiveGuildInvites => Some(Capability::GuildRoster),
             Self::JoinGeneralChannels => Some(Capability::ChatChannels),
+            Self::FastAaPurchase => Some(Capability::AlternateAdvancement),
+            Self::FastAdventurePurchase | Self::FastLeadershipPurchase => {
+                Some(Capability::PointPurchases)
+            }
             Self::Qol(fix) => fix.needs(),
         }
     }
@@ -802,6 +818,12 @@ pub struct Options {
     pub player_trade: PlayerTrade,
     /// See [`Toggle::JoinGeneralChannels`].
     pub join_general_channels: bool,
+    /// Whether to skip the interactive AA purchase confirmation.
+    pub fast_aa_purchase: bool,
+    /// Whether to skip the adventure merchant confirmation.
+    pub fast_adventure_purchase: bool,
+    /// Whether to skip the leadership confirmation.
+    pub fast_leadership_purchase: bool,
     /// Which quality-of-life fixes are on ([`Toggle::Qol`]).
     pub qol: qol::Settings,
     /// How much of a player's name shows over their head, as `/shownames`
@@ -953,6 +975,9 @@ impl Default for Options {
             receive_guild_invites: true,
             player_trade: PlayerTrade::Everyone,
             join_general_channels: false,
+            fast_aa_purchase: false,
+            fast_adventure_purchase: false,
+            fast_leadership_purchase: false,
             qol,
             show_names: ShowNames::Everything,
             loot_no_drop: LootNoDrop::Ask,
@@ -1039,6 +1064,9 @@ impl Options {
             Toggle::KeepSkinLayout => self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => self.receive_guild_invites,
             Toggle::JoinGeneralChannels => self.join_general_channels,
+            Toggle::FastAaPurchase => self.fast_aa_purchase,
+            Toggle::FastAdventurePurchase => self.fast_adventure_purchase,
+            Toggle::FastLeadershipPurchase => self.fast_leadership_purchase,
             Toggle::LevelOfDetail => self.presentation.lod,
             Toggle::SceneShadows => self.presentation.shadows,
             Toggle::AdvancedLighting => self.presentation.advanced_lighting,
@@ -1074,6 +1102,9 @@ impl Options {
             Toggle::KeepSkinLayout => &mut self.keep_skin_layout,
             Toggle::ReceiveGuildInvites => &mut self.receive_guild_invites,
             Toggle::JoinGeneralChannels => &mut self.join_general_channels,
+            Toggle::FastAaPurchase => &mut self.fast_aa_purchase,
+            Toggle::FastAdventurePurchase => &mut self.fast_adventure_purchase,
+            Toggle::FastLeadershipPurchase => &mut self.fast_leadership_purchase,
             Toggle::LevelOfDetail => &mut self.presentation.lod,
             Toggle::SceneShadows => &mut self.presentation.shadows,
             Toggle::AdvancedLighting => &mut self.presentation.advanced_lighting,
