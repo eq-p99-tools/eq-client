@@ -163,7 +163,6 @@ impl ClientWorld {
         }
     }
 
-    /// Follows news of raids, and says what it tells the player.
     /// A raid request the session would not send, told where it answers
     /// the current admission; one for an earlier admission is ignored.
     pub(super) fn raid_refused(&self, refused: &Admitted<RaidRefusal>, news: &mut Changes) {
@@ -183,6 +182,7 @@ impl ClientWorld {
         }
     }
 
+    /// Follows news of raids, and says what it tells the player.
     pub(super) fn raid_news(&mut self, update: &RaidUpdate, news: &mut Changes) {
         let notice = match update {
             RaidUpdate::Inviting { player } => {
