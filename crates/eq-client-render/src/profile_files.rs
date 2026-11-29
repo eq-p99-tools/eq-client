@@ -582,7 +582,7 @@ mod tests {
         });
         let final_text = std::fs::read(&path).unwrap();
         complete(&final_text);
-        assert!([b'H', b'P', b'X', b'`'].contains(&final_text[0]));
+        assert!(b"HPX`".contains(&final_text[0]));
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
         std::fs::remove_dir_all(directory).unwrap();
     }
