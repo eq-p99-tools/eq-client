@@ -44,7 +44,7 @@ impl State {
                 self.outcome(update);
             }
             Update::AdventureReceived(_) | Update::NoAnswer(_) | Update::Refused(..) => {
-                self.outcome(update)
+                self.outcome(update);
             }
         }
     }
