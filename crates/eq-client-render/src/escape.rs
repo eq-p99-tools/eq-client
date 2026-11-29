@@ -110,6 +110,13 @@ pub(super) fn route(
         _ if !keys.escape_free() => Escape::Unused,
         _ if inventory.action_under_way() => Escape::Inventory,
         _ => match frontmost(&stack, &frames) {
+            // A pending corpse request has no Loot frame yet. Cancel it
+            // without sending a response to an unrelated server dialog.
+            Some(WindowId::ServerDialog)
+                if online.world().loot().is_some_and(|loot| !loot.granted) =>
+            {
+                Escape::Close(WindowId::Loot)
+            }
             Some(id) => Escape::Close(id),
             // An opening corpse has no frame until the server grants it.
             // Escape can still cancel that request before clearing the target.

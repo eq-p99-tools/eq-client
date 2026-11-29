@@ -124,7 +124,7 @@ fn loot_grant_pending_escape_never_answers_or_closes_an_unrelated_server_dialog(
             .add_systems(Update, crate::escape::route.before(crate::trade::input));
         host.open();
         assert_eq!(host.world().generation(), dialect);
-        assert!(!WindowId::ServerDialog.describe().closes_on_escape);
+        assert!(host.world().loot().is_some_and(|loot| !loot.granted));
         let dialog = host
             .app
             .world_mut()
