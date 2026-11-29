@@ -2,7 +2,7 @@
 use super::{OnlineState, Outbox, try_select, unavailable};
 use crate::keys::{Act, Keys};
 use bevy::prelude::Vec3;
-use eq_client_core::{ClientWorld, SpawnKind};
+use eq_client_core::{SpawnKind, world::ClientWorld};
 use std::collections::BTreeSet;
 
 const CATEGORY_REACH: f32 = 500.0;
@@ -132,8 +132,8 @@ enum PartyChoice {
 }
 
 /// An empty slot does nothing. If an occupied seat is out of this zone,
-/// Titanium clears the target (0x462784). A repeated seat press can inspect
-/// the member's target in Titanium; the client receives no such field.
+/// Titanium clears the target (0x462784). A repeated seat press selects its
+/// loaded pet (0x46275c reads the pet ID also used by 0x47bfbc).
 fn party(online: &OnlineState, slot: usize) -> Option<PartyChoice> {
     let world = online.world();
     let name = world.group_place(slot)?;
@@ -141,9 +141,19 @@ fn party(online: &OnlineState, slot: usize) -> Option<PartyChoice> {
         return Some(PartyChoice::Clear);
     };
     let id = member.state.spawn_id;
-    unavailable(online, id)
+    let selected = if world.target().selected == Some(id) && !world.target_stale() {
+        owned_pet(online, id)?
+    } else {
+        id
+    };
+    unavailable(online, selected)
         .is_none()
-        .then_some(PartyChoice::Member(id))
+        .then_some(PartyChoice::Member(selected))
+}
+
+pub(super) fn owned_pet(online: &OnlineState, owner: u16) -> Option<u16> {
+    let id = online.world().pet_of(owner)?.state.spawn_id;
+    unavailable(online, id).is_none().then_some(id)
 }
 
 /// The native passes use separate ten-entry nearest arrays with range 500
@@ -171,12 +181,13 @@ fn category(online: &OnlineState, npc: bool) -> Vec<Actor> {
                 return None;
             }
             if npc
-                && spawn.state.pet_owner.is_some_and(|owner| {
-                    world.is_player(owner)
-                        || world
-                            .spawn(owner)
-                            .is_some_and(|owner| owner.state.kind == SpawnKind::Player)
-                })
+                && (matches!(spawn.state.race, 216 | 472)
+                    || spawn.state.pet_owner.is_some_and(|owner| {
+                        world.is_player(owner)
+                            || world
+                                .spawn(owner)
+                                .is_some_and(|owner| owner.state.kind == SpawnKind::Player)
+                    }))
             {
                 return None;
             }
