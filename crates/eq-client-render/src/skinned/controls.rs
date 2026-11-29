@@ -1798,8 +1798,8 @@ mod tests {
             .id();
         app.add_systems(Update, (bindings::capture, fill_lists).chain());
         app.update();
-        // Free Camera, its up and down, and the look keys.
-        assert_eq!(app.world().get::<Children>(list).unwrap().len(), 6);
+        // Free Camera and its movement, the look keys, zoom and the attached views.
+        assert_eq!(app.world().get::<Children>(list).unwrap().len(), 11);
         let world = app.world_mut();
         let mut cells = world.query::<(Entity, &bindings::Assignment, &Text)>();
         let (button, _, text) = cells
