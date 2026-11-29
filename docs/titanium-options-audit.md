@@ -14,11 +14,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Allow Context Menus | Missing binding | New feature | Define which existing menus obey the switch and supply a common input gate across windows. |
-| Keep Your Layout in Load UI Skin | The browser always preserves window placements | New feature | Verify the native reset scope before supporting the unchecked state. |
 | Allow SysInfo Send | Missing | Skip | The historical vendor reporting service has no destination in this client. |
-| Target Click Shows Help | Missing binding | New feature | Implement the target-specific help and when it appears before exposing a switch. |
-| Use Tell Windows | Missing binding | New feature | Detachable chat tabs exist. Automatically routing tells into individual conversations requires additional behavior. |
 | Fast AA Purchase | No interactive AA purchase confirmation | New feature | The local Titanium session can submit an explicit rank-training request from a script. Native Fast AA controls the AA window's purchase confirmation. The window and its confirmation flow still need implementation. |
 | Auto Consent Group | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |
 | Auto Consent Raid | Available on Titanium with EQEmu | New feature | Verify a server-side update and authoritative profile readback on each other backend before enabling it there. |

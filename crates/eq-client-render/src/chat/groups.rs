@@ -65,7 +65,8 @@ impl Groups {
         {
             return;
         }
-        let Some(id) = (1..=u8::MAX)
+        let first_peer_slot = u8::try_from(ChatTab::ALL.len() + 1).expect("bounded channel count");
+        let Some(id) = (first_peer_slot..=u8::MAX)
             .map(WindowId::ChatGroup)
             .find(|id| !self.contains(*id))
         else {
@@ -79,6 +80,10 @@ impl Groups {
                 active: Some(ChatTab::Tell),
             },
         );
+    }
+
+    pub(crate) fn is_conversation(&self, id: WindowId) -> bool {
+        self.conversations.contains_key(&id)
     }
 
     pub(super) fn close_tells(&mut self) {

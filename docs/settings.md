@@ -66,6 +66,14 @@ General uses the existing autosplit and presence commands and displays the recei
 
 Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments.
 
+### General and Load UI Skin
+
+With **Use Tell Windows** enabled, the first tell from or to a character opens a conversation. Its Send button addresses that character. Each conversation keeps its own draft, and the Tell tab retains the full history. Incoming tells leave the keyboard in the window where you were typing.
+
+**Allow Context Menus** enables the window menu on a secondary click on a draggable frame or title. Use it to reset that window’s position or minimize and restore windows that support it. **Target Click Shows Help** displays the target description and action hint from the installed string table when you select a character with a primary click.
+
+Clear **Keep Your Layout** in Load UI Skin to return skinned windows to the selected skin’s placements when the skin loads. The equivalent command is `/loadskin name 0`. Leave it checked to retain the current placements.
+
 ## Colors
 
 Open Options → Colors. In a Titanium skin, select a chat color and click Change Selected Color, or click its sample directly. TAKP skins can present numbered buttons for the same chat colors. Click the small swatch beside either floating combat text color to edit it. Choose a hue and shade, or enter six hexadecimal digits and press Enter. Click outside the picker or press Escape to dismiss it. Chat colors use full RGB precision. Combat text colors use the same percentage channels as older profiles. Reset Default Colors clears chat overrides and restores both combat text defaults for the current profile.
@@ -146,9 +154,7 @@ unsupported controls may use this client's own presentation.
 In General, choose **Load UI Skin**, select an installed folder, then press **Load Skin**. Closing the dialog keeps the current skin. The browser and the slash command both keep saved window placements.
 
 `/loadskin <name>` switches to another skin under `uifiles` in game, as the
-official client's command does, and the windows redraw at once. The trailing
-`0` or `1` the official client takes is accepted, and window placements stay
-either way. The choice is kept per character in this client's settings folder
+official client's command does, and the windows redraw at once. A trailing `0` restores the skin’s window placements. A trailing `1` keeps your layout. The choice is kept per character in this client's settings folder
 (`skin.v2-…txt`), never in the installation's `UI_<character>_<world>.ini`.
 It applies each time that character enters the world, unless `--ui-skin`
 names another skin for that run. A skin loaded in game wins over `--ui-skin`

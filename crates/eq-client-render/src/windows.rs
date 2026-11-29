@@ -4,6 +4,7 @@
 
 use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
+pub(crate) mod context;
 #[cfg(test)]
 mod dialog_tests;
 mod layout;
@@ -34,6 +35,7 @@ pub(crate) struct PositionLocked;
 /// opens and closes the toggled ones and hides the ones the player hid.
 pub(super) fn register_layout(app: &mut App) {
     menu::install(app);
+    context::install(app);
     app.add_systems(
         Update,
         (

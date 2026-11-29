@@ -20,6 +20,8 @@ pub(crate) enum Escape {
     Hotbar,
     /// Cancels the inventory action under way, such as a split.
     Inventory,
+    /// Dismisses the window context menu.
+    ContextMenu,
     /// Closes this window.
     Close(WindowId),
     /// Drops the target.
@@ -58,7 +60,10 @@ pub(super) fn route(
         Option<Res<super::hud::hotbar::carry::Presses>>,
     ),
     mut escape: ResMut<Escape>,
-    menu: Res<super::windows::menu::Menu>,
+    (menu, context): (
+        Res<super::windows::menu::Menu>,
+        Option<Res<super::windows::context::ContextMenu>>,
+    ),
 ) {
     use super::login::Screen;
     let screen = front.screen(&online);
@@ -71,6 +76,12 @@ pub(super) fn route(
                     || presses.as_ref().is_some_and(|presses| presses.pending())) =>
         {
             Escape::Hotbar
+        }
+        _ if context
+            .as_deref()
+            .is_some_and(super::windows::context::ContextMenu::is_open) =>
+        {
+            Escape::ContextMenu
         }
         _ if menu.open => Escape::Close(WindowId::Selector),
         _ if screen != Screen::World

@@ -192,7 +192,8 @@ fn encode_placements(
         if !saved.placed
             || !id.describe().persists
             || (matches!(id, super::WindowId::ChatGroup(_))
-                && groups.is_some_and(|groups| !groups.contains(*id)))
+                && groups
+                    .is_some_and(|groups| !groups.contains(*id) || groups.is_conversation(*id)))
         {
             continue;
         }

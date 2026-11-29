@@ -646,7 +646,10 @@ impl WindowId {
                 opening: Opening::Own,
                 ..floating(
                     "CHAT",
-                    Placement::TopLeft(36.0 + slot as f32 * 20.0, 48.0 + slot as f32 * 20.0),
+                    Placement::TopLeft(
+                        36.0 + (slot % 12) as f32 * 20.0,
+                        48.0 + (slot % 12) as f32 * 20.0,
+                    ),
                     false,
                     &[],
                 )

@@ -352,7 +352,8 @@ mod tests {
         std::fs::write(ui.join("unrelated.txt"), "").unwrap();
         let mut app = app(&root, None);
         testing::install(&mut app);
-        app.init_resource::<Shown>()
+        app.init_resource::<crate::options::OptionsState>()
+            .init_resource::<Shown>()
             .init_resource::<browser::Selection>()
             .add_systems(Update, browser::input.before(load))
             .add_systems(Update, browser::fill.after(follow));
@@ -383,10 +384,29 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["default", "velious"]
         );
+        let frame = app
+            .world_mut()
+            .spawn((
+                WindowId::Inventory,
+                crate::windows::Frame::default(),
+                Node {
+                    left: px(777),
+                    ..default()
+                },
+            ))
+            .id();
         testing::click(&mut app, rows[1].0);
         assert_eq!(skin(&app), "default");
         testing::click(&mut app, apply);
         assert_eq!(skin(&app), "velious");
+        assert_eq!(app.world().get::<Node>(frame).unwrap().left, px(777));
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .keep_skin_layout = false;
+        testing::click(&mut app, open);
+        testing::click(&mut app, apply);
+        assert_ne!(app.world().get::<Node>(frame).unwrap().left, px(777));
         assert!(
             !app.world()
                 .resource::<Shown>()

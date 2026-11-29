@@ -145,11 +145,26 @@ impl ChatState {
         }
     }
 
+    fn sync_draft_owner(&mut self) {
+        let owner = self.groups.owner();
+        let peer = self.groups.is_conversation(owner).then_some(owner);
+        if peer != self.draft_peer {
+            let next = self.parked_drafts.remove(&peer).unwrap_or_default();
+            let previous = std::mem::replace(&mut self.draft, next);
+            if !previous.text().is_empty() {
+                self.parked_drafts.insert(self.draft_peer, previous);
+            }
+            self.draft_peer = peer;
+        }
+    }
+
     fn close_group(&mut self, id: WindowId) {
         if self.groups.owner() == id && self.groups.conversation(id).is_some() {
             self.draft.clear();
         }
         self.groups.close(id);
+        self.sync_draft_owner();
+        self.parked_drafts.remove(&Some(id));
         self.tell_views.remove(&id);
         self.recall.retain(|window| window != id);
     }
@@ -159,6 +174,8 @@ impl ChatState {
             self.draft.clear();
         }
         self.groups.close_tells();
+        self.sync_draft_owner();
+        self.parked_drafts.clear();
         self.tell_views.clear();
         self.recall.retain(|id| self.groups.contains(id));
     }
@@ -217,6 +234,9 @@ pub(super) struct ChatState {
     pub(crate) groups: Groups,
     tell_windows: bool,
     tell_views: BTreeMap<WindowId, TabView>,
+    // Ordinary tabs share the main draft. A private conversation owns its own draft.
+    draft_peer: Option<WindowId>,
+    parked_drafts: BTreeMap<Option<WindowId>, draft::Draft>,
     views: BTreeMap<ChatTab, TabView>,
     pub hovered: bool,
     /// A `/target Name` request waiting for target selection to resolve it.
@@ -568,6 +588,9 @@ impl ChatState {
         self.received_links.clear();
         self.script_link_messages.clear();
         self.draft.demote_links();
+        for draft in self.parked_drafts.values_mut() {
+            draft.demote_links();
+        }
         self.recall.demote_links();
     }
 
@@ -691,6 +714,8 @@ impl ChatState {
             groups: _,
             tell_windows: _,
             tell_views: _,
+            draft_peer: _,
+            parked_drafts: _,
             views: _,
             hovered: _,
             log_toggle: _,
@@ -1429,6 +1454,7 @@ pub(super) fn input(
         .iter()
         .next()
         .is_some_and(|Send(id)| state.groups.focus(*id));
+    state.sync_draft_owner();
     // Local text fields keep their keys out of chat.
     if typing.color_hex
         || typing.counting
@@ -3295,6 +3321,42 @@ mod tests {
         },
         ui::ComputedStackIndex,
     };
+
+    #[test]
+    fn tell_windows_separate_recipients_drafts_and_session_state() {
+        let online = OnlineState::new(true);
+        let mut chat = ChatState::default();
+        chat.tell_windows = true;
+        chat.draft.replace("ordinary draft");
+        for name in ["Ayla", "Bren", "ayla"] {
+            let mut line = system_line(Said::official("hello"));
+            line.source = Source::Server;
+            line.channel = ChannelName::Tell;
+            line.sender = Some(name.to_owned());
+            chat.receive(line, &online);
+        }
+        let peers: Vec<_> = chat.groups.detached().collect();
+        assert_eq!(peers.len(), 2);
+        assert_eq!(chat.groups.owner(), WindowId::Chat);
+        assert_eq!(chat.history.lines(ChatTab::Tell).len(), 3);
+        assert!(chat.groups.focus(peers[0]));
+        chat.sync_draft_owner();
+        chat.draft.replace("private draft");
+        assert_eq!(
+            chat.editor_line(chat.draft.text()),
+            "/tell Ayla private draft"
+        );
+        assert!(chat.groups.focus(peers[1]));
+        chat.sync_draft_owner();
+        assert_eq!(chat.draft.text(), "");
+        assert_eq!(chat.editor_line("/who"), "/who");
+        assert!(chat.groups.focus(peers[0]));
+        chat.sync_draft_owner();
+        assert_eq!(chat.draft.text(), "private draft");
+        chat.end_session();
+        assert_eq!(chat.groups.detached().count(), 0);
+        assert_eq!(chat.draft.text(), "ordinary draft");
+    }
 
     #[test]
     fn input_report_preserves_unknown_and_omits_the_private_draft() {
