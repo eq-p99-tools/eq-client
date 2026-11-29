@@ -4,6 +4,7 @@
 use crate::{OrbitCamera, online::OnlineState, options::OptionsState};
 use bevy::{
     asset::RenderAssetUsages,
+    camera::Exposure,
     image::ImageSampler,
     light::Skybox,
     pbr::DistanceFog,
@@ -83,10 +84,19 @@ pub(crate) fn refresh_sky(
     online: Res<OnlineState>,
     clock: Res<Time>,
     clear: Res<ClearColor>,
-    view: Query<(Entity, &Projection, Option<&DistanceFog>, Option<&Skybox>), With<OrbitCamera>>,
+    view: Query<
+        (
+            Entity,
+            &Projection,
+            Option<&DistanceFog>,
+            Option<&Skybox>,
+            Option<&Exposure>,
+        ),
+        With<OrbitCamera>,
+    >,
     (mut state, mut images): (ResMut<Sky>, ResMut<Assets<Image>>),
 ) {
-    let Ok((camera, projection, fog, current)) = view.single() else {
+    let Ok((camera, projection, fog, current, exposure)) = view.single() else {
         state.active = false;
         return;
     };
@@ -124,10 +134,19 @@ pub(crate) fn refresh_sky(
         cloud_phase: (mode == 2).then(|| (clock.elapsed_secs_wrapped() * 4.0).floor() / 88.0),
     };
     let background = state.background.update(DISPLAY_SIZE, frame, &mut images);
-    if current.is_none_or(|current| current.image.as_ref() != Some(&background)) {
+    // Bevy's sky shader multiplies the cubemap by physical camera exposure.
+    // These texels already encode the intended scene color, like ClearColor.
+    let brightness = exposure
+        .map_or_else(Exposure::default, |value| *value)
+        .exposure()
+        .recip();
+    if current.is_none_or(|current| {
+        current.image.as_ref() != Some(&background)
+            || current.brightness.to_bits() != brightness.to_bits()
+    }) {
         commands.entity(camera).insert(Skybox {
             image: Some(background),
-            brightness: 1.0,
+            brightness,
             ..default()
         });
     }

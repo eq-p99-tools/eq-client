@@ -60,7 +60,6 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
 | Mouse Look | One held-button mode | Skip | Keep the existing held look. The native saved enable control and separate engage command are outside the chosen input model. |
-| Right-handed mouse | Native mouse roles | Implemented | The authored checkbox swaps the primary and secondary roles delivered by Windows across the game and UI. A held gesture keeps its roles through release. |
 
 ## Keys
 
