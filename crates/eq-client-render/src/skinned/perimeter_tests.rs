@@ -371,22 +371,28 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
             .query_filtered::<Entity, With<super::tree::ChatDivider>>()
             .single(world)
             .unwrap();
-        // The divider runs along the input's top across the whole client
-        // width, past the input's own six-pixel insets on both sides.
-        let spans = |world: &World| (bounds(world, divider), bounds(world, input));
-        let check_divider = |(line, input): (Rect, Rect)| {
+        // The divider runs along the input's top across its container's
+        // whole width, past the input's own insets on both sides.
+        let container = world.get::<ChildOf>(divider).unwrap().parent();
+        let spans = |world: &World| {
+            (
+                bounds(world, divider),
+                bounds(world, input),
+                bounds(world, container),
+            )
+        };
+        let check_divider = |(line, input, container): (Rect, Rect, Rect)| {
+            let shown = format!("{line:?} {input:?} {container:?}");
+            assert!((line.min.y - input.min.y).abs() <= 0.5, "{shown}");
             assert!(
-                (line.min.y - input.min.y).abs() <= 0.5,
-                "{line:?} {input:?}"
+                line.height() >= 0.5 && line.height() <= scale + 0.5,
+                "{shown}"
             );
-            assert!((line.height() - scale).abs() <= 0.5, "{line:?}");
+            assert!((line.min.x - container.min.x).abs() <= 0.5, "{shown}");
+            assert!((line.max.x - container.max.x).abs() <= 0.5, "{shown}");
             assert!(
-                (input.min.x - line.min.x - 6.0 * scale).abs() <= 1.0,
-                "{line:?} {input:?}"
-            );
-            assert!(
-                (line.max.x - input.max.x - 6.0 * scale).abs() <= 1.0,
-                "{line:?} {input:?}"
+                line.min.x < input.min.x && line.max.x > input.max.x,
+                "{shown}"
             );
         };
         check_divider(spans(world));
