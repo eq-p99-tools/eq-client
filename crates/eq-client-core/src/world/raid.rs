@@ -14,7 +14,10 @@
 //! server's word names the leader as they lock it and the member as they
 //! enter, and the leader's own answer follows their request.
 use super::{Changes, ClientWorld, Notice, Party};
-use crate::raid::{RaidMember, RaidUpdate};
+use crate::{
+    raid::{RaidMember, RaidRefusal, RaidUpdate},
+    stamp::Admitted,
+};
 
 /// The player's raid, as the server described it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -161,6 +164,25 @@ impl ClientWorld {
     }
 
     /// Follows news of raids, and says what it tells the player.
+    /// A raid request the session would not send, told where it answers
+    /// the current admission; one for an earlier admission is ignored.
+    pub(super) fn raid_refused(&self, refused: &Admitted<RaidRefusal>, news: &mut Changes) {
+        if self.session_id == Some(refused.session_id) {
+            let RaidRefusal {
+                reason,
+                string_id,
+                arguments,
+            } = &refused.event;
+            news.notices.push(Notice::RaidRefused {
+                reason: reason.clone(),
+                string_id: *string_id,
+                arguments: arguments.clone(),
+            });
+        } else {
+            news.ignored = true;
+        }
+    }
+
     pub(super) fn raid_news(&mut self, update: &RaidUpdate, news: &mut Changes) {
         let notice = match update {
             RaidUpdate::Inviting { player } => {

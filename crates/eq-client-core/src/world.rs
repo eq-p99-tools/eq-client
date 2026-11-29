@@ -1734,22 +1734,7 @@ impl ClientWorld {
             WorldEvent::WhoList(list) => news.notices.push(Notice::WhoList(list.clone())),
             // News of raids, and a raid request the session would not send.
             WorldEvent::Raid(update) => self.raid_news(update, news),
-            WorldEvent::RaidRefused {
-                session_id,
-                reason,
-                string_id,
-                arguments,
-            } => {
-                if self.session_id == Some(*session_id) {
-                    news.notices.push(Notice::RaidRefused {
-                        reason: reason.clone(),
-                        string_id: *string_id,
-                        arguments: arguments.clone(),
-                    });
-                } else {
-                    news.ignored = true;
-                }
-            }
+            WorldEvent::RaidRefused(refused) => self.raid_refused(refused, news),
             // Dice nearby, the server's answer to an assist, and a roll,
             // emote or assist the session would not send.
             WorldEvent::Roll(roll) => news.notices.push(Notice::Roll(roll.clone())),

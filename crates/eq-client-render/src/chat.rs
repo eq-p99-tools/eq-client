@@ -15,6 +15,7 @@ use eq_client_core::{
     ClientCommand, GameDialect, ItemLink, OutboundChat,
     chat::{Arrival, ChannelName, ChatHistory, ChatLine, ChatTab, Message, Source, channel_rgb},
     qol::{Fix, Settings},
+    raid::RaidCommand,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -2995,31 +2996,32 @@ fn social_commands(
         // Raids: an invitation takes a name or the targeted player, the rest
         // no words.
         "raidinvite" => stamp().map(|stamp| {
-            vec![ClientCommand::RaidInvite {
-                session_id: stamp.session_id,
-                name: words
-                    .split_whitespace()
-                    .next()
-                    .map_or_else(|| targeted_player(online), str::to_owned),
-            }]
+            vec![ClientCommand::Raid(
+                stamp.on(RaidCommand::Invite {
+                    name: words
+                        .split_whitespace()
+                        .next()
+                        .map_or_else(|| targeted_player(online), str::to_owned),
+                }),
+            )]
         }),
         // The lead, handed to the player named or else to the target.
         "makeraidleader" => stamp().map(|stamp| {
-            vec![ClientCommand::RaidMakeLeader {
-                session_id: stamp.session_id,
-                name: words
-                    .split_whitespace()
-                    .next()
-                    .map_or_else(|| targeted_player(online), str::to_owned),
-            }]
+            vec![ClientCommand::Raid(
+                stamp.on(RaidCommand::MakeLeader {
+                    name: words
+                        .split_whitespace()
+                        .next()
+                        .map_or_else(|| targeted_player(online), str::to_owned),
+                }),
+            )]
         }),
         "raidaccept" | "raiddecline" | "raiddisband" if words.is_empty() => stamp().map(|stamp| {
-            let session_id = stamp.session_id;
-            vec![match name {
-                "raidaccept" => ClientCommand::RaidAccept { session_id },
-                "raiddecline" => ClientCommand::RaidDecline { session_id },
-                _ => ClientCommand::RaidLeave { session_id },
-            }]
+            vec![ClientCommand::Raid(stamp.on(match name {
+                "raidaccept" => RaidCommand::Accept,
+                "raiddecline" => RaidCommand::Decline,
+                _ => RaidCommand::Leave,
+            }))]
         }),
         "invite" | "disband" if name == "invite" || words.is_empty() => {
             stamp().map(|stamp| vec![group_command(name, words, online, stamp.session_id)])
