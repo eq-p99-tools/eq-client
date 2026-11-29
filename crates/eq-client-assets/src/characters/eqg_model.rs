@@ -394,7 +394,13 @@ mod tests {
     fn installed_eqg_body_rigs_have_weighted_meshes_and_timed_poses() {
         let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
         for (code, bones) in [("CWR", 33), ("CWG", 66), ("MUR", 84)] {
-            let asset = load(&directory, None, code).unwrap();
+            let asset = crate::characters::load_installed_character(
+                &directory,
+                "qeynos",
+                code,
+                &crate::characters::DonorArchives::default(),
+            )
+            .unwrap();
             assert_eq!(asset.bone_count(), bones);
             assert_eq!(asset.inverse_bind().unwrap().len(), bones);
             let skin = asset.skin(0).unwrap();
