@@ -9,8 +9,15 @@
 //! pitch commands of their own; how a chase camera uses the character's
 //! pitch is unread, so the chase view does not show it (recording
 //! checklist 6.422).
-use super::{CHASE_PITCH, FreeCamera, MouseLook, OrbitCamera, start_behind};
-use crate::{Player, keys::Act, options};
+use super::{
+    CHASE_PITCH, FreeCamera, MouseLook, OrbitCamera, attached::View, chase, leash, start_behind,
+    tilt,
+};
+use crate::{
+    Player,
+    keys::{Act, Keys},
+    options,
+};
 use bevy::prelude::*;
 use std::f32::consts::FRAC_PI_2;
 
@@ -71,6 +78,37 @@ impl LookHold {
     }
 }
 
+/// Direct view commands switch attached views without using up a wheel or
+/// mouse-look gesture. A detached or selection camera keeps its existing owner.
+fn attached_view_key(keys: &Keys, camera: &mut OrbitCamera) {
+    let selected = match keys.first([Act::FirstPersonView, Act::ChaseView, Act::CycleView]) {
+        Some(Act::FirstPersonView) => View::FirstPerson,
+        Some(Act::ChaseView) => View::Chase,
+        Some(Act::CycleView) if camera.is_first_person() => View::Chase,
+        Some(Act::CycleView) => View::FirstPerson,
+        _ => return,
+    };
+    camera.view = selected;
+    camera.pulled = None;
+}
+
+/// Titanium applies twice its own frame-distance scalar while held (0x4a2841,
+/// 0x4a28a2). That scalar is 0.02 per ms, capped at 12 (0x4bfe8b).
+fn key_zoom(
+    camera: &mut OrbitCamera,
+    limits: eq_client_assets::camera::CameraLimits,
+    direction: f32,
+    seconds: f32,
+) {
+    if direction == 0.0 || camera.is_first_person() {
+        return;
+    }
+    let distance = camera.chase_reach(limits).max(f32::EPSILON);
+    let step = (seconds * 40.0).min(24.0);
+    let wanted = (distance + direction * step).max(limits.chase_distance.0);
+    chase(camera, limits, 0.0, wanted / distance);
+}
+
 /// Runs the look keys before the camera places its view.
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub(crate) fn look_keys(
@@ -79,7 +117,10 @@ pub(crate) fn look_keys(
     time: Res<Time>,
     look: Res<MouseLook>,
     options: Res<options::OptionsState>,
-    settings: Option<Res<crate::ViewerSettings>>,
+    (settings, preview): (
+        Option<Res<crate::ViewerSettings>>,
+        Option<Res<crate::select_preview::Preview>>,
+    ),
     mut hold: Local<LookHold>,
     mut cameras: Query<&mut OrbitCamera, Without<FreeCamera>>,
     players: Query<&Transform, (With<Player>, Without<OrbitCamera>)>,
@@ -91,6 +132,16 @@ pub(crate) fn look_keys(
     let Ok(mut camera) = cameras.single_mut() else {
         return;
     };
+    let client = settings.map_or_else(Default::default, |settings| settings.0.installed_client);
+    if !preview.is_some_and(|preview| preview.showing()) {
+        attached_view_key(&keys, &mut camera);
+        let zoom = f32::from(look_key(Act::ZoomOut)) - f32::from(look_key(Act::ZoomIn));
+        let limits = client
+            .camera_limits()
+            .on_leash(leash(&options.options))
+            .with_tilt(tilt());
+        key_zoom(&mut camera, limits, zoom, time.delta_secs());
+    }
     if keys.pressed(Act::CenterView) {
         hold.held = None;
         if camera.is_first_person() {
@@ -108,7 +159,6 @@ pub(crate) fn look_keys(
         }
         return;
     }
-    let client = settings.map_or_else(Default::default, |settings| settings.0.installed_client);
     let limit = client.camera_limits().look_pitch_degrees.to_radians();
     // The keys move the character's pitch in every view (read R13 d); only
     // first person shows it.

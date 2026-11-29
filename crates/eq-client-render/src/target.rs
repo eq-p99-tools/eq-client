@@ -374,7 +374,7 @@ pub(super) fn input(
         }
     } else if let Some(id) = assisted {
         proposal = Some(Some(id));
-    } else if *escape == super::escape::Escape::Target {
+    } else if *escape == super::escape::Escape::Target || keys.pressed(Act::ClearTarget) {
         proposal = Some(None);
     } else if keys.pressed(Act::TargetSelf) {
         proposal = own_id.map(Some);
@@ -1902,6 +1902,42 @@ mod tests {
                 .selected,
             None
         );
+    }
+
+    #[test]
+    fn a_separately_bound_clear_target_uses_the_existing_target_owner() {
+        let (mut app, _, _, _) = target_app();
+        crate::keys::testing::bind(
+            &mut app,
+            Act::ClearTarget,
+            crate::keys::Chord::key(KeyCode::KeyK),
+        );
+        app.world_mut()
+            .resource_mut::<OnlineState>()
+            .select_target(Some(7));
+        let selected = |app: &App| {
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected
+        };
+        let press = |app: &mut App| {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(KeyCode::KeyK);
+            app.update();
+        };
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = true;
+        press(&mut app);
+        assert_eq!(selected(&app), Some(7));
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = false;
+        press(&mut app);
+        assert_eq!(selected(&app), None);
     }
 
     fn target_app() -> (
