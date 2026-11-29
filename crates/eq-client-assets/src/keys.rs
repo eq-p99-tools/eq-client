@@ -59,6 +59,12 @@ pub enum Command {
     Raid,
     /// Opens or closes the map window.
     Map,
+    /// Brings the chase view closer while held.
+    ZoomIn,
+    /// Moves the chase view back while held.
+    ZoomOut,
+    /// Cycles the camera mode.
+    CycleView,
     /// Switches display mode.
     Fullscreen,
     /// Toggles the pet window.
@@ -313,11 +319,11 @@ pub const TITANIUM: &[DefaultKey] = &[
     // Native chords remain reserved even when their action is unsupported.
     reserved(8, false, 0x58, 0),
     reserved(15, false, 0x14, 0),
-    reserved(20, false, 0x47, 0),
-    reserved(20, true, 0xd2, 0),
-    reserved(21, false, 0x4f, 0),
-    reserved(21, true, 0xd3, 0),
-    reserved(22, false, 0x43, 0),
+    primary(Command::ZoomIn, 0x47),
+    alternate(Command::ZoomIn, 0xd2),
+    primary(Command::ZoomOut, 0x4f),
+    alternate(Command::ZoomOut, 0xd3),
+    primary(Command::CycleView, 0x43),
     primary(Command::Fullscreen, 0x44),
     reserved(25, false, 0x3c, 0),
     reserved(26, false, 0x3d, 0),

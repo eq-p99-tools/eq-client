@@ -65,7 +65,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. Commands for unsupported windows and unresolved target and camera policies remain reserved. |
+| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. The implemented actions include held zoom, cycling the two attached camera views, separate first-person and chase assignments, and separate Clear Target and Close Top Window assignments. Native target families such as party slots, PC/NPC nearest and cycles, and last-two target recall still need selection rules. Additional native camera modes and service windows without a client equivalent remain reserved. |
 
 ## Filters
 
