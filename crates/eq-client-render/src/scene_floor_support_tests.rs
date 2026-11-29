@@ -38,8 +38,16 @@ fn south_kaladim_flight_can_back_away_after_climbing_into_low_headroom() {
         "climb={climb} stop={stop:?} height={height}"
     );
     assert!(stop.distance(collision.fly_step(stop, uphill * 0.125, height)) < 0.001);
-    // Exercise both the synthetic arrival and the actual reported stop.
-    for blocked in [stop, feet(468.71, 16.88)] {
+    // Session positions are spawn origins. Use the same offset as motion::input
+    // before replaying the first backward sample at the low ceiling.
+    let reported = feet(468.710_05, 16.875_88) - Vec3::Y * 3.750_000_2;
+    let backward = -uphill * 1.280_000_1;
+    let reversed = collision.fly_step(reported, backward, height);
+    assert!(
+        (reversed - reported).dot(-uphill) > 0.1 && reversed.y <= reported.y + 0.001,
+        "at reported feet {reported:?}, reversing reached {reversed:?}, height={height}"
+    );
+    for blocked in [stop, reported] {
         position = blocked;
         for _ in 0..24 {
             position = collision.fly_step(position, -uphill * 0.125, height);
