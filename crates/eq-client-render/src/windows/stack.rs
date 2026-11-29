@@ -85,7 +85,6 @@ impl Default for Shown {
             open: [
                 WindowId::Player,
                 WindowId::Target,
-                WindowId::Selector,
                 WindowId::Effects,
                 WindowId::Spells,
                 WindowId::Actions,
@@ -396,7 +395,7 @@ mod tests {
     fn titanium_window_keys_control_hud_visibility_and_open_floating_windows() {
         let mut app = crate::testing::app();
         app.add_systems(Update, (toggle, hide).chain());
-        let frames = [WindowId::Player, WindowId::Target, WindowId::Selector].map(|id| {
+        let frames = [WindowId::Player, WindowId::Target].map(|id| {
             app.world_mut()
                 .spawn((super::super::Frame::default(), id, Node::default()))
                 .id()
@@ -410,10 +409,7 @@ mod tests {
             }
             app.update();
         };
-        for (frame, key) in frames
-            .into_iter()
-            .zip([KeyCode::KeyY, KeyCode::KeyT, KeyCode::KeyW])
-        {
+        for (frame, key) in frames.into_iter().zip([KeyCode::KeyY, KeyCode::KeyT]) {
             press(&mut app, key);
             assert_eq!(
                 app.world().get::<Node>(frame).unwrap().display,

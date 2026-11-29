@@ -661,7 +661,6 @@ impl WindowId {
                 )
             },
             Self::Selector => Description {
-                toggle: Toggle::Hides,
                 persists: false,
                 opening: Opening::Own,
                 ..hud("", Placement::BottomRight(12.0, 12.0), &[])

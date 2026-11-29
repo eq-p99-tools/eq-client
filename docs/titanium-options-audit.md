@@ -69,7 +69,7 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. Commands for unsupported windows and unresolved target and camera policies remain reserved. |
+| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. The selector shortcut opens the corner menu. Commands for unsupported windows and unresolved target and camera policies remain reserved. |
 
 ## Filters
 
