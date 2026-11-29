@@ -603,15 +603,21 @@ impl WindowId {
                 ..floating("RUNBOOK", Placement::TopRight(20.0, 120.0), true, &[])
             },
             Self::Status => hud("", Placement::TopLeft(56.0, 16.0), &["POSITION"]),
-            Self::Target => hud(
-                "",
-                Placement::TopCentre {
-                    top: 16.0,
-                    width: 280.0,
-                },
-                &["TARGET"],
-            ),
-            Self::Player => hud("", Placement::Docked, &["CHARACTER"]),
+            Self::Target => Description {
+                toggle: Toggle::Hides,
+                ..hud(
+                    "",
+                    Placement::TopCentre {
+                        top: 16.0,
+                        width: 280.0,
+                    },
+                    &["TARGET"],
+                )
+            },
+            Self::Player => Description {
+                toggle: Toggle::Hides,
+                ..hud("", Placement::Docked, &["CHARACTER"])
+            },
             Self::Spells => Description {
                 toggle: Toggle::Hides,
                 ..hud("SPELLS", Placement::Docked, &["SPELLS"])
@@ -655,6 +661,7 @@ impl WindowId {
                 )
             },
             Self::Selector => Description {
+                toggle: Toggle::Hides,
                 persists: false,
                 opening: Opening::Own,
                 ..hud("", Placement::BottomRight(12.0, 12.0), &[])
@@ -737,6 +744,7 @@ impl WindowId {
             // with an invitation or a group and closes when neither is left,
             // so Escape leaves it (inferred).
             Self::Group => Description {
+                toggle: Toggle::Hides,
                 closes_on_escape: false,
                 ..floating("GROUP", Placement::TopLeft(516.0, 78.0), false, &[])
             },

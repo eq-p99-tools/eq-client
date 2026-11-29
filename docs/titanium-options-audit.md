@@ -62,14 +62,14 @@ Remaining differences from the installed Titanium Options window. Titanium defau
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Mouse Look | Missing checkbox | New feature | Held RMB look exists. Verify the stock toggle and implement persistent look mode and its release rules. |
-| Right-handed mouse | Missing checkbox | New feature | Apply one consistent mapping across world input, UI clicks, dragging and mouselook without double-swapping OS input. |
+| Mouse Look | One held-button mode | Skip | Keep the existing held look. The native saved enable control and separate engage command are outside the chosen input model. |
+| Right-handed mouse | Native mouse roles | Implemented | The authored checkbox swaps the primary and secondary roles delivered by Windows across the game and UI. A held gesture keeps its roles through release. |
 
 ## Keys
 
 | Option | Remaining difference | Rating | Work or reason |
 | --- | --- | --- | --- |
-| Assignment list | Partial | New feature | Existing supported actions can be edited and filtered. Missing original commands need working input actions before adding their rows. |
+| Assignment list | Additional native commands | Partial | Fullscreen and supported Titanium window commands have editable assignments. Commands for unsupported windows and unresolved target and camera policies remain reserved. |
 
 ## Filters
 

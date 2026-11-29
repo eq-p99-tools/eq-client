@@ -116,7 +116,7 @@ fn entries(panel: &mut ChildSpawnerCommands, has_runbook: bool) {
     panel.spawn(theme::text("Windows", Size::Label, theme::INK_DIM));
     for id in WindowId::ALL
         .into_iter()
-        .filter(|id| id.describe().toggle != Toggle::Never)
+        .filter(|id| *id != WindowId::Selector && id.describe().toggle != Toggle::Never)
         .filter(|id| *id != WindowId::Runbook || has_runbook)
     {
         panel

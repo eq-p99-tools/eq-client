@@ -51,6 +51,43 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "measures real Windows thread pacing independently of a monitor"]
+    fn real_frame_cap_paces_windowed_and_borderless_and_can_be_released() {
+        use bevy::window::{MonitorSelection, WindowMode};
+        use eq_client_core::options::Level;
+
+        let mut app = App::new();
+        app.init_resource::<crate::options::OptionsState>();
+        install(&mut app);
+        let window = app.world_mut().spawn(Window::default()).id();
+        for mode in [
+            WindowMode::Windowed,
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        ] {
+            app.world_mut().get_mut::<Window>(window).unwrap().mode = mode;
+            let mut measure = |rate| {
+                app.world_mut()
+                    .resource_mut::<crate::options::OptionsState>()
+                    .options
+                    .set_level(Level::MaxFps, rate);
+                app.update();
+                let started = Instant::now();
+                for _ in 0..9 {
+                    app.update();
+                }
+                started.elapsed()
+            };
+            let capped = measure(30);
+            let uncapped = measure(0);
+            println!(
+                "{mode:?}: capped 30 FPS over nine frames {capped:?}; cap disabled {uncapped:?}"
+            );
+            assert!(capped >= Duration::from_millis(260), "{capped:?}");
+            assert!(uncapped < capped / 2, "{uncapped:?} vs {capped:?}");
+        }
+    }
+
+    #[test]
     fn frames_keep_a_steady_cadence_and_late_ones_start_a_new_one() {
         let interval = Duration::from_millis(16);
         let start = Instant::now();

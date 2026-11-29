@@ -100,6 +100,13 @@ impl Act {
             Self::Toggle(WindowId::Inventory) => "Inventory Window",
             Self::Toggle(WindowId::Spellbook) => "Spellbook",
             Self::Toggle(WindowId::Options) => "Options Window",
+            Self::Toggle(WindowId::Actions) => "Hotbar Window",
+            Self::Toggle(WindowId::Spells) => "Spell Gems Window",
+            Self::Toggle(WindowId::Effects) => "Buffs Window",
+            Self::Toggle(WindowId::ShortEffects) => "Short Duration Buffs Window",
+            Self::Toggle(WindowId::PetInfo) => "Pet Information Window",
+            Self::Toggle(WindowId::Selector) => "Window Selector",
+            Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
@@ -307,6 +314,18 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
     use eq_client_assets::keys::Command;
     Some(match command {
         Command::Autorun => Act::Autorun,
+        Command::Fullscreen => Act::Fullscreen,
+        Command::PetInfo => Act::Toggle(WindowId::PetInfo),
+        Command::Selector => Act::Toggle(WindowId::Selector),
+        Command::ShortEffects => Act::Toggle(WindowId::ShortEffects),
+        Command::Guild => Act::Toggle(WindowId::Guild),
+        Command::CombatAbilities => Act::Toggle(WindowId::CombatAbilities),
+        Command::Hotbar => Act::Toggle(WindowId::Actions),
+        Command::Effects => Act::Toggle(WindowId::Effects),
+        Command::GemsWindow => Act::Toggle(WindowId::Spells),
+        Command::TargetWindow => Act::Toggle(WindowId::Target),
+        Command::Group => Act::Toggle(WindowId::Group),
+        Command::Player => Act::Toggle(WindowId::Player),
         Command::Jump => Act::Jump,
         Command::Forward => Act::Forward,
         Command::Back => Act::Back,
@@ -498,7 +517,8 @@ impl KeyMap {
                 .filter(|chord| !reserved.contains(chord));
             entry.insert([fallback.next(), fallback.next()]);
         }
-        read.insert(Act::Fullscreen, [Some(Chord::alt(KeyCode::Enter)), None]);
+        let fullscreen = read.entry(Act::Fullscreen).or_default();
+        *fullscreen = [Some(Chord::alt(KeyCode::Enter)), fullscreen[0]];
         Self(read)
     }
     /// Every action with its keys, in the key map's order.
@@ -1028,6 +1048,31 @@ mod tests {
         for (index, chord) in chords.iter().enumerate() {
             assert!(!chords[index + 1..].contains(chord), "{chord:?}");
         }
+    }
+
+    #[test]
+    fn titanium_window_shortcuts_use_the_native_chords_and_fullscreen_keeps_alt_enter() {
+        use eq_client_assets::ui::InstalledClient;
+        let map = KeyMap::for_client(InstalledClient::Titanium);
+        for (id, key) in [
+            (WindowId::Player, KeyCode::KeyY),
+            (WindowId::Group, KeyCode::KeyP),
+            (WindowId::Target, KeyCode::KeyT),
+            (WindowId::Spells, KeyCode::KeyS),
+            (WindowId::Effects, KeyCode::KeyB),
+            (WindowId::Actions, KeyCode::KeyH),
+            (WindowId::PetInfo, KeyCode::F1),
+            (WindowId::Selector, KeyCode::KeyW),
+            (WindowId::ShortEffects, KeyCode::KeyE),
+            (WindowId::Guild, KeyCode::KeyG),
+            (WindowId::CombatAbilities, KeyCode::KeyC),
+        ] {
+            assert_eq!(map.chords(Act::Toggle(id)), [Chord::alt(key)], "{id:?}");
+        }
+        assert_eq!(
+            map.chords(Act::Fullscreen),
+            [Chord::alt(KeyCode::Enter), Chord::key(KeyCode::F10),]
+        );
     }
 
     #[test]

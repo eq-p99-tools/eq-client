@@ -116,6 +116,8 @@ pub enum Toggle {
     /// `[Options]` of `eqclient.ini`, off unless set on (Titanium 0x4af32c,
     /// read R13); this client per character.
     LookSpring,
+    /// Uses the primary button for ordinary clicks and the secondary button for look.
+    RightHandedMouse,
     /// Logs the chat, as the official client's `/log` does; it keeps the
     /// choice in `eqclient.ini`, this client per character.
     Log,
@@ -175,7 +177,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 27] = [
+    pub const OFFICIAL: [Self; 28] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -187,6 +189,7 @@ impl Toggle {
         Self::InvertY,
         Self::WheelZoom,
         Self::LookSpring,
+        Self::RightHandedMouse,
         Self::Log,
         Self::Sound,
         // Music and Environment Sounds are listed as the official client's
@@ -231,6 +234,7 @@ impl Toggle {
             Self::InvertY => "invert_y",
             Self::WheelZoom => "wheel_zoom",
             Self::LookSpring => "look_spring",
+            Self::RightHandedMouse => "right_handed_mouse",
             Self::Log => "log",
             Self::Sound => "sound",
             Self::Music => "music",
@@ -267,6 +271,7 @@ impl Toggle {
             | Self::InvertY
             | Self::WheelZoom
             | Self::LookSpring
+            | Self::RightHandedMouse
             | Self::Log
             | Self::Sound
             | Self::Music
@@ -767,6 +772,8 @@ pub struct Options {
     pub wheel_zoom: bool,
     /// See [`Toggle::LookSpring`].
     pub look_spring: bool,
+    /// See [`Toggle::RightHandedMouse`].
+    pub right_handed_mouse: bool,
     /// See [`Toggle::Log`].
     pub log: bool,
     /// See [`Toggle::Sound`].
@@ -931,6 +938,7 @@ impl Default for Options {
             invert_y: false,
             wheel_zoom: true,
             look_spring: false,
+            right_handed_mouse: true,
             log: true,
             sound: true,
             music: true,
@@ -1017,6 +1025,7 @@ impl Options {
             Toggle::InvertY => self.invert_y,
             Toggle::WheelZoom => self.wheel_zoom,
             Toggle::LookSpring => self.look_spring,
+            Toggle::RightHandedMouse => self.right_handed_mouse,
             Toggle::Log => self.log,
             Toggle::Sound => self.sound,
             Toggle::Music => self.music,
@@ -1051,6 +1060,7 @@ impl Options {
             Toggle::InvertY => &mut self.invert_y,
             Toggle::WheelZoom => &mut self.wheel_zoom,
             Toggle::LookSpring => &mut self.look_spring,
+            Toggle::RightHandedMouse => &mut self.right_handed_mouse,
             Toggle::Log => &mut self.log,
             Toggle::Sound => &mut self.sound,
             Toggle::Music => &mut self.music,

@@ -96,6 +96,7 @@ mod map;
 mod marquee;
 mod motd;
 mod motion;
+mod mouse;
 mod names;
 mod navigation;
 mod navmesh_prebuild;
@@ -418,6 +419,7 @@ fn seed_official_options(
             (Toggle::PcNames, official.pc_names),
             (Toggle::NpcNames, official.npc_names),
             (Toggle::LookSpring, official.look_spring),
+            (Toggle::RightHandedMouse, official.mouse_right_handed),
         ] {
             if let Some(on) = setting {
                 option_defaults.set(toggle, on);

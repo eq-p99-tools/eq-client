@@ -82,7 +82,15 @@ impl Default for Shown {
     /// hotbar and spell gems are always open.
     fn default() -> Self {
         Self {
-            open: [WindowId::Effects, WindowId::Spells, WindowId::Actions].into(),
+            open: [
+                WindowId::Player,
+                WindowId::Target,
+                WindowId::Selector,
+                WindowId::Effects,
+                WindowId::Spells,
+                WindowId::Actions,
+            ]
+            .into(),
             hidden: BTreeSet::new(),
             unavailable: BTreeSet::new(),
         }
@@ -344,8 +352,11 @@ pub(crate) fn hide(
 
 /// A window's name as the selector shows it: "Inventory" for "INVENTORY".
 pub(super) fn name(window: WindowId) -> String {
-    if window == WindowId::ShortEffects {
-        return "Short effects".into();
+    match window {
+        WindowId::Player => return "Player".into(),
+        WindowId::Target => return "Target".into(),
+        WindowId::ShortEffects => return "Short effects".into(),
+        _ => {}
     }
     let title = window.describe().title.to_lowercase();
     let mut letters = title.chars();
@@ -380,6 +391,53 @@ pub(crate) fn light_selector(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titanium_window_keys_control_hud_visibility_and_open_floating_windows() {
+        let mut app = crate::testing::app();
+        app.add_systems(Update, (toggle, hide).chain());
+        let frames = [WindowId::Player, WindowId::Target, WindowId::Selector].map(|id| {
+            app.world_mut()
+                .spawn((super::super::Frame::default(), id, Node::default()))
+                .id()
+        });
+        let press = |app: &mut App, key| {
+            {
+                let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                input.reset_all();
+                input.press(KeyCode::AltLeft);
+                input.press(key);
+            }
+            app.update();
+        };
+        for (frame, key) in frames
+            .into_iter()
+            .zip([KeyCode::KeyY, KeyCode::KeyT, KeyCode::KeyW])
+        {
+            press(&mut app, key);
+            assert_eq!(
+                app.world().get::<Node>(frame).unwrap().display,
+                Display::None
+            );
+            press(&mut app, key);
+            assert_eq!(
+                app.world().get::<Node>(frame).unwrap().display,
+                Display::Flex
+            );
+        }
+        press(&mut app, KeyCode::KeyG);
+        assert!(app.world().resource::<Shown>().displayed(WindowId::Guild));
+        press(&mut app, KeyCode::KeyG);
+        assert!(!app.world().resource::<Shown>().displayed(WindowId::Guild));
+        press(&mut app, KeyCode::KeyP);
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::Group));
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::Group);
+        assert!(!app.world().resource::<Shown>().displayed(WindowId::Group));
+        press(&mut app, KeyCode::KeyP);
+        assert!(app.world().resource::<Shown>().displayed(WindowId::Group));
+    }
 
     #[test]
     fn a_raised_window_draws_in_front_of_the_rest() {

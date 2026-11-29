@@ -34,17 +34,21 @@ impl FullscreenMaterial for Gamma {
 mod sky;
 pub(super) use sky::{Sky, refresh_sky};
 
-pub(super) fn install(app: &mut App) {
-    sky::install(app);
+fn install_gamma(app: &mut App) {
     embedded_asset!(app, "display_gamma.wgsl");
     app.add_plugins(FullscreenMaterialPlugin::<Gamma>::default())
-        .add_systems(Update, apply_gamma.in_set(crate::Stage::Present))
-        .add_systems(
-            Update,
-            clip_actors
-                .in_set(crate::Stage::Scene)
-                .after(crate::entities::interpolate),
-        );
+        .add_systems(Update, apply_gamma.in_set(crate::Stage::Present));
+}
+
+pub(super) fn install(app: &mut App) {
+    sky::install(app);
+    install_gamma(app);
+    app.add_systems(
+        Update,
+        clip_actors
+            .in_set(crate::Stage::Scene)
+            .after(crate::entities::interpolate),
+    );
 }
 
 fn gamma_exponent(value: u16) -> f32 {
@@ -148,3 +152,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod gpu_probe;

@@ -662,6 +662,10 @@ pub(super) fn install_overlays(app: &mut App) {
             .chain()
             .after(bevy::ui::UiSystems::Focus),
     );
+    app.add_systems(
+        PreUpdate,
+        crate::mouse::handedness.before(bevy::input::InputSystems),
+    );
     // The right button's look takes the mouse before the windows see it.
     app.add_systems(
         PreUpdate,

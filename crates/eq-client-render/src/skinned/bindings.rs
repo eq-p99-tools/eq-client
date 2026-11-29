@@ -468,7 +468,7 @@ pub(super) fn hot_button(id: &str) -> Option<usize> {
 
 /// The skin's Options window checkboxes for the official client's options
 /// this client keeps, by screen ID.
-const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 22] = {
+const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 23] = {
     use eq_client_core::options::Toggle;
     [
         ("OGP_AllowAutoDuckCheckbox", Toggle::AutoDuck),
@@ -489,6 +489,7 @@ const OPTION_CHECKBOXES: [(&str, eq_client_core::options::Toggle); 22] = {
         ("ODP_PCNamesCheckbox", Toggle::PcNames),
         ("ODP_NPCNamesCheckbox", Toggle::NpcNames),
         ("OMP_InvertYAxisCheckbox", Toggle::InvertY),
+        ("OMP_MouseHandedness", Toggle::RightHandedMouse),
         ("OMP_MouseWheelZoomCheckbox", Toggle::WheelZoom),
         (LOOK_SPRING_CHECKBOX, Toggle::LookSpring),
         (super::qol::LOOK_SPRING_FALLBACK, Toggle::LookSpring),
