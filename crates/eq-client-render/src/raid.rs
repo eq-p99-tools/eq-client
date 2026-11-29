@@ -10,6 +10,7 @@
 //! stack toggles any window, and a raid invitation opens it (inferred: the
 //! installed line for one points the player to its Accept button).
 use super::{
+    Slot,
     hud::messages::Messages,
     online::OnlineState,
     outbox::Outbox,
@@ -47,6 +48,29 @@ pub(crate) struct RaidRows {
 /// the one Disband, the group buttons and Make Leader act on.
 #[derive(Resource, Default)]
 pub(crate) struct RaidChoice(pub(crate) Option<String>);
+
+/// The Raid window's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<RaidChoice>();
+}
+
+/// Registers the Raid window: an invitation opens it, its buttons act, and
+/// its lists are filled while it shows.
+pub(crate) struct RaidPlugin;
+
+impl Plugin for RaidPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                window.in_set(Slot::Answers),
+                buttons.in_set(Slot::Buttons),
+                fill.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
 
 /// A row of a Raid window list, which a click chooses: the member it shows,
 /// and its list and place from the top.

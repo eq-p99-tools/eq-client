@@ -3,6 +3,7 @@
 //! window for a note or scroll and its book window for a book, two pages at a
 //! time with arrows to turn them. Done, or closing the window, puts it away.
 use crate::{
+    Slot,
     online::OnlineState,
     windows::{Shown, WindowId},
 };
@@ -21,6 +22,29 @@ const PAGE_LINES: usize = 16;
 /// The first of the two pages the book window shows, from 0.
 #[derive(Resource, Default)]
 pub(crate) struct Page(pub(crate) usize);
+
+/// The reading windows' state, without their systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Page>();
+}
+
+/// Registers the note and book windows: the server's text opens one, the
+/// arrows turn its pages, and the pages are shown while it is open.
+pub(crate) struct ReadingPlugin;
+
+impl Plugin for ReadingPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                buttons.in_set(Slot::Buttons),
+                window.in_set(Slot::Opening),
+                show.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
 
 /// A book window's arrow: forward (true) or back.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

@@ -104,11 +104,8 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<keys::presses::Presses>()
         .init_resource::<crate::window_mode::Windowed>()
         .init_resource::<character_create::Editor>()
-        .init_resource::<training::Chosen>()
         .init_resource::<crate::purchases::PurchaseState>()
-        .init_resource::<raid::RaidChoice>()
         .init_resource::<confirm::Asked>()
-        .init_resource::<reading::Page>()
         .init_resource::<map::MapView>()
         .init_resource::<map::Presentation>()
         .init_resource::<map::WatchState>()
@@ -116,6 +113,26 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<map::Landmarks>()
         .init_resource::<login::FrontEnd>()
         .init_resource::<login::LoginLook>();
+    // A feature that registers itself keeps its own state beside its systems.
+    for state in FEATURE_STATE {
+        state(app);
+    }
+}
+
+/// The state of every feature that registers itself as a plugin. The tests
+/// of the windows start from this state without the features' systems.
+const FEATURE_STATE: [fn(&mut App); 3] = [raid::state, reading::state, training::state];
+
+/// The features that register themselves: each adds its systems to the
+/// [`Slot`]s of the frame instead of the listing in [`schedule`].
+pub(super) fn features(app: &mut App) {
+    app.add_plugins((
+        raid::RaidPlugin,
+        reading::ReadingPlugin,
+        tracking::TrackingPlugin,
+        tradeskills::TradeskillsPlugin,
+        training::TrainingPlugin,
+    ));
 }
 
 /// Orders world reduction before scene reconciliation, then text entry before
@@ -292,8 +309,8 @@ pub(super) fn schedule(app: &mut App) {
                 ),
                 pet::window,
                 (group::window, group::join),
-                raid::window,
-            ),
+            )
+                .in_set(Slot::Answers),
             (combat::input, combat::idle_swings).chain(),
             (
                 trade::loot_range::input,
@@ -308,12 +325,9 @@ pub(super) fn schedule(app: &mut App) {
             (
                 give::buttons,
                 give::inspect_theirs,
-                (training::buttons, tracking::buttons),
                 // Consume the drop answer in the click's frame, including
                 // the last input of an unfocused script.
                 (confirm::buttons, inventory::ground_drop::input).chain(),
-                reading::buttons,
-                tradeskills::buttons,
                 (
                     map::buttons,
                     map::presentation_actions,
@@ -324,8 +338,8 @@ pub(super) fn schedule(app: &mut App) {
                     map::scroll_watches,
                 )
                     .chain(),
-                raid::buttons,
-            ),
+            )
+                .in_set(Slot::Buttons),
             (
                 (
                     abilities::picker::right_click,
@@ -433,20 +447,13 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     give::window,
                     skinned::quantity,
-                    (
-                        training::window,
-                        tracking::window,
-                        tracking::answer_option,
-                        pet::say_pet_target,
-                        crate::targeted::say,
-                    ),
+                    (pet::say_pet_target, crate::targeted::say),
                     (translocate::decline_unasked, confirm::window).chain(),
-                    reading::window,
-                    tradeskills::world_window,
                     (map::sample_movement, map::load).chain(),
                     (map::persist_watches, map::watch_alert).chain(),
                     map::persist_presentation,
-                ),
+                )
+                    .in_set(Slot::Opening),
             )
                 .chain(),
             (
@@ -483,12 +490,12 @@ pub(super) fn schedule(app: &mut App) {
                 (hud::action_bar::cast_window, hud::action_bar::update),
                 (
                     skinned::frames,
-                    tracking::frame,
                     abilities::picker::frame,
                     guild::roster::window,
                     crate::combat_abilities::window,
                     crate::purchases::window,
-                ),
+                )
+                    .in_set(Slot::Frames),
                 (
                     chat::reconcile,
                     skinned::apply,
@@ -534,9 +541,8 @@ pub(super) fn schedule(app: &mut App) {
                         skinned::show_amount,
                         skinned::show_choices,
                         (skinned::fill_lists, skinned::option_lists::update).chain(),
-                        (training::fill, tracking::fill, abilities::picker::fill),
+                        abilities::picker::fill,
                         skills::fill,
-                        raid::fill,
                         (
                             guild::roster::fill,
                             guild::management::present,
@@ -544,8 +550,6 @@ pub(super) fn schedule(app: &mut App) {
                             crate::purchases::fill,
                         ),
                         confirm::show,
-                        reading::show,
-                        tradeskills::show,
                         (
                             map::draw,
                             map::draw_landmarks,
@@ -560,7 +564,8 @@ pub(super) fn schedule(app: &mut App) {
                             .chain(),
                         (skinned::scrollbar::page_layout, skinned::scrollbar::place),
                         skinned::rewind,
-                    ),
+                    )
+                        .in_set(Slot::Fill),
                 ),
                 skinned::close,
             )
@@ -618,6 +623,29 @@ pub(crate) enum Stage {
     Present,
 }
 
+/// The places in a stage where systems run in no order among themselves. A
+/// feature's plugin adds its systems to these, so a new window needs no line
+/// in the listing above. A system that must run before or after a named one
+/// keeps its place in the listing instead.
+#[derive(bevy::ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Slot {
+    /// [`Stage::Input`]: typed commands and the session's answers become
+    /// requests and open windows, after targeting and before combat.
+    Answers,
+    /// [`Stage::Input`]: the windows' buttons become requests, after trade
+    /// and before the ability picker and the skin's own commands.
+    Buttons,
+    /// [`Stage::Present`]: windows open or close for what the world says,
+    /// after the HUD's state and before any frame is drawn.
+    Opening,
+    /// [`Stage::Present`]: the windows' frames are built, after the action
+    /// bar and before the skin applies its layout.
+    Frames,
+    /// [`Stage::Present`]: shown windows are filled, after the skin's buttons
+    /// are bound and before closed windows are cleared.
+    Fill,
+}
+
 pub(super) fn configure_stages(app: &mut App) {
     app.configure_sets(
         Update,
@@ -630,6 +658,35 @@ pub(super) fn configure_stages(app: &mut App) {
             Stage::Present,
         )
             .chain(),
+    );
+    // Each slot stands where its group stands in the listing, between the
+    // same neighbors. Moving a group in the listing moves these edges too.
+    app.configure_sets(
+        Update,
+        (
+            Slot::Answers
+                .in_set(Stage::Input)
+                .after(target::aim)
+                .before(combat::input),
+            Slot::Buttons
+                .in_set(Stage::Input)
+                .after(speed::report)
+                .before(abilities::picker::right_click)
+                .before(skinned::slash),
+            Slot::Opening
+                .in_set(Stage::Present)
+                .after(update_hud)
+                .before(resources::update),
+            Slot::Frames
+                .in_set(Stage::Present)
+                .after(hud::action_bar::cast_window)
+                .after(hud::action_bar::update)
+                .before(chat::reconcile),
+            Slot::Fill
+                .in_set(Stage::Present)
+                .after(skinned::buttons)
+                .before(skinned::close),
+        ),
     );
 }
 
@@ -709,4 +766,30 @@ pub(super) fn install_overlays(app: &mut App) {
     crate::local_settings::register(app);
     skinned::register_border_pixels(app);
     app.add_systems(PostUpdate, chat::scroll.after(bevy::ui::UiSystems::Layout));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The listing and the slots make one order: no slot's edge contradicts
+    /// the listing, with every feature's plugin added.
+    #[test]
+    fn the_frame_schedule_builds_with_every_feature_plugin() {
+        let mut app = App::new();
+        schedule(&mut app);
+        features(&mut app);
+        let built = app
+            .world_mut()
+            .resource_scope(|world, mut schedules: Mut<Schedules>| {
+                schedules
+                    .get_mut(Update)
+                    .expect("the frame's schedule exists")
+                    .initialize(world)
+            });
+        assert!(
+            built.is_ok(),
+            "the frame's schedule has no order: {built:?}"
+        );
+    }
 }

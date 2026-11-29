@@ -7,6 +7,7 @@
 //! window stays open while the server keeps it open for the player, and
 //! closing it closes the container.
 use crate::{
+    Slot,
     online::OnlineState,
     outbox::Outbox,
     skinned::Greyed,
@@ -19,6 +20,23 @@ use eq_client_core::{inventory::InventorySlot, tradeskills::WORLD_CONTAINER, wor
 /// this pack slot.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CombineButton(pub(crate) InventorySlot);
+
+/// Registers tradeskill combines: the world container's window follows the
+/// server, the Combine button asks, and the button shows where it applies.
+pub(crate) struct TradeskillsPlugin;
+
+impl Plugin for TradeskillsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                buttons.in_set(Slot::Buttons),
+                world_window.in_set(Slot::Opening),
+                show.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
 
 /// Whether the container in this slot is one the player can combine in:
 /// the open world container's, or a tradeskill container's carried in a

@@ -15,6 +15,7 @@
 //! skin's controls for them stay greyed until the skin's control names are
 //! read (6.446).
 use crate::{
+    Slot,
     online::OnlineState,
     outbox::Outbox,
     theme::{self, Size},
@@ -27,6 +28,24 @@ use eq_client_core::{
     tracking::TrackAction,
     world::{ClientWorld, track_color},
 };
+
+/// Registers the track window: the server's list opens it, typed options
+/// are answered, its buttons act, and its frame and list are kept.
+pub(crate) struct TrackingPlugin;
+
+impl Plugin for TrackingPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                buttons.in_set(Slot::Buttons),
+                (window, answer_option).in_set(Slot::Opening),
+                frame.in_set(Slot::Frames),
+                fill.in_set(Slot::Fill),
+            ),
+        );
+    }
+}
 
 /// The Ranger's class.
 const RANGER: u32 = 4;
