@@ -367,6 +367,35 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
             .collect();
         let old_input = bounds(world, input);
         let old_lines = bounds(world, lines);
+        let divider = world
+            .query_filtered::<Entity, With<super::tree::ChatDivider>>()
+            .single(world)
+            .unwrap();
+        // The divider runs along the input's top across its container's
+        // whole width, past the input's own insets on both sides.
+        let container = world.get::<ChildOf>(divider).unwrap().parent();
+        let spans = |world: &World| {
+            (
+                bounds(world, divider),
+                bounds(world, input),
+                bounds(world, container),
+            )
+        };
+        let check_divider = |(line, input, container): (Rect, Rect, Rect)| {
+            let shown = format!("{line:?} {input:?} {container:?}");
+            assert!((line.min.y - input.min.y).abs() <= 0.5, "{shown}");
+            assert!(
+                line.height() >= 0.5 && line.height() <= scale + 0.5,
+                "{shown}"
+            );
+            assert!((line.min.x - container.min.x).abs() <= 0.5, "{shown}");
+            assert!((line.max.x - container.max.x).abs() <= 0.5, "{shown}");
+            assert!(
+                line.min.x < input.min.x && line.max.x > input.max.x,
+                "{shown}"
+            );
+        };
+        check_divider(spans(world));
         let label_box = world
             .query::<(&Text, &ChildOf)>()
             .iter(world)
@@ -384,6 +413,7 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
         let world = app.world_mut();
         let new_input = bounds(world, input);
         let new_lines = bounds(world, lines);
+        check_divider(spans(world));
         let near = |actual: f32, expected: f32| {
             assert!(
                 (actual - expected).abs() <= 1.0,
