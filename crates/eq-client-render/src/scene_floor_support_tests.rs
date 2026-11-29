@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+#[ignore = "requires the local Titanium zone and human model"]
+fn south_kaladim_flight_can_back_away_after_climbing_into_low_headroom() {
+    let directory = std::env::var_os("EQ_PROBE_INSTALL").expect("set EQ_PROBE_INSTALL");
+    let directory = std::path::Path::new(&directory);
+    let zone = eq_client_assets::load_zone_collision(directory, "kaladima").unwrap();
+    let collision = zone_collision(&zone).unwrap();
+    let human = eq_client_assets::characters::load_installed_character(
+        directory,
+        "kaladima",
+        "HUM",
+        &eq_client_assets::characters::DonorArchives::default(),
+    )
+    .unwrap();
+    let height = human.height();
+    let feet = |x, z| {
+        Vec3::from_array(eq_client_core::render_position(
+            eq_client_core::WorldPosition {
+                x,
+                y: 11.0,
+                z,
+                heading: 0.0,
+            },
+        ))
+    };
+    let start = feet(473.0, 14.45);
+    let uphill = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
+    let mut position = start;
+    for _ in 0..120 {
+        position = collision.fly_step(position, uphill * 0.125, height);
+    }
+    let stop = position;
+    let climb = (stop - start).dot(uphill);
+    assert!(
+        climb > 1.0 && climb < 10.0 && stop.y > start.y,
+        "climb={climb} stop={stop:?} height={height}"
+    );
+    assert!(stop.distance(collision.fly_step(stop, uphill * 0.125, height)) < 0.001);
+    // Exercise both the synthetic arrival and the actual reported stop.
+    for blocked in [stop, feet(468.71, 16.88)] {
+        position = blocked;
+        for _ in 0..24 {
+            position = collision.fly_step(position, -uphill * 0.125, height);
+        }
+        assert!(
+            (blocked - position).dot(uphill) > 2.0 && position.y <= blocked.y + 0.001,
+            "reverse from {blocked:?} reached {position:?}, height={height}"
+        );
+    }
+}
+
+#[test]
 fn floor_support_preserves_authored_wld_winding_through_the_loader() {
     // This proves propagation, not an orientation convention by itself.
     // The renderer culls single-sided backs by this same winding, and
