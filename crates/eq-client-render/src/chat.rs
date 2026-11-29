@@ -1391,7 +1391,7 @@ pub(super) fn input(
         crate::clicks::Clicks<TabButton>,
         crate::clicks::Clicks<Latest>,
     ),
-    input_box: Query<(&Interaction, Option<&InGroup>), (With<InputBox>, Changed<Interaction>)>,
+    input_box: Query<(Entity, Ref<Interaction>, &InGroup), With<InputBox>>,
     send: crate::clicks::Clicks<Send>,
     viewports: Query<(&ComputedNode, Option<&InGroup>), With<Viewport>>,
     (drag, messages): (
@@ -1416,17 +1416,17 @@ pub(super) fn input(
         state.hovered = false;
         return;
     }
+    let top = windows
+        .single()
+        .ok()
+        .and_then(Window::physical_cursor_position)
+        .and_then(|cursor| pointer.top_at(cursor));
     state.hovered = drag.as_deref().is_some_and(TabDrag::dragging)
-        || windows
-            .single()
-            .ok()
-            .and_then(Window::physical_cursor_position)
-            .and_then(|cursor| pointer.top_at(cursor))
-            .is_some_and(|top| {
-                panels
-                    .iter()
-                    .any(|(panel, _)| pointer.descends_from(top, panel))
-            });
+        || top.is_some_and(|top| {
+            panels
+                .iter()
+                .any(|(panel, _)| pointer.descends_from(top, panel))
+        });
     // A click on the game, anywhere outside the chat window, acts as any
     // click does and gives the keyboard back to the game; the line keeps
     // what was typed, which Enter brings back (Titanium per Adam, 10-19;
@@ -1443,10 +1443,20 @@ pub(super) fn input(
     // A window's recall goes with it (read R34 (h)).
     let ChatState { recall, groups, .. } = &mut *state;
     recall.retain(|window| groups.contains(window));
-    if let Some((_, marker)) = input_box
-        .iter()
-        .find(|(value, _)| **value == Interaction::Pressed)
-        && state.groups.focus(group(marker))
+    // Resolve the physical press against the frontmost visible editor even
+    // when both button edges arrive in one frame. Scripted control presses
+    // carry Interaction directly and can occur away from the OS pointer.
+    let clicked_editor = if let Some(top) = top.filter(|_| mouse.just_pressed(MouseButton::Left)) {
+        input_box
+            .iter()
+            .find(|(entity, ..)| pointer.descends_from(top, *entity))
+    } else {
+        input_box
+            .iter()
+            .find(|(_, value, _)| value.is_changed() && **value == Interaction::Pressed)
+    };
+    if let Some((_, _, marker)) = clicked_editor
+        && state.groups.focus(marker.0)
     {
         typing.composing = true;
         typing.counting = false;
@@ -3322,6 +3332,90 @@ mod tests {
         },
         ui::ComputedStackIndex,
     };
+
+    #[test]
+    fn clicking_the_second_tell_editor_changes_the_recipient_before_enter() {
+        let (mut app, receiver) = slash_app(true);
+        let peers = {
+            let mut chat = app.world_mut().resource_mut::<ChatState>();
+            chat.tells.enabled = true;
+            let online = OnlineState::new(true);
+            for name in ["Ayla", "Bren"] {
+                let mut line = system_line(Said::official("hello"));
+                line.source = Source::Server;
+                line.channel = ChannelName::Tell;
+                line.sender = Some(name.to_owned());
+                chat.receive(line, &online);
+            }
+            chat.groups.detached().collect::<Vec<_>>()
+        };
+        let window = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        for (peer, y) in peers.iter().zip([40.0, 100.0]) {
+            let panel = app.world_mut().spawn((Panel, InGroup(*peer))).id();
+            app.world_mut()
+                .commands()
+                .entity(panel)
+                .with_children(|row| {
+                    skinned_input(row, Node::default(), false, *peer);
+                });
+            app.world_mut().flush();
+            let mut boxes = app
+                .world_mut()
+                .query_filtered::<(Entity, &InGroup), With<InputBox>>();
+            let (entity, _) = boxes
+                .iter(app.world())
+                .find(|(_, group)| group.0 == *peer)
+                .unwrap();
+            app.world_mut().entity_mut(entity).insert((
+                ComputedNode {
+                    size: Vec2::new(160.0, 24.0),
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(Vec2::new(100.0, y)),
+                ComputedStackIndex(5),
+                InheritedVisibility::VISIBLE,
+            ));
+            if Some(peer) == peers.first() {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(Interaction::Pressed);
+            }
+        }
+        for (y, peer) in [(40.0, "Ayla"), (100.0, "Bren"), (40.0, "Ayla")] {
+            app.world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, y)));
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.press(MouseButton::Left);
+            mouse.release(MouseButton::Left);
+            app.update();
+            let chat = app.world().resource::<ChatState>();
+            assert_eq!(chat.editor_line("reply"), format!("/tell {peer} reply"));
+            assert!(app.world().resource::<crate::keys::Typing>().composing);
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .clear();
+            send_typed(&mut app, "reply");
+            let sent = match receiver.try_recv().unwrap() {
+                ClientCommand::SendChat(message)
+                | ClientCommand::SendChatInAdmission { message, .. } => message,
+                other => panic!("expected a tell, got {other:?}"),
+            };
+            assert_eq!(
+                sent,
+                OutboundChat::Tell {
+                    recipient: peer.into(),
+                    message: "reply".into()
+                }
+            );
+            assert!(receiver.try_recv().is_err());
+        }
+    }
 
     #[test]
     fn tell_windows_separate_recipients_drafts_and_session_state() {
