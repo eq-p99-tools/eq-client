@@ -6015,6 +6015,8 @@ mod tests {
             serde_json::json!({
                 "composing": true,
                 "composition_window": {"kind": "main"},
+                "owner_window": {"kind": "main"},
+                "tell_recipient": null,
                 "other_text_input_active": false,
             })
         );
