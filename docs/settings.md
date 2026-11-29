@@ -214,8 +214,9 @@ original program does. Where regions overlap, the smallest one you stand in
 plays; outside every region no zone music plays. Night (hours before 5 AM
 and after 6 PM) takes a region's night track where it has one. A change of
 track fades the old one over 1.5 seconds, and leaving every region fades it
-over the region's own time, at most 20 seconds. A region that names an
-entry of the installation's mp3 list (a negative number) plays nothing yet.
+over the region's own time, at most 20 seconds. A region with a negative
+music number plays the corresponding MP3 in the installation's
+`mp3index.txt`.
 
 These options are saved for each character, under Options → General where the
 skin has the controls. A character with no choice of their own starts from the

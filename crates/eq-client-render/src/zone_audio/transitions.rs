@@ -38,6 +38,7 @@ fn world_with_theme() -> (App, Receiver<ClientCommand>) {
                 emitters: vec![],
                 names: vec![],
                 sequences: vec![],
+                mp3: HashMap::new(),
             }),
             combat: CombatTheme::Mp3(theme),
             ..ZoneAudio::default()
