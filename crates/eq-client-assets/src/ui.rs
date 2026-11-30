@@ -1107,6 +1107,12 @@ pub trait OfficialSettings {
         Vec::new()
     }
 
+    /// Whether the client last left each of a character's windows showing
+    /// on a world, by the window's name there, such as `GroupWindow`.
+    fn window_shows(&self, _character: &str, _world: &str) -> Vec<(String, bool)> {
+        Vec::new()
+    }
+
     /// How the client last drew a character's windows' backgrounds on a
     /// world, and how they fade.
     fn window_looks(&self, _character: &str, _world: &str) -> Vec<WindowLook> {
@@ -1275,6 +1281,18 @@ impl OfficialSettings for Titanium<'_> {
         }
         std::fs::read(self.0.join(format!("UI_{character}_{world}.ini")))
             .map(|bytes| positions_from_ini(&String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default()
+    }
+
+    /// `Show` in the same sections, which the client reads and writes for
+    /// the windows that keep it (eqgame.exe 0x5a2660, 0x5a1cd0); none when
+    /// the file is missing.
+    fn window_shows(&self, character: &str, world: &str) -> Vec<(String, bool)> {
+        if !plain_name(character) || !plain_name(world) {
+            return Vec::new();
+        }
+        std::fs::read(self.0.join(format!("UI_{character}_{world}.ini")))
+            .map(|bytes| shows_from_ini(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default()
     }
 
@@ -1756,6 +1774,38 @@ fn positions_from_ini(text: &str) -> Vec<WindowPosition> {
             })
         })
         .collect()
+}
+
+/// Each section's `Show`, 1 for a window left showing and 0 for one left
+/// closed; any other value is skipped. A section's last `Show` stands.
+fn shows_from_ini(text: &str) -> Vec<(String, bool)> {
+    let mut section = "";
+    let mut shows: Vec<(String, bool)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            section = name.trim();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("Show") {
+            continue;
+        }
+        let showing = match value.trim() {
+            "1" => true,
+            "0" => false,
+            _ => continue,
+        };
+        match shows.iter_mut().find(|(window, _)| window == section) {
+            Some(known) => known.1 = showing,
+            None => shows.push((section.to_owned(), showing)),
+        }
+    }
+    shows
 }
 
 /// How the official client draws a window's background, and how the
@@ -2777,6 +2827,23 @@ MouseRightHanded=0
                 0,
                 LoginMemory::default()
             )
+        );
+    }
+
+    #[test]
+    fn window_shows_are_read_by_section() {
+        let shows = shows_from_ini(
+            "[Main]\nUISkin=default\n[GroupWindow]\nXPos1280x720=600\nShow=0\n\
+             [PetInfoWindow]\nshow = 1\n[TargetWindow]\nShow=yes\nAlpha=255\n\
+             [PlayerWindow]\nShow=1\nShow=0\n",
+        );
+        assert_eq!(
+            shows,
+            [
+                ("GroupWindow".to_owned(), false),
+                ("PetInfoWindow".to_owned(), true),
+                ("PlayerWindow".to_owned(), false),
+            ]
         );
     }
 

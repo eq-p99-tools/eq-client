@@ -36,6 +36,19 @@ Malformed, unsupported-version or out-of-bounds records use the curated preview.
 Delete this directory to clear the preview history. Old settings without it need
 no migration.
 
+Whether a window is showing is kept per character in
+`shown.v2-<world>-<character>.txt` (both names as hexadecimal bytes), for the
+windows whose `Show` the official client keeps in the character's UI file
+(Titanium eqgame.exe 0x5a2660 reads it, 0x5a1cd0 writes it): the player,
+target, group, pet, effects and short effects windows, the spell gems and the
+hotbar. A character with no such file starts as the installed client's
+`UI_<character>_<world>.ini` last left those windows, or else from the
+defaults: all showing but Pet Info. The file is first written when the player
+shows or closes one of them. The official client's Player, Target, Buffs and
+spell gem keys follow a separate `Hide…Win` value in `eqclient.ini`, so a
+first press can do nothing after changing characters; here a key always flips
+what is on screen.
+
 Window-layout v2 records retain an optional full chat size alongside position
 and minimized state. Existing v1 position-only records remain readable and use
 the authored size. A size belongs to its effective skin and authored layout;

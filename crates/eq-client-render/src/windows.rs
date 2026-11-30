@@ -12,6 +12,7 @@ pub(super) mod menu;
 pub(super) mod pointer;
 mod registry;
 mod resize;
+mod show;
 mod stack;
 mod store;
 pub(super) use layout::Layouts;
@@ -56,6 +57,15 @@ pub(super) fn register_layout(app: &mut App) {
         store::persist
             .before(super::chat::reconcile)
             .in_set(super::Stage::Present),
+    );
+    // Once the profile follows the character playing and before anything
+    // opens a window this frame, so a character's windows start as they
+    // were left and a pet arriving with the character still opens its own.
+    app.add_systems(
+        Update,
+        show::persist
+            .after(crate::profile_files::follow)
+            .before(super::Stage::Scene),
     );
     app.add_systems(PostUpdate, block_clicks);
     // A window rebuilt on zoning takes back its old place first, so a
