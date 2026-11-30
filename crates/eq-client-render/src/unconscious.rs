@@ -97,6 +97,7 @@ mod tests {
     use eq_client_core::stamp::Stamped;
     use eq_client_core::{PostureCommand, stamp::Stamp};
     use eq_client_core::{WorldEvent, inventory::InventoryUpdate};
+    use eq_client_core::{control::ControlAnswer, stamp::Admitted};
     use std::sync::mpsc;
 
     #[test]
@@ -138,12 +139,14 @@ mod tests {
             .unwrap();
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::OwnUnconscious {
+            [WorldEvent::ControlAnswer(Admitted {
                 session_id: 1,
-                revision: 1,
-                unconscious: true,
-                basis,
-            }],
+                event: ControlAnswer::Unconscious {
+                    revision: 1,
+                    unconscious: true,
+                    basis,
+                },
+            })],
         );
         app.update();
         assert!(queue.try_recv().is_err());

@@ -1,5 +1,6 @@
 //! Controlled input through production Receive/Input/Present; no gameplay.
 use super::*;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::MotionSession;
 
@@ -79,12 +80,14 @@ fn anchor(f: &Native, owner: &MotionSession) {
     );
     news(
         f,
-        eq_client_core::WorldEvent::SwimState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            position: owner.position(),
-            created: None,
-            basis: owner.swim_basis(),
-        },
+            event: MotionAnswer::Swim {
+                position: owner.position(),
+                created: None,
+                basis: owner.swim_basis(),
+            },
+        }),
     );
 }
 
@@ -131,21 +134,25 @@ fn settle(
     assert!(owner.swim_basis().is_some());
     news(
         f,
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: owner.position(),
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: owner.position(),
+                refused: None,
+            },
+        }),
     );
     news(
         f,
-        eq_client_core::WorldEvent::SwimState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: Some(request.stamp.created),
-            position: owner.position(),
-            basis: owner.swim_basis(),
-        },
+            event: MotionAnswer::Swim {
+                created: Some(request.stamp.created),
+                position: owner.position(),
+                basis: owner.swim_basis(),
+            },
+        }),
     );
     request
 }
@@ -261,21 +268,25 @@ fn release_and_correct(physical: bool) {
     // A late result from that prior request must not restore its trial.
     news(
         &f,
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: request.stamp.created,
-            position,
-            refused: Some("retired by correction".into()),
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position,
+                refused: Some("retired by correction".into()),
+            },
+        }),
     );
     news(
         &f,
-        eq_client_core::WorldEvent::SwimState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: Some(request.stamp.created),
-            position,
-            basis: reset,
-        },
+            event: MotionAnswer::Swim {
+                created: Some(request.stamp.created),
+                position,
+                basis: reset,
+            },
+        }),
     );
     for _ in 0..60 {
         for command in frame(&mut f, &mut owner) {
@@ -346,21 +357,23 @@ fn held_strafe_and_turn_both_sides_keep_native_carry_and_report_path_and_net() {
                     );
                     news(
                         &f,
-                        eq_client_core::WorldEvent::MotionSent {
-                            session_id: 11,
-                            created: request.stamp.created,
+                        crate::online::testing::motion_sent(
+                            11,
+                            request.stamp.created,
                             position,
-                            refused: result.err().map(|error| error.to_string()),
-                        },
+                            result.err().map(|error| error.to_string()),
+                        ),
                     );
                     news(
                         &f,
-                        eq_client_core::WorldEvent::SwimState {
+                        eq_client_core::WorldEvent::MotionAnswer(Admitted {
                             session_id: 11,
-                            position,
-                            created: Some(request.stamp.created),
-                            basis: owner.swim_basis(),
-                        },
+                            event: MotionAnswer::Swim {
+                                position,
+                                created: Some(request.stamp.created),
+                                basis: owner.swim_basis(),
+                            },
+                        }),
                     );
                     assert!(owner.swim_basis().is_some(), "native controls lost proof");
                 }
@@ -503,11 +516,13 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
     assert_ne!(f.app.world().resource::<Controls>().wet, rest);
     news(
         &f,
-        eq_client_core::WorldEvent::MotionRefused {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: request.stamp.created,
-            reason: "fixture discarded before motion owner".into(),
-        },
+            event: MotionAnswer::Refused {
+                created: request.stamp.created,
+                reason: "fixture discarded before motion owner".into(),
+            },
+        }),
     );
     assert_eq!(frame(&mut f, &mut owner).len(), 0);
     assert_eq!(f.app.world().resource::<Controls>().wet, rest);
@@ -525,12 +540,14 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
     // This result did not accept the trial or establish a fresh reset marker.
     news(
         &f,
-        eq_client_core::WorldEvent::SwimState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: Some(request.stamp.created),
-            position: origin,
-            basis: owner.swim_basis(),
-        },
+            event: MotionAnswer::Swim {
+                created: Some(request.stamp.created),
+                position: origin,
+                basis: owner.swim_basis(),
+            },
+        }),
     );
     let next = loop {
         if let Some(command) = frame(&mut f, &mut owner).pop() {

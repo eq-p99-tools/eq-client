@@ -348,12 +348,14 @@ mod tests {
     use crate::online::testing;
     use eq_client_core::food::FoodCommand;
     use eq_client_core::inventory::InventoryCommand;
+    use eq_client_core::money::CoinAnswer;
     use eq_client_core::poisons::PoisonCommand;
     use eq_client_core::{
         ClientCommand, WorldEvent,
         inventory::{InventoryItem, InventorySlot, InventoryUpdate},
     };
     use eq_client_core::{exchange::TradeCommand, stamp::Stamped};
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
     use eq_client_core::{merchant::MerchantCommand, stamp::Stamp};
 
     #[test]
@@ -441,18 +443,20 @@ mod tests {
 
         testing::news(
             &mut online,
-            [WorldEvent::InventoryAction {
+            [WorldEvent::InventoryAnswer(Admitted {
                 session_id: 7,
-                revision,
-                sequence: None,
-                update: Some(InventoryUpdate::GroundDropProjected(
-                    eq_client_core::inventory::InventoryDropProjection {
-                        revision,
-                        item: Box::new(original.clone()),
-                    },
-                )),
-                error: None,
-            }],
+                event: InventoryAnswer::Action {
+                    revision,
+                    sequence: None,
+                    update: Some(InventoryUpdate::GroundDropProjected(
+                        eq_client_core::inventory::InventoryDropProjection {
+                            revision,
+                            item: Box::new(original.clone()),
+                        },
+                    )),
+                    error: None,
+                },
+            })],
         );
         assert!(state.ground_drop_result(7, revision, None));
         assert!(!state.cursor_drop_hidden(online.world()));
@@ -573,7 +577,13 @@ mod tests {
         );
         testing::empty_carried_coins(&mut online);
         let selected = online.world().prepare_cursor_drop().unwrap();
-        testing::news(&mut online, [WorldEvent::PurseUncertain { session_id: 7 }]);
+        testing::news(
+            &mut online,
+            [WorldEvent::CoinAnswer(Admitted {
+                session_id: 7,
+                event: CoinAnswer::PurseUncertain,
+            })],
+        );
         assert_eq!(
             online
                 .world()
@@ -672,15 +682,17 @@ mod tests {
         let revision = request.command.revision;
         testing::news(
             &mut online,
-            [WorldEvent::InventoryAction {
+            [WorldEvent::InventoryAnswer(Admitted {
                 session_id: 7,
-                revision,
-                sequence: None,
-                update: Some(InventoryUpdate::GroundDropProjected(
-                    (&request.command).into(),
-                )),
-                error: None,
-            }],
+                event: InventoryAnswer::Action {
+                    revision,
+                    sequence: None,
+                    update: Some(InventoryUpdate::GroundDropProjected(
+                        (&request.command).into(),
+                    )),
+                    error: None,
+                },
+            })],
         );
         assert!(online.world().inventory().ground_drop_projected());
         assert!(

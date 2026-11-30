@@ -9,6 +9,8 @@ use eq_client_core::CastCommand;
 use eq_client_core::LeaveCommand;
 use eq_client_core::PostureCommand;
 use eq_client_core::SpellbookCommand;
+use eq_client_core::control::ControlAnswer;
+use eq_client_core::{CastAnswer, stamp::Admitted};
 use eq_client_core::{
     ClientCommand, PlayerState, SpellUpdate, WorldEvent, WorldPosition, world::ClientWorld,
 };
@@ -1057,10 +1059,10 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     // the session stops the song (read R49-21c).
     testing::news(
         &mut online(&mut app),
-        [WorldEvent::Singing {
+        [WorldEvent::CastAnswer(Admitted {
             session_id: 7,
-            spell_id: Some(73),
-        }],
+            event: CastAnswer::Singing { spell_id: Some(73) },
+        })],
     );
     // The press also clears a melody (0x47e8e0, read R49-33 c).
     assert_eq!(online(&mut app).start_melody(vec![0, 1]), Some(0));
@@ -1075,17 +1077,17 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     assert_eq!(world(&app).casting().melody.gems(), &[] as &[u8]);
     testing::news(
         &mut online(&mut app),
-        [WorldEvent::Singing {
+        [WorldEvent::CastAnswer(Admitted {
             session_id: 7,
-            spell_id: None,
-        }],
+            event: CastAnswer::Singing { spell_id: None },
+        })],
     );
     testing::news(
         &mut online(&mut app),
-        [WorldEvent::SongStopUnconfirmed {
+        [WorldEvent::CastAnswer(Admitted {
             session_id: 7,
-            spell_id: Some(73),
-        }],
+            event: CastAnswer::SongStopUnconfirmed { spell_id: Some(73) },
+        })],
     );
     assert!(rx.try_recv().is_err());
     app.world_mut()
@@ -1374,11 +1376,13 @@ fn a_gem_cast_meets_the_programs_checks_in_its_order() {
     // Stunned comes before the level and the ducking.
     testing::news(
         &mut online,
-        [WorldEvent::OwnStun {
+        [WorldEvent::ControlAnswer(Admitted {
             session_id: 1,
-            revision: 1,
-            state: StunState::Stunned,
-        }],
+            event: ControlAnswer::Stun {
+                revision: 1,
+                state: StunState::Stunned,
+            },
+        })],
     );
     let everything = requests::CastChecks {
         spell_level: Some(60),

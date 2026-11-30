@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::mpsc};
 
@@ -105,12 +106,14 @@ impl Rig {
             let (_, request) = self.replies.pop_front().unwrap();
             self.news
                 .send(eq_client_core::WorldUpdate::Game(
-                    eq_client_core::WorldEvent::MotionSent {
+                    eq_client_core::WorldEvent::MotionAnswer(Admitted {
                         session_id: request.stamp.session_id,
-                        created: request.stamp.created,
-                        position: request.command.position,
-                        refused: None,
-                    },
+                        event: MotionAnswer::Sent {
+                            created: request.stamp.created,
+                            position: request.command.position,
+                            refused: None,
+                        },
+                    }),
                 ))
                 .unwrap();
         }

@@ -1,6 +1,7 @@
 //! Actual input/receive/present with the unchanged ordinary session guard.
 use super::*;
 use eq_client_core::movement::{Liquid, Liquids};
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::{GroundSampleResult, MotionSession, TITANIUM_FLAGS, UpdateGate};
 use std::{collections::VecDeque, sync::mpsc};
@@ -1596,11 +1597,13 @@ impl Scene {
         if self.early_refuse {
             self.news
                 .send(eq_client_core::WorldUpdate::Game(
-                    eq_client_core::WorldEvent::MotionRefused {
+                    eq_client_core::WorldEvent::MotionAnswer(Admitted {
                         session_id: 11,
-                        created: request.stamp.created,
-                        reason: "outside action admission".into(),
-                    },
+                        event: MotionAnswer::Refused {
+                            created: request.stamp.created,
+                            reason: "outside action admission".into(),
+                        },
+                    }),
                 ))
                 .unwrap();
             return;
@@ -1707,12 +1710,14 @@ impl Scene {
             let reply = self.replies.pop_front().unwrap();
             self.news
                 .send(eq_client_core::WorldUpdate::Game(
-                    eq_client_core::WorldEvent::MotionSent {
+                    eq_client_core::WorldEvent::MotionAnswer(Admitted {
                         session_id: 11,
-                        created: reply.created,
-                        position: reply.position,
-                        refused: reply.refused,
-                    },
+                        event: MotionAnswer::Sent {
+                            created: reply.created,
+                            position: reply.position,
+                            refused: reply.refused,
+                        },
+                    }),
                 ))
                 .unwrap();
         }

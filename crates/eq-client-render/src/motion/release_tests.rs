@@ -3,7 +3,9 @@ use super::{
     latency_tests::{key, shown, timing_app},
     *,
 };
+use eq_client_core::control::ControlAnswer;
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
@@ -157,12 +159,14 @@ fn replay(input: Input, reply_delay: usize, base: Instant, catchup: bool) -> Rep
         while replies.front().is_some_and(|(due, _)| *due <= frame) {
             let (_, request) = replies.pop_front().unwrap();
             news.send(eq_client_core::WorldUpdate::Game(
-                eq_client_core::WorldEvent::MotionSent {
+                eq_client_core::WorldEvent::MotionAnswer(Admitted {
                     session_id: request.stamp.session_id,
-                    created: request.stamp.created,
-                    position: request.command.position,
-                    refused: None,
-                },
+                    event: MotionAnswer::Sent {
+                        created: request.stamp.created,
+                        position: request.command.position,
+                        refused: None,
+                    },
+                }),
             ))
             .unwrap();
         }
@@ -330,12 +334,14 @@ fn a_delayed_refusal_rolls_back_a_finished_release_to_the_observed_pose() {
     );
     assert!(shown(&mut app).0.distance(original) > 0.001);
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position,
-            refused: Some("delayed guard refusal".into()),
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position,
+                refused: Some("delayed guard refusal".into()),
+            },
+        }),
     ))
     .unwrap();
     clock(&mut app, base + Duration::from_micros(16_667 * 6));
@@ -359,11 +365,13 @@ fn interrupt_accepted_release(
     match interruption {
         "stun" => {
             news.send(eq_client_core::WorldUpdate::Game(
-                eq_client_core::WorldEvent::OwnStun {
+                eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision: 1,
-                    state: eq_client_core::control::StunState::Stunned,
-                },
+                    event: ControlAnswer::Stun {
+                        revision: 1,
+                        state: eq_client_core::control::StunState::Stunned,
+                    },
+                }),
             ))
             .unwrap();
         }
@@ -419,12 +427,14 @@ fn accepted_release_rollback_restores_translation_without_changing_the_rotation_
                     key(&mut app, KeyCode::KeyW, false);
                     let sent: Stamped<MovementRequest> = request.take().unwrap();
                     news.send(eq_client_core::WorldUpdate::Game(
-                        eq_client_core::WorldEvent::MotionSent {
+                        eq_client_core::WorldEvent::MotionAnswer(Admitted {
                             session_id: sent.stamp.session_id,
-                            created: sent.stamp.created,
-                            position: sent.command.position,
-                            refused: None,
-                        },
+                            event: MotionAnswer::Sent {
+                                created: sent.stamp.created,
+                                position: sent.command.position,
+                                refused: None,
+                            },
+                        }),
                     ))
                     .unwrap();
                 }
@@ -530,12 +540,14 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
             "release emitted an early stop"
         );
         news.send(eq_client_core::WorldUpdate::Game(
-            eq_client_core::WorldEvent::MotionSent {
+            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created: request.stamp.created,
-                position: request.command.position,
-                refused: None,
-            },
+                event: MotionAnswer::Sent {
+                    created: request.stamp.created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            }),
         ))
         .unwrap();
         let mut due: VecDeque<Stamped<MovementRequest>> = VecDeque::new();
@@ -543,12 +555,14 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
         for frame in 18..=60 {
             while let Some(reply) = due.pop_front() {
                 news.send(eq_client_core::WorldUpdate::Game(
-                    eq_client_core::WorldEvent::MotionSent {
+                    eq_client_core::WorldEvent::MotionAnswer(Admitted {
                         session_id: reply.stamp.session_id,
-                        created: reply.stamp.created,
-                        position: reply.command.position,
-                        refused: None,
-                    },
+                        event: MotionAnswer::Sent {
+                            created: reply.stamp.created,
+                            position: reply.command.position,
+                            refused: None,
+                        },
+                    }),
                 ))
                 .unwrap();
             }
@@ -645,12 +659,14 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
         "display restoration changed movement authority"
     );
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: request.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: request.command.position,
+                refused: None,
+            },
+        }),
     ))
     .unwrap();
     tick(&mut app, base, 13);
@@ -778,12 +794,14 @@ fn release_playhead_timing_probe() {
                     }
                     for (_, request) in replies.extract_if(.., |(due, _)| *due <= at) {
                         news.send(eq_client_core::WorldUpdate::Game(
-                            eq_client_core::WorldEvent::MotionSent {
+                            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                                 session_id: request.stamp.session_id,
-                                created: request.stamp.created,
-                                position: request.command.position,
-                                refused: None,
-                            },
+                                event: MotionAnswer::Sent {
+                                    created: request.stamp.created,
+                                    position: request.command.position,
+                                    refused: None,
+                                },
+                            }),
                         ))
                         .unwrap();
                     }

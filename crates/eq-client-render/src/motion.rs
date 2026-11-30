@@ -2767,19 +2767,20 @@ pub(super) fn input(
     }
     // The turn keys ramp up from the frame one is first held, and start
     // over when the way changes or both are let go.
-    let turning = if focused && (locked_camera || look.as_deref().is_none_or(|look| !look.held)) {
+    let turn_keys = frame::turn_keys(frame::TurnKeysFacts {
+        focused,
+        lying,
+        camera_locked: locked_camera,
+        look_held: look.as_deref().is_some_and(|look| look.held),
+    });
+    let turning = if turn_keys.read {
         let held = |act| scripted.contains(&act) || map.held(&keyboard, act);
         f32::from(held(Act::TurnLeft)) - f32::from(held(Act::TurnRight))
     } else {
         0.0
     };
     let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
-    controls.observe_turn(
-        turning,
-        now,
-        cap,
-        focused && !lying && (locked_camera || look.as_deref().is_none_or(|look| !look.held)),
-    );
+    controls.observe_turn(turning, now, cap, turn_keys.turns);
     // Poll actual held input before the worker/sample gates. Position remains
     // on its ordinary path; facing consumes only frames with a held turn.
     let mut movement_keys = map.movement_keys();
@@ -2801,82 +2802,92 @@ pub(super) fn input(
     } else {
         0.
     };
-    let break_lock = controls.autorun
-        || (focused
-            && (melee::breaks(map, &ownership_keys, scripted)
-                || look.as_ref().is_some_and(|look| look.held && look.left)));
+    let break_lock = frame::breaks_hold(
+        controls.autorun,
+        focused,
+        melee::breaks(map, &ownership_keys, scripted)
+            || look.as_ref().is_some_and(|look| look.held && look.left),
+    );
     if break_lock {
         controls.melee.release("forward_or_back");
     }
     let orbit_active = controls.melee.active();
-    let manual = break_lock
-        || keys.script_active() && !(orbit_active && keys.script_orbit_keys())
-        || (focused
-            && ((!orbit_active
-                && crate::keys::movement::requested(
-                    map,
-                    &ownership_keys,
-                    scripted,
-                    !locked_camera && look.as_ref().is_some_and(|look| look.held),
-                ))
-                || [Act::Jump, Act::Duck]
-                    .into_iter()
-                    .any(|act| map.holding(&ownership_keys, scripted).held(act))
-                || !locked_camera
-                    && (look.as_ref().is_some_and(|look| look.held)
-                        || mouse_aim.is_some_and(|yaw| yaw != 0.)
-                        || controls.mouse_turn != 0.
-                        || controls.mouse_heading.is_some_and(|heading| {
-                            online
-                                .world()
-                                .player()
-                                .is_some_and(|player| arc(player.position.heading, heading) != 0.)
-                        }))
-                || !orbit_active && controls.released_turn != 0.
-                || keys.pressed(Act::Walk)
-                || scripted_facing.is_some()));
+    let look_held = look.as_ref().is_some_and(|look| look.held);
+    let manual = frame::manual(frame::ManualFacts {
+        broke_hold: break_lock,
+        script_active: keys.script_active(),
+        script_orbit_keys: keys.script_orbit_keys(),
+        orbiting: orbit_active,
+        focused,
+        requested: crate::keys::movement::requested(
+            map,
+            &ownership_keys,
+            scripted,
+            !locked_camera && look_held,
+        ),
+        stance_key: [Act::Jump, Act::Duck]
+            .into_iter()
+            .any(|act| map.holding(&ownership_keys, scripted).held(act)),
+        free_camera: !locked_camera,
+        look_held,
+        aiming: mouse_aim.is_some_and(|yaw| yaw != 0.),
+        mouse_turning: controls.mouse_turn != 0.,
+        heading_off: controls.mouse_heading.is_some_and(|heading| {
+            online
+                .world()
+                .player()
+                .is_some_and(|player| arc(player.position.heading, heading) != 0.)
+        }),
+        released_turn: controls.released_turn != 0.,
+        walk_pressed: keys.pressed(Act::Walk),
+        script_faces: scripted_facing.is_some(),
+    });
+    let casting_holds = online.world().casting().holds_actions();
+    let question_open = asked
+        .as_deref()
+        .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer());
     // While orbit owns lateral input, a paused cast or modal question must not
     // replay that same input as manual strafe through the ordinary controller.
-    let orbit_input_paused = orbit_active
-        && !manual
-        && (online.world().casting().holds_actions()
-            || asked
-                .as_deref()
-                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()));
-    let context_holds = !melee_enabled
-        || controls.speed == Some(0.)
-        || !standing
-        || stunned
-        || flying
-        || swimming
-        || online.world().camp().is_some()
-        || online.world().casting().holds_actions()
-        || asked
-            .as_deref()
-            .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer())
-        || controls.jump.is_some()
-        || controls.crouch.is_some()
-        || controls.riding.is_some()
-        || controls.boat.is_some()
-        || controls.visual_boat.is_some()
-        || controls
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some());
-    if manual || !melee_available || controls.following.is_some() {
-        controls.melee.yield_input(now);
-        controls.melee.suspend("input_owner");
-    } else if context_holds {
-        controls.melee.suspend("context");
-    } else {
-        controls.melee.resume(now);
+    let orbit_input_paused =
+        frame::orbit_input_paused(orbit_active, manual, casting_holds || question_open);
+    let melee_context = frame::MeleeContextFacts {
+        enabled: melee_enabled,
+        rooted: controls.speed == Some(0.),
+        state: frame::MeleeStateFacts {
+            standing,
+            stunned,
+            flying,
+            swimming,
+            camping: online.world().camp().is_some(),
+            casting: casting_holds,
+            asked: question_open,
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            airborne: controls
+                .airborne
+                .as_ref()
+                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+        },
+    };
+    let context_holds = frame::melee_context_holds(melee_context);
+    let melee_turn = frame::melee_turn(
+        manual,
+        melee_available,
+        controls.following.is_some(),
+        melee_context,
+    );
+    match melee_turn {
+        frame::MeleeTurn::Yields => {
+            controls.melee.yield_input(now);
+            controls.melee.suspend("input_owner");
+        }
+        frame::MeleeTurn::Held => controls.melee.suspend("context"),
+        frame::MeleeTurn::Free => controls.melee.resume(now),
     }
-    let orbit_eligible = orbit_active
-        && melee_available
-        && !manual
-        && !context_holds
-        && controls.following.is_none()
-        && controls.melee.ready(now);
+    let melee_free = melee_turn == frame::MeleeTurn::Free;
+    let orbit_eligible = orbit_active && melee_free && controls.melee.ready(now);
     let observed_side = if focused {
         melee::side(map, &keyboard, scripted)
     } else {
@@ -2886,10 +2897,7 @@ pub(super) fn input(
         .melee
         .observe_orbit(observed_side, now, orbit_eligible);
     let melee_waiting = orbit_active
-        && !context_holds
-        && melee_available
-        && !manual
-        && controls.following.is_none()
+        && melee_free
         && controls.melee.ready(now)
         && !controls.melee.native_idle(online.world(), orbit_side, now);
 
@@ -3172,9 +3180,10 @@ pub(super) fn input(
         visual.release_translation(released);
     }
     let held_surface = map.holding(&keyboard, scripted);
-    let surface_input = (controls.autorun
-        || look.as_ref().is_some_and(|look| look.held && look.left)
-        || [
+    let surface_input = frame::surface_input(frame::SurfaceKeysFacts {
+        autorun: controls.autorun,
+        mouse_run: look.as_ref().is_some_and(|look| look.held && look.left),
+        travel: [
             Act::Forward,
             Act::Back,
             Act::StrafeLeft,
@@ -3185,10 +3194,17 @@ pub(super) fn input(
             Act::CameraRight,
         ]
         .into_iter()
-        .any(|act| held_surface.held(act)))
-        && !held_surface.held(Act::Jump)
-        && !held_surface.held(Act::Duck);
-    if !water_enabled || !focused || !standing || controls.stun_active || !surface_input {
+        .any(|act| held_surface.held(act)),
+        jump: held_surface.held(Act::Jump),
+        duck: held_surface.held(Act::Duck),
+    });
+    if !frame::surface_continues(frame::SurfaceRunFacts {
+        water: water_enabled,
+        focused,
+        standing,
+        stunned: controls.stun_active,
+        input: surface_input,
+    }) {
         controls.surface.pause();
     }
     if let (Some(time), Some(world), Some(player), Ok((body, _)), Ok((camera, _))) = (
@@ -3353,39 +3369,41 @@ pub(super) fn input(
             (yaw, heading),
             look.as_deref(),
         );
-        let eligible = !melee_waiting
-            && time.is_some()
-            && client.owns_ground_frames()
-            && match online.world().generation() {
-                eq_client_core::GameDialect::Titanium => true,
-                eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
-            }
-            && focused
-            && standing
-            && !lying
-            && !flying
-            && !swimming
-            && !shoreline_active
-            && !controls.stun_active
-            && controls.straddle.is_none()
-            && controls.following.is_none()
-            && !keys.script_routing()
-            && scripted.is_empty()
-            && scripted_facing.is_none()
-            && controls.unreported.is_none()
-            && controls.jump.is_none()
-            && controls.crouch.is_none()
-            && controls.pad.is_none()
-            && controls.riding.is_none()
-            && controls.boat.is_none()
-            && controls.boat_pending.is_none()
-            && controls.visual_boat.is_none()
-            && controls
+        let eligible = frame::ground_frame(frame::GroundFrameFacts {
+            melee_waiting,
+            timed: time.is_some(),
+            read: client.owns_ground_frames()
+                && match online.world().generation() {
+                    eq_client_core::GameDialect::Titanium => true,
+                    eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+                },
+            focused,
+            standing,
+            lying,
+            flying,
+            swimming,
+            shoreline: shoreline_active,
+            stunned: controls.stun_active,
+            straddling: controls.straddle.is_some(),
+            following: controls.following.is_some(),
+            script_routing: keys.script_routing(),
+            script_keys: !scripted.is_empty(),
+            script_faces: scripted_facing.is_some(),
+            unreported: controls.unreported.is_some(),
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            pad: controls.pad.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some()
+                || controls.boat_pending.is_some()
+                || controls.visual_boat.is_some(),
+            airborne: controls
                 .airborne
                 .as_ref()
-                .is_none_or(|airborne| airborne.velocity() == 0. && airborne.peak().is_none())
-            && controls.movement_options.run_speed_multiplier
-                == eq_client_core::movement::RunSpeedMultiplier::NORMAL;
+                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+            normal_speed: controls.movement_options.run_speed_multiplier
+                == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
+        });
         #[cfg(test)]
         let eligible = eligible && !controls.suppress_ground;
         let first_span = time
@@ -3723,16 +3741,44 @@ pub(super) fn input(
     } else {
         None
     };
-    let steering = if !melee_enabled || !controls.melee.active() {
-        if trace_melee {
-            trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
+    let steering = match frame::melee_steering(frame::MeleeSteeringFacts {
+        on: melee_enabled && controls.melee.active(),
+        manual,
+        available: melee_available,
+        following: controls.following.is_some(),
+        state: frame::MeleeStateFacts {
+            standing,
+            stunned,
+            flying,
+            swimming,
+            camping: online.world().camp().is_some(),
+            casting: online.world().casting().holds_actions(),
+            asked: asked
+                .as_deref()
+                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            airborne: controls
+                .airborne
+                .as_ref()
+                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+        },
+        placement_blocked,
+        refused: controls.refused.is_some(),
+    }) {
+        frame::MeleeSteering::Off => {
+            if trace_melee {
+                trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
                 attack_requested = combat.as_deref().is_some_and(|combat| combat.requested_in(session_id)),
                 moving = online.world().can(Capability::Moving), combat = online.world().can(Capability::Combat),
                 departures = online.world().can(Capability::GameplayDepartures), "Melee positioning held");
+            }
+            None
         }
-        None
-    } else if manual || !melee_available || controls.following.is_some() {
-        trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
+        frame::MeleeSteering::Yields => {
+            trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
             manual, focused, input_owned = keys.focused(), detached, stunned, following = controls.following.is_some(),
             movement = follow::moves(map, &sampled, scripted), autorun = controls.autorun,
             rmb = look.as_ref().is_some_and(|look| look.held), mouse_snapshot = mouse_snapshot.is_some(),
@@ -3740,30 +3786,11 @@ pub(super) fn input(
             scripted_facing = scripted_facing.is_some(), script = keys.script_active(), walk_toggle = keys.pressed(Act::Walk),
             stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| map.holding(&sampled, scripted).held(act)),
             "Melee positioning held");
-        controls.melee.yield_input(now);
-        None
-    } else if !standing
-        || stunned
-        || flying
-        || swimming
-        || placement_blocked
-        || controls.refused.is_some()
-        || online.world().camp().is_some()
-        || online.world().casting().holds_actions()
-        || asked
-            .as_deref()
-            .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer())
-        || controls.riding.is_some()
-        || controls.boat.is_some()
-        || controls.visual_boat.is_some()
-        || controls.jump.is_some()
-        || controls.crouch.is_some()
-        || controls
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some())
-    {
-        trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
+            controls.melee.yield_input(now);
+            None
+        }
+        frame::MeleeSteering::Held => {
+            trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
             standing, stunned, flying, swimming, placement_blocked, refused = controls.refused.is_some(),
             camp = online.world().camp().is_some(), casting = online.world().casting().holds_actions(),
             question = asked.as_deref().is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
@@ -3772,78 +3799,80 @@ pub(super) fn input(
             airborne_velocity = ?controls.airborne.as_ref().map(AirborneController::velocity),
             airborne_peak = ?controls.airborne.as_ref().and_then(AirborneController::peak),
             "Melee positioning held");
-        controls.melee.suspend("context");
-        None
-    } else {
-        let body = melee::Body {
-            position: accepted.position,
-            height: body.height,
-            offset: body.feet_offset,
-            seconds: span,
-            speeds: (
-                controls.speed.unwrap_or(0.),
-                controls.walk_speed.or(controls.speed).unwrap_or(0.),
-            ),
-            walking: controls.walking,
-        };
-        #[cfg(test)]
-        {
-            controls.test_melee.decisions += 1;
+            controls.melee.suspend("context");
+            None
         }
-        let orbit_input = melee::OrbitInput {
-            observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
-            side: orbit_side,
-            strafe: if controls.walking {
-                controls.strafe_walk_speed.or(controls.strafe_speed)
-            } else {
-                controls.strafe_speed
-            }
-            .unwrap_or(0.)
-            .min(controls.speed.unwrap_or(0.).max(0.)),
-            walking: controls.walking,
-            turn_budget: Some(
-                if [
-                    Act::StrafeLeft,
-                    Act::StrafeRight,
-                    Act::CameraLeft,
-                    Act::CameraRight,
-                ]
-                .into_iter()
-                .any(|act| map.holding(&ownership_keys, scripted).held(act))
-                {
-                    TURN_RATE.min(cap * TURN_STEP) * span
-                } else {
-                    controls.turn_held.map_or(0., |(_, since)| {
-                        let held = now.saturating_duration_since(since).as_secs_f32()
-                            + 1. / TURN_STEPS_PER_SECOND;
-                        ramped_turn(held - span, held, cap).min(TURN_RATE * span)
-                    })
-                },
-            ),
-        };
-        let turn_budget = controls
-            .key_facing
-            .as_ref()
-            .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-            .map_or(0., |facing| {
-                arc(accepted.position.heading, facing.heading).abs()
-            });
-        controls.melee.steer(
-            online.world(),
-            world,
-            &online.regions,
-            &body,
-            melee::OrbitInput {
-                turn_budget: Some(
-                    orbit_input
-                        .turn_budget
-                        .unwrap_or(turn_budget)
-                        .min(turn_budget),
+        frame::MeleeSteering::Steers => {
+            let body = melee::Body {
+                position: accepted.position,
+                height: body.height,
+                offset: body.feet_offset,
+                seconds: span,
+                speeds: (
+                    controls.speed.unwrap_or(0.),
+                    controls.walk_speed.or(controls.speed).unwrap_or(0.),
                 ),
-                ..orbit_input
-            },
-            now,
-        )
+                walking: controls.walking,
+            };
+            #[cfg(test)]
+            {
+                controls.test_melee.decisions += 1;
+            }
+            let orbit_input = melee::OrbitInput {
+                observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
+                side: orbit_side,
+                strafe: if controls.walking {
+                    controls.strafe_walk_speed.or(controls.strafe_speed)
+                } else {
+                    controls.strafe_speed
+                }
+                .unwrap_or(0.)
+                .min(controls.speed.unwrap_or(0.).max(0.)),
+                walking: controls.walking,
+                turn_budget: Some(
+                    if [
+                        Act::StrafeLeft,
+                        Act::StrafeRight,
+                        Act::CameraLeft,
+                        Act::CameraRight,
+                    ]
+                    .into_iter()
+                    .any(|act| map.holding(&ownership_keys, scripted).held(act))
+                    {
+                        TURN_RATE.min(cap * TURN_STEP) * span
+                    } else {
+                        controls.turn_held.map_or(0., |(_, since)| {
+                            let held = now.saturating_duration_since(since).as_secs_f32()
+                                + 1. / TURN_STEPS_PER_SECOND;
+                            ramped_turn(held - span, held, cap).min(TURN_RATE * span)
+                        })
+                    },
+                ),
+            };
+            let turn_budget = controls
+                .key_facing
+                .as_ref()
+                .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
+                .map_or(0., |facing| {
+                    arc(accepted.position.heading, facing.heading).abs()
+                });
+            controls.melee.steer(
+                online.world(),
+                world,
+                &online.regions,
+                &body,
+                melee::OrbitInput {
+                    turn_budget: Some(
+                        orbit_input
+                            .turn_budget
+                            .unwrap_or(turn_budget)
+                            .min(turn_budget),
+                    ),
+                    ..orbit_input
+                },
+                now,
+            )
+        }
     };
     let melee_orbit = steering
         .as_ref()
@@ -3962,40 +3991,39 @@ pub(super) fn input(
     let surface_before_hop_applied = controls.surface_hop_applied;
     let surface_before_water_jump = controls.water_jump;
     let mut surface_plan = None;
-    let surface_eligible = water_enabled
-        && focused
-        && standing
-        && surface_input
-        && !stunned
-        && !placement_blocked
-        && !flying
-        && matches!(
+    let surface_eligible = frame::surface_eligible(frame::SurfaceFacts {
+        water: water_enabled,
+        focused,
+        standing,
+        input: surface_input,
+        stunned,
+        placement_blocked,
+        flying,
+        travelling: matches!(
             mode,
             MovementMode::Forward
                 | MovementMode::Backward
                 | MovementMode::Walk
                 | MovementMode::Strafe(_)
-        )
-        && direction != Vec3::ZERO
-        && follow_step.is_none()
-        && controls.following.is_none()
-        && !keys.script_routing()
-        && controls.jump.is_none()
-        && controls.crouch.is_none()
-        && controls.boat.is_none()
-        && controls.visual_boat.is_none()
-        && controls.riding.is_none()
-        && !controls.shoreline.active()
-        && controls
+        ) && direction != Vec3::ZERO,
+        following: follow_step.is_some() || controls.following.is_some(),
+        script_routing: keys.script_routing(),
+        jumping: controls.jump.is_some(),
+        crouching: controls.crouch.is_some(),
+        boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+        riding: controls.riding.is_some(),
+        shoreline: controls.shoreline.active(),
+        water_jump_recent: controls
             .water_jump
-            .is_none_or(|at| now.saturating_duration_since(at) >= WATER_JUMP)
-        && controls
+            .is_some_and(|at| now.saturating_duration_since(at) < WATER_JUMP),
+        hop_recent: controls
             .surface_hop_applied
-            .is_none_or(|at| now.saturating_duration_since(at) >= SURFACE_HOP_INTERVAL)
-        && controls.movement_options.run_speed_multiplier
-            == eq_client_core::movement::RunSpeedMultiplier::NORMAL
-        && !(options.options.qol.on(Fix::JesusMode)
-            && online.world().can(Capability::GameplayDepartures));
+            .is_some_and(|at| now.saturating_duration_since(at) < SURFACE_HOP_INTERVAL),
+        normal_speed: controls.movement_options.run_speed_multiplier
+            == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
+        walks_on_water: options.options.qol.on(Fix::JesusMode)
+            && online.world().can(Capability::GameplayDepartures),
+    });
     #[cfg(test)]
     let surface_eligible = surface_eligible && !controls.suppress_surface;
     if surface_eligible && let Some(swim) = controls.swim {
@@ -6369,7 +6397,11 @@ fn turn_toward(current: f32, desired: f32, limit: f32) -> f32 {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use eq_client_core::control::ControlAnswer;
+    use eq_client_core::money::CoinAnswer;
+    use eq_client_core::movement::MotionAnswer;
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
     use eq_client_core::{
         movement::{Liquid, Liquids, RunSpeedMultiplier},
         options::Level,
@@ -6813,11 +6845,13 @@ pub(super) mod tests {
 
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -6902,11 +6936,13 @@ pub(super) mod tests {
             .press(KeyCode::Space);
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::OwnStun {
+            [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                 session_id: 11,
-                revision: 1,
-                state: eq_client_core::control::StunState::Stunned,
-            }],
+                event: ControlAnswer::Stun {
+                    revision: 1,
+                    state: eq_client_core::control::StunState::Stunned,
+                },
+            })],
         );
         app.update();
         let ClientCommand::Step(Stamped {
@@ -7204,11 +7240,13 @@ pub(super) mod tests {
             .press(KeyCode::Space);
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::OwnStun {
+            [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                 session_id: 11,
-                revision: 1,
-                state: eq_client_core::control::StunState::Stunned,
-            }],
+                event: ControlAnswer::Stun {
+                    revision: 1,
+                    state: eq_client_core::control::StunState::Stunned,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -7318,11 +7356,10 @@ pub(super) mod tests {
             let mut online = app.world_mut().resource_mut::<online::OnlineState>();
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
         };
         update(&mut app, 1, eq_client_core::control::StunState::Stunned);
@@ -7378,11 +7415,10 @@ pub(super) mod tests {
             let mut online = app.world_mut().resource_mut::<online::OnlineState>();
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
         };
         update(&mut app, 1, eq_client_core::control::StunState::Stunned);
@@ -7411,11 +7447,13 @@ pub(super) mod tests {
             crate::online::testing::admit(&mut online, 11, player);
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision: 1,
-                    state: eq_client_core::control::StunState::Stunned,
-                }],
+                    event: ControlAnswer::Stun {
+                        revision: 1,
+                        state: eq_client_core::control::StunState::Stunned,
+                    },
+                })],
             );
         }
         {
@@ -9824,7 +9862,10 @@ pub(super) mod tests {
             hold_drop(&mut online, 1_500, std::iter::empty());
             online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::PurseUncertain { session_id: 11 }],
+                [eq_client_core::WorldEvent::CoinAnswer(Admitted {
+                    session_id: 11,
+                    event: CoinAnswer::PurseUncertain,
+                })],
             );
             assert!(online.world().fall_weight().is_none());
         }
@@ -10704,12 +10745,14 @@ pub(super) mod tests {
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created,
-                position: request.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            })],
         );
         let world = app.world_mut();
         let mut players = world.query_filtered::<&Transform, With<Player>>();
@@ -11591,11 +11634,10 @@ pub(super) mod tests {
             app.world_mut().resource_mut::<Controls>().jump = Some(Instant::now());
             online::testing::news(
                 &mut app.world_mut().resource_mut::<online::OnlineState>(),
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
             app.update();
             assert!(app.world().resource::<Controls>().following.is_some());
@@ -11722,11 +11764,13 @@ pub(super) mod tests {
         assert!(receiver.try_iter().all(only_settings));
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_iter().all(only_settings));
@@ -13274,22 +13318,26 @@ pub(super) mod tests {
         assert!(!commands.iter().any(is_move));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id: request_id + 1,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id: request_id + 1,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
         assert!(!receiver.try_iter().any(|command| is_move(&command)));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
@@ -13351,12 +13399,14 @@ pub(super) mod tests {
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created,
-                position: request.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            })],
         );
         let world = app.world_mut();
         let mut players = world.query_filtered::<&Transform, With<Player>>();
@@ -13701,12 +13751,14 @@ pub(super) mod tests {
             });
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: Instant::now(),
-                position: world_position([-0.05, 3.0, 0.0], 0.0),
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: Instant::now(),
+                    position: world_position([-0.05, 3.0, 0.0], 0.0),
+                    refused: None,
+                },
+            })],
         );
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.airborne = Some(AirborneController::default());
@@ -16349,7 +16401,10 @@ pub(super) mod tests {
             if uncertain_purse {
                 online::testing::news(
                     &mut online,
-                    [eq_client_core::WorldEvent::PurseUncertain { session_id: 11 }],
+                    [eq_client_core::WorldEvent::CoinAnswer(Admitted {
+                        session_id: 11,
+                        event: CoinAnswer::PurseUncertain,
+                    })],
                 );
                 assert!(online.world().fall_weight().is_none());
             }
@@ -16426,18 +16481,20 @@ pub(super) mod tests {
         let revision = online.world().worker_inventory().revision();
         online::testing::news(
             online,
-            [WorldEvent::InventoryAction {
+            [WorldEvent::InventoryAnswer(Admitted {
                 session_id: 11,
-                revision,
-                sequence: None,
-                update: Some(InventoryUpdate::GroundDropProjected(
-                    eq_client_core::inventory::InventoryDropProjection {
-                        revision,
-                        item: Box::new(item),
-                    },
-                )),
-                error: None,
-            }],
+                event: InventoryAnswer::Action {
+                    revision,
+                    sequence: None,
+                    update: Some(InventoryUpdate::GroundDropProjected(
+                        eq_client_core::inventory::InventoryDropProjection {
+                            revision,
+                            item: Box::new(item),
+                        },
+                    )),
+                    error: None,
+                },
+            })],
         );
         for update in updates {
             online::testing::inventory(online, update);
@@ -16578,18 +16635,22 @@ pub(super) mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
             .add_systems(Update, online::receive);
-        let grant = || WorldEvent::MotionState {
-            swim: None,
-            session_id: 11,
-            units_per_second: Some(30.0),
-            backward_units_per_second: None,
-            walk_units_per_second: None,
-            strafe_units_per_second: None,
-            strafe_walk_units_per_second: None,
-            swim_backward_units_per_second: None,
-            diagonal: DiagonalRates::default(),
-            falls: true,
-            jump_factor: 1.0,
+        let grant = || {
+            WorldEvent::MotionAnswer(Admitted {
+                session_id: 11,
+                event: MotionAnswer::State {
+                    swim: None,
+                    units_per_second: Some(30.0),
+                    backward_units_per_second: None,
+                    walk_units_per_second: None,
+                    strafe_units_per_second: None,
+                    strafe_walk_units_per_second: None,
+                    swim_backward_units_per_second: None,
+                    diagonal: DiagonalRates::default(),
+                    falls: true,
+                    jump_factor: 1.0,
+                },
+            })
         };
         sender.send(WorldUpdate::Game(grant())).unwrap();
         app.update();
@@ -16612,10 +16673,10 @@ pub(super) mod tests {
                 spawn_id: 7,
                 position: landing,
             }),
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                revision: 2,
-            },
+                event: MotionAnswer::SpeedInputsRequired { revision: 2 },
+            }),
         ] {
             sender.send(WorldUpdate::Game(event)).unwrap();
             app.update();
@@ -16693,19 +16754,21 @@ pub(super) mod tests {
             controls.airborne = Some(airborne);
             controls.unreported = Some(cost);
             sender
-                .send(WorldUpdate::Game(WorldEvent::MotionState {
-                    swim: None,
+                .send(WorldUpdate::Game(WorldEvent::MotionAnswer(Admitted {
                     session_id: 11,
-                    units_per_second: None,
-                    backward_units_per_second: None,
-                    walk_units_per_second: None,
-                    strafe_units_per_second: None,
-                    strafe_walk_units_per_second: None,
-                    swim_backward_units_per_second: None,
-                    diagonal: DiagonalRates::default(),
-                    falls: true,
-                    jump_factor: 1.0,
-                }))
+                    event: MotionAnswer::State {
+                        swim: None,
+                        units_per_second: None,
+                        backward_units_per_second: None,
+                        walk_units_per_second: None,
+                        strafe_units_per_second: None,
+                        strafe_walk_units_per_second: None,
+                        swim_backward_units_per_second: None,
+                        diagonal: DiagonalRates::default(),
+                        falls: true,
+                        jump_factor: 1.0,
+                    },
+                })))
                 .unwrap();
             app.update();
             let controls = app.world().resource::<Controls>();

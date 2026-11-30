@@ -1,4 +1,5 @@
 use super::*;
+use eq_network_game::{spells::CastAnswer, stamp::Admitted};
 use std::time::Duration;
 
 struct Catalog;
@@ -84,11 +85,13 @@ fn cast_send_context_and_server_completion_do_not_replace_native_refresh_readine
     let mut world = caster(crate::GameDialect::Titanium, 2, now);
     tell(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-            gem: Some(0),
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: Some(0),
+            },
+        }),
         now,
     );
     assert_eq!(
@@ -157,11 +160,13 @@ fn item_cast_of_the_same_spell_does_not_create_a_provisional_gem_lock() {
     let mut world = caster(crate::GameDialect::Titanium, 2, now);
     tell(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: None,
+            },
+        }),
         now,
     );
     assert_eq!(
@@ -174,29 +179,33 @@ fn item_cast_of_the_same_spell_does_not_create_a_provisional_gem_lock() {
     let mut world = caster(crate::GameDialect::Titanium, 2, now);
     tell(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-            gem: Some(0),
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: Some(0),
+            },
+        }),
         now,
     );
     let retry = now + Duration::from_secs(5);
     tell(
         &mut world,
-        WorldEvent::CastRequestUnconfirmed {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: 42,
-        },
+            event: CastAnswer::RequestUnconfirmed { spell_id: 42 },
+        }),
         retry,
     );
     tell(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: None,
+            },
+        }),
         retry,
     );
     tell(
@@ -271,19 +280,23 @@ fn preparation_progress_is_admission_scoped_and_cancelled_status_clears_it() {
     );
     tell(
         &mut world,
-        WorldEvent::MemorizationProgress {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 2,
-            progress: Some(progress),
-        },
+            event: CastAnswer::Memorization {
+                progress: Some(progress),
+            },
+        }),
         now,
     );
     assert!(world.memorization_progress().is_none());
     tell(
         &mut world,
-        WorldEvent::MemorizationProgress {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            progress: Some(progress),
-        },
+            event: CastAnswer::Memorization {
+                progress: Some(progress),
+            },
+        }),
         now,
     );
     assert_eq!(world.memorization_progress(), Some(&progress));

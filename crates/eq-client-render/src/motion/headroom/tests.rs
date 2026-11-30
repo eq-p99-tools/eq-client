@@ -14,6 +14,7 @@ use eq_client_core::{
     world_position,
 };
 use eq_client_core::{PostureCommand, stamp::Stamped};
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -328,12 +329,14 @@ fn accepted_commands(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) ->
                 let request = stamp.on(request);
                 testing::news(
                     &mut app.world_mut().resource_mut::<online::OnlineState>(),
-                    [WorldEvent::MotionSent {
+                    [WorldEvent::MotionAnswer(Admitted {
                         session_id: request.stamp.session_id,
-                        created: request.stamp.created,
-                        position: request.command.position,
-                        refused: None,
-                    }],
+                        event: MotionAnswer::Sent {
+                            created: request.stamp.created,
+                            position: request.command.position,
+                            refused: None,
+                        },
+                    })],
                 );
                 let mut controls = app.world_mut().resource_mut::<Controls>();
                 assert!(controls.moved(Some(request.stamp.session_id), request.stamp.created));

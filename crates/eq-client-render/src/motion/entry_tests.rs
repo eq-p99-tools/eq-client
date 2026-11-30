@@ -3,6 +3,7 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 use eq_client_core::movement::{Liquid, Liquids, water};
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 
 #[derive(Clone)]
 struct Shore;
@@ -71,19 +72,21 @@ fn ready(f: &mut Native, falls: bool) {
     let grant = f.app.world().resource::<Controls>().speeds();
     receive(
         f,
-        eq_client_core::WorldEvent::MotionState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            units_per_second: grant.units_per_second,
-            backward_units_per_second: grant.backward_units_per_second,
-            walk_units_per_second: grant.walk_units_per_second,
-            strafe_units_per_second: grant.strafe_units_per_second,
-            strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
-            swim_backward_units_per_second: grant.swim_backward_units_per_second,
-            swim: grant.swim,
-            diagonal: grant.diagonal,
-            falls,
-            jump_factor: grant.jump_factor,
-        },
+            event: MotionAnswer::State {
+                units_per_second: grant.units_per_second,
+                backward_units_per_second: grant.backward_units_per_second,
+                walk_units_per_second: grant.walk_units_per_second,
+                strafe_units_per_second: grant.strafe_units_per_second,
+                strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
+                swim_backward_units_per_second: grant.swim_backward_units_per_second,
+                swim: grant.swim,
+                diagonal: grant.diagonal,
+                falls,
+                jump_factor: grant.jump_factor,
+            },
+        }),
     );
 }
 
@@ -192,12 +195,14 @@ fn crossing(
             // This fixture tests the frontend transaction, not network admission.
             receive(
                 f,
-                eq_client_core::WorldEvent::MotionSent {
+                eq_client_core::WorldEvent::MotionAnswer(Admitted {
                     session_id: request.stamp.session_id,
-                    created: request.stamp.created,
-                    position: request.command.position,
-                    refused: None,
-                },
+                    event: MotionAnswer::Sent {
+                        created: request.stamp.created,
+                        position: request.command.position,
+                        refused: None,
+                    },
+                }),
             );
         }
     }
@@ -219,12 +224,14 @@ fn ordinary_entry_acceptance_keeps_the_actual_converted_state() {
         let converted = f.app.world().resource::<Controls>().wet;
         receive(
             &mut f,
-            eq_client_core::WorldEvent::MotionSent {
+            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: request.stamp.created,
-                position: request.command.position,
-                refused: None,
-            },
+                event: MotionAnswer::Sent {
+                    created: request.stamp.created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            }),
         );
         let controls = f.app.world().resource::<Controls>();
         assert_eq!(controls.wet, converted);
@@ -254,18 +261,22 @@ fn refusals_restore(producer: Producer) {
                 .unwrap()
                 .position;
             let event = if discarded {
-                eq_client_core::WorldEvent::MotionRefused {
+                eq_client_core::WorldEvent::MotionAnswer(Admitted {
                     session_id: 11,
-                    created: request.stamp.created,
-                    reason: "entry fixture discarded".into(),
-                }
+                    event: MotionAnswer::Refused {
+                        created: request.stamp.created,
+                        reason: "entry fixture discarded".into(),
+                    },
+                })
             } else {
-                eq_client_core::WorldEvent::MotionSent {
+                eq_client_core::WorldEvent::MotionAnswer(Admitted {
                     session_id: 11,
-                    created: request.stamp.created,
-                    position: origin,
-                    refused: Some("entry fixture refused".into()),
-                }
+                    event: MotionAnswer::Sent {
+                        created: request.stamp.created,
+                        position: origin,
+                        refused: Some("entry fixture refused".into()),
+                    },
+                })
             };
             receive(&mut f, event);
             let controls = f.app.world().resource::<Controls>();
@@ -304,15 +315,17 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
         let trial = f.app.world().resource::<Controls>().wet;
         receive(
             &mut f,
-            eq_client_core::WorldEvent::MotionRefused {
+            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: request
-                    .stamp
-                    .created
-                    .checked_sub(Duration::from_nanos(1))
-                    .unwrap(),
-                reason: "older entry result".into(),
-            },
+                event: MotionAnswer::Refused {
+                    created: request
+                        .stamp
+                        .created
+                        .checked_sub(Duration::from_nanos(1))
+                        .unwrap(),
+                    reason: "older entry result".into(),
+                },
+            }),
         );
         assert_eq!(f.app.world().resource::<Controls>().wet, trial);
         receive(
@@ -326,11 +339,13 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
         );
         receive(
             &mut f,
-            eq_client_core::WorldEvent::MotionRefused {
+            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: request.stamp.created,
-                reason: "retired entry result".into(),
-            },
+                event: MotionAnswer::Refused {
+                    created: request.stamp.created,
+                    reason: "retired entry result".into(),
+                },
+            }),
         );
         let controls = f.app.world().resource::<Controls>();
         assert_eq!(controls.wet, water::WetVelocity::default());

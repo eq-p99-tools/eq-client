@@ -5022,6 +5022,7 @@ mod tests {
         loot::LootCommand,
         stamp::{Stamp, Stamped},
     };
+    use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
     mod background_pointer;
     mod exchange_buttons;
     mod private;
@@ -6343,14 +6344,18 @@ mod tests {
         corpse.kind = SpawnKind::NpcCorpse;
         corpse.spawn_id = 9;
         session::spawns(&mut online, vec![npc.clone(), corpse]);
-        let target = |spawn_id, revision| WorldEvent::TargetChanged {
-            session_id: 1,
-            request_id: 0,
-            state: TargetState {
-                revision,
-                spawn_id: Some(spawn_id),
-                available: true,
-            },
+        let target = |spawn_id, revision| {
+            WorldEvent::TargetAnswer(Admitted {
+                session_id: 1,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: TargetState {
+                        revision,
+                        spawn_id: Some(spawn_id),
+                        available: true,
+                    },
+                },
+            })
         };
         for (spawn_id, revision) in [(7, 1), (9, 2)] {
             session::news(&mut online, [target(spawn_id, revision)]);

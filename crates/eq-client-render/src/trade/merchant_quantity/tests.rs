@@ -8,6 +8,7 @@ use eq_client_core::{
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
     merchant::{MerchantItem, MerchantUpdate},
 };
+use eq_client_core::{merchant::MerchantAnswer, stamp::Admitted};
 use eq_client_core::{merchant::MerchantCommand, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
@@ -240,18 +241,22 @@ fn merchant_quantity_refusal_and_uncertainty_preserve_holdings_and_never_retry()
     submit(&mut trade, &online, &outbox, selection, 2).unwrap();
     rx.try_recv().unwrap();
     let _ = trade.merchant_news(
-        &WorldUpdate::Game(WorldEvent::MerchantUnanswered {
+        &WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
             session_id: 9,
-            reason: "old".into(),
-        }),
+            event: MerchantAnswer::Unanswered {
+                reason: "old".into(),
+            },
+        })),
         online.world(),
     );
     assert_eq!(trade.merchant_status(), Some("Waiting for merchant"));
     let _ = trade.merchant_news(
-        &WorldUpdate::Game(WorldEvent::MerchantUnanswered {
+        &WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
             session_id: 1,
-            reason: "unknown".into(),
-        }),
+            event: MerchantAnswer::Unanswered {
+                reason: "unknown".into(),
+            },
+        })),
         online.world(),
     );
     assert_eq!(trade.merchant_status(), Some("Outcome unknown"));
@@ -278,10 +283,12 @@ fn merchant_quantity_refusal_and_uncertainty_preserve_holdings_and_never_retry()
     );
     assert!(rx.try_recv().is_err());
     let _ = trade.merchant_news(
-        &WorldUpdate::Game(WorldEvent::MerchantRefused {
+        &WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
             session_id: 1,
-            reason: "refused".into(),
-        }),
+            event: MerchantAnswer::Refused {
+                reason: "refused".into(),
+            },
+        })),
         online.world(),
     );
     assert!(trade.merchant_status().is_none());
@@ -655,10 +662,12 @@ fn titanium_sale_words_wait_for_a_matched_result_after_the_item_has_left() {
     assert_eq!(trade.merchant_news(&result(23, 2), online.world()), None);
     assert_eq!(
         trade.merchant_news(
-            &WorldUpdate::Game(WorldEvent::MerchantUnanswered {
+            &WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
                 session_id: 1,
-                reason: "unknown".into(),
-            }),
+                event: MerchantAnswer::Unanswered {
+                    reason: "unknown".into()
+                }
+            })),
             online.world()
         ),
         None

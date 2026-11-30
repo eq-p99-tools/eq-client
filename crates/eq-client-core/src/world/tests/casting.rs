@@ -1,18 +1,22 @@
 use super::*;
+use eq_network_game::inventory::InventoryAnswer;
+use eq_network_game::{spells::CastAnswer, stamp::Admitted};
 
 fn pending(session_id: u64, spell_id: Option<u32>) -> WorldEvent {
-    WorldEvent::CastPending {
+    WorldEvent::CastAnswer(Admitted {
         session_id,
-        spell_id,
-        gem: None,
-    }
+        event: CastAnswer::Pending {
+            spell_id,
+            gem: None,
+        },
+    })
 }
 
 fn unconfirmed(session_id: u64, spell_id: u32) -> WorldEvent {
-    WorldEvent::CastRequestUnconfirmed {
+    WorldEvent::CastAnswer(Admitted {
         session_id,
-        spell_id,
-    }
+        event: CastAnswer::RequestUnconfirmed { spell_id },
+    })
 }
 
 fn begin(caster_id: u16, spell_id: u16) -> WorldEvent {
@@ -196,19 +200,25 @@ fn a_late_takp_item_start_uses_its_request_until_received_mana() {
     };
 
     let mut world = admitted();
-    let late = |session_id| WorldEvent::CastLateBegin {
-        session_id,
-        requested_spell: u32::from(REQUESTED),
+    let late = |session_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id,
+            event: CastAnswer::LateBegin {
+                requested_spell: u32::from(REQUESTED),
+            },
+        })
     };
     game(&mut world, pending(1, Some(u32::from(REQUESTED))));
     game(
         &mut world,
-        WorldEvent::ItemUseAction {
+        WorldEvent::InventoryAnswer(Admitted {
             session_id: 1,
-            request_id: 1,
-            error: None,
-            string_id: None,
-        },
+            event: InventoryAnswer::ItemUse {
+                request_id: 1,
+                error: None,
+                string_id: None,
+            },
+        }),
     );
     game(&mut world, unconfirmed(1, u32::from(REQUESTED)));
     assert!(game(&mut world, late(2)).ignored);
@@ -248,10 +258,12 @@ fn a_late_takp_item_start_uses_its_request_until_received_mana() {
 #[test]
 fn a_new_admission_retires_a_late_cast_alias_before_the_next_start() {
     let mut world = admitted();
-    let late = WorldEvent::CastLateBegin {
+    let late = WorldEvent::CastAnswer(Admitted {
         session_id: 1,
-        requested_spell: 42,
-    };
+        event: CastAnswer::LateBegin {
+            requested_spell: 42,
+        },
+    });
     game(&mut world, pending(1, Some(42)));
     game(&mut world, unconfirmed(1, 42));
     assert!(!game(&mut world, late.clone()).ignored);

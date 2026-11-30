@@ -95,14 +95,10 @@ impl ClientWorld {
     /// official client's line for it where it has one.
     pub(super) fn ability_used(
         &mut self,
-        (session_id, ability, ready_in, string_id): (u64, Ability, Duration, Option<u32>),
+        (ability, ready_in, string_id): (Ability, Duration, Option<u32>),
         now: Instant,
         changes: &mut Changes,
     ) {
-        if self.session_id != Some(session_id) {
-            changes.ignored = true;
-            return;
-        }
         if let Some(recovery) = ability.recovery() {
             self.ability_timers.insert(recovery, now + ready_in);
         }
@@ -150,25 +146,6 @@ impl ClientWorld {
             lines: Vec::new(),
             said,
         });
-    }
-
-    /// The session refused an ability, and why: in its words, and the
-    /// official client's string with what it names where it has one.
-    pub(super) fn ability_refused(
-        &self,
-        session_id: u64,
-        (reason, string_id, arguments): (&str, Option<u32>, &[String]),
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            changes.notices.push(Notice::AbilityRefused {
-                reason: reason.to_owned(),
-                string_id,
-                arguments: arguments.to_vec(),
-            });
-        } else {
-            changes.ignored = true;
-        }
     }
 
     /// Bandaging outcomes leave the session's button recovery running.

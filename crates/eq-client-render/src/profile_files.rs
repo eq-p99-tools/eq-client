@@ -147,6 +147,9 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 /// How old a staging file must be before it counts as left by a crash rather
 /// than one another running client is still writing.
 const STALE_STAGING: Duration = Duration::from_secs(60);
+/// How long a refused read waits before its one second try. Another running
+/// client replaces a settings file in far less.
+const READ_RETRY: Duration = Duration::from_millis(10);
 
 impl Store {
     /// Takes the settings directory once, the first time the store loads,
@@ -171,7 +174,7 @@ impl Store {
 
     /// Distinguishes a missing profile file from one that could not be read.
     pub(crate) fn read_result(&self, name: &str) -> io::Result<Option<String>> {
-        self.read_with(name, std::fs::read_to_string)
+        self.read_with(name, |path| std::fs::read_to_string(path))
     }
 
     /// Treat an oversized disk file as unreadable so callers can protect it
@@ -203,7 +206,7 @@ impl Store {
     fn read_with(
         &self,
         name: &str,
-        read: impl FnOnce(PathBuf) -> io::Result<String>,
+        read: impl Fn(&Path) -> io::Result<String>,
     ) -> io::Result<Option<String>> {
         if let Some(pending) = self.pending.get(name) {
             return Ok(Some(pending.text.clone()));
@@ -211,7 +214,8 @@ impl Store {
         let Some(directory) = &self.directory else {
             return Ok(None);
         };
-        match read(directory.join(name)) {
+        let path = directory.join(name);
+        match again_if_refused(|| read(&path), READ_RETRY) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
@@ -279,6 +283,21 @@ impl Store {
                 }
             }
         });
+    }
+}
+
+/// Reads once more after `pause` when the first read is refused. Windows can
+/// refuse to open a file at the moment another running client replaces it;
+/// that refusal says nothing about the file, and a caller that took it for a
+/// missing or unreadable one would load defaults and later save them over
+/// the character's settings. Whatever the second read says stands.
+fn again_if_refused<T>(read: impl Fn() -> io::Result<T>, pause: Duration) -> io::Result<T> {
+    match read() {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            std::thread::sleep(pause);
+            read()
+        }
+        result => result,
     }
 }
 
@@ -592,6 +611,72 @@ mod tests {
         complete(&final_text);
         assert!(b"HPX`".contains(&final_text[0]));
         assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_refused_read_is_tried_once_more_and_no_other_failure_is() {
+        use std::cell::Cell;
+        let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
+
+        let tries = Cell::new(0);
+        let read = again_if_refused(
+            || {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 {
+                    Err(refused())
+                } else {
+                    Ok("whole")
+                }
+            },
+            Duration::ZERO,
+        );
+        assert_eq!((read.unwrap(), tries.get()), ("whole", 2));
+
+        let tries = Cell::new(0);
+        let read: io::Result<()> = again_if_refused(
+            || {
+                tries.set(tries.get() + 1);
+                Err(refused())
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(
+            (read.unwrap_err().kind(), tries.get()),
+            (io::ErrorKind::PermissionDenied, 2)
+        );
+
+        let tries = Cell::new(0);
+        let read: io::Result<()> = again_if_refused(
+            || {
+                tries.set(tries.get() + 1);
+                Err(io::Error::from(io::ErrorKind::NotFound))
+            },
+            Duration::ZERO,
+        );
+        assert_eq!(
+            (read.unwrap_err().kind(), tries.get()),
+            (io::ErrorKind::NotFound, 1)
+        );
+    }
+
+    #[test]
+    fn a_settings_read_refused_once_still_loads_the_file() {
+        use std::cell::Cell;
+        let directory = folder();
+        std::fs::write(directory.join("options.txt"), "kept").unwrap();
+        let mut store = Store::default();
+        store.open(Some(&directory));
+        let tries = Cell::new(0);
+        let read = store.read_with("options.txt", |path| {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
+            std::fs::read_to_string(path)
+        });
+        assert_eq!(read.unwrap().as_deref(), Some("kept"));
+        assert_eq!(tries.get(), 2);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

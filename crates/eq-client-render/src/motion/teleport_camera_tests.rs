@@ -5,6 +5,7 @@ use super::{
 };
 use eq_client_core::stamp::Stamped;
 use eq_client_core::{WorldEvent, WorldUpdate};
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::sync::mpsc;
 
 struct Rig {
@@ -270,12 +271,14 @@ fn an_ordinary_local_receipt_keeps_deliberate_world_yaw() {
         })
         .unwrap();
     key(&mut rig.app, KeyCode::ArrowUp, false);
-    rig.tell(WorldEvent::MotionSent {
+    rig.tell(WorldEvent::MotionAnswer(Admitted {
         session_id: 11,
-        created: request.stamp.created,
-        position: request.command.position,
-        refused: None,
-    });
+        event: MotionAnswer::Sent {
+            created: request.stamp.created,
+            position: request.command.position,
+            refused: None,
+        },
+    }));
     rig.tick();
     assert!(angle(rig.orbit().yaw - before).abs() < 0.000_01);
 }

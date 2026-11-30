@@ -3,7 +3,9 @@ use crate::{Collision, OrbitCamera, motion::Controls, online::testing, systems};
 use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings};
 use eq_client_assets::regions::{Liquid, ZoneRegions};
 use eq_client_core::StepCommand;
+use eq_client_core::hazards::HazardAnswer;
 use eq_client_core::hazards::HazardCommand;
+use eq_client_core::movement::MotionAnswer;
 use eq_client_core::{
     BaseAttributes, ItemHitPoints, MovementMode, MovementRequest, WorldEvent, WorldUpdate,
     hazards::TitaniumEnvironment,
@@ -11,6 +13,7 @@ use eq_client_core::{
     movement::CollisionWorld,
     world_position,
 };
+use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 use std::{
     num::NonZeroU32,
@@ -29,19 +32,21 @@ fn worker_result_and_revision_are_visible_to_breath_in_the_same_frame() {
     // through the normal receive queue, while the drawn body is still at origin.
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: pending.stamp.created,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: pending.stamp.created,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     push(
         &updates,
-        WorldEvent::LiquidHazardRevision {
+        WorldEvent::HazardAnswer(Admitted {
             session_id: 11,
-            revision: 10,
-        },
+            event: HazardAnswer::LiquidRevision { revision: 10 },
+        }),
     );
     app.update();
     assert_report(&commands, 10, pending.command.position);
@@ -76,19 +81,21 @@ fn due_lava_heat_waits_for_the_matching_move_in_the_update_schedule() {
 
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     push(
         &updates,
-        WorldEvent::LiquidHazardRevision {
+        WorldEvent::HazardAnswer(Admitted {
             session_id: 11,
-            revision: 10,
-        },
+            event: HazardAnswer::LiquidRevision { revision: 10 },
+        }),
     );
     app.update();
     let ClientCommand::Hazard(Stamped {
@@ -173,19 +180,21 @@ fn lava_heat_still_burns_while_the_player_swims_it() {
     app.update();
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     push(
         &updates,
-        WorldEvent::LiquidHazardRevision {
+        WorldEvent::HazardAnswer(Admitted {
             session_id: 11,
-            revision: 10,
-        },
+            event: HazardAnswer::LiquidRevision { revision: 10 },
+        }),
     );
     app.update();
     let reports: Vec<_> = commands
@@ -273,19 +282,21 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
 
     push(
         &updates,
-        WorldEvent::MotionState {
-            swim: None,
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            units_per_second: Some(6.0),
-            backward_units_per_second: None,
-            walk_units_per_second: None,
-            strafe_units_per_second: None,
-            strafe_walk_units_per_second: None,
-            swim_backward_units_per_second: None,
-            diagonal: default(),
-            falls: false,
-            jump_factor: 1.0,
-        },
+            event: MotionAnswer::State {
+                swim: None,
+                units_per_second: Some(6.0),
+                backward_units_per_second: None,
+                walk_units_per_second: None,
+                strafe_units_per_second: None,
+                strafe_walk_units_per_second: None,
+                swim_backward_units_per_second: None,
+                diagonal: default(),
+                falls: false,
+                jump_factor: 1.0,
+            },
+        }),
     );
     for (session_id, created) in [
         (10, pending.stamp.created),
@@ -293,11 +304,13 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
     ] {
         push(
             &updates,
-            WorldEvent::MotionRefused {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id,
-                created,
-                reason: "Unrelated refusal".into(),
-            },
+                event: MotionAnswer::Refused {
+                    created,
+                    reason: "Unrelated refusal".into(),
+                },
+            }),
         );
     }
     app.update();
@@ -316,11 +329,13 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
     due(&mut app, placement);
     push(
         &updates,
-        WorldEvent::MotionRefused {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: pending.stamp.created,
-            reason: "The player cannot move yet".into(),
-        },
+            event: MotionAnswer::Refused {
+                created: pending.stamp.created,
+                reason: "The player cannot move yet".into(),
+            },
+        }),
     );
     app.update();
     assert_report(&commands, 9, origin);
@@ -349,12 +364,14 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
 
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 10,
-            created: aged,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: aged,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     app.update();
     assert!(commands.try_recv().is_err());
@@ -362,12 +379,14 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
 
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: pending.stamp.created,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: pending.stamp.created,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     app.update();
     assert!(commands.try_recv().is_err());
@@ -376,12 +395,14 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
 
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: aged,
-            position: pending.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: aged,
+                position: pending.command.position,
+                refused: None,
+            },
+        }),
     );
     app.update();
     assert_report(&commands, 9, pending.command.position);
@@ -448,12 +469,14 @@ fn p99_swim_samples_the_native_head_after_the_worker_result() {
     app.world_mut().resource_mut::<Controls>().speed = None;
     push(
         &updates,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: dive.stamp.created,
-            position: dive.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: dive.stamp.created,
+                position: dive.command.position,
+                refused: None,
+            },
+        }),
     );
     app.update();
     let state = app.world().resource::<State>();
@@ -667,12 +690,14 @@ fn prepare_liquid_in(app: &mut App, capabilities: Option<Vec<Capability>>, zone_
     testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
     testing::news(
         &mut online,
-        [WorldEvent::AlternateAdvancement {
+        [WorldEvent::AdvancementAnswer(Admitted {
             session_id: 11,
-            updates: vec![eq_client_core::alternate_advancement::Update::Selections(
-                Some(Vec::new()),
-            )],
-        }],
+            event: AdvancementAnswer::Updated {
+                updates: vec![eq_client_core::alternate_advancement::Update::Selections(
+                    Some(Vec::new()),
+                )],
+            },
+        })],
     );
     testing::buffs(&mut online, default());
     let description = eq_client_core::zones::titanium_description(&[0; 700]).unwrap();
@@ -691,10 +716,10 @@ fn prepare_liquid_in(app: &mut App, capabilities: Option<Vec<Capability>>, zone_
     if local_reports {
         testing::news(
             &mut online,
-            [WorldEvent::LiquidHazardRevision {
+            [WorldEvent::HazardAnswer(Admitted {
                 session_id: 11,
-                revision: 9,
-            }],
+                event: HazardAnswer::LiquidRevision { revision: 9 },
+            })],
         );
     }
     online.regions = ZoneRegions::test_liquid_surface(10.0, Liquid::Water);

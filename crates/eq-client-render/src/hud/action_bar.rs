@@ -405,6 +405,7 @@ mod tests {
     use crate::online::{OnlineState, testing};
     use eq_client_core::SpellUpdate;
     use eq_client_core::SpellbookCommand;
+    use eq_client_core::{CastAnswer, stamp::Admitted};
 
     #[test]
     fn titanium_cast_visual_counts_down_and_expires_without_settling_the_cast() {
@@ -558,15 +559,17 @@ mod tests {
         for approximate in [false, true] {
             testing::news(
                 &mut online,
-                [WorldEvent::MemorizationProgress {
+                [WorldEvent::CastAnswer(Admitted {
                     session_id: 1,
-                    progress: Some(MemorizationProgress {
-                        gem: 1,
-                        spell_id: 202,
-                        remaining: 69,
-                        approximate,
-                    }),
-                }],
+                    event: CastAnswer::Memorization {
+                        progress: Some(MemorizationProgress {
+                            gem: 1,
+                            spell_id: 202,
+                            remaining: 69,
+                            approximate,
+                        }),
+                    },
+                })],
             );
             let shown = current(
                 online.world(),

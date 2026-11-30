@@ -1,15 +1,20 @@
 use super::*;
+use eq_network_game::control::ControlAnswer;
+use eq_network_game::hazards::HazardAnswer;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 
 fn echo(world: &mut ClientWorld, revision: u64, unconscious: bool) -> Changes {
     let basis = world.hit_point_basis().unwrap();
     game(
         world,
-        WorldEvent::OwnUnconscious {
+        WorldEvent::ControlAnswer(Admitted {
             session_id: 1,
-            revision,
-            unconscious,
-            basis,
-        },
+            event: ControlAnswer::Unconscious {
+                revision,
+                unconscious,
+                basis,
+            },
+        }),
     )
 }
 
@@ -52,7 +57,13 @@ fn own_hp_control_distinguishes_unknown_gear_display_zero_waking_and_actual_deat
         }]
     ));
     assert!(!world.is_unconscious());
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     game(&mut world, hit_points(9, 50, 150));
     assert!(world.is_dead());
     assert!(!world.is_unconscious());
@@ -107,12 +118,14 @@ fn submitted_drowning_changes_local_hp_and_a_fresh_report_replaces_it() {
     game(&mut world, inventory(Vec::new()));
     game(&mut world, hit_points(9, 1, 23));
     assert!(!world.is_unconscious());
-    let report = WorldEvent::HazardReported {
+    let report = WorldEvent::HazardAnswer(Admitted {
         session_id: 1,
-        hazard: crate::hazards::Hazard::Drowning,
-        amount: 2,
-        record: true,
-    };
+        event: HazardAnswer::Reported {
+            hazard: crate::hazards::Hazard::Drowning,
+            amount: 2,
+            record: true,
+        },
+    });
     game(&mut world, report.clone());
     assert_eq!(world.vitals().reported_hp.unwrap().current, 1);
     assert_eq!(world.counted_hit_points(), Some(1));
@@ -124,12 +137,14 @@ fn submitted_drowning_changes_local_hp_and_a_fresh_report_replaces_it() {
     // A foreign admission's report is not damage in this admission.
     game(
         &mut world,
-        WorldEvent::HazardReported {
+        WorldEvent::HazardAnswer(Admitted {
             session_id: 2,
-            hazard: crate::hazards::Hazard::Drowning,
-            amount: 50,
-            record: true,
-        },
+            event: HazardAnswer::Reported {
+                hazard: crate::hazards::Hazard::Drowning,
+                amount: 50,
+                record: true,
+            },
+        }),
     );
     assert_eq!(world.vitals().local_hp_damage, 2);
     game(&mut world, hit_points(9, 1, 23));
@@ -154,12 +169,14 @@ fn repeated_submitted_damage_uses_the_previous_clamped_base_without_changing_the
     for (damage, expected) in [(1, 9_999_980), (2, 9_999_979)] {
         game(
             &mut world,
-            WorldEvent::HazardReported {
+            WorldEvent::HazardAnswer(Admitted {
                 session_id: 1,
-                hazard: crate::hazards::Hazard::Drowning,
-                amount: 1,
-                record: false,
-            },
+                event: HazardAnswer::Reported {
+                    hazard: crate::hazards::Hazard::Drowning,
+                    amount: 1,
+                    record: false,
+                },
+            }),
         );
         assert_eq!(world.vitals().reported_hp.unwrap().current, 10_000_010);
         assert_eq!(world.counted_hit_points(), Some(9_999_990));

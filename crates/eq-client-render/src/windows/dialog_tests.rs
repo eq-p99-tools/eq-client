@@ -12,6 +12,7 @@ use eq_client_core::{
     popups::{Popup, PopupOffer},
 };
 use eq_client_core::{confirmations::AnswerCommand, stamp::Stamp, stamp::Stamped};
+use eq_client_core::{popups::PopupAnswer, stamp::Admitted};
 
 fn receive(app: &mut App, serial: u64) {
     crate::online::testing::news(
@@ -276,10 +277,10 @@ fn server_dialog_chrome_moves_resizes_and_preserves_offer_content() {
     ));
     crate::online::testing::news(
         &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
-        [WorldEvent::PopupClosed {
+        [WorldEvent::PopupAnswer(Admitted {
             session_id: 5,
-            serial: 10,
-        }],
+            event: PopupAnswer::Closed { serial: 10 },
+        })],
     );
     app.update();
     receive(&mut app, 11);
@@ -327,10 +328,10 @@ fn server_dialog_interior_and_response_controls_keep_input_and_skin_changes_end_
     pointer(&mut app, Vec2::new(658.0, 240.0), Some(false));
     crate::online::testing::news(
         &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
-        [WorldEvent::PopupClosed {
+        [WorldEvent::PopupAnswer(Admitted {
             session_id: 5,
-            serial: 9,
-        }],
+            event: PopupAnswer::Closed { serial: 9 },
+        })],
     );
     app.update();
     assert!(app.world().get_entity(frame).is_err());

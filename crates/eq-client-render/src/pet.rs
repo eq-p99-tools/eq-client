@@ -126,7 +126,9 @@ mod tests {
     use super::super::windows::{Shown, WindowId};
     use crate::online::{OnlineState, testing};
     use bevy::prelude::*;
+    use eq_client_core::pets::PetAnswer;
     use eq_client_core::{WorldEvent, world::Link};
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
     use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 
     #[test]
@@ -155,10 +157,12 @@ mod tests {
         };
         testing::news(
             &mut online,
-            [WorldEvent::OwnPet {
+            [WorldEvent::PetAnswer(Admitted {
                 session_id: 1,
-                pet: Some(identity),
-            }],
+                event: PetAnswer::Own {
+                    pet: Some(identity),
+                },
+            })],
         );
         target_pet(&mut online).unwrap();
         assert!(
@@ -340,7 +344,10 @@ mod tests {
             .dismiss(WindowId::PetInfo);
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::DeathBind { session_id: 1 }],
+            [WorldEvent::ZoningAnswer(Admitted {
+                session_id: 1,
+                event: ZoningAnswer::DeathBind,
+            })],
         );
         app.update();
         assert!(!app.world().resource::<Shown>().is_open(WindowId::PetInfo));

@@ -100,6 +100,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{CastAnswer, stamp::Admitted};
     use eq_client_core::{SpellUpdate, WorldEvent};
     use std::sync::mpsc::Receiver;
 
@@ -242,10 +243,10 @@ mod tests {
         assert_eq!(sent(&rx), "1");
         news(
             &mut app,
-            WorldEvent::Singing {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 7,
-                spell_id: Some(73),
-            },
+                event: CastAnswer::Singing { spell_id: Some(73) },
+            }),
         );
         typed(&mut app, "2 3");
         assert_eq!(sent(&rx), "s");
@@ -254,10 +255,10 @@ mod tests {
         assert_eq!(sent(&rx), "");
         news(
             &mut app,
-            WorldEvent::Singing {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 7,
-                spell_id: None,
-            },
+                event: CastAnswer::Singing { spell_id: None },
+            }),
         );
         typed(&mut app, "1 2");
         assert_eq!(sent(&rx), "1");

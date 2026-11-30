@@ -2,6 +2,7 @@
 
 use super::*;
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::sync::{Mutex, mpsc};
 
 pub(super) fn key(app: &mut App, code: KeyCode, pressed: bool) {
@@ -153,12 +154,14 @@ fn a_cold_key_moves_the_root_and_follow_camera_before_the_worker_answers() {
         );
         assert!(app.world().resource::<Controls>().waiting());
         news.send(eq_client_core::WorldUpdate::Game(
-            eq_client_core::WorldEvent::MotionSent {
+            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created: request.stamp.created,
-                position: request.command.position,
-                refused: None,
-            },
+                event: MotionAnswer::Sent {
+                    created: request.stamp.created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            }),
         ))
         .unwrap();
         frame(&mut app);
@@ -189,12 +192,14 @@ fn the_accepted_only_negative_control_waits_for_the_worker() {
     let request = next_move(&requests);
     assert_eq!(shown(&mut app).0, before);
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: request.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: request.command.position,
+                refused: None,
+            },
+        }),
     ))
     .unwrap();
     frame(&mut app);
@@ -218,12 +223,14 @@ fn a_refused_preview_returns_to_the_observed_pose_in_the_receive_frame() {
     let request = next_move(&requests);
     assert!(shown(&mut app).0.distance(before) > 0.001);
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: basis,
-            refused: Some("local guard refusal".into()),
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: basis,
+                refused: Some("local guard refusal".into()),
+            },
+        }),
     ))
     .unwrap();
     frame(&mut app);
@@ -273,12 +280,14 @@ fn the_first_dry_step_after_disembark_waits_until_the_display_frame_is_world_spa
     assert!(app.world().resource::<Controls>().preview.is_none());
     assert_eq!(shown(&mut app).0, before);
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: request.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: request.command.position,
+                refused: None,
+            },
+        }),
     ))
     .unwrap();
     frame(&mut app);
@@ -342,12 +351,14 @@ fn frame_loop_movement_latency_probe() {
                     }
                     for (_, request) in due.extract_if(.., |(at, _)| *at <= now) {
                         news.send(eq_client_core::WorldUpdate::Game(
-                            eq_client_core::WorldEvent::MotionSent {
+                            eq_client_core::WorldEvent::MotionAnswer(Admitted {
                                 session_id: request.stamp.session_id,
-                                created: request.stamp.created,
-                                position: request.command.position,
-                                refused: None,
-                            },
+                                event: MotionAnswer::Sent {
+                                    created: request.stamp.created,
+                                    position: request.command.position,
+                                    refused: None,
+                                },
+                            }),
                         ))
                         .unwrap();
                     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{GameDialect, listing::ListingChange, who::WhoFilter};
+use eq_network_game::{listing::ListingAnswer, stamp::Admitted};
 
 fn profile(world: &mut ClientWorld, session_id: u64, level: u8) {
     let mut event = entered(session_id);
@@ -55,10 +56,12 @@ fn eqmac_level_appearance_changes_the_display_but_not_character_gates() {
     );
     game(
         &mut world,
-        WorldEvent::ListingSet {
+        WorldEvent::ListingAnswer(Admitted {
             session_id: 2,
-            change: ListingChange::Level(3),
-        },
+            event: ListingAnswer::Set {
+                change: ListingChange::Level(3),
+            },
+        }),
     );
     assert_eq!(world.player().unwrap().level, 55);
     assert_eq!(world.displayed_level(), Some(3));

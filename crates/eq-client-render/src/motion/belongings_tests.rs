@@ -11,22 +11,25 @@ use eq_client_core::{
     inventory::{InventorySlot, InventoryUpdate},
     movement::AirborneController,
 };
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::{sync::mpsc, time::Instant};
 
 fn grant(speed: f32) -> WorldEvent {
-    WorldEvent::MotionState {
-        swim: None,
+    WorldEvent::MotionAnswer(Admitted {
         session_id: 11,
-        units_per_second: Some(speed),
-        backward_units_per_second: None,
-        walk_units_per_second: None,
-        strafe_units_per_second: None,
-        strafe_walk_units_per_second: None,
-        swim_backward_units_per_second: None,
-        diagonal: DiagonalRates::default(),
-        falls: true,
-        jump_factor: 1.0,
-    }
+        event: MotionAnswer::State {
+            swim: None,
+            units_per_second: Some(speed),
+            backward_units_per_second: None,
+            walk_units_per_second: None,
+            strafe_units_per_second: None,
+            strafe_walk_units_per_second: None,
+            swim_backward_units_per_second: None,
+            diagonal: DiagonalRates::default(),
+            falls: true,
+            jump_factor: 1.0,
+        },
+    })
 }
 
 #[test]
@@ -88,10 +91,10 @@ fn a_meal_or_coins_arriving_keep_autorun_and_a_jump_going() {
     ] {
         revision += 1;
         for event in news.into_iter().chain([
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                revision,
-            },
+                event: MotionAnswer::SpeedInputsRequired { revision },
+            }),
             // The answer: the grant again, a little slower.
             grant(27.0),
         ]) {

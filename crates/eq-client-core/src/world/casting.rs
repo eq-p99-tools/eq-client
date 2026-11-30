@@ -240,7 +240,7 @@ pub struct Casting {
     /// A cast request the session has not had answered yet.
     pub pending: Option<u32>,
     /// The song a Bard is singing, as the session tells it under the
-    /// Titanium program's rules (`WorldEvent::Singing`, read R49-21).
+    /// Titanium program's rules (`eq_network_game::spells::CastAnswer::Singing`, read R49-21).
     /// While its own cast is the one under way, nothing else waits on it.
     pub singing: Option<u32>,
     /// A Bard's `/melody` list (read R49-33 c); each admission starts with

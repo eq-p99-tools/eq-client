@@ -1,4 +1,5 @@
 use super::*;
+use eq_network_game::{spells::CastAnswer, stamp::Admitted};
 use std::time::Duration;
 
 struct Catalog;
@@ -55,11 +56,13 @@ fn caster(now: Instant, dialect: crate::GameDialect) -> ClientWorld {
 fn pending(world: &mut ClientWorld, spell: Option<u32>, gem: Option<u8>, now: Instant) {
     tell(
         world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: spell,
-            gem,
-        },
+            event: CastAnswer::Pending {
+                spell_id: spell,
+                gem,
+            },
+        }),
         now,
     );
 }

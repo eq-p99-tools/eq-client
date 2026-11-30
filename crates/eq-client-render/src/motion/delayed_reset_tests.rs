@@ -5,6 +5,7 @@ use eq_client_core::{
     WorldEvent,
     movement::{SwimInput, water},
 };
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 
 fn receive(f: &mut Native, events: impl IntoIterator<Item = WorldEvent>) {
     for event in events {
@@ -14,19 +15,21 @@ fn receive(f: &mut Native, events: impl IntoIterator<Item = WorldEvent>) {
 }
 
 fn motion_state(session: u64, grant: eq_client_core::world::MotionGrant) -> WorldEvent {
-    WorldEvent::MotionState {
+    WorldEvent::MotionAnswer(Admitted {
         session_id: session,
-        units_per_second: grant.units_per_second,
-        backward_units_per_second: grant.backward_units_per_second,
-        walk_units_per_second: grant.walk_units_per_second,
-        strafe_units_per_second: grant.strafe_units_per_second,
-        strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
-        swim_backward_units_per_second: grant.swim_backward_units_per_second,
-        swim: grant.swim,
-        diagonal: grant.diagonal,
-        falls: grant.falls,
-        jump_factor: grant.jump_factor,
-    }
+        event: MotionAnswer::State {
+            units_per_second: grant.units_per_second,
+            backward_units_per_second: grant.backward_units_per_second,
+            walk_units_per_second: grant.walk_units_per_second,
+            strafe_units_per_second: grant.strafe_units_per_second,
+            strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
+            swim_backward_units_per_second: grant.swim_backward_units_per_second,
+            swim: grant.swim,
+            diagonal: grant.diagonal,
+            falls: grant.falls,
+            jump_factor: grant.jump_factor,
+        },
+    })
 }
 
 fn placed(f: &mut Native, admission: bool) -> (u64, eq_client_core::WorldPosition) {
@@ -122,12 +125,14 @@ fn delayed(admission: bool, delay: usize, unloaded: bool) -> (Native, MotionSess
         &mut f,
         [
             motion_state(session, ready),
-            WorldEvent::SwimState {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: session,
-                position,
-                created: None,
-                basis: Some(basis),
-            },
+                event: MotionAnswer::Swim {
+                    position,
+                    created: None,
+                    basis: Some(basis),
+                },
+            }),
         ],
     );
     (f, owner)
@@ -251,12 +256,14 @@ fn a_moved_controller_cannot_adopt_a_late_reset_receipt() {
         assert_ne!(before, water::WetVelocity::default());
         receive(
             &mut f,
-            [WorldEvent::SwimState {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: session,
-                position,
-                created: None,
-                basis: old,
-            }],
+                event: MotionAnswer::Swim {
+                    position,
+                    created: None,
+                    basis: old,
+                },
+            })],
         );
         let mut controls = f.app.world_mut().resource_mut::<Controls>();
         assert_eq!(

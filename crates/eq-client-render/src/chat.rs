@@ -3345,9 +3345,11 @@ mod tests {
         },
         ui::ComputedStackIndex,
     };
+    use eq_client_core::abilities::AbilityAnswer;
     use eq_client_core::chat::ChatCommand;
     use eq_client_core::reports::ReportCommand;
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{CastAnswer, stamp::Admitted};
 
     fn overlapping_tell_windows() -> (App, std::sync::mpsc::Receiver<ClientCommand>, Entity) {
         use bevy::input::mouse::{MouseButtonInput, mouse_button_input_system};
@@ -4076,12 +4078,14 @@ mod tests {
         );
         super::super::online::testing::news(
             &mut online,
-            [WorldEvent::AbilityUsed {
+            [WorldEvent::AbilityAnswer(Admitted {
                 session_id: 5,
-                ability: Ability::Tracking,
-                ready_in: std::time::Duration::from_secs(10),
-                string_id: None,
-            }],
+                event: AbilityAnswer::Used {
+                    ability: Ability::Tracking,
+                    ready_in: std::time::Duration::from_secs(10),
+                    string_id: None,
+                },
+            })],
         );
         assert!(online.world().track_window().open);
         submit_game_command("/stoptracking", &mut online, &outbox, &Settings::default()).unwrap();
@@ -5977,11 +5981,13 @@ mod tests {
             message_id: 0x1b7,
             caster_name: None,
         }));
-        let answered = WorldUpdate::Game(WorldEvent::CastPending {
+        let answered = WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: None,
-            gem: None,
-        });
+            event: CastAnswer::Pending {
+                spell_id: None,
+                gem: None,
+            },
+        }));
         let answers = [
             (
                 vec![
@@ -6015,11 +6021,13 @@ mod tests {
                 "EQST0002\n0 1\n199 Synthetic short mana.\n",
             ));
             tx.send(WorldUpdate::Game(WorldEvent::Mana(0))).unwrap();
-            tx.send(WorldUpdate::Game(WorldEvent::CastPending {
+            tx.send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(73),
-                gem: None,
-            }))
+                event: CastAnswer::Pending {
+                    spell_id: Some(73),
+                    gem: None,
+                },
+            })))
             .unwrap();
             app.update();
             let casting = |app: &App| {

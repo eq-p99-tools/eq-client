@@ -316,6 +316,8 @@ fn snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::movement::MotionAnswer;
+    use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
     #[test]
     fn controller_floor_distinguishes_a_negative_query_from_unavailable_or_old_admission() {
@@ -354,12 +356,14 @@ mod tests {
         };
         testing::news(
             &mut online,
-            [WorldEvent::MotionSent {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: 7,
-                created: std::time::Instant::now(),
-                position: proposed,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: std::time::Instant::now(),
+                    position: proposed,
+                    refused: None,
+                },
+            })],
         );
         assert_eq!(online.world().player().unwrap().position, proposed);
         assert_eq!(
@@ -460,15 +464,17 @@ mod tests {
         testing::spawns(&mut online, vec![target.clone()]);
         testing::news(
             &mut online,
-            [WorldEvent::TargetChanged {
+            [WorldEvent::TargetAnswer(Admitted {
                 session_id: 7,
-                request_id: 0,
-                state: TargetState {
-                    revision: 1,
-                    spawn_id: Some(8),
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: TargetState {
+                        revision: 1,
+                        spawn_id: Some(8),
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
 
         let body = PlayerBody {

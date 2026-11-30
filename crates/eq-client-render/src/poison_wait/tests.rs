@@ -7,6 +7,7 @@ use eq_client_core::{
     alternate_advancement::{Effect as AaEffect, Rank, Selection, Update},
     hazards::TitaniumEnvironment,
 };
+use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 use eq_client_core::{
     poisons::PoisonCommand,
     stamp::{Stamp, Stamped},
@@ -100,16 +101,18 @@ fn aa(online: &mut OnlineState, effects: &[(u32, i32)]) {
     };
     testing::news(
         online,
-        [WorldEvent::AlternateAdvancement {
+        [WorldEvent::AdvancementAnswer(Admitted {
             session_id: 5,
-            updates: vec![
-                Update::Selections(Some(vec![Selection { id: 77, value: 1 }])),
-                Update::Definition {
-                    id: 77,
-                    rank: Some(rank),
-                },
-            ],
-        }],
+            event: AdvancementAnswer::Updated {
+                updates: vec![
+                    Update::Selections(Some(vec![Selection { id: 77, value: 1 }])),
+                    Update::Definition {
+                        id: 77,
+                        rank: Some(rank),
+                    },
+                ],
+            },
+        })],
     );
 }
 

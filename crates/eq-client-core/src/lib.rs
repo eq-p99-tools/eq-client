@@ -97,6 +97,7 @@ pub use eq_network_game::servers;
 pub use eq_network_game::settings;
 pub use eq_network_game::socials;
 pub use eq_network_game::spells::BookActionStatus;
+pub use eq_network_game::spells::CastAnswer;
 pub use eq_network_game::spells::CastCommand;
 pub use eq_network_game::spells::SpellBook;
 pub use eq_network_game::spells::SpellUpdate;
@@ -112,6 +113,7 @@ pub use eq_network_game::training;
 pub use eq_network_game::zones;
 pub use eq_network_game::zoning::ZoneOffer;
 pub use eq_network_game::zoning::ZoneRejection;
+pub use eq_network_game::zoning::ZoningAnswer;
 pub use eq_network_game::zoning::{
     LeaveCommand, LocalPadCompletion, LocalPadCrossing, PadArrivalStep, SameZoneRelocation,
     ZoneLineDestination, ZoningCommand,

@@ -5,6 +5,7 @@ use eq_client_core::{
     clock::{Fog, ZoneSky},
     world::Link,
 };
+use eq_client_core::{ZoningAnswer, stamp::Admitted};
 use std::time::Duration;
 
 #[test]
@@ -238,10 +239,12 @@ fn rejected_transfer_in_one_receive_batch_discards_the_old_weather_layer() {
             to_bind: false,
             solicited: true,
         }),
-        WorldEvent::ZoneTransferRejected {
+        WorldEvent::ZoningAnswer(Admitted {
             session_id: 1,
-            reason: ZoneRejection::Cancelled,
-        },
+            event: ZoningAnswer::TransferRejected {
+                reason: ZoneRejection::Cancelled,
+            },
+        }),
         WorldEvent::Weather(snow),
     ] {
         sender.send(WorldUpdate::Game(event)).unwrap();

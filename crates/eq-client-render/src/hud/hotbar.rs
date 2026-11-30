@@ -836,6 +836,7 @@ mod tests {
     use eq_client_core::PostureCommand;
     use eq_client_core::combat::CombatCommand;
     use eq_client_core::{group::GroupCommand, stamp::Stamp};
+    use eq_client_core::{knights::KnightAnswer, stamp::Admitted};
 
     #[test]
     fn a_slot_needs_what_its_binding_sends_and_an_empty_one_nothing() {
@@ -1073,11 +1074,13 @@ mod tests {
         ] {
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::KnightReuse {
+                [eq_client_core::WorldEvent::KnightAnswer(Admitted {
                     session_id: 1,
-                    remaining: Duration::from_mins(72),
-                    source,
-                }],
+                    event: KnightAnswer::Reuse {
+                        remaining: Duration::from_mins(72),
+                        source,
+                    },
+                })],
             );
             assert_eq!(hover(&online), format!("Lay on Hands\n{words}"));
         }
@@ -1121,11 +1124,13 @@ mod tests {
         assert_eq!(tooltip(&app), "Lay on Hands\nRecovery unknown");
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
-            [eq_client_core::WorldEvent::KnightReuse {
+            [eq_client_core::WorldEvent::KnightAnswer(Admitted {
                 session_id: 1,
-                remaining: std::time::Duration::from_mins(72),
-                source: ReuseSource::Profile,
-            }],
+                event: KnightAnswer::Reuse {
+                    remaining: std::time::Duration::from_mins(72),
+                    source: ReuseSource::Profile,
+                },
+            })],
         );
         app.update();
         assert_eq!(tooltip(&app), "Lay on Hands\nServer reuse 4320s");

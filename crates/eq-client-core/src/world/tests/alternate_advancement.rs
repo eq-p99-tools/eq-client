@@ -1,11 +1,14 @@
 use super::*;
 use crate::alternate_advancement::{Effect, Rank, Selection, Update};
+use eq_network_game::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 
 fn aa(session_id: u64, update: Update) -> WorldEvent {
-    WorldEvent::AlternateAdvancement {
+    WorldEvent::AdvancementAnswer(Admitted {
         session_id,
-        updates: vec![update],
-    }
+        event: AdvancementAnswer::Updated {
+            updates: vec![update],
+        },
+    })
 }
 
 fn definition(id: u32, value: i32) -> Update {
@@ -85,10 +88,12 @@ fn aa_batches_replay_definitions_selections_and_withdrawals_in_order() {
             }
             game(
                 &mut batch,
-                WorldEvent::AlternateAdvancement {
+                WorldEvent::AdvancementAnswer(Admitted {
                     session_id: 1,
-                    updates: chunk.to_vec(),
-                },
+                    event: AdvancementAnswer::Updated {
+                        updates: chunk.to_vec(),
+                    },
+                }),
             );
             assert_eq!(effects(&single), effects(&batch));
         }
@@ -96,10 +101,12 @@ fn aa_batches_replay_definitions_selections_and_withdrawals_in_order() {
     let mut world = admitted();
     game(
         &mut world,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: vec![definition(42, 1), definition(43, -1), selected(&[42, 43])],
-        },
+            event: AdvancementAnswer::Updated {
+                updates: vec![definition(42, 1), definition(43, -1), selected(&[42, 43])],
+            },
+        }),
     );
     assert_eq!(
         effects(&world)
@@ -111,10 +118,12 @@ fn aa_batches_replay_definitions_selections_and_withdrawals_in_order() {
     );
     game(
         &mut world,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: vec![Update::Unknown, selected(&[])],
-        },
+            event: AdvancementAnswer::Updated {
+                updates: vec![Update::Unknown, selected(&[])],
+            },
+        }),
     );
     assert_eq!(effects(&world), Some(Vec::new()));
     game(&mut world, aa(1, Update::Selections(None)));
@@ -133,10 +142,10 @@ fn aa_batch_replay_preserves_definition_capacity_and_replacement_behavior() {
     }
     game(
         &mut batch,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: facts,
-        },
+            event: AdvancementAnswer::Updated { updates: facts },
+        }),
     );
     let replacement = vec![definition(4096, 1), definition(1, 3), selected(&[4096])];
     for fact in &replacement {
@@ -144,10 +153,12 @@ fn aa_batch_replay_preserves_definition_capacity_and_replacement_behavior() {
     }
     game(
         &mut batch,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: replacement,
-        },
+            event: AdvancementAnswer::Updated {
+                updates: replacement,
+            },
+        }),
     );
     assert_eq!(effects(&single), effects(&batch));
     assert!(effects(&batch).is_some());
@@ -162,10 +173,10 @@ fn aa_batch_replay_preserves_definition_capacity_and_replacement_behavior() {
     }
     game(
         &mut batch,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: overflow,
-        },
+            event: AdvancementAnswer::Updated { updates: overflow },
+        }),
     );
     assert_eq!(effects(&single), effects(&batch));
     assert!(effects(&batch).is_none());
@@ -175,10 +186,10 @@ fn aa_batch_replay_preserves_definition_capacity_and_replacement_behavior() {
     }
     game(
         &mut batch,
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id: 1,
-            updates: recovery,
-        },
+            event: AdvancementAnswer::Updated { updates: recovery },
+        }),
     );
     assert_eq!(effects(&single), effects(&batch));
     assert_eq!(effects(&batch).unwrap()[0].value, 1);
@@ -230,10 +241,12 @@ fn aa_observations_belong_to_one_live_admission() {
     assert!(
         game(
             &mut world,
-            WorldEvent::AlternateAdvancement {
+            WorldEvent::AdvancementAnswer(Admitted {
                 session_id: 1,
-                updates: vec![definition.clone(), selections.clone()],
-            }
+                event: AdvancementAnswer::Updated {
+                    updates: vec![definition.clone(), selections.clone()]
+                }
+            })
         )
         .ignored
     );
@@ -249,10 +262,12 @@ fn aa_observations_belong_to_one_live_admission() {
     assert!(
         game(
             &mut world,
-            WorldEvent::AlternateAdvancement {
+            WorldEvent::AdvancementAnswer(Admitted {
                 session_id: 2,
-                updates: vec![definition, selected(&[42])],
-            }
+                event: AdvancementAnswer::Updated {
+                    updates: vec![definition, selected(&[42])]
+                }
+            })
         )
         .ignored
     );
@@ -293,10 +308,14 @@ fn eqmac_aa_facts_are_kept_and_rof2_sends_none_yet() {
 fn an_aa_refusal_is_this_sessions_news_only() {
     use crate::alternate_advancement::Refusal;
     let mut world = admitted();
-    let refused = |session_id| WorldEvent::AlternateAdvancementRefused {
-        session_id,
-        reason: "Not offered.".into(),
-        refusal: Some(Refusal::NotOffered),
+    let refused = |session_id| {
+        WorldEvent::AdvancementAnswer(Admitted {
+            session_id,
+            event: AdvancementAnswer::Refused {
+                reason: "Not offered.".into(),
+                refusal: Some(Refusal::NotOffered),
+            },
+        })
     };
     let changes = game(&mut world, refused(1));
     assert_eq!(

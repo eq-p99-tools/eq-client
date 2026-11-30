@@ -1,5 +1,6 @@
 use super::*;
 use crate::clock::Weather;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 
 #[test]
 fn weather_keeps_explicit_clear_and_unknown_distinct_from_no_report() {
@@ -48,10 +49,12 @@ fn transfer_and_link_loss_forget_weather_even_when_the_same_admission_resumes() 
     assert!(game(&mut world, rain.clone()).ignored);
     game(
         &mut world,
-        WorldEvent::ZoneTransferRejected {
+        WorldEvent::ZoningAnswer(Admitted {
             session_id: 1,
-            reason: ZoneRejection::Cancelled,
-        },
+            event: ZoningAnswer::TransferRejected {
+                reason: ZoneRejection::Cancelled,
+            },
+        }),
     );
     assert!(world.in_world());
     assert_eq!(world.weather(), None);

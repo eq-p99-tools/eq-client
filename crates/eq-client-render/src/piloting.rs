@@ -196,6 +196,7 @@ pub(super) fn update(
 mod tests {
     use super::*;
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{boats::BoatAnswer, stamp::Admitted};
 
     #[test]
     fn only_explicit_boat_acquire_and_release_become_intents() {
@@ -272,10 +273,12 @@ mod tests {
         };
         crate::online::testing::news(
             &mut online,
-            [eq_client_core::WorldEvent::BoatControlState {
+            [eq_client_core::WorldEvent::BoatAnswer(Admitted {
                 session_id: 1,
-                state: ControlState::Acquired(vessel),
-            }],
+                event: BoatAnswer::ControlState {
+                    state: ControlState::Acquired(vessel),
+                },
+            })],
         );
         let mut app = App::new();
         app.insert_resource(online)
@@ -315,10 +318,12 @@ mod tests {
         assert!(retry.created().unwrap() > first.created().unwrap() + Duration::from_secs(1));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
-            [eq_client_core::WorldEvent::BoatControlState {
+            [eq_client_core::WorldEvent::BoatAnswer(Admitted {
                 session_id: 1,
-                state: ControlState::Releasing(vessel),
-            }],
+                event: BoatAnswer::ControlState {
+                    state: ControlState::Releasing(vessel),
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_recv().is_err());

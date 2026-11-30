@@ -169,22 +169,6 @@ impl ClientWorld {
         }
     }
 
-    /// The request to trade was not sent, or nobody answered it.
-    pub(super) fn exchange_refused(
-        &mut self,
-        session_id: u64,
-        reason: &str,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            self.zone.trade.exchange = None;
-            changes.trade = true;
-            changes.notices.push(Notice::GiveRefused(reason.to_owned()));
-        } else {
-            changes.ignored = true;
-        }
-    }
-
     /// A coin move was not sent; the coins stayed where they were.
     pub(super) fn coins_refused(
         &self,
@@ -198,28 +182,6 @@ impl ClientWorld {
                 reason: reason.to_owned(),
                 string_id,
             });
-        } else {
-            changes.ignored = true;
-        }
-    }
-
-    /// The merchant would not trade.
-    pub(super) fn merchant_refused(&self, session_id: u64, reason: &str, changes: &mut Changes) {
-        if self.session_id == Some(session_id) {
-            changes
-                .notices
-                .push(Notice::TradeRefused(reason.to_owned()));
-        } else {
-            changes.ignored = true;
-        }
-    }
-
-    /// A merchant trade has no established outcome; belongings stay unchanged.
-    pub(super) fn merchant_unanswered(&self, session_id: u64, reason: &str, changes: &mut Changes) {
-        if self.session_id == Some(session_id) {
-            changes
-                .notices
-                .push(Notice::MerchantUnanswered(reason.to_owned()));
         } else {
             changes.ignored = true;
         }

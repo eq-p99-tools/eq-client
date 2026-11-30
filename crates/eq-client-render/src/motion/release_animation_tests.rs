@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::{collections::VecDeque, sync::mpsc};
 
 fn model(app: &mut App) -> Entity {
@@ -44,12 +45,14 @@ fn tick(app: &mut App, base: Instant, frame: usize) {
 
 fn answer(news: &mpsc::Sender<eq_client_core::WorldUpdate>, request: &Stamped<MovementRequest>) {
     news.send(eq_client_core::WorldUpdate::Game(
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: request.command.position,
-            refused: None,
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: request.command.position,
+                refused: None,
+            },
+        }),
     ))
     .unwrap();
 }

@@ -5,6 +5,7 @@ use eq_client_core::confirmations::DuelCommand;
 use eq_client_core::settings::SettingCommand;
 use eq_client_core::{WorldEvent, world::SpellCatalog};
 use eq_client_core::{socials::SocialCommand, stamp::Stamp, stamp::Stamped};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 /// Spell data that knows one spell's effects: 500 summons a mount, 501
 /// doesn't.
@@ -279,15 +280,17 @@ fn targeting(target: Option<u16>) -> OnlineState {
     testing::spawns(&mut online, spawns.to_vec());
     testing::news(
         &mut online,
-        [WorldEvent::TargetChanged {
+        [WorldEvent::TargetAnswer(Admitted {
             session_id: 5,
-            request_id: 0,
-            state: eq_client_core::targets::TargetState {
-                revision: 1,
-                spawn_id: target,
-                available: true,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: eq_client_core::targets::TargetState {
+                    revision: 1,
+                    spawn_id: target,
+                    available: true,
+                },
             },
-        }],
+        })],
     );
     online
 }

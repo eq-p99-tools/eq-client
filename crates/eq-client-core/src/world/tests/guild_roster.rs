@@ -3,6 +3,8 @@ use crate::{
     guild::GuildUpdate,
     listing::{GuildRank, ListingChange},
 };
+use eq_network_game::zoning::ZoningAnswer;
+use eq_network_game::{listing::ListingAnswer, stamp::Admitted};
 
 fn guilded() -> ClientWorld {
     let mut world = admitted();
@@ -105,10 +107,12 @@ fn membership_changes_and_character_admission_boundaries_forget_roster_evidence(
     listed(&mut world);
     game(
         &mut world,
-        WorldEvent::ListingSet {
+        WorldEvent::ListingAnswer(Admitted {
             session_id: 1,
-            change: ListingChange::Guild(Some(1)),
-        },
+            event: ListingAnswer::Set {
+                change: ListingChange::Guild(Some(1)),
+            },
+        }),
     );
     assert!(world.guild_members().is_none());
 
@@ -240,10 +244,12 @@ fn a_refused_ordinary_transfer_resumes_the_same_received_roster() {
     game(&mut world, offer(false));
     game(
         &mut world,
-        WorldEvent::ZoneTransferRejected {
+        WorldEvent::ZoningAnswer(Admitted {
             session_id: 1,
-            reason: ZoneRejection::Cancelled,
-        },
+            event: ZoningAnswer::TransferRejected {
+                reason: ZoneRejection::Cancelled,
+            },
+        }),
     );
     assert!(world.in_world());
     assert_eq!(world.guild_members(), Some(before.as_slice()));
@@ -304,7 +310,13 @@ fn a_bound_death_transfer_keeps_the_same_characters_received_roster() {
     let mut world = transfer_fixture();
     let before = world.guild_members().unwrap().to_vec();
     let player = world.player().cloned().unwrap();
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     assert_eq!(world.guild_members(), Some(before.as_slice()));
     game(&mut world, offer(true));
     connection(&mut world, false, false);

@@ -1,12 +1,13 @@
 use super::*;
 use crate::control::StunState;
+use eq_network_game::control::ControlAnswer;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 
 fn state(session_id: u64, revision: u64, state: StunState) -> WorldEvent {
-    WorldEvent::OwnStun {
+    WorldEvent::ControlAnswer(Admitted {
         session_id,
-        revision,
-        state,
-    }
+        event: ControlAnswer::Stun { revision, state },
+    })
 }
 
 #[test]
@@ -45,7 +46,13 @@ fn unknown_clear_and_stunned_are_distinct_and_only_scoped_newer_state_is_applied
 fn stun_expiry_preserves_death_and_old_release_cannot_change_a_new_admission() {
     let mut world = admitted();
     game(&mut world, state(1, 1, StunState::Stunned));
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     assert!(world.is_dead());
     assert!(world.is_stunned());
     game(&mut world, state(1, 2, StunState::Clear));

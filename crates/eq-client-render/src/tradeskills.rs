@@ -150,6 +150,7 @@ mod tests {
         inventory::{InventoryItem, InventoryUpdate, ItemActivation, ItemPlacement},
         tradeskills::CombineUpdate,
     };
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
 
     /// A bag of this type in pack slot 23.
     fn bag(bag_type: u8) -> InventoryItem {
@@ -278,13 +279,15 @@ mod tests {
         assert!(received.try_recv().is_err());
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::InventoryAction {
+            [WorldEvent::InventoryAnswer(Admitted {
                 session_id: 1,
-                revision: request.revision,
-                sequence: request.sequence,
-                update: None,
-                error: Some("Synthetic local refusal".into()),
-            }],
+                event: InventoryAnswer::Action {
+                    revision: request.revision,
+                    sequence: request.sequence,
+                    update: None,
+                    error: Some("Synthetic local refusal".into()),
+                },
+            })],
         );
         app.update();
         assert!(app.world().get::<Greyed>(button).is_none());

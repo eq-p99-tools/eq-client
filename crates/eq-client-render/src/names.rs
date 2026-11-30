@@ -319,6 +319,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
     use eq_client_core::{SpawnKind, SpawnState, WorldEvent};
+    use eq_client_core::{stamp::Admitted, vision::SightAnswer};
 
     /// A spawn of this kind, named as the server names it, in this guild.
     fn spawn(spawn_id: u16, name: &str, kind: SpawnKind, guild: Option<u32>) -> SpawnState {
@@ -583,10 +584,12 @@ mod tests {
         testing::spawn_entry(&mut app.world_mut().resource_mut::<OnlineState>(), 3, gnoll);
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::ObserverSight {
+            [WorldEvent::SightAnswer(Admitted {
                 session_id: 1,
-                sees_invisible: true,
-            }],
+                event: SightAnswer::Observer {
+                    sees_invisible: true,
+                },
+            })],
         );
         app.update();
         assert!(!shown(&mut app).iter().any(|name| name == "a gnoll"));

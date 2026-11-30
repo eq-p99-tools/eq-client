@@ -424,6 +424,7 @@ pub(super) fn fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
     use std::{num::NonZeroU32, time::Duration};
 
     #[test]
@@ -913,7 +914,10 @@ mod tests {
 
         testing::news(
             &mut online,
-            [eq_client_core::WorldEvent::DeathBind { session_id: 5 }],
+            [eq_client_core::WorldEvent::ZoningAnswer(Admitted {
+                session_id: 5,
+                event: ZoningAnswer::DeathBind,
+            })],
         );
         assert_eq!(
             state.advance(at(20), online.world(), &qol, 1, LiquidBasis::Observed, wet),

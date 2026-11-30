@@ -1,7 +1,8 @@
 //! Typed chat presentation and bounded per-tab history.
 mod text;
 pub use eq_network_game::chat::{
-    ChannelName, ChatCommand, ItemLink, LinkExpansion, Message, SpeakMode, Speaker, Tongue,
+    ChannelName, ChatAnswer, ChatCommand, ItemLink, LinkExpansion, Message, SpeakMode, Speaker,
+    Tongue,
 };
 pub use eq_network_game::{
     chat::{outbound_text_len, outbound_text_limit},

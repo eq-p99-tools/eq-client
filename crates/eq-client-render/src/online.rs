@@ -7,6 +7,7 @@ mod movement_reports;
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
 use eq_client_core::PostureCommand;
+use eq_client_core::alternate_advancement::AdvancementAnswer;
 use eq_client_core::control::VitalsCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamp};
@@ -14,6 +15,7 @@ use eq_client_core::{
     WorldEvent, WorldUpdate,
     world::{Changes, ClientWorld, Moved, NoSpells, Reply, Reset, SpellCatalog},
 };
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 use std::sync::{LazyLock, Mutex, mpsc::Receiver};
 
 /// How many of the session's updates the window takes at a time.
@@ -1413,10 +1415,10 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
         _ => return,
     };
     match event {
-        WorldEvent::AlternateAdvancement {
+        WorldEvent::AdvancementAnswer(Admitted {
             session_id,
-            updates,
-        } if !changes.ignored => {
+            event: AdvancementAnswer::Updated { updates },
+        }) if !changes.ignored => {
             debug!(
                 session_id,
                 count = updates.len(),
@@ -1426,7 +1428,10 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
         }
         WorldEvent::Guild(update) => debug!(?update, "Guild update received"),
         WorldEvent::ItemDetails(item) => debug!("Item definition received: ID {}", item.id),
-        WorldEvent::TargetSent { state, .. } if !changes.ignored => {
+        WorldEvent::TargetAnswer(Admitted {
+            event: TargetAnswer::Sent { state, .. },
+            ..
+        }) if !changes.ignored => {
             debug!("Target packet sent: {:?}", state.spawn_id);
         }
         WorldEvent::HealthPercent { spawn_id, percent }
@@ -1528,7 +1533,8 @@ fn echoed(
 pub(crate) mod testing {
     use super::OnlineState;
     use eq_client_core::{
-        PlayerState, SpawnState, WorldEvent, WorldPosition, WorldUpdate, world::NoSpells,
+        CastAnswer, PlayerState, SpawnState, WorldEvent, WorldPosition, WorldUpdate,
+        stamp::Admitted, world::NoSpells,
     };
     use std::time::Instant;
 
@@ -1562,6 +1568,23 @@ pub(crate) mod testing {
     pub(crate) fn apply(state: &mut OnlineState, update: &WorldUpdate) {
         let changes = state.world.apply(update, Instant::now(), &NoSpells);
         state.observe_server_placement(&changes);
+    }
+
+    /// The answer to a movement sample created at `created`.
+    pub(crate) fn motion_sent(
+        session_id: u64,
+        created: Instant,
+        position: WorldPosition,
+        refused: Option<String>,
+    ) -> WorldEvent {
+        WorldEvent::MotionAnswer(Admitted {
+            session_id,
+            event: eq_client_core::movement::MotionAnswer::Sent {
+                created,
+                position,
+                refused,
+            },
+        })
     }
 
     /// Applies session news to the world.
@@ -1844,11 +1867,13 @@ pub(crate) mod testing {
         let session_id = state.world.session_id().expect("an admission");
         news(
             state,
-            [WorldEvent::CastPending {
+            [WorldEvent::CastAnswer(Admitted {
                 session_id,
-                spell_id,
-                gem: None,
-            }],
+                event: CastAnswer::Pending {
+                    spell_id,
+                    gem: None,
+                },
+            })],
         );
     }
 }
@@ -1858,6 +1883,7 @@ mod tests {
     mod target_end;
     use super::*;
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{CastAnswer, ZoningAnswer};
 
     #[test]
     fn memorization_polls_only_active_admitted_preparation_with_the_update_timestamp() {
@@ -1875,15 +1901,17 @@ mod tests {
         assert!(sent.try_recv().is_err());
         testing::news(
             &mut state,
-            [WorldEvent::MemorizationProgress {
+            [WorldEvent::CastAnswer(Admitted {
                 session_id: 5,
-                progress: Some(MemorizationProgress {
-                    gem: 0,
-                    spell_id: 42,
-                    remaining: 92,
-                    approximate: false,
-                }),
-            }],
+                event: CastAnswer::Memorization {
+                    progress: Some(MemorizationProgress {
+                        gem: 0,
+                        spell_id: 42,
+                        remaining: 92,
+                        approximate: false,
+                    }),
+                },
+            })],
         );
         poll_memorization(state.world(), &outbox, now);
         assert!(
@@ -3079,19 +3107,23 @@ mod tests {
             .send(WorldUpdate::Connection(eq_client_core::world::Link::Zoning))
             .unwrap();
         sender
-            .send(WorldUpdate::Game(WorldEvent::ZoneTransferRejected {
+            .send(WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
                 session_id: 99,
-                reason: eq_client_core::ZoneRejection::Server(-1),
-            }))
+                event: ZoningAnswer::TransferRejected {
+                    reason: eq_client_core::ZoneRejection::Server(-1),
+                },
+            })))
             .unwrap();
         app.update();
         assert!(world(&app).pending_transfer().is_some());
         assert!(!world(&app).connected());
         sender
-            .send(WorldUpdate::Game(WorldEvent::ZoneTransferRejected {
+            .send(WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
                 session_id: 1,
-                reason: eq_client_core::ZoneRejection::Server(-7),
-            }))
+                event: ZoningAnswer::TransferRejected {
+                    reason: eq_client_core::ZoneRejection::Server(-7),
+                },
+            })))
             .unwrap();
         sender
             .send(WorldUpdate::Connection(
@@ -3215,28 +3247,34 @@ mod tests {
         app.update();
         assert_eq!(world(&app).doors().entries()[&7].action, Some(2));
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastPending {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(42),
-                gem: None,
-            }))
+                event: CastAnswer::Pending {
+                    spell_id: Some(42),
+                    gem: None,
+                },
+            })))
             .unwrap();
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastPending {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 2,
-                spell_id: None,
-                gem: None,
-            }))
+                event: CastAnswer::Pending {
+                    spell_id: None,
+                    gem: None,
+                },
+            })))
             .unwrap();
         app.update();
         assert_eq!(world(&app).casting().pending, Some(42));
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastRejected {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 2,
-                spell_id: 73,
-                reason: "Old admission".into(),
-                string_id: None,
-            }))
+                event: CastAnswer::Rejected {
+                    spell_id: 73,
+                    reason: "Old admission".into(),
+                    string_id: None,
+                },
+            })))
             .unwrap();
         app.update();
         // A refusal from an earlier admission is not said.
@@ -3247,12 +3285,14 @@ mod tests {
                 .contains("Old admission")
         );
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastRejected {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: 73,
-                reason: "Target unavailable".into(),
-                string_id: None,
-            }))
+                event: CastAnswer::Rejected {
+                    spell_id: 73,
+                    reason: "Target unavailable".into(),
+                    string_id: None,
+                },
+            })))
             .unwrap();
         app.update();
         assert!(
@@ -3263,20 +3303,24 @@ mod tests {
         );
         assert_eq!(world(&app).casting().pending, Some(42));
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastPending {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: None,
-                gem: None,
-            }))
+                event: CastAnswer::Pending {
+                    spell_id: None,
+                    gem: None,
+                },
+            })))
             .unwrap();
         app.update();
         assert_eq!(world(&app).casting().pending, None);
         sender
-            .send(WorldUpdate::Game(WorldEvent::CastPending {
+            .send(WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(42),
-                gem: None,
-            }))
+                event: CastAnswer::Pending {
+                    spell_id: Some(42),
+                    gem: None,
+                },
+            })))
             .unwrap();
         let mut death = eq_client_core::Death {
             spawn_id: 8,
@@ -3337,10 +3381,12 @@ mod tests {
         assert!(world(&app).casting().cast.is_none());
         assert!(world(&app).book_action().is_none());
         sender
-            .send(WorldUpdate::Game(WorldEvent::ZoneTransferRejected {
+            .send(WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
                 session_id: 1,
-                reason: eq_client_core::ZoneRejection::Cancelled,
-            }))
+                event: ZoningAnswer::TransferRejected {
+                    reason: eq_client_core::ZoneRejection::Cancelled,
+                },
+            })))
             .unwrap();
         app.update();
         assert!(!world(&app).connected());

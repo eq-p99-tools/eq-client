@@ -4,6 +4,7 @@ use super::*;
 use crate::trade::{Action, TradeState};
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate, chat::ChatTab, loot::LootUpdate};
+use eq_client_core::{loot::LootAnswer, stamp::Admitted};
 use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::{Mutex, mpsc};
 
@@ -191,12 +192,14 @@ fn result(command: &ClientCommand, status: LootRequestStatus) -> WorldEvent {
         }) => LootRequest::Close { corpse_id },
         _ => panic!("expected a loot action"),
     };
-    WorldEvent::LootRequest {
+    WorldEvent::LootAnswer(Admitted {
         session_id: command.session_id().unwrap(),
-        created: command.created(),
-        request,
-        status,
-    }
+        event: LootAnswer::Request {
+            created: command.created(),
+            request,
+            status,
+        },
+    })
 }
 
 #[test]
@@ -262,12 +265,14 @@ fn every_original_item_field_and_creation_time_must_match_before_releasing_pendi
         assert_eq!(host.pending(), pending, "case {case}");
         assert_eq!(host.notices(), 0, "case {case}");
     }
-    host.hear(WorldEvent::LootRequest {
+    host.hear(WorldEvent::LootAnswer(Admitted {
         session_id: 5,
-        created: None,
-        request: pending.unwrap().request,
-        status: LootRequestStatus::Refused("Missing correlation".into()),
-    });
+        event: LootAnswer::Request {
+            created: None,
+            request: pending.unwrap().request,
+            status: LootRequestStatus::Refused("Missing correlation".into()),
+        },
+    }));
     assert_eq!(host.pending(), pending);
     assert_eq!(host.notices(), 0);
 }
