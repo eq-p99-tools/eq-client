@@ -4804,7 +4804,7 @@ mod tests {
             ("SELW_MapToggleButton", Toggle::Opens),
             ("SELW_HotboxToggleButton", Toggle::Hides),
             ("SELW_CastSpellToggleButton", Toggle::Hides),
-            ("SELW_PetInfoToggleButton", Toggle::Hides),
+            ("SELW_PetInfoToggleButton", Toggle::Opens),
             ("SELW_SDBuffToggleButton", Toggle::Hides),
         ] {
             assert_eq!(

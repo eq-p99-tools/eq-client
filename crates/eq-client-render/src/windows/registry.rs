@@ -294,6 +294,10 @@ pub(crate) struct Description {
     pub opening: Opening,
     /// The names its placement was saved under before windows had ids.
     pub saved_as: &'static [&'static str],
+    /// Whether the player's choice to show it is kept for the character
+    /// between runs, as the official client keeps the "Show" of a window
+    /// whose constructor asks for it (eqgame.exe 0x5a3670, mask bit 8).
+    pub keeps_show: bool,
 }
 
 /// What the player does with a window from the selector and its key.
@@ -304,8 +308,8 @@ pub(crate) enum Toggle {
     /// Opens and closes it.
     Opens,
     /// Hides it and shows it again, though something else opens it: the
-    /// hotbar and spell gems are always there, the pet window opens with a
-    /// pet and the short effects window with a short effect. Its close box,
+    /// hotbar and spell gems are always there, and the short effects window
+    /// opens with a short effect. Its close box,
     /// Done button and Escape hide it too, and hidden, it stays hidden until
     /// the player shows it.
     Hides,
@@ -344,6 +348,7 @@ const fn hud(
         persists: true,
         opening: Opening::Skin,
         saved_as,
+        keeps_show: false,
     }
 }
 /// A window the player opens, moves and closes.
@@ -366,6 +371,7 @@ const fn floating(
         persists: true,
         opening: Opening::Skin,
         saved_as,
+        keeps_show: false,
     }
 }
 
@@ -623,6 +629,7 @@ impl WindowId {
             Self::Status => hud("", Placement::TopLeft(56.0, 16.0), &["POSITION"]),
             Self::Target => Description {
                 toggle: Toggle::Hides,
+                keeps_show: true,
                 ..hud(
                     "",
                     Placement::TopCentre {
@@ -634,16 +641,19 @@ impl WindowId {
             },
             Self::Player => Description {
                 toggle: Toggle::Hides,
+                keeps_show: true,
                 ..hud("", Placement::Docked, &["CHARACTER"])
             },
             Self::Spells => Description {
                 toggle: Toggle::Hides,
+                keeps_show: true,
                 ..hud("SPELLS", Placement::Docked, &["SPELLS"])
             },
             // Named apart from the skin's Actions window; placements saved
             // under its old title still find it.
             Self::Actions => Description {
                 toggle: Toggle::Hides,
+                keeps_show: true,
                 ..hud("HOTBAR", Placement::Docked, &["ACTIONS"])
             },
             Self::CastBar => Description {
@@ -687,6 +697,7 @@ impl WindowId {
             // not close it.
             Self::Effects => Description {
                 closes_on_escape: false,
+                keeps_show: true,
                 ..floating(
                     "EFFECTS",
                     Placement::TopRight(340.0, 96.0),
@@ -700,6 +711,7 @@ impl WindowId {
             Self::ShortEffects => Description {
                 toggle: Toggle::Hides,
                 closes_on_escape: false,
+                keeps_show: true,
                 ..floating("", Placement::TopRight(340.0, 400.0), false, &[])
             },
             Self::Inventory => Description {
@@ -751,18 +763,21 @@ impl WindowId {
             Self::Quantity => floating("", Placement::TopLeft(300.0, 10.0), false, &[]),
             // Where the skin places it, right of the player and target windows.
             Self::ActionsWindow => floating("ACTIONS", Placement::TopLeft(516.0, 292.0), true, &[]),
-            // Where the skin places it, right of the hotbar; it opens with a
-            // pet and closes when the pet is gone.
+            // Where the skin places it, right of the hotbar. Its key shows it
+            // and closes it whether or not there is a pet (eqgame.exe
+            // 0x4619cd, key command 0xa8); a pet's arrival and loss open and
+            // close it while the player wants that (see `crate::pet`).
             Self::PetInfo => Description {
-                toggle: Toggle::Hides,
-                ..floating("PET", Placement::TopLeft(56.0, 160.0), false, &[])
+                keeps_show: true,
+                ..floating("PET", Placement::TopLeft(56.0, 160.0), true, &[])
             },
             // Where the skin places it, which gives it no close box. Its key
             // shows it and closes it whatever the group, and neither a group
             // nor an invitation opens it (eqgame.exe 0x4619cd, key command
-            // 0x39). Escape leaves it (inferred from the missing close box).
+            // 0x98). Escape leaves it (inferred from the missing close box).
             Self::Group => Description {
                 closes_on_escape: false,
+                keeps_show: true,
                 ..floating("GROUP", Placement::TopLeft(516.0, 78.0), true, &[])
             },
             // Where the skin places it; Alt+R and `/raidwindow` open and

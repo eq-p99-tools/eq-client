@@ -346,7 +346,10 @@ mod tests {
         assert!(available(WindowId::Scripts, false, &shown));
         assert!(!available(WindowId::Map, false, &shown));
         assert!(available(WindowId::Map, true, &shown));
-        assert!(!available(WindowId::PetInfo, true, &shown));
+        // The pet window is listed with no pet; one something else opens
+        // is listed only while it is open.
+        assert!(available(WindowId::PetInfo, true, &shown));
+        assert!(!available(WindowId::ShortEffects, true, &shown));
     }
 
     /// Minimal laid-out controls using the real driver, release click rule,

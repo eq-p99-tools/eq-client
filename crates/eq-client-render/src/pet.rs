@@ -1,7 +1,7 @@
-//! The Pet Info window opens as the player gets a pet and closes when the
-//! pet is gone. A new pet shows it unless the player turned the Options
-//! window's Pet Window Popup off; the player may hide it and show it again
-//! from the selector in between.
+//! The Pet Info window is the player's to show and close, with or without a
+//! pet (eqgame.exe 0x4619cd, key command 0xa8). While the Options window's
+//! Pet Window Popup is on, gaining a pet shows it and losing the pet closes
+//! it (0x5422b5); with the option off neither does anything.
 use super::windows::{Shown, WindowId};
 use bevy::prelude::*;
 
@@ -75,9 +75,10 @@ pub(crate) fn say_pet_target(
     chat.history.push(crate::chat::system_line(said));
 }
 
-/// Opens the pet window for a new pet, shown as the Pet Window Popup option
-/// says, and closes it after the last one. The retained admission's pet
-/// still owns the window during a temporary interruption.
+/// Shows the pet window for a new pet and closes it after the last one,
+/// while the Pet Window Popup option is on. In between it is the player's:
+/// their key, the selector and the close box show and close it. The retained
+/// admission's pet still counts during a temporary interruption.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(super) fn window(
     online: Res<super::online::OnlineState>,
@@ -86,7 +87,12 @@ pub(super) fn window(
     mut had: Local<Option<(u64, u16, u64)>>,
 ) {
     let world = online.world();
-    shown.available(WindowId::PetInfo, world.in_world());
+    if shown
+        .bypass_change_detection()
+        .available(WindowId::PetInfo, world.in_world())
+    {
+        shown.set_changed();
+    }
     let pet = match (world.session_id(), world.player()) {
         (Some(session_id), Some(player)) if !world.ended() && !world.is_dead() => world
             .pet_of(player.spawn_id)
@@ -96,16 +102,18 @@ pub(super) fn window(
     if pet == *had {
         return;
     }
+    *had = pet;
+    if !options.options.pet_window_popup {
+        return;
+    }
     if pet.is_some() {
         shown.open(WindowId::PetInfo);
-        shown.hide(WindowId::PetInfo, !options.options.pet_window_popup);
     } else {
         shown.close(WindowId::PetInfo);
     }
-    *had = pet;
 }
 
-/// Registers the pet window: it opens for a pet's arrival, and the pet's
+/// Registers the pet window: a pet's arrival shows it, and the pet's
 /// target is said before any frame is drawn.
 pub(crate) struct PetPlugin;
 
@@ -296,7 +304,7 @@ mod tests {
         app.update();
         assert_eq!(pet_frames(&mut app), 1);
 
-        // First the window is open, then the player hides it using its close box.
+        // First the window is open, then the player closes it with its close box.
         for shown_frames in [1, 0] {
             if shown_frames == 0 {
                 app.world_mut()
@@ -311,7 +319,10 @@ mod tests {
             );
             app.update();
             assert_eq!(pet_frames(&mut app), 0);
-            assert!(app.world().resource::<Shown>().is_open(WindowId::PetInfo));
+            assert_eq!(
+                app.world().resource::<Shown>().is_open(WindowId::PetInfo),
+                shown_frames == 1
+            );
             assert!(
                 app.world()
                     .resource::<OnlineState>()
@@ -363,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn without_the_popup_a_new_pets_window_waits_for_the_player() {
+    fn without_the_popup_the_pet_window_is_only_the_players() {
         let mut app = window_app();
         app.world_mut()
             .resource_mut::<crate::options::OptionsState>()
@@ -372,15 +383,50 @@ mod tests {
         spawn_pet(&mut app);
         app.update();
         assert_eq!(pet_frames(&mut app), 0);
-        // The selector shows it, and its close box hides it again.
+        // The player's key or the selector shows it, and its close box
+        // closes it again.
         app.world_mut()
             .resource_mut::<Shown>()
-            .hide(WindowId::PetInfo, false);
+            .open(WindowId::PetInfo);
         app.update();
         assert_eq!(pet_frames(&mut app), 1);
         app.world_mut()
             .resource_mut::<Shown>()
             .dismiss(WindowId::PetInfo);
+        app.update();
+        assert_eq!(pet_frames(&mut app), 0);
+        // Shown again, it stays when the pet is gone.
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::PetInfo);
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Despawn(8)],
+        );
+        app.update();
+        assert_eq!(pet_frames(&mut app), 1);
+    }
+
+    /// The window is the player's to show with no pet (eqgame.exe 0x4619cd,
+    /// key command 0xa8), and a pet arriving leaves it showing.
+    #[test]
+    fn the_player_shows_the_pet_window_without_a_pet() {
+        let mut app = window_app();
+        app.update();
+        assert_eq!(pet_frames(&mut app), 0);
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::PetInfo);
+        app.update();
+        assert_eq!(pet_frames(&mut app), 1);
+        spawn_pet(&mut app);
+        app.update();
+        assert_eq!(pet_frames(&mut app), 1);
+        // The pet's loss closes it while the popup option is on.
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Despawn(8)],
+        );
         app.update();
         assert_eq!(pet_frames(&mut app), 0);
     }
