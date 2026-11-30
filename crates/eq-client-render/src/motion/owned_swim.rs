@@ -6,6 +6,7 @@ use eq_client_core::movement::{
     SwimBasis, SwimControl, SwimControls, SwimInput,
     water::{WetKind, WetVelocity},
 };
+use eq_client_core::stamp::Stamped;
 
 #[derive(Default)]
 pub(super) struct Owner {
@@ -17,7 +18,7 @@ pub(super) struct Owner {
 
 struct Pending {
     session: u64,
-    request: MovementRequest,
+    request: Stamped<MovementRequest>,
     basis: eq_client_core::WorldPosition,
     seconds: f32,
     before: WetVelocity,
@@ -135,13 +136,13 @@ impl Owner {
 
     pub fn submitted(
         &mut self,
-        request: MovementRequest,
+        request: Stamped<MovementRequest>,
         basis: eq_client_core::WorldPosition,
         seconds: f32,
         before: WetVelocity,
     ) {
         self.pending = Some(Pending {
-            session: request.session_id,
+            session: request.stamp.session_id,
             request,
             basis,
             seconds,
@@ -157,12 +158,12 @@ impl Owner {
         wet: &mut WetVelocity,
     ) {
         if self.pending.as_ref().is_some_and(|pending| {
-            session == Some(pending.session) && pending.request.created == created
+            session == Some(pending.session) && pending.request.stamp.created == created
         }) {
             let pending = self.pending.take().expect("matching pending swim");
             trace!(target: "eq_client_render::motion::swim", basis = ?pending.basis,
-                proposed = ?pending.request.position, dt = pending.seconds, mode = ?pending.request.mode,
-                created = ?pending.request.created,
+                proposed = ?pending.request.command.position, dt = pending.seconds, mode = ?pending.request.command.mode,
+                created = ?pending.request.stamp.created,
                 verdict = if refused { "local_refused" } else { "local_accepted" },
                 "Ordinary swim local result; neither packet submission nor server acknowledgment");
             if refused {

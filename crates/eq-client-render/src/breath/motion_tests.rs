@@ -2,6 +2,7 @@ use super::*;
 use crate::{Collision, OrbitCamera, motion::Controls, online::testing, systems};
 use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings};
 use eq_client_assets::regions::{Liquid, ZoneRegions};
+use eq_client_core::StepCommand;
 use eq_client_core::hazards::HazardCommand;
 use eq_client_core::{
     BaseAttributes, ItemHitPoints, MovementMode, MovementRequest, WorldEvent, WorldUpdate,
@@ -30,8 +31,8 @@ fn worker_result_and_revision_are_visible_to_breath_in_the_same_frame() {
         &updates,
         WorldEvent::MotionSent {
             session_id: 11,
-            created: pending.created,
-            position: pending.position,
+            created: pending.stamp.created,
+            position: pending.command.position,
             refused: None,
         },
     );
@@ -43,7 +44,7 @@ fn worker_result_and_revision_are_visible_to_breath_in_the_same_frame() {
         },
     );
     app.update();
-    assert_report(&commands, 10, pending.position);
+    assert_report(&commands, 10, pending.command.position);
 }
 
 #[test]
@@ -78,7 +79,7 @@ fn due_lava_heat_waits_for_the_matching_move_in_the_update_schedule() {
         WorldEvent::MotionSent {
             session_id: 11,
             created,
-            position: pending.position,
+            position: pending.command.position,
             refused: None,
         },
     );
@@ -104,7 +105,7 @@ fn due_lava_heat_waits_for_the_matching_move_in_the_update_schedule() {
     };
     assert_eq!((session_id, hazard, amount), (11, LiquidHazard::Lava, 42));
     assert_eq!(observation.revision, 10);
-    assert_eq!(observation.position, pending.position);
+    assert_eq!(observation.position, pending.command.position);
     app.update();
     assert!(commands.try_iter().all(|command| !matches!(
         command,
@@ -140,11 +141,11 @@ fn lava_heat_still_burns_while_the_player_swims_it() {
     app.insert_resource(Collision(Some(pool)));
     app.update();
     let pending = next_move(&commands);
-    assert_eq!(pending.mode, MovementMode::Swim, "{pending:?}");
+    assert_eq!(pending.command.mode, MovementMode::Swim, "{pending:?}");
     {
         let world = app.world_mut();
         let collision = world.resource::<Collision>().0.as_ref().unwrap();
-        let origin = Vec3::from_array(eq_client_core::render_position(pending.position));
+        let origin = Vec3::from_array(eq_client_core::render_position(pending.command.position));
         let feet = origin - Vec3::Y * 3.0;
         assert_eq!(
             collision.liquid_contact(feet, 6.0),
@@ -175,7 +176,7 @@ fn lava_heat_still_burns_while_the_player_swims_it() {
         WorldEvent::MotionSent {
             session_id: 11,
             created,
-            position: pending.position,
+            position: pending.command.position,
             refused: None,
         },
     );
@@ -214,7 +215,7 @@ fn a_due_observation_goes_before_a_new_move_in_the_input_stage() {
     due(&mut app, placement);
     app.update();
     assert_report(&commands, 9, origin);
-    assert_ne!(next_move(&commands).position, origin);
+    assert_ne!(next_move(&commands).command.position, origin);
     assert!(commands.try_recv().is_err());
 }
 
@@ -287,8 +288,8 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
         },
     );
     for (session_id, created) in [
-        (10, pending.created),
-        (11, pending.created + Duration::from_millis(1)),
+        (10, pending.stamp.created),
+        (11, pending.stamp.created + Duration::from_millis(1)),
     ] {
         push(
             &updates,
@@ -317,7 +318,7 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
         &updates,
         WorldEvent::MotionRefused {
             session_id: 11,
-            created: pending.created,
+            created: pending.stamp.created,
             reason: "The player cannot move yet".into(),
         },
     );
@@ -351,7 +352,7 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
         WorldEvent::MotionSent {
             session_id: 10,
             created: aged,
-            position: pending.position,
+            position: pending.command.position,
             refused: None,
         },
     );
@@ -363,8 +364,8 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
         &updates,
         WorldEvent::MotionSent {
             session_id: 11,
-            created: pending.created,
-            position: pending.position,
+            created: pending.stamp.created,
+            position: pending.command.position,
             refused: None,
         },
     );
@@ -378,12 +379,12 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
         WorldEvent::MotionSent {
             session_id: 11,
             created: aged,
-            position: pending.position,
+            position: pending.command.position,
             refused: None,
         },
     );
     app.update();
-    assert_report(&commands, 9, pending.position);
+    assert_report(&commands, 9, pending.command.position);
     assert!(commands.try_recv().is_err());
     // A fresh observation takes the due check once, using the same reserve.
     assert_eq!(app.world().resource::<State>().air().unwrap().remaining, 0);
@@ -427,8 +428,8 @@ fn p99_swim_samples_the_native_head_after_the_worker_result() {
 
     app.update();
     let dive = next_move(&commands);
-    assert_eq!(dive.mode, MovementMode::Swim);
-    assert!(dive.position.z < surface.z - 0.025);
+    assert_eq!(dive.command.mode, MovementMode::Swim);
+    assert!(dive.command.position.z < surface.z - 0.025);
     assert_eq!(
         app.world().resource::<State>().probe(),
         Some((Some(Medium::Air), Ok(Sample::CanBreathe))),
@@ -449,8 +450,8 @@ fn p99_swim_samples_the_native_head_after_the_worker_result() {
         &updates,
         WorldEvent::MotionSent {
             session_id: 11,
-            created: dive.created,
-            position: dive.position,
+            created: dive.stamp.created,
+            position: dive.command.position,
             refused: None,
         },
     );
@@ -714,11 +715,15 @@ fn prepare_liquid_in(app: &mut App, capabilities: Option<Vec<Capability>>, zone_
     placement
 }
 
-fn next_move(commands: &mpsc::Receiver<ClientCommand>) -> MovementRequest {
-    let ClientCommand::Move(request) = commands.try_recv().unwrap() else {
+fn next_move(commands: &mpsc::Receiver<ClientCommand>) -> Stamped<MovementRequest> {
+    let ClientCommand::Step(Stamped {
+        stamp,
+        command: StepCommand::Move(request),
+    }) = commands.try_recv().unwrap()
+    else {
         panic!("expected another movement command");
     };
-    request
+    stamp.on(request)
 }
 
 #[test]
@@ -747,8 +752,9 @@ fn titanium_backs_up_in_water_only_at_the_grants_rate() {
             .position;
         app.update();
         let backing = next_move(&commands);
-        assert_eq!(backing.mode, MovementMode::Swim, "{rate:?}");
-        let moved = (backing.position.x - origin.x).hypot(backing.position.y - origin.y);
+        assert_eq!(backing.command.mode, MovementMode::Swim, "{rate:?}");
+        let moved =
+            (backing.command.position.x - origin.x).hypot(backing.command.position.y - origin.y);
         assert_eq!(moved > 0.0, moves, "{rate:?}: {moved}");
     }
 }

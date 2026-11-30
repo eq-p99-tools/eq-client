@@ -143,6 +143,7 @@ pub(crate) fn show(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         ItemDetails, WorldEvent,
@@ -238,15 +239,17 @@ mod tests {
             let mut online = app.world_mut().resource_mut::<OnlineState>();
             online.plan_inventory_as(Some(MoveRules::EqEmu));
             testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![kit, component]));
-            let request = InventoryMove {
+            let request = Stamp {
                 session_id: 1,
+                created: std::time::Instant::now(),
+            }
+            .on(InventoryMove {
                 revision: online.world().inventory().revision(),
                 sequence: None,
                 from: InventorySlot(22),
                 to: InventorySlot(261),
                 quantity: MoveQuantity::Whole,
-                created: std::time::Instant::now(),
-            };
+            });
             let actor = InventoryActor {
                 bank_access: false,
                 class: Some(1),
@@ -265,7 +268,10 @@ mod tests {
         }
         app.update();
         assert!(app.world().get::<Greyed>(button).is_some());
-        let eq_client_core::ClientCommand::MoveInventory(request) = received.try_recv().unwrap()
+        let eq_client_core::ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(request),
+            ..
+        }) = received.try_recv().unwrap()
         else {
             panic!("only the component move was queued");
         };

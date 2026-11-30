@@ -1571,104 +1571,119 @@ impl Scene {
 
     fn publish(&mut self, command: ClientCommand, now: Instant) {
         match command {
-            ClientCommand::GroundFrame { request, state } => {
-                if self.early_refuse {
-                    self.news
-                        .send(eq_client_core::WorldUpdate::Game(
-                            eq_client_core::WorldEvent::MotionRefused {
-                                session_id: 11,
-                                created: request.created,
-                                reason: "outside action admission".into(),
-                            },
-                        ))
-                        .unwrap();
-                    return;
-                }
-                self.observations += 1;
-                let independent =
-                    self.independent_owner
-                        .try_send_ground_sample(&request, state, now, |_| Ok(()));
-                if matches!(independent, Ok(GroundSampleResult::WaitingForInterval)) {
-                    self.independent_owner
-                        .observe_ground_input(
-                            request.session_id,
-                            request.created,
-                            state.forward(),
-                            now,
-                        )
-                        .unwrap();
-                }
-                let witness = self.send_witness(
-                    "guard-validated prepared admission; actual commit follows successful send",
-                );
-                let packets = &mut self.packets;
-                let submissions = &mut self.submissions;
-                let result = self
-                    .owner
-                    .try_send_ground_sample(&request, state, now, |packet| {
-                        submit(packets, submissions, now, witness, packet)
-                    });
-                assert_eq!(result.is_ok(), independent.is_ok());
-                assert_eq!(self.owner.position(), self.independent_owner.position());
-                assert_eq!(self.owner.sampled(), self.independent_owner.sampled());
-                if matches!(result, Ok(GroundSampleResult::WaitingForInterval)) {
-                    self.owner
-                        .observe_ground_input(
-                            request.session_id,
-                            request.created,
-                            state.forward(),
-                            now,
-                        )
-                        .unwrap();
-                } else if let Err(error) = result {
-                    self.refusals += 1;
-                    self.reply(request.created, Some(error.to_string()));
-                } else {
-                    assert!(matches!(result, Ok(GroundSampleResult::Accepted)));
-                    self.admissions += 1;
-                    self.reply(request.created, None);
-                }
-            }
-            ClientCommand::Move(request) => {
-                self.ordinary_modes.push(request.mode);
-                self.ordinary_supports.push(request.support);
-                let carrier = match request.support {
-                    Some(Support::Spawn(sample)) => self
-                        .app
-                        .world()
-                        .resource::<online::OnlineState>()
-                        .world()
-                        .carriers()
-                        .pose(sample, request.created)
-                        .map(|pose| (sample, pose)),
-                    _ => None,
-                };
-                self.owner.allow_carrier(carrier);
-                self.independent_owner.allow_carrier(carrier);
-                self.independent_owner
-                    .send_move_sample(&request, now, |_| Ok(()))
-                    .unwrap();
-                let witness = self.send_witness(
-                    "guard-validated prepared admission; actual commit follows successful send",
-                );
-                self.ordinary_stops += usize::from(request.position == self.owner.position());
-                let packets = &mut self.packets;
-                let submissions = &mut self.submissions;
-                self.owner
-                    .send_move_sample(&request, now, |packet| {
-                        submit(packets, submissions, now, witness, packet)
-                    })
-                    .unwrap();
-                assert_eq!(self.owner.position(), self.independent_owner.position());
-                assert_eq!(self.owner.sampled(), self.independent_owner.sampled());
-                self.reply(request.created, None);
-            }
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Ground { request, state },
+            }) => self.publish_ground(&stamp.on(request), state, now),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => self.publish_move(&stamp.on(request), now),
             ClientCommand::Motion(Stamped {
                 command: MotionCommand::ClimbReach { per_step },
                 ..
             }) => self.climb(per_step),
             _ => (),
         }
+    }
+
+    fn publish_ground(
+        &mut self,
+        request: &Stamped<MovementRequest>,
+        state: eq_client_core::GroundState,
+        now: Instant,
+    ) {
+        if self.early_refuse {
+            self.news
+                .send(eq_client_core::WorldUpdate::Game(
+                    eq_client_core::WorldEvent::MotionRefused {
+                        session_id: 11,
+                        created: request.stamp.created,
+                        reason: "outside action admission".into(),
+                    },
+                ))
+                .unwrap();
+            return;
+        }
+        self.observations += 1;
+        let independent =
+            self.independent_owner
+                .try_send_ground_sample(request.as_ref(), state, now, |_| Ok(()));
+        if matches!(independent, Ok(GroundSampleResult::WaitingForInterval)) {
+            self.independent_owner
+                .observe_ground_input(
+                    request.stamp.session_id,
+                    request.stamp.created,
+                    state.forward(),
+                    now,
+                )
+                .unwrap();
+        }
+        let witness = self.send_witness(
+            "guard-validated prepared admission; actual commit follows successful send",
+        );
+        let packets = &mut self.packets;
+        let submissions = &mut self.submissions;
+        let result = self
+            .owner
+            .try_send_ground_sample(request.as_ref(), state, now, |packet| {
+                submit(packets, submissions, now, witness, packet)
+            });
+        assert_eq!(result.is_ok(), independent.is_ok());
+        assert_eq!(self.owner.position(), self.independent_owner.position());
+        assert_eq!(self.owner.sampled(), self.independent_owner.sampled());
+        if matches!(result, Ok(GroundSampleResult::WaitingForInterval)) {
+            self.owner
+                .observe_ground_input(
+                    request.stamp.session_id,
+                    request.stamp.created,
+                    state.forward(),
+                    now,
+                )
+                .unwrap();
+        } else if let Err(error) = result {
+            self.refusals += 1;
+            self.reply(request.stamp.created, Some(error.to_string()));
+        } else {
+            assert!(matches!(result, Ok(GroundSampleResult::Accepted)));
+            self.admissions += 1;
+            self.reply(request.stamp.created, None);
+        }
+    }
+
+    fn publish_move(&mut self, request: &Stamped<MovementRequest>, now: Instant) {
+        self.ordinary_modes.push(request.command.mode);
+        self.ordinary_supports.push(request.command.support);
+        let carrier = match request.command.support {
+            Some(Support::Spawn(sample)) => self
+                .app
+                .world()
+                .resource::<online::OnlineState>()
+                .world()
+                .carriers()
+                .pose(sample, request.stamp.created)
+                .map(|pose| (sample, pose)),
+            _ => None,
+        };
+        self.owner.allow_carrier(carrier);
+        self.independent_owner.allow_carrier(carrier);
+        self.independent_owner
+            .send_move_sample(request.as_ref(), now, |_| Ok(()))
+            .unwrap();
+        let witness = self.send_witness(
+            "guard-validated prepared admission; actual commit follows successful send",
+        );
+        self.ordinary_stops += usize::from(request.command.position == self.owner.position());
+        let packets = &mut self.packets;
+        let submissions = &mut self.submissions;
+        self.owner
+            .send_move_sample(request.as_ref(), now, |packet| {
+                submit(packets, submissions, now, witness, packet)
+            })
+            .unwrap();
+        assert_eq!(self.owner.position(), self.independent_owner.position());
+        assert_eq!(self.owner.sampled(), self.independent_owner.sampled());
+        self.reply(request.stamp.created, None);
     }
 
     fn climb(&mut self, per_step: f32) {

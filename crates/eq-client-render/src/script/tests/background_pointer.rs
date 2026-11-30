@@ -8,6 +8,7 @@ use bevy::{
     ui::{UiStack, UiSystems, ui_focus_system, update::propagate_ui_target_cameras},
 };
 use eq_client_core::CastCommand;
+use eq_client_core::buffs::BuffCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 #[derive(Default, Resource)]
@@ -552,11 +553,20 @@ fn a_native_right_release_cannot_complete_a_cancelled_script_buff_click() {
     native(&mut app, ButtonState::Pressed, 290);
     assert!(rx.try_recv().is_err());
     native(&mut app, ButtonState::Released, 300);
-    let ClientCommand::CancelBuff(request) = rx.try_recv().unwrap() else {
+    let ClientCommand::Buff(Stamped {
+        stamp,
+        command: BuffCommand::Cancel(request),
+    }) = rx.try_recv().unwrap()
+    else {
         panic!("wrong command")
     };
+    let request = stamp.on(request);
     assert_eq!(
-        (request.session_id, request.slot, request.spell_id),
+        (
+            request.stamp.session_id,
+            request.command.slot,
+            request.command.spell_id
+        ),
         (7, 3, 42)
     );
     assert!(rx.try_recv().is_err());

@@ -255,7 +255,7 @@ impl OnlineState {
     /// Queues and projects a move through the world's single inventory owner.
     pub(crate) fn queue_inventory_move(
         &mut self,
-        request: eq_client_core::inventory::InventoryMove,
+        request: eq_client_core::stamp::Stamped<eq_client_core::inventory::InventoryMove>,
         actor: eq_client_core::inventory::InventoryActor,
         sender: &crate::outbox::Outbox,
     ) -> anyhow::Result<()> {
@@ -263,7 +263,11 @@ impl OnlineState {
             .queue_inventory_move(request, actor, |world, request| {
                 Ok(sender.send(
                     world,
-                    eq_client_core::ClientCommand::MoveInventory(request.clone()),
+                    eq_client_core::ClientCommand::Inventory(
+                        request
+                            .clone()
+                            .map(eq_client_core::inventory::InventoryCommand::Move),
+                    ),
                 )?)
             })
     }

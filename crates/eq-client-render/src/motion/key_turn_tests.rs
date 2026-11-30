@@ -1,5 +1,6 @@
 //! Physical default bindings through Receive/Input/Present and ordinary admission.
 use super::*;
+use eq_client_core::stamp::Stamped;
 use eq_client_core::{GameDialect, WorldEvent, WorldUpdate};
 use eq_network_game::movement::{MotionSession, TITANIUM_FLAGS, UpdateGate};
 use std::{collections::VecDeque, sync::mpsc};
@@ -20,7 +21,7 @@ struct Rig {
     owner: MotionSession,
     replies: VecDeque<(
         usize,
-        MovementRequest,
+        Stamped<MovementRequest>,
         eq_client_core::WorldPosition,
         Option<String>,
     )>,
@@ -171,8 +172,8 @@ impl Rig {
             self.refused_results += usize::from(refused.is_some());
             self.news
                 .send(WorldUpdate::Game(WorldEvent::MotionSent {
-                    session_id: request.session_id,
-                    created: request.created,
+                    session_id: request.stamp.session_id,
+                    created: request.stamp.created,
                     position,
                     refused,
                 }))
@@ -189,7 +190,11 @@ impl Rig {
             .advance_by(Duration::from_nanos(16_666_667));
         self.app.update();
         for command in self.requests.try_iter() {
-            if let ClientCommand::Move(request) = command {
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
                 self.diagonal_requests +=
                     usize::from(matches!(request.mode, MovementMode::GroundedDiagonal(_)));
                 let carrier = match request.support {
@@ -199,7 +204,7 @@ impl Rig {
                         .resource::<online::OnlineState>()
                         .world()
                         .carriers()
-                        .pose(sample, request.created)
+                        .pose(sample, stamp.created)
                         .map(|pose| (sample, pose)),
                     _ => None,
                 };
@@ -210,10 +215,13 @@ impl Rig {
                 }
                 let packets = &mut self.packets;
                 let frame = self.frame;
-                let result = self.owner.send_move_sample(&request, now, |packet| {
-                    packets.push((frame, packet.position));
-                    Ok(())
-                });
+                let request = stamp.on(request);
+                let result = self
+                    .owner
+                    .send_move_sample(request.as_ref(), now, |packet| {
+                        packets.push((frame, packet.position));
+                        Ok(())
+                    });
                 let refused = if withdrawn {
                     let reason = result.unwrap_err().to_string();
                     // correct() revokes calibration. The deliberate one-request
@@ -412,8 +420,8 @@ fn turn_release_a_server_correction_replaces_the_frozen_keyboard_facing() {
         while let Some((_, request, position, refused)) = rig.replies.pop_front() {
             rig.news
                 .send(WorldUpdate::Game(WorldEvent::MotionSent {
-                    session_id: request.session_id,
-                    created: request.created,
+                    session_id: request.stamp.session_id,
+                    created: request.stamp.created,
                     position,
                     refused,
                 }))

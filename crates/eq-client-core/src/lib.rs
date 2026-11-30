@@ -83,8 +83,8 @@ pub use eq_network_game::money;
 pub use eq_network_game::movement::{
     BackwardCalibration, DiagonalAlong, DiagonalRates, EqMacFatigueInputs, GroundState,
     GroundedDiagonal, HeadingUpdate, MotionCalibration, MovementMode, MovementRequest, Pace,
-    SpeedInputAcceptance, SpeedInputState, SpeedInputUnavailable, SpeedInputs, StrafeCalibration,
-    StrafeSide, Support, WalkCalibration,
+    SpeedInputAcceptance, SpeedInputState, SpeedInputUnavailable, SpeedInputs, StepCommand,
+    StrafeCalibration, StrafeSide, Support, WalkCalibration,
 };
 pub use eq_network_game::pets;
 pub use eq_network_game::poisons;

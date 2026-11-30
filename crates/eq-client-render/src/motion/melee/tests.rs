@@ -3,6 +3,7 @@ use crate::{
     motion,
     online::{OnlineState, testing},
 };
+use eq_client_core::StepCommand;
 use eq_client_core::{ClientCommand, SpawnState, WorldEvent, qol::Fix};
 use eq_client_core::{combat::CombatCommand, stamp::Stamped};
 
@@ -389,10 +390,15 @@ fn runtime() -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
     (app, rx)
 }
 
-fn moves(rx: &std::sync::mpsc::Receiver<ClientCommand>) -> Vec<eq_client_core::MovementRequest> {
+fn moves(
+    rx: &std::sync::mpsc::Receiver<ClientCommand>,
+) -> Vec<Stamped<eq_client_core::MovementRequest>> {
     rx.try_iter()
         .filter_map(|command| match command {
-            ClientCommand::Move(request) => Some(request),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => Some(stamp.on(request)),
             ClientCommand::Combat(Stamped {
                 command: CombatCommand::AutoAttack { .. },
                 ..
@@ -454,16 +460,19 @@ fn melee_ui_option_and_normal_attack_button_drive_one_bounded_move() {
     let moving: Vec<_> = commands
         .iter()
         .filter_map(|command| match command {
-            ClientCommand::Move(request) => Some(request),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => Some(stamp.on(request)),
             _ => None,
         })
         .collect();
     assert_eq!(moving.len(), 1);
-    let endpoint = moving[0].position;
+    let endpoint = moving[0].command.position;
     assert!(endpoint.y > 0. && endpoint.y <= 0.601);
     assert!(endpoint.x.abs() < 1e-4);
     assert!(matches!(
-        moving[0].mode,
+        moving[0].command.mode,
         eq_client_core::MovementMode::Forward
     ));
     app.update();
@@ -497,8 +506,11 @@ fn melee_positioning_replaces_the_released_keyboard_facing_owner() {
     let sent = moves(&rx);
     assert_eq!(sent.len(), 1);
     // Melee starts the actual keyboard ramp before approaching.
-    assert_eq!((sent[0].position.x, sent[0].position.y), (0., 0.));
-    assert!((sent[0].position.heading - 1. / 3.).abs() < 0.000_1);
+    assert_eq!(
+        (sent[0].command.position.x, sent[0].command.position.y),
+        (0., 0.)
+    );
+    assert!((sent[0].command.position.heading - 1. / 3.).abs() < 0.000_1);
     assert!(
         app.world()
             .resource::<motion::Controls>()
@@ -569,7 +581,7 @@ fn melee_manual_movement_rmb_scripts_and_capability_loss_keep_normal_input() {
         if reason == 0 {
             assert_eq!(sent.len(), 1);
             assert!(
-                sent[0].position.x < 0.,
+                sent[0].command.position.x < 0.,
                 "the player's camera-relative W keeps its own direction"
             );
         } else {
@@ -638,8 +650,8 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
             .expect("normal attack press starts bounded positioning");
         news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
             session_id: 11,
-            created: first.created,
-            position: first.position,
+            created: first.stamp.created,
+            position: first.command.position,
             refused: None,
         }))
         .unwrap();
@@ -712,8 +724,9 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
             now += Duration::from_millis(100);
             frame(&mut app, now);
             for stop in moves(&rx) {
-                let delta = Vec3::from_array(eq_client_core::render_position(stop.position))
-                    - Vec3::from_array(eq_client_core::render_position(first.position));
+                let delta =
+                    Vec3::from_array(eq_client_core::render_position(stop.command.position))
+                        - Vec3::from_array(eq_client_core::render_position(first.command.position));
                 assert!(
                     delta.length() < 1e-5,
                     "positioning outlived lifecycle boundary {reason}: {stop:?}"

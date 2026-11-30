@@ -79,13 +79,14 @@ use eq_client_core::hazards::HazardCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
     Capability, ClientCommand, DiagonalAlong, DiagonalRates, GroundedDiagonal, HeadingUpdate,
-    JumpPosture, MovementMode, MovementRequest, Pace, Posture, StrafeSide, Support,
+    JumpPosture, MovementMode, MovementRequest, Pace, Posture, StepCommand, StrafeSide, Support,
     hazards::Hazard,
     movement::{
         AirborneController, CollisionWorld, Landing, PROVISIONAL_PHYSICS, VerticalPhysics, frame,
         frame::arc, swim_speed,
     },
     qol::{Fix, Settings},
+    stamp::Stamp,
     world::ClientWorld,
     world_position,
 };
@@ -4366,9 +4367,15 @@ pub(super) fn input(
         {
             let position = world_position(origin.to_array(), current_heading);
             let sent = outbox.post(online.world(), |stamp| {
-                ClientCommand::Move(
-                    MovementRequest::new(MovementMode::Forward, stamp.session_id, position, now)
-                        .supported_by(Support::Spawn(sample)),
+                ClientCommand::Step(
+                    Stamp {
+                        session_id: stamp.session_id,
+                        created: now,
+                    }
+                    .on(StepCommand::Move(
+                        MovementRequest::new(MovementMode::Forward, position)
+                            .supported_by(Support::Spawn(sample)),
+                    )),
                 )
             });
             if let Err(reason) = sent {
@@ -4409,14 +4416,11 @@ pub(super) fn input(
             let mut created = now;
             let sent = outbox.post(online.world(), |stamp| {
                 created = stamp.created;
-                ClientCommand::Move(
-                    MovementRequest::new(
-                        MovementMode::Forward,
-                        stamp.session_id,
-                        position,
-                        stamp.created,
-                    )
-                    .supported_by(Support::Door(door)),
+                ClientCommand::Step(
+                    stamp.on(StepCommand::Move(
+                        MovementRequest::new(MovementMode::Forward, position)
+                            .supported_by(Support::Door(door)),
+                    )),
                 )
             });
             if let Err(reason) = sent {
@@ -5052,27 +5056,29 @@ pub(super) fn input(
         } else {
             shore.as_ref().map_or(stamp.created, |plan| plan.created)
         };
-        let request = MovementRequest {
-            mode,
+        let request = Stamp {
             session_id: stamp.session_id,
+            created,
+        }
+        .on(MovementRequest {
+            mode,
             position: position_sent,
             heading: heading_update,
-            created,
             support: boat_sample
                 .map(Support::Spawn)
                 .or(support.map(Support::Door)),
             vertical_speed,
             history,
-        };
+        });
         match swim_controls {
             Some(controls) => {
                 owned_request = Some(request.clone());
-                ClientCommand::SwimFrame {
+                ClientCommand::Step(request.map(|request| StepCommand::Swim {
                     request,
                     controls: Box::new(controls),
-                }
+                }))
             }
-            None => ClientCommand::Move(request),
+            None => ClientCommand::Step(request.map(StepCommand::Move)),
         }
     });
     if let Err(reason) = sent {
@@ -6760,7 +6766,10 @@ pub(super) mod tests {
             .press(KeyCode::KeyW);
         app.update();
         let move_sample = || match receiver.try_recv().unwrap() {
-            ClientCommand::Move(sample) => sample,
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(sample),
+            }) => stamp.on(sample),
             command => panic!("expected movement, got {command:?}"),
         };
         let change_speed = |app: &mut App, percent| {
@@ -6784,10 +6793,17 @@ pub(super) mod tests {
             assert_eq!(options.run_speed_multiplier.percent(), percent);
             (request_id, options)
         };
-        let check_speed = |app: &App, from: &MovementRequest, to: &MovementRequest, speed: f32| {
+        let check_speed = |app: &App,
+                           from: &Stamped<MovementRequest>,
+                           to: &Stamped<MovementRequest>,
+                           speed: f32| {
             let controls = app.world().resource::<Controls>();
             assert!(controls.visual.is_some());
-            assert!((from.position.x - to.position.x - speed * controls.sent_span).abs() < 0.001);
+            assert!(
+                (from.command.position.x - to.command.position.x - speed * controls.sent_span)
+                    .abs()
+                    < 0.001
+            );
         };
         let first = move_sample();
         accept(&mut app, &first);
@@ -6893,11 +6909,16 @@ pub(super) mod tests {
             }],
         );
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().expect("opted-in walking") else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().expect("opted-in walking")
+        else {
             panic!("unexpected command");
         };
-        assert!(request.position.x < 0.0);
-        assert!(request.position.x.hypot(request.position.y) <= 0.601);
+        let request = stamp.on(request);
+        assert!(request.command.position.x < 0.0);
+        assert!(request.command.position.x.hypot(request.command.position.y) <= 0.601);
         assert!(
             app.world()
                 .resource::<online::OnlineState>()
@@ -7061,27 +7082,36 @@ pub(super) mod tests {
         keys.press(KeyCode::KeyW);
         keys.press(KeyCode::KeyD);
         app.update();
-        let ClientCommand::Move(combined) = rx.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(combined),
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("expected flight movement")
         };
-        assert_eq!(combined.mode, MovementMode::Forward);
+        let combined = stamp.on(combined);
+        assert_eq!(combined.command.mode, MovementMode::Forward);
         assert!(
-            combined.position.x.abs() > 0.01 && combined.position.y.abs() > 0.01,
+            combined.command.position.x.abs() > 0.01 && combined.command.position.y.abs() > 0.01,
             "{:?}",
-            combined.position
+            combined.command.position
         );
         accept(&mut app, &combined);
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.clear();
         keys.release(KeyCode::KeyD);
         app.update();
-        let ClientCommand::Move(straight) = rx.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(straight),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("expected forward movement")
         };
-        let dx = straight.position.x - combined.position.x;
-        let dy = straight.position.y - combined.position.y;
+        let dx = straight.position.x - combined.command.position.x;
+        let dy = straight.position.y - combined.command.position.y;
         assert!(dx.abs().min(dy.abs()) < 0.001 && dx.abs().max(dy.abs()) > 0.01);
-        assert_eq!(straight.position.heading, combined.position.heading);
+        assert_eq!(straight.position.heading, combined.command.position.heading);
     }
 
     #[test]
@@ -7105,30 +7135,48 @@ pub(super) mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
         app.update();
-        let ClientCommand::Move(up) = receiver.try_recv().expect("ascending sample") else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(up),
+        }) = receiver.try_recv().expect("ascending sample")
+        else {
             panic!("unexpected command");
         };
-        assert!((up.position.z - 13.6).abs() < 0.001);
-        assert!((up.position.heading - 128.0).abs() < 0.001);
+        let up = stamp.on(up);
+        assert!((up.command.position.z - 13.6).abs() < 0.001);
+        assert!((up.command.position.heading - 128.0).abs() < 0.001);
         assert!(receiver.try_recv().is_err(), "flight sends no jump notice");
         accept(&mut app, &up);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
         app.update();
-        let ClientCommand::Move(stop) = receiver.try_recv().expect("hover stop") else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(stop),
+        }) = receiver.try_recv().expect("hover stop")
+        else {
             panic!("unexpected command");
         };
-        assert!((stop.position.z - up.position.z).abs() < 0.001);
+        let stop = stamp.on(stop);
+        assert!((stop.command.position.z - up.command.position.z).abs() < 0.001);
         accept(&mut app, &stop);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyC);
         app.update();
-        let ClientCommand::Move(down) = receiver.try_recv().expect("descending sample") else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(down),
+        }) = receiver.try_recv().expect("descending sample")
+        else {
             panic!("unexpected command");
         };
-        assert!(down.position.z < stop.position.z && down.position.z >= stop.position.z - 0.601);
+        let down = stamp.on(down);
+        assert!(
+            down.command.position.z < stop.command.position.z
+                && down.command.position.z >= stop.command.position.z - 0.601
+        );
         assert!(receiver.try_recv().is_err());
         accept(&mut app, &down);
         app.world_mut()
@@ -7136,11 +7184,15 @@ pub(super) mod tests {
             .reset_all();
         movement_choice(&mut app, Fix::Fly, false);
         app.update();
-        let ClientCommand::Move(fall) = receiver.try_recv().expect("gravity resumes") else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(fall),
+            ..
+        }) = receiver.try_recv().expect("gravity resumes")
+        else {
             panic!("unexpected command");
         };
         assert_eq!(fall.mode, MovementMode::Fall);
-        assert!(fall.position.z < down.position.z);
+        assert!(fall.position.z < down.command.position.z);
     }
 
     #[test]
@@ -7162,15 +7214,19 @@ pub(super) mod tests {
         assert!(receiver.try_recv().is_err());
         movement_choice(&mut app, Fix::WalkWhileWinded, true);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().expect("separate stun opt-in")
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().expect("separate stun opt-in")
         else {
             panic!("unexpected command");
         };
+        let request = stamp.on(request);
         assert!(
-            (request.position.z - 3.0).abs() < 0.001,
+            (request.command.position.z - 3.0).abs() < 0.001,
             "winded never lifts the flight height hold"
         );
-        assert!(request.position.x < 0.0);
+        assert!(request.command.position.x < 0.0);
         accept(&mut app, &request);
         app.world_mut().resource_mut::<Controls>().reset(None);
         app.update();
@@ -7182,18 +7238,27 @@ pub(super) mod tests {
         let (mut app, receiver) = app();
         movement_choice(&mut app, Fix::Fly, true);
         app.update();
-        let ClientCommand::Move(flying) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(flying),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("flight sample")
         };
-        assert!(flying.position.x < 0.0);
-        assert!((flying.position.z - 3.0).abs() < 0.001);
+        let flying = stamp.on(flying);
+        assert!(flying.command.position.x < 0.0);
+        assert!((flying.command.position.z - 3.0).abs() < 0.001);
         accept(&mut app, &flying);
         movement_choice(&mut app, Fix::Fly, false);
         app.update();
-        let ClientCommand::Move(grounded) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(grounded),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("ground sample")
         };
-        assert!(grounded.position.x < flying.position.x);
+        assert!(grounded.position.x < flying.command.position.x);
         assert!((grounded.position.z - 3.0).abs() < 0.001);
         assert!(
             receiver.try_recv().is_err(),
@@ -7272,11 +7337,15 @@ pub(super) mod tests {
             .reset_all();
         update(&mut app, 2, eq_client_core::control::StunState::Clear);
         app.update();
-        let ClientCommand::Move(resumed) = receiver.try_recv().expect("autorun should resume")
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(resumed),
+        }) = receiver.try_recv().expect("autorun should resume")
         else {
             panic!("unexpected command");
         };
-        assert!(resumed.position.x.hypot(resumed.position.y) <= 0.601);
+        let resumed = stamp.on(resumed);
+        assert!(resumed.command.position.x.hypot(resumed.command.position.y) <= 0.601);
         assert!(app.world().resource::<Controls>().autorun);
         accept(&mut app, &resumed);
         // A whole stun can pass between render frames. Its revision still
@@ -7321,7 +7390,10 @@ pub(super) mod tests {
         assert!(receiver.try_recv().is_err());
         update(&mut app, 2, eq_client_core::control::StunState::Clear);
         app.update();
-        let ClientCommand::Move(resumed) = receiver.try_recv().expect("held key should resume")
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(resumed),
+            ..
+        }) = receiver.try_recv().expect("held key should resume")
         else {
             panic!("unexpected command");
         };
@@ -7359,13 +7431,19 @@ pub(super) mod tests {
         let request = commands
             .iter()
             .find_map(|command| match command {
-                ClientCommand::Move(request) => Some(request),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => Some(stamp.on(request)),
                 _ => None,
             })
             .expect("passive fall missing");
-        assert_eq!(request.mode, MovementMode::Fall);
-        assert!(request.position.x.abs() < f32::EPSILON && request.position.y.abs() < f32::EPSILON);
-        assert!(request.position.z < 53.0);
+        assert_eq!(request.command.mode, MovementMode::Fall);
+        assert!(
+            request.command.position.x.abs() < f32::EPSILON
+                && request.command.position.y.abs() < f32::EPSILON
+        );
+        assert!(request.command.position.z < 53.0);
         assert!(!commands.iter().any(|command| matches!(
             command,
             ClientCommand::Posture(Stamped {
@@ -7703,10 +7781,13 @@ pub(super) mod tests {
             .unwrap();
         app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(earlier));
         app.update();
-        let moves: Vec<MovementRequest> = receiver
+        let moves: Vec<Stamped<MovementRequest>> = receiver
             .try_iter()
             .filter_map(|command| match command {
-                ClientCommand::Move(request) => Some(request),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => Some(stamp.on(request)),
                 _ => None,
             })
             .collect();
@@ -7719,7 +7800,9 @@ pub(super) mod tests {
             .velocity();
         assert!(velocity > 0.0);
         assert_eq!(
-            moves.last().and_then(|sample| sample.vertical_speed),
+            moves
+                .last()
+                .and_then(|sample| sample.command.vertical_speed),
             Some(velocity)
         );
     }
@@ -8350,9 +8433,13 @@ pub(super) mod tests {
                     lifted += 1;
                     assert_eq!(mode, MovementMode::Forward, "{name}: {feet} -> {next}");
                 }
-                let request = MovementRequest::new(mode, 12, origin(next), at(step));
+                let request = Stamp {
+                    session_id: 12,
+                    created: at(step),
+                }
+                .on(MovementRequest::new(mode, origin(next)));
                 assert!(
-                    guard.accept(&request, at(step)).is_ok(),
+                    guard.accept(request.as_ref(), at(step)).is_ok(),
                     "{name}: step {step} {mode:?} {feet} -> {next}"
                 );
                 feet = next;
@@ -8724,9 +8811,14 @@ pub(super) mod tests {
         keys.reset_all();
         keys.press(KeyCode::KeyQ);
         app.update();
-        let ClientCommand::Move(first) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(first),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the first key turn");
         };
+        let first = stamp.on(first);
         accept(&mut app, &first);
         let now = Instant::now();
         {
@@ -8744,22 +8836,42 @@ pub(super) mod tests {
         app.world_mut().resource_mut::<Controls>().last_accepted =
             now.checked_sub(Duration::from_millis(100)).unwrap();
         app.update();
-        let ClientCommand::Move(released) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(released),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the completed key turn");
         };
-        assert!(arc(first.position.heading, released.position.heading) > 0.0);
-        assert_eq!(released.position.x.to_bits(), first.position.x.to_bits());
-        assert_eq!(released.position.y.to_bits(), first.position.y.to_bits());
+        let released = stamp.on(released);
+        assert!(
+            arc(
+                first.command.position.heading,
+                released.command.position.heading
+            ) > 0.0
+        );
+        assert_eq!(
+            released.command.position.x.to_bits(),
+            first.command.position.x.to_bits()
+        );
+        assert_eq!(
+            released.command.position.y.to_bits(),
+            first.command.position.y.to_bits()
+        );
         assert_eq!(
             app.world().resource::<Controls>().released_turn.to_bits(),
             0.0_f32.to_bits()
         );
         accept(&mut app, &released);
         app.update();
-        let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(stop),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a stop after the completed turn");
         };
-        assert_eq!(stop.position, released.position);
+        assert_eq!(stop.position, released.command.position);
     }
 
     #[test]
@@ -9617,7 +9729,10 @@ pub(super) mod tests {
             let moves: Vec<_> = receiver
                 .try_iter()
                 .filter_map(|command| match command {
-                    ClientCommand::Move(request) => Some(request),
+                    ClientCommand::Step(Stamped {
+                        stamp,
+                        command: StepCommand::Move(request),
+                    }) => Some(stamp.on(request)),
                     _ => None,
                 })
                 .collect();
@@ -9628,7 +9743,8 @@ pub(super) mod tests {
             let controls = app.world().resource::<Controls>();
             if allowed {
                 assert_eq!(moves.len(), 1);
-                let at = Vec3::from_array(eq_client_core::render_position(moves[0].position));
+                let at =
+                    Vec3::from_array(eq_client_core::render_position(moves[0].command.position));
                 assert!(
                     at.z > start.z,
                     "consented descent never moved toward the known landing"
@@ -9636,8 +9752,9 @@ pub(super) mod tests {
             } else {
                 for request in moves {
                     assert!(
-                        (Vec3::from_array(eq_client_core::render_position(request.position))
-                            - start)
+                        (Vec3::from_array(eq_client_core::render_position(
+                            request.command.position
+                        )) - start)
                             .length()
                             < 1e-3,
                         "refused input stepped off the edge: {request:?}"
@@ -9941,33 +10058,30 @@ pub(super) mod tests {
         };
         // The walk's climb onto an edge, 1.25 over the origin (6.482).
         assert!((per_step - body.feet_offset - 1.25).abs() < 0.001);
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected an ordinary grounded move");
         };
         assert_eq!(request.mode, MovementMode::Forward);
+        let (sent, admitted) = (request.position, admitted_position);
         assert_eq!(
-            (
-                request.position.x,
-                request.position.y,
-                request.position.heading
-            ),
-            (
-                admitted_position.x,
-                admitted_position.y,
-                admitted_position.heading
-            )
+            (sent.x, sent.y, sent.heading),
+            (admitted.x, admitted.y, admitted.heading)
         );
-        assert!((request.position.z - (FLOOR + body.feet_offset)).abs() < 0.001);
-        let start = request
+        assert!((sent.z - (FLOOR + body.feet_offset)).abs() < 0.001);
+        let start = stamp
             .created
             .checked_sub(Duration::from_millis(50))
             .unwrap();
         let mut guard = MovementGuard::new(12, admitted_position, start);
         guard.set_speed(Some(6.0), start);
         guard.set_climb(3.15);
-        assert!(guard.accept(&request, request.created).is_err());
+        assert!(guard.accept(stamp.on(&request), stamp.created).is_err());
         guard.set_climb(per_step);
-        assert!(guard.accept(&request, request.created).is_ok());
+        assert!(guard.accept(stamp.on(&request), stamp.created).is_ok());
 
         let online = app.world().resource::<online::OnlineState>();
         assert_eq!(online.world().player().unwrap().position, admitted_position);
@@ -10028,13 +10142,18 @@ pub(super) mod tests {
             }),
         ));
         app.update();
-        let ClientCommand::Move(fall) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(fall),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a fall from the corrected placement");
         };
-        assert_eq!(fall.session_id, 12);
-        assert_eq!(fall.mode, MovementMode::Fall);
-        assert!(fall.position.z < above.z);
-        assert!(fall.vertical_speed.is_some_and(|speed| speed < 0.0));
+        let fall = stamp.on(fall);
+        assert_eq!(fall.stamp.session_id, 12);
+        assert_eq!(fall.command.mode, MovementMode::Fall);
+        assert!(fall.command.position.z < above.z);
+        assert!(fall.command.vertical_speed.is_some_and(|speed| speed < 0.0));
         assert_eq!(
             app.world()
                 .resource::<online::OnlineState>()
@@ -10096,21 +10215,26 @@ pub(super) mod tests {
         let mut heading = correction.heading;
         for _ in 0..2 {
             app.update();
-            let ClientCommand::Move(turn) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(turn),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected the stationary turn");
             };
-            assert_eq!(turn.mode, MovementMode::Forward);
-            assert_eq!(turn.heading, HeadingUpdate::Rate);
-            assert!(arc(heading, turn.position.heading) < 0.0);
+            let turn = stamp.on(turn);
+            assert_eq!(turn.command.mode, MovementMode::Forward);
+            assert_eq!(turn.command.heading, HeadingUpdate::Rate);
+            assert!(arc(heading, turn.command.position.heading) < 0.0);
             assert_eq!(
-                turn.position,
+                turn.command.position,
                 eq_client_core::WorldPosition {
-                    heading: turn.position.heading,
+                    heading: turn.command.position.heading,
                     ..correction
                 }
             );
             assert!(receiver.try_recv().is_err());
-            heading = turn.position.heading;
+            heading = turn.command.position.heading;
             accept(&mut app, &turn);
         }
         app.world_mut()
@@ -10118,7 +10242,11 @@ pub(super) mod tests {
             .reset_all();
         app.world_mut().resource_mut::<Controls>().mouse_heading = Some(256.0);
         app.update();
-        let ClientCommand::Move(turn) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(turn),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the stationary mouse turn");
         };
         assert_eq!(turn.heading, HeadingUpdate::Snapshot);
@@ -10175,7 +10303,11 @@ pub(super) mod tests {
                 std::sync::Arc::new(CollisionMesh::new(flat_surface(-15.0)).unwrap()),
             )]);
         app.update();
-        let ClientCommand::Move(fall) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(fall),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected an ordinary fall toward the new collider");
         };
         assert_eq!(fall.mode, MovementMode::Fall);
@@ -10534,21 +10666,31 @@ pub(super) mod tests {
                 {
                     session.set_climb(per_step);
                 }
-                if let ClientCommand::Move(request) = command {
+                if let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) = command
+                {
+                    let request = stamp.on(request);
                     if let Err(error) =
-                        session.send_move_sample(&request, Instant::now(), |_| Ok(()))
+                        session.send_move_sample(request.as_ref(), Instant::now(), |_| Ok(()))
                     {
                         return Err(format!(
                             "{:?} {:?} at {:?}: {error}; before {seen:?}",
-                            request.mode,
-                            request.position,
-                            request.created.duration_since(start)
+                            request.command.mode,
+                            request.command.position,
+                            request.stamp.created.duration_since(start)
                         ));
                     }
                     accept_now(&mut app, &request);
-                    let at = Vec3::from_array(eq_client_core::render_position(request.position))
-                        - Vec3::Y * 3.75;
-                    seen.push((request.mode, at, request.created.duration_since(start)));
+                    let at =
+                        Vec3::from_array(eq_client_core::render_position(request.command.position))
+                            - Vec3::Y * 3.75;
+                    seen.push((
+                        request.command.mode,
+                        at,
+                        request.stamp.created.duration_since(start),
+                    ));
                 }
             }
             if seen.len() >= samples {
@@ -10558,14 +10700,14 @@ pub(super) mod tests {
         Ok(seen)
     }
 
-    pub(super) fn accept_now(app: &mut App, request: &MovementRequest) {
+    pub(super) fn accept_now(app: &mut App, request: &Stamped<MovementRequest>) {
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::MotionSent {
-                session_id: request.session_id,
+                session_id: request.stamp.session_id,
                 created,
-                position: request.position,
+                position: request.command.position,
                 refused: None,
             }],
         );
@@ -10573,12 +10715,21 @@ pub(super) mod tests {
         let mut players = world.query_filtered::<&Transform, With<Player>>();
         let drawn = *players.single(world).unwrap();
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        let previewed =
-            controls.reconcile_preview(Some(request.session_id), created, request.position, false);
-        assert!(controls.moved(Some(request.session_id), created));
-        controls.resolve_surface(Some(request.session_id), created, request.position, false);
+        let previewed = controls.reconcile_preview(
+            Some(request.stamp.session_id),
+            created,
+            request.command.position,
+            false,
+        );
+        assert!(controls.moved(Some(request.stamp.session_id), created));
+        controls.resolve_surface(
+            Some(request.stamp.session_id),
+            created,
+            request.command.position,
+            false,
+        );
         if !previewed {
-            controls.display_sample(drawn, request.position);
+            controls.display_sample(drawn, request.command.position);
         }
         controls.resolve_water_entry(false);
     }
@@ -11184,19 +11335,24 @@ pub(super) mod tests {
                 .unwrap()
                 .position;
             app.update();
-            let ClientCommand::Move(request) = past_climb(&receiver).expect("follow sample") else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = past_climb(&receiver).expect("follow sample")
+            else {
                 panic!("follow must use ordinary movement proposals");
             };
-            saw_land |= request.mode == MovementMode::Forward;
-            saw_fall |= request.mode == MovementMode::Fall;
-            let moved = Vec3::from_array(eq_client_core::render_position(request.position))
+            let request = stamp.on(request);
+            saw_land |= request.command.mode == MovementMode::Forward;
+            saw_fall |= request.command.mode == MovementMode::Fall;
+            let moved = Vec3::from_array(eq_client_core::render_position(request.command.position))
                 - Vec3::from_array(eq_client_core::render_position(from));
             assert!(
                 moved.x > 0.0,
                 "follow stopped at {:?}: {moved:?}",
-                request.mode
+                request.command.mode
             );
-            if request.mode == MovementMode::Swim {
+            if request.command.mode == MovementMode::Swim {
                 wet_samples += 1;
                 let span = app.world().resource::<Controls>().sent_span;
                 assert!(
@@ -11259,15 +11415,20 @@ pub(super) mod tests {
             let mut previous = origin;
             for _ in 0..12 {
                 app.update();
-                let ClientCommand::Move(request) = past_climb(&receiver).expect("surface sample")
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) = past_climb(&receiver).expect("surface sample")
                 else {
                     panic!("surface traversal uses existing movement modes");
                 };
-                let next = Vec3::from_array(eq_client_core::render_position(request.position));
+                let request = stamp.on(request);
+                let next =
+                    Vec3::from_array(eq_client_core::render_position(request.command.position));
                 let delta = next - previous;
                 let world = app.world().resource::<Collision>().0.as_ref().unwrap();
                 let feet = next - Vec3::Y * 3.0;
-                match request.mode {
+                match request.command.mode {
                     MovementMode::Swim => {
                         assert!(delta.x > 0.0 && delta.y.abs() < 1e-6, "{delta:?}");
                         let span = app.world().resource::<Controls>().sent_span;
@@ -11320,22 +11481,32 @@ pub(super) mod tests {
                 _ => (),
             }
             app.update();
-            let ClientCommand::Move(near) = receiver.try_recv().expect("closing swim sample")
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(near),
+            }) = receiver.try_recv().expect("closing swim sample")
             else {
                 panic!("expected movement");
             };
-            assert_eq!(near.mode, MovementMode::Swim);
-            let moved = Vec3::from_array(eq_client_core::render_position(near.position)) - origin;
+            let near = stamp.on(near);
+            assert_eq!(near.command.mode, MovementMode::Swim);
+            let moved =
+                Vec3::from_array(eq_client_core::render_position(near.command.position)) - origin;
             assert!(
                 moved.x > 0.01 && moved.x <= 0.01 + swim_speed(6.0) / 60.0 + 0.001,
                 "{moved:?}"
             );
             accept(&mut app, &near);
             app.update();
-            let ClientCommand::Move(stopped) = receiver.try_recv().expect("stop sample") else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(stopped),
+            }) = receiver.try_recv().expect("stop sample")
+            else {
                 panic!("expected movement");
             };
-            assert_eq!(stopped.position, near.position);
+            let stopped = stamp.on(stopped);
+            assert_eq!(stopped.command.position, near.command.position);
             assert!(app.world().resource::<Controls>().following.is_some());
             accept(&mut app, &stopped);
             app.update();
@@ -11353,9 +11524,14 @@ pub(super) mod tests {
             app.insert_resource(Collision(Some(liquid_pool(Liquid::Water))));
             follow_to(&mut app, Vec3::new(0.0, -4.0, 0.0), 60.0);
             app.update();
-            let ClientCommand::Move(first) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(first),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected following movement");
             };
+            let first = stamp.on(first);
             accept(&mut app, &first);
             if manual {
                 {
@@ -11375,12 +11551,17 @@ pub(super) mod tests {
                 );
             }
             app.update();
-            let ClientCommand::Move(next) = receiver.try_recv().expect("takeover or stop") else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(next),
+                ..
+            }) = receiver.try_recv().expect("takeover or stop")
+            else {
                 panic!("expected movement");
             };
             assert!(app.world().resource::<Controls>().following.is_none());
             if manual {
-                let from = Vec3::from_array(eq_client_core::render_position(first.position));
+                let from =
+                    Vec3::from_array(eq_client_core::render_position(first.command.position));
                 let to = Vec3::from_array(eq_client_core::render_position(next.position));
                 let moved = to - from;
                 let span = app.world().resource::<Controls>().sent_span;
@@ -11391,7 +11572,7 @@ pub(super) mod tests {
                 );
                 assert!(moved.y.abs() < 0.001 && moved.z.abs() < 0.001, "{moved:?}");
             } else {
-                assert_eq!(next.position, first.position);
+                assert_eq!(next.position, first.command.position);
             }
             assert!(receiver.try_recv().is_err());
         }
@@ -11421,7 +11602,10 @@ pub(super) mod tests {
             if revision == 1 {
                 assert!(receiver.try_recv().is_err());
             } else {
-                let ClientCommand::Move(resumed) = receiver.try_recv().expect("follow resumes")
+                let ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(resumed),
+                    ..
+                }) = receiver.try_recv().expect("follow resumes")
                 else {
                     panic!("stun recovery must not jump");
                 };
@@ -11440,9 +11624,14 @@ pub(super) mod tests {
         follow_to(&mut app, Vec3::new(0.0, -4.0, 0.0), 60.0);
         unfocus(&mut app);
         app.update();
-        let ClientCommand::Move(first) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(first),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected following movement");
         };
+        let first = stamp.on(first);
         accept(&mut app, &first);
         {
             let mut online = app.world_mut().resource_mut::<online::OnlineState>();
@@ -11465,11 +11654,16 @@ pub(super) mod tests {
         // An ordinary stop may still be due; it must spend no distance
         // toward the unrelated spawn in the new admission.
         for command in receiver.try_iter() {
-            let ClientCommand::Move(request) = command else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            else {
                 panic!("expected only an ordinary stop");
             };
-            assert_eq!(request.session_id, 12);
-            assert_eq!(request.position, first.position);
+            let request = stamp.on(request);
+            assert_eq!(request.stamp.session_id, 12);
+            assert_eq!(request.command.position, first.command.position);
         }
     }
 
@@ -11516,11 +11710,13 @@ pub(super) mod tests {
         let only_settings = |command| {
             !matches!(
                 command,
-                ClientCommand::Move(_)
-                    | ClientCommand::Posture(Stamped {
-                        command: PostureCommand::Jump { .. },
-                        ..
-                    })
+                ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(_),
+                    ..
+                }) | ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Jump { .. },
+                    ..
+                })
             )
         };
         assert!(receiver.try_iter().all(only_settings));
@@ -11541,15 +11737,19 @@ pub(super) mod tests {
         let mut previous = surface.z;
         for _ in 0..2 {
             app.update();
-            let ClientCommand::Move(up) = past_climb(&receiver).expect("ascending flight sample")
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(up),
+            }) = past_climb(&receiver).expect("ascending flight sample")
             else {
                 panic!("expected flight without a jump command");
             };
-            assert_eq!(up.mode, MovementMode::Forward);
-            assert!(up.position.z > previous + 0.5);
+            let up = stamp.on(up);
+            assert_eq!(up.command.mode, MovementMode::Forward);
+            assert!(up.command.position.z > previous + 0.5);
             assert!(receiver.try_recv().is_err());
             accept(&mut app, &up);
-            previous = up.position.z;
+            previous = up.command.position.z;
         }
     }
 
@@ -11567,7 +11767,11 @@ pub(super) mod tests {
                 placed,
             );
             app.update();
-            let ClientCommand::Move(fall) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(fall),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected an ordinary fall above {liquid:?}");
             };
             assert_eq!(fall.mode, MovementMode::Fall);
@@ -11586,15 +11790,20 @@ pub(super) mod tests {
             placed,
         );
         app.update();
-        let ClientCommand::Move(swim) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(swim),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a bounded swim proposal");
         };
-        assert_eq!(swim.mode, MovementMode::Swim);
+        let swim = stamp.on(swim);
+        assert_eq!(swim.command.mode, MovementMode::Swim);
         assert!(
-            swim.position.z > placed.z,
+            swim.command.position.z > placed.z,
             "the look pitch should raise a forward stroke"
         );
-        assert!(swim.position.z - placed.z < 0.1);
+        assert!(swim.command.position.z - placed.z < 0.1);
         assert!(receiver.try_recv().is_err());
         accept(&mut app, &swim);
 
@@ -11611,7 +11820,11 @@ pub(super) mod tests {
                 .unwrap();
         }
         app.update();
-        let ClientCommand::Move(ordinary) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(ordinary),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected ordinary motion after the new placement");
         };
         assert_eq!(ordinary.mode, MovementMode::Forward);
@@ -11627,7 +11840,11 @@ pub(super) mod tests {
             placed,
         );
         app.update();
-        let ClientCommand::Move(swim) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(swim),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a swim proposal");
         };
         assert_eq!(swim.mode, MovementMode::Swim);
@@ -11693,7 +11910,11 @@ pub(super) mod tests {
                 placed,
             );
             app.update();
-            let ClientCommand::Move(swim) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(swim),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a swim proposal");
             };
             assert_eq!(swim.mode, MovementMode::Swim);
@@ -11733,7 +11954,10 @@ pub(super) mod tests {
             placed,
         );
         app.update();
-        let ClientCommand::Move(sink) = receiver.try_recv().expect("an idle swimmer's sample")
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(sink),
+            ..
+        }) = receiver.try_recv().expect("an idle swimmer's sample")
         else {
             panic!("expected a swim proposal");
         };
@@ -11791,7 +12015,10 @@ pub(super) mod tests {
             }
         }
         app.update();
-        let ClientCommand::Move(sample) = receiver.try_recv().expect("a drift/control proposal")
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(sample),
+            ..
+        }) = receiver.try_recv().expect("a drift/control proposal")
         else {
             panic!("expected movement");
         };
@@ -11873,7 +12100,11 @@ pub(super) mod tests {
         }
         app.update();
         let command = past_climb(&receiver).unwrap();
-        let ClientCommand::Move(rise) = command else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(rise),
+            ..
+        }) = command
+        else {
             panic!("expected the rising stroke, got {command:?}");
         };
         assert_eq!(rise.mode, MovementMode::Swim);
@@ -11959,10 +12190,15 @@ pub(super) mod tests {
         };
         let next_move = |app: &mut App, session| {
             app.update();
-            let ClientCommand::Move(proposal) = past_climb(&receiver).unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(proposal),
+            }) = past_climb(&receiver).unwrap()
+            else {
                 panic!("expected a movement proposal");
             };
-            assert_eq!(proposal.session_id, session);
+            let proposal = stamp.on(proposal);
+            assert_eq!(proposal.stamp.session_id, session);
             proposal
         };
         app.insert_resource(Collision(Some(liquid_pool(
@@ -11971,16 +12207,16 @@ pub(super) mod tests {
         arm(&mut app, 11);
         movement_choice(&mut app, Fix::JesusMode, true);
         let walking = next_move(&mut app, 11);
-        assert_eq!(walking.mode, MovementMode::Forward);
-        assert!((walking.position.z - 3.0).abs() < 0.001);
-        assert!(walking.position.x < -0.01);
-        assert!(walking.position.x.hypot(walking.position.y) < 0.61);
+        assert_eq!(walking.command.mode, MovementMode::Forward);
+        assert!((walking.command.position.z - 3.0).abs() < 0.001);
+        assert!(walking.command.position.x < -0.01);
+        assert!(walking.command.position.x.hypot(walking.command.position.y) < 0.61);
         accept(&mut app, &walking);
 
         movement_choice(&mut app, Fix::JesusMode, false);
         let falling = next_move(&mut app, 11);
-        assert_eq!(falling.mode, MovementMode::Fall);
-        assert!(falling.position.z < walking.position.z);
+        assert_eq!(falling.command.mode, MovementMode::Fall);
+        assert!(falling.command.position.z < walking.command.position.z);
         accept(&mut app, &falling);
 
         movement_choice(&mut app, Fix::JesusMode, true);
@@ -11991,8 +12227,8 @@ pub(super) mod tests {
         );
         arm(&mut app, 11);
         let swimming = next_move(&mut app, 11);
-        assert_eq!(swimming.mode, MovementMode::Swim);
-        assert!(swimming.position.z - submerged.z < 0.1);
+        assert_eq!(swimming.command.mode, MovementMode::Swim);
+        assert!(swimming.command.position.z - submerged.z < 0.1);
 
         let mut online = app.world_mut().resource_mut::<online::OnlineState>();
         let mut player = online.world().player().unwrap().clone();
@@ -12008,8 +12244,8 @@ pub(super) mod tests {
         app.insert_resource(Collision(Some(dry)));
         arm(&mut app, 12);
         let falling = next_move(&mut app, 12);
-        assert_eq!(falling.mode, MovementMode::Fall);
-        assert!(falling.position.z < walking.position.z);
+        assert_eq!(falling.command.mode, MovementMode::Fall);
+        assert!(falling.command.position.z < walking.command.position.z);
     }
 
     #[test]
@@ -12021,23 +12257,32 @@ pub(super) mod tests {
         app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
         movement_choice(&mut app, Fix::JesusMode, true);
         app.update();
-        let ClientCommand::Move(walking) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(walking),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a grounded movement proposal");
         };
-        assert_eq!(walking.mode, MovementMode::Forward);
-        assert!((walking.position.z - 3.0).abs() < 0.001);
-        assert!(walking.position.x < -0.01);
-        assert!(walking.position.x.hypot(walking.position.y) < 0.61);
+        let walking = stamp.on(walking);
+        assert_eq!(walking.command.mode, MovementMode::Forward);
+        assert!((walking.command.position.z - 3.0).abs() < 0.001);
+        assert!(walking.command.position.x < -0.01);
+        assert!(walking.command.position.x.hypot(walking.command.position.y) < 0.61);
         assert!(receiver.try_recv().is_err());
         accept(&mut app, &walking);
 
         movement_choice(&mut app, Fix::JesusMode, false);
         app.update();
-        let ClientCommand::Move(falling) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(falling),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected ordinary gravity after disabling the option");
         };
         assert_eq!(falling.mode, MovementMode::Fall);
-        assert!(falling.position.z < walking.position.z);
+        assert!(falling.position.z < walking.command.position.z);
     }
 
     #[test]
@@ -12086,12 +12331,17 @@ pub(super) mod tests {
         }
         movement_choice(&mut app, Fix::JesusMode, true);
         app.update();
-        let ClientCommand::Move(falling) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(falling),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected ordinary gravity where the departure is withheld");
         };
-        assert_eq!(falling.session_id, 12);
-        assert_eq!(falling.mode, MovementMode::Fall);
-        assert!(falling.position.z < 3.0);
+        let falling = stamp.on(falling);
+        assert_eq!(falling.stamp.session_id, 12);
+        assert_eq!(falling.command.mode, MovementMode::Fall);
+        assert!(falling.command.position.z < 3.0);
     }
 
     #[test]
@@ -12186,11 +12436,16 @@ pub(super) mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyR);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected walking movement")
         };
-        assert_eq!(request.mode, MovementMode::Walk);
-        assert!((request.position.x.hypot(request.position.y) - 0.2).abs() < 0.001);
+        let request = stamp.on(request);
+        assert_eq!(request.command.mode, MovementMode::Walk);
+        assert!((request.command.position.x.hypot(request.command.position.y) - 0.2).abs() < 0.001);
         accept(&mut app, &request);
         // A server's correction, as after a gm goto, starts motion afresh
         // but leaves the toggle as the player left it (6.363), so the next
@@ -12219,7 +12474,11 @@ pub(super) mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .clear();
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected walking movement after the correction")
         };
         assert_eq!(request.mode, MovementMode::Walk);
@@ -12248,7 +12507,11 @@ pub(super) mod tests {
         assert!(receiver.try_recv().is_err());
         app.world_mut().resource_mut::<Controls>().backward_speed = Some(2.0);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected backward movement")
         };
         assert_eq!(request.mode, MovementMode::Backward);
@@ -12285,7 +12548,11 @@ pub(super) mod tests {
             .options
             .allow_auto_stand = true;
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
         assert_eq!(request.mode, MovementMode::Forward);
@@ -12458,7 +12725,10 @@ pub(super) mod tests {
         ] {
             let (sent, start) = rooted_attempt_sends(attempt);
             let turned = sent.iter().find_map(|command| match command {
-                ClientCommand::Move(request) => Some(request.position),
+                ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(request),
+                    ..
+                }) => Some(request.position),
                 _ => None,
             });
             let turned = turned.unwrap_or_else(|| panic!("{attempt:?} rooted sent {sent:?}"));
@@ -12468,7 +12738,11 @@ pub(super) mod tests {
         // Forward rooted goes nowhere.
         let (sent, start) = rooted_attempt_sends(Attempt::Key(KeyCode::ArrowUp));
         for command in &sent {
-            if let ClientCommand::Move(request) = command {
+            if let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(request),
+                ..
+            }) = command
+            {
                 assert_eq!((request.position.x, request.position.y), (start.x, start.y));
             }
         }
@@ -12569,8 +12843,13 @@ pub(super) mod tests {
         for attempt in [Attempt::Key(KeyCode::ArrowUp), Attempt::Key(KeyCode::KeyQ)] {
             let sent = attempt_sends(GameDialect::EqMac, PostureState::Lying, attempt);
             assert!(
-                sent.iter()
-                    .any(|command| matches!(command, ClientCommand::Move(_))),
+                sent.iter().any(|command| matches!(
+                    command,
+                    ClientCommand::Step(Stamped {
+                        command: StepCommand::Move(_),
+                        ..
+                    })
+                )),
                 "{attempt:?} sent {sent:?}"
             );
         }
@@ -12675,11 +12954,16 @@ pub(super) mod tests {
                 assert!(sent.is_empty(), "{generation:?} sent {sent:?}");
                 continue;
             }
-            let Some(ClientCommand::Move(running)) = sent.first() else {
+            let Some(ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(running),
+            })) = sent.first()
+            else {
                 panic!("expected autorun to run ducked: {sent:?}");
             };
-            assert_eq!(running.mode, MovementMode::Forward);
-            accept(&mut app, running);
+            let running = stamp.on(running.clone());
+            assert_eq!(running.command.mode, MovementMode::Forward);
+            accept(&mut app, &running);
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .reset_all();
@@ -12709,9 +12993,14 @@ pub(super) mod tests {
                 .reset_all();
             app.world_mut().resource_mut::<Controls>().autorun = true;
             app.update();
-            let ClientCommand::Move(running) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(running),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected autorun to run");
             };
+            let running = stamp.on(running);
             accept(&mut app, &running);
             report_posture(&mut app, posture);
             app.update();
@@ -12731,9 +13020,14 @@ pub(super) mod tests {
             .reset_all();
         app.world_mut().resource_mut::<Controls>().autorun = true;
         app.update();
-        let ClientCommand::Move(running) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(running),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected autorun to run");
         };
+        let running = stamp.on(running);
         accept(&mut app, &running);
         assert_eq!(app.world().resource::<Controls>().posture, None);
         // The session's report of the player standing at entry (R24).
@@ -12742,8 +13036,13 @@ pub(super) mod tests {
         assert!(app.world().resource::<Controls>().autorun);
         let sent: Vec<_> = receiver.try_iter().collect();
         assert!(
-            sent.iter()
-                .all(|command| matches!(command, ClientCommand::Move(_))),
+            sent.iter().all(|command| matches!(
+                command,
+                ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(_),
+                    ..
+                })
+            )),
             "{sent:?}"
         );
         // A change from that known standing still ends it (R19).
@@ -12761,9 +13060,14 @@ pub(super) mod tests {
             .reset_all();
         app.world_mut().resource_mut::<Controls>().autorun = true;
         app.update();
-        let ClientCommand::Move(running) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(running),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected autorun to run");
         };
+        let running = stamp.on(running);
         accept(&mut app, &running);
         assert_eq!(app.world().resource::<Controls>().posture, None);
         // The record seated the player; the program's stand at entry
@@ -12838,7 +13142,11 @@ pub(super) mod tests {
             keys.reset_all();
             keys.press(KeyCode::KeyL);
             app.update();
-            let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(request),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a strafe")
             };
             assert_eq!(request.mode, MovementMode::Strafe(Pace::Run));
@@ -12884,7 +13192,11 @@ pub(super) mod tests {
             keys.reset_all();
             keys.press(KeyCode::KeyL);
             app.update();
-            let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(request),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a strafe, with no stand before it")
             };
             assert_eq!(request.mode, MovementMode::Strafe(pace));
@@ -12903,7 +13215,11 @@ pub(super) mod tests {
         keys.reset_all();
         keys.press(KeyCode::KeyE);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected turn")
         };
         assert_eq!(request.heading, HeadingUpdate::Rate);
@@ -12955,11 +13271,7 @@ pub(super) mod tests {
             })
             .unwrap();
         assert!(options.fly);
-        assert!(
-            !commands
-                .iter()
-                .any(|command| matches!(command, ClientCommand::Move(_)))
-        );
+        assert!(!commands.iter().any(is_move));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::MovementOptionsApplied {
@@ -12970,11 +13282,7 @@ pub(super) mod tests {
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
-        assert!(
-            !receiver
-                .try_iter()
-                .any(|command| matches!(command, ClientCommand::Move(_)))
-        );
+        assert!(!receiver.try_iter().any(|command| is_move(&command)));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::MovementOptionsApplied {
@@ -12985,11 +13293,7 @@ pub(super) mod tests {
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
-        assert!(
-            !receiver
-                .try_iter()
-                .any(|command| matches!(command, ClientCommand::Move(_)))
-        );
+        assert!(!receiver.try_iter().any(|command| is_move(&command)));
         app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
@@ -12997,7 +13301,10 @@ pub(super) mod tests {
         let sample = receiver
             .try_iter()
             .find_map(|command| match command {
-                ClientCommand::Move(sample) => Some(sample),
+                ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(sample),
+                    ..
+                }) => Some(sample),
                 _ => None,
             })
             .expect("movement with flight applied");
@@ -13020,6 +13327,17 @@ pub(super) mod tests {
         assert_eq!(wait_count(&app), 3);
     }
 
+    /// Whether this command is an ordinary movement sample.
+    fn is_move(command: &ClientCommand) -> bool {
+        matches!(
+            command,
+            ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            })
+        )
+    }
+
     /// The model's rotation when it faces this heading.
     fn turned_to(heading: f32) -> Quat {
         Quat::from_rotation_y(eq_client_core::render_heading(heading))
@@ -13027,16 +13345,16 @@ pub(super) mod tests {
 
     /// Takes the sample as the session would and draws it, then lets the next
     /// sample go after a tenth of a second; returns when that wait began.
-    fn accept(app: &mut App, request: &MovementRequest) -> Instant {
+    fn accept(app: &mut App, request: &Stamped<MovementRequest>) -> Instant {
         // Some guard fixtures replace the request's time with a simulated
         // clock. The host still waits on the stamp that it put in the queue.
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::MotionSent {
-                session_id: request.session_id,
+                session_id: request.stamp.session_id,
                 created,
-                position: request.position,
+                position: request.command.position,
                 refused: None,
             }],
         );
@@ -13044,11 +13362,15 @@ pub(super) mod tests {
         let mut players = world.query_filtered::<&Transform, With<Player>>();
         let drawn = *players.single(world).unwrap();
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        let previewed =
-            controls.reconcile_preview(Some(request.session_id), created, request.position, false);
-        assert!(controls.moved(Some(request.session_id), created));
+        let previewed = controls.reconcile_preview(
+            Some(request.stamp.session_id),
+            created,
+            request.command.position,
+            false,
+        );
+        assert!(controls.moved(Some(request.stamp.session_id), created));
         if !previewed {
-            controls.display_sample(drawn, request.position);
+            controls.display_sample(drawn, request.command.position);
         }
         controls.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
@@ -13078,12 +13400,17 @@ pub(super) mod tests {
             keys.reset_all();
             keys.press(key);
             app.update();
-            let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected movement for {key:?}")
             };
-            let heading = request.position.heading;
+            let request = stamp.on(request);
+            let heading = request.command.position.heading;
             assert!(arc(sent, heading).abs() < 0.001, "{key:?} sent {heading}");
-            let moved = Vec3::new(request.position.x, request.position.y, 0.0);
+            let moved = Vec3::new(request.command.position.x, request.command.position.y, 0.0);
             assert!(moved.length() > 0.1, "{key:?} did not move");
             accept(&mut app, &request);
             let visual = app.world().resource::<Controls>().visual.as_ref().unwrap();
@@ -13141,18 +13468,28 @@ pub(super) mod tests {
                     .resource_mut::<crate::keys::Typing>()
                     .composing = false;
                 app.update();
-                let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected a movement proposal");
                 };
-                let position = Vec3::from_array(eq_client_core::render_position(request.position));
+                let request = stamp.on(request);
+                let position =
+                    Vec3::from_array(eq_client_core::render_position(request.command.position));
                 if world_owns_look {
-                    assert_eq!(request.mode, MovementMode::Strafe(Pace::Run));
+                    assert_eq!(request.command.mode, MovementMode::Strafe(Pace::Run));
                     assert!((position - origin - right * side * 0.3).length() < 0.001);
-                    assert!(arc(0.0, request.position.heading).abs() < 0.001);
+                    assert!(arc(0.0, request.command.position.heading).abs() < 0.001);
                     accept(&mut app, &request);
                     crate::camera::testing::button(&mut app, MouseButton::Right, false);
                     app.update();
-                    let ClientCommand::Move(turn) = receiver.try_recv().unwrap() else {
+                    let ClientCommand::Step(Stamped {
+                        command: StepCommand::Move(turn),
+                        ..
+                    }) = receiver.try_recv().unwrap()
+                    else {
                         panic!("expected turning on release");
                     };
                     assert!(!app.world().resource::<MouseLook>().held);
@@ -13161,11 +13498,13 @@ pub(super) mod tests {
                         Vec3::from_array(eq_client_core::render_position(turn.position))
                             .abs_diff_eq(position, 0.001)
                     );
-                    assert!(arc(request.position.heading, turn.position.heading) * side < 0.0);
+                    assert!(
+                        arc(request.command.position.heading, turn.position.heading) * side < 0.0
+                    );
                 } else {
-                    assert_eq!(request.mode, MovementMode::Forward);
+                    assert_eq!(request.command.mode, MovementMode::Forward);
                     assert!(position.abs_diff_eq(origin, 0.001));
-                    assert!(arc(0.0, request.position.heading) * side < 0.0);
+                    assert!(arc(0.0, request.command.position.heading) * side < 0.0);
                 }
             }
         }
@@ -13291,38 +13630,55 @@ pub(super) mod tests {
                 keyboard.press(side_key);
 
                 app.update();
-                let ClientCommand::Move(combined) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(combined),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected a diagonal sample")
                 };
+                let combined = stamp.on(combined);
                 assert_eq!(
-                    combined.mode,
+                    combined.command.mode,
                     MovementMode::GroundedDiagonal(GroundedDiagonal { along, side })
                 );
                 let lateral = if walking { 0.15 } else { 0.3 };
-                assert!((combined.position.x - sign * lateral).abs() < 0.001);
-                assert!((combined.position.y - advance).abs() < 0.001);
-                assert!(combined.position.heading.abs() < 0.001);
+                assert!((combined.command.position.x - sign * lateral).abs() < 0.001);
+                assert!((combined.command.position.y - advance).abs() < 0.001);
+                assert!(combined.command.position.heading.abs() < 0.001);
                 accept(&mut app, &combined);
 
                 let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keyboard.clear();
                 keyboard.release(side_key);
                 app.update();
-                let ClientCommand::Move(straight) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(straight),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected the remaining longitudinal sample")
                 };
-                assert!((straight.position.x - combined.position.x).abs() < 0.001);
-                assert!((straight.position.y - combined.position.y) * advance > 0.0);
+                let straight = stamp.on(straight);
+                assert!((straight.command.position.x - combined.command.position.x).abs() < 0.001);
+                assert!(
+                    (straight.command.position.y - combined.command.position.y) * advance > 0.0
+                );
                 accept(&mut app, &straight);
 
                 let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keyboard.clear();
                 keyboard.release(key);
                 app.update();
-                let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(stop),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected the ordinary stop sample")
                 };
-                assert_eq!(stop.position, straight.position);
+                let stop = stamp.on(stop);
+                assert_eq!(stop.command.position, straight.command.position);
                 accept(&mut app, &stop);
                 app.update();
                 assert!(receiver.try_recv().is_err());
@@ -13372,14 +13728,26 @@ pub(super) mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyD);
         app.update();
-        let ClientCommand::Move(crossing) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(crossing),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the ordinary ledge proposal");
         };
-        assert!(!matches!(crossing.mode, MovementMode::GroundedDiagonal(_)));
-        assert!(crossing.position.x.abs() < 0.001);
+        let crossing = stamp.on(crossing);
+        assert!(!matches!(
+            crossing.command.mode,
+            MovementMode::GroundedDiagonal(_)
+        ));
+        assert!(crossing.command.position.x.abs() < 0.001);
         accept(&mut app, &crossing);
         app.update();
-        let ClientCommand::Move(falling) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(falling),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the ordinary fall");
         };
         assert_eq!(falling.mode, MovementMode::Fall);
@@ -13474,7 +13842,11 @@ pub(super) mod tests {
             app.update();
             let sent = receiver.try_recv().ok();
             assert_eq!(sent.is_some(), moves, "looking {looking}, left {left}");
-            if let Some(ClientCommand::Move(request)) = sent {
+            if let Some(ClientCommand::Step(Stamped {
+                command: StepCommand::Move(request),
+                ..
+            })) = sent
+            {
                 assert_eq!(request.mode, MovementMode::Forward);
                 assert!(request.position.x < -0.1, "{:?}", request.position);
                 assert!(request.position.y.abs() < 0.01, "{:?}", request.position);
@@ -13601,13 +13973,18 @@ pub(super) mod tests {
                 .checked_sub(Duration::from_millis(100))
                 .unwrap();
             app.update();
-            let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected one stationary heading snapshot");
             };
-            assert_eq!(request.heading, HeadingUpdate::Snapshot);
-            assert!(arc(heading, request.position.heading).abs() < 0.001);
+            let request = stamp.on(request);
+            assert_eq!(request.command.heading, HeadingUpdate::Snapshot);
+            assert!(arc(heading, request.command.position.heading).abs() < 0.001);
             assert_eq!(
-                Vec3::from_array(eq_client_core::render_position(request.position)),
+                Vec3::from_array(eq_client_core::render_position(request.command.position)),
                 Vec3::new(0.0, 3.0, 0.0)
             );
             accept(&mut app, &request);
@@ -13652,20 +14029,25 @@ pub(super) mod tests {
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected one dragged heading snapshot");
         };
-        assert_eq!(request.heading, HeadingUpdate::Snapshot);
-        assert!(arc(heading, request.position.heading).abs() < 0.001);
+        let request = stamp.on(request);
+        assert_eq!(request.command.heading, HeadingUpdate::Snapshot);
+        assert!(arc(heading, request.command.position.heading).abs() < 0.001);
         assert_eq!(
-            Vec3::from_array(eq_client_core::render_position(request.position)),
+            Vec3::from_array(eq_client_core::render_position(request.command.position)),
             Vec3::new(0.0, 3.0, 0.0)
         );
         accept(&mut app, &request);
         for _ in 0..12 {
             app.update();
             assert!(receiver.try_recv().is_err());
-            assert_attached_heading(&app, camera, player, request.position.heading);
+            assert_attached_heading(&app, camera, player, request.command.position.heading);
         }
     }
 
@@ -13678,27 +14060,37 @@ pub(super) mod tests {
         native_movement_key(&mut app, KeyCode::KeyW, true);
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a forward sample");
         };
-        assert_eq!(request.heading, HeadingUpdate::Snapshot);
-        let delta = Vec3::from_array(eq_client_core::render_position(request.position))
+        let request = stamp.on(request);
+        assert_eq!(request.command.heading, HeadingUpdate::Snapshot);
+        let delta = Vec3::from_array(eq_client_core::render_position(request.command.position))
             - Vec3::new(0.0, 3.0, 0.0);
         assert!(delta.normalize().abs_diff_eq(forward, 0.001));
         assert!(
             (delta.length() - 6.0 * app.world().resource::<Controls>().sent_span).abs() < 0.001
         );
-        assert_attached_heading(&app, camera, player, request.position.heading);
+        assert_attached_heading(&app, camera, player, request.command.position.heading);
         accept(&mut app, &request);
         native_movement_key(&mut app, KeyCode::KeyW, false);
         crate::camera::testing::button(&mut app, MouseButton::Right, false);
         app.update();
-        let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(stop),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the ordinary zero-input stop");
         };
-        assert_eq!(stop.mode, MovementMode::Forward);
-        assert_eq!(stop.heading, HeadingUpdate::Rate);
-        assert_eq!(stop.position, request.position);
+        let stop = stamp.on(stop);
+        assert_eq!(stop.command.mode, MovementMode::Forward);
+        assert_eq!(stop.command.heading, HeadingUpdate::Rate);
+        assert_eq!(stop.command.position, request.command.position);
         accept(&mut app, &stop);
         app.update();
         app.update();
@@ -13871,20 +14263,29 @@ pub(super) mod tests {
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         app.update();
-        let ClientCommand::Move(mut first) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(first),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a stationary mouse turn");
         };
-        assert_eq!(first.mode, MovementMode::Forward);
-        assert_eq!(first.heading, HeadingUpdate::Snapshot);
+        let mut first = stamp.on(first);
+        assert_eq!(first.command.mode, MovementMode::Forward);
+        assert_eq!(first.command.heading, HeadingUpdate::Snapshot);
         assert_eq!(
-            (first.position.x, first.position.y, first.position.z),
+            (
+                first.command.position.x,
+                first.command.position.y,
+                first.command.position.z
+            ),
             (origin.x, origin.y, origin.z)
         );
-        assert!(arc(256.0, first.position.heading).abs() < 0.001);
+        assert!(arc(256.0, first.command.position.heading).abs() < 0.001);
         assert_attached_heading(&app, camera, player, 256.0);
-        first.created = start + Duration::from_millis(100);
+        first.stamp.created = start + Duration::from_millis(100);
         session
-            .send_move_sample(&first, first.created, |sample| {
+            .send_move_sample(first.as_ref(), first.stamp.created, |sample| {
                 assert_eq!(sample.animation, 0);
                 assert_eq!(sample.delta_heading, 0);
                 Ok(())
@@ -13903,9 +14304,14 @@ pub(super) mod tests {
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
         crate::camera::testing::button(&mut app, MouseButton::Left, true);
         app.update();
-        let ClientCommand::Move(old) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(old),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a forward step");
         };
+        let old = stamp.on(old);
         let pixels = std::f32::consts::PI
             / app
                 .world()
@@ -13918,7 +14324,7 @@ pub(super) mod tests {
         assert!(receiver.try_recv().is_err(), "another sample is in flight");
         assert_eq!(
             app.world().get::<Transform>(player).unwrap().translation,
-            Vec3::from_array(eq_client_core::render_position(old.position))
+            Vec3::from_array(eq_client_core::render_position(old.command.position))
         );
         assert_eq!(
             app.world()
@@ -13933,8 +14339,12 @@ pub(super) mod tests {
         accept(&mut app, &old);
         app.update();
         assert_attached_heading(&app, camera, player, 256.0);
-        let old_point = Vec3::from_array(eq_client_core::render_position(old.position));
-        let ClientCommand::Move(reversed) = receiver.try_recv().unwrap() else {
+        let old_point = Vec3::from_array(eq_client_core::render_position(old.command.position));
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(reversed),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a forward step after reversing");
         };
         assert!(
@@ -13954,7 +14364,7 @@ pub(super) mod tests {
                 .player()
                 .unwrap()
                 .position,
-            old.position
+            old.command.position
         );
         assert_eq!(reversed.heading, HeadingUpdate::Snapshot);
         let displacement =
@@ -14023,24 +14433,29 @@ pub(super) mod tests {
             for x in [0.0, 60.0, 0.0, 0.0] {
                 mouse_drag(&mut app, x, 0.0);
                 app.update();
-                let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected a held forward sample");
                 };
-                assert_attached_heading(&app, camera, player, request.position.heading);
-                assert_eq!(request.mode, MovementMode::Forward);
+                let request = stamp.on(request);
+                assert_attached_heading(&app, camera, player, request.command.position.heading);
+                assert_eq!(request.command.mode, MovementMode::Forward);
                 let displacement =
-                    Vec3::from_array(eq_client_core::render_position(request.position))
+                    Vec3::from_array(eq_client_core::render_position(request.command.position))
                         - Vec3::from_array(eq_client_core::render_position(position));
                 assert!(displacement.length() > 0.55);
                 assert!(
                     displacement
                         .normalize()
-                        .abs_diff_eq(turned_to(request.position.heading) * Vec3::Z, 0.001)
+                        .abs_diff_eq(turned_to(request.command.position.heading) * Vec3::Z, 0.001)
                 );
                 if x != 0.0 {
-                    assert!(arc(position.heading, request.position.heading) < -1.0);
+                    assert!(arc(position.heading, request.command.position.heading) < -1.0);
                 }
-                position = request.position;
+                position = request.command.position;
                 accept(&mut app, &request);
             }
             let window = app
@@ -14055,10 +14470,15 @@ pub(super) mod tests {
             }
             app.update();
             assert_attached_heading(&app, camera, player, position.heading);
-            let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(stop),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a stop");
             };
-            assert_eq!(stop.position, position);
+            let stop = stamp.on(stop);
+            assert_eq!(stop.command.position, position);
             accept(&mut app, &stop);
             app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
             app.update();
@@ -14122,18 +14542,18 @@ pub(super) mod tests {
     fn assert_diagonal_step(
         app: &App,
         from: eq_client_core::WorldPosition,
-        request: &MovementRequest,
+        request: &Stamped<MovementRequest>,
         side: StrafeSide,
     ) {
         assert_eq!(
-            request.mode,
+            request.command.mode,
             MovementMode::GroundedDiagonal(GroundedDiagonal {
                 along: DiagonalAlong::Run,
                 side
             })
         );
-        let facing = turned_to(request.position.heading) * Vec3::Z;
-        let delta = Vec3::from_array(eq_client_core::render_position(request.position))
+        let facing = turned_to(request.command.position.heading) * Vec3::Z;
+        let delta = Vec3::from_array(eq_client_core::render_position(request.command.position))
             - Vec3::from_array(eq_client_core::render_position(from));
         let span = app.world().resource::<Controls>().sent_span;
         let sign = if side == StrafeSide::Left { -1.0 } else { 1.0 };
@@ -14241,11 +14661,18 @@ pub(super) mod tests {
         native_movement_key(&mut app, KeyCode::KeyW, true);
         native_movement_key(&mut app, KeyCode::KeyD, true);
         app.update();
-        let ClientCommand::Move(leaving) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(leaving),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the diagonal leaving sample");
         };
+        let leaving = stamp.on(leaving);
         assert_diagonal_step(&app, carried, &leaving, StrafeSide::Right);
-        assert!(matches!(leaving.support, Some(Support::Spawn(sample)) if sample.spawn_id == 8));
+        assert!(
+            matches!(leaving.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == 8)
+        );
         assert!(
             app.world()
                 .resource::<Controls>()
@@ -14256,7 +14683,7 @@ pub(super) mod tests {
         );
         app.world_mut().resource_mut::<Controls>().move_refused(
             Some(11),
-            leaving.created,
+            leaving.stamp.created,
             "synthetic refusal",
         );
         assert_eq!(
@@ -14267,21 +14694,31 @@ pub(super) mod tests {
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         app.update();
-        let ClientCommand::Move(retry) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(retry),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a fresh diagonal leaving sample");
         };
+        let retry = stamp.on(retry);
         assert_diagonal_step(&app, carried, &retry, StrafeSide::Right);
         accept(&mut app, &retry);
         app.world_mut()
             .resource_mut::<Controls>()
-            .resolve_carrier(retry.created, false);
+            .resolve_carrier(retry.stamp.created, false);
         assert!(app.world().resource::<Controls>().boat.is_none());
         app.update();
-        let ClientCommand::Move(ordinary) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(ordinary),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected an ordinary diagonal after walking off");
         };
-        assert!(ordinary.support.is_none());
-        assert_diagonal_step(&app, retry.position, &ordinary, StrafeSide::Right);
+        let ordinary = stamp.on(ordinary);
+        assert!(ordinary.command.support.is_none());
+        assert_diagonal_step(&app, retry.command.position, &ordinary, StrafeSide::Right);
     }
 
     #[test]
@@ -14423,25 +14860,31 @@ pub(super) mod tests {
             app.update();
             let request = std::iter::from_fn(|| past_climb(&receiver).ok())
                 .find_map(|command| match command {
-                    ClientCommand::Move(request) => Some(request),
+                    ClientCommand::Step(Stamped {
+                        stamp,
+                        command: StepCommand::Move(request),
+                    }) => Some(stamp.on(request)),
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("step {step}: no sample"));
             assert!(
-                matches!(request.support, Some(Support::Spawn(sample)) if sample.spawn_id == 8),
+                matches!(request.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == 8),
                 "step {step}: {:?}",
-                request.support
+                request.command.support
             );
             // Across, exactly where the boat took the rider's point; only
             // the jump's own height on top.
             let carried = carrier_world(pose, local);
             assert!(
-                (request.position.x - carried.x).abs() < 0.001
-                    && (request.position.y - carried.y).abs() < 0.001,
+                (request.command.position.x - carried.x).abs() < 0.001
+                    && (request.command.position.y - carried.y).abs() < 0.001,
                 "step {step}: {:?} against {carried:?}",
-                request.position
+                request.command.position
             );
-            assert!(request.position.z > previous.z - 0.001, "step {step}");
+            assert!(
+                request.command.position.z > previous.z - 0.001,
+                "step {step}"
+            );
             // Still linked for the next pass, in the air over the deck.
             let pending = app.world().resource::<Controls>().boat_pending;
             assert!(
@@ -14451,11 +14894,11 @@ pub(super) mod tests {
             accept(&mut app, &request);
             app.world_mut()
                 .resource_mut::<Controls>()
-                .resolve_carrier(request.created, false);
+                .resolve_carrier(request.stamp.created, false);
             app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
                 .checked_sub(Duration::from_millis(100))
                 .unwrap();
-            previous = request.position;
+            previous = request.command.position;
         }
     }
 
@@ -14471,35 +14914,49 @@ pub(super) mod tests {
                 native_movement_key(&mut app, KeyCode::KeyW, true);
                 let from = if already_forward {
                     app.update();
-                    let ClientCommand::Move(forward) = receiver.try_recv().unwrap() else {
+                    let ClientCommand::Step(Stamped {
+                        stamp,
+                        command: StepCommand::Move(forward),
+                    }) = receiver.try_recv().unwrap()
+                    else {
                         panic!("expected forward movement");
                     };
-                    assert_eq!(forward.mode, MovementMode::Forward);
+                    let forward = stamp.on(forward);
+                    assert_eq!(forward.command.mode, MovementMode::Forward);
                     native_movement_key(&mut app, key, true);
                     app.update();
                     assert!(receiver.try_recv().is_err());
                     accept(&mut app, &forward);
-                    forward.position
+                    forward.command.position
                 } else {
                     native_movement_key(&mut app, key, true);
                     world_position([0.0, 3.0, 0.0], 0.0)
                 };
                 app.update();
-                let ClientCommand::Move(chord) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(chord),
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected a diagonal on the first eligible sample");
                 };
-                assert_eq!(chord.heading, HeadingUpdate::Rate);
+                let chord = stamp.on(chord);
+                assert_eq!(chord.command.heading, HeadingUpdate::Rate);
                 assert_diagonal_step(&app, from, &chord, side);
 
                 accept(&mut app, &chord);
                 native_movement_key(&mut app, key, false);
                 app.update();
-                let ClientCommand::Move(released) = receiver.try_recv().unwrap() else {
+                let ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(released),
+                    ..
+                }) = receiver.try_recv().unwrap()
+                else {
                     panic!("expected forward after strafe release");
                 };
                 assert_eq!(released.mode, MovementMode::Forward);
-                assert!((released.position.x - chord.position.x).abs() < 0.001);
-                assert!(released.position.y > chord.position.y);
+                assert!((released.position.x - chord.command.position.x).abs() < 0.001);
+                assert!(released.position.y > chord.command.position.y);
                 assert!(
                     app.world()
                         .get::<Transform>(player)
@@ -14535,9 +14992,14 @@ pub(super) mod tests {
         native_movement_key(&mut app, KeyCode::KeyW, true);
         native_movement_key(&mut app, KeyCode::KeyD, true);
         app.update();
-        let ClientCommand::Move(chord) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(chord),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a diagonal, with no stand before it");
         };
+        let chord = stamp.on(chord);
         assert_diagonal_step(
             &app,
             world_position([0.0, 3.0, 0.0], 0.0),
@@ -14574,11 +15036,16 @@ pub(super) mod tests {
                 .unwrap();
             app.update();
             assert_eq!(app.world().resource::<MouseAim>().horizontal, Some(0.0));
-            let ClientCommand::Move(mut chord) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(chord),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a settled snapshot and diagonal together");
             };
-            assert_eq!(chord.heading, HeadingUpdate::Snapshot);
-            assert!(arc(pending, chord.position.heading).abs() < 0.001);
+            let mut chord = stamp.on(chord);
+            assert_eq!(chord.command.heading, HeadingUpdate::Snapshot);
+            assert!(arc(pending, chord.command.position.heading).abs() < 0.001);
             let origin = world_position([0.0, 3.0, 0.0], 0.0);
             assert_diagonal_step(&app, origin, &chord, side);
 
@@ -14610,20 +15077,26 @@ pub(super) mod tests {
                     start,
                 )
                 .unwrap();
-            chord.created = start + Duration::from_millis(100);
+            chord.stamp.created = start + Duration::from_millis(100);
             session
-                .send_move_sample(&chord, chord.created, |_| panic!("paced chord sent early"))
+                .send_move_sample(chord.as_ref(), chord.stamp.created, |_| {
+                    panic!("paced chord sent early")
+                })
                 .unwrap();
-            assert_eq!(session.position(), chord.position);
+            assert_eq!(session.position(), chord.command.position);
             accept(&mut app, &chord);
             native_movement_key(&mut app, key, false);
             native_movement_key(&mut app, KeyCode::KeyW, false);
             app.update();
             assert_attached_heading(&app, camera, player, pending);
-            let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(stop),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected a stop on release");
             };
-            assert_eq!(stop.position, chord.position);
+            assert_eq!(stop.position, chord.command.position);
             assert!(
                 !session
                     .tick_sample(start + spacing, |_| panic!("strict native spacing"))
@@ -14632,7 +15105,7 @@ pub(super) mod tests {
             assert!(
                 session
                     .tick_sample(start + spacing + Duration::from_nanos(1), |sample| {
-                        assert_eq!(sample.position, chord.position);
+                        assert_eq!(sample.position, chord.command.position);
                         assert_eq!((sample.animation, sample.delta_heading), (1, 0));
                         Ok(())
                     })
@@ -14654,11 +15127,16 @@ pub(super) mod tests {
         crate::camera::testing::button(&mut app, MouseButton::Left, true);
         mouse_drag(&mut app, 50.0, 0.0);
         app.update();
-        let ClientCommand::Move(turn) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(turn),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a cardinal forward turn");
         };
-        assert_eq!(turn.mode, MovementMode::Forward);
-        assert!(arc(0.0, turn.position.heading) < -1.0);
+        let turn = stamp.on(turn);
+        assert_eq!(turn.command.mode, MovementMode::Forward);
+        assert!(arc(0.0, turn.command.position.heading) < -1.0);
         // The next mouse delta arrives during the previous proposal's wait.
         mouse_drag(&mut app, 2.0, 0.0);
         app.update();
@@ -14666,7 +15144,11 @@ pub(super) mod tests {
         accept(&mut app, &turn);
 
         app.update();
-        let ClientCommand::Move(combined) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(combined),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the held diagonal after the turn");
         };
         assert_eq!(
@@ -14677,7 +15159,7 @@ pub(super) mod tests {
             })
         );
         assert_eq!(combined.heading, HeadingUpdate::Snapshot);
-        assert!(arc(turn.position.heading, combined.position.heading) < -0.5);
+        assert!(arc(turn.command.position.heading, combined.position.heading) < -0.5);
     }
 
     #[test]
@@ -14690,27 +15172,37 @@ pub(super) mod tests {
         keys.reset_all();
         keys.press(KeyCode::KeyD);
         app.update();
-        let ClientCommand::Move(pressed) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(pressed),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
+        let pressed = stamp.on(pressed);
         accept(&mut app, &pressed);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
-        let mut heading = pressed.position.heading;
+        let mut heading = pressed.command.position.heading;
         let mut samples = 0;
         loop {
             app.update();
-            let Ok(ClientCommand::Move(request)) = receiver.try_recv() else {
+            let Ok(ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            })) = receiver.try_recv()
+            else {
                 break;
             };
+            let request = stamp.on(request);
             samples += 1;
             assert!(samples < 20, "the heading sent never reached the facing");
-            let turned = arc(heading, request.position.heading);
+            let turned = arc(heading, request.command.position.heading);
             assert!(turned.abs() <= TURN_RATE * MAX_CYCLE, "turned {turned}");
-            assert!((request.position.x - pressed.position.x).abs() < 0.0001);
-            assert!((request.position.y - pressed.position.y).abs() < 0.0001);
-            heading = request.position.heading;
+            assert!((request.command.position.x - pressed.command.position.x).abs() < 0.0001);
+            assert!((request.command.position.y - pressed.command.position.y).abs() < 0.0001);
+            heading = request.command.position.heading;
             accept(&mut app, &request);
             let visual = app.world().resource::<Controls>().visual.as_ref().unwrap();
             assert!(visual.to.rotation.angle_between(turned_to(256.0)) < 0.001);
@@ -14727,24 +15219,37 @@ pub(super) mod tests {
         // the heading sent keeps turning at the turn keys' rate.
         let (mut app, receiver) = app();
         app.update();
-        let ClientCommand::Move(first) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(first),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
+        let first = stamp.on(first);
         accept(&mut app, &first);
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
         keys.reset_all();
         keys.press(KeyCode::KeyS);
         app.update();
-        let ClientCommand::Move(second) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(second),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
-        let turned = arc(first.position.heading, second.position.heading);
+        let second = stamp.on(second);
+        let turned = arc(
+            first.command.position.heading,
+            second.command.position.heading,
+        );
         assert!(
             turned > 0.0 && turned <= TURN_RATE * MAX_CYCLE,
             "turned {turned}"
         );
         // S walks back the way W came.
-        assert!(second.position.x > first.position.x);
+        assert!(second.command.position.x > first.command.position.x);
         accept(&mut app, &second);
         let controls = app.world().resource::<Controls>();
         assert!(
@@ -14803,12 +15308,17 @@ pub(super) mod tests {
                 input.press(key);
             }
             app.update();
-            let Ok(ClientCommand::Move(mut request)) = receiver.try_recv() else {
+            let Ok(ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            })) = receiver.try_recv()
+            else {
                 continue;
             };
+            let mut request = stamp.on(request);
             clock += waited.elapsed();
-            request.created = clock;
-            if let Err(error) = session.send_move(&request, clock, |_| Ok(())) {
+            request.stamp.created = clock;
+            if let Err(error) = session.send_move(request.as_ref(), clock, |_| Ok(())) {
                 panic!("{key:?}: {error}");
             }
             waited = accept(&mut app, &request);
@@ -14822,12 +15332,17 @@ pub(super) mod tests {
     fn stalled_frames_are_capped_and_only_one_proposal_can_be_in_flight() {
         let (mut app, receiver) = app();
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
-        assert_eq!(request.session_id, 11);
-        assert!((request.position.x + 0.6).abs() < 0.0001);
-        assert!((request.position.z - 3.0).abs() < 0.0001);
+        let request = stamp.on(request);
+        assert_eq!(request.stamp.session_id, 11);
+        assert!((request.command.position.x + 0.6).abs() < 0.0001);
+        assert!((request.command.position.z - 3.0).abs() < 0.0001);
         // Rendering waits for locally accepted motion instead of predicting rejected input.
         let world = app.world_mut();
         let mut players = world.query_filtered::<&Transform, With<Player>>();
@@ -14844,14 +15359,18 @@ pub(super) mod tests {
         assert!(receiver.try_recv().is_err());
         // A late answer releases only the proposal; the grant was never lost.
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        assert!(controls.moved(Some(request.session_id), aged));
+        assert!(controls.moved(Some(request.stamp.session_id), aged));
         controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
         app.update();
-        let ClientCommand::Move(resumed) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(resumed),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected resumed movement")
         };
         // Delay does not accumulate distance to catch up.
-        assert!((resumed.position.x - request.position.x).abs() < 0.0001);
+        assert!((resumed.position.x - request.command.position.x).abs() < 0.0001);
     }
 
     #[test]
@@ -14871,17 +15390,22 @@ pub(super) mod tests {
             if moved > 0.0 {
                 extra += set_at.elapsed().as_secs_f32();
             }
-            let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected movement")
             };
+            let request = stamp.on(request);
             // A fresh start covers a tenth of a second; then whole cycles.
             held += if moved == 0.0 {
                 0.1
             } else {
                 cycle.as_secs_f32()
             };
-            moved += (request.position.x - last_x).abs();
-            last_x = request.position.x;
+            moved += (request.command.position.x - last_x).abs();
+            last_x = request.command.position.x;
             accept(&mut app, &request);
             set_at = Instant::now();
             app.world_mut().resource_mut::<Controls>().last_sent = set_at.checked_sub(cycle);
@@ -14924,7 +15448,11 @@ pub(super) mod tests {
         );
         crate::online::testing::connect(&mut state, true);
         app.update();
-        let Ok(ClientCommand::Move(request)) = receiver.try_recv() else {
+        let Ok(ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        })) = receiver.try_recv()
+        else {
             panic!("the player should start to fall")
         };
         assert_eq!(request.mode, MovementMode::Fall);
@@ -14969,7 +15497,11 @@ pub(super) mod tests {
                 ..
             }))
         ));
-        let Ok(ClientCommand::Move(request)) = receiver.try_recv() else {
+        let Ok(ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        })) = receiver.try_recv()
+        else {
             panic!("passive fall missing");
         };
         assert_eq!(request.mode, MovementMode::Fall);
@@ -15351,7 +15883,12 @@ pub(super) mod tests {
             let position = eq_client_core::WorldPosition { x, ..origin };
             session
                 .send_move(
-                    &MovementRequest::new(MovementMode::Forward, 11, position, created),
+                    (Stamp {
+                        session_id: 11,
+                        created,
+                    }
+                    .on(MovementRequest::new(MovementMode::Forward, position)))
+                    .as_ref(),
                     created,
                     |_| Ok(()),
                 )
@@ -15455,7 +15992,11 @@ pub(super) mod tests {
         app.world_mut().resource_mut::<Controls>().last_accepted =
             Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected retry")
         };
         assert!((request.position.x + 0.6).abs() < 0.0001);
@@ -15485,7 +16026,11 @@ pub(super) mod tests {
         let mut players = world.query_filtered::<&mut Transform, With<Player>>();
         players.single_mut(world).unwrap().translation = Vec3::new(10.0, 8.0, 10.0);
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected movement")
         };
         assert!((request.position.x + 0.6).abs() < 0.0001);
@@ -15533,7 +16078,11 @@ pub(super) mod tests {
         let mut windows = world.query::<&mut Window>();
         windows.single_mut(world).unwrap().focused = false;
         app.update();
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected stop")
         };
         assert!((request.position.x).abs() < 0.0001 && request.position.y.abs() < 0.0001);
@@ -15579,14 +16128,19 @@ pub(super) mod tests {
                 .get::<crate::camera::FreeCamera>(entity)
                 .is_some()
         );
-        let ClientCommand::Move(stop) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(stop),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a stop")
         };
+        let stop = stamp.on(stop);
         assert!(
-            Vec3::from_array(eq_client_core::render_position(stop.position))
+            Vec3::from_array(eq_client_core::render_position(stop.command.position))
                 .abs_diff_eq(Vec3::new(0.0, 3.0, 0.0), 1e-5)
         );
-        assert!(stop.position.heading.abs() < 1e-5);
+        assert!(stop.command.position.heading.abs() < 1e-5);
         assert!(receiver.try_recv().is_err());
         assert!(!app.world().resource::<Controls>().autorun);
         assert!(app.world().resource::<Controls>().jump.is_none());
@@ -15695,7 +16249,11 @@ pub(super) mod tests {
     fn take_landing_report(
         receiver: &mpsc::Receiver<ClientCommand>,
     ) -> Option<(u64, HazardCommand)> {
-        let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            command: StepCommand::Move(request),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected the landing sample")
         };
         // On the floor, three units under the player's position.
@@ -15742,7 +16300,13 @@ pub(super) mod tests {
             controls.finish();
             controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
             app.update();
-            assert!(matches!(receiver.try_recv(), Ok(ClientCommand::Move(_))));
+            assert!(matches!(
+                receiver.try_recv(),
+                Ok(ClientCommand::Step(Stamped {
+                    command: StepCommand::Move(_),
+                    ..
+                }))
+            ));
             assert!(receiver.try_recv().is_err());
         }
     }
@@ -16187,7 +16751,13 @@ pub(super) mod tests {
                 safe_fall: false
             })
         );
-        assert!(matches!(full.try_recv(), Ok(ClientCommand::Move(_))));
+        assert!(matches!(
+            full.try_recv(),
+            Ok(ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            }))
+        ));
         assert!(full.try_recv().is_err());
         // With room again, it goes before the next sample, once.
         let (sender, receiver) = mpsc::sync_channel(3);
@@ -16208,7 +16778,13 @@ pub(super) mod tests {
                 }
             ))
         );
-        assert!(matches!(receiver.try_recv(), Ok(ClientCommand::Move(_))));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            }))
+        ));
         assert!(receiver.try_recv().is_err());
         assert_eq!(app.world().resource::<Controls>().unreported, None);
     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::online::testing;
+use eq_client_core::inventory::InventoryCommand;
 use eq_client_core::{
     BaseAttributes, Buff, BuffUpdate, Coins, WorldEvent,
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
@@ -94,7 +95,10 @@ fn queue_equipment_move(
     state: &mut OnlineState,
     from: i32,
     to: i32,
-) -> (eq_client_core::inventory::InventoryMove, InventoryUpdate) {
+) -> (
+    Stamped<eq_client_core::inventory::InventoryMove>,
+    InventoryUpdate,
+) {
     queue_inventory_quantity(
         state,
         from,
@@ -108,7 +112,10 @@ fn queue_inventory_quantity(
     from: i32,
     to: i32,
     quantity: eq_client_core::inventory::MoveQuantity,
-) -> (eq_client_core::inventory::InventoryMove, InventoryUpdate) {
+) -> (
+    Stamped<eq_client_core::inventory::InventoryMove>,
+    InventoryUpdate,
+) {
     use eq_client_core::inventory::{InventoryActor, InventoryMove, MoveRules};
     state.plan_inventory_as(Some(MoveRules::Quarm));
     let before = state.world().inventory().clone();
@@ -124,36 +131,42 @@ fn queue_inventory_quantity(
         trade_no_drop: false,
         world_container: false,
     };
-    let request = InventoryMove {
+    let request = Stamp {
         session_id: state.world().session_id().unwrap(),
+        created: std::time::Instant::now(),
+    }
+    .on(InventoryMove {
         revision: before.revision(),
         sequence: None,
         from: InventorySlot(from),
         to: InventorySlot(to),
         quantity,
-        created: std::time::Instant::now(),
-    };
+    });
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let outbox = Outbox::new(Some(tx));
     state.queue_inventory_move(request, actor, &outbox).unwrap();
-    let ClientCommand::MoveInventory(request) = rx.try_recv().unwrap() else {
+    let ClientCommand::Inventory(Stamped {
+        stamp,
+        command: InventoryCommand::Move(request),
+    }) = rx.try_recv().unwrap()
+    else {
         panic!("Expected one inventory request");
     };
     let update = before
         .plan_move_for(MoveRules::Quarm, &request, actor)
         .unwrap();
-    (request, update)
+    (stamp.on(request), update)
 }
 
 fn equipment_move_result(
-    request: &eq_client_core::inventory::InventoryMove,
+    request: &Stamped<eq_client_core::inventory::InventoryMove>,
     update: Option<InventoryUpdate>,
     error: Option<String>,
 ) -> WorldEvent {
     WorldEvent::InventoryAction {
-        session_id: request.session_id,
-        revision: request.revision,
-        sequence: request.sequence,
+        session_id: request.stamp.session_id,
+        revision: request.command.revision,
+        sequence: request.command.sequence,
         update,
         error,
     }

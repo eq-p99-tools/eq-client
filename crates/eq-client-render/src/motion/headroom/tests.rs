@@ -7,6 +7,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::StepCommand;
 use eq_client_core::{
     ClientCommand, GameDialect, MovementMode, Posture, PostureState, WorldEvent,
     movement::{AirborneController, CollisionWorld},
@@ -320,18 +321,22 @@ fn accepted_commands(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) ->
                 command: PostureCommand::Set { posture, .. },
                 ..
             }) => postures.push(posture),
-            ClientCommand::Move(request) => {
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => {
+                let request = stamp.on(request);
                 testing::news(
                     &mut app.world_mut().resource_mut::<online::OnlineState>(),
                     [WorldEvent::MotionSent {
-                        session_id: request.session_id,
-                        created: request.created,
-                        position: request.position,
+                        session_id: request.stamp.session_id,
+                        created: request.stamp.created,
+                        position: request.command.position,
                         refused: None,
                     }],
                 );
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                assert!(controls.moved(Some(request.session_id), request.created));
+                assert!(controls.moved(Some(request.stamp.session_id), request.stamp.created));
                 controls.last_accepted = controls
                     .now()
                     .checked_sub(Duration::from_millis(100))
@@ -369,7 +374,7 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
                         ..
                     })
                 )));
-                assert!(first.iter().any(|command| matches!(command, ClientCommand::Move(request)
+                assert!(first.iter().any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
                     if request.position.x == 0.0 && request.position.y == 0.0 && request.position.z == 3.75)), "{first:?}");
                 app.update();
                 let expected = if enabled || client == InstalledClient::EqMac {
@@ -451,7 +456,7 @@ fn automatic_return_checks_the_next_floor_before_standing_at_the_bank_boundary()
     );
     assert!(
         sent.iter().any(|command| matches!(command,
-        ClientCommand::Move(request) if request.position.z > 7.7)),
+        ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. }) if request.position.z > 7.7)),
         "{sent:?}"
     );
     assert!(!app.world().resource::<Controls>().headroom_refused);
@@ -774,7 +779,11 @@ fn automatic_return_rate_horizon_uses_current_direction_and_release_stays_still(
             "release={release}: {sent:?}"
         );
         for command in sent {
-            if let ClientCommand::Move(request) = command {
+            if let ClientCommand::Step(Stamped {
+                command: StepCommand::Move(request),
+                ..
+            }) = command
+            {
                 if release {
                     assert_eq!(
                         [request.position.x, request.position.y, request.position.z],
@@ -1182,7 +1191,7 @@ fn a_refused_jump_endpoint_keeps_the_eligible_launch_command() {
     assert!(app.world().resource::<Controls>().headroom_refused);
     assert!(
         sent.iter()
-            .any(|command| matches!(command, ClientCommand::Move(request)
+            .any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
         if request.position.x == 0.0 && request.position.y == 0.0 && request.position.z == 3.75)),
         "{sent:?}"
     );
@@ -1362,9 +1371,12 @@ fn the_bank_sill_is_tested_after_stepping_and_restores_the_airborne_snapshot() {
             let moved: Vec<_> = receiver
                 .try_iter()
                 .filter_map(|command| match command {
-                    ClientCommand::Move(request) => Some(Vec3::from_array(
-                        eq_client_core::render_position(request.position),
-                    )),
+                    ClientCommand::Step(Stamped {
+                        command: StepCommand::Move(request),
+                        ..
+                    }) => Some(Vec3::from_array(eq_client_core::render_position(
+                        request.position,
+                    ))),
                     _ => None,
                 })
                 .collect();
@@ -1476,7 +1488,7 @@ fn underwater_forward_and_retreat_keep_the_existing_kedge_exemption() {
         let sent: Vec<_> = receiver.try_iter().collect();
         assert!(
             sent.iter()
-                .any(|command| matches!(command, ClientCommand::Move(request)
+                .any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
             if request.mode == MovementMode::Swim && request.position.x.abs() > 0.01)),
             "{key:?}: {sent:?}"
         );

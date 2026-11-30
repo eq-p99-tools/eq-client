@@ -8,10 +8,11 @@ use crate::{
 use bevy::prelude::*;
 use eq_client_core::{
     buffs::{
-        BuffTracker, Shown, TimeLeft,
+        BuffCommand, BuffTracker, Shown, TimeLeft,
         cancel::{Placement, Request},
     },
     qol::Fix,
+    stamp::Stamped,
 };
 use std::{collections::BTreeMap, time::Instant};
 
@@ -45,7 +46,7 @@ impl BuffPress {
 }
 
 enum Selection {
-    Slot(Request),
+    Slot(Stamped<Request>),
     Unplaced {
         session_id: u64,
         spell: u16,
@@ -63,32 +64,28 @@ impl Selection {
         Some(match shown {
             Shown::Slot(slot, buff) => {
                 let stamp = outbox.peek(world)?;
-                Self::Slot(Request {
-                    session_id: stamp.session_id,
+                Self::Slot(stamp.on(Request {
                     revision: world.buffs().revision(),
                     slot,
                     spell_id: buff.spell_id,
                     beneficial: names.beneficial(buff.spell_id),
                     cancellable: cancellable(names, buff.spell_id),
-                    created: stamp.created,
                     placement: eq_client_core::buffs::cancel::Placement::Received,
-                })
+                }))
             }
             Shown::Modelled(slot, effect) => {
                 let stamp = outbox.peek(world)?;
                 let spell_id = u32::from(effect.spell_id);
-                Self::Slot(Request {
-                    session_id: stamp.session_id,
+                Self::Slot(stamp.on(Request {
                     revision: world.buffs().revision(),
                     slot,
                     spell_id,
                     beneficial: names.beneficial(spell_id),
                     cancellable: cancellable(names, spell_id),
-                    created: stamp.created,
                     placement: Placement::Modelled(
                         world.buffs().modelled_record(effect.spell_id)?.clone(),
                     ),
-                })
+                }))
             }
             Shown::Unplaced(effect) => Self::Unplaced {
                 session_id: world.session_id()?,
@@ -174,8 +171,11 @@ pub(super) fn cancel(
         if *interaction == Interaction::None {
             return;
         }
-        let request = match selection {
-            Selection::Slot(request) => request,
+        let (stamp, request) = match selection {
+            Selection::Slot(Stamped {
+                stamp,
+                command: request,
+            }) => (stamp, request),
             Selection::Unplaced {
                 session_id,
                 spell,
@@ -203,7 +203,7 @@ pub(super) fn cancel(
         };
         let check = (|| {
             anyhow::ensure!(
-                world.session_id() == Some(request.session_id),
+                world.session_id() == Some(stamp.session_id),
                 "The zone visit changed"
             );
             anyhow::ensure!(
@@ -228,7 +228,10 @@ pub(super) fn cancel(
             chat.refuse(format!("Buff cancellation refused: {error}"));
             return;
         }
-        let _ = outbox.send(world, eq_client_core::ClientCommand::CancelBuff(request));
+        let _ = outbox.send(
+            world,
+            eq_client_core::ClientCommand::Buff(stamp.on(BuffCommand::Cancel(request))),
+        );
     }
     if !mouse.pressed(MouseButton::Right) {
         selected.cancel();
@@ -834,12 +837,15 @@ mod tests {
             lands(&mut app, 0x14);
             right_press(&mut app);
             right_release(&mut app);
-            let eq_client_core::ClientCommand::CancelBuff(request) = receiver.try_recv().unwrap()
+            let eq_client_core::ClientCommand::Buff(Stamped {
+                stamp,
+                command: BuffCommand::Cancel(request),
+            }) = receiver.try_recv().unwrap()
             else {
                 panic!("wrong command")
             };
             assert_eq!(
-                (request.session_id, request.slot, request.spell_id),
+                (stamp.session_id, request.slot, request.spell_id),
                 (5, 0, 42)
             );
             assert!(matches!(
@@ -877,13 +883,16 @@ mod tests {
             right_press(&mut app);
             assert!(receiver.try_recv().is_err());
             right_release(&mut app);
-            let eq_client_core::ClientCommand::CancelBuff(request) = receiver.try_recv().unwrap()
+            let eq_client_core::ClientCommand::Buff(Stamped {
+                stamp,
+                command: BuffCommand::Cancel(request),
+            }) = receiver.try_recv().unwrap()
             else {
                 panic!("wrong command")
             };
             assert_eq!(
                 (
-                    request.session_id,
+                    stamp.session_id,
                     request.revision,
                     request.slot,
                     request.spell_id

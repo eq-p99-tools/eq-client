@@ -898,28 +898,45 @@ pub fn invisibility_drop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stamp::Stamp;
 
     #[test]
     fn cancellation_revision_tracks_received_slots_and_preserves_late_fade_replacements() {
         let mut state = BuffTracker::default();
         state.replace_snapshot(BTreeMap::from([(3, buff(42))]), 25, now());
         assert_eq!(state.revision(), 1);
-        let request = cancel::Request {
+        let request = Stamp {
             session_id: 5,
+            created: now(),
+        }
+        .on(cancel::Request {
             revision: state.revision(),
             slot: 3,
             spell_id: 42,
             beneficial: Some(true),
             cancellable: Some(true),
-            created: now(),
             placement: cancel::Placement::Received,
-        };
-        assert!(request.check(state.revision(), state.slots()).is_ok());
-        state.cancellation_news(request.update(cancel::Progress::Submitted));
+        });
+        assert!(
+            request
+                .command
+                .check(state.revision(), state.slots())
+                .is_ok()
+        );
+        state.cancellation_news(
+            request
+                .command
+                .update(request.stamp.session_id, cancel::Progress::Submitted),
+        );
         assert_eq!(state.slots().unwrap()[&3].spell_id, 42);
         state.apply(update(3, 43, true), now());
         assert_eq!(state.revision(), 2);
-        assert!(request.check(state.revision(), state.slots()).is_err());
+        assert!(
+            request
+                .command
+                .check(state.revision(), state.slots())
+                .is_err()
+        );
         state.apply(update(3, 42, false), now());
         assert_eq!(state.slots().unwrap()[&3].spell_id, 43);
         state.apply(update(3, u32::MAX, false), now());

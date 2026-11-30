@@ -1,6 +1,7 @@
 //! Offline frame-loop timing. Uses the production Receive/Input/Present stage edges.
 
 use super::*;
+use eq_client_core::stamp::Stamped;
 use std::sync::{Mutex, mpsc};
 
 pub(super) fn key(app: &mut App, code: KeyCode, pressed: bool) {
@@ -101,11 +102,15 @@ fn frame(app: &mut App) {
     app.update();
 }
 
-fn next_move(requests: &mpsc::Receiver<ClientCommand>) -> MovementRequest {
+fn next_move(requests: &mpsc::Receiver<ClientCommand>) -> Stamped<MovementRequest> {
     std::iter::from_fn(|| requests.try_recv().ok())
         .find_map(|command| {
-            if let ClientCommand::Move(request) = command {
-                Some(request)
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
+                Some(stamp.on(request))
             } else {
                 None
             }
@@ -130,7 +135,7 @@ fn a_cold_key_moves_the_root_and_follow_camera_before_the_worker_answers() {
         frame(&mut app);
         let request = next_move(&requests);
         let (root, focus) = shown(&mut app);
-        let endpoint = Vec3::from_array(eq_client_core::render_position(request.position));
+        let endpoint = Vec3::from_array(eq_client_core::render_position(request.command.position));
         assert!(
             root.distance(before) > 0.001,
             "{code:?} has no first-frame step"
@@ -149,9 +154,9 @@ fn a_cold_key_moves_the_root_and_follow_camera_before_the_worker_answers() {
         assert!(app.world().resource::<Controls>().waiting());
         news.send(eq_client_core::WorldUpdate::Game(
             eq_client_core::WorldEvent::MotionSent {
-                session_id: request.session_id,
-                created: request.created,
-                position: request.position,
+                session_id: request.stamp.session_id,
+                created: request.stamp.created,
+                position: request.command.position,
                 refused: None,
             },
         ))
@@ -185,9 +190,9 @@ fn the_accepted_only_negative_control_waits_for_the_worker() {
     assert_eq!(shown(&mut app).0, before);
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
-            position: request.position,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
+            position: request.command.position,
             refused: None,
         },
     ))
@@ -214,8 +219,8 @@ fn a_refused_preview_returns_to_the_observed_pose_in_the_receive_frame() {
     assert!(shown(&mut app).0.distance(before) > 0.001);
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
             position: basis,
             refused: Some("local guard refusal".into()),
         },
@@ -269,15 +274,15 @@ fn the_first_dry_step_after_disembark_waits_until_the_display_frame_is_world_spa
     assert_eq!(shown(&mut app).0, before);
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
-            position: request.position,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
+            position: request.command.position,
             refused: None,
         },
     ))
     .unwrap();
     frame(&mut app);
-    let endpoint = Vec3::from_array(eq_client_core::render_position(request.position));
+    let endpoint = Vec3::from_array(eq_client_core::render_position(request.command.position));
     let drawn = shown(&mut app).0;
     assert!(drawn.distance(before) > 0.001);
     assert!(drawn.distance(before) <= endpoint.distance(before) + 0.001);
@@ -311,7 +316,7 @@ fn frame_loop_movement_latency_probe() {
                 std::thread::sleep(Duration::from_micros(16_667));
                 let start = Instant::now();
                 let mut previous = start.checked_sub(Duration::from_micros(16_667)).unwrap();
-                let mut due = Vec::<(Instant, MovementRequest)>::new();
+                let mut due = Vec::<(Instant, Stamped<MovementRequest>)>::new();
                 let mut submitted = Vec::new();
                 let mut rows = Vec::new();
                 let mut released = false;
@@ -338,9 +343,9 @@ fn frame_loop_movement_latency_probe() {
                     for (_, request) in due.extract_if(.., |(at, _)| *at <= now) {
                         news.send(eq_client_core::WorldUpdate::Game(
                             eq_client_core::WorldEvent::MotionSent {
-                                session_id: request.session_id,
-                                created: request.created,
-                                position: request.position,
+                                session_id: request.stamp.session_id,
+                                created: request.stamp.created,
+                                position: request.command.position,
                                 refused: None,
                             },
                         ))
@@ -352,9 +357,15 @@ fn frame_loop_movement_latency_probe() {
                     previous = now;
                     app.update();
                     while let Ok(command) = requests.try_recv() {
-                        if let ClientCommand::Move(request) = command {
-                            submitted
-                                .push(request.created.duration_since(start).as_secs_f64() * 1000.0);
+                        if let ClientCommand::Step(Stamped {
+                            stamp,
+                            command: StepCommand::Move(request),
+                        }) = command
+                        {
+                            let request = stamp.on(request);
+                            submitted.push(
+                                request.stamp.created.duration_since(start).as_secs_f64() * 1000.0,
+                            );
                             due.push((Instant::now() + Duration::from_millis(50), request));
                         }
                     }

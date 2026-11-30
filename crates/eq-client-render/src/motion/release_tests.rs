@@ -3,6 +3,7 @@ use super::{
     latency_tests::{key, shown, timing_app},
     *,
 };
+use eq_client_core::stamp::Stamped;
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug)]
@@ -149,7 +150,7 @@ fn replay(input: Input, reply_delay: usize, base: Instant, catchup: bool) -> Rep
         },
         used_playhead: false,
     };
-    let mut replies: VecDeque<(usize, MovementRequest)> = VecDeque::new();
+    let mut replies: VecDeque<(usize, Stamped<MovementRequest>)> = VecDeque::new();
     for frame in 0..120 {
         let now = base + Duration::from_micros(16_667 * u64::try_from(frame).unwrap());
         clock(&mut app, now);
@@ -157,9 +158,9 @@ fn replay(input: Input, reply_delay: usize, base: Instant, catchup: bool) -> Rep
             let (_, request) = replies.pop_front().unwrap();
             news.send(eq_client_core::WorldUpdate::Game(
                 eq_client_core::WorldEvent::MotionSent {
-                    session_id: request.session_id,
-                    created: request.created,
-                    position: request.position,
+                    session_id: request.stamp.session_id,
+                    created: request.stamp.created,
+                    position: request.command.position,
                     refused: None,
                 },
             ))
@@ -174,8 +175,13 @@ fn replay(input: Input, reply_delay: usize, base: Instant, catchup: bool) -> Rep
             // Includes exact stamps, modes, positions, support, vertical speed,
             // climb/posture messages and the final zero-input stop, in order.
             result.commands.push(format!("{command:?}"));
-            if let ClientCommand::Move(request) = command {
-                result.move_positions.push(request.position);
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
+                let request = stamp.on(request);
+                result.move_positions.push(request.command.position);
                 replies.push_back((frame + 1 + reply_delay, request));
             }
         }
@@ -302,7 +308,10 @@ fn a_delayed_refusal_rolls_back_a_finished_release_to_the_observed_pose() {
     let request = requests
         .try_iter()
         .find_map(|command| match command {
-            ClientCommand::Move(request) => Some(request),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => Some(stamp.on(request)),
             _ => None,
         })
         .unwrap();
@@ -322,8 +331,8 @@ fn a_delayed_refusal_rolls_back_a_finished_release_to_the_observed_pose() {
     assert!(shown(&mut app).0.distance(original) > 0.001);
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
             position,
             refused: Some("delayed guard refusal".into()),
         },
@@ -408,12 +417,12 @@ fn accepted_release_rollback_restores_translation_without_changing_the_rotation_
                 }
                 if frame == 2 {
                     key(&mut app, KeyCode::KeyW, false);
-                    let sent: MovementRequest = request.take().unwrap();
+                    let sent: Stamped<MovementRequest> = request.take().unwrap();
                     news.send(eq_client_core::WorldUpdate::Game(
                         eq_client_core::WorldEvent::MotionSent {
-                            session_id: sent.session_id,
-                            created: sent.created,
-                            position: sent.position,
+                            session_id: sent.stamp.session_id,
+                            created: sent.stamp.created,
+                            position: sent.command.position,
                             refused: None,
                         },
                     ))
@@ -424,7 +433,12 @@ fn accepted_release_rollback_restores_translation_without_changing_the_rotation_
                     .advance_by(Duration::from_micros(16_667));
                 app.update();
                 for command in requests.try_iter() {
-                    if let ClientCommand::Move(sent) = command {
+                    if let ClientCommand::Step(Stamped {
+                        stamp,
+                        command: StepCommand::Move(sent),
+                    }) = command
+                    {
+                        let sent = stamp.on(sent);
                         request = Some(sent);
                     }
                 }
@@ -489,11 +503,14 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
         let request = requests
             .try_iter()
             .find_map(|command| match command {
-                ClientCommand::Move(request) => Some(request),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => Some(stamp.on(request)),
                 _ => None,
             })
             .unwrap();
-        let endpoint = Vec3::from_array(eq_client_core::render_position(request.position));
+        let endpoint = Vec3::from_array(eq_client_core::render_position(request.command.position));
         key(&mut app, KeyCode::KeyW, false);
         for frame in 2..=17 {
             tick(&mut app, base, frame);
@@ -514,22 +531,22 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
         );
         news.send(eq_client_core::WorldUpdate::Game(
             eq_client_core::WorldEvent::MotionSent {
-                session_id: request.session_id,
-                created: request.created,
-                position: request.position,
+                session_id: request.stamp.session_id,
+                created: request.stamp.created,
+                position: request.command.position,
                 refused: None,
             },
         ))
         .unwrap();
-        let mut due: VecDeque<MovementRequest> = VecDeque::new();
+        let mut due: VecDeque<Stamped<MovementRequest>> = VecDeque::new();
         let mut commands = Vec::new();
         for frame in 18..=60 {
             while let Some(reply) = due.pop_front() {
                 news.send(eq_client_core::WorldUpdate::Game(
                     eq_client_core::WorldEvent::MotionSent {
-                        session_id: reply.session_id,
-                        created: reply.created,
-                        position: reply.position,
+                        session_id: reply.stamp.session_id,
+                        created: reply.stamp.created,
+                        position: reply.command.position,
                         refused: None,
                     },
                 ))
@@ -538,9 +555,14 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
             tick(&mut app, base, frame);
             for command in requests.try_iter() {
                 commands.push(format!("{command:?}"));
-                if let ClientCommand::Move(next) = command {
+                if let ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(next),
+                }) = command
+                {
+                    let next = stamp.on(next);
                     assert_eq!(
-                        Vec3::from_array(eq_client_core::render_position(next.position)),
+                        Vec3::from_array(eq_client_core::render_position(next.command.position)),
                         endpoint,
                         "late answer duplicated translation"
                     );
@@ -600,11 +622,14 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
     let request = requests
         .try_iter()
         .find_map(|command| match command {
-            ClientCommand::Move(request) => Some(request),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => Some(stamp.on(request)),
             _ => None,
         })
         .expect("fresh input did not submit a legal step");
-    let endpoint = Vec3::from_array(eq_client_core::render_position(request.position));
+    let endpoint = Vec3::from_array(eq_client_core::render_position(request.command.position));
     let (root, focus) = shown(&mut app);
     assert!(root.distance(observed) > 0.001, "fresh step was discarded");
     assert!(root.distance(observed) < endpoint.distance(observed));
@@ -621,9 +646,9 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
     );
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
-            position: request.position,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
+            position: request.command.position,
             refused: None,
         },
     ))
@@ -652,11 +677,13 @@ fn release_catchup_requires_owned_ground_input_without_a_lift_or_jump() {
         tick(&mut app, base, 0);
         key(&mut app, KeyCode::KeyW, true);
         tick(&mut app, base, 1);
-        assert!(
-            requests
-                .try_iter()
-                .any(|command| matches!(command, ClientCommand::Move(_)))
-        );
+        assert!(requests.try_iter().any(|command| matches!(
+            command,
+            ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            })
+        )));
         key(&mut app, KeyCode::KeyW, false);
         match interruption {
             "blur" => {
@@ -729,7 +756,7 @@ fn release_playhead_timing_probe() {
                 std::thread::sleep(Duration::from_micros(16_667));
                 let start = Instant::now();
                 let mut prior = start.checked_sub(Duration::from_micros(16_667)).unwrap();
-                let mut replies: Vec<(Instant, MovementRequest)> = Vec::new();
+                let mut replies: Vec<(Instant, Stamped<MovementRequest>)> = Vec::new();
                 let mut rows = Vec::new();
                 let mut commands = Vec::new();
                 let (mut released, mut restarted, mut stopped) = (false, false, false);
@@ -752,9 +779,9 @@ fn release_playhead_timing_probe() {
                     for (_, request) in replies.extract_if(.., |(due, _)| *due <= at) {
                         news.send(eq_client_core::WorldUpdate::Game(
                             eq_client_core::WorldEvent::MotionSent {
-                                session_id: request.session_id,
-                                created: request.created,
-                                position: request.position,
+                                session_id: request.stamp.session_id,
+                                created: request.stamp.created,
+                                position: request.command.position,
                                 refused: None,
                             },
                         ))
@@ -768,7 +795,12 @@ fn release_playhead_timing_probe() {
                     let observed = Instant::now();
                     for command in requests.try_iter() {
                         commands.push(serde_json::json!({"observed_ms":observed.duration_since(start).as_secs_f64()*1000.0,"command":format!("{command:?}")}));
-                        if let ClientCommand::Move(request) = command {
+                        if let ClientCommand::Step(Stamped {
+                            stamp,
+                            command: StepCommand::Move(request),
+                        }) = command
+                        {
+                            let request = stamp.on(request);
                             replies.push((observed + Duration::from_millis(50), request));
                         }
                     }

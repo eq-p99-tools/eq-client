@@ -8,11 +8,13 @@ use bevy::prelude::{Entity, Has, Quat, Query, Transform, Vec2, Vec3, With};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
-    ClientCommand, GroundState, HeadingUpdate, MovementMode, MovementRequest, WorldPosition,
+    ClientCommand, GroundState, HeadingUpdate, MovementMode, MovementRequest, StepCommand,
+    WorldPosition,
     movement::{
         CollisionWorld, GroundMotion, MAX_GROUNDED_STEP, VerticalPhysics, climb_reach,
         program_steps,
     },
+    stamp::{Stamp, Stamped},
     world::ClientWorld,
     world_position,
 };
@@ -82,12 +84,15 @@ impl Frame {
     fn same_state(self, other: Self) -> bool {
         self.position == other.position && self.state == other.state
     }
-    fn request(self, session: u64) -> MovementRequest {
-        let mut request =
-            MovementRequest::new(MovementMode::Forward, session, self.position, self.at);
+    fn request(self, session: u64) -> Stamped<MovementRequest> {
+        let mut request = MovementRequest::new(MovementMode::Forward, self.position);
         request.heading = self.heading;
         request.support = self.support.map(eq_client_core::Support::Spawn);
-        request
+        Stamp {
+            session_id: session,
+            created: self.at,
+        }
+        .on(request)
     }
 }
 
@@ -241,12 +246,12 @@ impl Control {
         }
         outbox.post(world, |_| {
             if self.ordinary {
-                ClientCommand::Move(frame.request(session))
+                ClientCommand::Step(frame.request(session).map(StepCommand::Move))
             } else {
-                ClientCommand::GroundFrame {
-                    request: frame.request(session),
+                ClientCommand::Step(frame.request(session).map(|request| StepCommand::Ground {
+                    request,
                     state: frame.state,
-                }
+                }))
             }
         })?;
         if self.ordinary {
@@ -712,12 +717,12 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             .ok_or(crate::outbox::Refusal::NotAdmitted)
             .and_then(|session| {
                 let command = if ordinary {
-                    ClientCommand::Move(frame.request(session))
+                    ClientCommand::Step(frame.request(session).map(StepCommand::Move))
                 } else {
-                    ClientCommand::GroundFrame {
-                        request: frame.request(session),
+                    ClientCommand::Step(frame.request(session).map(|request| StepCommand::Ground {
+                        request,
                         state: frame.state,
-                    }
+                    }))
                 };
                 outbox.check_command(online.world(), &command)
             });

@@ -182,7 +182,7 @@ impl Native {
             time: start,
         }
     }
-    fn step(&mut self, ms: u64) -> (MovementRequest, Value) {
+    fn step(&mut self, ms: u64) -> (Stamped<MovementRequest>, Value) {
         self.time += Duration::from_millis(ms);
         {
             let mut c = self.app.world_mut().resource_mut::<Controls>();
@@ -210,7 +210,10 @@ impl Native {
                     command: MotionCommand::ClimbReach { per_step, .. },
                     ..
                 }) => self.session.set_climb(per_step),
-                ClientCommand::Move(request) => requests.push(request),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => requests.push(stamp.on(request)),
                 _ => (),
             }
         }
@@ -223,16 +226,16 @@ impl Native {
         let request = requests.pop().unwrap();
         // Both input and the real outbox receive the same logical clock;
         // the unchanged session checks the actual request, without rewriting it.
-        assert_eq!(request.created, self.time);
+        assert_eq!(request.stamp.created, self.time);
         let mut packet = Value::Null;
-        self.session.send_move_sample(&request,self.time,|p| {
+        self.session.send_move_sample(request.as_ref(),self.time,|p| {
             packet=json!({"spawn":p.spawn_id,"sequence":p.sequence,
                 "position":[p.position.x.to_bits(),p.position.y.to_bits(),p.position.z.to_bits(),p.position.heading.to_bits()],
                 "delta":p.delta.map(f32::to_bits),"animation":p.animation,"turn":p.delta_heading});Ok(())
         }).unwrap_or_else(|e|panic!("surface guard {ms}ms: {e}; report {}",self.app.world().resource::<Controls>().surface_report()));
         (request, packet)
     }
-    fn accept(&mut self, request: &MovementRequest) {
+    fn accept(&mut self, request: &Stamped<MovementRequest>) {
         tests::accept_now(&mut self.app, request);
     }
 }
@@ -247,7 +250,7 @@ fn surface_dispatch_physical_forward_uses_local_result_and_no_submitted_preview(
         q.single(world).unwrap().translation
     };
     let (request, _) = f.step(100);
-    assert_eq!(request.mode, MovementMode::Swim);
+    assert_eq!(request.command.mode, MovementMode::Swim);
     let c = f.app.world().resource::<Controls>();
     assert!(c.surface.pending());
     assert!(c.preview.is_none());
@@ -294,9 +297,9 @@ fn surface_whole_medium_commands_packets_and_phase_followups_keep_ordinary_bits(
             for dt in [100, ms, 117] {
                 let (ar, ap) = a.step(dt);
                 let (br, bp) = b.step(dt);
-                assert_eq!(ar.mode, br.mode);
-                assert_eq!(ar.position, br.position);
-                assert_eq!(ar.vertical_speed, br.vertical_speed);
+                assert_eq!(ar.command.mode, br.command.mode);
+                assert_eq!(ar.command.position, br.command.position);
+                assert_eq!(ar.command.vertical_speed, br.command.vertical_speed);
                 assert_eq!(ap, bp, "wire bits differ at origin{origin}, {dt}ms");
                 a.accept(&ar);
                 b.accept(&br);
@@ -339,7 +342,12 @@ fn surface_dispatch_busy_rolls_back_and_correction_fences_delayed_result() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
-        .resolve_surface(Some(r.session_id), r.created, r.position, false);
+        .resolve_surface(
+            Some(r.stamp.session_id),
+            r.stamp.created,
+            r.command.position,
+            false,
+        );
     assert!(
         f.app
             .world()
@@ -361,7 +369,12 @@ fn surface_recalibration_cannot_commit_a_pre_change_velocity_snapshot() {
     grant.swim.as_mut().unwrap().strafe *= 0.5;
     c.set_speeds(grant);
     assert!(!c.surface.pending());
-    c.resolve_surface(Some(r.session_id), r.created, r.position, false);
+    c.resolve_surface(
+        Some(r.stamp.session_id),
+        r.stamp.created,
+        r.command.position,
+        false,
+    );
     assert!(c.surface.prior().is_none());
     assert_eq!(c.wet, before);
 }
@@ -461,7 +474,7 @@ fn surface_wet_handback_copies_partial_phase_and_the_next_wet_call_exactly() {
         "H1 actual ordinary wet call after handback"
     );
     assert_eq!(
-        ordinary.position,
+        ordinary.command.position,
         world_position((feet + travel + Vec3::Y * 3.).to_array(), position.heading)
     );
 }
@@ -530,7 +543,7 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
         .unwrap();
         let (ordinary, _) = fixture.step(100);
         assert_eq!(
-            ordinary.position,
+            ordinary.command.position,
             world_position(
                 (old_feet + travel + Vec3::Y * 3.).to_array(),
                 position.heading
@@ -566,17 +579,17 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
         }
         let expected_position = world_position(
             (expected.feet + Vec3::Y * 3.).to_array(),
-            ordinary.position.heading,
+            ordinary.command.position.heading,
         );
         max_position = max_position.max(
-            Vec3::from_array(eq_client_core::render_position(ordinary.position)).distance(
+            Vec3::from_array(eq_client_core::render_position(ordinary.command.position)).distance(
                 Vec3::from_array(eq_client_core::render_position(expected_position)),
             ),
         );
         feet = Vec3::from_array(eq_client_core::render_position(expected_position)) - Vec3::Y * 3.;
         assert!(expected.clock.accepted_feet(feet));
         clock = expected.clock;
-        position = ordinary.position;
+        position = ordinary.command.position;
         fixture.accept(&ordinary);
     }
     assert_eq!(clock.updates() - initial_updates, 600);
@@ -598,7 +611,7 @@ fn surface_takeover_does_not_silently_change_an_unclamped_snapshot() {
     }
     let (a, ap) = ordinary.step(100);
     let (b, bp) = candidate.step(100);
-    assert_eq!(a.position, b.position);
+    assert_eq!(a.command.position, b.command.position);
     assert_eq!(ap, bp);
     assert_eq!(
         ordinary.app.world().resource::<Controls>().wet,
@@ -747,7 +760,7 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
             let (ordinary, _) = f.step(100);
             let (seeded, _) = direct.step(100);
             assert_eq!(
-                ordinary.position, seeded.position,
+                ordinary.command.position, seeded.command.position,
                 "H2 directly seeded ordinary endpoint at {pitch}/{phase}"
             );
             let actual_controls = f.app.world().resource::<Controls>();
@@ -762,7 +775,8 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
             assert_eq!(actual_air.drift(), direct_air.drift());
             assert_eq!(actual_air.peak(), direct_air.peak());
             let endpoint =
-                Vec3::from_array(eq_client_core::render_position(ordinary.position)) - Vec3::Y * 3.;
+                Vec3::from_array(eq_client_core::render_position(ordinary.command.position))
+                    - Vec3::Y * 3.;
             if stored_medium == SurfaceRegion::Water {
                 assert!(
                     (endpoint - feet).with_y(0.).length()
@@ -853,7 +867,7 @@ fn surface_present_follows_only_the_accepted_endpoint_without_extra_distance() {
         "pending cannot play unaccepted travel"
     );
     f.accept(&request);
-    let end = Vec3::from_array(eq_client_core::render_position(request.position));
+    let end = Vec3::from_array(eq_client_core::render_position(request.command.position));
     let mut last = 0.;
     let mut last_swim_phase = None;
     let mut dry_swim = false;
@@ -881,9 +895,13 @@ fn surface_present_follows_only_the_accepted_endpoint_without_extra_distance() {
     assert!(dry_swim, "exercise the actual dry-origin/wet-soles picker");
     assert!(drawn(&mut f.app).distance(end) < 0.000_001);
     assert!(
-        f.receiver
-            .try_iter()
-            .all(|c| !matches!(c, ClientCommand::Move(_))),
+        f.receiver.try_iter().all(|c| !matches!(
+            c,
+            ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            })
+        )),
         "presentation adds no sample"
     );
 }
@@ -994,7 +1012,10 @@ fn surface_h4_redundant_forward_stays_eligible_without_compounding_gain() {
                     reference_controls.sampling.motion_intent,
                     "physical eligibility pulse changed motion intent"
                 );
-                assert_eq!(actual.position.heading, reference.position.heading);
+                assert_eq!(
+                    actual.command.position.heading,
+                    reference.command.position.heading
+                );
                 actual_path += actual_controls.sampling.proposal_path.unwrap();
                 reference_path += reference_controls.sampling.proposal_path.unwrap();
                 let active = actual_controls.surface.active();
@@ -1003,9 +1024,10 @@ fn surface_h4_redundant_forward_stays_eligible_without_compounding_gain() {
                 handbacks += usize::from(previously_active && !active);
                 retakes += usize::from(!previously_active && active && index > 0);
                 previously_active = active;
-                let point = Vec3::from_array(eq_client_core::render_position(actual.position));
+                let point =
+                    Vec3::from_array(eq_client_core::render_position(actual.command.position));
                 let reference_point =
-                    Vec3::from_array(eq_client_core::render_position(reference.position));
+                    Vec3::from_array(eq_client_core::render_position(reference.command.position));
                 actual_h += f64::from((point - previous_actual).with_y(0.).length());
                 reference_h +=
                     f64::from((reference_point - previous_reference).with_y(0.).length());
@@ -1031,11 +1053,11 @@ fn surface_h4_redundant_forward_stays_eligible_without_compounding_gain() {
                 }
                 alternating.accept(&actual);
                 continuous.accept(&reference);
-                assert_eq!(actual.position, reference.position);
+                assert_eq!(actual.command.position, reference.command.position);
                 elapsed += ms;
                 index += 1;
                 rows.push(json!({"sample":index,"ms":ms,"elapsed_ms":elapsed,"ineligible_physical_key":ineligible,
-                    "active":active,"actual_mode":format!("{:?}",actual.mode),"actual":point.to_array(),
+                    "active":active,"actual_mode":format!("{:?}",actual.command.mode),"actual":point.to_array(),
                     "actual_path":actual_path,"reference_path":reference_path,"deep_path":deep_path}));
             }
             let failed =
@@ -1194,8 +1216,8 @@ fn surface_short_strafe_partial_keeps_the_ordinary_owner() {
         Some(eq_client_core::movement::SurfaceDecline::Shortened)
     );
     assert!(!controls.surface.pending());
-    assert_eq!(attempted.position, direct.position);
-    assert_eq!(attempted.mode, direct.mode);
+    assert_eq!(attempted.command.position, direct.command.position);
+    assert_eq!(attempted.command.mode, direct.command.mode);
     assert_eq!(attempted_packet, direct_packet);
     continued.accept(&attempted);
     ordinary.accept(&direct);
@@ -1237,7 +1259,7 @@ fn surface_retake_delay_after_one_ineligible_interval_is_reported() {
                 let before = f.app.world().resource::<Controls>().wet.frame_phase();
                 let (request, _) = f.step(ms);
                 let c = f.app.world().resource::<Controls>();
-                rows.push(json!({"elapsed_ms":elapsed,"span_ms":ms,"phase":format!("{before:?}"),"decline":format!("{:?}",c.surface.last_decline),"position":[request.position.x,request.position.y,request.position.z],"pending":c.surface.pending(),"boundary_delay_seconds":c.surface.boundary_delay}));
+                rows.push(json!({"elapsed_ms":elapsed,"span_ms":ms,"phase":format!("{before:?}"),"decline":format!("{:?}",c.surface.last_decline),"position":[request.command.position.x,request.command.position.y,request.command.position.z],"pending":c.surface.pending(),"boundary_delay_seconds":c.surface.boundary_delay}));
                 if c.surface.pending() {
                     retake = Some(
                         (Duration::from_millis(elapsed).as_secs_f64()
@@ -1274,7 +1296,7 @@ fn surface_retake_uses_first_actual_wet_boundary_inside_the_request() {
     let mut ordinary = Native::new(0., -20., true, base);
     let (a, ap) = f.step(117);
     let (b, bp) = ordinary.step(117);
-    assert_eq!(a.position, b.position);
+    assert_eq!(a.command.position, b.command.position);
     assert_eq!(ap, bp);
     f.accept(&a);
     ordinary.accept(&b);
@@ -1293,7 +1315,7 @@ fn surface_retake_uses_first_actual_wet_boundary_inside_the_request() {
     let (a, ap) = f.step(100);
     let (b, bp) = ordinary.step(100);
     assert_eq!(
-        a.position, b.position,
+        a.command.position, b.command.position,
         "passive recovery changes no ordinary travel"
     );
     assert_eq!(ap, bp);

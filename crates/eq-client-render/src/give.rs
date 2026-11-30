@@ -303,6 +303,7 @@ impl Plugin for GivePlugin {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::money::CoinCommand;
     use eq_client_core::stamp::Stamped;
     use eq_client_core::{
@@ -395,7 +396,11 @@ mod tests {
         );
         app.update();
         assert!(app.world().resource::<Shown>().is_open(WindowId::Give));
-        let ClientCommand::MoveInventory(request) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(request),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("the cursor item moves into the window");
         };
         assert_eq!(
@@ -558,7 +563,10 @@ mod tests {
             item
         };
         let moved = |sent: Option<ClientCommand>| match sent {
-            Some(ClientCommand::MoveInventory(request)) => Some((request.from, request.to)),
+            Some(ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Move(request),
+                ..
+            })) => Some((request.from, request.to)),
             _ => None,
         };
         // Onto the same item's stack in the second trade slot, past the
@@ -617,7 +625,11 @@ mod tests {
             vec![stack(InventorySlot::CURSOR.0, 15), stack(3000, 10)],
             0,
         );
-        let Some(ClientCommand::MoveInventory(merge)) = sent else {
+        let Some(ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(merge),
+            ..
+        })) = sent
+        else {
             panic!("the merge goes first: {sent:?}");
         };
         assert_eq!(
@@ -630,7 +642,11 @@ mod tests {
         );
         // The projected remainder goes on before any worker reply.
         app.update();
-        let Ok(ClientCommand::MoveInventory(rest)) = rx.try_recv() else {
+        let Ok(ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(rest),
+            ..
+        })) = rx.try_recv()
+        else {
             panic!("the rest goes on");
         };
         assert_eq!(

@@ -270,7 +270,7 @@ pub(super) fn input(
         && online
             .world()
             .prepare_cursor_drop_input()
-            .is_ok_and(|drop| world_drop::plain_world(&drop.item));
+            .is_ok_and(|drop| world_drop::plain_world(&drop.command.item));
     let mut edges = native_edges;
     if request.is_some() || edges.is_empty() {
         edges.clear();
@@ -305,7 +305,7 @@ pub(super) fn input(
         // cursor identity, and before its ground-drop eligibility.
         if release && !plain_world && !matches!(native_spawn, Some(Choice::Spawn(..))) {
             if let Ok(drop) = online.world().prepare_cursor_drop() {
-                if !world_drop::plain_world(&drop.item) {
+                if !world_drop::plain_world(&drop.command.item) {
                     // A named script scene target must not authorize a
                     // different destructive action at the same point.
                     if let Some(wanted) = request.as_ref().map(|request| request.thing)
@@ -1377,6 +1377,7 @@ fn joined(parts: &[&str]) -> String {
 mod tests {
     use super::*;
     use eq_client_core::doors::DoorCommand;
+    use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::{SpawnState, WorldPosition};
     use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 
@@ -2555,7 +2556,10 @@ mod tests {
             }
             assert!(matches!(
                 commands.try_recv(),
-                Ok(ClientCommand::DropItem(_))
+                Ok(ClientCommand::Inventory(Stamped {
+                    command: InventoryCommand::Drop(_),
+                    ..
+                }))
             ));
             assert!(
                 app.world()
@@ -2718,10 +2722,13 @@ mod tests {
                     .count(),
                 usize::from(replacement == 0)
             );
-            assert!(
-                sent.iter()
-                    .all(|command| !matches!(command, ClientCommand::DropItem(_)))
-            );
+            assert!(sent.iter().all(|command| !matches!(
+                command,
+                ClientCommand::Inventory(Stamped {
+                    command: InventoryCommand::Drop(_),
+                    ..
+                })
+            )));
             assert!(
                 app.world()
                     .resource::<crate::confirm::Asked>()
@@ -2787,8 +2794,13 @@ mod tests {
                 "{label}: legacy door gesture lost"
             );
             assert!(
-                sent.iter()
-                    .all(|command| !matches!(command, ClientCommand::DropItem(_))),
+                sent.iter().all(|command| !matches!(
+                    command,
+                    ClientCommand::Inventory(Stamped {
+                        command: InventoryCommand::Drop(_),
+                        ..
+                    })
+                )),
                 "{label}"
             );
             assert!(
@@ -2840,10 +2852,13 @@ mod tests {
                     .count(),
                 1
             );
-            assert!(
-                sent.iter()
-                    .all(|command| !matches!(command, ClientCommand::DropItem(_)))
-            );
+            assert!(sent.iter().all(|command| !matches!(
+                command,
+                ClientCommand::Inventory(Stamped {
+                    command: InventoryCommand::Drop(_),
+                    ..
+                })
+            )));
             assert!(
                 app.world()
                     .resource::<crate::confirm::Asked>()
@@ -2936,10 +2951,13 @@ mod tests {
             );
         }
         let sent: Vec<_> = commands.try_iter().collect();
-        assert!(
-            sent.iter()
-                .all(|command| !matches!(command, ClientCommand::DropItem(_)))
-        );
+        assert!(sent.iter().all(|command| !matches!(
+            command,
+            ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(_),
+                ..
+            })
+        )));
         assert!(
             app.world()
                 .resource::<crate::confirm::Asked>()
@@ -3105,11 +3123,13 @@ mod tests {
                 .question()
                 .is_none()
         );
-        assert!(
-            commands
-                .try_iter()
-                .all(|command| !matches!(command, ClientCommand::DropItem(_)))
-        );
+        assert!(commands.try_iter().all(|command| !matches!(
+            command,
+            ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(_),
+                ..
+            })
+        )));
 
         let (mut app, commands) = drop_scene(eq_client_core::options::NoSafeDrop::Ask);
         door_scene(&mut app);
