@@ -148,23 +148,29 @@ feature whose state the windows' tests need also lists its `state` function in
 `systems::FEATURE_STATE`. A system that must run before or after a named
 system keeps its place in the listing, or names that system from its plugin
 when it is the feature's only edge (`/fastdrop` runs before the ground drop it
-rules). Twenty-two features register this way: the chat's commands whose
+rules). Twenty-eight features register this way: the chat's commands whose
 answers are their whole frame (`/who`, `/loc` and its kin, `/motd`, the report
 lines, `/fastdrop`, `/yell` and its kin, `/shield`, `/hidecorpses`, the chat
-channels, the spoken language, the contact lists, sharing and `/surname`) and
-the give, group, guild, raid, reading, skills, tracking, tradeskill and
-training windows. `systems::features` adds them in the order the listing held
-them. The rest of the listing moves a feature at a time; a feature with
-systems in an ordered chain waits until that chain has a slot of its own. A
-test builds the frame's schedule with every plugin, so an edge that
-contradicts the listing fails there.
+channels, the spoken language, the contact lists, sharing, `/surname` and the
+line a refused `/ttell` says) and the combat ability, give, group, guild,
+map, pet, purchase, raid, reading, report, skills, tracking, tradeskill and
+training windows. A feature may register only part of itself: the map's
+search box and frame, the report windows' typing and the presses that share
+the ability picker follow named systems, so they keep their places in the
+listing while the rest of each feature stands in its plugin. The rest of the
+listing moves a feature at a time; a system in an ordered chain waits until
+that chain has a slot of its own. One test builds the frame's schedule with
+every plugin, so an edge that contradicts the listing fails there, and
+another runs every plugin together in the slots.
 
 The decisions a movement frame makes before it reads a direction live in
 `eq-client-core::movement::frame` as functions of plain facts: whether the
 frame runs at all (`entry`), whose the movement keys are (`keys`), what the
 player's posture allows (`posture`), who steers (`steering`), the heading the
-mouse holds and the turn it owes the wire (`mouse_heading`, `mouse_turn`), and
-the autorun latch after the frame's presses (`autorun`). `motion::input`
+mouse holds and the turn it owes the wire (`mouse_heading`, `mouse_turn`), the
+autorun latch after the frame's presses (`autorun`), whether the player may
+swim (`water`), whether the frame's moves are the player's own where lava is
+concerned (`own_moves`), and what the jump key does (`jump`). `motion::input`
 gathers the facts and applies the verdict. The rest of that system moves the
 same way, a phase at a time.
 
