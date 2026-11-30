@@ -158,5 +158,21 @@ pub(super) fn report(
     }
 }
 
+/// Registers the poison wait's report, between the own-HP report and the
+/// login watch as the world is received.
+pub(crate) struct PoisonWaitPlugin;
+
+impl Plugin for PoisonWaitPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            report
+                .after(crate::unconscious::report_hp)
+                .before(crate::login::watch)
+                .in_set(crate::Stage::Receive),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

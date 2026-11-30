@@ -233,5 +233,20 @@ fn say(
     }
 }
 
+/// Registers the social emote commands, between the No Drop command and the
+/// disciplines in the frame's input.
+pub(crate) struct EmotesPlugin;
+
+impl Plugin for EmotesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            run.after(crate::trade::no_drop::command)
+                .before(crate::disciplines::run)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

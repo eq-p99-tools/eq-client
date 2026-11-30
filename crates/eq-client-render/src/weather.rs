@@ -277,5 +277,21 @@ pub(super) fn update(
     }
 }
 
+/// Registers the precipitation's update, after the orbit camera has moved and
+/// before the player is shown.
+pub(crate) struct WeatherPlugin;
+
+impl Plugin for WeatherPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            update
+                .after(crate::orbit_camera)
+                .before(crate::camera::show_player)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

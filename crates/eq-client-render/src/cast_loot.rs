@@ -136,5 +136,20 @@ pub(super) fn run(
     }
 }
 
+/// Registers the typed casts and corpse openings, after the frame's HUD
+/// actions and before the melody.
+pub(crate) struct CastLootPlugin;
+
+impl Plugin for CastLootPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            run.after(crate::hud::actions)
+                .before(crate::hud::melody::melody)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;
