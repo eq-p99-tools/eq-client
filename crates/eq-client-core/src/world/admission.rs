@@ -78,17 +78,7 @@ impl ClientWorld {
     /// A zone header, at entry or sent again mid-zone, sets the far clip to
     /// its maximum clip when it gives one, and keeps its minimum clip.
     pub(super) fn described(&mut self, description: &ZoneDescription) {
-        self.zone_gravity = Some(description.gravity);
-        self.zone_heights = Some(crate::ZoneHeights {
-            top: description.max_z,
-            underworld: description.underworld,
-        });
-        self.min_clip = Some(description.min_clip).filter(|min| min.is_finite());
-        self.classic_model_scale_flag = description.classic_model_scale_flag;
-        let clip = description.max_clip;
-        if clip.is_finite() && clip > 0.0 {
-            self.far_clip = Some(clip);
-        }
+        self.place.described(description);
     }
 
     /// A new admission replaces the old one and its zone.
@@ -115,17 +105,11 @@ impl ClientWorld {
         self.zone.line_zones.staged = true;
         self.target.accepts_updates = true;
         self.zone.pet_buffs.accepts_staged_entry = true;
-        zone.clone_into(&mut self.zone_name);
-        self.zone_number = Some(zone_id);
+        self.place.entered(zone, zone_id, far_clip);
         self.zone.doors.set_zone(zone_id);
         changes
             .notices
             .push(Notice::Arrived(self.zone_long_name().to_owned()));
-        self.far_clip = far_clip;
-        self.min_clip = None;
-        self.zone_gravity = None;
-        self.zone_heights = None;
-        self.classic_model_scale_flag = None;
         self.spell_landing_flag = spell_landing_flag;
         self.vitals = Vitals {
             mana: Some(player.mana),

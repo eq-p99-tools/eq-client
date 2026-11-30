@@ -97,7 +97,8 @@ impl ClientWorld {
                         language: u8::try_from(skill_id - LANGUAGE_SKILLS).unwrap_or(u8::MAX),
                         value,
                         common_alternate: self
-                            .language_zero_selector
+                            .rules
+                            .language_zero_selector()
                             .map(crate::rules::LanguageZeroSelector::alternate_name),
                     });
                 }
@@ -159,7 +160,8 @@ impl ClientWorld {
                         language,
                         first: *value == 1,
                         common_alternate: self
-                            .language_zero_selector
+                            .rules
+                            .language_zero_selector()
                             .map(crate::rules::LanguageZeroSelector::alternate_name),
                     });
                 }
@@ -192,7 +194,8 @@ impl ClientWorld {
                             language: *language,
                             first: *from == 0,
                             common_alternate: self
-                                .language_zero_selector
+                                .rules
+                                .language_zero_selector()
                                 .map(crate::rules::LanguageZeroSelector::alternate_name),
                         });
                     }

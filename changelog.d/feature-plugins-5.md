@@ -4,3 +4,7 @@
   systems in their order and names the systems it sits between, so the
   order of the frame is the same. The scene's and the sound's plugins are
   registered together in `systems::scene`. No behavior change is intended.
+  One order from the batch before is new and stays: typed casts and corpse
+  openings (`cast_loot::run`) now always run before the melody
+  (`hud::melody::melody`) in a frame, where the two had no order between
+  them and only both followed `hud::actions`.

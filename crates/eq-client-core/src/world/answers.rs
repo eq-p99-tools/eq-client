@@ -329,7 +329,8 @@ impl ClientWorld {
                     string_id: *string_id,
                     arguments,
                     common_alternate: self
-                        .language_zero_selector
+                        .rules
+                        .language_zero_selector()
                         .map(crate::rules::LanguageZeroSelector::alternate_name),
                 });
             }

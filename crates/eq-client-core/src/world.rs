@@ -35,9 +35,11 @@ mod motions;
 mod notice;
 mod p99_gems;
 mod pet_buffs;
+mod place;
 mod popup;
 mod raid;
 mod read;
+mod ruleset;
 mod spell_impact;
 mod spells;
 mod target;
@@ -276,12 +278,8 @@ pub struct ClientWorld {
     /// The login server's worlds, the world server's characters, and its
     /// answers to a character or a name the player asked for.
     login: login::Login,
-    name_generator: Option<bool>,
-    /// Whether the world turns the petition window on (Titanium's
-    /// log-server byte), for [`eq_network_game::reports::petition_form`].
-    petition_window: Option<bool>,
-    /// The world's expansion mask, when it reported one.
-    expansions: Option<crate::rules::Expansions>,
+    /// The world's own rules, which stay with it across admissions.
+    rules: ruleset::Ruleset,
     /// The last revision given to a spawn, which never repeats.
     revision: u64,
     /// The last count given to a spawn's motion, which never repeats.
@@ -308,32 +306,8 @@ pub struct ClientWorld {
     /// What the admission leaves to the player, which they may do once they
     /// turn it on.
     choices: Vec<crate::Capability>,
-    zone_name: String,
-    /// The zone's number, as the server gave it at entry.
-    zone_number: Option<u16>,
-    far_clip: Option<f32>,
-    /// The zone header's minimum clip, once this admission's header came.
-    min_clip: Option<f32>,
-    /// The world's player-versus-player ruleset, by the server's number, as
-    /// its rules last said: 0 until they say. The Titanium program keeps it
-    /// from its start, whatever zone or character follows (0x4a4cd5).
-    pvp_rule: u32,
-    /// The received world setting choosing language zero's installed name.
-    /// Like the world's other rules it survives zone/character admission,
-    /// and a new session's restart clears it to unknown.
-    language_zero_selector: Option<crate::rules::LanguageZeroSelector>,
-    /// Whether the world turns on the program's listener garble: Titanium's
-    /// log-server word at 16, or `EQMac`'s `gibberish` at the same place
-    /// (reads R49-4 (c), R49-4m). Kept like the other rules.
-    listener_garble: Option<bool>,
-    /// The zone header's gravity, once this admission's header came.
-    zone_gravity: Option<f32>,
-    /// The zone header's top (`max_z`) and lowest height (its underworld),
-    /// once this admission's header came.
-    zone_heights: Option<crate::ZoneHeights>,
-    /// The zone header's classic model scale flag, as it came; None until
-    /// this admission's header comes, and where the generation has none.
-    classic_model_scale_flag: Option<u32>,
+    /// The admission's zone, and what its header said.
+    place: place::Place,
     /// The spell action flag that says a spell landed on its target, as the
     /// admission says for its server type; None records no landings.
     spell_landing_flag: Option<u8>,
@@ -882,25 +856,14 @@ impl ClientWorld {
 
             // The world's own rules stay with it across admissions.
             WorldEvent::Rules(rules) => {
-                self.pvp_rule = rules.pvp;
-                if let Some(selector) = rules.language_zero_selector
-                    && self.language_zero_selector != Some(selector)
-                {
-                    self.language_zero_selector = Some(selector);
+                if self.rules.apply(rules) {
                     self.skills_revision = self.skills_revision.wrapping_add(1);
-                }
-                if let Some(enabled) = rules.name_generator { self.name_generator = Some(enabled); }
-                if let Some(on) = rules.petition_window {
-                    self.petition_window = Some(on);
-                }
-                if let Some(on) = rules.listener_garble.or(rules.gibberish) {
-                    self.listener_garble = Some(on);
                 }
             }
             WorldEvent::NameSuggestion { selection_id, request_id, name } => {
                 self.login.suggested(*selection_id, *request_id, name.clone());
             }
-            WorldEvent::Expansions(expansions) => self.expansions = Some(*expansions),
+            WorldEvent::Expansions(expansions) => self.rules.expansions_reported(*expansions),
 
             // Nothing here shows the world's other rules, its chat server,
             // a zone it says is down, or the rest of the zone header. Nor

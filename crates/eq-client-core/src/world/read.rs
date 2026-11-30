@@ -200,7 +200,7 @@ impl ClientWorld {
 
     /// Expansions the world lets this account use; unknown until reported.
     pub const fn expansions(&self) -> Option<crate::rules::Expansions> {
-        self.expansions
+        self.rules.expansions()
     }
 
     /// Last name suggestion, scoped to a frontend request.
@@ -213,7 +213,7 @@ impl ClientWorld {
     #[must_use]
     pub fn petition_form(&self) -> eq_network_game::reports::PetitionForm {
         let rules = eq_network_game::rules::WorldRules {
-            petition_window: self.petition_window,
+            petition_window: self.rules.petition_window(),
             ..eq_network_game::rules::WorldRules::default()
         };
         eq_network_game::reports::petition_form(self.generation(), Some(&rules))
@@ -221,7 +221,7 @@ impl ClientWorld {
 
     /// Whether the world enables its generation UI (unknown means allowed).
     pub const fn name_generator(&self) -> bool {
-        !matches!(self.name_generator, Some(false))
+        self.rules.name_generator()
     }
 
     /// The world's last answer to a character the player asked for.
@@ -347,7 +347,7 @@ impl ClientWorld {
     /// The zone's short name, as the server gave it.
     #[must_use]
     pub fn zone(&self) -> &str {
-        &self.zone_name
+        self.place.name()
     }
 
     /// The primary bind point's zone number, as this admission's profile
@@ -363,7 +363,7 @@ impl ClientWorld {
     /// first entry.
     #[must_use]
     pub const fn zone_number(&self) -> Option<u16> {
-        self.zone_number
+        self.place.number()
     }
 
     /// The zone's long name, from the zone list, or its short name for a
@@ -372,7 +372,7 @@ impl ClientWorld {
     /// the list is taken to agree with it.
     #[must_use]
     pub fn zone_long_name(&self) -> &str {
-        crate::zones::long_name(&self.zone_name).unwrap_or(&self.zone_name)
+        self.place.long_name()
     }
 
     /// How strongly the zone pulls the player down, as its header gives it
@@ -380,7 +380,7 @@ impl ClientWorld {
     /// this admission's header comes.
     #[must_use]
     pub const fn zone_gravity(&self) -> Option<f32> {
-        self.zone_gravity
+        self.place.gravity()
     }
 
     /// The zone's top and lowest heights, as its header gives them (Titanium
@@ -388,7 +388,7 @@ impl ClientWorld {
     /// admission's header comes.
     #[must_use]
     pub const fn zone_heights(&self) -> Option<crate::ZoneHeights> {
-        self.zone_heights
+        self.place.heights()
     }
 
     /// The Titanium zone header's classic model scale flag (`OP_NewZone`
@@ -397,20 +397,20 @@ impl ClientWorld {
     /// until this admission's header comes, and on a generation without it.
     #[must_use]
     pub const fn classic_model_scale_flag(&self) -> Option<u32> {
-        self.classic_model_scale_flag
+        self.place.classic_model_scale_flag()
     }
 
     /// The zone's far clip distance, when the server gave one.
     #[must_use]
     pub const fn far_clip(&self) -> Option<f32> {
-        self.far_clip
+        self.place.far_clip()
     }
 
     /// The world's player-versus-player ruleset, by the server's number: 0
     /// for none, and until the world's rules say.
     #[must_use]
     pub const fn pvp_rule(&self) -> u32 {
-        self.pvp_rule
+        self.rules.pvp()
     }
 
     /// The world's received language-zero name selector. None means no
@@ -418,21 +418,21 @@ impl ClientWorld {
     /// Some, separately from `PvP`. A new session's restart clears this fact.
     #[must_use]
     pub const fn language_zero_selector(&self) -> Option<crate::rules::LanguageZeroSelector> {
-        self.language_zero_selector
+        self.rules.language_zero_selector()
     }
 
     /// Whether the world turns on the program's listener garble (Titanium's
     /// log-server word at 16, `EQMac`'s `gibberish`); false until it says.
     #[must_use]
     pub fn listener_garble(&self) -> bool {
-        self.listener_garble.unwrap_or(false)
+        self.rules.listener_garble()
     }
 
     /// The zone header's minimum clip, the nearest its far plane comes;
     /// None until this admission's header comes.
     #[must_use]
     pub const fn min_clip(&self) -> Option<f32> {
-        self.min_clip
+        self.place.min_clip()
     }
 
     /// Details supplied by an existing death event, until the next admission.
