@@ -555,31 +555,31 @@ impl ClientWorld {
     /// The translocate offered and not yet answered.
     #[must_use]
     pub const fn translocate(&self) -> Option<&ConsentOffer<TranslocateOffer>> {
-        self.translocate.as_ref()
+        self.consents.translocate()
     }
 
     /// The challenge to a duel waiting for the player's answer.
     #[must_use]
     pub const fn duel(&self) -> Option<&crate::socials::DuelQuestion> {
-        self.duel.as_ref()
+        self.consents.duel()
     }
 
     /// The resurrection offered and not yet answered.
     #[must_use]
     pub const fn resurrection(&self) -> Option<&ConsentOffer<ResurrectionOffer>> {
-        self.resurrection.as_ref()
+        self.consents.resurrection()
     }
 
     /// The last session disposition, including its original admission.
     #[must_use]
     pub const fn last_consent_close(&self) -> Option<(ConsentId, ConsentClosure)> {
-        self.last_consent_close
+        self.consents.last_close()
     }
 
     /// The offer ID from the last refusal received in the current admission.
     #[must_use]
     pub const fn last_consent_refusal(&self) -> Option<ConsentId> {
-        self.last_consent_refusal
+        self.consents.last_refusal()
     }
 
     /// The book or note open to read.

@@ -21,6 +21,7 @@ mod weather;
 mod zone_line_zones;
 
 use super::*;
+use crate::confirmations::ConsentOffer;
 use eq_network_game::abilities::AbilityAnswer;
 use eq_network_game::books::ReadAnswer;
 use eq_network_game::chat::ChatAnswer;
@@ -8151,6 +8152,20 @@ fn news_the_world_does_not_show_is_named_for_the_gap_file() {
         game(&mut world, WorldEvent::HideAndSneakEnded).unshown,
         Some("HideAndSneakEnded")
     );
+    // A refused sacrifice is not shown yet, whatever its admission.
+    for session_id in [0, 1] {
+        let changes = game(
+            &mut world,
+            WorldEvent::OfferAnswer(Admitted {
+                session_id,
+                event: OfferAnswer::SacrificeRefused {
+                    reason: "not sent".into(),
+                },
+            }),
+        );
+        assert_eq!(changes.unshown, Some("OfferAnswer"));
+        assert!(!changes.ignored);
+    }
 }
 
 #[test]

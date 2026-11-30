@@ -4,8 +4,8 @@
 //! so an answer to an earlier admission changes nothing and is marked
 //! ignored.
 use super::{
-    Changes, ClientWorld, MotionGrant, Notice, OwnDeath, Party, Reply, Reset, STUN_SAVED_COLOUR,
-    SpellCatalog,
+    Changes, ClientWorld, DuelNotice, MotionGrant, Notice, OwnDeath, Party, Reply, Reset,
+    STUN_SAVED_COLOUR, SpellCatalog,
 };
 use eq_network_game::abilities::AbilityAnswer;
 use eq_network_game::alternate_advancement::AdvancementAnswer;
@@ -13,6 +13,7 @@ use eq_network_game::boats::BoatAnswer;
 use eq_network_game::books::ReadAnswer;
 use eq_network_game::chat::ChatAnswer;
 use eq_network_game::combat::CombatAnswer;
+use eq_network_game::confirmations::OfferAnswer;
 use eq_network_game::control::ControlAnswer;
 use eq_network_game::corpses::CorpseAnswer;
 use eq_network_game::disciplines::DisciplineAnswer;
@@ -468,6 +469,38 @@ impl ClientWorld {
                 self.point_purchases.apply(update.clone());
             }
         }
+    }
+
+    /// An offer the session refused to answer for the player. A refused
+    /// sacrifice is not shown yet, whatever its admission: the reducer
+    /// counts it in the gap file, so this says whether the answer was read.
+    pub(super) fn offer_answer(
+        &mut self,
+        answer: &Admitted<OfferAnswer>,
+        news: &mut Changes,
+    ) -> bool {
+        if matches!(answer.event, OfferAnswer::SacrificeRefused { .. }) {
+            return false;
+        }
+        let Some(event) = self.admitted(answer, news) else {
+            return true;
+        };
+        let (offer_id, notice) = match event {
+            OfferAnswer::DuelRefused { offer_id, reason } => (
+                offer_id,
+                Notice::Duel(DuelNotice::AnswerRefused(reason.clone())),
+            ),
+            OfferAnswer::ResurrectionRefused { offer_id, reason } => {
+                (offer_id, Notice::ResurrectionRefused(reason.clone()))
+            }
+            OfferAnswer::TranslocateRefused { offer_id, reason } => {
+                (offer_id, Notice::TranslocateRefused(reason.clone()))
+            }
+            OfferAnswer::SacrificeRefused { .. } => return false,
+        };
+        self.consents.refused(*offer_id);
+        news.notices.push(notice);
+        true
     }
 }
 

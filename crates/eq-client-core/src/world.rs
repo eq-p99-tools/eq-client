@@ -15,6 +15,7 @@ mod camping;
 mod casting;
 mod changes;
 mod character;
+mod consents;
 mod control;
 mod gem_timing;
 mod group;
@@ -65,12 +66,9 @@ use crate::{
     BookActionStatus, CharacterChoice, Death, PlayerState, PostureState, SpawnState, SpellBook,
     WorldEvent, WorldUpdate, ZoneOffer,
     buffs::BuffTracker,
-    confirmations::{ConsentClosure, ConsentId, ConsentKind, ConsentOffer, TranslocateOffer},
+    confirmations::{ConsentClosure, ConsentId, ConsentKind},
     inventory::Inventory,
-    resurrection::ResurrectionOffer,
 };
-use eq_network_game::confirmations::OfferAnswer;
-use eq_network_game::stamp::Admitted;
 use std::{collections::BTreeMap, time::Instant};
 
 /// Own lifecycle knowledge; bind-only knowledge never manufactures packet details.
@@ -377,15 +375,9 @@ pub struct ClientWorld {
     same_zone_relocation: Option<(u64, crate::SameZoneRelocation)>,
     last_local_pad: Option<crate::LocalPadCrossing>,
     pending_local_pad: Option<crate::LocalPadCrossing>,
-    /// The resurrection offered and not yet answered.
-    resurrection: Option<ConsentOffer<ResurrectionOffer>>,
-    /// The translocate offered and not yet answered.
-    translocate: Option<ConsentOffer<TranslocateOffer>>,
-    /// The challenge to a duel waiting for the player's answer.
-    duel: Option<crate::socials::DuelQuestion>,
-    /// The session's last reported disposition of a consent prompt.
-    last_consent_close: Option<(ConsentId, ConsentClosure)>,
-    last_consent_refusal: Option<ConsentId>,
+    /// The questions that wait for the player's consent, and the session's
+    /// last word on them.
+    consents: consents::Consents,
     popup: Option<crate::popups::PopupOffer>,
     popup_serial: u64,
     player_inspection: Option<crate::inspection::PlayerInspection>,
@@ -671,17 +663,7 @@ impl ClientWorld {
     /// Dismisses the exact prompt whose answer the front end queued.
     /// The worker's disposition and the server's result arrive separately.
     pub fn dismiss_consent(&mut self, id: ConsentId) {
-        match id.kind {
-            ConsentKind::Resurrection => {
-                let _ = self.resurrection.take_if(|current| current.id == id);
-            }
-            ConsentKind::Translocate => {
-                let _ = self.translocate.take_if(|current| current.id == id);
-            }
-            ConsentKind::Duel => {
-                let _ = self.duel.take_if(|current| current.id == id);
-            }
-        }
+        self.consents.dismiss(id);
     }
 
     /// The titles and suffixes the player may choose from, as the latest
@@ -996,7 +978,6 @@ impl ClientWorld {
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
-            | WorldEvent::OfferAnswer(Admitted { event: OfferAnswer::SacrificeRefused { .. }, .. })
             | WorldEvent::BecameCorpse { .. }
             | WorldEvent::SkillReset(_)
             | WorldEvent::Effect(_)
@@ -1402,31 +1383,28 @@ impl ClientWorld {
             WorldEvent::GuildAnswer(answer) => self.guild_answer(answer, news),
             WorldEvent::Resurrection(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
-                    self.resurrection = Some(offer.clone());
+                    self.consents.offer_resurrection(offer);
                 } else {
                     news.ignored = true;
                 }
             }
             WorldEvent::TranslocateOffer(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
-                    self.translocate = Some(offer.clone());
+                    self.consents.offer_translocate(offer);
                 } else {
                     news.ignored = true;
                 }
             }
             WorldEvent::DuelOffer(question) => {
                 if self.in_world() && self.session_id == Some(question.id.session_id) {
-                    self.duel = Some(*question);
+                    self.consents.challenge(*question);
                 } else {
                     news.ignored = true;
                 }
             }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::DuelRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices.push(Notice::Duel(DuelNotice::AnswerRefused(reason.clone())));
-                } else {
-                    news.ignored = true;
+            WorldEvent::OfferAnswer(answer) => {
+                if !self.offer_answer(answer, news) {
+                    news.unshown = crate::gaps::variant_name(event);
                 }
             }
             WorldEvent::Duel(update) => self.duel_news(*update, news),
@@ -1489,8 +1467,7 @@ impl ClientWorld {
             }
             WorldEvent::ConsentClosed { id, closure } => {
                 if self.session_id == Some(id.session_id) {
-                    self.dismiss_consent(*id);
-                    self.last_consent_close = Some((*id, *closure));
+                    self.consents.closed(*id, *closure);
                     // A duel's question has no prompt yet (the duel slice), so
                     // its end says nothing, as before the repin (6.561).
                     let prompted = match id.kind {
@@ -1500,23 +1477,6 @@ impl ClientWorld {
                     if *closure == ConsentClosure::Expired && prompted {
                         news.notices.push(Notice::ConsentExpired(id.kind));
                     }
-                } else {
-                    news.ignored = true;
-                }
-            }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::ResurrectionRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices
-                        .push(Notice::ResurrectionRefused(reason.clone()));
-                } else {
-                    news.ignored = true;
-                }
-            }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::TranslocateRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices.push(Notice::TranslocateRefused(reason.clone()));
                 } else {
                     news.ignored = true;
                 }
@@ -1879,9 +1839,7 @@ impl ClientWorld {
         self.target = Target::default();
         self.motion = None;
         self.reading = None;
-        self.resurrection = None;
-        self.translocate = None;
-        self.duel = None;
+        self.consents.withdraw();
         self.popup = None;
         self.player_inspection = None;
         self.reset_guild(reason);
@@ -2000,7 +1958,7 @@ impl ClientWorld {
         self.point_purchases = crate::purchases::State::default();
         self.liquid_hazards = LiquidHazardInputs::default();
         self.characters = None;
-        self.last_consent_refusal = None;
+        self.consents.forget_refusal();
         self.items = ItemCache::default();
         self.pending_transfer = None;
         self.same_zone_relocation = None;
