@@ -5,6 +5,7 @@ use super::*;
 use crate::camera::{self, MouseAim, MouseLook};
 use bevy::{ecs::system::RunSystemOnce, input::mouse::MouseMotion, window::WindowFocused};
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition, qol::Fix};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 #[derive(Clone, Copy)]
 struct View {
@@ -104,15 +105,17 @@ pub(super) fn scene(locked: bool, delay: u32) -> Scene {
         let request_id = online.world().next_target_request() - 1;
         crate::online::testing::news(
             &mut online,
-            [WorldEvent::TargetChanged {
+            [WorldEvent::TargetAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                state: eq_network_game::targets::TargetState {
-                    revision: 1,
-                    spawn_id: Some(5),
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id,
+                    state: eq_network_game::targets::TargetState {
+                        revision: 1,
+                        spawn_id: Some(5),
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
     }
     scene

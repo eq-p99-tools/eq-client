@@ -2,6 +2,7 @@ use super::*;
 use crate::online::testing;
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition};
 use eq_client_core::{reports::ReportCommand, stamp::Stamped};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 /// An admitted Titanium world: the player (7) stands at a place with
 /// fractions, and an NPC (20) is in the zone. The player targets `target`.
@@ -22,15 +23,17 @@ fn world(target: Option<u16>) -> (OnlineState, crate::outbox::Stamp) {
     testing::spawns(&mut online, vec![guard]);
     testing::news(
         &mut online,
-        [WorldEvent::TargetChanged {
+        [WorldEvent::TargetAnswer(Admitted {
             session_id: 5,
-            request_id: 0,
-            state: eq_client_core::targets::TargetState {
-                revision: 1,
-                spawn_id: target,
-                available: true,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: eq_client_core::targets::TargetState {
+                    revision: 1,
+                    spawn_id: target,
+                    available: true,
+                },
             },
-        }],
+        })],
     );
     let (sender, _receiver) = std::sync::mpsc::sync_channel(4);
     let stamp = crate::outbox::Outbox::new(Some(sender))

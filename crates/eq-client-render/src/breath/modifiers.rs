@@ -340,6 +340,7 @@ pub(super) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 
     #[test]
     fn profile_resist_and_maximum_hp_require_received_inputs() {
@@ -364,12 +365,14 @@ mod tests {
         testing::admit(&mut online, 5, player.clone());
         testing::news(
             &mut online,
-            [WorldEvent::AlternateAdvancement {
+            [WorldEvent::AdvancementAnswer(Admitted {
                 session_id: 5,
-                updates: vec![eq_client_core::alternate_advancement::Update::Selections(
-                    Some(Vec::new()),
-                )],
-            }],
+                event: AdvancementAnswer::Updated {
+                    updates: vec![eq_client_core::alternate_advancement::Update::Selections(
+                        Some(Vec::new()),
+                    )],
+                },
+            })],
         );
         assert!(matches!(
             read(online.world(), &spells, &player, Need::Heat),
@@ -402,12 +405,14 @@ mod tests {
             .has_alternate_advancement = true;
         testing::news(
             &mut online,
-            [WorldEvent::AlternateAdvancement {
+            [WorldEvent::AdvancementAnswer(Admitted {
                 session_id: 5,
-                updates: vec![eq_client_core::alternate_advancement::Update::Selections(
-                    None,
-                )],
-            }],
+                event: AdvancementAnswer::Updated {
+                    updates: vec![eq_client_core::alternate_advancement::Update::Selections(
+                        None,
+                    )],
+                },
+            })],
         );
         assert!(matches!(
             read(online.world(), &spells, &player, Need::Air),
@@ -472,12 +477,14 @@ mod tests {
         testing::admit(&mut online, 5, player.clone());
         testing::news(
             &mut online,
-            [WorldEvent::AlternateAdvancement {
+            [WorldEvent::AdvancementAnswer(Admitted {
                 session_id: 5,
-                updates: vec![eq_client_core::alternate_advancement::Update::Selections(
-                    Some(Vec::new()),
-                )],
-            }],
+                event: AdvancementAnswer::Updated {
+                    updates: vec![eq_client_core::alternate_advancement::Update::Selections(
+                        Some(Vec::new()),
+                    )],
+                },
+            })],
         );
         testing::buffs(&mut online, std::collections::BTreeMap::new());
         let mut item = crate::preview::items().remove(0);

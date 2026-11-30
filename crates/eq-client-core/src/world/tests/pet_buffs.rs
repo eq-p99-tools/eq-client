@@ -1,5 +1,7 @@
 use super::*;
 use crate::pets::{PetBuff, PetBuffs, PetIdentity};
+use eq_network_game::pets::PetAnswer;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 use std::time::Duration;
 
 fn at(world: &mut ClientWorld, event: WorldEvent, now: Instant) {
@@ -34,10 +36,10 @@ fn the_latest_early_snapshot_survives_first_spawn_and_ownership() {
     game(&mut world, snapshot(6, 21));
     game(
         &mut world,
-        WorldEvent::OwnPet {
+        WorldEvent::PetAnswer(Admitted {
             session_id: 1,
-            pet: None,
-        },
+            event: PetAnswer::Own { pet: None },
+        }),
     );
     game(&mut world, appears(6, None));
     connection(&mut world, true, false);
@@ -52,13 +54,15 @@ fn the_latest_early_snapshot_survives_first_spawn_and_ownership() {
     assert_eq!(buff(&world), Some((6, 21)));
     game(
         &mut world,
-        WorldEvent::OwnPet {
+        WorldEvent::PetAnswer(Admitted {
             session_id: 1,
-            pet: Some(PetIdentity {
-                spawn_id: 6,
-                revision: 1,
-            }),
-        },
+            event: PetAnswer::Own {
+                pet: Some(PetIdentity {
+                    spawn_id: 6,
+                    revision: 1,
+                }),
+            },
+        }),
     );
     assert_eq!(buff(&world), Some((6, 21)));
     game(
@@ -152,13 +156,15 @@ fn confirming_a_different_pet_discards_an_incompatible_early_snapshot() {
     at(&mut world, snapshot(6, 21), now);
     at(
         &mut world,
-        WorldEvent::OwnPet {
+        WorldEvent::PetAnswer(Admitted {
             session_id: 1,
-            pet: Some(PetIdentity {
-                spawn_id: 7,
-                revision: 1,
-            }),
-        },
+            event: PetAnswer::Own {
+                pet: Some(PetIdentity {
+                    spawn_id: 7,
+                    revision: 1,
+                }),
+            },
+        }),
         now,
     );
     assert_eq!(buff(&world), Some((7, 20)));
@@ -232,10 +238,12 @@ fn early_snapshots_do_not_survive_reset_or_cross_admissions() {
     game(&mut world, snapshot(6, 21));
     game(
         &mut world,
-        WorldEvent::ZoneTransferRejected {
+        WorldEvent::ZoningAnswer(Admitted {
             session_id: 1,
-            reason: ZoneRejection::Cancelled,
-        },
+            event: ZoningAnswer::TransferRejected {
+                reason: ZoneRejection::Cancelled,
+            },
+        }),
     );
     game(&mut world, appears(6, Some(9)));
     assert_eq!(buff(&world), None);
@@ -249,7 +257,13 @@ fn early_snapshots_do_not_survive_reset_or_cross_admissions() {
     assert_eq!(buff(&world), None);
 
     game(&mut world, snapshot(8, 24));
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     game(&mut world, snapshot(8, 25));
     game(&mut world, entered(2));
     connection(&mut world, true, false);

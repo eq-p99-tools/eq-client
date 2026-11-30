@@ -285,8 +285,10 @@ pub(crate) fn tell(
 mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
+    use eq_client_core::movement::MotionAnswer;
     use eq_client_core::stamp::Stamped;
     use eq_client_core::{WorldEvent, WorldUpdate, ZoneOffer, ZoneRejection, options::Level};
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
     use std::sync::{Mutex, mpsc};
 
     fn set_run_speed(app: &mut App, percent: u16) {
@@ -344,11 +346,13 @@ mod tests {
         ));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert!(
@@ -419,10 +423,12 @@ mod tests {
                 to_bind: false,
                 solicited: true,
             }),
-            WorldEvent::ZoneTransferRejected {
+            WorldEvent::ZoningAnswer(Admitted {
                 session_id,
-                reason: ZoneRejection::Cancelled,
-            },
+                event: ZoningAnswer::TransferRejected {
+                    reason: ZoneRejection::Cancelled,
+                },
+            }),
         ]
     }
 
@@ -455,20 +461,26 @@ mod tests {
         app.update();
         let (original, wanted) = option_command();
         assert!(wanted.fly);
-        let applied = |request_id| WorldEvent::MovementOptionsApplied {
-            session_id: 1,
-            request_id,
-            options: wanted,
+        let applied = |request_id| {
+            WorldEvent::MotionAnswer(Admitted {
+                session_id: 1,
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options: wanted,
+                },
+            })
         };
         let original_reply = || {
             if applied_before_transfer {
                 applied(original)
             } else {
-                WorldEvent::MovementOptionsRefused {
+                WorldEvent::MotionAnswer(Admitted {
                     session_id: 1,
-                    request_id: original,
-                    reason: "Changing zones".into(),
-                }
+                    event: MotionAnswer::OptionsRefused {
+                        request_id: original,
+                        reason: "Changing zones".into(),
+                    },
+                })
             }
         };
         let [offer, rejected] = refused_transfer(1);
@@ -628,10 +640,14 @@ mod tests {
         assert_eq!(report["waiting_for_policy"], true);
         assert!(report["applied"].is_null());
 
-        let applied = |session_id, request_id, options| WorldEvent::MovementOptionsApplied {
-            session_id,
-            request_id,
-            options,
+        let applied = |session_id, request_id, options| {
+            WorldEvent::MotionAnswer(Admitted {
+                session_id,
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })
         };
         for feedback in [applied(1, original, fly), applied(2, replacement, normal)] {
             testing::news(&mut online, [feedback]);
@@ -641,11 +657,13 @@ mod tests {
         }
         testing::news(
             &mut online,
-            [WorldEvent::MovementOptionsRefused {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                request_id: replacement,
-                reason: "Expired".into(),
-            }],
+                event: MotionAnswer::OptionsRefused {
+                    request_id: replacement,
+                    reason: "Expired".into(),
+                },
+            })],
         );
         sync.tell(online.world(), &outbox, normal, deadline);
         assert_eq!(sync.usable(Some(1), normal), None);
@@ -702,11 +720,13 @@ mod tests {
         let acknowledge = |online: &mut OnlineState, request_id, options| {
             testing::news(
                 online,
-                [WorldEvent::MovementOptionsApplied {
+                [WorldEvent::MotionAnswer(Admitted {
                     session_id: 1,
-                    request_id,
-                    options,
-                }],
+                    event: MotionAnswer::OptionsApplied {
+                        request_id,
+                        options,
+                    },
+                })],
             );
         };
         let start = Instant::now();
@@ -766,31 +786,37 @@ mod tests {
         assert_eq!(usable(&app, options), Some(normal));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 99,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(usable(&app, options), Some(normal));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                request_id: request_id + 1,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id: request_id + 1,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(usable(&app, options), Some(normal));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsRefused {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                request_id,
-                reason: "Expired".into(),
-            }],
+                event: MotionAnswer::OptionsRefused {
+                    request_id,
+                    reason: "Expired".into(),
+                },
+            })],
         );
         app.update();
         assert_eq!(applied(&app), Some(normal));
@@ -802,11 +828,13 @@ mod tests {
         assert_ne!(retry, request_id);
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                request_id: retry,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id: retry,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(applied(&app), Some(options));

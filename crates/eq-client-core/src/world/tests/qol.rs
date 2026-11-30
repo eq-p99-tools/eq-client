@@ -1,4 +1,5 @@
 use super::*;
+use eq_network_game::{movement::MotionAnswer, stamp::Admitted};
 
 #[test]
 fn movement_policy_feedback_is_local_scoped_and_cannot_grant_speed() {
@@ -10,32 +11,38 @@ fn movement_policy_feedback_is_local_scoped_and_cannot_grant_speed() {
     assert!(
         game(
             &mut world,
-            WorldEvent::MovementOptionsApplied {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 99,
-                request_id: 2,
-                options
-            }
+                event: MotionAnswer::OptionsApplied {
+                    request_id: 2,
+                    options
+                }
+            })
         )
         .ignored
     );
     assert!(world.movement_options_result().is_none());
     game(
         &mut world,
-        WorldEvent::MovementOptionsApplied {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            request_id: 2,
-            options,
-        },
+            event: MotionAnswer::OptionsApplied {
+                request_id: 2,
+                options,
+            },
+        }),
     );
     assert_eq!(world.movement_options_result(), Some(&(2, Ok(options))));
     assert!(world.motion().is_none());
     game(
         &mut world,
-        WorldEvent::MovementOptionsRefused {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            request_id: 3,
-            reason: "Expired".into(),
-        },
+            event: MotionAnswer::OptionsRefused {
+                request_id: 3,
+                reason: "Expired".into(),
+            },
+        }),
     );
     assert_eq!(
         world.movement_options_result(),

@@ -3,6 +3,7 @@ use super::{Chosen, TradeState};
 use crate::outbox::{Outbox, Stamp};
 use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate, world::ClientWorld};
+use eq_client_core::{merchant::MerchantAnswer, stamp::Admitted};
 
 /// A picker is valid only for the selection and replicas it opened against.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -371,12 +372,14 @@ impl TradeState {
             )) => {
                 matches!(pending.chosen, Chosen::Carried(place) if (*slot < 0 || place == *slot) && *quantity <= pending.quantity)
             }
-            WorldUpdate::Game(WorldEvent::MerchantRefused { session_id, .. }) => {
-                *session_id == pending.session
-            }
-            WorldUpdate::Game(WorldEvent::MerchantUnanswered { session_id, .. })
-                if *session_id == pending.session =>
-            {
+            WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
+                session_id,
+                event: MerchantAnswer::Refused { .. },
+            })) => *session_id == pending.session,
+            WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
+                session_id,
+                event: MerchantAnswer::Unanswered { .. },
+            })) if *session_id == pending.session => {
                 if let Some(pending) = self.merchant_pending.as_mut() {
                     pending.unanswered = true;
                 }

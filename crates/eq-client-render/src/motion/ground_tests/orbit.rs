@@ -1,5 +1,6 @@
 //! Matched native/authored input, accepted path, and local lock lifecycle.
 use super::*;
+use eq_client_core::{CastAnswer, stamp::Admitted};
 use eq_client_core::{WorldEvent, WorldPosition, qol::Fix};
 
 fn scene(locked: bool, delay: u32) -> Scene {
@@ -414,11 +415,13 @@ fn melee_orbit_typing_casting_and_question_suspensions_do_not_bank_held_strafe()
             }
             1 => crate::online::testing::news(
                 &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
-                [WorldEvent::CastPending {
+                [WorldEvent::CastAnswer(Admitted {
                     session_id: 11,
-                    spell_id: Some(42),
-                    gem: None,
-                }],
+                    event: CastAnswer::Pending {
+                        spell_id: Some(42),
+                        gem: None,
+                    },
+                })],
             ),
             _ => {
                 let mut asked = crate::confirm::Asked::default();
@@ -455,10 +458,10 @@ fn melee_orbit_typing_casting_and_question_suspensions_do_not_bank_held_strafe()
             }
             1 => crate::online::testing::news(
                 &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
-                [WorldEvent::CastCleared {
+                [WorldEvent::CastAnswer(Admitted {
                     session_id: 11,
-                    spell_id: 42,
-                }],
+                    event: CastAnswer::Cleared { spell_id: 42 },
+                })],
             ),
             _ => {
                 scene

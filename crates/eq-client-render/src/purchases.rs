@@ -634,6 +634,7 @@ mod tests {
         options::Options,
         stamp::{Stamp, Stamped},
     };
+    use eq_client_core::{purchases::PurchaseAnswer, stamp::Admitted};
     use std::sync::mpsc::{self, Receiver, TryRecvError};
 
     fn fixture(fast: bool) -> (App, Receiver<ClientCommand>, Entity) {
@@ -642,14 +643,18 @@ mod tests {
         testing::news(
             &mut online,
             [
-                WorldEvent::PointPurchases {
+                WorldEvent::PurchaseAnswer(Admitted {
                     session_id: 9,
-                    update: Update::LeadershipRanks(Some([0; 32])),
-                },
-                WorldEvent::PointPurchases {
+                    event: PurchaseAnswer::Points {
+                        update: Update::LeadershipRanks(Some([0; 32])),
+                    },
+                }),
+                WorldEvent::PurchaseAnswer(Admitted {
                     session_id: 9,
-                    update: Update::LeadershipPoints(Some([5, 10])),
-                },
+                    event: PurchaseAnswer::Points {
+                        update: Update::LeadershipPoints(Some([5, 10])),
+                    },
+                }),
             ],
         );
         let (queue, commands) = mpsc::sync_channel(4);
@@ -731,14 +736,16 @@ mod tests {
         crate::clicks::testing::click(&mut app, offer);
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::PointPurchases {
+            [WorldEvent::PurchaseAnswer(Admitted {
                 session_id: 9,
-                update: Update::LeadershipRank {
-                    ability: 0,
-                    rank: 1,
-                    remaining: 4,
+                event: PurchaseAnswer::Points {
+                    update: Update::LeadershipRank {
+                        ability: 0,
+                        rank: 1,
+                        remaining: 4,
+                    },
                 },
-            }],
+            })],
         );
         app.world_mut().resource_mut::<Asked>().give(true);
         app.update();

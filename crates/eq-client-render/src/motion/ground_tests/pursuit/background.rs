@@ -1,5 +1,7 @@
 //! Background pursuit uses the ordinary admission and packet witnesses.
 use super::*;
+use eq_client_core::control::ControlAnswer;
+use eq_client_core::{CastAnswer, stamp::Admitted};
 
 fn focus(scene: &mut Scene, focused: bool) {
     let world = scene.app.world_mut();
@@ -175,19 +177,23 @@ fn pursuit_6716_background_typing_question_cast_stun_and_script_gates_remain() {
             }
             2 => crate::online::testing::news(
                 &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
-                [WorldEvent::CastPending {
+                [WorldEvent::CastAnswer(Admitted {
                     session_id: 11,
-                    spell_id: Some(42),
-                    gem: None,
-                }],
+                    event: CastAnswer::Pending {
+                        spell_id: Some(42),
+                        gem: None,
+                    },
+                })],
             ),
             3 => crate::online::testing::news(
                 &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
-                [WorldEvent::OwnStun {
+                [WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision: 1,
-                    state: eq_client_core::control::StunState::Stunned,
-                }],
+                    event: ControlAnswer::Stun {
+                        revision: 1,
+                        state: eq_client_core::control::StunState::Stunned,
+                    },
+                })],
             ),
             _ => {
                 scene

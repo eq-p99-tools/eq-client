@@ -164,12 +164,14 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
                     .zone_line_at(eq_client_core::render_position(moving.command.position))
                     .is_some()
             );
-            news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
-                session_id: 11,
-                created: moving.stamp.created,
-                position: moving.command.position,
-                refused: None,
-            }))
+            news.send(eq_client_core::WorldUpdate::Game(
+                crate::online::testing::motion_sent(
+                    11,
+                    moving.stamp.created,
+                    moving.command.position,
+                    None,
+                ),
+            ))
             .unwrap();
             app.world_mut().resource_mut::<motion::Controls>().test_now =
                 Some(now + Duration::from_millis(200));

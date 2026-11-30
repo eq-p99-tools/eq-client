@@ -1,5 +1,6 @@
 //! The core forwards local disposition; the requesting front end correlates it.
 use super::*;
+use eq_network_game::{loot::LootAnswer, stamp::Admitted};
 
 #[test]
 fn received_titanium_loot_close_clears_the_target_only_while_a_loot_lease_exists() {
@@ -72,12 +73,14 @@ fn loot_request_results_retain_original_context_without_changing_world_authority
         ] {
             let changes = game(
                 &mut world,
-                WorldEvent::LootRequest {
+                WorldEvent::LootAnswer(Admitted {
                     session_id: 1,
-                    created,
-                    request,
-                    status: status.clone(),
-                },
+                    event: LootAnswer::Request {
+                        created,
+                        request,
+                        status: status.clone(),
+                    },
+                }),
             );
             assert_eq!(
                 changes.replies,
@@ -114,12 +117,14 @@ fn local_loot_results_from_an_earlier_admission_or_disconnected_session_are_igno
         ] {
             let changes = game(
                 &mut world,
-                WorldEvent::LootRequest {
+                WorldEvent::LootAnswer(Admitted {
                     session_id,
-                    created: None,
-                    request,
-                    status: LootRequestStatus::Refused("Old refusal".into()),
-                },
+                    event: LootAnswer::Request {
+                        created: None,
+                        request,
+                        status: LootRequestStatus::Refused("Old refusal".into()),
+                    },
+                }),
             );
             assert!(changes.ignored);
             assert!(changes.replies.is_empty() && changes.notices.is_empty());

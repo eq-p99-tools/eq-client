@@ -8,6 +8,7 @@ use crate::{
 use eq_client_core::inventory::InventoryCommand;
 use eq_client_core::items::ItemCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, books::Book};
+use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
 use eq_client_core::{poisons::PoisonCommand, stamp::Stamp, stamp::Stamped};
 
 fn online(reading: bool) -> OnlineState {
@@ -184,13 +185,15 @@ fn queued_readable_projection_and_stale_inventory_do_not_submit_reads() {
         .unwrap();
     testing::news(
         &mut online,
-        [WorldEvent::InventoryAction {
+        [WorldEvent::InventoryAnswer(Admitted {
             session_id: request.stamp.session_id,
-            revision: request.command.revision,
-            sequence: request.command.sequence,
-            update: Some(update),
-            error: None,
-        }],
+            event: InventoryAnswer::Action {
+                revision: request.command.revision,
+                sequence: request.command.sequence,
+                update: Some(update),
+                error: None,
+            },
+        })],
     );
     assert!(!online.world().inventory_moves_pending());
     testing::inventory(&mut online, InventoryUpdate::Invalidated);

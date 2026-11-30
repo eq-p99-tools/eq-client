@@ -1,10 +1,13 @@
 use super::*;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 
 fn zones(session_id: u64, entries: &[(u32, u16)]) -> WorldEvent {
-    WorldEvent::ZoneLineZones {
+    WorldEvent::ZoningAnswer(Admitted {
         session_id,
-        zones: entries.iter().copied().collect(),
-    }
+        event: ZoningAnswer::LineZones {
+            zones: entries.iter().copied().collect(),
+        },
+    })
 }
 
 #[test]

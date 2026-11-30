@@ -2,6 +2,7 @@
 use super::*;
 use eq_client_assets::regions::{RegionKind, ZoneRegions};
 use eq_client_core::stamp::Stamped;
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_network_game::movement::{SpeedState, titanium_speeds};
 use std::sync::mpsc;
 
@@ -192,12 +193,14 @@ impl Native {
         };
         self.news
             .send(eq_client_core::WorldUpdate::Game(
-                eq_client_core::WorldEvent::MotionSent {
+                eq_client_core::WorldEvent::MotionAnswer(Admitted {
                     session_id: request.stamp.session_id,
-                    created: request.stamp.created,
-                    position,
-                    refused: refused.then(|| "fixture translation refusal".into()),
-                },
+                    event: MotionAnswer::Sent {
+                        created: request.stamp.created,
+                        position,
+                        refused: refused.then(|| "fixture translation refusal".into()),
+                    },
+                }),
             ))
             .unwrap();
     }

@@ -2,6 +2,7 @@
 use super::*;
 use eq_client_core::StepCommand;
 use eq_client_core::{combat::CombatCommand, stamp::Stamped};
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use std::collections::VecDeque;
 
 const RUN: f32 = 29.866_667;
@@ -137,12 +138,16 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
             maximum_arrival_rate =
                 maximum_arrival_rate.max(distance / now.duration_since(last_arrival).as_secs_f32());
             last_arrival = now;
-            news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
-                session_id: 11,
-                created: request.stamp.created,
-                position: request.command.position,
-                refused: None,
-            }))
+            news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionAnswer(
+                Admitted {
+                    session_id: 11,
+                    event: MotionAnswer::Sent {
+                        created: request.stamp.created,
+                        position: request.command.position,
+                        refused: None,
+                    },
+                },
+            )))
             .unwrap();
             app.world_mut().resource_mut::<ReceivedAt>().0 = Some(now);
         }

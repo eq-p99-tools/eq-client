@@ -1,5 +1,7 @@
 use super::*;
 use crate::buffs::cancel::{Progress, Update};
+use eq_network_game::disciplines::DisciplineAnswer;
+use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
 
 fn report(session_id: u64, progress: Progress) -> WorldEvent {
     WorldEvent::BuffCancellation(Update {
@@ -17,7 +19,12 @@ fn staged_discipline_state_leaves_a_profile_buff_cancellable() {
 
     for state in [Active::Titanium(4499), Active::Inactive] {
         let mut world = admitted();
-        let staged = |session_id| WorldEvent::DisciplineAdmission { session_id, state };
+        let staged = |session_id| {
+            WorldEvent::DisciplineAnswer(Admitted {
+                session_id,
+                event: DisciplineAnswer::Admission { state },
+            })
+        };
         assert!(game(&mut world, staged(2)).ignored);
         assert_eq!(world.casting().active_discipline(), Active::Unknown);
         game(&mut world, staged(1));
@@ -78,7 +85,13 @@ fn cancellation_reports_are_scoped_progress_and_never_membership_authority() {
         assert_eq!(world.buffs().revision(), 1);
         assert_eq!(news.replies, Vec::<crate::world::Reply>::new());
     }
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     assert!(world.buffs().cancellation().is_none());
     assert!(game(&mut world, report(1, Progress::Submitted)).ignored);
     game(&mut world, entered(3));

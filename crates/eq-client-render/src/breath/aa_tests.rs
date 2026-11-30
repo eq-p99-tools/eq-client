@@ -8,6 +8,7 @@ use eq_client_core::{
     hazards::TitaniumEnvironment,
     inventory::InventoryUpdate,
 };
+use eq_client_core::{alternate_advancement::AdvancementAnswer, stamp::Admitted};
 use std::collections::BTreeMap;
 
 fn fixture() -> OnlineState {
@@ -70,10 +71,12 @@ fn fixture() -> OnlineState {
 fn receive(online: &mut OnlineState, session_id: u64, update: Update) {
     testing::news(
         online,
-        [WorldEvent::AlternateAdvancement {
+        [WorldEvent::AdvancementAnswer(Admitted {
             session_id,
-            updates: vec![update],
-        }],
+            event: AdvancementAnswer::Updated {
+                updates: vec![update],
+            },
+        })],
     );
 }
 

@@ -1380,6 +1380,7 @@ mod tests {
     use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::{SpawnState, WorldPosition};
     use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
+    use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
     #[test]
     fn named_targets_accept_the_shown_or_full_server_name() {
@@ -3627,15 +3628,17 @@ mod tests {
         // automatic clear packet from input and no borrowed entity HP.
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::TargetChanged {
+            [eq_client_core::WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id: 0,
-                state: eq_client_core::targets::TargetState {
-                    revision: 2,
-                    spawn_id: Some(99),
-                    available: false,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: eq_client_core::targets::TargetState {
+                        revision: 2,
+                        spawn_id: Some(99),
+                        available: false,
+                    },
                 },
-            }],
+            })],
         );
         app.update();
         assert_eq!(
@@ -3654,15 +3657,17 @@ mod tests {
         assert!(rx.try_recv().is_err());
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
-            [eq_client_core::WorldEvent::TargetChanged {
+            [eq_client_core::WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id: 0,
-                state: eq_client_core::targets::TargetState {
-                    revision: 3,
-                    spawn_id: None,
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: eq_client_core::targets::TargetState {
+                        revision: 3,
+                        spawn_id: None,
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
         app.update();
         assert_eq!(app.world().get::<Text>(label).unwrap().0, "No target");

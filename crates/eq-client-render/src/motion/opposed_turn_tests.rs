@@ -1,6 +1,7 @@
 //! Ordinary input, coordinate-frame and conservative clipping controls.
 use super::*;
 use eq_client_assets::regions::{RegionKind, ZoneRegions};
+use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_network_game::movement::{SwimControl, SwimControls, SwimInput, water};
 
 #[derive(Default, Debug)]
@@ -67,19 +68,21 @@ fn scene_with_receipt(slope: bool, pitch: f32, receipt: bool) -> (Native, Motion
     let grant = f.app.world().resource::<Controls>().speeds();
     news(
         &f,
-        eq_client_core::WorldEvent::MotionState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            units_per_second: grant.units_per_second,
-            backward_units_per_second: grant.backward_units_per_second,
-            walk_units_per_second: grant.walk_units_per_second,
-            strafe_units_per_second: grant.strafe_units_per_second,
-            strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
-            swim_backward_units_per_second: grant.swim_backward_units_per_second,
-            swim: grant.swim,
-            diagonal: grant.diagonal,
-            falls: true,
-            jump_factor: grant.jump_factor,
-        },
+            event: MotionAnswer::State {
+                units_per_second: grant.units_per_second,
+                backward_units_per_second: grant.backward_units_per_second,
+                walk_units_per_second: grant.walk_units_per_second,
+                strafe_units_per_second: grant.strafe_units_per_second,
+                strafe_walk_units_per_second: grant.strafe_walk_units_per_second,
+                swim_backward_units_per_second: grant.swim_backward_units_per_second,
+                swim: grant.swim,
+                diagonal: grant.diagonal,
+                falls: true,
+                jump_factor: grant.jump_factor,
+            },
+        }),
     );
     let session = owner(&f);
     if receipt {
@@ -159,18 +162,22 @@ fn answer(
         out.path_xyz += f64::from(horizontal.hypot(after.z - before.z));
     }
     [
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: request.stamp.created,
-            position: session.position(),
-            refused,
-        },
-        eq_client_core::WorldEvent::SwimState {
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: session.position(),
+                refused,
+            },
+        }),
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: request.stamp.session_id,
-            created: Some(request.stamp.created),
-            position: session.position(),
-            basis: session.swim_basis(),
-        },
+            event: MotionAnswer::Swim {
+                created: Some(request.stamp.created),
+                position: session.position(),
+                basis: session.swim_basis(),
+            },
+        }),
     ]
 }
 
@@ -840,21 +847,25 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
     );
     news(
         &f,
-        eq_client_core::WorldEvent::MotionSent {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: request.stamp.created,
-            position: retained,
-            refused: Some("test withdrawn grant".into()),
-        },
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position: retained,
+                refused: Some("test withdrawn grant".into()),
+            },
+        }),
     );
     news(
         &f,
-        eq_client_core::WorldEvent::SwimState {
+        eq_client_core::WorldEvent::MotionAnswer(Admitted {
             session_id: 11,
-            created: Some(request.stamp.created),
-            position: retained,
-            basis: None,
-        },
+            event: MotionAnswer::Swim {
+                created: Some(request.stamp.created),
+                position: retained,
+                basis: None,
+            },
+        }),
     );
     frame(&mut f, &mut session);
     assert!(

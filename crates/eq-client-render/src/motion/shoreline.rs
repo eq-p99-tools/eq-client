@@ -292,6 +292,7 @@ mod tests {
     use super::*;
     use eq_client_core::StepCommand;
     use eq_client_core::movement::{Liquid, Liquids};
+    use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
     use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -514,12 +515,14 @@ mod tests {
             .unwrap();
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [WorldEvent::MotionSent {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: stamp,
-                position: swim.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: stamp,
+                    position: swim.command.position,
+                    refused: None,
+                },
+            })],
         );
         {
             let world = app.world_mut();
@@ -559,12 +562,14 @@ mod tests {
             .unwrap();
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [WorldEvent::MotionSent {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: boost_stamp,
-                position: boost.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: boost_stamp,
+                    position: boost.command.position,
+                    refused: None,
+                },
+            })],
         );
         {
             let mut controls = app.world_mut().resource_mut::<Controls>();

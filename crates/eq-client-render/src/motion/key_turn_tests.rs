@@ -171,12 +171,12 @@ impl Rig {
             let (_, request, position, refused) = self.replies.pop_front().unwrap();
             self.refused_results += usize::from(refused.is_some());
             self.news
-                .send(WorldUpdate::Game(WorldEvent::MotionSent {
-                    session_id: request.stamp.session_id,
-                    created: request.stamp.created,
+                .send(WorldUpdate::Game(crate::online::testing::motion_sent(
+                    request.stamp.session_id,
+                    request.stamp.created,
                     position,
                     refused,
-                }))
+                )))
                 .unwrap();
         }
         self.app.world_mut().resource_mut::<Controls>().test_now = Some(now);
@@ -419,12 +419,12 @@ fn turn_release_a_server_correction_replaces_the_frozen_keyboard_facing() {
         // delivery only. Deliver them before the later authoritative placement.
         while let Some((_, request, position, refused)) = rig.replies.pop_front() {
             rig.news
-                .send(WorldUpdate::Game(WorldEvent::MotionSent {
-                    session_id: request.stamp.session_id,
-                    created: request.stamp.created,
+                .send(WorldUpdate::Game(crate::online::testing::motion_sent(
+                    request.stamp.session_id,
+                    request.stamp.created,
                     position,
                     refused,
-                }))
+                )))
                 .unwrap();
         }
         let correction = world_position([20., 3., -40.], 73.25);

@@ -730,6 +730,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
     use eq_client_core::WorldEvent;
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
     use std::time::Duration;
 
     fn app(online: bool) -> App {
@@ -874,10 +875,12 @@ mod tests {
         assert!(after(&mut app, 0.0));
         testing::news(
             &mut online(&mut app),
-            [WorldEvent::ZoneTransferRejected {
+            [WorldEvent::ZoningAnswer(Admitted {
                 session_id: 1,
-                reason: eq_client_core::ZoneRejection::Server(0),
-            }],
+                event: ZoningAnswer::TransferRejected {
+                    reason: eq_client_core::ZoneRejection::Server(0),
+                },
+            })],
         );
         assert!(!after(&mut app, 0.0));
         // Camped, character select has its own cover.

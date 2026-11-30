@@ -235,6 +235,7 @@ pub(crate) fn remember(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 
     fn profile(world: &str, character: &str) -> profile_files::CharacterProfile {
         profile_files::CharacterProfile {
@@ -451,12 +452,14 @@ mod tests {
         testing::admit(&mut online, 2, player);
         testing::news(
             &mut online,
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                created: Instant::now(),
-                position: WorldPosition::default(),
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: Instant::now(),
+                    position: WorldPosition::default(),
+                    refused: None,
+                },
+            })],
         );
         assert_eq!(
             current(&online, &front, Some(&scene)).unwrap().1.position.x,

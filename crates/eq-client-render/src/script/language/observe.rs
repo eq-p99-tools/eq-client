@@ -624,6 +624,7 @@ mod tests {
         combat::{ConColor, Consideration},
         targets::TargetState,
     };
+    use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
     const PLAYER: u16 = 7;
     const TARGET: u16 = 42;
@@ -836,15 +837,17 @@ mod tests {
         // The server's answer to a selection, as the target window takes it.
         session::news(
             &mut online,
-            [WorldEvent::TargetChanged {
+            [WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id: 0,
-                state: TargetState {
-                    revision: 1,
-                    spawn_id: Some(TARGET),
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: TargetState {
+                        revision: 1,
+                        spawn_id: Some(TARGET),
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
         session::news(
             &mut online,

@@ -3,6 +3,8 @@ use crate::{
     online::{OnlineState, testing},
     spellbook::SpellNames,
 };
+use eq_client_core::control::ControlAnswer;
+use eq_client_core::{CastAnswer, stamp::Admitted};
 use eq_client_core::{CastCommand, stamp::Stamped};
 use eq_client_core::{
     SpellUpdate, WorldEvent,
@@ -71,11 +73,13 @@ pub(crate) fn news(online: &mut OnlineState, event: WorldEvent, now: Instant, na
 pub(crate) fn completed(online: &mut OnlineState, at: Instant, names: &SpellNames) {
     news(
         online,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 8,
-            spell_id: Some(73),
-            gem: Some(0),
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(73),
+                gem: Some(0),
+            },
+        }),
         at.checked_sub(Duration::from_secs(4)).unwrap(),
         names,
     );
@@ -91,11 +95,13 @@ pub(crate) fn completed(online: &mut OnlineState, at: Instant, names: &SpellName
     );
     news(
         online,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 8,
-            spell_id: None,
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: None,
+                gem: None,
+            },
+        }),
         at,
         names,
     );
@@ -164,11 +170,13 @@ fn p99_normal_requests_block_at_5999_admit_at_6000_and_send_once_while_pending()
     ));
     news(
         &mut online,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 8,
-            spell_id: Some(73),
-            gem: Some(0),
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(73),
+                gem: Some(0),
+            },
+        }),
         boundary,
         &names,
     );
@@ -189,11 +197,13 @@ fn p99_normal_b_press_is_available_after_a_completion_but_not_during_real_cast()
     let mut online = admitted(start, &names);
     news(
         &mut online,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 8,
-            spell_id: Some(73),
-            gem: Some(0),
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(73),
+                gem: Some(0),
+            },
+        }),
         start,
         &names,
     );
@@ -246,22 +256,26 @@ fn p99_normal_b_press_is_available_after_a_completion_but_not_during_real_cast()
     );
     news(
         &mut online,
-        WorldEvent::OwnStun {
+        WorldEvent::ControlAnswer(Admitted {
             session_id: 8,
-            revision: 1,
-            state: eq_client_core::control::StunState::Stunned,
-        },
+            event: ControlAnswer::Stun {
+                revision: 1,
+                state: eq_client_core::control::StunState::Stunned,
+            },
+        }),
         at,
         &names,
     );
     assert!(check(&online, at).is_err());
     news(
         &mut online,
-        WorldEvent::OwnStun {
+        WorldEvent::ControlAnswer(Admitted {
             session_id: 8,
-            revision: 2,
-            state: eq_client_core::control::StunState::Clear,
-        },
+            event: ControlAnswer::Stun {
+                revision: 2,
+                state: eq_client_core::control::StunState::Clear,
+            },
+        }),
         at,
         &names,
     );

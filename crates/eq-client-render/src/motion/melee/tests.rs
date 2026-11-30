@@ -4,8 +4,10 @@ use crate::{
     online::{OnlineState, testing},
 };
 use eq_client_core::StepCommand;
+use eq_client_core::movement::MotionAnswer;
 use eq_client_core::{ClientCommand, SpawnState, WorldEvent, qol::Fix};
 use eq_client_core::{combat::CombatCommand, stamp::Stamped};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 mod cadence;
 mod lock;
@@ -32,15 +34,17 @@ fn select(online: &mut OnlineState, revision: u64) {
     let request_id = online.world().next_target_request() - 1;
     testing::news(
         online,
-        [WorldEvent::TargetChanged {
+        [WorldEvent::TargetAnswer(Admitted {
             session_id: 11,
-            request_id,
-            state: eq_network_game::targets::TargetState {
-                revision,
-                spawn_id: Some(5),
-                available: true,
+            event: TargetAnswer::Changed {
+                request_id,
+                state: eq_network_game::targets::TargetState {
+                    revision,
+                    spawn_id: Some(5),
+                    available: true,
+                },
             },
-        }],
+        })],
     );
 }
 
@@ -250,15 +254,17 @@ fn melee_target_change_pauses_until_the_new_current_target_is_authoritative() {
     let request_id = online.world().next_target_request() - 1;
     testing::news(
         &mut online,
-        [WorldEvent::TargetChanged {
+        [WorldEvent::TargetAnswer(Admitted {
             session_id: 11,
-            request_id,
-            state: eq_network_game::targets::TargetState {
-                revision: 2,
-                spawn_id: Some(6),
-                available: true,
+            event: TargetAnswer::Changed {
+                request_id,
+                state: eq_network_game::targets::TargetState {
+                    revision: 2,
+                    spawn_id: Some(6),
+                    available: true,
+                },
             },
-        }],
+        })],
     );
     let turning = assist
         .step(online.world(), &floor, &online.regions, &body, now)
@@ -648,27 +654,33 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
         let first = moves(&rx)
             .pop()
             .expect("normal attack press starts bounded positioning");
-        news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
-            session_id: 11,
-            created: first.stamp.created,
-            position: first.command.position,
-            refused: None,
-        }))
+        news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionAnswer(
+            Admitted {
+                session_id: 11,
+                event: MotionAnswer::Sent {
+                    created: first.stamp.created,
+                    position: first.command.position,
+                    refused: None,
+                },
+            },
+        )))
         .unwrap();
         latency_tests::key(&mut app, KeyCode::F10, false);
         match reason {
             0 => news
-                .send(eq_client_core::WorldUpdate::Game(
-                    WorldEvent::TargetChanged {
+                .send(eq_client_core::WorldUpdate::Game(WorldEvent::TargetAnswer(
+                    Admitted {
                         session_id: 11,
-                        request_id: 0,
-                        state: eq_network_game::targets::TargetState {
-                            revision: 2,
-                            spawn_id: None,
-                            available: true,
+                        event: TargetAnswer::Changed {
+                            request_id: 0,
+                            state: eq_network_game::targets::TargetState {
+                                revision: 2,
+                                spawn_id: None,
+                                available: true,
+                            },
                         },
                     },
-                ))
+                )))
                 .unwrap(),
             1 => latency_tests::key(&mut app, KeyCode::F10, true),
             2 => news

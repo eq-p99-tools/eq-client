@@ -139,6 +139,7 @@ impl Heat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
     use std::time::Duration;
 
     #[test]
@@ -199,15 +200,17 @@ mod tests {
         );
         testing::news(
             &mut online,
-            [WorldEvent::MotionSent {
+            [WorldEvent::MotionAnswer(Admitted {
                 session_id: 5,
-                created: at(3),
-                position: WorldPosition {
-                    z: 1.0,
-                    ..Default::default()
+                event: MotionAnswer::Sent {
+                    created: at(3),
+                    position: WorldPosition {
+                        z: 1.0,
+                        ..Default::default()
+                    },
+                    refused: None,
                 },
-                refused: None,
-            }],
+            })],
         );
         assert_eq!(
             heat.advance(at(4), &online, &qol, &spells, LiquidBasis::Observed),

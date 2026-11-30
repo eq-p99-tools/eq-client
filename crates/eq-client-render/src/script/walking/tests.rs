@@ -7,6 +7,8 @@ use crate::script::{
 };
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
+use eq_client_core::ZoningAnswer;
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 use std::time::{Duration, Instant};
 
 fn floor() -> Vec<[[f32; 3]; 3]> {
@@ -251,15 +253,17 @@ fn explicit_camera_only_face_keeps_its_existing_instant_view_semantics() {
         let request_id = online.world().next_target_request() - 1;
         testing::news(
             &mut online,
-            [eq_client_core::WorldEvent::TargetChanged {
+            [eq_client_core::WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id,
-                state: eq_network_game::targets::TargetState {
-                    revision: 1,
-                    spawn_id: Some(9),
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id,
+                    state: eq_network_game::targets::TargetState {
+                        revision: 1,
+                        spawn_id: Some(9),
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
     }
     app.insert_resource(Script::new(vec![Step::Face]).input_mode(InputMode::Background));
@@ -440,10 +444,12 @@ fn exit_app(destination: PlaceDestination, mapped: bool) -> App {
         if mapped {
             testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::ZoneLineZones {
+                [eq_client_core::WorldEvent::ZoningAnswer(Admitted {
                     session_id: 1,
-                    zones: [(3, 54)].into_iter().collect(),
-                }],
+                    event: ZoningAnswer::LineZones {
+                        zones: [(3, 54)].into_iter().collect(),
+                    },
+                })],
             );
         }
     }
@@ -511,10 +517,12 @@ fn a_zone_exit_uses_local_authored_floor_then_replans_on_map_invalidation() {
     finish_lookup(&mut app, false);
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        [eq_client_core::WorldEvent::ZoneLineZones {
+        [eq_client_core::WorldEvent::ZoningAnswer(Admitted {
             session_id: 1,
-            zones: std::collections::BTreeMap::new(),
-        }],
+            event: ZoningAnswer::LineZones {
+                zones: std::collections::BTreeMap::new(),
+            },
+        })],
     );
     finish_lookup(&mut app, true);
 }

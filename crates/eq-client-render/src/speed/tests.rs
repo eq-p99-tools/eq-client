@@ -1,10 +1,12 @@
 use super::*;
 use crate::online::testing;
 use eq_client_core::inventory::InventoryCommand;
+use eq_client_core::movement::MotionAnswer;
 use eq_client_core::{
     BaseAttributes, Buff, BuffUpdate, Coins, WorldEvent,
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
 };
+use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
 use eq_client_core::{movement::MotionCommand, stamp::Stamp, stamp::Stamped};
 
 /// The exact inputs, as a Ready report carries them: an unproven effect
@@ -47,10 +49,10 @@ fn online() -> OnlineState {
         &mut state,
         [
             WorldEvent::BuffSnapshot(Vec::new()),
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                revision: 1,
-            },
+                event: MotionAnswer::SpeedInputsRequired { revision: 1 },
+            }),
         ],
     );
     state
@@ -163,13 +165,15 @@ fn equipment_move_result(
     update: Option<InventoryUpdate>,
     error: Option<String>,
 ) -> WorldEvent {
-    WorldEvent::InventoryAction {
+    WorldEvent::InventoryAnswer(Admitted {
         session_id: request.stamp.session_id,
-        revision: request.command.revision,
-        sequence: request.command.sequence,
-        update,
-        error,
-    }
+        event: InventoryAnswer::Action {
+            revision: request.command.revision,
+            sequence: request.command.sequence,
+            update,
+            error,
+        },
+    })
 }
 
 fn submit_equipment_move(state: &mut OnlineState, from: i32, to: i32) {
@@ -724,10 +728,10 @@ fn bard_speed_reports_follow_landing_refresh_and_fade_across_equipment_changes()
     let mut check = |events: Vec<_>, rate, require_revision: bool| {
         let required = require_revision.then(|| {
             revision += 1;
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 2,
-                revision,
-            }
+                event: MotionAnswer::SpeedInputsRequired { revision },
+            })
         });
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -800,10 +804,10 @@ fn absent_empty_invalidated_and_recovered_state_are_distinct() {
     assert_eq!(calculate(state.world(), effects), Err(Missing::Inventory));
     testing::news(
         &mut state,
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 99,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 99 },
+        })],
     );
     assert_eq!(state.world().speed_input_revision(), None);
 }
@@ -1045,19 +1049,21 @@ fn receipt(command: &ClientCommand, granted: bool) -> eq_client_core::SpeedInput
 }
 
 fn motion_state(speed: Option<f32>) -> WorldEvent {
-    WorldEvent::MotionState {
-        swim: None,
-        diagonal: eq_client_core::DiagonalRates::default(),
+    WorldEvent::MotionAnswer(Admitted {
         session_id: 1,
-        units_per_second: speed,
-        backward_units_per_second: None,
-        walk_units_per_second: None,
-        strafe_units_per_second: None,
-        strafe_walk_units_per_second: None,
-        swim_backward_units_per_second: None,
-        falls: true,
-        jump_factor: 1.0,
-    }
+        event: MotionAnswer::State {
+            swim: None,
+            diagonal: eq_client_core::DiagonalRates::default(),
+            units_per_second: speed,
+            backward_units_per_second: None,
+            walk_units_per_second: None,
+            strafe_units_per_second: None,
+            strafe_walk_units_per_second: None,
+            swim_backward_units_per_second: None,
+            falls: true,
+            jump_factor: 1.0,
+        },
+    })
 }
 
 #[test]
@@ -1215,18 +1221,20 @@ fn pending_drop_keeps_movement_bounded_until_inventory_is_invalidated() {
         testing::news(
             &mut online,
             [
-                WorldEvent::InventoryAction {
+                WorldEvent::InventoryAnswer(Admitted {
                     session_id: 1,
-                    revision,
-                    sequence: None,
-                    update: Some(InventoryUpdate::GroundDropProjected(
-                        eq_client_core::inventory::InventoryDropProjection {
-                            revision,
-                            item: Box::new(original.clone()),
-                        },
-                    )),
-                    error: None,
-                },
+                    event: InventoryAnswer::Action {
+                        revision,
+                        sequence: None,
+                        update: Some(InventoryUpdate::GroundDropProjected(
+                            eq_client_core::inventory::InventoryDropProjection {
+                                revision,
+                                item: Box::new(original.clone()),
+                            },
+                        )),
+                        error: None,
+                    },
+                }),
                 WorldEvent::Inventory(InventoryUpdate::Cursor(vec![heavier.clone()])),
             ],
         );
@@ -1340,10 +1348,10 @@ fn withdrawal_and_new_input_requirements_invalidate_the_previous_acceptance() {
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [
             motion_state(None),
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                revision: 2,
-            },
+                event: MotionAnswer::SpeedInputsRequired { revision: 2 },
+            }),
         ],
     );
     app.update();
@@ -1448,10 +1456,10 @@ fn readiness_explains_missing_profile_buffs_spells_and_item_details() {
     ready(&mut state);
     testing::news(
         &mut state,
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 1,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 1 },
+        })],
     );
     assert_eq!(
         run(state),
@@ -1464,10 +1472,10 @@ fn readiness_explains_missing_profile_buffs_spells_and_item_details() {
     ready(&mut state);
     testing::news(
         &mut state,
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 1,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 1 },
+        })],
     );
     assert_eq!(run(state), "Movement paused: waiting for buff information.");
 
@@ -1601,19 +1609,19 @@ fn a_wait_is_admission_scoped_and_hidden_outside_the_connected_world() {
     assert_eq!(movement_notice(&app), "");
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 99,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 99 },
+        })],
     );
     app.update();
     assert_eq!(movement_notice(&app), "");
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 2,
-            revision: 1,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 1 },
+        })],
     );
     app.update();
     assert_eq!(
@@ -2053,10 +2061,10 @@ fn reports_withdrawal_recovery_each_revision_and_retries_full_queue() {
     assert!(rx.try_recv().is_err());
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::SpeedInputsRequired {
+        [WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 2,
-        }],
+            event: MotionAnswer::SpeedInputsRequired { revision: 2 },
+        })],
     );
     app.update();
     assert!(matches!(
@@ -2243,10 +2251,10 @@ fn reported(
         updates
             .into_iter()
             .map(WorldEvent::Inventory)
-            .chain([WorldEvent::SpeedInputsRequired {
+            .chain([WorldEvent::MotionAnswer(Admitted {
                 session_id: 1,
-                revision,
-            }]),
+                event: MotionAnswer::SpeedInputsRequired { revision },
+            })]),
     );
     app.update();
     let Ok(ClientCommand::Motion(Stamped {

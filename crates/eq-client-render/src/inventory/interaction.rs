@@ -846,6 +846,7 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::inventory::InventoryUpdate;
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
     use eq_client_core::{money::CoinCommand, stamp::Stamped};
 
     #[test]
@@ -1425,13 +1426,15 @@ mod tests {
         for request in [first, second] {
             testing::news(
                 online,
-                [eq_client_core::WorldEvent::InventoryAction {
+                [eq_client_core::WorldEvent::InventoryAnswer(Admitted {
                     session_id: 7,
-                    revision: request.revision,
-                    sequence: request.sequence,
-                    update: None,
-                    error: Some("Rejected".into()),
-                }],
+                    event: InventoryAnswer::Action {
+                        revision: request.revision,
+                        sequence: request.sequence,
+                        update: None,
+                        error: Some("Rejected".into()),
+                    },
+                })],
             );
             state.action_result(
                 7,
@@ -1562,13 +1565,15 @@ mod tests {
         for request in [first, second] {
             testing::news(
                 online,
-                [eq_client_core::WorldEvent::InventoryAction {
+                [eq_client_core::WorldEvent::InventoryAnswer(Admitted {
                     session_id: 7,
-                    revision: request.revision,
-                    sequence: request.sequence,
-                    update: None,
-                    error: Some("Rejected".into()),
-                }],
+                    event: InventoryAnswer::Action {
+                        revision: request.revision,
+                        sequence: request.sequence,
+                        update: None,
+                        error: Some("Rejected".into()),
+                    },
+                })],
             );
             state.action_result(
                 7,

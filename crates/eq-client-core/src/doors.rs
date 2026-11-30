@@ -3,7 +3,7 @@
 use crate::{GameDialect, WorldPosition};
 pub use eq_network_game::doors::titanium::{Slide, Solidity, Vertical};
 pub use eq_network_game::doors::{
-    Door, DoorCommand, DoorRadius, DoorUpdate, Doors, decode, eqmac, titanium,
+    Door, DoorAnswer, DoorCommand, DoorRadius, DoorUpdate, Doors, decode, eqmac, titanium,
 };
 use std::collections::BTreeMap;
 use std::time::Instant;

@@ -249,6 +249,7 @@ pub(crate) fn present(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
     use eq_client_core::{stamp::Stamped, targets::TargetCommand};
 
     /// An admitted monk with every strike, taunt, feign death and mend.
@@ -502,11 +503,13 @@ mod tests {
             let target = state(revision, spawn_id);
             testing::news(
                 &mut online,
-                [WorldEvent::TargetChanged {
+                [WorldEvent::TargetAnswer(Admitted {
                     session_id: 1,
-                    request_id: 0,
-                    state: target,
-                }],
+                    event: TargetAnswer::Changed {
+                        request_id: 0,
+                        state: target,
+                    },
+                })],
             );
             assert_eq!(online.world().target().selected, spawn_id);
             use_ability(Ability::Taunt, &online, &outbox, false);
@@ -542,11 +545,13 @@ mod tests {
         let target = state(4, Some(42));
         testing::news(
             &mut online,
-            [WorldEvent::TargetSent {
+            [WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id: 1,
-                state: target,
-            }],
+                event: TargetAnswer::Sent {
+                    request_id: 1,
+                    state: target,
+                },
+            })],
         );
         use_ability(Ability::Taunt, &online, &outbox, false);
         assert!(matches!(receive.try_recv().unwrap(),

@@ -67,6 +67,43 @@ use crate::{
     inventory::Inventory,
     resurrection::ResurrectionOffer,
 };
+use eq_network_game::abilities::AbilityAnswer;
+use eq_network_game::alternate_advancement::AdvancementAnswer;
+use eq_network_game::boats::BoatAnswer;
+use eq_network_game::books::ReadAnswer;
+use eq_network_game::chat::ChatAnswer;
+use eq_network_game::combat::CombatAnswer;
+use eq_network_game::confirmations::OfferAnswer;
+use eq_network_game::control::ControlAnswer;
+use eq_network_game::corpses::CorpseAnswer;
+use eq_network_game::disciplines::DisciplineAnswer;
+use eq_network_game::doors::DoorAnswer;
+use eq_network_game::exchange::TradeAnswer;
+use eq_network_game::food::FoodAnswer;
+use eq_network_game::group::GroupAnswer;
+use eq_network_game::guild::GuildAnswer;
+use eq_network_game::hazards::HazardAnswer;
+use eq_network_game::inspection::InspectionAnswer;
+use eq_network_game::inventory::InventoryAnswer;
+use eq_network_game::knights::KnightAnswer;
+use eq_network_game::listing::ListingAnswer;
+use eq_network_game::loot::LootAnswer;
+use eq_network_game::merchant::MerchantAnswer;
+use eq_network_game::money::CoinAnswer;
+use eq_network_game::movement::MotionAnswer;
+use eq_network_game::objects::ObjectAnswer;
+use eq_network_game::pets::PetAnswer;
+use eq_network_game::poisons::PoisoningAnswer;
+use eq_network_game::popups::PopupAnswer;
+use eq_network_game::purchases::PurchaseAnswer;
+use eq_network_game::reports::ReportAnswer;
+use eq_network_game::socials::SocialAnswer;
+use eq_network_game::spells::CastAnswer;
+use eq_network_game::tradeskills::CombineAnswer;
+use eq_network_game::training::TrainingAnswer;
+use eq_network_game::vision::SightAnswer;
+use eq_network_game::zoning::ZoningAnswer;
+use eq_network_game::{stamp::Admitted, targets::TargetAnswer};
 use std::{collections::BTreeMap, time::Instant};
 
 /// Own lifecycle knowledge; bind-only knowledge never manufactures packet details.
@@ -824,18 +861,14 @@ impl ClientWorld {
         let mut changes = Changes::default();
         let news = &mut changes;
         match event {
-            WorldEvent::LiquidHazardRevision { session_id, revision } => {
+            WorldEvent::HazardAnswer(Admitted { session_id, event: HazardAnswer::LiquidRevision { revision } }) => {
                 if self.session_id == Some(*session_id) {
                     self.liquid_hazards.revision = Some(*revision);
                 }
             }
             // A Bard's song stopped, with the program's line for the stop
             // (0x40f06d, read R49-21).
-            WorldEvent::SongStopped {
-                session_id,
-                spell_id,
-                string_id,
-            } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::SongStopped { spell_id, string_id } }) => {
                 if self.accepts_reply(*session_id) {
                     // The stop also resets the gems' timers (6.542).
                     if let Some(player) = &self.player {
@@ -855,12 +888,7 @@ impl ClientWorld {
                 }
             }
             WorldEvent::PlayedTime(played) => self.played = Some((*played, now)),
-            WorldEvent::HazardReported {
-                session_id,
-                hazard,
-                amount,
-                record,
-            } => self.hazard_reported(*session_id, *hazard, *amount, *record, news),
+            WorldEvent::HazardAnswer(Admitted { session_id, event: HazardAnswer::Reported { hazard, amount, record } }) => self.hazard_reported(*session_id, *hazard, *amount, *record, news),
             // The connection, the characters on offer and the admission.
             WorldEvent::WorldName { short_name } => {
                 if self.world_name.as_deref() != Some(short_name.as_str()) {
@@ -914,7 +942,7 @@ impl ClientWorld {
                     now,
                 );
             }
-            WorldEvent::SpeedInputsRequired { session_id, revision } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::SpeedInputsRequired { revision } }) => {
                 if self.session_id == Some(*session_id) {
                     self.speed_input_revision = Some(*revision);
                     self.accepted_speed_inputs = None;
@@ -922,12 +950,12 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::MovementOptionsApplied { session_id, request_id, options } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::OptionsApplied { request_id, options } }) => {
                 if self.accepts_reply(*session_id) {
                     self.movement_options_result = Some((*request_id, Ok(*options)));
                 } else { news.ignored = true; }
             }
-            WorldEvent::MovementOptionsRefused { session_id, request_id, reason } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::OptionsRefused { request_id, reason } }) => {
                 if self.accepts_reply(*session_id) {
                     self.movement_options_result = Some((*request_id, Err(reason.clone())));
                 } else { news.ignored = true; }
@@ -942,19 +970,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::MotionState {
-                session_id,
-                units_per_second,
-                backward_units_per_second,
-                walk_units_per_second,
-                strafe_units_per_second,
-                strafe_walk_units_per_second,
-                swim_backward_units_per_second,
-                swim,
-                diagonal,
-                falls,
-                jump_factor,
-            } => self.grant_motion(
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::State { units_per_second, backward_units_per_second, walk_units_per_second, strafe_units_per_second, strafe_walk_units_per_second, swim_backward_units_per_second, swim, diagonal, falls, jump_factor } }) => self.grant_motion(
                 *session_id,
                 MotionGrant {
                     units_per_second: *units_per_second,
@@ -970,24 +986,19 @@ impl ClientWorld {
                 },
                 news,
             ),
-            WorldEvent::OwnStun { session_id, revision, state } =>
+            WorldEvent::ControlAnswer(Admitted { session_id, event: ControlAnswer::Stun { revision, state } }) =>
                 self.project_stun(*session_id, *revision, *state, news),
-            WorldEvent::OwnUnconscious { session_id, revision, unconscious, basis } =>
+            WorldEvent::ControlAnswer(Admitted { session_id, event: ControlAnswer::Unconscious { revision, unconscious, basis } }) =>
                 self.project_unconscious(*session_id, *revision, *unconscious, *basis, news),
-            WorldEvent::MotionSent {
-                session_id,
-                created,
-                position,
-                refused,
-            } => self.motion_sent(*session_id, *created, *position, refused.as_ref(), news),
-            WorldEvent::SwimState { session_id, position, created, basis } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::Sent { created, position, refused } }) => self.motion_sent(*session_id, *created, *position, refused.as_ref(), news),
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::Swim { position, created, basis } }) => {
                 if self.connected && self.session_id == Some(*session_id) && self.death.is_none() {
                     news.swim = Some((*position, *created, *basis));
                 } else {
                     news.ignored = true;
                 }
             }
-            WorldEvent::MotionRefused { session_id, created, reason } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::Refused { created, reason } }) => {
                 if self.session_id == Some(*session_id) {
                     news.replies.push(Reply::MotionRefused {
                         created: *created,
@@ -1003,7 +1014,7 @@ impl ClientWorld {
                 }
                 return self.died(death, now);
             }
-            WorldEvent::DeathBind { session_id } => {
+            WorldEvent::ZoningAnswer(Admitted { session_id, event: ZoningAnswer::DeathBind }) => {
                 if self.session_id != Some(*session_id) {
                     return Changes { ignored: true, ..Changes::default() };
                 }
@@ -1018,10 +1029,10 @@ impl ClientWorld {
             }
             WorldEvent::DeathThreshold(threshold) => self.death_threshold = Some(*threshold),
             WorldEvent::ZoneTransfer(offer) => return self.transfer(offer),
-            WorldEvent::ZoneTransferRejected { session_id, reason } => {
+            WorldEvent::ZoningAnswer(Admitted { session_id, event: ZoningAnswer::TransferRejected { reason } }) => {
                 self.transfer_refused(*session_id, *reason, news);
             }
-            WorldEvent::ZoneLineRejected { session_id, reason } => {
+            WorldEvent::ZoningAnswer(Admitted { session_id, event: ZoningAnswer::LineRejected { reason } }) => {
                 self.zone_line_refused(*session_id, reason, news);
             }
             WorldEvent::SameZoneRelocated(relocation) => {
@@ -1033,7 +1044,7 @@ impl ClientWorld {
             WorldEvent::LocalPadCompleted(completed) => {
                 self.local_pad_completed(*completed, now, news);
             }
-            WorldEvent::LocalPadRefused { session_id, revision, reason } => {
+            WorldEvent::ZoningAnswer(Admitted { session_id, event: ZoningAnswer::LocalPadRefused { revision, reason } }) => {
                 if self.pending_local_pad.is_some_and(|pad| pad.session_id == *session_id && pad.revision == *revision) {
                     news.local_pad_refused = Some((*revision, reason.clone()));
                     // The host owns the single retry and reports only a final
@@ -1062,7 +1073,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::PopupClosed { session_id, serial } => {
+            WorldEvent::PopupAnswer(Admitted { session_id, event: PopupAnswer::Closed { serial } }) => {
                 if self.accepts_reply(*session_id)
                     && self.popup.as_ref().is_some_and(|offer| offer.serial == *serial)
                 {
@@ -1073,12 +1084,7 @@ impl ClientWorld {
             // 0x57c, %1 their name; always shown, the program's option for
             // it being unread: 6.621). The words are ours where the
             // installation lacks the line.
-            WorldEvent::InspectedBy {
-                session_id,
-                name,
-                string_id,
-                ..
-            } => {
+            WorldEvent::InspectionAnswer(Admitted { session_id, event: InspectionAnswer::InspectedBy { name, string_id, .. } }) => {
                 if self.accepts_reply(*session_id) {
                     let name = crate::entities::display_name(name);
                     news.notices.push(Notice::ProgramLine {
@@ -1106,7 +1112,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::PlayerInspectionRefused { session_id, reason } => {
+            WorldEvent::InspectionAnswer(Admitted { session_id, event: InspectionAnswer::Refused { reason } }) => {
                 if self.accepts_reply(*session_id) {
                     news.notices.push(Notice::PlayerInspectionRefused(reason.clone()));
                 }
@@ -1183,7 +1189,7 @@ impl ClientWorld {
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
-            | WorldEvent::SacrificeRefused { .. }
+            | WorldEvent::OfferAnswer(Admitted { event: OfferAnswer::SacrificeRefused { .. }, .. })
             | WorldEvent::BecameCorpse { .. }
             | WorldEvent::SkillReset(_)
             | WorldEvent::Effect(_)
@@ -1197,7 +1203,7 @@ impl ClientWorld {
             // each waits for the client slice named.
             // The Bazaar search: its client slice (6.550).
             | WorldEvent::Bazaar(_)
-            | WorldEvent::BazaarRefused { .. }
+            | WorldEvent::BazaarAnswer(_)
             // RoF2's buff icons, mana and endurance pools: the RoF2 slices
             // (6.527, 6.538).
             | WorldEvent::BuffIcons(_)
@@ -1208,16 +1214,9 @@ impl ClientWorld {
             | WorldEvent::Bandoliers(_)
             | WorldEvent::PotionBelt(_)
             | WorldEvent::BandoliersUnknown
-            | WorldEvent::BandolierRefused { .. }
+            | WorldEvent::BandolierAnswer(_)
             // The task journal, offers and history: the tasks slice (6.560).
-            | WorldEvent::TaskDescribed { .. }
-            | WorldEvent::TaskStepUpdated { .. }
-            | WorldEvent::TaskConcluded { .. }
-            | WorldEvent::TaskRemoved { .. }
-            | WorldEvent::CompletedTasks { .. }
-            | WorldEvent::TasksOffered { .. }
-            | WorldEvent::TaskHistory { .. }
-            | WorldEvent::TaskRefused { .. }
+            | WorldEvent::TaskAnswer(_)
             // The guild bank as EQEmu tells it: the gap log thread's guild
             // bank slices (6.563).
             | WorldEvent::GuildBank(_)
@@ -1228,7 +1227,7 @@ impl ClientWorld {
             // A bind spell's landing refused with the program's line (0x69
             // or 0x103, 6.615 slice 2): the client half that says the line
             // is a gap row.
-            | WorldEvent::BindRefused { .. }) => {
+            | WorldEvent::BindAnswer(_)) => {
                 // Each still counts in the session's gap file, by kind.
                 news.unshown = crate::gaps::variant_name(unshown);
             }
@@ -1236,10 +1235,10 @@ impl ClientWorld {
             WorldEvent::BoatControl(packet) => {
                 if self.in_world() { self.zone.boat_notice = Some(*packet); }
             }
-            WorldEvent::BoatControlState { session_id, state } => {
+            WorldEvent::BoatAnswer(Admitted { session_id, event: BoatAnswer::ControlState { state } }) => {
                 if self.accepts_reply(*session_id) { self.zone.boat_control = *state; }
             }
-            WorldEvent::Arrival { session_id, arrival } => {
+            WorldEvent::BoatAnswer(Admitted { session_id, event: BoatAnswer::Arrival { arrival } }) => {
                 if self.accepts_reply(*session_id) { self.zone.arrival = Some(arrival.clone()); }
             }
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
@@ -1270,15 +1269,8 @@ impl ClientWorld {
                     color: self.consider_color(id),
                 });
             }
-            WorldEvent::LootRequest {
-                session_id,
-                created,
-                request,
-                status,
-            } => self.loot_request_result(*session_id, *created, *request, status, news),
-            WorldEvent::CombatRequest {
-                session_id, status, ..
-            } => {
+            WorldEvent::LootAnswer(Admitted { session_id, event: LootAnswer::Request { created, request, status } }) => self.loot_request_result(*session_id, *created, *request, status, news),
+            WorldEvent::CombatAnswer(Admitted { session_id, event: CombatAnswer::Request { status, .. } }) => {
                 if self.session_id != Some(*session_id) {
                     news.ignored = true;
                 } else if let crate::combat::CombatRequestStatus::Refused(reason) = status {
@@ -1290,24 +1282,18 @@ impl ClientWorld {
             }
             WorldEvent::Damage(damage) => self.damage(damage, now, spells, news),
             WorldEvent::Animation(animation) => self.motion_news(*animation, news),
-            WorldEvent::TargetChanged { session_id, request_id, state } => {
+            WorldEvent::TargetAnswer(Admitted { session_id, event: TargetAnswer::Changed { request_id, state } }) => {
                 self.target_updated(*session_id, *request_id, *state, true, news);
             }
-            WorldEvent::TargetSent { session_id, request_id, state } => {
+            WorldEvent::TargetAnswer(Admitted { session_id, event: TargetAnswer::Sent { request_id, state } }) => {
                 self.target_updated(*session_id, *request_id, *state, false, news);
             }
-            WorldEvent::TargetRejected {
-                session_id,
-                request_id,
-                spawn_id,
-                state,
-                reason,
-            } => self.target_refused((*session_id, *request_id, *spawn_id), *state, reason, news),
+            WorldEvent::TargetAnswer(Admitted { session_id, event: TargetAnswer::Rejected { request_id, spawn_id, state, reason } }) => self.target_refused((*session_id, *request_id, *spawn_id), *state, reason, news),
             WorldEvent::Visibility {
                 spawn_id,
                 state,
             } => self.zone.visibility(*spawn_id, *state),
-            WorldEvent::ObserverSight { session_id, sees_invisible } => {
+            WorldEvent::SightAnswer(Admitted { session_id, event: SightAnswer::Observer { sees_invisible } }) => {
                 if self.session_id == Some(*session_id) {
                     self.zone.sees_invisible = *sees_invisible;
                 }
@@ -1357,10 +1343,10 @@ impl ClientWorld {
                     }
                 }
             }
-            WorldEvent::ListingSet { session_id, change } => {
+            WorldEvent::ListingAnswer(Admitted { session_id, event: ListingAnswer::Set { change } }) => {
                 self.listing_set(*session_id, *change, news);
             }
-            WorldEvent::ListingRequested { session_id, change } => {
+            WorldEvent::ListingAnswer(Admitted { session_id, event: ListingAnswer::Requested { change } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ListingRequested(*change));
                 } else {
@@ -1372,10 +1358,7 @@ impl ClientWorld {
             // generation first, is not news for the player.
             WorldEvent::ServerFiltersKept { .. } | WorldEvent::ServerFiltersRefused { .. } => {}
             // A report to the staff went or was refused (6.511).
-            WorldEvent::ReportSent {
-                session_id,
-                report,
-            } => {
+            WorldEvent::ReportAnswer(Admitted { session_id, event: ReportAnswer::Sent { report } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ReportSent(*report));
                 } else {
@@ -1383,7 +1366,7 @@ impl ClientWorld {
                 }
             }
             // The session's chat pace held a line (6.523).
-            WorldEvent::ChatRefused { session_id, reason } => {
+            WorldEvent::ChatAnswer(Admitted { session_id, event: ChatAnswer::Refused { reason } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ChatRefused {
                         reason: reason.clone(),
@@ -1392,11 +1375,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ReportRefused {
-                session_id,
-                reason,
-                ..
-            } => {
+            WorldEvent::ReportAnswer(Admitted { session_id, event: ReportAnswer::Refused { reason, .. } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ReportRefused {
                         reason: reason.clone(),
@@ -1405,11 +1384,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ListingRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::ListingAnswer(Admitted { session_id, event: ListingAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ListingRefused {
                         reason: reason.clone(),
@@ -1421,11 +1396,7 @@ impl ClientWorld {
             }
             // The client's line as the player goes over what they can carry
             // or comes back under it, once each way.
-            WorldEvent::Encumbrance {
-                session_id,
-                string_id,
-                ..
-            } => {
+            WorldEvent::MotionAnswer(Admitted { session_id, event: MotionAnswer::Encumbrance { string_id, .. } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ServerString {
                         id: *string_id,
@@ -1498,7 +1469,7 @@ impl ClientWorld {
                 forward,
             } => self.position(*spawn_id, (*position, *velocity, *forward), now, news),
             WorldEvent::WearChange(change) => self.wear(change),
-            WorldEvent::ZoneLineZones { session_id, zones } => {
+            WorldEvent::ZoningAnswer(Admitted { session_id, event: ZoningAnswer::LineZones { zones } }) => {
                 if self.session_id == Some(*session_id)
                     && (self.connected || self.zone.line_zones.staged)
                 {
@@ -1511,18 +1482,9 @@ impl ClientWorld {
                 }
             }
             WorldEvent::Doors(update) => self.zone.doors.apply_for(update, now, self.generation),
-            WorldEvent::DoorAction {
-                session_id,
-                door_id,
-                error,
-                string_id,
-            } => self.door_used((*session_id, *door_id), (error.as_ref(), *string_id), news),
+            WorldEvent::DoorAnswer(Admitted { session_id, event: DoorAnswer::Action { door_id, error, string_id } }) => self.door_used((*session_id, *door_id), (error.as_ref(), *string_id), news),
             WorldEvent::Objects(update) => self.objects_news(update, news),
-            WorldEvent::ObjectAction {
-                session_id,
-                drop_id,
-                error,
-            } => self.object_refused((*session_id, *drop_id), error.as_ref(), news),
+            WorldEvent::ObjectAnswer(Admitted { session_id, event: ObjectAnswer::Action { drop_id, error } }) => self.object_refused((*session_id, *drop_id), error.as_ref(), news),
 
             // The player character.
             WorldEvent::Level {
@@ -1532,7 +1494,7 @@ impl ClientWorld {
             } => self.level_news(*current, *experience, news),
             WorldEvent::Skill { skill_id, value } => self.skill_news(*skill_id, *value, news),
             WorldEvent::Disciplines(list) => self.disciplines_news(list, news),
-            WorldEvent::AlternateAdvancement { session_id, updates } => {
+            WorldEvent::AdvancementAnswer(Admitted { session_id, event: AdvancementAnswer::Updated { updates } }) => {
                 // RoF2 sends no AA facts yet; the session reads Titanium's
                 // and EQMac's (checklist 6.565).
                 let read = match self.generation {
@@ -1557,7 +1519,7 @@ impl ClientWorld {
                 use crate::disciplines::Active;
                 self.casting.active_discipline = discipline.map_or(Active::Inactive, Active::EqMac);
             }
-            WorldEvent::DisciplineAdmission { session_id, state } => {
+            WorldEvent::DisciplineAnswer(Admitted { session_id, event: DisciplineAnswer::Admission { state } }) => {
                 if self.session_id == Some(*session_id) {
                     self.casting.active_discipline = *state;
                 } else {
@@ -1591,28 +1553,17 @@ impl ClientWorld {
                 self.inventory_news(update, news);
                 self.reconsider(&before);
             }
-            WorldEvent::InventoryAction {
-                session_id,
-                revision,
-                sequence,
-                update,
-                error,
-            } => self.inventory_move_result(
+            WorldEvent::InventoryAnswer(Admitted { session_id, event: InventoryAnswer::Action { revision, sequence, update, error } }) => self.inventory_move_result(
                 (*session_id, *revision, *sequence), update.as_ref(), error.as_ref(), news,
             ),
-            WorldEvent::ItemUseAction {
-                session_id,
-                request_id,
-                error,
-                string_id,
-            } => self.item_used((*session_id, *request_id), (error.as_ref(), *string_id), news),
+            WorldEvent::InventoryAnswer(Admitted { session_id, event: InventoryAnswer::ItemUse { request_id, error, string_id } }) => self.item_used((*session_id, *request_id), (error.as_ref(), *string_id), news),
             WorldEvent::ItemDetails(item) => self.items.insert(item.clone()),
             // The session keeps the coins and says where they are.
             WorldEvent::Coins(coins) => {
                 self.wallet.purse = Some(*coins);
                 news.trade = true;
             }
-            WorldEvent::PurseUncertain { session_id } => {
+            WorldEvent::CoinAnswer(Admitted { session_id, event: CoinAnswer::PurseUncertain }) => {
                 if self.accepts_reply(*session_id) {
                     self.wallet.purse = None;
                     news.trade = true;
@@ -1635,16 +1586,12 @@ impl ClientWorld {
                 self.reconsider(&before);
                 news.trade = true;
             }
-            WorldEvent::CoinsRefused {
-                session_id,
-                reason,
-                string_id,
-            } => self.coins_refused(*session_id, reason, *string_id, news),
+            WorldEvent::CoinAnswer(Admitted { session_id, event: CoinAnswer::Refused { reason, string_id } }) => self.coins_refused(*session_id, reason, *string_id, news),
             // Whether looted coins are shared: the profile's, and the player's
             // change of it, which the official client always answers with a
             // line (R8).
             WorldEvent::AutoSplit(on) => self.auto_split = Some(*on),
-            WorldEvent::PointPurchases { session_id, update } => {
+            WorldEvent::PurchaseAnswer(Admitted { session_id, event: PurchaseAnswer::Points { update } }) => {
                 if self.session_id() == Some(*session_id) {
                     if let crate::purchases::Update::Refused(_, reason) = update {
                         news.notices.push(Notice::PointPurchaseRefused(reason.clone()));
@@ -1661,7 +1608,7 @@ impl ClientWorld {
                 self.corpse_auto_consent = *reported;
                 self.requested_auto_consent = [None; 3];
             }
-            WorldEvent::CorpseAutoConsentSent { session_id, audience, enabled } => {
+            WorldEvent::CorpseAnswer(Admitted { session_id, event: CorpseAnswer::AutoConsentSent { audience, enabled } }) => {
                 if self.session_id == Some(*session_id) {
                     self.requested_auto_consent[audience.index()] = Some(*enabled);
                     news.notices.push(Notice::CorpseAutoConsentRequested {
@@ -1675,7 +1622,7 @@ impl ClientWorld {
             // The bind point's zone, as each zone-in's profile says it: the
             // server sends no change when a bind lands (inferred, 6.524).
             WorldEvent::BoundIn { zone_id } => self.bound_in = Some(*zone_id),
-            WorldEvent::AutoSplitSet { session_id, on } => {
+            WorldEvent::CoinAnswer(Admitted { session_id, event: CoinAnswer::AutoSplitSet { on } }) => {
                 if self.session_id == Some(*session_id) {
                     self.auto_split = Some(*on);
                     news.notices.push(Notice::AutoSplit(*on));
@@ -1691,14 +1638,14 @@ impl ClientWorld {
             }
             WorldEvent::Loot(update) => self.loot_news(update, news),
             WorldEvent::Merchant(update) => self.merchant_news(update, news),
-            WorldEvent::MerchantRefused { session_id, reason } => {
+            WorldEvent::MerchantAnswer(Admitted { session_id, event: MerchantAnswer::Refused { reason } }) => {
                 self.merchant_refused(*session_id, reason, news);
             }
-            WorldEvent::MerchantUnanswered { session_id, reason } => {
+            WorldEvent::MerchantAnswer(Admitted { session_id, event: MerchantAnswer::Unanswered { reason } }) => {
                 self.merchant_unanswered(*session_id, reason, news);
             }
             WorldEvent::Exchange(update) => self.exchange_news(update, news),
-            WorldEvent::ExchangeRefused { session_id, reason } => {
+            WorldEvent::TradeAnswer(Admitted { session_id, event: TradeAnswer::Refused { reason } }) => {
                 self.exchange_refused(*session_id, reason, news);
             }
 
@@ -1707,7 +1654,7 @@ impl ClientWorld {
                 self.offered_abilities = Some(offered.clone());
             }
             WorldEvent::SkillReady(skill) => self.skill_ready(*skill),
-            WorldEvent::KnightReuse { session_id, remaining, source } => {
+            WorldEvent::KnightAnswer(Admitted { session_id, event: KnightAnswer::Reuse { remaining, source } }) => {
                 if self.session_id == Some(*session_id) {
                     if let Some(ready) = now.checked_add(*remaining) {
                         self.casting.knight_ready = Some((ready, *source));
@@ -1716,20 +1663,10 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::AbilityUsed {
-                session_id,
-                ability,
-                ready_in,
-                string_id,
-            } => self.ability_used((*session_id, *ability, *ready_in, *string_id), now, news),
+            WorldEvent::AbilityAnswer(Admitted { session_id, event: AbilityAnswer::Used { ability, ready_in, string_id } }) => self.ability_used((*session_id, *ability, *ready_in, *string_id), now, news),
             WorldEvent::AskAnswered(answer) => Self::ask_answered(answer, news),
             WorldEvent::Tracking(update) => self.tracking_news(update, news),
-            WorldEvent::AbilityRefused {
-                session_id,
-                reason,
-                string_id,
-                arguments,
-            } => self.ability_refused(*session_id, (reason, *string_id, arguments), news),
+            WorldEvent::AbilityAnswer(Admitted { session_id, event: AbilityAnswer::Refused { reason, string_id, arguments } }) => self.ability_refused(*session_id, (reason, *string_id, arguments), news),
             WorldEvent::BindWound(update) => Self::bind_wound(update, news),
             WorldEvent::WhoList(list) => news.notices.push(Notice::WhoList(list.clone())),
             // News of raids, and a raid request the session would not send.
@@ -1757,7 +1694,7 @@ impl ClientWorld {
                     news.notices.push(Notice::Channel(ChannelLine::Lost));
                 }
             },
-            WorldEvent::ChatChannelRefused { session_id, reason } => {
+            WorldEvent::ChatAnswer(Admitted { session_id, event: ChatAnswer::ChannelRefused { reason } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ChannelRefused {
                         reason: reason.clone(),
@@ -1766,11 +1703,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::SocialRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::SocialAnswer(Admitted { session_id, event: SocialAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::SocialRefused {
                         reason: reason.clone(),
@@ -1799,11 +1732,7 @@ impl ClientWorld {
                     own,
                 });
             }
-            WorldEvent::CorpseRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::CorpseAnswer(Admitted { session_id, event: CorpseAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::CorpseRefused {
                         reason: reason.clone(),
@@ -1825,7 +1754,7 @@ impl ClientWorld {
                 self.zone.pet_charm(*charm, player);
                 self.reconcile_pet_buffs();
             }
-            WorldEvent::OwnPet { session_id, pet } => {
+            WorldEvent::PetAnswer(Admitted { session_id, event: PetAnswer::Own { pet } }) => {
                 if self.session_id == Some(*session_id) {
                     self.zone.set_own_pet(*pet);
                 } else {
@@ -1833,11 +1762,7 @@ impl ClientWorld {
                 }
             }
             WorldEvent::PetBuffs(buffs) => self.receive_pet_buffs(buffs, now),
-            WorldEvent::PetRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::PetAnswer(Admitted { session_id, event: PetAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::PetRefused {
                         reason: reason.clone(),
@@ -1847,11 +1772,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ConsumeRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::FoodAnswer(Admitted { session_id, event: FoodAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ConsumeRefused {
                         reason: reason.clone(),
@@ -1861,11 +1782,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ApplyPoisonRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::PoisoningAnswer(Admitted { session_id, event: PoisoningAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ApplyPoisonRefused {
                         reason: reason.clone(),
@@ -1876,13 +1793,9 @@ impl ClientWorld {
                 }
             }
             // The wait the session runs before it sends (read R49-1).
-            WorldEvent::PoisonStarted { session_id, string_id, .. }
-            | WorldEvent::PoisonInterrupted {
-                session_id,
-                string_id,
-            } => {
+            WorldEvent::PoisoningAnswer(Admitted { session_id, event: PoisoningAnswer::Started { string_id, .. } | PoisoningAnswer::Interrupted { string_id } }) => {
                 if self.session_id == Some(*session_id) {
-                    let started = matches!(event, WorldEvent::PoisonStarted { .. });
+                    let started = matches!(event, WorldEvent::PoisoningAnswer(Admitted { event: PoisoningAnswer::Started { .. }, .. }));
                     news.notices.push(if started {
                         Notice::PoisonStarted {
                             string_id: *string_id,
@@ -1914,11 +1827,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::AlternateAdvancementRefused {
-                session_id,
-                reason,
-                refusal,
-            } => {
+            WorldEvent::AdvancementAnswer(Admitted { session_id, event: AdvancementAnswer::Refused { reason, refusal } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::AlternateAdvancementRefused {
                         reason: reason.clone(),
@@ -1928,7 +1837,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ReadRefused { session_id, reason } => {
+            WorldEvent::ReadAnswer(Admitted { session_id, event: ReadAnswer::Refused { reason } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::ReadRefused(reason.clone()));
                 } else {
@@ -1942,11 +1851,7 @@ impl ClientWorld {
                     crate::tradeskills::CombineUpdate::Answered => None,
                 };
             }
-            WorldEvent::CombineRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::CombineAnswer(Admitted { session_id, event: CombineAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::CombineRefused {
                         reason: reason.clone(),
@@ -1958,11 +1863,7 @@ impl ClientWorld {
             }
             // News of groups, and a group request the session would not send.
             WorldEvent::Group(update) => self.group_news(update, news),
-            WorldEvent::GroupRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::GroupAnswer(Admitted { session_id, event: GroupAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     news.notices.push(Notice::GroupRefused {
                         reason: reason.clone(),
@@ -1972,11 +1873,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::GuildRefused {
-                session_id,
-                reason,
-                string_id,
-            } => {
+            WorldEvent::GuildAnswer(Admitted { session_id, event: GuildAnswer::Refused { reason, string_id } }) => {
                 if self.session_id == Some(*session_id) {
                     self.guild_refusal.0 = self.guild_refusal.0.wrapping_add(1);
                     self.guild_refusal.1.clone_from(reason);
@@ -2009,7 +1906,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::DuelRefused { session_id, offer_id, reason } => {
+            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::DuelRefused { offer_id, reason } }) => {
                 if self.session_id == Some(*session_id) {
                     self.last_consent_refusal = Some(*offer_id);
                     news.notices.push(Notice::Duel(DuelNotice::AnswerRefused(reason.clone())));
@@ -2092,7 +1989,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::ResurrectionRefused { session_id, offer_id, reason } => {
+            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::ResurrectionRefused { offer_id, reason } }) => {
                 if self.session_id == Some(*session_id) {
                     self.last_consent_refusal = Some(*offer_id);
                     news.notices
@@ -2101,7 +1998,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::TranslocateRefused { session_id, offer_id, reason } => {
+            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::TranslocateRefused { offer_id, reason } }) => {
                 if self.session_id == Some(*session_id) {
                     self.last_consent_refusal = Some(*offer_id);
                     news.notices.push(Notice::TranslocateRefused(reason.clone()));
@@ -2111,12 +2008,7 @@ impl ClientWorld {
             }
             // Training at a guildmaster, and the practice points it spends.
             WorldEvent::Training(update) => self.training_news(update, news),
-            WorldEvent::TrainingRefused {
-                session_id,
-                reason,
-                string_id,
-                arguments,
-            } => {
+            WorldEvent::TrainingAnswer(Admitted { session_id, event: TrainingAnswer::Refused { reason, string_id, arguments } }) => {
                 if self.session_id == Some(*session_id) {
                     // The coin line (0x2f21) names the guildmaster, shown
                     // as the program shows a spawn's name.
@@ -2150,31 +2042,20 @@ impl ClientWorld {
 
             // The player's spells.
             WorldEvent::Spell(update) => self.spell(update, now, news),
-            WorldEvent::CastPending {
-                session_id,
-                spell_id,
-                gem,
-            } => self.cast_pending(*session_id, *spell_id, *gem, now, news),
-            WorldEvent::CastRequestUnconfirmed {
-                session_id,
-                spell_id,
-            } => self.cast_request_unconfirmed(*session_id, *spell_id, news),
-            WorldEvent::CastLateBegin { session_id, requested_spell } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::Pending { spell_id, gem } }) => self.cast_pending(*session_id, *spell_id, *gem, now, news),
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::RequestUnconfirmed { spell_id } }) => self.cast_request_unconfirmed(*session_id, *spell_id, news),
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::LateBegin { requested_spell } }) => {
                 self.cast_late_begin(*session_id, *requested_spell, news);
             }
             // A superseded cast, or one the Titanium program's own hit roll
             // cleared locally (mode 1 of 0x40f8a0, read R49-50; 6.645 S2):
             // the bar drops, with no line.
-            WorldEvent::CastSuperseded { session_id, spell_id }
-            | WorldEvent::CastCleared { session_id, spell_id } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::Superseded { spell_id } | CastAnswer::Cleared { spell_id } }) => {
                 news.ignored = !self.release_cast_hold(*session_id, *spell_id);
             }
             // The program's own stun roll was saved by a stun resist (read
             // R49-50; 6.646): its line, in colour 10.
-            WorldEvent::StunSaved {
-                session_id,
-                string_id,
-            } => {
+            WorldEvent::ControlAnswer(Admitted { session_id, event: ControlAnswer::StunSaved { string_id } }) => {
                 if self.accepts_reply(*session_id) && self.death.is_none() {
                     news.notices.push(Notice::ServerString {
                         id: *string_id,
@@ -2185,22 +2066,17 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::Singing { session_id, spell_id } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::Singing { spell_id } }) => {
                 if self.accepts_reply(*session_id) {
                     self.casting.singing = *spell_id;
                 } else {
                     news.ignored = true;
                 }
             }
-            WorldEvent::SongStopUnconfirmed { session_id, spell_id } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::SongStopUnconfirmed { spell_id } }) => {
                 self.song_stop_unconfirmed(*session_id, *spell_id, news);
             }
-            WorldEvent::CastRejected {
-                session_id,
-                spell_id,
-                reason,
-                string_id,
-            } => self.cast_refused((*session_id, *spell_id), (reason, *string_id), news),
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::Rejected { spell_id, reason, string_id } }) => self.cast_refused((*session_id, *spell_id), (reason, *string_id), news),
             WorldEvent::BuffSnapshot(buffs) => self.buff_snapshot(buffs, now, news),
             WorldEvent::Buff(update) => {
                 if match self.generation {
@@ -2222,7 +2098,7 @@ impl ClientWorld {
             WorldEvent::SpellEffect(effect) => self.spell_effect(effect, (now, spells), news),
             WorldEvent::SpellBook(book) => self.spell_book = Some(book.clone()),
             WorldEvent::BookAction(status) => self.book_action_news(status),
-            WorldEvent::MemorizationProgress { session_id, progress } => {
+            WorldEvent::CastAnswer(Admitted { session_id, event: CastAnswer::Memorization { progress } }) => {
                 if self.accepts_reply(*session_id) {
                     self.memorization = *progress;
                 } else { news.ignored = true; }

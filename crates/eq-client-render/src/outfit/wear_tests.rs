@@ -5,6 +5,7 @@ use eq_client_core::{
     WorldEvent,
     outfit::{TextureSlot, WearChange},
 };
+use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
 
 #[test]
 fn submitted_hand_changes_redress_the_avatar_and_paperdoll_in_the_same_zone() {
@@ -66,13 +67,15 @@ fn submitted_hand_changes_redress_the_avatar_and_paperdoll_in_the_same_zone() {
         testing::news(
             &mut online,
             [
-                WorldEvent::InventoryAction {
+                WorldEvent::InventoryAnswer(Admitted {
                     session_id: 5,
-                    revision,
-                    sequence: None,
-                    update: Some(InventoryUpdate::Prediction(vec![original, replacement])),
-                    error: None,
-                },
+                    event: InventoryAnswer::Action {
+                        revision,
+                        sequence: None,
+                        update: Some(InventoryUpdate::Prediction(vec![original, replacement])),
+                        error: None,
+                    },
+                }),
                 WorldEvent::Inventory(InventoryUpdate::Settled),
             ],
         );

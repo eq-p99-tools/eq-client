@@ -1,6 +1,7 @@
 use super::*;
 use crate::{clicks::testing as clicks, online::testing as session};
 use eq_client_core::{ClientCommand, SpawnKind, WorldEvent, WorldPosition};
+use eq_client_core::{stamp::Admitted, vision::SightAnswer};
 use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 use std::sync::mpsc::Receiver;
 
@@ -251,9 +252,11 @@ fn map_target_uses_current_observer_sight_and_keeps_the_clip_limit() {
     app.update();
     pin(&mut app, 2);
     let target = button(&mut app);
-    let sight = |session_id, sees_invisible| WorldEvent::ObserverSight {
-        session_id,
-        sees_invisible,
+    let sight = |session_id, sees_invisible| {
+        WorldEvent::SightAnswer(Admitted {
+            session_id,
+            event: SightAnswer::Observer { sees_invisible },
+        })
     };
     session::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),

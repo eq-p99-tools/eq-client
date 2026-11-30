@@ -20,6 +20,34 @@ mod weather;
 mod zone_line_zones;
 
 use super::*;
+use eq_network_game::abilities::AbilityAnswer;
+use eq_network_game::books::ReadAnswer;
+use eq_network_game::chat::ChatAnswer;
+use eq_network_game::combat::CombatAnswer;
+use eq_network_game::confirmations::OfferAnswer;
+use eq_network_game::control::ControlAnswer;
+use eq_network_game::corpses::CorpseAnswer;
+use eq_network_game::exchange::TradeAnswer;
+use eq_network_game::food::FoodAnswer;
+use eq_network_game::group::GroupAnswer;
+use eq_network_game::hazards::HazardAnswer;
+use eq_network_game::inspection::InspectionAnswer;
+use eq_network_game::inventory::InventoryAnswer;
+use eq_network_game::knights::KnightAnswer;
+use eq_network_game::listing::ListingAnswer;
+use eq_network_game::merchant::MerchantAnswer;
+use eq_network_game::money::CoinAnswer;
+use eq_network_game::movement::MotionAnswer;
+use eq_network_game::objects::ObjectAnswer;
+use eq_network_game::pets::PetAnswer;
+use eq_network_game::poisons::PoisoningAnswer;
+use eq_network_game::popups::PopupAnswer;
+use eq_network_game::spells::CastAnswer;
+use eq_network_game::tradeskills::CombineAnswer;
+use eq_network_game::training::TrainingAnswer;
+use eq_network_game::vision::SightAnswer;
+use eq_network_game::zoning::ZoningAnswer;
+use eq_network_game::{stamp::Admitted, targets::TargetAnswer};
 mod inventory_moves;
 use crate::{
     CampStatus, Coins, SpawnKind, SpellUpdate, WorldPosition, ZoneRejection,
@@ -119,10 +147,14 @@ fn corpse_auto_consent_keeps_profile_and_submitted_preferences_separate() {
     assert_eq!(world.corpse_auto_consent(Raid), Some(false));
     assert_eq!(world.corpse_auto_consent(Guild), None);
     let session_id = world.session_id().unwrap();
-    let sent = |session_id| WorldEvent::CorpseAutoConsentSent {
-        session_id,
-        audience: Group,
-        enabled: false,
+    let sent = |session_id| {
+        WorldEvent::CorpseAnswer(Admitted {
+            session_id,
+            event: CorpseAnswer::AutoConsentSent {
+                audience: Group,
+                enabled: false,
+            },
+        })
     };
     assert!(game(&mut world, sent(session_id + 1)).ignored);
     assert_eq!(world.requested_auto_consent(Group), None);
@@ -318,11 +350,10 @@ fn knight_reuse_belongs_to_the_current_admission() {
     let now = Instant::now();
     let apply = |world: &mut ClientWorld, session_id, remaining, source| {
         world.apply(
-            &WorldUpdate::Game(WorldEvent::KnightReuse {
+            &WorldUpdate::Game(WorldEvent::KnightAnswer(Admitted {
                 session_id,
-                remaining,
-                source,
-            }),
+                event: KnightAnswer::Reuse { remaining, source },
+            })),
             now,
             &NoSpells,
         )
@@ -361,22 +392,26 @@ fn combat_submission_and_refusal_do_not_fabricate_server_results() {
     ] {
         let sent = game(
             &mut world,
-            WorldEvent::CombatRequest {
+            WorldEvent::CombatAnswer(Admitted {
                 session_id: 1,
-                request,
-                status: CombatRequestStatus::Sent,
-            },
+                event: CombatAnswer::Request {
+                    request,
+                    status: CombatRequestStatus::Sent,
+                },
+            }),
         );
         assert_eq!(sent.notices, []);
         assert_eq!(sent.replies, []);
         assert!(sent.reset.is_none());
         let refused = game(
             &mut world,
-            WorldEvent::CombatRequest {
+            WorldEvent::CombatAnswer(Admitted {
                 session_id: 1,
-                request,
-                status: CombatRequestStatus::Refused("Synthetic refusal".into()),
-            },
+                event: CombatAnswer::Request {
+                    request,
+                    status: CombatRequestStatus::Refused("Synthetic refusal".into()),
+                },
+            }),
         );
         assert_eq!(
             refused.notices,
@@ -386,11 +421,13 @@ fn combat_submission_and_refusal_do_not_fabricate_server_results() {
         assert!(refused.reset.is_none());
         let stale = game(
             &mut world,
-            WorldEvent::CombatRequest {
+            WorldEvent::CombatAnswer(Admitted {
                 session_id: 2,
-                request,
-                status: CombatRequestStatus::Refused("Old request".into()),
-            },
+                event: CombatAnswer::Request {
+                    request,
+                    status: CombatRequestStatus::Refused("Old request".into()),
+                },
+            }),
         );
         assert!(stale.ignored);
         assert_eq!(stale.notices, []);
@@ -674,16 +711,23 @@ fn death_bind_has_no_packet_or_corpse_details_and_clears_on_admission() {
         let revision = world.spawn(5).unwrap().revision;
         let stale = game(
             &mut world,
-            WorldEvent::DeathBind {
+            WorldEvent::ZoningAnswer(Admitted {
                 session_id: session_id + 1,
-            },
+                event: ZoningAnswer::DeathBind,
+            }),
         );
         assert!(stale.ignored);
         assert!(!world.is_dead());
         if packet_first {
             game(&mut world, WorldEvent::Death(own.clone()));
         }
-        let changes = game(&mut world, WorldEvent::DeathBind { session_id });
+        let changes = game(
+            &mut world,
+            WorldEvent::ZoningAnswer(Admitted {
+                session_id,
+                event: ZoningAnswer::DeathBind,
+            }),
+        );
         assert_eq!(changes.reset, (!packet_first).then_some(Reset::Died));
         assert_eq!(changes.notices.len(), usize::from(!packet_first));
         assert!(world.is_dead());
@@ -696,7 +740,13 @@ fn death_bind_has_no_packet_or_corpse_details_and_clears_on_admission() {
                 "bind knowledge alone creates no corpse"
             );
         }
-        let repeat = game(&mut world, WorldEvent::DeathBind { session_id });
+        let repeat = game(
+            &mut world,
+            WorldEvent::ZoningAnswer(Admitted {
+                session_id,
+                event: ZoningAnswer::DeathBind,
+            }),
+        );
         assert_eq!(repeat.notices, []);
         assert_eq!(repeat.reset, None);
         let packet = game(&mut world, WorldEvent::Death(own));
@@ -847,10 +897,10 @@ fn a_transfer_holds_the_player_and_a_refusal_lets_them_go() {
     let mut world = admitted();
     game(
         &mut world,
-        WorldEvent::SpeedInputsRequired {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 7,
-        },
+            event: MotionAnswer::SpeedInputsRequired { revision: 7 },
+        }),
     );
     let offer = ZoneOffer {
         zone_id: 2,
@@ -863,9 +913,13 @@ fn a_transfer_holds_the_player_and_a_refusal_lets_them_go() {
     let changes = game(&mut world, WorldEvent::ZoneTransfer(offer));
     assert_eq!(changes.reset, Some(Reset::Zoning { to_bind: false }));
     assert!(!world.in_world());
-    let refusal = |session_id| WorldEvent::ZoneTransferRejected {
-        session_id,
-        reason: ZoneRejection::Cancelled,
+    let refusal = |session_id| {
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id,
+            event: ZoningAnswer::TransferRejected {
+                reason: ZoneRejection::Cancelled,
+            },
+        })
     };
     assert!(game(&mut world, refusal(7)).ignored);
     assert!(world.pending_transfer().is_some());
@@ -892,10 +946,10 @@ fn input_acceptance_is_current_and_never_supplies_movement_permission() {
     };
     game(
         &mut world,
-        WorldEvent::SpeedInputsRequired {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 7,
-        },
+            event: MotionAnswer::SpeedInputsRequired { revision: 7 },
+        }),
     );
     for stale in [
         crate::SpeedInputAcceptance {
@@ -920,28 +974,30 @@ fn input_acceptance_is_current_and_never_supplies_movement_permission() {
     assert_eq!(world.accepted_speed_inputs(), Some(accepted));
     game(
         &mut world,
-        WorldEvent::MotionState {
-            swim: None,
-            diagonal: crate::DiagonalRates::default(),
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            units_per_second: None,
-            backward_units_per_second: None,
-            walk_units_per_second: None,
-            strafe_units_per_second: None,
-            strafe_walk_units_per_second: None,
-            swim_backward_units_per_second: None,
-            falls: true,
-            jump_factor: 1.0,
-        },
+            event: MotionAnswer::State {
+                swim: None,
+                diagonal: crate::DiagonalRates::default(),
+                units_per_second: None,
+                backward_units_per_second: None,
+                walk_units_per_second: None,
+                strafe_units_per_second: None,
+                strafe_walk_units_per_second: None,
+                swim_backward_units_per_second: None,
+                falls: true,
+                jump_factor: 1.0,
+            },
+        }),
     );
     assert_eq!(world.accepted_speed_inputs(), None);
     game(&mut world, WorldEvent::SpeedInputsAccepted(accepted));
     game(
         &mut world,
-        WorldEvent::SpeedInputsRequired {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            revision: 8,
-        },
+            event: MotionAnswer::SpeedInputsRequired { revision: 8 },
+        }),
     );
     assert_eq!(world.accepted_speed_inputs(), None);
     assert!(game(&mut world, WorldEvent::SpeedInputsAccepted(accepted)).ignored);
@@ -990,11 +1046,15 @@ fn replies_for_an_earlier_admission_change_nothing() {
         x: 5.0,
         ..WorldPosition::default()
     };
-    let sent = |session_id| WorldEvent::MotionSent {
-        session_id,
-        created: Instant::now(),
-        position: moved,
-        refused: None,
+    let sent = |session_id| {
+        WorldEvent::MotionAnswer(Admitted {
+            session_id,
+            event: MotionAnswer::Sent {
+                created: Instant::now(),
+                position: moved,
+                refused: None,
+            },
+        })
     };
     assert!(game(&mut world, sent(2)).ignored);
     assert_eq!(world.player().unwrap().position, WorldPosition::default());
@@ -1225,20 +1285,24 @@ fn a_silent_song_stop_releases_only_its_local_cast_hold() {
     for began in [false, true] {
         game(
             &mut world,
-            WorldEvent::CastPending {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(42),
-                gem: None,
-            },
+                event: CastAnswer::Pending {
+                    spell_id: Some(42),
+                    gem: None,
+                },
+            }),
         );
         if began {
             game(
                 &mut world,
-                WorldEvent::CastPending {
+                WorldEvent::CastAnswer(Admitted {
                     session_id: 1,
-                    spell_id: None,
-                    gem: None,
-                },
+                    event: CastAnswer::Pending {
+                        spell_id: None,
+                        gem: None,
+                    },
+                }),
             );
             game(
                 &mut world,
@@ -1251,10 +1315,10 @@ fn a_silent_song_stop_releases_only_its_local_cast_hold() {
         }
         let different = game(
             &mut world,
-            WorldEvent::SongStopUnconfirmed {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(43),
-            },
+                event: CastAnswer::SongStopUnconfirmed { spell_id: Some(43) },
+            }),
         );
         assert!(different.ignored);
         assert_eq!(world.casting().cast.is_some(), began);
@@ -1262,10 +1326,10 @@ fn a_silent_song_stop_releases_only_its_local_cast_hold() {
 
         let stop = game(
             &mut world,
-            WorldEvent::SongStopUnconfirmed {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: Some(42),
-            },
+                event: CastAnswer::SongStopUnconfirmed { spell_id: Some(42) },
+            }),
         );
         assert_eq!(
             stop.notices,
@@ -1304,49 +1368,53 @@ fn the_song_a_bard_sings_holds_nothing_back_but_another_cast_does() {
     assert!(world.casting().holds_actions());
     game(
         &mut world,
-        WorldEvent::Singing {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-        },
+            event: CastAnswer::Singing { spell_id: Some(42) },
+        }),
     );
     assert_eq!(world.casting().singing, Some(42));
     assert!(!world.casting().holds_actions());
     // An item cast alongside the song holds as any cast.
     game(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(77),
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(77),
+                gem: None,
+            },
+        }),
     );
     assert!(world.casting().holds_actions());
     game(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: None,
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: None,
+                gem: None,
+            },
+        }),
     );
     game(&mut world, begin(77));
     assert!(world.casting().holds_actions());
     // Another admission's word changes nothing; the session's end does.
     let stale = game(
         &mut world,
-        WorldEvent::Singing {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 7,
-            spell_id: None,
-        },
+            event: CastAnswer::Singing { spell_id: None },
+        }),
     );
     assert!(stale.ignored);
     assert_eq!(world.casting().singing, Some(42));
     game(
         &mut world,
-        WorldEvent::Singing {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: None,
-        },
+            event: CastAnswer::Singing { spell_id: None },
+        }),
     );
     assert_eq!(world.casting().singing, None);
 }
@@ -1354,10 +1422,14 @@ fn the_song_a_bard_sings_holds_nothing_back_but_another_cast_does() {
 #[test]
 fn a_song_stop_says_the_programs_line_in_its_colour_for_this_admission_only() {
     let mut world = admitted();
-    let stopped = |session_id| WorldEvent::SongStopped {
-        session_id,
-        spell_id: 42,
-        string_id: 0x318f,
+    let stopped = |session_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id,
+            event: CastAnswer::SongStopped {
+                spell_id: 42,
+                string_id: 0x318f,
+            },
+        })
     };
     let changes = game(&mut world, stopped(1));
     assert_eq!(
@@ -1422,11 +1494,13 @@ fn a_song_stop_for_this_admission_resets_the_gems_with_no_recast() {
     );
     connection(&mut world, true, false);
     let stopped = |session_id| {
-        WorldUpdate::Game(WorldEvent::SongStopped {
+        WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
             session_id,
-            spell_id: 42,
-            string_id: 0x318f,
-        })
+            event: CastAnswer::SongStopped {
+                spell_id: 42,
+                string_id: 0x318f,
+            },
+        }))
     };
     let five = std::time::Duration::from_secs(5);
     // Another admission's stop changes nothing.
@@ -1499,11 +1573,13 @@ fn an_idle_song_stop_or_an_old_admission_cannot_release_a_new_cast() {
     let mut world = admitted();
     game(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: None,
+            },
+        }),
     );
     game(&mut world, entered(2));
     connection(&mut world, true, false);
@@ -1522,19 +1598,19 @@ fn an_idle_song_stop_or_an_old_admission_cannot_release_a_new_cast() {
 
     let stale = game(
         &mut world,
-        WorldEvent::SongStopUnconfirmed {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 1,
-            spell_id: Some(42),
-        },
+            event: CastAnswer::SongStopUnconfirmed { spell_id: Some(42) },
+        }),
     );
     assert!(stale.ignored);
     assert_eq!(stale.notices, []);
     let idle = game(
         &mut world,
-        WorldEvent::SongStopUnconfirmed {
+        WorldEvent::CastAnswer(Admitted {
             session_id: 2,
-            spell_id: None,
-        },
+            event: CastAnswer::SongStopUnconfirmed { spell_id: None },
+        }),
     );
     assert_eq!(
         idle.notices,
@@ -1563,10 +1639,14 @@ fn a_superseded_song_cannot_end_the_different_cast_that_started() {
             keep_casting: false,
         })
     };
-    let pending = |spell_id| WorldEvent::CastPending {
-        session_id: 1,
-        spell_id,
-        gem: None,
+    let pending = |spell_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id: 1,
+            event: CastAnswer::Pending {
+                spell_id,
+                gem: None,
+            },
+        })
     };
 
     for old_began in [false, true] {
@@ -1579,10 +1659,10 @@ fn a_superseded_song_cannot_end_the_different_cast_that_started() {
 
         let superseded = game(
             &mut world,
-            WorldEvent::CastSuperseded {
+            WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: 42,
-            },
+                event: CastAnswer::Superseded { spell_id: 42 },
+            }),
         );
         assert!(!superseded.ignored);
         assert_eq!(superseded.notices, []);
@@ -1599,10 +1679,14 @@ fn a_superseded_song_cannot_end_the_different_cast_that_started() {
 #[test]
 fn superseding_an_old_cast_releases_it_before_the_new_pending_spell_begins() {
     let mut world = admitted();
-    let pending = |spell_id| WorldEvent::CastPending {
-        session_id: 1,
-        spell_id,
-        gem: None,
+    let pending = |spell_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id: 1,
+            event: CastAnswer::Pending {
+                spell_id,
+                gem: None,
+            },
+        })
     };
     let begin = |spell_id| {
         WorldEvent::Spell(SpellUpdate::Began {
@@ -1611,9 +1695,11 @@ fn superseding_an_old_cast_releases_it_before_the_new_pending_spell_begins() {
             duration_ms: 3000,
         })
     };
-    let supersede = |session_id| WorldEvent::CastSuperseded {
-        session_id,
-        spell_id: 42,
+    let supersede = |session_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id,
+            event: CastAnswer::Superseded { spell_id: 42 },
+        })
     };
     game(&mut world, pending(Some(42)));
     game(&mut world, pending(None));
@@ -2301,7 +2387,13 @@ fn signed_counted_hp_keeps_display_zero_and_death_as_separate_facts() {
     assert_eq!(world.health(9), Some(0));
     assert_eq!(world.counted_hit_points(), Some(1));
     // A positive report after a real death remains a report, not recovery.
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     game(&mut world, hit_points(9, 15, 150));
     assert_eq!(world.counted_hit_points(), Some(15));
     assert!(world.is_dead());
@@ -2517,33 +2609,41 @@ fn the_target_follows_the_choice_and_the_sessions_word_on_it() {
     assert!(
         game(
             &mut world,
-            WorldEvent::TargetSent {
+            WorldEvent::TargetAnswer(Admitted {
                 session_id: 2,
-                request_id: 1,
-                state: state(1, Some(5)),
-            }
+                event: TargetAnswer::Sent {
+                    request_id: 1,
+                    state: state(1, Some(5))
+                }
+            })
         )
         .ignored
     );
     assert!(
         !game(
             &mut world,
-            WorldEvent::TargetSent {
+            WorldEvent::TargetAnswer(Admitted {
                 session_id: 1,
-                request_id: 1,
-                state: state(1, Some(5)),
-            }
+                event: TargetAnswer::Sent {
+                    request_id: 1,
+                    state: state(1, Some(5))
+                }
+            })
         )
         .ignored
     );
     assert!(world.target().sent);
     world.select_target(Some(4));
-    let refusal = |session_id, request_id, spawn_id| WorldEvent::TargetRejected {
-        session_id,
-        request_id,
-        spawn_id,
-        state: Some(state(1, Some(5))),
-        reason: "Too far away".into(),
+    let refusal = |session_id, request_id, spawn_id| {
+        WorldEvent::TargetAnswer(Admitted {
+            session_id,
+            event: TargetAnswer::Rejected {
+                request_id,
+                spawn_id,
+                state: Some(state(1, Some(5))),
+                reason: "Too far away".into(),
+            },
+        })
     };
     assert!(game(&mut world, refusal(2, 2, Some(4))).ignored);
     assert!(game(&mut world, refusal(1, 1, Some(4))).ignored);
@@ -2563,15 +2663,17 @@ fn target_changed(
     spawn_id: Option<u16>,
     available: bool,
 ) -> WorldEvent {
-    WorldEvent::TargetChanged {
+    WorldEvent::TargetAnswer(Admitted {
         session_id,
-        request_id,
-        state: eq_network_game::targets::TargetState {
-            revision,
-            spawn_id,
-            available,
+        event: TargetAnswer::Changed {
+            request_id,
+            state: eq_network_game::targets::TargetState {
+                revision,
+                spawn_id,
+                available,
+            },
         },
-    }
+    })
 }
 
 #[test]
@@ -2586,10 +2688,12 @@ fn a_server_target_of_a_refused_or_hidden_body_type_is_kept() {
     // See Invisible does not reveal it and can_see keeps it.
     game(
         &mut world,
-        WorldEvent::ObserverSight {
+        WorldEvent::SightAnswer(Admitted {
             session_id: 1,
-            sees_invisible: true,
-        },
+            event: SightAnswer::Observer {
+                sees_invisible: true,
+            },
+        }),
     );
     assert!(world.can_see(&state) && world.hides_by_body(&state));
     // R44 (e): nothing drops a target the program holds by its body type.
@@ -2629,15 +2733,17 @@ fn older_same_id_submission_cannot_acknowledge_a_newer_pending_choice() {
     }
     game(
         &mut world,
-        WorldEvent::TargetSent {
+        WorldEvent::TargetAnswer(Admitted {
             session_id: 1,
-            request_id: 1,
-            state: eq_network_game::targets::TargetState {
-                revision: 1,
-                spawn_id: Some(5),
-                available: true,
+            event: TargetAnswer::Sent {
+                request_id: 1,
+                state: eq_network_game::targets::TargetState {
+                    revision: 1,
+                    spawn_id: Some(5),
+                    available: true,
+                },
             },
-        },
+        }),
     );
     assert_eq!(world.target().selected, Some(5));
     assert!(!world.target().sent);
@@ -2651,15 +2757,17 @@ fn older_same_id_submission_cannot_acknowledge_a_newer_pending_choice() {
     assert_eq!(world.target_intent(), None);
     game(
         &mut world,
-        WorldEvent::TargetSent {
+        WorldEvent::TargetAnswer(Admitted {
             session_id: 1,
-            request_id: 3,
-            state: eq_network_game::targets::TargetState {
-                revision: 3,
-                spawn_id: Some(5),
-                available: true,
+            event: TargetAnswer::Sent {
+                request_id: 3,
+                state: eq_network_game::targets::TargetState {
+                    revision: 3,
+                    spawn_id: Some(5),
+                    available: true,
+                },
             },
-        },
+        }),
     );
     assert!(world.target().sent);
     assert_eq!(world.target_intent().unwrap().revision, 3);
@@ -2736,13 +2844,15 @@ fn a_shared_gate_refusal_does_not_invent_a_processed_selection_sequence() {
     world.select_target(None);
     game(
         &mut world,
-        WorldEvent::TargetRejected {
+        WorldEvent::TargetAnswer(Admitted {
             session_id: 1,
-            request_id: 1,
-            spawn_id: None,
-            state: None,
-            reason: "Action held".into(),
-        },
+            event: TargetAnswer::Rejected {
+                request_id: 1,
+                spawn_id: None,
+                state: None,
+                reason: "Action held".into(),
+            },
+        }),
     );
     assert_eq!(world.target().selected, Some(5));
     assert_eq!(world.target_intent().unwrap().revision, 1);
@@ -2758,15 +2868,17 @@ fn a_local_target_receipt_cannot_bind_a_spawn_replaced_while_the_choice_waited()
     assert!(world.target_stale());
     game(
         &mut world,
-        WorldEvent::TargetSent {
+        WorldEvent::TargetAnswer(Admitted {
             session_id: 1,
-            request_id: 1,
-            state: eq_network_game::targets::TargetState {
-                revision: 1,
-                spawn_id: Some(5),
-                available: true,
+            event: TargetAnswer::Sent {
+                request_id: 1,
+                state: eq_network_game::targets::TargetState {
+                    revision: 1,
+                    spawn_id: Some(5),
+                    available: true,
+                },
             },
-        },
+        }),
     );
     assert_eq!(world.target().selected, Some(5));
     assert!(
@@ -2778,15 +2890,17 @@ fn a_local_target_receipt_cannot_bind_a_spawn_replaced_while_the_choice_waited()
     world.select_target(Some(5));
     game(
         &mut world,
-        WorldEvent::TargetSent {
+        WorldEvent::TargetAnswer(Admitted {
             session_id: 1,
-            request_id: 2,
-            state: eq_network_game::targets::TargetState {
-                revision: 2,
-                spawn_id: Some(5),
-                available: true,
+            event: TargetAnswer::Sent {
+                request_id: 2,
+                state: eq_network_game::targets::TargetState {
+                    revision: 2,
+                    spawn_id: Some(5),
+                    available: true,
+                },
             },
-        },
+        }),
     );
     assert!(!world.target_stale());
     assert_eq!(world.target_intent().unwrap().revision, 2);
@@ -3459,12 +3573,15 @@ fn abilities_are_the_skills_the_player_has_and_wait_on_the_sessions_timers() {
         ]
     );
     let now = Instant::now();
-    let used = |session_id| WorldEvent::AbilityUsed {
-        session_id,
-        ability: Ability::Kick,
-        // Titanium's Kick (eq-network's `Ability::reuse`).
-        ready_in: Duration::from_secs(8),
-        string_id: None,
+    let used = |session_id| {
+        WorldEvent::AbilityAnswer(Admitted {
+            session_id,
+            event: AbilityAnswer::Used {
+                ability: Ability::Kick, // Titanium's Kick (eq-network's `Ability::reuse`).
+                ready_in: Duration::from_secs(8),
+                string_id: None,
+            },
+        })
     };
     assert!(game(&mut world, used(2)).ignored, "another admission's");
     world.apply(&WorldUpdate::Game(used(1)), now, &NoSpells);
@@ -3492,22 +3609,26 @@ fn abilities_are_the_skills_the_player_has_and_wait_on_the_sessions_timers() {
     );
     let changes = game(
         &mut world,
-        WorldEvent::AbilityUsed {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: Ability::SenseHeading,
-            ready_in: Duration::ZERO,
-            string_id: None,
-        },
+            event: AbilityAnswer::Used {
+                ability: Ability::SenseHeading,
+                ready_in: Duration::ZERO,
+                string_id: None,
+            },
+        }),
     );
     assert_eq!(changes.notices, [Notice::Heading(6)]);
     let changes = game(
         &mut world,
-        WorldEvent::AbilityRefused {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            reason: "Out of reach in this test".into(),
-            string_id: None,
-            arguments: Vec::new(),
-        },
+            event: AbilityAnswer::Refused {
+                reason: "Out of reach in this test".into(),
+                string_id: None,
+                arguments: Vec::new(),
+            },
+        }),
     );
     assert_eq!(
         changes.notices,
@@ -3529,12 +3650,14 @@ fn titaniums_feign_death_press_ends_auto_attack() {
     let used = |world: &mut ClientWorld, ability| {
         game(
             world,
-            WorldEvent::AbilityUsed {
+            WorldEvent::AbilityAnswer(Admitted {
                 session_id: 1,
-                ability,
-                ready_in: Duration::ZERO,
-                string_id: None,
-            },
+                event: AbilityAnswer::Used {
+                    ability,
+                    ready_in: Duration::ZERO,
+                    string_id: None,
+                },
+            }),
         )
         .attack_ended
     };
@@ -3632,12 +3755,14 @@ fn eqmac_ability_reset_releases_mend_and_shared_strikes_without_claiming_success
     let now = Instant::now();
     for ability in [Ability::Mend, Ability::Kick, Ability::Hide] {
         world.apply(
-            &WorldUpdate::Game(WorldEvent::AbilityUsed {
+            &WorldUpdate::Game(WorldEvent::AbilityAnswer(Admitted {
                 session_id: 1,
-                ability,
-                ready_in: Duration::from_secs(360),
-                string_id: None,
-            }),
+                event: AbilityAnswer::Used {
+                    ability,
+                    ready_in: Duration::from_secs(360),
+                    string_id: None,
+                },
+            })),
             now,
             &NoSpells,
         );
@@ -3714,12 +3839,14 @@ fn bandaging_outcomes_keep_bind_wounds_full_button_recovery() {
     let now = Instant::now();
     let reuse = Duration::from_secs(11);
     world.apply(
-        &WorldUpdate::Game(WorldEvent::AbilityUsed {
+        &WorldUpdate::Game(WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: Ability::BindWound,
-            ready_in: reuse,
-            string_id: None,
-        }),
+            event: AbilityAnswer::Used {
+                ability: Ability::BindWound,
+                ready_in: reuse,
+                string_id: None,
+            },
+        })),
         now,
         &NoSpells,
     );
@@ -3772,10 +3899,14 @@ fn the_player_hears_what_they_could_not_eat_or_drink() {
             water: None
         }]
     );
-    let refused = |session_id| WorldEvent::ConsumeRefused {
-        session_id,
-        reason: "You cannot eat or drink that".into(),
-        string_id: None,
+    let refused = |session_id| {
+        WorldEvent::FoodAnswer(Admitted {
+            session_id,
+            event: FoodAnswer::Refused {
+                reason: "You cannot eat or drink that".into(),
+                string_id: None,
+            },
+        })
     };
     assert!(game(&mut world, refused(2)).ignored, "another admission's");
     assert_eq!(
@@ -3808,9 +3939,13 @@ fn the_give_window_opens_on_the_npcs_answer_and_closes_on_the_servers_word() {
     // A refusal for this admission closes the request and says why; one
     // for an earlier admission is not this one's.
     world.offer_trade(8);
-    let refused = |session_id| WorldEvent::ExchangeRefused {
-        session_id,
-        reason: "You are too far away to trade".into(),
+    let refused = |session_id| {
+        WorldEvent::TradeAnswer(Admitted {
+            session_id,
+            event: TradeAnswer::Refused {
+                reason: "You are too far away to trade".into(),
+            },
+        })
     };
     assert!(game(&mut world, refused(2)).ignored);
     let changes = game(&mut world, refused(1));
@@ -3882,11 +4017,13 @@ fn coins_outside_the_purse_are_where_the_session_says() {
     // A refused move says why, and moves nothing.
     let changes = game(
         &mut world,
-        WorldEvent::CoinsRefused {
+        WorldEvent::CoinAnswer(Admitted {
             session_id: 1,
-            reason: "You do not have that many coins there".into(),
-            string_id: None,
-        },
+            event: CoinAnswer::Refused {
+                reason: "You do not have that many coins there".into(),
+                string_id: None,
+            },
+        }),
     );
     assert_eq!(
         changes.notices,
@@ -4109,9 +4246,13 @@ fn an_unanswered_merchant_trade_is_information_without_a_belongings_change() {
         }),
     );
     let items = world.inventory().items().clone();
-    let unanswered = |session_id| WorldEvent::MerchantUnanswered {
-        session_id,
-        reason: "The outcome is unknown".into(),
+    let unanswered = |session_id| {
+        WorldEvent::MerchantAnswer(Admitted {
+            session_id,
+            event: MerchantAnswer::Unanswered {
+                reason: "The outcome is unknown".into(),
+            },
+        })
     };
     let changes = game(&mut world, unanswered(1));
     assert_eq!(
@@ -4145,9 +4286,24 @@ fn purse_uncertainty_is_admission_scoped_and_only_authority_restores_it() {
             offered: Coins::default(),
         },
     );
-    assert!(game(&mut world, WorldEvent::PurseUncertain { session_id: 2 }).ignored);
+    assert!(
+        game(
+            &mut world,
+            WorldEvent::CoinAnswer(Admitted {
+                session_id: 2,
+                event: CoinAnswer::PurseUncertain
+            })
+        )
+        .ignored
+    );
     assert_eq!(world.coins(), Some(&coins));
-    let changes = game(&mut world, WorldEvent::PurseUncertain { session_id: 1 });
+    let changes = game(
+        &mut world,
+        WorldEvent::CoinAnswer(Admitted {
+            session_id: 1,
+            event: CoinAnswer::PurseUncertain,
+        }),
+    );
     assert!(changes.trade);
     assert_eq!(world.coins(), None);
     assert_eq!(world.wallet.bank, Some(bank));
@@ -4163,7 +4319,16 @@ fn purse_uncertainty_is_admission_scoped_and_only_authority_restores_it() {
     assert_eq!(world.coins(), Some(&coins));
     game(&mut world, entered(2));
     game(&mut world, WorldEvent::Coins(coins));
-    assert!(game(&mut world, WorldEvent::PurseUncertain { session_id: 1 }).ignored);
+    assert!(
+        game(
+            &mut world,
+            WorldEvent::CoinAnswer(Admitted {
+                session_id: 1,
+                event: CoinAnswer::PurseUncertain
+            })
+        )
+        .ignored
+    );
     assert_eq!(world.coins(), Some(&coins));
 }
 
@@ -4209,9 +4374,13 @@ fn news_for_the_player_comes_with_notices_and_others_news_without() {
         }]
     );
     // A refusal for an earlier admission says nothing.
-    let refused = |session_id| WorldEvent::MerchantRefused {
-        session_id,
-        reason: "Too far away".into(),
+    let refused = |session_id| {
+        WorldEvent::MerchantAnswer(Admitted {
+            session_id,
+            event: MerchantAnswer::Refused {
+                reason: "Too far away".into(),
+            },
+        })
     };
     assert_eq!(notices(&mut world, refused(2)), []);
     assert_eq!(
@@ -4300,18 +4469,22 @@ fn the_session_grants_motion_until_any_reset() {
         run: Some(5.0),
         walk: None,
     };
-    let grant = |session_id| WorldEvent::MotionState {
-        swim: None,
-        diagonal,
-        session_id,
-        units_per_second: Some(20.0),
-        backward_units_per_second: None,
-        walk_units_per_second: None,
-        strafe_units_per_second: None,
-        strafe_walk_units_per_second: None,
-        swim_backward_units_per_second: None,
-        falls: true,
-        jump_factor: 1.0,
+    let grant = |session_id| {
+        WorldEvent::MotionAnswer(Admitted {
+            session_id,
+            event: MotionAnswer::State {
+                swim: None,
+                diagonal,
+                units_per_second: Some(20.0),
+                backward_units_per_second: None,
+                walk_units_per_second: None,
+                strafe_units_per_second: None,
+                strafe_walk_units_per_second: None,
+                swim_backward_units_per_second: None,
+                falls: true,
+                jump_factor: 1.0,
+            },
+        })
     };
     let mut world = admitted();
     assert!(game(&mut world, grant(2)).ignored);
@@ -4328,22 +4501,28 @@ fn moves_and_replies_reach_the_front_end_for_the_current_admission() {
     let created = Instant::now();
     let sent = game(
         &mut world,
-        WorldEvent::MotionSent {
+        WorldEvent::MotionAnswer(Admitted {
             session_id: 1,
-            created,
-            position: WorldPosition::default(),
-            refused: Some("Too fast".into()),
-        },
+            event: MotionAnswer::Sent {
+                created,
+                position: WorldPosition::default(),
+                refused: Some("Too fast".into()),
+            },
+        }),
     );
     assert_eq!(
         sent.moved.map(|moved| moved.refused),
         Some(Some("Too fast".into()))
     );
-    let used = |session_id| WorldEvent::ItemUseAction {
-        session_id,
-        request_id: 3,
-        error: None,
-        string_id: None,
+    let used = |session_id| {
+        WorldEvent::InventoryAnswer(Admitted {
+            session_id,
+            event: InventoryAnswer::ItemUse {
+                request_id: 3,
+                error: None,
+                string_id: None,
+            },
+        })
     };
     assert_eq!(game(&mut world, used(2)).replies, []);
     assert_eq!(
@@ -4358,12 +4537,14 @@ fn moves_and_replies_reach_the_front_end_for_the_current_admission() {
     // A refusal in the program's words is said once, by its notice.
     let lying = game(
         &mut world,
-        WorldEvent::ItemUseAction {
+        WorldEvent::InventoryAnswer(Admitted {
             session_id: 1,
-            request_id: 4,
-            error: Some("You can't cast lying down".into()),
-            string_id: Some(0x3099),
-        },
+            event: InventoryAnswer::ItemUse {
+                request_id: 4,
+                error: Some("You can't cast lying down".into()),
+                string_id: Some(0x3099),
+            },
+        }),
     );
     assert_eq!(
         lying.notices,
@@ -4706,9 +4887,13 @@ fn pet_buffs_and_command_identity_follow_ownership_and_incarnation() {
         spawn_id: 5,
         revision,
     };
-    let projection = |session_id, revision| WorldEvent::OwnPet {
-        session_id,
-        pet: Some(identity(revision)),
+    let projection = |session_id, revision| {
+        WorldEvent::PetAnswer(Admitted {
+            session_id,
+            event: PetAnswer::Own {
+                pet: Some(identity(revision)),
+            },
+        })
     };
     let buffs = WorldEvent::PetBuffs(PetBuffs {
         pet: 5,
@@ -4765,7 +4950,13 @@ fn pet_buffs_and_command_identity_follow_ownership_and_incarnation() {
     assert!(world.pet_intent().is_none());
     game(&mut world, projection(2, 1));
     assert_eq!(world.pet_intent(), Some(identity(1)));
-    game(&mut world, WorldEvent::DeathBind { session_id: 2 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 2,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     assert!(world.pet().is_none());
     assert!(world.pet_intent().is_none());
 }
@@ -4959,12 +5150,14 @@ fn training_opens_raises_skills_with_a_line_and_closes() {
     assert!(world.training().is_none());
     let changes = game(
         &mut world,
-        WorldEvent::TrainingRefused {
+        WorldEvent::TrainingAnswer(Admitted {
             session_id: 1,
-            reason: "No practice points".into(),
-            string_id: Some(0x327d),
-            arguments: Vec::new(),
-        },
+            event: TrainingAnswer::Refused {
+                reason: "No practice points".into(),
+                string_id: Some(0x327d),
+                arguments: Vec::new(),
+            },
+        }),
     );
     assert_eq!(
         changes.notices,
@@ -5016,12 +5209,14 @@ fn a_mac_language_practice_says_the_programs_line_naming_the_guildmaster_as_show
     // The coin refusal names the guildmaster the same way.
     let changes = game(
         &mut world,
-        WorldEvent::TrainingRefused {
+        WorldEvent::TrainingAnswer(Admitted {
             session_id: 1,
-            reason: "own words".into(),
-            string_id: Some(0x2f21),
-            arguments: vec!["Guildmaster_Synthetic000".into()],
-        },
+            event: TrainingAnswer::Refused {
+                reason: "own words".into(),
+                string_id: Some(0x2f21),
+                arguments: vec!["Guildmaster_Synthetic000".into()],
+            },
+        }),
     );
     assert_eq!(
         changes.notices,
@@ -5151,7 +5346,13 @@ fn resurrection_consent_is_scoped_to_the_offer_and_admission() {
     );
     assert!(world.in_world());
 
-    game(&mut world, WorldEvent::DeathBind { session_id: 1 });
+    game(
+        &mut world,
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id: 1,
+            event: ZoningAnswer::DeathBind,
+        }),
+    );
     assert!(world.resurrection().is_none());
     assert!(game(&mut world, event(1, 3)).ignored);
     game(&mut world, entered(2));
@@ -5191,18 +5392,22 @@ fn a_text_is_read_until_put_away_or_the_player_enters_a_zone() {
     let reason = "That is not something you can read.";
     let changes = game(
         &mut world,
-        WorldEvent::ReadRefused {
+        WorldEvent::ReadAnswer(Admitted {
             session_id: 2,
-            reason: reason.into(),
-        },
+            event: ReadAnswer::Refused {
+                reason: reason.into(),
+            },
+        }),
     );
     assert_eq!(changes.notices, [Notice::ReadRefused(reason.into())]);
     let changes = game(
         &mut world,
-        WorldEvent::ReadRefused {
+        WorldEvent::ReadAnswer(Admitted {
             session_id: 1,
-            reason: reason.into(),
-        },
+            event: ReadAnswer::Refused {
+                reason: reason.into(),
+            },
+        }),
     );
     assert_eq!(changes.notices.len(), 0);
 }
@@ -5287,11 +5492,13 @@ fn a_combine_is_under_way_until_the_server_answers() {
     let reason = "Your cursor must be empty to combine.";
     let changes = game(
         &mut world,
-        WorldEvent::CombineRefused {
+        WorldEvent::CombineAnswer(Admitted {
             session_id: 2,
-            reason: reason.into(),
-            string_id: Some(crate::tradeskills::HANDS_FULL),
-        },
+            event: CombineAnswer::Refused {
+                reason: reason.into(),
+                string_id: Some(crate::tradeskills::HANDS_FULL),
+            },
+        }),
     );
     assert_eq!(
         changes.notices,
@@ -5426,21 +5633,25 @@ fn only_the_current_matching_station_refusal_clears_its_request() {
     ] {
         game(
             &mut world,
-            WorldEvent::ObjectAction {
+            WorldEvent::ObjectAnswer(Admitted {
                 session_id,
-                drop_id,
-                error: error.map(str::to_owned),
-            },
+                event: ObjectAnswer::Action {
+                    drop_id,
+                    error: error.map(str::to_owned),
+                },
+            }),
         );
         assert_eq!(world.pending_container_open(), Some(40));
     }
     let changes = game(
         &mut world,
-        WorldEvent::ObjectAction {
+        WorldEvent::ObjectAnswer(Admitted {
             session_id: 1,
-            drop_id: 40,
-            error: Some("only an ordinary forge is available".into()),
-        },
+            event: ObjectAnswer::Action {
+                drop_id: 40,
+                error: Some("only an ordinary forge is available".into()),
+            },
+        }),
     );
     assert!(world.pending_container_open().is_none());
     assert!(world.container().is_none());
@@ -5644,10 +5855,14 @@ fn a_group_the_player_formed_is_theirs_to_lead_until_it_ends() {
 #[test]
 fn a_group_request_refused_is_said_for_its_admission_alone() {
     let mut world = admitted();
-    let refused = |session_id| WorldEvent::GroupRefused {
-        session_id,
-        reason: "No".into(),
-        string_id: Some(12267),
+    let refused = |session_id| {
+        WorldEvent::GroupAnswer(Admitted {
+            session_id,
+            event: GroupAnswer::Refused {
+                reason: "No".into(),
+                string_id: Some(12267),
+            },
+        })
     };
     assert_eq!(
         game(&mut world, refused(1)).notices,
@@ -5664,7 +5879,13 @@ fn the_players_own_listing_changes_and_says_which() {
     use crate::listing::{Anonymity, ListingChange};
     let mut world = admitted();
     let set = |world: &mut ClientWorld, session_id, change| {
-        game(world, WorldEvent::ListingSet { session_id, change })
+        game(
+            world,
+            WorldEvent::ListingAnswer(Admitted {
+                session_id,
+                event: ListingAnswer::Set { change },
+            }),
+        )
     };
     assert_eq!(
         set(&mut world, 1, ListingChange::Away(true)).notices,
@@ -5711,7 +5932,12 @@ fn a_listing_request_keeps_the_received_state_until_an_update_arrives() {
     let player = world.player().unwrap().spawn_id;
     let change = ListingChange::Away(true);
     let initial = world.player().unwrap().listing;
-    let requested = |session_id| WorldEvent::ListingRequested { session_id, change };
+    let requested = |session_id| {
+        WorldEvent::ListingAnswer(Admitted {
+            session_id,
+            event: ListingAnswer::Requested { change },
+        })
+    };
     assert_eq!(
         game(&mut world, requested(1)).notices,
         [Notice::ListingRequested(change)]
@@ -6581,11 +6807,15 @@ fn the_mac_eras_decline_news_says_the_programs_lines() {
 #[test]
 fn an_inspection_of_the_player_says_who_looked_only_for_this_admission() {
     let mut world = admitted();
-    let looked = |session_id| WorldEvent::InspectedBy {
-        session_id,
-        inspector_id: 5,
-        name: "Looker".into(),
-        string_id: 0x57c,
+    let looked = |session_id| {
+        WorldEvent::InspectionAnswer(Admitted {
+            session_id,
+            event: InspectionAnswer::InspectedBy {
+                inspector_id: 5,
+                name: "Looker".into(),
+                string_id: 0x57c,
+            },
+        })
     };
     assert_eq!(
         game(&mut world, looked(1)).notices,
@@ -6659,11 +6889,13 @@ fn a_duel_question_follows_its_admission_and_closes_once() {
     // A refused answer is told.
     let refused = game(
         &mut world,
-        WorldEvent::DuelRefused {
-            offer_id: id(1, 1),
+        WorldEvent::OfferAnswer(Admitted {
             session_id: 1,
-            reason: "gone".into(),
-        },
+            event: OfferAnswer::DuelRefused {
+                offer_id: id(1, 1),
+                reason: "gone".into(),
+            },
+        }),
     );
     assert_eq!(
         refused.notices,
@@ -6852,10 +7084,10 @@ fn dialogs_follow_the_current_receipt_and_disappear_on_disconnect() {
     game(&mut world, offer(admission, 2));
     game(
         &mut world,
-        WorldEvent::PopupClosed {
+        WorldEvent::PopupAnswer(Admitted {
             session_id: admission,
-            serial: 1,
-        },
+            event: PopupAnswer::Closed { serial: 1 },
+        }),
     );
     assert_eq!(world.popup(now).unwrap().serial, 2);
     assert!(game(&mut world, offer(admission, 1)).ignored);
@@ -7144,10 +7376,10 @@ fn guild_invitations_queue_and_auto_split_follows_the_session() {
     assert_eq!(world.auto_split(), Some(false));
     let set = game(
         &mut world,
-        WorldEvent::AutoSplitSet {
+        WorldEvent::CoinAnswer(Admitted {
             session_id: 1,
-            on: true,
-        },
+            event: CoinAnswer::AutoSplitSet { on: true },
+        }),
     );
     assert_eq!(
         (world.auto_split(), set.notices),
@@ -7864,10 +8096,14 @@ fn a_poison_answer_and_refusal_reach_chat_and_take_nothing_out() {
     }
     // The server's own inventory record takes the poison out.
     assert_eq!(world.inventory(), &before);
-    let refused = |session_id| WorldEvent::ApplyPoisonRefused {
-        session_id,
-        reason: "That is not a poison".into(),
-        string_id: None,
+    let refused = |session_id| {
+        WorldEvent::PoisoningAnswer(Admitted {
+            session_id,
+            event: PoisoningAnswer::Refused {
+                reason: "That is not a poison".into(),
+                string_id: None,
+            },
+        })
     };
     assert!(game(&mut world, refused(2)).ignored, "another admission's");
     assert_eq!(
@@ -7880,18 +8116,22 @@ fn a_poison_answer_and_refusal_reach_chat_and_take_nothing_out() {
     assert_eq!(
         game(
             &mut world,
-            WorldEvent::PoisonStarted {
+            WorldEvent::PoisoningAnswer(Admitted {
                 session_id: 1,
-                slot: crate::inventory::InventorySlot(23),
-                string_id: 0x305e,
-            }
+                event: PoisoningAnswer::Started {
+                    slot: crate::inventory::InventorySlot(23),
+                    string_id: 0x305e
+                }
+            })
         )
         .notices,
         [Notice::PoisonStarted { string_id: 0x305e }]
     );
-    let interrupted = |session_id| WorldEvent::PoisonInterrupted {
-        session_id,
-        string_id: 0x30d1,
+    let interrupted = |session_id| {
+        WorldEvent::PoisoningAnswer(Admitted {
+            session_id,
+            event: PoisoningAnswer::Interrupted { string_id: 0x30d1 },
+        })
     };
     assert!(game(&mut world, interrupted(2)).ignored);
     assert_eq!(
@@ -7962,10 +8202,12 @@ fn chat_channel_lines_take_their_slot_from_the_last_joined_list() {
     // A refusal for this admission is told; one for another is not.
     let refused = game(
         &mut world,
-        WorldEvent::ChatChannelRefused {
+        WorldEvent::ChatAnswer(Admitted {
             session_id: 2,
-            reason: "The chat server link has ended".into(),
-        },
+            event: ChatAnswer::ChannelRefused {
+                reason: "The chat server link has ended".into(),
+            },
+        }),
     );
     assert_eq!(
         refused.notices,
@@ -7976,10 +8218,12 @@ fn chat_channel_lines_take_their_slot_from_the_last_joined_list() {
     assert!(
         game(
             &mut world,
-            WorldEvent::ChatChannelRefused {
+            WorldEvent::ChatAnswer(Admitted {
                 session_id: 1,
-                reason: "old".into(),
-            },
+                event: ChatAnswer::ChannelRefused {
+                    reason: "old".into()
+                }
+            }),
         )
         .ignored
     );
@@ -8087,9 +8331,13 @@ fn the_latest_title_list_is_kept_where_offered_until_the_zone_changes() {
 #[test]
 fn the_chat_pace_holding_a_line_is_said_to_this_admission_only() {
     let mut world = admitted();
-    let refused = |session_id| WorldEvent::ChatRefused {
-        session_id,
-        reason: "You are sending chat too fast. Wait 3 seconds.".into(),
+    let refused = |session_id| {
+        WorldEvent::ChatAnswer(Admitted {
+            session_id,
+            event: ChatAnswer::Refused {
+                reason: "You are sending chat too fast. Wait 3 seconds.".into(),
+            },
+        })
     };
     assert_eq!(
         game(&mut world, refused(1)).notices,
@@ -8154,11 +8402,15 @@ fn an_environmental_record_for_the_player_prints_the_programs_line_not_a_melee_o
 #[test]
 fn the_players_own_report_prints_its_amount_then_its_record_line() {
     use crate::hazards::Hazard;
-    let reported = |session_id, hazard, record| WorldEvent::HazardReported {
-        session_id,
-        hazard,
-        amount: 13,
-        record,
+    let reported = |session_id, hazard, record| {
+        WorldEvent::HazardAnswer(Admitted {
+            session_id,
+            event: HazardAnswer::Reported {
+                hazard,
+                amount: 13,
+                record,
+            },
+        })
     };
     let mut world = admitted();
     for (hazard, line) in [
@@ -8263,12 +8515,14 @@ fn a_mac_tracking_press_lists_the_group_then_the_spawns_in_range() {
     );
     game(
         &mut world,
-        WorldEvent::AbilityUsed {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: crate::abilities::Ability::Tracking,
-            ready_in: std::time::Duration::from_secs(10),
-            string_id: None,
-        },
+            event: AbilityAnswer::Used {
+                ability: crate::abilities::Ability::Tracking,
+                ready_in: std::time::Duration::from_secs(10),
+                string_id: None,
+            },
+        }),
     );
     let window = world.track_window();
     assert!(window.open);
@@ -8283,12 +8537,14 @@ fn a_mac_tracking_press_lists_the_group_then_the_spawns_in_range() {
     world.carry_as(crate::GameDialect::Titanium);
     game(
         &mut world,
-        WorldEvent::AbilityUsed {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: crate::abilities::Ability::Tracking,
-            ready_in: std::time::Duration::from_secs(10),
-            string_id: None,
-        },
+            event: AbilityAnswer::Used {
+                ability: crate::abilities::Ability::Tracking,
+                ready_in: std::time::Duration::from_secs(10),
+                string_id: None,
+            },
+        }),
     );
     assert_eq!(world.track_window().entries, []);
 }
@@ -8312,12 +8568,14 @@ fn a_mac_tracking_press_before_the_zone_type_is_known_takes_the_smaller_range() 
     );
     game(
         &mut world,
-        WorldEvent::AbilityUsed {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: crate::abilities::Ability::Tracking,
-            ready_in: std::time::Duration::from_secs(10),
-            string_id: None,
-        },
+            event: AbilityAnswer::Used {
+                ability: crate::abilities::Ability::Tracking,
+                ready_in: std::time::Duration::from_secs(10),
+                string_id: None,
+            },
+        }),
     );
     let listed: Vec<_> = world
         .track_window()
@@ -8334,9 +8592,11 @@ fn a_saved_stun_prints_its_line_by_id_in_colour_ten_for_this_admission_only() {
     // 0x41c905, read R49-50; 6.646): line 0x1679 or 0x2375, colour 10.
     for string_id in [0x1679, 0x2375] {
         let mut world = admitted();
-        let saved = |session_id| WorldEvent::StunSaved {
-            session_id,
-            string_id,
+        let saved = |session_id| {
+            WorldEvent::ControlAnswer(Admitted {
+                session_id,
+                event: ControlAnswer::StunSaved { string_id },
+            })
         };
         let changes = game(&mut world, saved(1));
         assert!(!changes.ignored);
@@ -8359,10 +8619,14 @@ fn a_saved_stun_prints_its_line_by_id_in_colour_ten_for_this_admission_only() {
 fn a_local_cast_clear_drops_the_cast_bar_with_no_line() {
     // The program's own hit roll cleared the cast (mode 1 of 0x40f8a0,
     // read R49-50; 6.645 S2): the bar drops and nothing prints.
-    let pending = |spell_id| WorldEvent::CastPending {
-        session_id: 1,
-        spell_id,
-        gem: None,
+    let pending = |spell_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id: 1,
+            event: CastAnswer::Pending {
+                spell_id,
+                gem: None,
+            },
+        })
     };
     let begin = |spell_id| {
         WorldEvent::Spell(SpellUpdate::Began {
@@ -8371,9 +8635,11 @@ fn a_local_cast_clear_drops_the_cast_bar_with_no_line() {
             duration_ms: 3000,
         })
     };
-    let cleared = |session_id| WorldEvent::CastCleared {
-        session_id,
-        spell_id: 42,
+    let cleared = |session_id| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id,
+            event: CastAnswer::Cleared { spell_id: 42 },
+        })
     };
     let mut world = admitted();
     game(&mut world, pending(Some(42)));
@@ -8423,11 +8689,13 @@ fn a_melody_sees_the_local_song_stop_as_it_sees_a_server_stop() {
         connection(&mut world, true, false);
         assert_eq!(world.start_melody(vec![0, 1]), Some(0));
         let changes = world.apply(
-            &WorldUpdate::Game(WorldEvent::SongStopped {
+            &WorldUpdate::Game(WorldEvent::CastAnswer(Admitted {
                 session_id: 1,
-                spell_id: 42,
-                string_id,
-            }),
+                event: CastAnswer::SongStopped {
+                    spell_id: 42,
+                    string_id,
+                },
+            })),
             now,
             &SongFortyTwo,
         );
@@ -8488,21 +8756,25 @@ fn local_pad_completion_cannot_replace_a_correction_or_new_admission() {
         }
         let refused = game(
             &mut world,
-            WorldEvent::LocalPadRefused {
+            WorldEvent::ZoningAnswer(Admitted {
                 session_id: 1,
-                revision: 2,
-                reason: "stale".into(),
-            },
+                event: ZoningAnswer::LocalPadRefused {
+                    revision: 2,
+                    reason: "stale".into(),
+                },
+            }),
         );
         assert!(refused.ignored && refused.replies.is_empty());
         assert_eq!(refused.notices, Vec::<Notice>::new());
         let refused = game(
             &mut world,
-            WorldEvent::LocalPadRefused {
+            WorldEvent::ZoningAnswer(Admitted {
                 session_id: 1,
-                revision: 1,
-                reason: "refused".into(),
-            },
+                event: ZoningAnswer::LocalPadRefused {
+                    revision: 1,
+                    reason: "refused".into(),
+                },
+            }),
         );
         assert_eq!(refused.ignored, cancelled != 0);
         assert!(
@@ -8583,18 +8855,20 @@ fn memorization_progress_does_not_confirm_a_pending_cast() {
     let session_id = world.session_id().unwrap();
     game(
         &mut world,
-        WorldEvent::CastPending {
+        WorldEvent::CastAnswer(Admitted {
             session_id,
-            spell_id: Some(42),
-            gem: None,
-        },
+            event: CastAnswer::Pending {
+                spell_id: Some(42),
+                gem: None,
+            },
+        }),
     );
     let changes = game(
         &mut world,
-        WorldEvent::MemorizationProgress {
+        WorldEvent::CastAnswer(Admitted {
             session_id,
-            progress: None,
-        },
+            event: CastAnswer::Memorization { progress: None },
+        }),
     );
     assert!(changes.reset.is_none());
     assert_eq!(world.casting().pending, Some(42));

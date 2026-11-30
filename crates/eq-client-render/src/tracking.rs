@@ -549,6 +549,7 @@ mod tests {
         WorldEvent,
         tracking::{Tracked, TrackingUpdate},
     };
+    use eq_client_core::{abilities::AbilityAnswer, stamp::Admitted};
 
     fn listed(ids: &[u16]) -> WorldEvent {
         WorldEvent::Tracking(TrackingUpdate::Listed(
@@ -581,12 +582,14 @@ mod tests {
     }
 
     fn pressed() -> WorldEvent {
-        WorldEvent::AbilityUsed {
+        WorldEvent::AbilityAnswer(Admitted {
             session_id: 1,
-            ability: eq_client_core::abilities::Ability::Tracking,
-            ready_in: std::time::Duration::from_secs(10),
-            string_id: None,
-        }
+            event: AbilityAnswer::Used {
+                ability: eq_client_core::abilities::Ability::Tracking,
+                ready_in: std::time::Duration::from_secs(10),
+                string_id: None,
+            },
+        })
     }
 
     #[test]

@@ -2742,6 +2742,7 @@ const fn to_f32(value: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use eq_client_core::SpellbookCommand;
+    use eq_client_core::{CastAnswer, stamp::Admitted};
     #[test]
     fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() {
         use crate::{
@@ -2774,15 +2775,17 @@ mod tests {
             );
             testing::news(
                 &mut online,
-                [WorldEvent::MemorizationProgress {
+                [WorldEvent::CastAnswer(Admitted {
                     session_id: 1,
-                    progress: Some(MemorizationProgress {
-                        gem: 1,
-                        spell_id: 202,
-                        remaining: 69,
-                        approximate: false,
-                    }),
-                }],
+                    event: CastAnswer::Memorization {
+                        progress: Some(MemorizationProgress {
+                            gem: 1,
+                            spell_id: 202,
+                            remaining: 69,
+                            approximate: false,
+                        }),
+                    },
+                })],
             );
             let requests = ActionRequests {
                 book: Some(BookRequest {

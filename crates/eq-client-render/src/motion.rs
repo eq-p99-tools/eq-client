@@ -6369,7 +6369,11 @@ fn turn_toward(current: f32, desired: f32, limit: f32) -> f32 {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use eq_client_core::control::ControlAnswer;
+    use eq_client_core::money::CoinAnswer;
+    use eq_client_core::movement::MotionAnswer;
     use eq_client_core::stamp::Stamped;
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
     use eq_client_core::{
         movement::{Liquid, Liquids, RunSpeedMultiplier},
         options::Level,
@@ -6813,11 +6817,13 @@ pub(super) mod tests {
 
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -6902,11 +6908,13 @@ pub(super) mod tests {
             .press(KeyCode::Space);
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::OwnStun {
+            [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                 session_id: 11,
-                revision: 1,
-                state: eq_client_core::control::StunState::Stunned,
-            }],
+                event: ControlAnswer::Stun {
+                    revision: 1,
+                    state: eq_client_core::control::StunState::Stunned,
+                },
+            })],
         );
         app.update();
         let ClientCommand::Step(Stamped {
@@ -7204,11 +7212,13 @@ pub(super) mod tests {
             .press(KeyCode::Space);
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::OwnStun {
+            [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                 session_id: 11,
-                revision: 1,
-                state: eq_client_core::control::StunState::Stunned,
-            }],
+                event: ControlAnswer::Stun {
+                    revision: 1,
+                    state: eq_client_core::control::StunState::Stunned,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -7318,11 +7328,10 @@ pub(super) mod tests {
             let mut online = app.world_mut().resource_mut::<online::OnlineState>();
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
         };
         update(&mut app, 1, eq_client_core::control::StunState::Stunned);
@@ -7378,11 +7387,10 @@ pub(super) mod tests {
             let mut online = app.world_mut().resource_mut::<online::OnlineState>();
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
         };
         update(&mut app, 1, eq_client_core::control::StunState::Stunned);
@@ -7411,11 +7419,13 @@ pub(super) mod tests {
             crate::online::testing::admit(&mut online, 11, player);
             crate::online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision: 1,
-                    state: eq_client_core::control::StunState::Stunned,
-                }],
+                    event: ControlAnswer::Stun {
+                        revision: 1,
+                        state: eq_client_core::control::StunState::Stunned,
+                    },
+                })],
             );
         }
         {
@@ -9824,7 +9834,10 @@ pub(super) mod tests {
             hold_drop(&mut online, 1_500, std::iter::empty());
             online::testing::news(
                 &mut online,
-                [eq_client_core::WorldEvent::PurseUncertain { session_id: 11 }],
+                [eq_client_core::WorldEvent::CoinAnswer(Admitted {
+                    session_id: 11,
+                    event: CoinAnswer::PurseUncertain,
+                })],
             );
             assert!(online.world().fall_weight().is_none());
         }
@@ -10704,12 +10717,14 @@ pub(super) mod tests {
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created,
-                position: request.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            })],
         );
         let world = app.world_mut();
         let mut players = world.query_filtered::<&Transform, With<Player>>();
@@ -11591,11 +11606,10 @@ pub(super) mod tests {
             app.world_mut().resource_mut::<Controls>().jump = Some(Instant::now());
             online::testing::news(
                 &mut app.world_mut().resource_mut::<online::OnlineState>(),
-                [eq_client_core::WorldEvent::OwnStun {
+                [eq_client_core::WorldEvent::ControlAnswer(Admitted {
                     session_id: 11,
-                    revision,
-                    state,
-                }],
+                    event: ControlAnswer::Stun { revision, state },
+                })],
             );
             app.update();
             assert!(app.world().resource::<Controls>().following.is_some());
@@ -11722,11 +11736,13 @@ pub(super) mod tests {
         assert!(receiver.try_iter().all(only_settings));
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert!(receiver.try_iter().all(only_settings));
@@ -13274,22 +13290,26 @@ pub(super) mod tests {
         assert!(!commands.iter().any(is_move));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id: request_id + 1,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id: request_id + 1,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
         assert!(!receiver.try_iter().any(|command| is_move(&command)));
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MovementOptionsApplied {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                options,
-            }],
+                event: MotionAnswer::OptionsApplied {
+                    request_id,
+                    options,
+                },
+            })],
         );
         app.update();
         assert_eq!(wait_count(&app), 1);
@@ -13351,12 +13371,14 @@ pub(super) mod tests {
         let created = app.world().resource::<Controls>().pending.unwrap().created;
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: request.stamp.session_id,
-                created,
-                position: request.command.position,
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created,
+                    position: request.command.position,
+                    refused: None,
+                },
+            })],
         );
         let world = app.world_mut();
         let mut players = world.query_filtered::<&Transform, With<Player>>();
@@ -13701,12 +13723,14 @@ pub(super) mod tests {
             });
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
-            [eq_client_core::WorldEvent::MotionSent {
+            [eq_client_core::WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                created: Instant::now(),
-                position: world_position([-0.05, 3.0, 0.0], 0.0),
-                refused: None,
-            }],
+                event: MotionAnswer::Sent {
+                    created: Instant::now(),
+                    position: world_position([-0.05, 3.0, 0.0], 0.0),
+                    refused: None,
+                },
+            })],
         );
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.airborne = Some(AirborneController::default());
@@ -16349,7 +16373,10 @@ pub(super) mod tests {
             if uncertain_purse {
                 online::testing::news(
                     &mut online,
-                    [eq_client_core::WorldEvent::PurseUncertain { session_id: 11 }],
+                    [eq_client_core::WorldEvent::CoinAnswer(Admitted {
+                        session_id: 11,
+                        event: CoinAnswer::PurseUncertain,
+                    })],
                 );
                 assert!(online.world().fall_weight().is_none());
             }
@@ -16426,18 +16453,20 @@ pub(super) mod tests {
         let revision = online.world().worker_inventory().revision();
         online::testing::news(
             online,
-            [WorldEvent::InventoryAction {
+            [WorldEvent::InventoryAnswer(Admitted {
                 session_id: 11,
-                revision,
-                sequence: None,
-                update: Some(InventoryUpdate::GroundDropProjected(
-                    eq_client_core::inventory::InventoryDropProjection {
-                        revision,
-                        item: Box::new(item),
-                    },
-                )),
-                error: None,
-            }],
+                event: InventoryAnswer::Action {
+                    revision,
+                    sequence: None,
+                    update: Some(InventoryUpdate::GroundDropProjected(
+                        eq_client_core::inventory::InventoryDropProjection {
+                            revision,
+                            item: Box::new(item),
+                        },
+                    )),
+                    error: None,
+                },
+            })],
         );
         for update in updates {
             online::testing::inventory(online, update);
@@ -16578,18 +16607,22 @@ pub(super) mod tests {
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
             .add_systems(Update, online::receive);
-        let grant = || WorldEvent::MotionState {
-            swim: None,
-            session_id: 11,
-            units_per_second: Some(30.0),
-            backward_units_per_second: None,
-            walk_units_per_second: None,
-            strafe_units_per_second: None,
-            strafe_walk_units_per_second: None,
-            swim_backward_units_per_second: None,
-            diagonal: DiagonalRates::default(),
-            falls: true,
-            jump_factor: 1.0,
+        let grant = || {
+            WorldEvent::MotionAnswer(Admitted {
+                session_id: 11,
+                event: MotionAnswer::State {
+                    swim: None,
+                    units_per_second: Some(30.0),
+                    backward_units_per_second: None,
+                    walk_units_per_second: None,
+                    strafe_units_per_second: None,
+                    strafe_walk_units_per_second: None,
+                    swim_backward_units_per_second: None,
+                    diagonal: DiagonalRates::default(),
+                    falls: true,
+                    jump_factor: 1.0,
+                },
+            })
         };
         sender.send(WorldUpdate::Game(grant())).unwrap();
         app.update();
@@ -16612,10 +16645,10 @@ pub(super) mod tests {
                 spawn_id: 7,
                 position: landing,
             }),
-            WorldEvent::SpeedInputsRequired {
+            WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
-                revision: 2,
-            },
+                event: MotionAnswer::SpeedInputsRequired { revision: 2 },
+            }),
         ] {
             sender.send(WorldUpdate::Game(event)).unwrap();
             app.update();
@@ -16693,19 +16726,21 @@ pub(super) mod tests {
             controls.airborne = Some(airborne);
             controls.unreported = Some(cost);
             sender
-                .send(WorldUpdate::Game(WorldEvent::MotionState {
-                    swim: None,
+                .send(WorldUpdate::Game(WorldEvent::MotionAnswer(Admitted {
                     session_id: 11,
-                    units_per_second: None,
-                    backward_units_per_second: None,
-                    walk_units_per_second: None,
-                    strafe_units_per_second: None,
-                    strafe_walk_units_per_second: None,
-                    swim_backward_units_per_second: None,
-                    diagonal: DiagonalRates::default(),
-                    falls: true,
-                    jump_factor: 1.0,
-                }))
+                    event: MotionAnswer::State {
+                        swim: None,
+                        units_per_second: None,
+                        backward_units_per_second: None,
+                        walk_units_per_second: None,
+                        strafe_units_per_second: None,
+                        strafe_walk_units_per_second: None,
+                        swim_backward_units_per_second: None,
+                        diagonal: DiagonalRates::default(),
+                        falls: true,
+                        jump_factor: 1.0,
+                    },
+                })))
                 .unwrap();
             app.update();
             let controls = app.world().resource::<Controls>();

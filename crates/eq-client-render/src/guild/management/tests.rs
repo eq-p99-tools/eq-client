@@ -5,6 +5,7 @@ use eq_client_core::{
     guild::{GuildMember, GuildTribute, GuildUpdate},
     listing::ListingChange,
 };
+use eq_client_core::{guild::GuildAnswer, stamp::Admitted};
 use eq_client_core::{guild::GuildCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
@@ -277,22 +278,26 @@ fn guild_management_waits_for_received_effect_and_keeps_refusal_timeout_unconfir
         // A foreign admission's refusal must not alter this request.
         testing::news(
             &mut online,
-            [WorldEvent::GuildRefused {
+            [WorldEvent::GuildAnswer(Admitted {
                 session_id: 99,
-                reason: "foreign".into(),
-                string_id: None,
-            }],
+                event: GuildAnswer::Refused {
+                    reason: "foreign".into(),
+                    string_id: None,
+                },
+            })],
         );
         state.advance(online.world(), &mut asked, true, now);
         assert!(state.pending.is_some());
         if refused {
             testing::news(
                 &mut online,
-                [WorldEvent::GuildRefused {
+                [WorldEvent::GuildAnswer(Admitted {
                     session_id: 11,
-                    reason: "denied".into(),
-                    string_id: None,
-                }],
+                    event: GuildAnswer::Refused {
+                        reason: "denied".into(),
+                        string_id: None,
+                    },
+                })],
             );
         }
         state.advance(

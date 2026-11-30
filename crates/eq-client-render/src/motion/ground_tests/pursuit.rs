@@ -1,6 +1,7 @@
 //! Dry-ground pursuit, native ownership and ordinary input-priority regressions.
 use super::*;
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition, qol::Fix};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 mod background;
 
@@ -50,15 +51,17 @@ fn pursuit_with_speed(known: bool, bridge: bool, speed: f32) -> Scene {
         let request_id = online.world().next_target_request() - 1;
         crate::online::testing::news(
             &mut online,
-            [WorldEvent::TargetChanged {
+            [WorldEvent::TargetAnswer(Admitted {
                 session_id: 11,
-                request_id,
-                state: eq_network_game::targets::TargetState {
-                    revision: 1,
-                    spawn_id: Some(5),
-                    available: true,
+                event: TargetAnswer::Changed {
+                    request_id,
+                    state: eq_network_game::targets::TargetState {
+                        revision: 1,
+                        spawn_id: Some(5),
+                        available: true,
+                    },
                 },
-            }],
+            })],
         );
         assert!(online.world().target_intent().is_some());
     }
