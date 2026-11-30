@@ -3,6 +3,7 @@ use crate::{online::testing, preview};
 use eq_client_core::{
     WorldEvent, WorldPosition, WorldUpdate, ZoneOffer, ZoneRejection,
     clock::{Fog, ZoneSky},
+    movement::CollisionWorld,
     world::Link,
 };
 use eq_client_core::{ZoningAnswer, stamp::Admitted};
@@ -13,10 +14,10 @@ fn density_ramps_up_crossfades_and_finishes_clearing() {
     let mut field = Field::default();
     let camera = Transform::IDENTITY;
     field.step(1, [0.2, 0.0], FADE_SECONDS);
-    let light = field.geometry(&camera).1.indices.len();
+    let light = field.geometry(&camera, None).1.indices.len();
     assert!(light > 0);
     field.step(1, [0.9, 0.0], FADE_SECONDS);
-    let heavy = field.geometry(&camera).1.indices.len();
+    let heavy = field.geometry(&camera, None).1.indices.len();
     assert!(heavy > light * 3);
     let rain_travel = field.rain.travel;
 
@@ -26,7 +27,7 @@ fn density_ramps_up_crossfades_and_finishes_clearing() {
     field.step(1, [0.0, 0.7], FADE_SECONDS);
     assert!(field.rain.density <= 0.0 && field.snow.density > 0.0);
     field.step(1, [0.0, 0.0], FADE_SECONDS);
-    assert_eq!(field.geometry(&camera).1.indices, Vec::<u32>::new());
+    assert_eq!(field.geometry(&camera, None).1.indices, Vec::<u32>::new());
 }
 
 #[test]
@@ -43,7 +44,7 @@ fn camera_relative_geometry_has_a_fixed_budget_and_valid_vertices() {
     field.step(1, [1.0, 1.0], 30.0);
     let camera = Transform::from_xyz(-13_000.0, 7.0, 8_000.0)
         .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
-    let (_, quads) = field.geometry(&camera);
+    let (_, quads) = field.geometry(&camera, None);
     let limit = usize::from(RAIN.limit + SNOW.limit);
     assert_eq!(quads.positions.len(), limit * 4);
     assert_eq!(quads.colors.len(), limit * 4);
@@ -62,6 +63,114 @@ fn camera_relative_geometry_has_a_fixed_budget_and_valid_vertices() {
             .iter()
             .all(|color| (0.0..=1.0).contains(&color[3]))
     );
+}
+
+/// A flat two-triangle roof at `height`, `half` units each way from `center`.
+fn roof(center: Vec2, half: f32, height: f32) -> CollisionWorld {
+    let [left, right] = [center.x - half, center.x + half];
+    let [near, far] = [center.y - half, center.y + half];
+    CollisionWorld::new([
+        [
+            [left, height, near],
+            [right, height, near],
+            [right, height, far],
+        ],
+        [
+            [left, height, near],
+            [right, height, far],
+            [left, height, far],
+        ],
+    ])
+    .unwrap()
+}
+
+fn drops(quads: &Quads, anchor: Vec3) -> Vec<Vec3> {
+    quads
+        .positions
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|corners| anchor + corners.iter().copied().map(Vec3::from_array).sum::<Vec3>() / 4.0)
+        .collect()
+}
+
+#[test]
+fn a_roof_over_the_camera_keeps_every_drop_out_of_the_room() {
+    let mut field = Field::default();
+    field.step(1, [1.0, 1.0], 30.0);
+    let camera = Transform::from_xyz(40.0, 5.0, -30.0);
+    let building = roof(Vec2::new(40.0, -30.0), 200.0, 15.0);
+    let (anchor, quads) = field.geometry(&camera, Some(&building));
+    let left = drops(&quads, anchor);
+    assert!(!left.is_empty(), "drops above the roof still fall");
+    assert!(left.iter().all(|drop| drop.y > 15.0));
+}
+
+#[test]
+fn a_small_roof_shelters_only_the_drops_beneath_it() {
+    let mut field = Field::default();
+    field.step(1, [1.0, 0.0], 30.0);
+    let camera = Transform::IDENTITY;
+    let (anchor, open) = field.geometry(&camera, None);
+    let all = drops(&open, anchor);
+    let porch = roof(Vec2::new(0.0, -20.0), 12.0, 4.0);
+    let (anchor, sheltered) = field.geometry(&camera, Some(&porch));
+    let left = drops(&sheltered, anchor);
+    let under = |drop: &&Vec3| drop.x.abs() < 12.0 && (drop.z + 20.0).abs() < 12.0 && drop.y < 4.0;
+    assert!(all.iter().filter(under).count() > 0);
+    assert_eq!(left.iter().filter(under).count(), 0);
+    assert_eq!(
+        left.len(),
+        all.len() - all.iter().filter(under).count(),
+        "only the porch's drops go"
+    );
+}
+
+#[test]
+fn a_high_hall_roof_stops_the_fall_but_one_past_the_line_test_does_not() {
+    let mut field = Field::default();
+    field.step(1, [1.0, 1.0], 30.0);
+    let camera = Transform::IDENTITY;
+    let (_, open) = field.geometry(&camera, None);
+    let hall = roof(Vec2::ZERO, 200.0, FALL_START + COVER_REACH - 1.0);
+    assert_eq!(field.geometry(&camera, Some(&hall)).1.indices.len(), 0);
+    let sky = roof(Vec2::ZERO, 200.0, FALL_START + COVER_REACH + 1.0);
+    let (_, kept) = field.geometry(&camera, Some(&sky));
+    assert_eq!(kept.indices.len(), open.indices.len());
+}
+
+#[test]
+fn cover_takes_drawn_faces_whichever_way_they_face_where_they_are_placed() {
+    // One face wound to look down, as a ceiling seen from inside is.
+    let primitive = ZonePrimitive {
+        positions: vec![
+            [-1.0, 0.0, -1.0],
+            [-1.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [9.0; 3],
+        ],
+        normals: Vec::new(),
+        texture_coordinates: Vec::new(),
+        indices: vec![0, 2, 1, 0, 2, 7],
+        texture: None,
+        material_mode: eq_client_assets::MaterialMode::Opaque,
+        light: Vec::new(),
+    };
+    let placed = Mat4::from_translation(Vec3::new(10.0, 20.0, 0.0));
+    let triangles = drawn_triangles(&[primitive], placed);
+    assert_eq!(
+        triangles,
+        vec![[[9.0, 20.0, -1.0], [11.0, 20.0, 1.0], [9.0, 20.0, 1.0]]],
+        "placed, with a face naming a missing corner left out"
+    );
+    let world = CollisionWorld::new(triangles).unwrap();
+    let shelter = Shelter {
+        world: Some(&world),
+        top: 100.0,
+    };
+    assert!(shelter.covers(Vec3::new(9.5, 5.0, 0.5)));
+    assert!(!shelter.covers(Vec3::new(9.5, 25.0, 0.5)));
+    assert!(!shelter.covers(Vec3::new(13.0, 5.0, 0.5)));
 }
 
 fn news(app: &mut App, event: WorldEvent) {
@@ -96,6 +205,7 @@ fn weather_app() -> App {
     let mut app = crate::testing::app();
     app.init_resource::<Assets<Mesh>>()
         .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Cover>()
         .insert_resource(SceneInfo {
             zone_name: "example".into(),
         });

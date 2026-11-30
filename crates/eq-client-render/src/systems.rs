@@ -43,6 +43,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<combat::CombatState>()
         .init_resource::<combat_text::CombatText>()
         .init_resource::<weather::Field>()
+        .init_resource::<weather::Cover>()
         .init_resource::<crate::breath::State>()
         .init_resource::<trade::TradeState>()
         .init_resource::<escape::Escape>()
