@@ -388,6 +388,8 @@ pub(crate) fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::confirmations::ConsentCommand;
+    use eq_client_core::{confirmations::DuelCommand, stamp::Stamp, stamp::Stamped};
 
     #[test]
     fn with_the_duel_card_off_a_challenge_asks_nothing() {
@@ -448,7 +450,7 @@ mod tests {
         clicks::click(&mut app, yes);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::AnswerDuel { session_id: 1, offer_id, accept: true }) if offer_id == id
+            Ok(ClientCommand::Duel(Stamped { stamp: Stamp { session_id: 1, .. }, command: DuelCommand::Answer { offer_id, accept: true } })) if offer_id == id
         ));
         assert!(
             app.world()
@@ -509,15 +511,17 @@ mod tests {
         clicks::click(&mut app, yes);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::AnswerTranslocate {
-                session_id: 1,
-                offer_id: ConsentId {
-                    session_id: 1,
-                    kind: ConsentKind::Translocate,
-                    sequence: 2
-                },
-                accept: true,
-            })
+            Ok(ClientCommand::Consent(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: ConsentCommand::Translocate {
+                    offer_id: ConsentId {
+                        session_id: 1,
+                        kind: ConsentKind::Translocate,
+                        sequence: 2
+                    },
+                    accept: true
+                }
+            }))
         ));
     }
 

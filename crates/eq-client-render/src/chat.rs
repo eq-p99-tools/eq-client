@@ -11,9 +11,11 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use eq_client_core::CastCommand;
 use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::listing::ListingCommand;
 use eq_client_core::socials::SocialCommand;
+use eq_client_core::who::WhoCommand;
 use eq_client_core::{
     ClientCommand, GameDialect, ItemLink, OutboundChat,
     chat::{Arrival, ChannelName, ChatHistory, ChatLine, ChatTab, Message, Source, channel_rgb},
@@ -2421,10 +2423,9 @@ fn contacts_command(
             }
             outbox.send(
                 online.world(),
-                ClientCommand::WhoFriends {
-                    session_id,
+                ClientCommand::Who(Stamp::now(session_id).on(WhoCommand::Friends {
                     names: state.contacts.lists.friends.names().to_vec(),
-                },
+                })),
             )?;
         }
     }
@@ -3055,10 +3056,13 @@ fn stop_song_command(
         return Err("Only Bards can stop a song".into());
     }
     let stamp = stamp()?;
-    Ok(ClientCommand::StopSong {
-        session_id: stamp.session_id,
-        created: stamp.created,
-    })
+    Ok(ClientCommand::Casting(
+        Stamp {
+            session_id: stamp.session_id,
+            created: stamp.created,
+        }
+        .on(CastCommand::StopSong),
+    ))
 }
 
 /// Builds a pet order from the current ownership and selected target.
@@ -3137,10 +3141,11 @@ fn game_commands(
             if !request.everywhere {
                 return Err("The zone's /who is listed by chat, not sent".into());
             }
-            Ok(vec![ClientCommand::WhoAll {
-                session_id: stamp()?.session_id,
-                filter: request.filter,
-            }])
+            Ok(vec![ClientCommand::Who(
+                Stamp::now(stamp()?.session_id).on(WhoCommand::All {
+                    filter: request.filter,
+                }),
+            )])
         }),
         // Who may drag the player's corpses; the session refuses no name.
         "consent" | "deny" => stamp().map(|stamp| {
@@ -3930,14 +3935,16 @@ mod tests {
             .unwrap()
             .unwrap()
             .as_slice(),
-            [ClientCommand::WhoAll {
-                session_id: 4,
-                filter: eq_client_core::who::WhoFilter {
-                    class: Some(12),
-                    levels: Some((50, 60)),
-                    ..
-                },
-            }]
+            [ClientCommand::Who(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: WhoCommand::All {
+                    filter: eq_client_core::who::WhoFilter {
+                        class: Some(12),
+                        levels: Some((50, 60)),
+                        ..
+                    }
+                }
+            })]
         ));
 
         // Typed, a bare `/` lists the zone as `/who` does, with no refusal.
@@ -4056,7 +4063,10 @@ mod tests {
         submit_game_command("/StopSong", &mut online, &outbox, &qol).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::StopSong { session_id: 5, .. })
+            Ok(ClientCommand::Casting(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: CastCommand::StopSong
+            }))
         ));
     }
 
@@ -4633,14 +4643,16 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::WhoAll {
-                session_id: 4,
-                filter: eq_client_core::who::WhoFilter {
-                    class: Some(12),
-                    levels: Some((50, 60)),
-                    ..
-                },
-            }]
+            [ClientCommand::Who(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: WhoCommand::All {
+                    filter: eq_client_core::who::WhoFilter {
+                        class: Some(12),
+                        levels: Some((50, 60)),
+                        ..
+                    }
+                }
+            })]
         ));
         assert!(
             game_commands("/who", &online, &outbox, &Settings::default())

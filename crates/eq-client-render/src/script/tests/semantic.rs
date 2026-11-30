@@ -10,6 +10,8 @@ use crate::{
 };
 use bevy::{prelude::*, window::PrimaryWindow};
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::CastCommand;
+use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, ItemLink, SpawnKind, WorldEvent, chat::Source};
 use eq_client_core::{guild::GuildCommand, stamp::Stamp};
 use eq_client_core::{loot::LootCommand, stamp::Stamped};
@@ -49,13 +51,18 @@ fn normal_script_slash_cast_and_loot_share_the_ordinary_action_paths() {
         if casting {
             assert!(matches!(
                 command,
-                ClientCommand::CastSpell {
-                    session_id: ADMISSION,
-                    gem: 7,
-                    spell_id: 14,
-                    target_id: 7,
-                    ..
-                }
+                ClientCommand::Casting(Stamped {
+                    stamp: Stamp {
+                        session_id: ADMISSION,
+                        ..
+                    },
+                    command: CastCommand::Spell {
+                        gem: 7,
+                        spell_id: 14,
+                        target_id: 7,
+                        ..
+                    }
+                })
             ));
         } else {
             assert!(matches!(
@@ -141,12 +148,17 @@ fn scripted_interaction_opens_only_the_exact_selected_service() {
             41 => {
                 assert!(matches!(
                     rx.try_recv(),
-                    Ok(ClientCommand::Shop {
-                        session_id: ADMISSION,
-                        merchant_id: TARGET,
-                        open: true,
-                        ..
-                    })
+                    Ok(ClientCommand::Merchant(Stamped {
+                        stamp: Stamp {
+                            session_id: ADMISSION,
+                            ..
+                        },
+                        command: MerchantCommand::Shop {
+                            merchant_id: TARGET,
+                            open: true,
+                            ..
+                        }
+                    }))
                 ));
                 assert!(online.world().merchant().is_none());
                 assert_eq!(
@@ -221,10 +233,13 @@ fn scripted_interaction_refuses_reselection_range_and_pending_open() {
         let line = if case == "pending" {
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Shop {
-                    merchant_id: TARGET,
+                Ok(ClientCommand::Merchant(Stamped {
+                    command: MerchantCommand::Shop {
+                        merchant_id: TARGET,
+                        ..
+                    },
                     ..
-                })
+                }))
             ));
             2
         } else {

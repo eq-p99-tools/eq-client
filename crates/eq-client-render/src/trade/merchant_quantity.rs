@@ -1,6 +1,7 @@
 //! Merchant quantity intent. Holdings and transaction outcomes belong to the session.
 use super::{Chosen, TradeState};
 use crate::outbox::{Outbox, Stamp};
+use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate, world::ClientWorld};
 
 /// A picker is valid only for the selection and replicas it opened against.
@@ -260,22 +261,30 @@ impl TradeState {
         }
         let own_id = world.player().ok_or("Enter the world first")?.spawn_id;
         let command = match selection.chosen {
-            Chosen::Ware(slot) => ClientCommand::Buy {
-                session_id: stamp.session_id,
-                merchant_id: selection.merchant,
-                own_id,
-                slot,
-                quantity,
-                created: stamp.created,
-            },
-            Chosen::Carried(slot) => ClientCommand::Sell {
-                session_id: stamp.session_id,
-                merchant_id: selection.merchant,
-                own_id,
-                slot,
-                quantity,
-                created: stamp.created,
-            },
+            Chosen::Ware(slot) => ClientCommand::Merchant(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(MerchantCommand::Buy {
+                    merchant_id: selection.merchant,
+                    own_id,
+                    slot,
+                    quantity,
+                }),
+            ),
+            Chosen::Carried(slot) => ClientCommand::Merchant(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(MerchantCommand::Sell {
+                    merchant_id: selection.merchant,
+                    own_id,
+                    slot,
+                    quantity,
+                }),
+            ),
         };
         if outbox.send(world, command).is_ok() {
             self.merchant_sale = (|| {

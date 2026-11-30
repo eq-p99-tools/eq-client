@@ -5014,6 +5014,8 @@ fn runs(distance: Option<f32>, range: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use eq_client_core::confirmations::DuelCommand;
+    use eq_client_core::exchange::TradeCommand;
     use eq_client_core::{loot::LootCommand, stamp::Stamped};
     mod background_pointer;
     mod exchange_buttons;
@@ -6992,11 +6994,7 @@ mod tests {
         assert!(
             matches!(
                 sent.as_slice(),
-                [eq_client_core::ClientCommand::AnswerDuel {
-                    session_id: 7,
-                    offer_id,
-                    accept: true
-                }] if *offer_id == id
+                [eq_client_core::ClientCommand::Duel(Stamped { stamp: Stamp { session_id: 7, .. }, command: DuelCommand::Answer { offer_id, accept: true } })] if *offer_id == id
             ),
             "{sent:?}"
         );
@@ -8058,11 +8056,13 @@ mod tests {
         frame_at(&mut app, 0);
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::OfferTrade {
-                session_id: 9,
-                with_id: GIVE_TARGET,
-                ..
-            }
+            ClientCommand::Trade(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: TradeCommand::Offer {
+                    with_id: GIVE_TARGET,
+                    ..
+                }
+            })
         ));
         frame_at(&mut app, 10);
         frame_at(&mut app, 20);

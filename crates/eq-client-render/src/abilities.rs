@@ -8,6 +8,7 @@
 //! says why an ability did not go.
 use crate::{online::OnlineState, outbox::Outbox, theme};
 use bevy::prelude::*;
+use eq_client_core::{CastCommand, stamp::Stamp};
 use eq_client_core::{
     ClientCommand, abilities::Ability, hotbar::Binding, knights::KnightAbility, world::ClientWorld,
 };
@@ -56,12 +57,13 @@ pub(super) fn knight_command(
         .target_intent()
         .filter(|target| target.spawn_id.is_some())
         .ok_or("Select a target for that first")?;
-    Ok(ClientCommand::UseKnightAbility {
-        session_id: stamp.session_id,
-        ability,
-        target,
-        created: stamp.created,
-    })
+    Ok(ClientCommand::Casting(
+        Stamp {
+            session_id: stamp.session_id,
+            created: stamp.created,
+        }
+        .on(CastCommand::KnightAbility { ability, target }),
+    ))
 }
 
 /// Uses an ability, telling the session whether the player stands in a

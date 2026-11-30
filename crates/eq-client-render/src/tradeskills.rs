@@ -15,6 +15,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{inventory::InventorySlot, tradeskills::WORLD_CONTAINER, world::ClientWorld};
+use eq_client_core::{stamp::Stamp, tradeskills::ContainerCommand};
 
 /// A tradeskill container window's Combine button, for the container in
 /// this pack slot.
@@ -66,11 +67,13 @@ pub(crate) fn world_window(
     let drop_id = online.world().container().map(|view| view.drop_id);
     if let Some(drop_id) = drop_id.filter(|_| *opened && !shown.is_open(id)) {
         let _ = outbox.post(online.world(), |stamp| {
-            eq_client_core::ClientCommand::CloseContainer {
-                session_id: stamp.session_id,
-                drop_id,
-                created: stamp.created,
-            }
+            eq_client_core::ClientCommand::Container(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(ContainerCommand::Close { drop_id }),
+            )
         });
         online.close_container();
         *opened = false;
@@ -97,10 +100,16 @@ pub(crate) fn buttons(
             && !world.inventory_moves_pending()
             && combines(world, *container)
         {
-            let _ = outbox.post(world, |stamp| eq_client_core::ClientCommand::Combine {
-                session_id: stamp.session_id,
-                container: *container,
-                created: stamp.created,
+            let _ = outbox.post(world, |stamp| {
+                eq_client_core::ClientCommand::Container(
+                    Stamp {
+                        session_id: stamp.session_id,
+                        created: stamp.created,
+                    }
+                    .on(ContainerCommand::Combine {
+                        container: *container,
+                    }),
+                )
             });
         }
     }
@@ -134,6 +143,7 @@ pub(crate) fn show(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         ItemDetails, WorldEvent,
         inventory::{InventoryItem, InventoryUpdate, ItemActivation, ItemPlacement},
@@ -315,7 +325,10 @@ mod tests {
         app.update();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::CloseContainer { session_id: 1, .. }
+            eq_client_core::ClientCommand::Container(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: ContainerCommand::Close { .. }
+            })
         ));
         assert!(
             app.world()

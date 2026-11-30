@@ -8,6 +8,7 @@
 //! question has no local deadline, as the program's has none.
 use crate::{hud::messages::Messages, online::OnlineState, outbox::Outbox};
 use eq_client_core::{ClientCommand, confirmations::ConsentId, world::ClientWorld};
+use eq_client_core::{confirmations::DuelCommand, stamp::Stamp};
 
 /// The challenger's name, or this client's word for someone it cannot name
 /// (a challenger not yet in the spawn list still asks).
@@ -40,10 +41,10 @@ pub(crate) fn question(
 /// was pressed.
 pub(crate) fn answer(online: &mut OnlineState, outbox: &Outbox, offer_id: ConsentId, accept: bool) {
     if outbox
-        .post(online.world(), |stamp| ClientCommand::AnswerDuel {
-            session_id: stamp.session_id,
-            offer_id,
-            accept,
+        .post(online.world(), |stamp| {
+            ClientCommand::Duel(
+                Stamp::now(stamp.session_id).on(DuelCommand::Answer { offer_id, accept }),
+            )
         })
         .is_ok()
     {
@@ -55,6 +56,7 @@ pub(crate) fn answer(online: &mut OnlineState, outbox: &Outbox, offer_id: Consen
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{WorldEvent, confirmations::ConsentKind, socials::DuelQuestion};
 
     fn offer(sequence: u64, challenger: u16) -> WorldEvent {
@@ -92,7 +94,7 @@ mod tests {
         answer(&mut online, &outbox, id, false);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::AnswerDuel { session_id: 1, offer_id, accept: false }) if offer_id == id
+            Ok(ClientCommand::Duel(Stamped { stamp: Stamp { session_id: 1, .. }, command: DuelCommand::Answer { offer_id, accept: false } })) if offer_id == id
         ));
         assert!(online.world().duel().is_none());
     }

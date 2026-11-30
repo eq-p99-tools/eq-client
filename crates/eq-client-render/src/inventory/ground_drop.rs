@@ -346,10 +346,13 @@ fn drop_line(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::poisons::PoisonCommand;
     use eq_client_core::{
         ClientCommand, WorldEvent,
         inventory::{InventoryItem, InventorySlot, InventoryUpdate},
     };
+    use eq_client_core::{exchange::TradeCommand, stamp::Stamped};
+    use eq_client_core::{merchant::MerchantCommand, stamp::Stamp};
 
     #[test]
     #[allow(clippy::too_many_lines)] // One reservation covers publication and the worker projection handoff.
@@ -384,10 +387,14 @@ mod tests {
         );
         assert!(!online.world().worker_inventory().ground_drop_projected());
         assert!(received.try_recv().is_err(), "staging must not publish");
-        let offer = || ClientCommand::OfferTrade {
-            session_id: 7,
-            with_id: 42,
-            created: Instant::now(),
+        let offer = || {
+            ClientCommand::Trade(
+                Stamp {
+                    session_id: 7,
+                    created: Instant::now(),
+                }
+                .on(TradeCommand::Offer { with_id: 42 }),
+            )
         };
         assert_eq!(
             outbox.for_script(Some(7)).send(online.world(), offer()),
@@ -399,19 +406,27 @@ mod tests {
                 slot: InventorySlot::CURSOR,
                 created: Instant::now(),
             },
-            ClientCommand::ApplyPoison {
-                session_id: 7,
-                slot: InventorySlot::CURSOR,
-                created: Instant::now(),
-            },
-            ClientCommand::Sell {
-                session_id: 7,
-                merchant_id: 42,
-                own_id: 9,
-                slot: InventorySlot::CURSOR.0,
-                quantity: 1,
-                created: Instant::now(),
-            },
+            ClientCommand::Poison(
+                Stamp {
+                    session_id: 7,
+                    created: Instant::now(),
+                }
+                .on(PoisonCommand::Apply {
+                    slot: InventorySlot::CURSOR,
+                }),
+            ),
+            ClientCommand::Merchant(
+                Stamp {
+                    session_id: 7,
+                    created: Instant::now(),
+                }
+                .on(MerchantCommand::Sell {
+                    merchant_id: 42,
+                    own_id: 9,
+                    slot: InventorySlot::CURSOR.0,
+                    quantity: 1,
+                }),
+            ),
         ] {
             assert_eq!(
                 outbox.for_script(Some(7)).send(online.world(), command),
@@ -466,7 +481,10 @@ mod tests {
         assert_eq!(outbox.send(online.world(), offer()), Ok(()));
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::OfferTrade { .. })
+            Ok(ClientCommand::Trade(Stamped {
+                command: TradeCommand::Offer { .. },
+                ..
+            }))
         ));
         testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![original]));
         assert!(!state.cursor_drop_hidden(online.world()));
@@ -514,11 +532,13 @@ mod tests {
             assert!(!online.world().worker_inventory().ground_drop_projected());
             let outcome = outbox.send(
                 online.world(),
-                ClientCommand::OfferTrade {
-                    session_id: 7,
-                    with_id: 42,
-                    created: Instant::now(),
-                },
+                ClientCommand::Trade(
+                    Stamp {
+                        session_id: 7,
+                        created: Instant::now(),
+                    }
+                    .on(TradeCommand::Offer { with_id: 42 }),
+                ),
             );
             assert_eq!(
                 outcome,

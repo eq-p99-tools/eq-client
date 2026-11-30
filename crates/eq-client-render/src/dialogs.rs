@@ -14,6 +14,7 @@ use eq_client_core::{
     targets::TargetState,
     world::ClientWorld,
 };
+use eq_client_core::{inspection::InspectCommand, stamp::Stamp};
 use std::time::Instant;
 
 mod stml;
@@ -86,10 +87,14 @@ pub(super) fn inspect(
         return Err("The selected player changed");
     }
     outbox
-        .try_post(world, |stamp| ClientCommand::InspectPlayer {
-            session_id: stamp.session_id,
-            target,
-            created: stamp.created,
+        .try_post(world, |stamp| {
+            ClientCommand::Inspect(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(InspectCommand::Player { target }),
+            )
         })
         .map_err(crate::outbox::Refusal::text)
 }
@@ -223,9 +228,10 @@ pub(super) fn sync_note(
     });
     if let Some(note) = sync.due()
         && outbox
-            .try_post(world, |stamp| ClientCommand::SetInspectNote {
-                session_id: stamp.session_id,
-                note: Some(note),
+            .try_post(world, |stamp| {
+                ClientCommand::Inspect(
+                    Stamp::now(stamp.session_id).on(InspectCommand::SetNote { note: Some(note) }),
+                )
             })
             .is_ok()
     {

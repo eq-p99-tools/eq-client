@@ -10,6 +10,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::loot::LootCommand;
+use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, SpawnKind, inventory::InventoryItem, world::ClientWorld};
 
 use super::windows;
@@ -202,13 +203,17 @@ impl TradeState {
         outbox
             .send(
                 world,
-                ClientCommand::Shop {
-                    session_id: stamp.session_id,
-                    merchant_id,
-                    own_id,
-                    open: true,
-                    created: stamp.created,
-                },
+                ClientCommand::Merchant(
+                    Stamp {
+                        session_id: stamp.session_id,
+                        created: stamp.created,
+                    }
+                    .on(MerchantCommand::Shop {
+                        merchant_id,
+                        own_id,
+                        open: true,
+                    }),
+                ),
             )
             .map_err(Refusal::text)?;
         // The latest request is the one awaiting an answer. A request the
@@ -910,14 +915,18 @@ pub(super) fn input(
                 if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some()) {
                     send(
                         online.world(),
-                        ClientCommand::Buy {
-                            session_id,
-                            merchant_id,
-                            own_id,
-                            slot,
-                            quantity: 1,
-                            created: now,
-                        },
+                        ClientCommand::Merchant(
+                            Stamp {
+                                session_id,
+                                created: now,
+                            }
+                            .on(MerchantCommand::Buy {
+                                merchant_id,
+                                own_id,
+                                slot,
+                                quantity: 1,
+                            }),
+                        ),
                     );
                 }
             }
@@ -956,14 +965,18 @@ pub(super) fn input(
                 if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some()) {
                     send(
                         online.world(),
-                        ClientCommand::Sell {
-                            session_id,
-                            merchant_id,
-                            own_id,
-                            slot,
-                            quantity,
-                            created: now,
-                        },
+                        ClientCommand::Merchant(
+                            Stamp {
+                                session_id,
+                                created: now,
+                            }
+                            .on(MerchantCommand::Sell {
+                                merchant_id,
+                                own_id,
+                                slot,
+                                quantity,
+                            }),
+                        ),
                     );
                 }
             }
@@ -984,13 +997,17 @@ pub(super) fn input(
                 if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some())
                     && send(
                         online.world(),
-                        ClientCommand::Shop {
-                            session_id,
-                            merchant_id,
-                            own_id,
-                            open: false,
-                            created: now,
-                        },
+                        ClientCommand::Merchant(
+                            Stamp {
+                                session_id,
+                                created: now,
+                            }
+                            .on(MerchantCommand::Shop {
+                                merchant_id,
+                                own_id,
+                                open: false,
+                            }),
+                        ),
                     )
                 {
                     online.close_shop();
@@ -2130,11 +2147,14 @@ mod tests {
         press_trade(&mut app);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::Shop {
-                merchant_id: 8,
-                open: true,
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop {
+                    merchant_id: 8,
+                    open: true,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         app.update();
         assert_eq!(app.world().resource::<TradeState>().merchant(), None);
@@ -2142,7 +2162,10 @@ mod tests {
         press_trade(&mut app);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::Shop { merchant_id: 8, .. })
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop { merchant_id: 8, .. },
+                ..
+            }))
         ));
         // The server's answer opens it, named as the merchant is shown.
         shop_opened(
@@ -2160,7 +2183,10 @@ mod tests {
         press_trade(&mut app);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::Shop { open: false, .. })
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop { open: false, .. },
+                ..
+            }))
         ));
     }
 
@@ -2232,7 +2258,10 @@ mod tests {
         // beyond, it considers the merchant.
         assert!(matches!(
             ask(InstalledClient::EqMac, 20.0),
-            Some(ClientCommand::Shop { open: true, .. })
+            Some(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop { open: true, .. },
+                ..
+            }))
         ));
         assert!(matches!(
             ask(InstalledClient::EqMac, 21.0),
@@ -2241,7 +2270,10 @@ mod tests {
         // Titanium's reach is unread: it asks, and the server decides.
         assert!(matches!(
             ask(InstalledClient::Titanium, 21.0),
-            Some(ClientCommand::Shop { open: true, .. })
+            Some(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop { open: true, .. },
+                ..
+            }))
         ));
     }
 
@@ -2342,11 +2374,14 @@ mod tests {
         press(&mut app, Action::BuyChosen);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::Buy {
-                slot: 3,
-                quantity: 1,
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Buy {
+                    slot: 3,
+                    quantity: 1,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         receive(
             &mut app,
@@ -2362,7 +2397,10 @@ mod tests {
         press(&mut app, Action::SellChosen);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::Sell { slot: 23, .. })
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Sell { slot: 23, .. },
+                ..
+            }))
         ));
         receive(
             &mut app,

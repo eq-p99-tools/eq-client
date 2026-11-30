@@ -1,5 +1,6 @@
 use super::*;
 use crate::online::testing;
+use eq_client_core::{CastCommand, stamp::Stamped};
 use eq_client_core::{WorldEvent, disciplines::Reuse};
 
 /// A Titanium spell line: a discipline when `flagged`, a warrior's at
@@ -389,12 +390,15 @@ fn a_discipline_meets_the_gem_casts_refusals_while_a_cast_is_under_way() {
     ask(&mut app, Asked::Use(4585));
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::UseDiscipline {
-            spell_id: 4585,
-            target_id: 0,
-            timed_self: false,
+        Ok(ClientCommand::Casting(Stamped {
+            command: CastCommand::Discipline {
+                spell_id: 4585,
+                target_id: 0,
+                timed_self: false,
+                ..
+            },
             ..
-        })
+        }))
     ));
 }
 

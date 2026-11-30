@@ -7,6 +7,10 @@ use eq_client_core::{
     alternate_advancement::{Effect as AaEffect, Rank, Selection, Update},
     hazards::TitaniumEnvironment,
 };
+use eq_client_core::{
+    poisons::PoisonCommand,
+    stamp::{Stamp, Stamped},
+};
 use std::collections::BTreeMap;
 
 const POISON_SPELL: u32 = 4001;
@@ -243,10 +247,10 @@ fn the_total_is_told_once_per_value_and_admission_while_offered() {
     assert!(
         matches!(
             sent[..],
-            [ClientCommand::PoisonWait {
-                session_id: 5,
-                total_ms: Some(0)
-            }]
+            [ClientCommand::Poison(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: PoisonCommand::Wait { total_ms: Some(0) }
+            })]
         ),
         "{sent:?}"
     );
@@ -261,10 +265,10 @@ fn the_total_is_told_once_per_value_and_admission_while_offered() {
     assert!(
         matches!(
             sent[..],
-            [ClientCommand::PoisonWait {
-                session_id: 5,
-                total_ms: None
-            }]
+            [ClientCommand::Poison(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: PoisonCommand::Wait { total_ms: None }
+            })]
         ),
         "{sent:?}"
     );

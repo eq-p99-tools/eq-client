@@ -12,6 +12,7 @@ use eq_client_core::{
     money::{Coin, CoinPlace, CoinTransfer},
     world::ClientWorld,
 };
+use eq_client_core::{money::CoinCommand, stamp::Stamp};
 
 /// The bank window's Change button: asks the banker to change the purse's
 /// and the bank's coins into the fewest of the largest kinds. The official
@@ -29,8 +30,8 @@ pub(crate) fn change(
 ) {
     if buttons.any() {
         // The outbox says a refusal itself.
-        let _ = outbox.post(online.world(), |stamp| ClientCommand::ChangeCoins {
-            session_id: stamp.session_id,
+        let _ = outbox.post(online.world(), |stamp| {
+            ClientCommand::Coins(Stamp::now(stamp.session_id).on(CoinCommand::Change))
         });
     }
 }
@@ -55,10 +56,14 @@ pub(crate) fn on_cursor(world: &ClientWorld) -> Option<(Coin, u32)> {
 /// Sends a coin move; the session says where the coins went, or why they
 /// did not go. The outbox says a refusal itself.
 pub(crate) fn send(transfer: CoinTransfer, online: &OnlineState, outbox: &Outbox) {
-    let _ = outbox.post(online.world(), |stamp| ClientCommand::MoveCoins {
-        session_id: stamp.session_id,
-        transfer,
-        created: stamp.created,
+    let _ = outbox.post(online.world(), |stamp| {
+        ClientCommand::Coins(
+            Stamp {
+                session_id: stamp.session_id,
+                created: stamp.created,
+            }
+            .on(CoinCommand::Move { transfer }),
+        )
     });
 }
 
