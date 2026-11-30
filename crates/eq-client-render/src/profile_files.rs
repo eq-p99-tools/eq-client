@@ -573,7 +573,15 @@ mod tests {
                 })
                 .collect();
             while handles.iter().any(|handle| !handle.is_finished()) {
-                complete(&std::fs::read(&path).unwrap());
+                match std::fs::read(&path) {
+                    Ok(text) => complete(&text),
+                    // Windows can refuse to open a file at the moment a
+                    // writer replaces it. A refusal shows no file at all, so
+                    // the reader looks again; a file it does read is whole.
+                    Err(error)
+                        if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {}
+                    Err(error) => panic!("reading the published file: {error}"),
+                }
                 std::thread::yield_now();
             }
             for handle in handles {
