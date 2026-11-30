@@ -832,6 +832,7 @@ pub(crate) fn item_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{group::GroupCommand, stamp::Stamp};
 
     #[test]
     fn a_slot_needs_what_its_binding_sends_and_an_empty_one_nothing() {
@@ -883,12 +884,14 @@ mod tests {
             ),
             (
                 Action::Invite,
-                ClientCommand::InviteToGroup {
-                    session_id: 1,
+                ClientCommand::Group(Stamp::now(1).on(GroupCommand::Invite {
                     name: "Example".into(),
-                },
+                })),
             ),
-            (Action::Disband, ClientCommand::Disband { session_id: 1 }),
+            (
+                Action::Disband,
+                ClientCommand::Group(Stamp::now(1).on(GroupCommand::Disband)),
+            ),
         ];
         for (action, command) in sent {
             let capability = command.capability().unwrap();

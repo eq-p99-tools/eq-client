@@ -8,6 +8,7 @@ use crate::{
 };
 use bevy::input::ButtonState;
 use eq_client_core::{ClientCommand, SpellUpdate};
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 fn write_slot(book: &mut SpellBook, slot: u32, spell_id: u32) {
     book.apply(&SpellUpdate::Slot {
@@ -115,11 +116,14 @@ fn skinned_results_keep_the_real_slot_and_clear_restores_the_open_spread() {
     assert!(memorize(&app).is_none());
     assert!(matches!(
         sent.try_recv().unwrap(),
-        ClientCommand::MemorizeSpell {
-            spell_id: 43,
-            gem: 1,
+        ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Memorize {
+                spell_id: 43,
+                gem: 1,
+                ..
+            },
             ..
-        }
+        })
     ));
 
     // The spell now exists in a different slot. A click using the old held
@@ -190,11 +194,14 @@ fn fallback_keeps_rows_and_gem_selection_on_the_same_authoritative_entry() {
     clicks::click(&mut app, gem);
     assert!(matches!(
         sent.try_recv().unwrap(),
-        ClientCommand::MemorizeSpell {
-            spell_id: 43,
-            gem: 2,
+        ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Memorize {
+                spell_id: 43,
+                gem: 2,
+                ..
+            },
             ..
-        }
+        })
     ));
 }
 

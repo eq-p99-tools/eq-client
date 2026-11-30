@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::testing;
 use eq_client_core::WorldEvent;
+use eq_client_core::{socials::SocialCommand, stamp::Stamped};
 
 /// An admitted player at the origin, with these spawns about.
 fn world(spawns: &[(u16, &str, (f32, f32, f32))]) -> OnlineState {
@@ -215,9 +216,9 @@ fn said_emotes_send_their_text_then_their_animation_in_order() {
     let sent: Vec<_> = rx.try_iter().collect();
     assert!(
         matches!(&sent[..], [
-            ClientCommand::SocialEmote { text: first, .. },
-            ClientCommand::EmoteAnimation { animation: 0x1d, .. },
-            ClientCommand::SocialEmote { text: second, .. },
+            ClientCommand::Social(Stamped { command: SocialCommand::SocialEmote { text: first, .. }, .. }),
+            ClientCommand::Social(Stamped { command: SocialCommand::Animate { animation: 0x1d, .. }, .. }),
+            ClientCommand::Social(Stamped { command: SocialCommand::SocialEmote { text: second, .. }, .. }),
         ] if first == " uses /wave." && second == " uses /grin on Gnome."),
         "{sent:?}"
     );

@@ -13,6 +13,7 @@ use crate::{
     outbox::Outbox,
 };
 use bevy::prelude::*;
+use eq_client_core::loot::LootCommand;
 use eq_client_core::{
     ClientCommand, inventory::InventoryItem, no_drop::LootNoDrop, world::ClientWorld,
 };
@@ -197,14 +198,12 @@ fn take(
     else {
         return;
     };
-    let command = ClientCommand::LootItem {
-        session_id: stamp.session_id,
+    let command = ClientCommand::Looting(stamp.on(LootCommand::Take {
         corpse_id,
         own_id,
         place,
         auto,
-        created: stamp.created,
-    };
+    }));
     if outbox.send(world, command).is_ok() {
         window.pending = Some(PendingLoot::new(
             stamp,

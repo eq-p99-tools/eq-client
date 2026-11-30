@@ -2,6 +2,7 @@
 //! change, and told to the session where it acts on them.
 use crate::profile_files::{CharacterProfile, Store};
 use bevy::prelude::*;
+use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::options::{Options, Toggle};
 use eq_client_core::{exchange::PlayerTrade, food::AutoEat};
 use std::time::Instant;
@@ -225,11 +226,10 @@ pub(crate) fn corpse_auto_consent(
         }
         if let Some(before) = control.checked(world) {
             let _ = outbox.post(world, |stamp| {
-                eq_client_core::ClientCommand::SetCorpseAutoConsent {
-                    session_id: stamp.session_id,
+                eq_client_core::ClientCommand::Corpse(stamp.on(CorpseCommand::SetAutoConsent {
                     audience: control.0,
                     enabled: !before,
-                }
+                }))
             });
         }
     }

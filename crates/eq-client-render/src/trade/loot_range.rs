@@ -6,6 +6,7 @@ use crate::{
 use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{ClientCommand, world::ClientWorld};
+use eq_client_core::{loot::LootCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 const PERIOD: Duration = Duration::from_millis(500);
@@ -137,10 +138,7 @@ impl RangeClose {
         if outbox
             .send(
                 world,
-                ClientCommand::EndLoot {
-                    session_id,
-                    corpse_id,
-                },
+                ClientCommand::Looting(Stamp::now(session_id).on(LootCommand::End { corpse_id })),
             )
             .is_ok()
         {

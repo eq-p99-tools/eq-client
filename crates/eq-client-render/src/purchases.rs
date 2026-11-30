@@ -1,4 +1,5 @@
 //! Interactive point purchases using admission-stamped received offers.
+use eq_client_core::alternate_advancement::AdvancementCommand;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -209,10 +210,9 @@ impl PurchaseState {
         self.feedback = None;
         if outbox
             .post(world, |stamp| match key.purchase {
-                Purchase::Aa { rank, .. } => ClientCommand::TrainAlternateAdvancement {
-                    session_id: stamp.session_id,
-                    rank_id: rank,
-                },
+                Purchase::Aa { rank, .. } => ClientCommand::Advancement(
+                    stamp.on(AdvancementCommand::Train { rank_id: rank }),
+                ),
                 Purchase::Points(action) => ClientCommand::PointPurchase {
                     session_id: stamp.session_id,
                     action,

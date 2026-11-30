@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::testing;
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition};
+use eq_client_core::{reports::ReportCommand, stamp::Stamped};
 
 /// An admitted Titanium world: the player (7) stands at a place with
 /// fractions, and an NPC (20) is in the zone. The player targets `target`.
@@ -176,7 +177,11 @@ fn sending_the_bug_report_carries_its_boxes_and_clears_its_words() {
     let Pressed::Send(command, echo) = pressed else {
         panic!("{pressed:?}");
     };
-    let ClientCommand::ReportBug { report, .. } = *command else {
+    let ClientCommand::Report(Stamped {
+        command: ReportCommand::Bug { report, .. },
+        ..
+    }) = *command
+    else {
         panic!("{command:?}");
     };
     assert_eq!(
@@ -282,7 +287,7 @@ fn the_feedback_window_sends_quietly_and_its_cancel_clears_it() {
     };
     assert!(matches!(
         *command,
-        ClientCommand::SendFeedback { ref text, place: Some(_), .. } if text == "a note"
+        ClientCommand::Report(Stamped { command: ReportCommand::Feedback { ref text, place: Some(_), .. }, .. }) if text == "a note"
     ));
     assert_eq!(windows.feedback, "");
 }
@@ -459,7 +464,11 @@ fn after_cancel_the_question_stays_and_its_answer_sends_the_kept_words() {
     );
     app.world_mut().resource_mut::<Asked>().give(false);
     app.update();
-    let Ok(ClientCommand::ReportBug { report, .. }) = receiver.try_recv() else {
+    let Ok(ClientCommand::Report(Stamped {
+        command: ReportCommand::Bug { report, .. },
+        ..
+    })) = receiver.try_recv()
+    else {
         panic!("nothing sent");
     };
     assert_eq!(report.text, "the words");

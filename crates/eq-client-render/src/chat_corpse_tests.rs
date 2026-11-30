@@ -1,6 +1,10 @@
 use super::{corpse_for_pull, targeted_corpse};
 use crate::online::{OnlineState, testing};
 use eq_client_core::SpawnKind;
+use eq_client_core::{
+    corpses::CorpseCommand,
+    stamp::{Stamp, Stamped},
+};
 
 #[test]
 fn one_own_corpse_needs_no_target_and_both_corpse_kinds_can_be_targeted() {
@@ -22,24 +26,24 @@ fn one_own_corpse_needs_no_target_and_both_corpse_kinds_can_be_targeted() {
         };
         assert!(matches!(
             commands("/corpse").as_slice(),
-            [eq_client_core::ClientCommand::SummonCorpse {
-                session_id: 5,
-                spawn_id: 9
-            }]
+            [eq_client_core::ClientCommand::Corpse(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: CorpseCommand::Summon { spawn_id: 9 }
+            })]
         ));
         assert!(matches!(
             commands("/corpsedrag").as_slice(),
-            [eq_client_core::ClientCommand::DragCorpse {
-                session_id: 5,
-                spawn_id: 9
-            }]
+            [eq_client_core::ClientCommand::Corpse(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: CorpseCommand::Drag { spawn_id: 9 }
+            })]
         ));
         assert!(matches!(
             commands("/corpsedrop").as_slice(),
-            [eq_client_core::ClientCommand::DropCorpse {
-                session_id: 5,
-                spawn_id: None
-            }]
+            [eq_client_core::ClientCommand::Corpse(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: CorpseCommand::Drop { spawn_id: None }
+            })]
         ));
         assert!(
             targeted_corpse(&online).is_err(),

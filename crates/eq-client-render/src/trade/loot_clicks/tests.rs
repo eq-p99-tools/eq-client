@@ -5,6 +5,7 @@ use eq_client_core::{
     inventory::{InventorySlot, InventoryUpdate},
     loot::{LootRequest, LootResponse, LootUpdate},
 };
+use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
@@ -162,14 +163,19 @@ fn request(app: &App, rx: &Receiver<ClientCommand>, auto: bool) {
 }
 
 fn request_at(app: &App, rx: &Receiver<ClientCommand>, expected_place: u16, auto: bool) {
-    let ClientCommand::LootItem {
-        session_id,
-        corpse_id,
-        own_id,
-        place,
-        auto: sent,
-        created,
-    } = rx.try_recv().unwrap()
+    let ClientCommand::Looting(Stamped {
+        stamp: Stamp {
+            session_id,
+            created,
+        },
+        command:
+            LootCommand::Take {
+                corpse_id,
+                own_id,
+                place,
+                auto: sent,
+            },
+    }) = rx.try_recv().unwrap()
     else {
         panic!("expected the normal loot item command")
     };

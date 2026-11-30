@@ -18,6 +18,7 @@ use bevy::prelude::*;
 use eq_client_core::{
     BookActionStatus, Capability, ClientCommand, inventory::InventorySlot, qol::Fix,
 };
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 /// The places on the two open pages: eight on each.
 pub(crate) const PLACES: usize = 16;
@@ -404,13 +405,13 @@ fn choose(
                 return Vec::new();
             };
             // The outbox says why a move it holds back did not go.
-            let sent = outbox.post_book_edit(world, |stamp| ClientCommand::SwapSpell {
-                session_id: stamp.session_id,
-                from,
-                to,
-                from_spell: chosen.spell,
-                to_spell: in_place,
-                created: stamp.created,
+            let sent = outbox.post_book_edit(world, |stamp| {
+                ClientCommand::Spellbook(stamp.on(SpellbookCommand::Swap {
+                    from,
+                    to,
+                    from_spell: chosen.spell,
+                    to_spell: in_place,
+                }))
             });
             let Ok(receipt) = sent else {
                 return Vec::new();
@@ -537,11 +538,11 @@ fn delete(
     hand.chosen = None;
     let slot = u16::try_from(chosen.slot).ok()?;
     // The outbox says why a deletion it holds back did not go.
-    let sent = outbox.post_book_edit(world, |stamp| ClientCommand::DeleteSpell {
-        session_id: stamp.session_id,
-        slot,
-        spell_id: chosen.spell,
-        created: stamp.created,
+    let sent = outbox.post_book_edit(world, |stamp| {
+        ClientCommand::Spellbook(stamp.on(SpellbookCommand::Delete {
+            slot,
+            spell_id: chosen.spell,
+        }))
     });
     if let Ok(receipt) = sent {
         hand.editing = Some(PendingEdit {
@@ -637,9 +638,12 @@ fn scribe(
         Ok(command) => command,
         Err(refusal) => return refusal.said(messages),
     };
-    let eq_client_core::ClientCommand::ScribeSpell {
-        spell_id: scroll, ..
-    } = command
+    let eq_client_core::ClientCommand::Spellbook(Stamped {
+        command: SpellbookCommand::Scribe {
+            spell_id: scroll, ..
+        },
+        ..
+    }) = command
     else {
         return None;
     };
@@ -694,6 +698,14 @@ pub(crate) fn memorize(
 mod tests {
     use super::*;
     use eq_client_core::{SpellUpdate, WorldEvent, WorldUpdate, world::Link};
+
+    /// The spellbook command a sent command carries.
+    fn book(command: ClientCommand) -> SpellbookCommand {
+        match command {
+            ClientCommand::Spellbook(stamped) => stamped.command,
+            other => panic!("not a spellbook command: {other:?}"),
+        }
+    }
 
     fn scroll(spell: u32) -> eq_client_core::inventory::InventoryItem {
         eq_client_core::inventory::InventoryItem {
@@ -865,11 +877,14 @@ mod tests {
         assert_eq!(scribed, None);
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::ScribeSpell {
-                slot: 5,
-                spell_id: 73,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Scribe {
+                    slot: 5,
+                    spell_id: 73,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         let request = requests.book.unwrap();
         assert_eq!(request.change, BookChange::Scribe);
@@ -1094,11 +1109,14 @@ mod tests {
         assert_eq!(said, None);
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::ScribeSpell {
-                slot: 5,
-                spell_id: 74,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Scribe {
+                    slot: 5,
+                    spell_id: 74,
+                    ..
+                },
                 ..
-            }
+            })
         ));
     }
 
@@ -1151,16 +1169,15 @@ mod tests {
             (&messages, None),
         );
         assert_eq!(said.len(), 1);
-        assert!(matches!(
-            sent.try_recv().unwrap(),
-            ClientCommand::SwapSpell {
+        assert_eq!(
+            book(sent.try_recv().unwrap()),
+            SpellbookCommand::Swap {
                 from: 1,
                 to: 9,
                 from_spell: 42,
                 to_spell: None,
-                ..
             }
-        ));
+        );
         assert!(hand.chosen.is_none());
         // The worker confirms the swap before forwarding the new slots.
         for event in [
@@ -1178,14 +1195,13 @@ mod tests {
             (&messages, None),
         );
         delete(&mut hand, online.world(), &outbox, None);
-        assert!(matches!(
-            sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
+        assert_eq!(
+            book(sent.try_recv().unwrap()),
+            SpellbookCommand::Delete {
                 slot: 9,
                 spell_id: 42,
-                ..
             }
-        ));
+        );
         let mut chat = ChatState::default();
         answer(&mut hand, online.world(), &messages, &mut chat);
         assert_eq!(chat.newest(), "");
@@ -1228,11 +1244,14 @@ mod tests {
         delete(&mut hand, online.world(), &outbox, None);
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
-                slot: 1,
-                spell_id: 42,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Delete {
+                    slot: 1,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            }
+            })
         ));
 
         crate::online::testing::book_news(
@@ -1337,11 +1356,14 @@ mod tests {
         app.update();
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
-                slot: 1,
-                spell_id: 42,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Delete {
+                    slot: 1,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert!(app.world().resource::<BookHand>().chosen.is_none());
         // Closing the book takes a question back.
@@ -1370,11 +1392,14 @@ mod tests {
         app.update();
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
-                slot: 1,
-                spell_id: 42,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Delete {
+                    slot: 1,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert_eq!(app.world().resource::<Asked>().question(), None);
     }
@@ -1400,11 +1425,14 @@ mod tests {
         app.update();
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
-                slot: 1,
-                spell_id: 42,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Delete {
+                    slot: 1,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            }
+            })
         ));
 
         for update in [
@@ -1437,17 +1465,20 @@ mod tests {
         assert_eq!(world.session_id(), Some(7));
         app.world()
             .resource::<crate::outbox::Outbox>()
-            .post(world, |stamp| ClientCommand::MemorizeSpell {
-                preparation: None,
-                session_id: stamp.session_id,
-                gem: 0,
-                spell_id: 42,
-                created: stamp.created,
+            .post(world, |stamp| {
+                ClientCommand::Spellbook(stamp.on(SpellbookCommand::Memorize {
+                    preparation: None,
+                    gem: 0,
+                    spell_id: 42,
+                }))
             })
             .unwrap();
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::MemorizeSpell { gem: 0, .. }
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Memorize { gem: 0, .. },
+                ..
+            })
         ));
         for event in [
             WorldEvent::BookAction(BookActionStatus::Confirmed),
@@ -1531,11 +1562,14 @@ mod tests {
         );
         assert!(matches!(
             sent.try_recv().unwrap(),
-            ClientCommand::MemorizeSpell {
-                gem: 2,
-                spell_id: 42,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Memorize {
+                    gem: 2,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         let request = requests.book.unwrap();
         assert_eq!(request.change, BookChange::Memorize);

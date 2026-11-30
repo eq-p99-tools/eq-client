@@ -2,6 +2,7 @@
 use super::{ScribeCursor, SpellNames, action_pending, prepare_scribe};
 use crate::theme;
 use bevy::prelude::*;
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 #[derive(Component)]
 pub(crate) struct Label;
@@ -24,7 +25,10 @@ pub(crate) fn presentation(
     };
     let enabled = available.is_ok();
     let label = match available {
-        Ok(eq_client_core::ClientCommand::ScribeSpell { spell_id, .. }) => {
+        Ok(eq_client_core::ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Scribe { spell_id, .. },
+            ..
+        })) => {
             format!("Scribe {}", names.label(spell_id))
         }
         Ok(_) => unreachable!("scribe validation only prepares a scribe command"),

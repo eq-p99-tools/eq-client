@@ -1,6 +1,8 @@
 //! A local reservation before publishing a drop to the asynchronous worker.
 use super::{ClientCommand, ClientWorld, Outbox, Refusal, SyncSender, TrySendError};
 use eq_client_core::inventory::InventoryDrop;
+use eq_client_core::loot::LootCommand;
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -121,9 +123,15 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
         | ClientCommand::DestroyItem(_)
         | ClientCommand::OfferTrade { .. }
         | ClientCommand::DestroyCoins { .. }
-        | ClientCommand::ScribeSpell { .. }
+        | ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Scribe { .. },
+            ..
+        })
         | ClientCommand::PickUp { .. }
-        | ClientCommand::LootItem { .. }
+        | ClientCommand::Looting(Stamped {
+            command: LootCommand::Take { .. },
+            ..
+        })
         | ClientCommand::Combine { .. } => true,
         ClientCommand::MoveCoins { transfer, .. } => {
             transfer.from == eq_client_core::money::CoinPlace::Cursor

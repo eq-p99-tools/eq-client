@@ -1,5 +1,6 @@
 use super::*;
 use crate::trade::loot_range::Model;
+use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
@@ -137,10 +138,10 @@ fn range_close_uses_model_reference_and_classic_scale_at_the_500ms_boundary() {
                 check(&mut host, now + Duration::from_millis(500));
                 assert!(matches!(
                     host.commands.try_recv().unwrap(),
-                    ClientCommand::EndLoot {
-                        session_id: 5,
-                        corpse_id: 9
-                    }
+                    ClientCommand::Looting(Stamped {
+                        stamp: Stamp { session_id: 5, .. },
+                        command: LootCommand::End { corpse_id: 9 }
+                    })
                 ));
                 assert!(host.world().loot().unwrap().granted);
                 assert_eq!(frames(&mut host).len(), 1);
@@ -165,7 +166,13 @@ fn queued_range_close_preserves_frames_and_custody_until_server_close_and_never_
         position(&mut host, 30.0, 0.0, 0.0);
         check(&mut host, now);
         let close = host.commands.try_recv().unwrap();
-        assert!(matches!(close, ClientCommand::EndLoot { .. }));
+        assert!(matches!(
+            close,
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { .. },
+                ..
+            })
+        ));
         for seconds in 1..5 {
             check(&mut host, now + Duration::from_secs(seconds));
         }
@@ -214,7 +221,10 @@ fn queued_range_close_preserves_frames_and_custody_until_server_close_and_never_
         check(&mut host, now + Duration::from_secs(6));
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
     }
 }
@@ -270,7 +280,10 @@ fn range_close_blocks_a_preexisting_no_drop_yes_and_the_actual_input_uses_the_sa
         position(&mut host, 30.0, 0.0, 0.0);
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         host.app
             .world_mut()
@@ -335,11 +348,13 @@ fn a_full_queue_does_not_latch_an_unsent_close() {
     let now = Instant::now();
     let (queue, commands) = std::sync::mpsc::sync_channel(1);
     queue
-        .try_send(ClientCommand::Loot {
-            session_id: 5,
-            corpse_id: 9,
-            created: now,
-        })
+        .try_send(ClientCommand::Looting(
+            Stamp {
+                session_id: 5,
+                created: now,
+            }
+            .on(LootCommand::Open { corpse_id: 9 }),
+        ))
         .unwrap();
     host.app.insert_resource(Outbox::new(Some(queue)));
     host.commands = commands;
@@ -354,14 +369,20 @@ fn a_full_queue_does_not_latch_an_unsent_close() {
     );
     assert!(matches!(
         host.commands.try_recv().unwrap(),
-        ClientCommand::Loot { .. }
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::Open { .. },
+            ..
+        })
     ));
     check(&mut host, now + Duration::from_millis(499));
     assert!(host.commands.try_recv().is_err());
     check(&mut host, now + Duration::from_millis(500));
     assert!(matches!(
         host.commands.try_recv().unwrap(),
-        ClientCommand::EndLoot { corpse_id: 9, .. }
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::End { corpse_id: 9, .. },
+            ..
+        })
     ));
     check(&mut host, now + Duration::from_secs(1));
     assert!(host.commands.try_recv().is_err());
@@ -399,7 +420,10 @@ fn actual_input_checks_only_a_shown_loot_frame() {
             host.app.update();
             assert!(matches!(
                 host.commands.try_recv().unwrap(),
-                ClientCommand::EndLoot { corpse_id: 9, .. }
+                ClientCommand::Looting(Stamped {
+                    command: LootCommand::End { corpse_id: 9, .. },
+                    ..
+                })
             ));
         }
     }
@@ -445,7 +469,10 @@ fn range_uses_the_prepared_actor_model_and_refuses_a_missing_or_stale_actor() {
     check(&mut host, now + Duration::from_secs(1));
     assert!(matches!(
         host.commands.try_recv().unwrap(),
-        ClientCommand::EndLoot { corpse_id: 9, .. }
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::End { corpse_id: 9, .. },
+            ..
+        })
     ));
 }
 

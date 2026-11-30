@@ -5,6 +5,7 @@ use eq_client_core::{
     guild::{GuildMember, GuildTribute, GuildUpdate},
     listing::ListingChange,
 };
+use eq_client_core::{guild::GuildCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
 fn member(name: &str, rank: GuildRank) -> GuildMember {
@@ -146,7 +147,7 @@ fn guild_management_cancel_and_confirmation_send_only_the_frozen_canonical_targe
     asked.give(true);
     state.answer(online.world(), &mut asked, &outbox, Instant::now());
     assert!(
-        matches!(sent.try_recv().unwrap(), ClientCommand::GuildRemove { session_id: 11, name } if name == "Namedmember")
+        matches!(sent.try_recv().unwrap(), ClientCommand::Guild(Stamped { stamp: Stamp { session_id: 11, .. }, command: GuildCommand::Remove { name } }) if name == "Namedmember")
     );
     assert!(state.note.contains("queued"));
     assert!(state.pending.is_some());
@@ -353,7 +354,7 @@ fn guild_management_real_roster_click_and_button_share_the_guarded_confirmation_
     app.world_mut().resource_mut::<Asked>().give(true);
     app.update();
     assert!(
-        matches!(sent.try_recv().unwrap(), ClientCommand::GuildRemove { name, .. } if name == "Namedmember")
+        matches!(sent.try_recv().unwrap(), ClientCommand::Guild(Stamped { command: GuildCommand::Remove { name, .. }, .. }) if name == "Namedmember")
     );
     assert!(sent.try_recv().is_err());
 }

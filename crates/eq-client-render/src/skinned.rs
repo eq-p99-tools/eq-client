@@ -2741,6 +2741,7 @@ const fn to_f32(value: u32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use eq_client_core::SpellbookCommand;
     #[test]
     fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() {
         use crate::{
@@ -2758,12 +2759,12 @@ mod tests {
             let (sender, _sent) = std::sync::mpsc::sync_channel(4);
             let outbox = Outbox::new(Some(sender));
             let receipt = outbox
-                .post_book_edit(online.world(), |stamp| ClientCommand::MemorizeSpell {
-                    session_id: stamp.session_id,
-                    gem: 1,
-                    spell_id: 202,
-                    preparation: Some(eq_client_core::MemorizationInputs::default()),
-                    created: stamp.created,
+                .post_book_edit(online.world(), |stamp| {
+                    ClientCommand::Spellbook(stamp.on(SpellbookCommand::Memorize {
+                        gem: 1,
+                        spell_id: 202,
+                        preparation: Some(eq_client_core::MemorizationInputs::default()),
+                    }))
                 })
                 .unwrap();
             testing::book_news(

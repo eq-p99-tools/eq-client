@@ -2,6 +2,7 @@
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_core::{ClientCommand, SpellBook};
+use eq_client_core::{SpellbookCommand, stamp::Stamp};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -139,12 +140,13 @@ impl Confirmation {
 
 /// The command that deletes a spell from its place, in a session.
 fn deletion((session_id, slot, spell_id): (u64, u16, u32)) -> ClientCommand {
-    ClientCommand::DeleteSpell {
-        session_id,
-        slot,
-        spell_id,
-        created: std::time::Instant::now(),
-    }
+    ClientCommand::Spellbook(
+        Stamp {
+            session_id,
+            created: std::time::Instant::now(),
+        }
+        .on(SpellbookCommand::Delete { slot, spell_id }),
+    )
 }
 
 /// Queues adjacent physical slots, including empty ones, without rearranging local state.
@@ -169,19 +171,24 @@ fn reorder(
     }
     .filter(|slot| *slot < slots.len())
     .context("Already at the end of the book")?;
-    Ok(ClientCommand::SwapSpell {
-        session_id,
-        from: u16::try_from(from)?,
-        to: u16::try_from(to)?,
-        from_spell,
-        to_spell: slots[to],
-        created: std::time::Instant::now(),
-    })
+    Ok(ClientCommand::Spellbook(
+        Stamp {
+            session_id,
+            created: std::time::Instant::now(),
+        }
+        .on(SpellbookCommand::Swap {
+            from: u16::try_from(from)?,
+            to: u16::try_from(to)?,
+            from_spell,
+            to_spell: slots[to],
+        }),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamped;
 
     #[test]
     fn reordering_preserves_real_indexes_and_waits_for_server_state() {
@@ -198,14 +205,16 @@ mod tests {
         assert!(reorder(None, Some(73), Some(&book), false).is_err());
         assert!(matches!(
             reorder(Some(7), Some(73), Some(&book), false).unwrap(),
-            ClientCommand::SwapSpell {
-                session_id: 7,
-                from: 2,
-                to: 1,
-                from_spell: 73,
-                to_spell: None,
-                ..
-            }
+            ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Swap {
+                    from: 2,
+                    to: 1,
+                    from_spell: 73,
+                    to_spell: None,
+                    ..
+                }
+            })
         ));
         assert_eq!(book.slots()[2], Some(73));
         assert_eq!(book.slots()[1], None);
@@ -262,12 +271,14 @@ mod tests {
             state
                 .act(Action::Confirm, (Some(7), Some(42), Some(&book)), true)
                 .unwrap(),
-            Some(ClientCommand::DeleteSpell {
-                session_id: 7,
-                slot: 3,
-                spell_id: 42,
-                ..
-            })
+            Some(ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Delete {
+                    slot: 3,
+                    spell_id: 42,
+                    ..
+                }
+            }))
         ));
         assert_eq!(book.slots()[3], Some(42));
         assert!(
@@ -296,12 +307,14 @@ mod tests {
             state
                 .act(Action::Select, (Some(7), Some(42), Some(&book)), false)
                 .unwrap(),
-            Some(ClientCommand::DeleteSpell {
-                session_id: 7,
-                slot: 3,
-                spell_id: 42,
-                ..
-            })
+            Some(ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Delete {
+                    slot: 3,
+                    spell_id: 42,
+                    ..
+                }
+            }))
         ));
         // Nothing waits for a Confirm.
         assert!(state.visible(Action::Select));

@@ -13,6 +13,7 @@ use bevy::input::{
 use eq_client_core::{
     BookActionStatus, ClientCommand, SpellBook, SpellUpdate, WorldEvent, WorldUpdate,
 };
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
     path::PathBuf,
     sync::{
@@ -545,11 +546,14 @@ fn confirming_gems_in_a_reset_batch_keep_the_old_count_and_the_right_panel() {
         app.update();
         assert!(matches!(
             sent.try_recv(),
-            Ok(ClientCommand::ForgetSpell {
-                gem: 0,
-                spell_id: 42,
+            Ok(ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Forget {
+                    gem: 0,
+                    spell_id: 42,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         app.world_mut().resource_mut::<Sets>().panel.draft = "In progress".into();
         for update in [
@@ -630,11 +634,14 @@ fn memspellset_applies_the_set_as_the_apply_button_does_and_opens_the_book() {
     }
     assert!(matches!(
         sent.try_recv(),
-        Ok(ClientCommand::ForgetSpell {
-            gem: 0,
-            spell_id: 42,
+        Ok(ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Forget {
+                gem: 0,
+                spell_id: 42,
+                ..
+            },
             ..
-        })
+        }))
     ));
     // While it applies, another is dropped without a line.
     let before = app.world().resource::<crate::chat::ChatState>().newest();

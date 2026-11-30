@@ -68,6 +68,7 @@ use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
 };
+use eq_client_core::reports::ReportCommand;
 use eq_client_core::{
     ClientCommand,
     reports::{BugCategory, BugPlace, BugReport, BugTarget},
@@ -492,11 +493,9 @@ impl ReportWindows {
                 };
                 self.bug.text.clear();
                 Pressed::Send(
-                    Box::new(ClientCommand::ReportBug {
-                        session_id: stamp.session_id,
-                        report: bug,
-                        created: stamp.created,
-                    }),
+                    Box::new(ClientCommand::Report(
+                        stamp.on(ReportCommand::Bug { report: bug }),
+                    )),
                     Some(crate::reports::bug_sent()),
                 )
             }
@@ -510,12 +509,10 @@ impl ReportWindows {
                 };
                 self.feedback.clear();
                 Pressed::Send(
-                    Box::new(ClientCommand::SendFeedback {
-                        session_id: stamp.session_id,
+                    Box::new(ClientCommand::Report(stamp.on(ReportCommand::Feedback {
                         text,
                         place: crate::reports::place(world),
-                        created: stamp.created,
-                    }),
+                    }))),
                     None,
                 )
             }

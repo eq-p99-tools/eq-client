@@ -404,6 +404,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
     use eq_client_core::SpellUpdate;
+    use eq_client_core::SpellbookCommand;
 
     #[test]
     fn titanium_cast_visual_counts_down_and_expires_without_settling_the_cast() {
@@ -525,13 +526,11 @@ mod tests {
         let outbox = crate::outbox::Outbox::new(Some(sender));
         let receipt = outbox
             .post_book_edit(online.world(), |stamp| {
-                eq_client_core::ClientCommand::MemorizeSpell {
-                    session_id: stamp.session_id,
+                eq_client_core::ClientCommand::Spellbook(stamp.on(SpellbookCommand::Memorize {
                     gem: 1,
                     spell_id: 202,
                     preparation: Some(eq_client_core::MemorizationInputs::default()),
-                    created: stamp.created,
-                }
+                }))
             })
             .unwrap();
         testing::book_news(
@@ -713,13 +712,11 @@ mod tests {
         let outbox = crate::outbox::Outbox::new(Some(queue));
         let receipt = outbox
             .post_book_edit(online.world(), |stamp| {
-                eq_client_core::ClientCommand::MemorizeSpell {
+                eq_client_core::ClientCommand::Spellbook(stamp.on(SpellbookCommand::Memorize {
                     preparation: None,
-                    session_id: stamp.session_id,
                     gem: 1,
                     spell_id: 202,
-                    created: stamp.created,
-                }
+                }))
             })
             .unwrap();
         testing::book_news(

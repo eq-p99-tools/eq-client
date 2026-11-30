@@ -4,6 +4,7 @@ use crate::{
     online::OnlineState,
     outbox::{Outbox, Stamp},
 };
+use eq_client_core::loot::LootCommand;
 use eq_client_core::{ClientCommand, SpawnKind, world::ClientWorld};
 use std::{
     collections::VecDeque,
@@ -133,11 +134,7 @@ impl TradeState {
         if outbox
             .send(
                 world,
-                ClientCommand::Loot {
-                    session_id: stamp.session_id,
-                    corpse_id,
-                    created: stamp.created,
-                },
+                ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
             )
             .is_err()
         {
@@ -163,6 +160,7 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::WorldEvent;
+    use eq_client_core::stamp::Stamped;
 
     fn fixture() -> (
         OnlineState,
@@ -207,7 +205,10 @@ mod tests {
         state.open_automatic(&mut online, &outbox, stamp);
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::Loot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::Open { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(state.loot.as_ref().unwrap().loot_all);
         assert!(online.world().loot().is_some());

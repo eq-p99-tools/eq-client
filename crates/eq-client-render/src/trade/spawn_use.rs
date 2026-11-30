@@ -259,6 +259,7 @@ mod tests {
     };
     use bevy::prelude::*;
     use eq_client_core::{SpawnState, WorldEvent};
+    use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
     use std::sync::mpsc::{self, Receiver};
 
     fn actor(class: Option<u8>, distance: f32) -> SpawnState {
@@ -620,11 +621,10 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Loot {
-                session_id: 1,
-                corpse_id: 8,
-                ..
-            })
+            Ok(ClientCommand::Looting(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: LootCommand::Open { corpse_id: 8, .. }
+            }))
         ));
         assert!(app.world().resource::<TradeState>().loot.is_some());
         unchanged_target(&app);

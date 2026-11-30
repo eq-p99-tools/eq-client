@@ -4,6 +4,7 @@ use crate::online::{OnlineState, testing};
 use eq_client_core::{
     SpawnKind, SpawnState, WorldEvent, WorldUpdate, loot::LootUpdate, world::NoSpells,
 };
+use eq_client_core::{loot::LootCommand, stamp::Stamped};
 use std::sync::mpsc::Receiver;
 
 /// An item from the preview, NO DROP or not, that a warrior can or can't use.
@@ -185,12 +186,15 @@ fn a_no_drop_click_asks_first_and_takes_only_on_yes() {
     app.update();
     assert!(matches!(
         sent.try_recv(),
-        Ok(ClientCommand::LootItem {
-            corpse_id: 9,
-            own_id: 7,
-            place: 0,
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Take {
+                corpse_id: 9,
+                own_id: 7,
+                place: 0,
+                ..
+            },
             ..
-        })
+        }))
     ));
     assert!(sent.try_recv().is_err());
 }
@@ -242,7 +246,10 @@ fn a_click_the_choice_allows_takes_at_once() {
         );
         assert!(matches!(
             sent.try_recv(),
-            Ok(ClientCommand::LootItem { place: 0, .. })
+            Ok(ClientCommand::Looting(Stamped {
+                command: LootCommand::Take { place: 0, .. },
+                ..
+            }))
         ));
         assert_eq!(asked(&app), None);
     }
@@ -264,7 +271,10 @@ fn the_mac_era_client_takes_at_once_as_before() {
     );
     assert!(matches!(
         sent.try_recv(),
-        Ok(ClientCommand::LootItem { place: 0, .. })
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Take { place: 0, .. },
+            ..
+        }))
     ));
     assert_eq!(asked(&app), None);
 }

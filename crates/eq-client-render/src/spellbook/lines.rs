@@ -93,6 +93,7 @@ mod tests {
         inventory::{InventorySlot, InventoryUpdate},
         world::Link,
     };
+    use eq_client_core::{SpellbookCommand, stamp::Stamp, stamp::Stamped};
     use std::sync::{Mutex, mpsc};
 
     struct Fixture {
@@ -154,12 +155,14 @@ mod tests {
             self.click(|gem: &GemChoice| gem.0 == 0);
             assert!(matches!(
                 self.sent.try_recv().unwrap(),
-                ClientCommand::MemorizeSpell {
-                    session_id: 1,
-                    gem: 0,
-                    spell_id: 42,
-                    ..
-                }
+                ClientCommand::Spellbook(Stamped {
+                    stamp: Stamp { session_id: 1, .. },
+                    command: SpellbookCommand::Memorize {
+                        gem: 0,
+                        spell_id: 42,
+                        ..
+                    }
+                })
             ));
             self.frame([status(BookActionStatus::Preparing)]);
             assert_eq!(self.line_count("Memorizing Synthetic spell."), 1);
@@ -221,12 +224,14 @@ mod tests {
         fixture.click(|action: &Action| *action == Action::Confirm);
         assert!(matches!(
             fixture.sent.try_recv().unwrap(),
-            ClientCommand::DeleteSpell {
-                session_id: 1,
-                slot: 1,
-                spell_id: 42,
-                ..
-            }
+            ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: SpellbookCommand::Delete {
+                    slot: 1,
+                    spell_id: 42,
+                    ..
+                }
+            })
         ));
         fixture.frame([
             status(BookActionStatus::Confirmed),
@@ -279,7 +284,10 @@ mod tests {
         fixture.click(|_: &ScribeCursor| true);
         assert!(matches!(
             fixture.sent.try_recv().unwrap(),
-            ClientCommand::ScribeSpell { spell_id: 73, .. }
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Scribe { spell_id: 73, .. },
+                ..
+            })
         ));
         // The worker sits the player and holds the request for its delay
         // (eq-network's SITTING, labelled inferred); the client sends once.
@@ -294,7 +302,10 @@ mod tests {
         fixture.click(|_: &ScribeCursor| true);
         assert!(matches!(
             fixture.sent.try_recv().unwrap(),
-            ClientCommand::ScribeSpell { spell_id: 73, .. }
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Scribe { spell_id: 73, .. },
+                ..
+            })
         ));
         fixture.frame([status(BookActionStatus::Preparing)]);
         fixture.frame([

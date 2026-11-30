@@ -7,6 +7,7 @@ use crate::{
 use eq_client_core::{
     BookActionStatus, ClientCommand, PostureState, SpellBook, world::ClientWorld,
 };
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -50,19 +51,24 @@ impl Step {
             created,
         } = stamp;
         match self {
-            Self::Forget(gem, spell_id) => ClientCommand::ForgetSpell {
-                session_id,
-                gem,
-                spell_id,
-                created,
-            },
-            Self::Memorize(gem, spell_id) => ClientCommand::MemorizeSpell {
-                preparation: None,
-                session_id,
-                gem,
-                spell_id,
-                created,
-            },
+            Self::Forget(gem, spell_id) => ClientCommand::Spellbook(
+                Stamp {
+                    session_id,
+                    created,
+                }
+                .on(SpellbookCommand::Forget { gem, spell_id }),
+            ),
+            Self::Memorize(gem, spell_id) => ClientCommand::Spellbook(
+                Stamp {
+                    session_id,
+                    created,
+                }
+                .on(SpellbookCommand::Memorize {
+                    preparation: None,
+                    gem,
+                    spell_id,
+                }),
+            ),
         }
     }
 }
@@ -298,11 +304,15 @@ fn submit(
     )?;
     Ok(outbox.spell_set_step(world, |stamp| {
         let mut command = step.command(stamp);
-        if let ClientCommand::MemorizeSpell {
-            spell_id,
-            preparation,
+        if let ClientCommand::Spellbook(Stamped {
+            command:
+                SpellbookCommand::Memorize {
+                    spell_id,
+                    preparation,
+                    ..
+                },
             ..
-        } = &mut command
+        }) = &mut command
         {
             *preparation = Some(super::super::memorization_inputs(world, names, *spell_id));
         }

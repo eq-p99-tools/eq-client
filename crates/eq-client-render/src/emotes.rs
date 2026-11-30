@@ -11,6 +11,7 @@ use crate::{
     outbox::Outbox,
 };
 use bevy::prelude::*;
+use eq_client_core::socials::SocialCommand;
 use eq_client_core::{
     ClientCommand, PostureState,
     emotes::{self, Emote, Refusal, Spoken, Strings, Target},
@@ -204,9 +205,10 @@ fn say(
     spoken: &Spoken,
     animation: Option<u8>,
 ) {
-    let sent = outbox.post(online.world(), |stamp| ClientCommand::SocialEmote {
-        session_id: stamp.session_id,
-        text: spoken.sent.clone(),
+    let sent = outbox.post(online.world(), |stamp| {
+        ClientCommand::Social(stamp.on(SocialCommand::SocialEmote {
+            text: spoken.sent.clone(),
+        }))
     });
     if sent.is_err() {
         return;
@@ -221,10 +223,8 @@ fn say(
     let Some(animation) = animation else {
         return;
     };
-    let posted = outbox.post(online.world(), |stamp| ClientCommand::EmoteAnimation {
-        session_id: stamp.session_id,
-        animation,
-        created: stamp.created,
+    let posted = outbox.post(online.world(), |stamp| {
+        ClientCommand::Social(stamp.on(SocialCommand::Animate { animation }))
     });
     if posted.is_ok()
         && let Some(own) = online.world().player().map(|player| player.spawn_id)

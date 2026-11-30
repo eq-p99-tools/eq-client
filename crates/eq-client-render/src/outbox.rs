@@ -15,6 +15,7 @@ use self::book::{BookQueue, Expected};
 use crate::theme;
 use bevy::prelude::*;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
     sync::{
         Arc, Mutex,
@@ -557,7 +558,10 @@ impl Outbox {
             let preference = matches!(
                 command,
                 ClientCommand::SetMovementOptions { .. }
-                    | ClientCommand::SetBookOptions { .. }
+                    | ClientCommand::Spellbook(Stamped {
+                        command: SpellbookCommand::SetOptions { .. },
+                        ..
+                    })
                     | ClientCommand::AnswerListPolls { .. }
             );
             if preference && command.session_id() != world.session_id() {

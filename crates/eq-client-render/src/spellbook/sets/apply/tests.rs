@@ -4,6 +4,7 @@ use crate::{
     spellbook::SpellNames,
 };
 use eq_client_core::{SpellUpdate, WorldEvent};
+use eq_client_core::{SpellbookCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
 struct Harness {
@@ -90,21 +91,27 @@ impl Harness {
         match (step, self.sent.try_recv().unwrap()) {
             (
                 Step::Forget(gem, spell),
-                ClientCommand::ForgetSpell {
-                    session_id: 9,
-                    gem: slot,
-                    spell_id,
-                    ..
-                },
+                ClientCommand::Spellbook(Stamped {
+                    stamp: Stamp { session_id: 9, .. },
+                    command:
+                        SpellbookCommand::Forget {
+                            gem: slot,
+                            spell_id,
+                            ..
+                        },
+                }),
             )
             | (
                 Step::Memorize(gem, spell),
-                ClientCommand::MemorizeSpell {
-                    session_id: 9,
-                    gem: slot,
-                    spell_id,
-                    ..
-                },
+                ClientCommand::Spellbook(Stamped {
+                    stamp: Stamp { session_id: 9, .. },
+                    command:
+                        SpellbookCommand::Memorize {
+                            gem: slot,
+                            spell_id,
+                            ..
+                        },
+                }),
             ) => assert_eq!((gem, spell), (slot, spell_id)),
             (_, other) => panic!("Unexpected command {other:?}"),
         }

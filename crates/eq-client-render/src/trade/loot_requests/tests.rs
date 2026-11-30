@@ -4,6 +4,7 @@ use super::*;
 use crate::trade::{Action, TradeState};
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use eq_client_core::{ClientCommand, WorldEvent, WorldUpdate, chat::ChatTab, loot::LootUpdate};
+use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::{Mutex, mpsc};
 
 struct Host {
@@ -118,7 +119,13 @@ impl Host {
         keys.release(KeyCode::KeyL);
         keys.clear();
         let command = self.commands.try_recv().unwrap();
-        assert!(matches!(command, ClientCommand::Loot { corpse_id: 9, .. }));
+        assert!(matches!(
+            command,
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::Open { corpse_id: 9, .. },
+                ..
+            })
+        ));
         command
     }
 
@@ -158,20 +165,30 @@ impl Host {
 
 fn result(command: &ClientCommand, status: LootRequestStatus) -> WorldEvent {
     let request = match *command {
-        ClientCommand::Loot { corpse_id, .. } => LootRequest::Open { corpse_id },
-        ClientCommand::LootItem {
-            corpse_id,
-            own_id,
-            place,
-            auto,
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::Open { corpse_id, .. },
             ..
-        } => LootRequest::Item {
+        }) => LootRequest::Open { corpse_id },
+        ClientCommand::Looting(Stamped {
+            command:
+                LootCommand::Take {
+                    corpse_id,
+                    own_id,
+                    place,
+                    auto,
+                    ..
+                },
+            ..
+        }) => LootRequest::Item {
             corpse_id,
             own_id,
             place,
             auto,
         },
-        ClientCommand::EndLoot { corpse_id, .. } => LootRequest::Close { corpse_id },
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::End { corpse_id, .. },
+            ..
+        }) => LootRequest::Close { corpse_id },
         _ => panic!("expected a loot action"),
     };
     WorldEvent::LootRequest {
@@ -211,14 +228,19 @@ fn every_original_item_field_and_creation_time_must_match_before_releasing_pendi
     let pending = host.pending();
     for case in 0..7 {
         let mut other = original.clone();
-        let ClientCommand::LootItem {
-            session_id,
-            corpse_id,
-            own_id,
-            place,
-            auto,
-            created,
-        } = &mut other
+        let ClientCommand::Looting(Stamped {
+            stamp: Stamp {
+                session_id,
+                created,
+            },
+            command:
+                LootCommand::Take {
+                    corpse_id,
+                    own_id,
+                    place,
+                    auto,
+                },
+        }) = &mut other
         else {
             panic!("expected a queued item action");
         };

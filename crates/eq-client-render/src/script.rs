@@ -36,6 +36,7 @@ mod screenshot;
 mod walking;
 pub(crate) use scope::ExpectedWorld;
 
+use eq_client_core::{alternate_advancement::AdvancementCommand, stamp::Stamp};
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
@@ -3489,23 +3490,18 @@ fn aa_request(
         .post(world, |stamp| {
             let session_id = stamp.session_id;
             match request {
-                parse::AaRequest::Train(rank_id) => ClientCommand::TrainAlternateAdvancement {
-                    session_id,
-                    rank_id,
-                },
-                parse::AaRequest::Activate(rank_id) => {
-                    ClientCommand::ActivateAlternateAdvancement {
-                        session_id,
+                parse::AaRequest::Train(rank_id) => ClientCommand::Advancement(
+                    Stamp::now(session_id).on(AdvancementCommand::Train { rank_id }),
+                ),
+                parse::AaRequest::Activate(rank_id) => ClientCommand::Advancement(
+                    Stamp::now(session_id).on(AdvancementCommand::Activate {
                         rank_id,
                         target: None,
-                    }
-                }
-                parse::AaRequest::Split(percentage) => {
-                    ClientCommand::SetAlternateAdvancementSplit {
-                        session_id,
-                        percentage,
-                    }
-                }
+                    }),
+                ),
+                parse::AaRequest::Split(percentage) => ClientCommand::Advancement(
+                    Stamp::now(session_id).on(AdvancementCommand::SetSplit { percentage }),
+                ),
             }
         })
         .map_err(|refusal| refusal.text().to_owned())
@@ -5018,6 +5014,7 @@ fn runs(distance: Option<f32>, range: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use eq_client_core::{loot::LootCommand, stamp::Stamped};
     mod background_pointer;
     mod exchange_buttons;
     mod private;
@@ -5040,25 +5037,22 @@ mod tests {
         for (request, expected) in [
             (
                 AaRequest::Train(42),
-                ClientCommand::TrainAlternateAdvancement {
-                    session_id: 3,
-                    rank_id: 42,
-                },
+                ClientCommand::Advancement(
+                    Stamp::now(3).on(AdvancementCommand::Train { rank_id: 42 }),
+                ),
             ),
             (
                 AaRequest::Activate(42),
-                ClientCommand::ActivateAlternateAdvancement {
-                    session_id: 3,
+                ClientCommand::Advancement(Stamp::now(3).on(AdvancementCommand::Activate {
                     rank_id: 42,
                     target: None,
-                },
+                })),
             ),
             (
                 AaRequest::Split(0),
-                ClientCommand::SetAlternateAdvancementSplit {
-                    session_id: 3,
-                    percentage: 0,
-                },
+                ClientCommand::Advancement(
+                    Stamp::now(3).on(AdvancementCommand::SetSplit { percentage: 0 }),
+                ),
             ),
         ] {
             assert_eq!(aa_request(request, Some(3), &outbox, &online), Ok(()));
@@ -6461,7 +6455,10 @@ mod tests {
             frame_at(&mut app, 0);
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Loot { corpse_id: 9, .. })
+                Ok(ClientCommand::Looting(Stamped {
+                    command: LootCommand::Open { corpse_id: 9, .. },
+                    ..
+                }))
             ));
             let mut item = crate::preview::items().remove(0);
             item.details.flags.clear();
@@ -6491,7 +6488,7 @@ mod tests {
             }
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::LootItem { corpse_id: 9, own_id: 7, place: 0, auto: sent, .. }) if sent == auto
+                Ok(ClientCommand::Looting(Stamped { command: LootCommand::Take { corpse_id: 9, own_id: 7, place: 0, auto: sent, .. }, .. })) if sent == auto
             ));
             assert!(
                 rx.try_recv().is_err(),
@@ -6569,7 +6566,10 @@ mod tests {
                 frame_at(&mut app, 0);
                 assert!(matches!(
                     rx.try_recv(),
-                    Ok(eq_client_core::ClientCommand::Loot { .. })
+                    Ok(eq_client_core::ClientCommand::Looting(Stamped {
+                        command: LootCommand::Open { .. },
+                        ..
+                    }))
                 ));
                 scripted_loot_listing(&mut app, 0, true);
                 let mut saw_question = false;
@@ -6597,7 +6597,7 @@ mod tests {
                 );
                 if accept {
                     assert!(
-                        matches!(rx.try_recv(), Ok(eq_client_core::ClientCommand::LootItem { auto: sent, .. }) if sent==auto)
+                        matches!(rx.try_recv(), Ok(eq_client_core::ClientCommand::Looting(Stamped { command: LootCommand::Take { auto: sent, .. }, .. })) if sent==auto)
                     );
                 }
                 assert!(rx.try_recv().is_err(), "No sends nothing; Yes sends once");
@@ -6628,7 +6628,10 @@ mod tests {
             frame_at(&mut app, 0);
             assert!(matches!(
                 rx.try_recv(),
-                Ok(eq_client_core::ClientCommand::Loot { .. })
+                Ok(eq_client_core::ClientCommand::Looting(Stamped {
+                    command: LootCommand::Open { .. },
+                    ..
+                }))
             ));
             scripted_loot_listing(&mut app, 0, false);
             let mut held = crate::preview::items().remove(0);
@@ -6680,7 +6683,10 @@ mod tests {
             frame_at(&mut app, 0);
             assert!(matches!(
                 rx.try_recv(),
-                Ok(eq_client_core::ClientCommand::Loot { corpse_id: 9, .. })
+                Ok(eq_client_core::ClientCommand::Looting(Stamped {
+                    command: LootCommand::Open { corpse_id: 9, .. },
+                    ..
+                }))
             ));
             // The first pickup's server result left only row one populated.
             scripted_loot_listing(&mut app, 1, false);
@@ -6698,11 +6704,14 @@ mod tests {
             }
             assert!(matches!(
                 rx.try_recv(),
-                Ok(eq_client_core::ClientCommand::LootItem {
-                    place: 1,
-                    auto: true,
+                Ok(eq_client_core::ClientCommand::Looting(Stamped {
+                    command: LootCommand::Take {
+                        place: 1,
+                        auto: true,
+                        ..
+                    },
                     ..
-                })
+                }))
             ));
             assert!(rx.try_recv().is_err());
             let world = app.world().resource::<crate::online::OnlineState>().world();
