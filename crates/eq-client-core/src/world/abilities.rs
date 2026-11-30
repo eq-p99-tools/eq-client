@@ -1,12 +1,62 @@
 //! The player's abilities: which they have, by the skills the server counts,
-//! and the recovery timers the session started for them.
+//! and the recovery timers the session started for them. [`Abilities`] owns
+//! the timers and the server type's offer.
 use super::{Changes, ClientWorld, Notice};
 use crate::{
-    abilities::{Ability, AskAnswer, AskOutcome},
+    abilities::{Ability, AskAnswer, AskOutcome, Recovery},
     bind_wound::BindWoundUpdate,
     money::Coin,
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+/// What the world keeps of the character's abilities.
+#[derive(Default)]
+pub(super) struct Abilities {
+    /// When each ability timer the session started runs out; servers keep
+    /// them across zones.
+    timers: BTreeMap<Recovery, Instant>,
+    /// The abilities the server type offers, once the session says.
+    offered: Option<Vec<Ability>>,
+}
+
+impl Abilities {
+    /// Whether the server type offers the ability. Before the session
+    /// says, all are.
+    fn offers(&self, ability: Ability) -> bool {
+        self.offered
+            .as_ref()
+            .is_none_or(|offered| offered.contains(&ability))
+    }
+
+    /// The session said which abilities the server type offers.
+    pub(super) fn offer(&mut self, offered: &[Ability]) {
+        self.offered = Some(offered.to_vec());
+    }
+
+    /// How long until the ability's recovery timer runs out, while it runs.
+    fn wait(&self, ability: Ability, now: Instant) -> Option<Duration> {
+        let ready = self.timers.get(&ability.recovery()?)?;
+        Some(ready.saturating_duration_since(now)).filter(|wait| !wait.is_zero())
+    }
+
+    /// The server released a recovery group.
+    fn release(&mut self, recovery: Recovery) {
+        self.timers.remove(&recovery);
+    }
+
+    /// The session started a recovery group's timer.
+    fn start(&mut self, recovery: Recovery, ready: Instant) {
+        self.timers.insert(recovery, ready);
+    }
+
+    /// The character left the world, and its timers and offer with it.
+    pub(super) fn forget(&mut self) {
+        *self = Self::default();
+    }
+}
 
 /// The compass point a heading faces, clockwise from north (0) to
 /// north-west (7). EQ headings turn the other way, west at 128 of 512.
@@ -59,16 +109,13 @@ impl ClientWorld {
     /// greyed, and the session refuses it. Before the session says, all are.
     #[must_use]
     pub fn ability_offered(&self, ability: Ability) -> bool {
-        self.offered_abilities
-            .as_ref()
-            .is_none_or(|offered| offered.contains(&ability))
+        self.abilities.offers(ability)
     }
 
     /// How long until the ability's recovery timer runs out, while it runs.
     #[must_use]
     pub fn ability_wait(&self, ability: Ability, now: Instant) -> Option<Duration> {
-        let ready = self.ability_timers.get(&ability.recovery()?)?;
-        Some(ready.saturating_duration_since(now)).filter(|wait| !wait.is_zero())
+        self.abilities.wait(ability, now)
     }
 
     /// The server released the named skill's recovery group. Unknown skills
@@ -87,7 +134,7 @@ impl ClientWorld {
             })
             .and_then(Ability::recovery)
         {
-            self.ability_timers.remove(&recovery);
+            self.abilities.release(recovery);
         }
     }
 
@@ -100,7 +147,7 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if let Some(recovery) = ability.recovery() {
-            self.ability_timers.insert(recovery, now + ready_in);
+            self.abilities.start(recovery, now + ready_in);
         }
         if let Some(string_id) = string_id {
             changes.notices.push(Notice::ProgramLine {

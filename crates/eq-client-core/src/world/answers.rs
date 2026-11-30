@@ -787,22 +787,22 @@ impl ClientWorld {
         };
         match event {
             MotionAnswer::SpeedInputsRequired { revision } => {
-                self.speed_input_revision = Some(*revision);
-                self.accepted_speed_inputs = None;
+                self.moving.speed_inputs_required(*revision);
             }
             MotionAnswer::OptionsApplied {
                 request_id,
                 options,
             } => {
                 if self.connected {
-                    self.movement_options_result = Some((*request_id, Ok(*options)));
+                    self.moving.options_answered(*request_id, Ok(*options));
                 } else {
                     news.ignored = true;
                 }
             }
             MotionAnswer::OptionsRefused { request_id, reason } => {
                 if self.connected {
-                    self.movement_options_result = Some((*request_id, Err(reason.clone())));
+                    self.moving
+                        .options_answered(*request_id, Err(reason.clone()));
                 } else {
                     news.ignored = true;
                 }
@@ -941,7 +941,7 @@ impl ClientWorld {
             }
             CastAnswer::Memorization { progress } => {
                 if self.connected {
-                    self.memorization = *progress;
+                    self.spellbook.memorizing(*progress);
                 } else {
                     news.ignored = true;
                 }
@@ -983,9 +983,10 @@ impl ClientWorld {
                 news.replies.push(Reply::ZoneLineRefused);
             }
             ZoningAnswer::LocalPadRefused { revision, reason } => {
-                if self.pending_local_pad.is_some_and(|pad| {
-                    pad.session_id == answer.session_id && pad.revision == *revision
-                }) {
+                if self
+                    .transfers
+                    .pad_awaits_revision(answer.session_id, *revision)
+                {
                     news.local_pad_refused = Some((*revision, reason.clone()));
                     // The host owns the single retry and reports only a final
                     // stop; an initial refusal can still finish successfully.

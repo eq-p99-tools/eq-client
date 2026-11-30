@@ -21,6 +21,7 @@ mod weather;
 mod zone_line_zones;
 
 use super::*;
+use crate::ZoneOffer;
 use crate::confirmations::ConsentOffer;
 use eq_network_game::abilities::AbilityAnswer;
 use eq_network_game::books::ReadAnswer;
