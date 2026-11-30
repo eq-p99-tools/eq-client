@@ -80,9 +80,8 @@ pub(crate) struct Shown {
 impl Default for Shown {
     /// The effects window starts open, as in the official client, and the
     /// hotbar and spell gems are always open. The group window starts open
-    /// too (inferred: the official client shows it by its saved open state,
-    /// eqgame.exe 0x43ba81, and its string for an invitation points the
-    /// player to the window's buttons).
+    /// too: the official client builds it shown (eqgame.exe 0x50c35a) and
+    /// shows it again from its saved open state (0x43ba81).
     fn default() -> Self {
         Self {
             open: [
