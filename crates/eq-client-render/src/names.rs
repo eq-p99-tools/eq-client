@@ -314,6 +314,24 @@ fn spawn_tag(commands: &mut Commands, words: String, colour: Color) -> Entity {
         .id()
 }
 
+/// Registers the name tags, between the target's marker and the combat text
+/// and marquee.
+pub(crate) struct NamesPlugin;
+
+impl Plugin for NamesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (request, update)
+                .chain()
+                .after(crate::target::marker::update)
+                .before(crate::combat_text::update)
+                .before(crate::marquee::present)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

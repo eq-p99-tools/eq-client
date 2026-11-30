@@ -472,6 +472,29 @@ pub(super) fn scroll(
     }
 }
 
+/// Registers the server's dialogs: their buttons in the frame's input, and
+/// their presentation with the item windows raised before it and the popups
+/// restacked after it.
+pub(crate) struct DialogsPlugin;
+
+impl Plugin for DialogsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, buttons.in_set(crate::Stage::Input))
+            .add_systems(
+                Update,
+                (
+                    crate::items::raise,
+                    present,
+                    crate::windows::restack_popups,
+                    inspect_button,
+                    scroll,
+                )
+                    .chain()
+                    .in_set(crate::Stage::Present),
+            );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eq_client_core::{

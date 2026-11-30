@@ -168,6 +168,22 @@ pub(super) fn features(app: &mut App) {
         crate::cast_loot::CastLootPlugin,
         weather::WeatherPlugin,
     ));
+    app.add_plugins(crate::dialogs::DialogsPlugin);
+}
+
+/// The scene's and the sound's features that register themselves. Each
+/// keeps its place between two systems of the listing in [`schedule`], or
+/// of another of these plugins.
+pub(super) fn scene(app: &mut App) {
+    app.add_plugins((
+        crate::gpu_assets::AnimationPlugin,
+        daylight::DaylightPlugin,
+        crate::rich_light::RichLightPlugin,
+        spell_effects::SpellEffectsPlugin,
+        sounds::SoundsPlugin,
+        zone_audio::ZoneAudioPlugin,
+        names::NamesPlugin,
+    ));
 }
 
 /// Orders world reduction before scene reconciliation, then text entry before
@@ -180,15 +196,6 @@ pub(super) fn features(app: &mut App) {
     reason = "one declarative listing of every system in its stage"
 )]
 pub(super) fn schedule(app: &mut App) {
-    app.add_systems(
-        Update,
-        (
-            crate::gpu_assets::animate_terrain,
-            crate::gpu_assets::animate_objects,
-        )
-            .chain()
-            .in_set(Stage::Present),
-    );
     app.add_systems(
         PreUpdate,
         keys::presses::capture
@@ -207,9 +214,6 @@ pub(super) fn schedule(app: &mut App) {
                 login::watch,
                 online::tick,
                 select_preview::remember,
-                daylight::update,
-                spell_effects::load,
-                sounds::load,
             )
                 .chain()
                 .in_set(Stage::Receive),
@@ -219,11 +223,6 @@ pub(super) fn schedule(app: &mut App) {
                 entities::reconcile,
                 entities::interpolate,
                 crate::lighting::update,
-                crate::rich_light::gather,
-                crate::rich_light::swap,
-                crate::rich_light::follow_frames,
-                crate::rich_light::lamps,
-                crate::rich_light::grade,
                 character::lie,
                 doors::reconcile,
                 doors::report_radii,
@@ -382,19 +381,6 @@ pub(super) fn schedule(app: &mut App) {
             .chain()
             .in_set(Stage::Input),
     )
-    .add_systems(Update, crate::dialogs::buttons.in_set(Stage::Input))
-    .add_systems(
-        Update,
-        (
-            items::raise,
-            crate::dialogs::present,
-            crate::windows::restack_popups,
-            crate::dialogs::inspect_button,
-            crate::dialogs::scroll,
-        )
-            .chain()
-            .in_set(Stage::Present),
-    )
     .add_systems(
         Update,
         (
@@ -524,17 +510,7 @@ pub(super) fn schedule(app: &mut App) {
                 select_preview::veil,
                 outfit::dress,
                 character::animate,
-                (
-                    spell_effects::update,
-                    spell_effects::ambient::update,
-                    spell_effects::actor::pose_equipment,
-                    spell_effects::actor::update,
-                )
-                    .chain(),
-                sounds::update,
-                zone_audio::update,
                 target::marker::update,
-                (names::request, names::update).chain(),
                 (combat_text::update, crate::marquee::present),
                 (schedule_screenshot, select_preview::next_capture).chain(),
                 exit_after_screenshot,
@@ -737,6 +713,7 @@ mod tests {
         let mut app = App::new();
         schedule(&mut app);
         features(&mut app);
+        scene(&mut app);
         assert_eq!(refusal(&mut app), None, "the frame's schedule has no order");
     }
 

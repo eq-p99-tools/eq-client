@@ -575,6 +575,27 @@ pub(super) fn listener() -> SpatialListener {
     SpatialListener::new(EAR_GAP)
 }
 
+/// Registers the sounds: they load after the spell effects as the world is
+/// received, and play between the spell effects and the zone's audio.
+pub(crate) struct SoundsPlugin;
+
+impl Plugin for SoundsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            load.after(crate::spell_effects::load)
+                .in_set(crate::Stage::Receive),
+        )
+        .add_systems(
+            Update,
+            update
+                .after(crate::spell_effects::actor::update)
+                .before(crate::zone_audio::update)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
