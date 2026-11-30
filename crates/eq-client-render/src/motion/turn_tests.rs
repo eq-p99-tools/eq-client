@@ -1,6 +1,7 @@
 //! Native keyboard/mouse and production Receive/Input/Present regressions.
 use super::*;
 use eq_client_assets::regions::{RegionKind, ZoneRegions};
+use eq_client_core::stamp::Stamped;
 use eq_network_game::movement::{SpeedState, titanium_speeds};
 use std::sync::mpsc;
 
@@ -164,17 +165,20 @@ impl Native {
         self.requests.try_iter().collect()
     }
 
-    fn frame(&mut self, dx: f32) -> Vec<MovementRequest> {
+    fn frame(&mut self, dx: f32) -> Vec<Stamped<MovementRequest>> {
         self.commands_frame(dx)
             .into_iter()
             .filter_map(|command| match command {
-                ClientCommand::Move(request) => Some(request),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => Some(stamp.on(request)),
                 _ => None,
             })
             .collect()
     }
 
-    fn reply(&self, request: &MovementRequest, refused: bool) {
+    fn reply(&self, request: &Stamped<MovementRequest>, refused: bool) {
         let position = if refused {
             self.app
                 .world()
@@ -184,13 +188,13 @@ impl Native {
                 .unwrap()
                 .position
         } else {
-            request.position
+            request.command.position
         };
         self.news
             .send(eq_client_core::WorldUpdate::Game(
                 eq_client_core::WorldEvent::MotionSent {
-                    session_id: request.session_id,
-                    created: request.created,
+                    session_id: request.stamp.session_id,
+                    created: request.stamp.created,
                     position,
                     refused: refused.then(|| "fixture translation refusal".into()),
                 },
@@ -227,11 +231,11 @@ fn refused_water_translation_retains_mouse_view_and_restores_observed_position()
                 latency_tests::key(&mut f.app, KeyCode::KeyW, true);
             }
             let request = f.frame(4.).pop().expect("first native strafe");
-            assert_eq!(request.mode, MovementMode::Swim);
+            assert_eq!(request.command.mode, MovementMode::Swim);
             for _ in 0..3 {
                 assert_eq!(
                     f.frame(4.),
-                    Vec::<MovementRequest>::new(),
+                    Vec::<Stamped<MovementRequest>>::new(),
                     "one proposal stays in flight"
                 );
             }
@@ -246,7 +250,7 @@ fn refused_water_translation_retains_mouse_view_and_restores_observed_position()
                 .position;
             f.reply(&request, true);
             // Real devices deliver frames with no mouse event even during a drag.
-            assert_eq!(f.frame(0.), Vec::<MovementRequest>::new());
+            assert_eq!(f.frame(0.), Vec::<Stamped<MovementRequest>>::new());
             let after = f.view();
             assert!(
                 Quat::from_rotation_y(before.0).angle_between(Quat::from_rotation_y(after.0))
@@ -287,11 +291,11 @@ fn newer_mouse_view_survives_an_older_acceptance_but_not_a_server_correction() {
     latency_tests::key(&mut f.app, KeyCode::KeyD, true);
     let request = f.frame(4.).pop().expect("first strafe");
     for _ in 0..3 {
-        assert_eq!(f.frame(4.), Vec::<MovementRequest>::new());
+        assert_eq!(f.frame(4.), Vec::<Stamped<MovementRequest>>::new());
     }
     let before = f.view();
     f.reply(&request, false);
-    assert_eq!(f.frame(0.), Vec::<MovementRequest>::new());
+    assert_eq!(f.frame(0.), Vec::<Stamped<MovementRequest>>::new());
     assert!(
         Quat::from_rotation_y(before.0).angle_between(Quat::from_rotation_y(f.view().0)) < 0.001
     );
@@ -307,7 +311,7 @@ fn newer_mouse_view_survives_an_older_acceptance_but_not_a_server_correction() {
             },
         ))
         .unwrap();
-    assert_eq!(f.frame(0.), Vec::<MovementRequest>::new());
+    assert_eq!(f.frame(0.), Vec::<Stamped<MovementRequest>>::new());
     assert!(f.app.world().resource::<Controls>().mouse_heading.is_none());
     let heading = eq_client_core::world_heading((-f.view().0.sin()).atan2(-f.view().0.cos()));
     assert!(arc(heading, 64.).abs() < 0.001);

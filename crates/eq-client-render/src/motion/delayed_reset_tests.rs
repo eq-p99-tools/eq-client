@@ -197,7 +197,8 @@ fn delayed_real_reset_keeps_both_strafe_turn_sides_and_turn_only_validated() {
                     let before = owner.position();
                     let request = settle(&f, &mut owner, command);
                     path += f64::from(
-                        (request.position.x - before.x).hypot(request.position.y - before.y),
+                        (request.command.position.x - before.x)
+                            .hypot(request.command.position.y - before.y),
                     );
                     accepted += 1;
                 }
@@ -232,7 +233,11 @@ fn a_moved_controller_cannot_adopt_a_late_reset_receipt() {
             .find_map(|_| {
                 let mut proposals = frame(&mut f, &mut owner);
                 if let Some(command) = proposals.pop() {
-                    let ClientCommand::Move(request) = command else {
+                    let ClientCommand::Step(Stamped {
+                        command: StepCommand::Move(request),
+                        ..
+                    }) = command
+                    else {
                         panic!("no reset receipt supplied yet");
                     };
                     Some(request)

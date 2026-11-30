@@ -7,7 +7,7 @@ use crate::{
 use eq_client_core::items::ItemCommand;
 use eq_client_core::{
     ClientCommand,
-    inventory::{Inventory, InventoryActor, InventoryMove, MoveQuantity},
+    inventory::{Inventory, InventoryActor, InventoryCommand, InventoryMove, MoveQuantity},
     money::{Coin, CoinPlace, CoinTransfer},
 };
 use std::{num::NonZeroU32, time::Instant};
@@ -208,12 +208,15 @@ impl InventoryState {
                 .context("Character data is unavailable")?;
             let session_id = stamp.session_id;
             let target_id = target.unwrap_or(player.spawn_id);
-            let request = eq_client_core::inventory::ItemUse {
+            let request = Stamp {
+                session_id,
+                created: now,
+            }
+            .on(eq_client_core::inventory::ItemUse {
                 request_id: self
                     .next_use_id
                     .checked_add(1)
                     .context("Item-use request IDs exhausted")?,
-                session_id,
                 revision: inventory.revision(),
                 slot,
                 target_id,
@@ -227,8 +230,7 @@ impl InventoryState {
                     .and_then(|(effect, class)| {
                         spells.installed_class_spell(effect.spell_id, class)
                     }),
-                created: now,
-            };
+            });
             let available = target_id == player.spawn_id
                 || online
                     .world()
@@ -238,9 +240,12 @@ impl InventoryState {
             // The Mac-era program drops invisibility before the item's own
             // checks, as for a gem's cast.
             self.said.extend(before());
-            inventory.prepare_item_cast(&request, player.level, available)?;
-            let request_id = request.request_id;
-            sender.send(online.world(), ClientCommand::UseItem(request))?;
+            inventory.prepare_item_cast(&request.command, player.level, available)?;
+            let request_id = request.command.request_id;
+            sender.send(
+                online.world(),
+                ClientCommand::Inventory(request.map(InventoryCommand::Use)),
+            )?;
             self.actions.last_use = Some(now);
             self.next_use_id = request_id;
             self.actions.pending_use = Some((session_id, request_id));
@@ -805,16 +810,14 @@ impl InventoryState {
         };
         let revision = inventory.revision();
         let actor = self.actor(online)?;
-        let request = InventoryMove {
+        let request = stamp.on(InventoryMove {
             sequence: None,
-            session_id: stamp.session_id,
             revision,
             from,
             to,
-            created: stamp.created,
             quantity,
-        };
-        let update = inventory.plan_move(&request, actor)?;
+        });
+        let update = inventory.plan_move(&request.command, actor)?;
         if self.demo {
             // The offline demo settles the move itself, as the server would.
             let mut after = inventory.clone();
@@ -981,7 +984,11 @@ mod tests {
                 false,
                 Vec::new,
             );
-            let ClientCommand::UseItem(request) = receiver.try_recv().unwrap() else {
+            let ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Use(request),
+                ..
+            }) = receiver.try_recv().unwrap()
+            else {
                 panic!("expected item use")
             };
             assert_eq!(request.installed_class_spell, class_spell, "{level:?}");
@@ -1030,13 +1037,18 @@ mod tests {
         used(state, online, Some(65500), false);
         assert!(receiver.try_recv().is_err());
         used(state, online, None, false);
-        let ClientCommand::UseItem(request) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            stamp,
+            command: InventoryCommand::Use(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected item use")
         };
-        assert_eq!(request.slot, InventorySlot(13));
-        assert_eq!(request.session_id, 9);
-        assert_eq!(request.revision, before.revision());
-        assert_eq!(request.target_id, own_id);
+        let request = stamp.on(request);
+        assert_eq!(request.command.slot, InventorySlot(13));
+        assert_eq!(request.stamp.session_id, 9);
+        assert_eq!(request.command.revision, before.revision());
+        assert_eq!(request.command.target_id, own_id);
         assert_eq!(online.world().inventory(), &before);
         used(state, online, None, false);
         assert!(receiver.try_recv().is_err());
@@ -1044,22 +1056,29 @@ mod tests {
         state.actions.last_use = Instant::now().checked_sub(std::time::Duration::from_secs(2));
         used(state, online, None, false);
         assert!(receiver.try_recv().is_err());
-        assert_eq!(state.actions.pending_use, Some((9, request.request_id)));
-        state.item_use_result(8, request.request_id, None, true);
-        state.item_use_result(9, request.request_id + 1, None, true);
+        assert_eq!(
+            state.actions.pending_use,
+            Some((9, request.command.request_id))
+        );
+        state.item_use_result(8, request.command.request_id, None, true);
+        state.item_use_result(9, request.command.request_id + 1, None, true);
         used(state, online, None, false);
         assert!(receiver.try_recv().is_err());
         state.item_use_result(
             9,
-            request.request_id,
+            request.command.request_id,
             Some("Synthetic rejection".into()),
             true,
         );
         used(state, online, None, false);
-        let ClientCommand::UseItem(next) = receiver.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Use(next),
+            ..
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected a fresh manual item-use request")
         };
-        assert_eq!(next.request_id, request.request_id + 1);
+        assert_eq!(next.request_id, request.command.request_id + 1);
         state.cancel_actions();
         state.use_slot(
             InventorySlot(13),
@@ -1141,7 +1160,11 @@ mod tests {
         state.erase_digit();
         state.type_digit(2);
         state.split_action(SplitAction::Confirm, online, &sender);
-        let ClientCommand::MoveInventory(request) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(request),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("expected the confirmed quantity move");
         };
         assert_eq!(
@@ -1172,7 +1195,11 @@ mod tests {
             let sender = Outbox::new(Some(tx));
             state.left_click_slot(InventorySlot(251), whole, one, online, &sender);
             assert_eq!(state.picked(), None);
-            let ClientCommand::MoveInventory(request) = rx.try_recv().unwrap() else {
+            let ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Move(request),
+                ..
+            }) = rx.try_recv().unwrap()
+            else {
                 panic!("expected a modifier's move");
             };
             assert_eq!(
@@ -1370,10 +1397,18 @@ mod tests {
         state.actions.auto_store = true;
         state.store_cursor(online, &sender);
         state.store_cursor(online, &sender);
-        let ClientCommand::MoveInventory(first) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(first),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("first move")
         };
-        let ClientCommand::MoveInventory(second) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(second),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("remainder move")
         };
         assert_eq!(
@@ -1505,11 +1540,19 @@ mod tests {
         assert!(picked.predicted());
         assert!(!state.click_slot(InventorySlot(24), false, online, &sender));
         assert_eq!(online.world().inventory(), &picked);
-        let ClientCommand::MoveInventory(first) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(first),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("pick up")
         };
         assert!(state.click_slot(InventorySlot(25), false, online, &sender));
-        let ClientCommand::MoveInventory(second) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(second),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("place")
         };
         assert_eq!(
@@ -1584,7 +1627,7 @@ mod tests {
         assert_eq!(state.banker(), "Synthetic banker");
         state.click_slot(InventorySlot(2000), false, online, &sender);
         assert!(
-            matches!(rx.try_recv().unwrap(), ClientCommand::MoveInventory(request)
+            matches!(rx.try_recv().unwrap(), ClientCommand::Inventory(Stamped { command: InventoryCommand::Move(request), .. })
             if request.from == InventorySlot(2000) && request.to == InventorySlot::CURSOR)
         );
         assert_eq!(online.world().inventory().revision(), before.revision() + 1);
@@ -1655,7 +1698,10 @@ mod tests {
         let moves = rx
             .try_iter()
             .filter_map(|command| match command {
-                ClientCommand::MoveInventory(request) => Some((request.from, request.to)),
+                ClientCommand::Inventory(Stamped {
+                    command: InventoryCommand::Move(request),
+                    ..
+                }) => Some((request.from, request.to)),
                 _ => None,
             })
             .collect();

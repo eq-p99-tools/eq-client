@@ -2,7 +2,7 @@
 use super::{ClientCommand, ClientWorld, Outbox, Refusal, SyncSender, TrySendError};
 use eq_client_core::exchange::TradeCommand;
 use eq_client_core::food::FoodCommand;
-use eq_client_core::inventory::InventoryDrop;
+use eq_client_core::inventory::{InventoryCommand, InventoryDrop};
 use eq_client_core::items::ItemCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
@@ -79,7 +79,7 @@ impl Outbox {
     pub(crate) fn prepare_cursor_drop(
         &self,
         world: &ClientWorld,
-        request: InventoryDrop,
+        request: Stamped<InventoryDrop>,
     ) -> Result<(DropPublication, DropReceipt), Refusal> {
         self.reserve_cursor_drop(world, request)
             .inspect_err(|refusal| self.refused(*refusal))
@@ -88,13 +88,15 @@ impl Outbox {
     fn reserve_cursor_drop(
         &self,
         world: &ClientWorld,
-        request: InventoryDrop,
+        request: Stamped<InventoryDrop>,
     ) -> Result<(DropPublication, DropReceipt), Refusal> {
-        let session = request.session_id;
+        let session = request.stamp.session_id;
         if Some(session) != world.session_id() {
             return Err(Refusal::Away);
         }
-        let command = ClientCommand::DropItem(Box::new(request));
+        let command = ClientCommand::Inventory(
+            request.map(|request| InventoryCommand::Drop(Box::new(request))),
+        );
         let queue = self.check(world, &command)?.clone();
         let mut pending = self.cursor_drop.lock().map_err(|_| Refusal::Busy)?;
         if pending.in_admission(world.session_id()) {
@@ -120,14 +122,19 @@ impl Outbox {
 
 pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
     match command {
-        ClientCommand::MoveInventory(request) => {
+        ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(request),
+            ..
+        }) => {
             request.from == eq_client_core::inventory::InventorySlot::CURSOR
                 || request.to == eq_client_core::inventory::InventorySlot::CURSOR
                 || request.from.is_in_cursor_bag()
                 || request.to.is_in_cursor_bag()
         }
-        ClientCommand::DropItem(_)
-        | ClientCommand::DestroyItem(_)
+        ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Drop(_) | InventoryCommand::Destroy(_),
+            ..
+        })
         | ClientCommand::Trade(Stamped {
             command: TradeCommand::Offer { .. },
             ..
@@ -159,9 +166,10 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
             transfer.from == eq_client_core::money::CoinPlace::Cursor
                 || transfer.to == eq_client_core::money::CoinPlace::Cursor
         }
-        ClientCommand::UseItem(request) => {
-            request.slot == eq_client_core::inventory::InventorySlot::CURSOR
-        }
+        ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Use(request),
+            ..
+        }) => request.slot == eq_client_core::inventory::InventorySlot::CURSOR,
         ClientCommand::Food(Stamped {
             command: FoodCommand::Consume { slot, .. },
             ..

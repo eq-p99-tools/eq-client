@@ -5,12 +5,13 @@ use super::{
 };
 use bevy::prelude::trace;
 use eq_client_core::{
-    ClientCommand, WorldPosition,
+    ClientCommand, StepCommand, WorldPosition,
     movement::{
         CollisionWorld, SwimBasis, SwimCalibration, SwimCollision, SwimControl, SwimControls,
         SwimInput, SwimSceneHandle, SwimSceneMotion,
         water::{WetInput, WetVelocity},
     },
+    stamp::{Stamp, Stamped},
 };
 
 #[derive(Clone)]
@@ -26,7 +27,7 @@ struct Frame {
     kind: eq_client_core::movement::water::WetKind,
 }
 struct Pending {
-    request: MovementRequest,
+    request: Stamped<MovementRequest>,
     count: usize,
     frame: Frame,
     path_xy: f64,
@@ -137,16 +138,14 @@ impl Control {
         at: WorldPosition,
         refused: bool,
     ) -> Option<WetVelocity> {
-        if !self
-            .pending
-            .as_ref()
-            .is_some_and(|p| Some(p.request.session_id) == session && p.request.created == created)
-        {
+        if !self.pending.as_ref().is_some_and(|p| {
+            Some(p.request.stamp.session_id) == session && p.request.stamp.created == created
+        }) {
             return None;
         }
         let p = self.pending.take().expect("matching physical swim result");
-        let accepted = !refused && at == p.request.position;
-        self.result = Some((p.request.session_id, created, accepted));
+        let accepted = !refused && at == p.request.command.position;
+        self.result = Some((p.request.stamp.session_id, created, accepted));
         self.awaiting_basis = accepted;
         let velocity = if accepted {
             if self.frames.len() >= p.count {
@@ -174,7 +173,7 @@ impl Control {
             }
             velocity
         };
-        trace!(target:"eq_client_render::motion::swim", basis=?self.basis, proposed=?p.request.position,
+        trace!(target:"eq_client_render::motion::swim", basis=?self.basis, proposed=?p.request.command.position,
             created=?created,dt=p.seconds,accepted_path_xy=if accepted {p.path_xy}else{0.0},
             accepted_path_xyz=if accepted {p.path_xyz}else{0.0},refused=!accepted,
             mode="physical_floor_swim", verdict=if accepted {"local_accepted"}else{"local_refused"},
@@ -469,9 +468,12 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             owner.retire();
             return false;
         };
-        let mut request =
-            MovementRequest::new(MovementMode::Swim, admission, frame.position, frame.at);
-        request.heading = HeadingUpdate::Snapshot;
+        let mut request = Stamp {
+            session_id: admission,
+            created: frame.at,
+        }
+        .on(MovementRequest::new(MovementMode::Swim, frame.position));
+        request.command.heading = HeadingUpdate::Snapshot;
         let mut poses = super::pose::Path::default();
         let start = owner.accepted.as_ref().expect("accepted swim basis");
         let start_origin = Vec3::from_array(eq_client_core::render_position(start.position));
@@ -511,9 +513,11 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             Vec3::from_array(eq_client_core::render_position(frame.position)),
             until.as_secs_f32(),
         );
-        if let Err(reason) = outbox.post(online.world(), |_| ClientCommand::SwimFrame {
-            request: request.clone(),
-            controls: Box::new(tape),
+        if let Err(reason) = outbox.post(online.world(), |_| {
+            ClientCommand::Step(request.clone().map(|request| StepCommand::Swim {
+                request,
+                controls: Box::new(tape),
+            }))
         }) {
             controls.send_failed(reason);
             return true;

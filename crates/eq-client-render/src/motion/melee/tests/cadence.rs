@@ -1,5 +1,6 @@
 //! One virtual monotonic clock for input, request creation and local-result delivery.
 use super::*;
+use eq_client_core::StepCommand;
 use eq_client_core::{combat::CombatCommand, stamp::Stamped};
 use std::collections::VecDeque;
 
@@ -131,15 +132,15 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
         elapsed += step;
         let now = start + elapsed;
         while pending.front().is_some_and(|(due, _, _)| *due <= now) {
-            let (_, request, distance): (Instant, eq_client_core::MovementRequest, f32) =
+            let (_, request, distance): (Instant, Stamped<eq_client_core::MovementRequest>, f32) =
                 pending.pop_front().unwrap();
             maximum_arrival_rate =
                 maximum_arrival_rate.max(distance / now.duration_since(last_arrival).as_secs_f32());
             last_arrival = now;
             news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
                 session_id: 11,
-                created: request.created,
-                position: request.position,
+                created: request.stamp.created,
+                position: request.command.position,
                 refused: None,
             }))
             .unwrap();
@@ -166,7 +167,10 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
         app.update();
         for command in requests.try_iter() {
             let request = match command {
-                ClientCommand::Move(request) => request,
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => stamp.on(request),
                 ClientCommand::Combat(Stamped {
                     command: CombatCommand::AutoAttack { .. },
                     ..
@@ -175,24 +179,29 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
             };
             assert!(pending.is_empty(), "one actual request may be in flight");
             let before = session.position();
-            let distance = (request.position.x - before.x).hypot(request.position.y - before.y);
-            let seconds = request.created.duration_since(last_created).as_secs_f32();
+            let distance = (request.command.position.x - before.x)
+                .hypot(request.command.position.y - before.y);
+            let seconds = request
+                .stamp
+                .created
+                .duration_since(last_created)
+                .as_secs_f32();
             assert!(
                 distance <= RUN * seconds + 0.001,
                 "{distance} exceeds {RUN} * {seconds}"
             );
             let mut writes = 0;
             session
-                .send_move_sample(&request, now, |_| {
+                .send_move_sample(request.as_ref(), now, |_| {
                     writes += 1;
                     Ok(())
                 })
                 .unwrap();
             total_writes += writes;
-            assert_eq!(session.position(), request.position);
+            assert_eq!(session.position(), request.command.position);
             path += distance;
-            last_created = request.created;
-            samples.push(request.created);
+            last_created = request.stamp.created;
+            samples.push(request.stamp.created);
             let delay = Duration::from_millis(delays[(samples.len() - 1) % delays.len()]);
             pending.push_back((now + delay, request, distance));
         }
@@ -258,7 +267,7 @@ fn melee_walk_selection_cannot_exceed_the_ordinary_run_grant() {
     crate::clicks::testing::click(&mut app, attack);
     let request = moves(&requests).pop().unwrap();
     assert!(
-        request.position.x.hypot(request.position.y) <= 0.601,
+        request.command.position.x.hypot(request.command.position.y) <= 0.601,
         "the six-unit ordinary run grant also caps assisted walking: {request:?}"
     );
 }

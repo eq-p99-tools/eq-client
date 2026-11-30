@@ -5,6 +5,7 @@ use crate::{
     outbox::{Outbox, Refusal},
     windows::{Shown, WindowId},
 };
+use eq_client_core::inventory::InventoryCommand;
 use eq_client_core::items::ItemCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, books::Book};
 use eq_client_core::{poisons::PoisonCommand, stamp::Stamp, stamp::Stamped};
@@ -126,15 +127,17 @@ fn queued_readable_projection_and_stale_inventory_do_not_submit_reads() {
     let mut online = online(true);
     let (tx, rx) = std::sync::mpsc::sync_channel(2);
     let sender = Outbox::new(Some(tx));
-    let request = InventoryMove {
+    let request = Stamp {
         session_id: 7,
+        created: std::time::Instant::now(),
+    }
+    .on(InventoryMove {
         revision: online.world().inventory().revision(),
         sequence: None,
         from: InventorySlot(23),
         to: InventorySlot::CURSOR,
         quantity: MoveQuantity::Whole,
-        created: std::time::Instant::now(),
-    };
+    });
     let actor = InventoryActor {
         bank_access: false,
         class: Some(1),
@@ -150,9 +153,14 @@ fn queued_readable_projection_and_stale_inventory_do_not_submit_reads() {
     online
         .queue_inventory_move(request, actor, &sender)
         .unwrap();
-    let ClientCommand::MoveInventory(request) = rx.try_recv().unwrap() else {
+    let ClientCommand::Inventory(Stamped {
+        stamp,
+        command: InventoryCommand::Move(request),
+    }) = rx.try_recv().unwrap()
+    else {
         panic!("move");
     };
+    let request = stamp.on(request);
     let mut state = InventoryState::default();
     right_click(
         InventorySlot::CURSOR,
@@ -172,14 +180,14 @@ fn queued_readable_projection_and_stale_inventory_do_not_submit_reads() {
     let update = online
         .world()
         .worker_inventory()
-        .plan_move_for(MoveRules::EqEmu, &request, actor)
+        .plan_move_for(MoveRules::EqEmu, &request.command, actor)
         .unwrap();
     testing::news(
         &mut online,
         [WorldEvent::InventoryAction {
-            session_id: request.session_id,
-            revision: request.revision,
-            sequence: request.sequence,
+            session_id: request.stamp.session_id,
+            revision: request.command.revision,
+            sequence: request.command.sequence,
             update: Some(update),
             error: None,
         }],

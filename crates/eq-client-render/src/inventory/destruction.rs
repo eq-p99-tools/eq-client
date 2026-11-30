@@ -22,11 +22,14 @@ use anyhow::Context;
 use bevy::prelude::*;
 use eq_client_core::{
     Capability, ClientCommand, Coins,
-    inventory::{InventoryDestroy, InventorySlot},
+    inventory::{InventoryCommand, InventoryDestroy, InventorySlot},
     money::{Coin, CoinDestroy, CoinPlace},
     world::ClientWorld,
 };
-use eq_client_core::{money::CoinCommand, stamp::Stamp};
+use eq_client_core::{
+    money::CoinCommand,
+    stamp::{Stamp, Stamped},
+};
 use std::time::{Duration, Instant};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +41,7 @@ pub(crate) enum Action {
 
 #[derive(Default)]
 pub(super) struct Destruction {
-    selected: Option<InventoryDestroy>,
+    selected: Option<Stamped<InventoryDestroy>>,
     /// The coins on the cursor the player was asked about, in this admission.
     coins: Option<CursorCoins>,
     pending: Option<(u64, u64)>,
@@ -166,11 +169,11 @@ impl Destruction {
     }
 }
 
-fn question(request: &InventoryDestroy) -> Question {
+fn question(request: &Stamped<InventoryDestroy>) -> Question {
     Question::DestroyItem {
-        session_id: request.session_id,
-        revision: request.revision,
-        item_id: request.item.details.id,
+        session_id: request.stamp.session_id,
+        revision: request.command.revision,
+        item_id: request.command.item.details.id,
     }
 }
 
@@ -321,8 +324,8 @@ impl InventoryState {
                 let request = online.world().prepare_cursor_destruction()?;
                 let prompt = format!(
                     "Destroy all {} of {}? This cannot be undone. Empty containers only.",
-                    request.item.stack_count.unwrap_or(1),
-                    request.item.details.name
+                    request.command.item.stack_count.unwrap_or(1),
+                    request.command.item.details.name
                 );
                 ensure!(
                     asked.ask(question(&request)),
@@ -345,13 +348,18 @@ impl InventoryState {
                 if asked.question() == Some(question(&request)) {
                     asked.withdraw();
                 }
-                request.created = std::time::Instant::now();
+                request.stamp.created = std::time::Instant::now();
                 online.world().check_cursor_destruction(&request)?;
                 outbox.send(
                     online.world(),
-                    ClientCommand::DestroyItem(Box::new(request.clone())),
+                    ClientCommand::Inventory(
+                        request
+                            .clone()
+                            .map(|request| InventoryCommand::Destroy(Box::new(request))),
+                    ),
                 )?;
-                self.destruction.pending = Some((request.session_id, request.revision));
+                self.destruction.pending =
+                    Some((request.stamp.session_id, request.command.revision));
                 self.actions.message = "Destroy queued once; waiting for submission result".into();
             }
             Action::Cancel => unreachable!(),
@@ -850,7 +858,10 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::DestroyItem(_)
+            ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Destroy(_),
+                ..
+            })
         ));
         app.update();
         assert!(rx.try_recv().is_err());
@@ -881,7 +892,10 @@ mod tests {
         crate::clicks::testing::click(&mut app, select);
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::DestroyItem(_)
+            ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Destroy(_),
+                ..
+            })
         ));
         assert!(
             !app.world()
@@ -951,7 +965,11 @@ mod tests {
         state
             .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
             .unwrap();
-        let ClientCommand::DestroyItem(request) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Destroy(request),
+            ..
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("typed destruction expected");
         };
         assert_eq!(request.revision, before.revision());

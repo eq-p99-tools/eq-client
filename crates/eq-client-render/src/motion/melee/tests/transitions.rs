@@ -1,5 +1,6 @@
 use super::*;
 use eq_client_assets::regions::{ZoneLine, ZoneRegions};
+use eq_client_core::StepCommand;
 use eq_client_core::movement::{CollisionMesh, CollisionWorld};
 use eq_client_core::{ZoningCommand, stamp::Stamped};
 use std::sync::Arc;
@@ -148,7 +149,10 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
         app.update();
         let commands: Vec<_> = requests.try_iter().collect();
         let moving = commands.into_iter().find_map(|command| match command {
-            ClientCommand::Move(request) => Some(request),
+            ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) => Some(stamp.on(request)),
             _ => None,
         });
         if manual {
@@ -157,13 +161,13 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
                 app.world()
                     .resource::<OnlineState>()
                     .regions
-                    .zone_line_at(eq_client_core::render_position(moving.position))
+                    .zone_line_at(eq_client_core::render_position(moving.command.position))
                     .is_some()
             );
             news.send(eq_client_core::WorldUpdate::Game(WorldEvent::MotionSent {
                 session_id: 11,
-                created: moving.created,
-                position: moving.position,
+                created: moving.stamp.created,
+                position: moving.command.position,
                 refused: None,
             }))
             .unwrap();

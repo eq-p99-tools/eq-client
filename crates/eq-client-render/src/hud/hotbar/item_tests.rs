@@ -1,4 +1,6 @@
 use super::*;
+use eq_client_core::inventory::InventoryCommand;
+use eq_client_core::stamp::Stamped;
 use eq_client_core::{
     ClientCommand,
     inventory::{ClickEffect, ClickKind, InventorySlot, InventoryUpdate, ItemActivation},
@@ -126,11 +128,20 @@ fn item_binding_uses_current_inventory_and_never_activates_replacement_items() {
     assert!(rx.try_recv().is_err());
     app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
     app.update();
-    let ClientCommand::UseItem(request) = rx.try_recv().unwrap() else {
+    let ClientCommand::Inventory(Stamped {
+        stamp,
+        command: InventoryCommand::Use(request),
+    }) = rx.try_recv().unwrap()
+    else {
         panic!("expected item request");
     };
+    let request = stamp.on(request);
     assert_eq!(
-        (request.slot, request.session_id, request.target_id),
+        (
+            request.command.slot,
+            request.stamp.session_id,
+            request.command.target_id
+        ),
         (InventorySlot(13), 9, 1)
     );
     assert_eq!(

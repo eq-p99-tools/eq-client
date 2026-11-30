@@ -34,13 +34,11 @@ fn staged_discipline_state_leaves_a_profile_buff_cancellable() {
         );
         assert_eq!(world.casting().active_discipline(), state);
         let request = Request {
-            session_id: 1,
             revision: world.buffs().revision(),
             slot: 1,
             spell_id: 42,
             beneficial: Some(true),
             cancellable: Some(true),
-            created: Instant::now(),
             placement: eq_network_game::buffs::cancel::Placement::Received,
         };
         request.check(1, world.buffs().slots()).unwrap();

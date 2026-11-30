@@ -3,6 +3,7 @@ use super::{
     latency_tests::{key, timing_app},
     *,
 };
+use eq_client_core::stamp::Stamped;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::mpsc};
 
@@ -10,7 +11,7 @@ struct Rig {
     app: App,
     requests: mpsc::Receiver<ClientCommand>,
     news: mpsc::Sender<eq_client_core::WorldUpdate>,
-    replies: VecDeque<(usize, MovementRequest)>,
+    replies: VecDeque<(usize, Stamped<MovementRequest>)>,
     base: Instant,
     frame: usize,
     delay: usize,
@@ -105,9 +106,9 @@ impl Rig {
             self.news
                 .send(eq_client_core::WorldUpdate::Game(
                     eq_client_core::WorldEvent::MotionSent {
-                        session_id: request.session_id,
-                        created: request.created,
-                        position: request.position,
+                        session_id: request.stamp.session_id,
+                        created: request.stamp.created,
+                        position: request.command.position,
                         refused: None,
                     },
                 ))
@@ -120,11 +121,16 @@ impl Rig {
         self.app.update();
         let mut commands = Vec::new();
         for command in self.requests.try_iter() {
-            if let ClientCommand::Move(request) = command {
-                commands.push(json!({"position":eq_client_core::render_position(request.position),"heading":request.position.heading,
-                    "session":request.session_id,"created_ns":request.created.duration_since(self.base).as_nanos(),
-                    "mode":format!("{:?}",request.mode),"update":format!("{:?}",request.heading),
-                    "support":format!("{:?}",request.support),"vertical":request.vertical_speed}));
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
+                let request = stamp.on(request);
+                commands.push(json!({"position":eq_client_core::render_position(request.command.position),"heading":request.command.position.heading,
+                    "session":request.stamp.session_id,"created_ns":request.stamp.created.duration_since(self.base).as_nanos(),
+                    "mode":format!("{:?}",request.command.mode),"update":format!("{:?}",request.command.heading),
+                    "support":format!("{:?}",request.command.support),"vertical":request.command.vertical_speed}));
                 self.replies
                     .push_back((self.frame + 1 + self.delay, request));
             }

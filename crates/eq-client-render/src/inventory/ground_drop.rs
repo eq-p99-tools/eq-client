@@ -7,13 +7,13 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::options::NoSafeDrop;
-use eq_client_core::{Capability, inventory::InventoryDrop};
+use eq_client_core::{Capability, inventory::InventoryDrop, stamp::Stamped};
 use std::time::{Duration, Instant};
 
 const QUESTION_LIFETIME: Duration = Duration::from_secs(20);
 
 struct Selection {
-    request: InventoryDrop,
+    request: Stamped<InventoryDrop>,
     question: Question,
     deadline: Instant,
     from_world: bool,
@@ -34,7 +34,7 @@ pub(crate) struct DropButton;
 pub(super) struct State {
     selected: Option<Selection>,
     queued: Option<Queued>,
-    requested: Option<InventoryDrop>,
+    requested: Option<Stamped<InventoryDrop>>,
     next_id: u64,
 }
 
@@ -48,12 +48,12 @@ impl State {
     }
 }
 
-fn question(request: &InventoryDrop, request_id: u64) -> Question {
+fn question(request: &Stamped<InventoryDrop>, request_id: u64) -> Question {
     Question::DropItem {
         request_id,
-        session_id: request.session_id,
-        revision: request.revision,
-        item_id: request.item.details.id,
+        session_id: request.stamp.session_id,
+        revision: request.command.revision,
+        item_id: request.command.item.details.id,
     }
 }
 
@@ -68,7 +68,7 @@ pub(super) fn spawn(panel: &mut ChildSpawnerCommands) {
 
 impl InventoryState {
     /// Queue an owned world release for the same controller as the fallback button.
-    pub(crate) fn request_world_drop(&mut self, request: InventoryDrop) {
+    pub(crate) fn request_world_drop(&mut self, request: Stamped<InventoryDrop>) {
         if self.ground_drop.selected.is_none()
             && self.ground_drop.queued.is_none()
             && self.ground_drop.requested.is_none()
@@ -112,7 +112,7 @@ impl InventoryState {
         &mut self,
         online: &OnlineState,
         outbox: &Outbox,
-        request: InventoryDrop,
+        request: Stamped<InventoryDrop>,
         fast: bool,
         chat: &mut crate::chat::ChatState,
         messages: Option<&crate::hud::messages::Messages>,
@@ -136,15 +136,15 @@ impl InventoryState {
         &mut self,
         online: &OnlineState,
         outbox: &Outbox,
-        mut request: InventoryDrop,
+        mut request: Stamped<InventoryDrop>,
         fast: bool,
         chat: &mut crate::chat::ChatState,
         messages: Option<&crate::hud::messages::Messages>,
     ) -> anyhow::Result<(DropPublication, Option<u64>)> {
         online.world().check_cursor_drop(&request)?;
-        request.created = std::time::Instant::now();
-        let identity = (request.session_id, request.revision);
-        let name = request.item.details.name.clone();
+        request.stamp.created = std::time::Instant::now();
+        let identity = (request.stamp.session_id, request.command.revision);
+        let name = request.command.item.details.name.clone();
         let (publication, receipt) = outbox.prepare_cursor_drop(online.world(), request)?;
         let before = chat.history.revision();
         if fast {
@@ -284,7 +284,7 @@ pub(crate) fn input(
             messages.as_deref(),
             0x3020,
             None,
-            &request.item.details.name,
+            &request.command.item.details.name,
             "Dropping items is disabled.",
         ),
         NoSafeDrop::Fast => {
@@ -347,6 +347,7 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::food::FoodCommand;
+    use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::poisons::PoisonCommand;
     use eq_client_core::{
         ClientCommand, WorldEvent,
@@ -367,7 +368,7 @@ mod tests {
             InventoryUpdate::Snapshot(vec![original.clone()]),
         );
         let request = online.world().prepare_cursor_drop().unwrap();
-        let revision = request.revision;
+        let revision = request.command.revision;
         let (sender, received) = std::sync::mpsc::sync_channel(4);
         let outbox = Outbox::new(Some(sender));
         let mut state = InventoryState::default();
@@ -430,7 +431,13 @@ mod tests {
         release.send(()).unwrap();
         publication.publish().unwrap();
         let (command, received) = consumer.join().unwrap();
-        assert!(matches!(command, ClientCommand::DropItem(_)));
+        assert!(matches!(
+            command,
+            ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(_),
+                ..
+            })
+        ));
 
         testing::news(
             &mut online,
@@ -631,10 +638,14 @@ mod tests {
         crate::clicks::testing::click(&mut app, drop);
         crate::clicks::testing::click(&mut app, yes);
         app.update();
-        let ClientCommand::DropItem(request) = rx.try_recv().unwrap() else {
+        let ClientCommand::Inventory(Stamped {
+            stamp,
+            command: InventoryCommand::Drop(request),
+        }) = rx.try_recv().unwrap()
+        else {
             panic!("expected the typed drop");
         };
-        assert_eq!((request.session_id, request.own_id), (7, 9));
+        assert_eq!((stamp.session_id, request.own_id), (7, 9));
         assert_eq!(request.item, item);
         app.update();
         assert!(rx.try_recv().is_err());
@@ -658,14 +669,16 @@ mod tests {
         testing::empty_carried_coins(&mut online);
         testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![original]));
         let request = online.world().prepare_cursor_drop().unwrap();
-        let revision = request.revision;
+        let revision = request.command.revision;
         testing::news(
             &mut online,
             [WorldEvent::InventoryAction {
                 session_id: 7,
                 revision,
                 sequence: None,
-                update: Some(InventoryUpdate::GroundDropProjected((&request).into())),
+                update: Some(InventoryUpdate::GroundDropProjected(
+                    (&request.command).into(),
+                )),
                 error: None,
             }],
         );
@@ -704,7 +717,13 @@ mod tests {
         assert!(rx.try_recv().is_err());
         app.world_mut().resource_mut::<Asked>().give(true);
         app.update();
-        assert!(matches!(rx.try_recv(), Ok(ClientCommand::DropItem(_))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(_),
+                ..
+            }))
+        ));
         assert!(rx.try_recv().is_err());
     }
 
@@ -743,7 +762,13 @@ mod tests {
         testing::empty_carried_coins(&mut app.world_mut().resource_mut::<OnlineState>());
         crate::clicks::testing::click(&mut app, drop);
         assert!(app.world().resource::<Asked>().question().is_none());
-        assert!(matches!(rx.try_recv(), Ok(ClientCommand::DropItem(_))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Drop(_),
+                ..
+            }))
+        ));
         // One at a time: a second click waits for the first's result.
         crate::clicks::testing::click(&mut app, drop);
         app.update();

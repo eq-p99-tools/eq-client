@@ -139,6 +139,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing as session};
     use eq_client_assets::ui::InstalledClient;
+    use eq_client_core::StepCommand;
     use eq_client_core::{PostureCommand, stamp::Stamp, stamp::Stamped};
     use std::time::{Duration, Instant};
 
@@ -620,10 +621,11 @@ mod tests {
                         // two executions. Preserve and compare every action field.
                         for command in &mut commands {
                             match command {
-                                eq_client_core::ClientCommand::Move(request) => {
-                                    request.created = stamp;
-                                }
-                                eq_client_core::ClientCommand::Posture(Stamped {
+                                eq_client_core::ClientCommand::Step(Stamped {
+                                    stamp: Stamp { created, .. },
+                                    command: StepCommand::Move(_),
+                                })
+                                | eq_client_core::ClientCommand::Posture(Stamped {
                                     stamp: Stamp { created, .. },
                                     command: PostureCommand::Jump { .. },
                                 }) => {

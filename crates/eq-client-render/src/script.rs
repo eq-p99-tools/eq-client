@@ -5016,6 +5016,7 @@ fn runs(distance: Option<f32>, range: f32) -> bool {
 mod tests {
     use eq_client_core::confirmations::DuelCommand;
     use eq_client_core::exchange::TradeCommand;
+    use eq_client_core::inventory::InventoryCommand;
     use eq_client_core::movement::MotionCommand;
     use eq_client_core::{
         loot::LootCommand,
@@ -6923,11 +6924,15 @@ mod tests {
             }
         }
         assert!(asked);
-        let eq_client_core::ClientCommand::DropItem(request) = receiver.try_recv().unwrap() else {
+        let eq_client_core::ClientCommand::Inventory(Stamped {
+            stamp,
+            command: InventoryCommand::Drop(request),
+        }) = receiver.try_recv().unwrap()
+        else {
             panic!("expected one confirmed drop");
         };
         assert_eq!(
-            (request.session_id, request.own_id, request.item),
+            (stamp.session_id, request.own_id, request.item),
             (7, 9, item)
         );
         assert!(receiver.try_recv().is_err());
@@ -8524,6 +8529,20 @@ mod tests {
         app.world().get_resource::<ScriptPointer>().map(|at| at.0)
     }
 
+    /// The next command, which must be an inventory move.
+    fn sent_move(
+        commands: &std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+        what: &str,
+    ) -> eq_client_core::inventory::InventoryMove {
+        match commands.try_recv().unwrap() {
+            eq_client_core::ClientCommand::Inventory(Stamped {
+                command: InventoryCommand::Move(sent),
+                ..
+            }) => sent,
+            other => panic!("expected {what}: {other:?}"),
+        }
+    }
+
     #[test]
     fn inventory_script_click_queues_from_projection_before_worker_feedback() {
         use crate::online::testing;
@@ -8565,9 +8584,7 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .release(KeyCode::ShiftLeft);
         app.world_mut().despawn(first);
-        let eq_client_core::ClientCommand::MoveInventory(first) = rx.try_recv().unwrap() else {
-            panic!("expected first move");
-        };
+        let first = sent_move(&rx, "first move");
         assert_eq!(
             first.quantity,
             eq_client_core::inventory::MoveQuantity::Whole
@@ -8598,9 +8615,7 @@ mod tests {
         app.world_mut()
             .run_system_once(crate::inventory::input)
             .unwrap();
-        let eq_client_core::ClientCommand::MoveInventory(second) = rx.try_recv().unwrap() else {
-            panic!("expected second move before any worker reply");
-        };
+        let second = sent_move(&rx, "second move before any worker reply");
         assert_eq!(
             (second.from, second.to),
             (InventorySlot::CURSOR, InventorySlot(24))

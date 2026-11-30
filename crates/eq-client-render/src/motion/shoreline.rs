@@ -290,6 +290,7 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::StepCommand;
     use eq_client_core::movement::{Liquid, Liquids};
     use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 
@@ -452,11 +453,13 @@ mod tests {
         assert!(!app.world().resource::<Controls>().movement_options.fly);
         assert!(commands.try_iter().all(|command| !matches!(
             command,
-            ClientCommand::Move(_)
-                | ClientCommand::Motion(Stamped {
-                    command: MotionCommand::Options { .. },
-                    ..
-                })
+            ClientCommand::Step(Stamped {
+                command: StepCommand::Move(_),
+                ..
+            }) | ClientCommand::Motion(Stamped {
+                command: MotionCommand::Options { .. },
+                ..
+            })
         )));
 
         let start = Instant::now();
@@ -484,28 +487,37 @@ mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.update();
-        let ClientCommand::Move(mut swim) = commands.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(swim),
+        }) = commands.try_recv().unwrap()
+        else {
             panic!("expected the first ordinary swim sample");
         };
-        assert_eq!(swim.mode, MovementMode::Swim);
+        let mut swim = stamp.on(swim);
+        assert_eq!(swim.command.mode, MovementMode::Swim);
         assert_eq!(
-            (swim.position.x, swim.position.y, swim.position.z),
+            (
+                swim.command.position.x,
+                swim.command.position.y,
+                swim.command.position.z
+            ),
             (placement.x, placement.y, placement.z)
         );
         let queue_delay = Duration::from_micros(3_500);
-        let stamp = swim.created;
+        let stamp = swim.stamp.created;
         // The ordinary stroke was observed at 100 ms and queued at 103 ms.
         // The worker's processing clock is later than the request stamp.
-        swim.created = start + Duration::from_millis(103);
+        swim.stamp.created = start + Duration::from_millis(103);
         worker
-            .send_move_sample(&swim, swim.created + queue_delay, |_| Ok(()))
+            .send_move_sample(swim.as_ref(), swim.stamp.created + queue_delay, |_| Ok(()))
             .unwrap();
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [WorldEvent::MotionSent {
                 session_id: 11,
                 created: stamp,
-                position: swim.position,
+                position: swim.command.position,
                 refused: None,
             }],
         );
@@ -523,25 +535,34 @@ mod tests {
             controls.shoreline.observed = now.checked_sub(Duration::from_micros(16_600));
         }
         app.update();
-        let ClientCommand::Move(mut boost) = commands.try_recv().unwrap() else {
+        let ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(boost),
+        }) = commands.try_recv().unwrap()
+        else {
             panic!("expected a shoreline sample after the accepted blocked stroke");
         };
+        let mut boost = stamp.on(boost);
         assert!(
-            matches!(boost.mode, MovementMode::Shoreline(trace) if trace.start && !trace.finish)
+            matches!(boost.command.mode, MovementMode::Shoreline(trace) if trace.start && !trace.finish)
         );
-        assert!(boost.position.z > swim.position.z);
+        assert!(boost.command.position.z > swim.command.position.z);
         assert!(commands.try_recv().is_err());
-        let boost_stamp = boost.created;
-        boost.created = start + Duration::from_millis(216);
+        let boost_stamp = boost.stamp.created;
+        boost.stamp.created = start + Duration::from_millis(216);
         worker
-            .send_move_sample(&boost, boost.created + queue_delay, |_| Ok(()))
+            .send_move_sample(
+                boost.as_ref(),
+                boost.stamp.created + queue_delay,
+                |_| Ok(()),
+            )
             .unwrap();
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [WorldEvent::MotionSent {
                 session_id: 11,
                 created: boost_stamp,
-                position: boost.position,
+                position: boost.command.position,
                 refused: None,
             }],
         );
@@ -563,7 +584,7 @@ mod tests {
         // sample time and fractional frame remainder stay intact.
         let frame = Duration::from_micros(16_600);
         let mut aged = Duration::ZERO;
-        let ClientCommand::Move(mut continued) = (0..8)
+        let ClientCommand::Step(mut continued) = (0..8)
             .find_map(|_| {
                 {
                     let mut controls = app.world_mut().resource_mut::<Controls>();
@@ -583,14 +604,22 @@ mod tests {
         else {
             panic!("expected a continuation movement request");
         };
-        assert!(matches!(continued.mode, MovementMode::Shoreline(trace) if !trace.start));
+        let StepCommand::Move(request) = &continued.command else {
+            panic!("expected a continuation movement request");
+        };
+        assert!(matches!(request.mode, MovementMode::Shoreline(trace) if !trace.start));
         let elapsed = continued
+            .stamp
             .created
             .duration_since(boost_stamp.checked_sub(aged).unwrap());
         assert!(elapsed >= Duration::from_millis(100));
-        continued.created = boost.created + elapsed;
+        continued.stamp.created = boost.stamp.created + elapsed;
         worker
-            .send_move_sample(&continued, continued.created + queue_delay, |_| Ok(()))
+            .send_move_sample(
+                continued.stamp.on(request),
+                continued.stamp.created + queue_delay,
+                |_| Ok(()),
+            )
             .unwrap();
     }
 

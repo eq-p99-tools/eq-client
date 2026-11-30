@@ -4,6 +4,7 @@ use crate::inventory::{
     InventoryActor, InventoryMove, InventorySlot, InventoryUpdate, MoveQuantity,
 };
 use crate::outfit::{TextureSlot, WearChange};
+use crate::stamp::{Stamp, Stamped};
 use std::num::NonZeroU16;
 
 fn setup() -> ClientWorld {
@@ -31,19 +32,21 @@ fn actor() -> InventoryActor {
     }
 }
 
-fn request(world: &ClientWorld, from: i32, to: i32) -> InventoryMove {
-    InventoryMove {
+fn request(world: &ClientWorld, from: i32, to: i32) -> Stamped<InventoryMove> {
+    Stamp {
         session_id: world.session_id().unwrap(),
+        created: Instant::now(),
+    }
+    .on(InventoryMove {
         revision: world.inventory().revision(),
         sequence: None,
         from: InventorySlot(from),
         to: InventorySlot(to),
         quantity: MoveQuantity::Whole,
-        created: Instant::now(),
-    }
+    })
 }
 
-fn queue(world: &mut ClientWorld, from: i32, to: i32) -> InventoryMove {
+fn queue(world: &mut ClientWorld, from: i32, to: i32) -> Stamped<InventoryMove> {
     let request = request(world, from, to);
     let mut sent = None;
     world
@@ -57,16 +60,16 @@ fn queue(world: &mut ClientWorld, from: i32, to: i32) -> InventoryMove {
 
 fn result(
     world: &mut ClientWorld,
-    request: &InventoryMove,
+    request: &Stamped<InventoryMove>,
     update: Option<InventoryUpdate>,
     error: Option<&str>,
 ) -> Changes {
     game(
         world,
         WorldEvent::InventoryAction {
-            session_id: request.session_id,
-            revision: request.revision,
-            sequence: request.sequence,
+            session_id: request.stamp.session_id,
+            revision: request.command.revision,
+            sequence: request.command.sequence,
             update,
             error: error.map(str::to_owned),
         },
@@ -114,7 +117,7 @@ fn submit_primary_swap(world: &mut ClientWorld) {
     assert!(world.held_model_estimate(TextureSlot::Primary).is_none());
     let prediction = world
         .worker_inventory()
-        .plan_move(&request, actor())
+        .plan_move(&request.command, actor())
         .unwrap();
     result(world, &request, Some(prediction), None);
 }
@@ -262,7 +265,7 @@ fn secondary_move_can_display_and_clear_a_held_model() {
         let request = queue(world, from, to);
         let prediction = world
             .worker_inventory()
-            .plan_move(&request, actor())
+            .plan_move(&request.command, actor())
             .unwrap();
         result(world, &request, Some(prediction), None);
     };
@@ -352,8 +355,8 @@ fn destroy_submission_result_applies_once_and_cannot_remove_a_newer_cursor() {
             );
         }
         let submitted = WorldEvent::InventoryAction {
-            session_id: request.session_id,
-            revision: request.revision,
+            session_id: request.stamp.session_id,
+            revision: request.command.revision,
             sequence: None,
             update: Some(InventoryUpdate::DestroyCursor),
             error: None,
@@ -526,13 +529,13 @@ fn successive_moves_project_before_replies_and_results_never_apply_twice() {
     let second = queue(&mut world, 30, 23);
     let projected = world.inventory().clone();
     assert_eq!(
-        second.sequence.unwrap().after,
-        Some(first.sequence.unwrap().id)
+        second.command.sequence.unwrap().after,
+        Some(first.command.sequence.unwrap().id)
     );
     assert!(world.inventory_moves_pending());
     assert!(projected.predicted());
     for request in [&first, &second] {
-        let update = worker.plan_move(request, actor()).unwrap();
+        let update = worker.plan_move(&request.command, actor()).unwrap();
         worker.apply(update.clone());
         let changes = result(&mut world, request, Some(update.clone()), None);
         assert!(!changes.ignored);
@@ -572,8 +575,8 @@ fn failed_enqueue_keeps_snapshot_and_rejection_drains_descendants_without_replay
     result(&mut world, &second, None, Some("Predecessor refused"));
     assert!(!world.inventory_moves_pending());
     let recovered = queue(&mut world, 22, 30);
-    assert!(recovered.sequence.unwrap().id > second.sequence.unwrap().id);
-    assert_eq!(recovered.sequence.unwrap().after, None);
+    assert!(recovered.command.sequence.unwrap().id > second.command.sequence.unwrap().id);
+    assert_eq!(recovered.command.sequence.unwrap().after, None);
 }
 
 #[test]
@@ -633,10 +636,10 @@ fn stale_selection_and_out_of_order_result_cannot_change_the_projection() {
             .is_err()
     );
     assert_eq!(world.inventory(), &picked);
-    let first_update = worker.plan_move(&first, actor()).unwrap();
+    let first_update = worker.plan_move(&first.command, actor()).unwrap();
     worker.apply(first_update.clone());
     let second = queue(&mut world, 30, 23);
-    let second_update = worker.plan_move(&second, actor()).unwrap();
+    let second_update = worker.plan_move(&second.command, actor()).unwrap();
     let projected = world.inventory().clone();
     assert!(result(&mut world, &second, Some(second_update.clone()), None).ignored);
     assert_eq!(world.inventory(), &projected);
@@ -652,7 +655,7 @@ fn refused_tail_preserves_the_submitted_prefix_as_uncertain() {
     let mut worker = world.inventory().clone();
     let first = queue(&mut world, 22, 30);
     let second = queue(&mut world, 30, 23);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     worker.apply(update.clone());
     result(&mut world, &first, Some(update), None);
     result(&mut world, &second, None, Some("Equipment access changed"));
@@ -660,7 +663,7 @@ fn refused_tail_preserves_the_submitted_prefix_as_uncertain() {
     assert!(world.inventory().predicted());
     assert_eq!(world.inventory().unresolved_predictions(), 1);
     let fresh = queue(&mut world, 30, 24);
-    assert_eq!(fresh.sequence.unwrap().after, None);
+    assert_eq!(fresh.command.sequence.unwrap().after, None);
 }
 
 #[test]
@@ -705,7 +708,7 @@ fn same_admission_transfer_reset_reconciles_a_late_success_once_before_recovery(
     let mut world = setup();
     let mut worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     worker.apply(update.clone());
     game(
         &mut world,
@@ -735,8 +738,8 @@ fn same_admission_transfer_reset_reconciles_a_late_success_once_before_recovery(
     );
     assert!(world.in_world());
     let fresh = queue(&mut world, 30, 23);
-    assert_eq!(fresh.sequence.unwrap().after, None);
-    assert!(fresh.sequence.unwrap().id > first.sequence.unwrap().id);
+    assert_eq!(fresh.command.sequence.unwrap().after, None);
+    assert!(fresh.command.sequence.unwrap().id > first.command.sequence.unwrap().id);
 }
 
 #[test]
@@ -751,11 +754,11 @@ fn retained_resets_drain_same_admission_results_but_new_admissions_discard_them(
         let mut world = setup();
         let mut worker = world.worker_inventory().clone();
         let first = queue(&mut world, 22, 30);
-        let update = worker.plan_move(&first, actor()).unwrap();
+        let update = worker.plan_move(&first.command, actor()).unwrap();
         worker.apply(update.clone());
         if matches!(reset, Reset::Lost { .. }) {
             connection(&mut world, false, false);
-            assert!(!world.accepts_reply(first.session_id));
+            assert!(!world.accepts_reply(first.stamp.session_id));
         } else {
             game(
                 &mut world,
@@ -776,7 +779,7 @@ fn retained_resets_drain_same_admission_results_but_new_admissions_discard_them(
     let mut world = setup();
     let worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     game(&mut world, entered(2));
     assert!(result(&mut world, &first, Some(update), None).ignored);
     assert!(!world.worker_inventory().received());
@@ -787,7 +790,7 @@ fn newer_authoritative_state_cannot_be_overwritten_by_a_tracked_old_success() {
     let mut world = setup();
     let worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     world.reset(Reset::Zoning { to_bind: false });
     let snapshot = worker.items().values().cloned().collect();
     game(
@@ -838,7 +841,7 @@ fn ambiguous_or_empty_result_payloads_do_not_fabricate_a_submission() {
     let mut world = setup();
     let worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     assert!(result(&mut world, &first, None, None).ignored);
     assert!(
         result(
@@ -860,7 +863,7 @@ fn a_terminal_connection_end_discards_even_a_matching_late_success() {
     let mut world = setup();
     let worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
-    let update = worker.plan_move(&first, actor()).unwrap();
+    let update = worker.plan_move(&first.command, actor()).unwrap();
     connection(&mut world, false, true);
     assert!(!world.inventory_moves_pending());
     assert!(result(&mut world, &first, Some(update), None).ignored);

@@ -2,6 +2,7 @@
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
 use eq_client_core::movement::{Liquid, Liquids, water};
+use eq_client_core::stamp::Stamped;
 
 #[derive(Clone)]
 struct Shore;
@@ -120,7 +121,10 @@ fn walking_shore(f: &mut Native) {
     latency_tests::key(&mut f.app, KeyCode::KeyW, true);
 }
 
-fn entry(producer: Producer, wet: water::WetVelocity) -> (Native, MovementRequest, AirState) {
+fn entry(
+    producer: Producer,
+    wet: water::WetVelocity,
+) -> (Native, Stamped<MovementRequest>, AirState) {
     let falling = matches!(producer, Producer::Fall);
     let mut f = Native::new(false, if falling { 0.2 } else { -0.1 });
     // Keep actual received state consistent with the controller. A later
@@ -146,18 +150,28 @@ fn entry(producer: Producer, wet: water::WetVelocity) -> (Native, MovementReques
     (f, request, before_air)
 }
 
-fn crossing(f: &mut Native, falling: bool, wet: water::WetVelocity) -> (MovementRequest, AirState) {
+fn crossing(
+    f: &mut Native,
+    falling: bool,
+    wet: water::WetVelocity,
+) -> (Stamped<MovementRequest>, AirState) {
     for _ in 0..120 {
         let before_air = airborne(f.app.world().resource::<Controls>());
         for command in f.commands_frame(0.) {
             let (request, ordinary) = match command {
-                ClientCommand::Move(request) => (request, true),
-                ClientCommand::GroundFrame { request, .. } => (request, false),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Move(request),
+                }) => (stamp.on(request), true),
+                ClientCommand::Step(Stamped {
+                    stamp,
+                    command: StepCommand::Ground { request, .. },
+                }) => (stamp.on(request), false),
                 _ => continue,
             };
             let world = f.app.world();
             let body = world.get::<PlayerBody>(f.player).unwrap();
-            let feet = Vec3::from_array(eq_client_core::render_position(request.position))
+            let feet = Vec3::from_array(eq_client_core::render_position(request.command.position))
                 - Vec3::Y * body.feet_offset;
             let wet_endpoint = world
                 .resource::<Collision>()
@@ -171,7 +185,7 @@ fn crossing(f: &mut Native, falling: bool, wet: water::WetVelocity) -> (Movement
                     wet,
                     "the real crossing seeded a trial: {request:?}"
                 );
-                assert_eq!(request.mode == MovementMode::Fall, falling);
+                assert_eq!(request.command.mode == MovementMode::Fall, falling);
                 return (request, before_air);
             }
             // Controlled local success echoes advance the actual dry producer.
@@ -179,9 +193,9 @@ fn crossing(f: &mut Native, falling: bool, wet: water::WetVelocity) -> (Movement
             receive(
                 f,
                 eq_client_core::WorldEvent::MotionSent {
-                    session_id: request.session_id,
-                    created: request.created,
-                    position: request.position,
+                    session_id: request.stamp.session_id,
+                    created: request.stamp.created,
+                    position: request.command.position,
                     refused: None,
                 },
             );
@@ -207,8 +221,8 @@ fn ordinary_entry_acceptance_keeps_the_actual_converted_state() {
             &mut f,
             eq_client_core::WorldEvent::MotionSent {
                 session_id: 11,
-                created: request.created,
-                position: request.position,
+                created: request.stamp.created,
+                position: request.command.position,
                 refused: None,
             },
         );
@@ -222,7 +236,7 @@ fn ordinary_entry_acceptance_keeps_the_actual_converted_state() {
                 .player()
                 .unwrap()
                 .position,
-            request.position
+            request.command.position
         );
     }
 }
@@ -242,13 +256,13 @@ fn refusals_restore(producer: Producer) {
             let event = if discarded {
                 eq_client_core::WorldEvent::MotionRefused {
                     session_id: 11,
-                    created: request.created,
+                    created: request.stamp.created,
                     reason: "entry fixture discarded".into(),
                 }
             } else {
                 eq_client_core::WorldEvent::MotionSent {
                     session_id: 11,
-                    created: request.created,
+                    created: request.stamp.created,
                     position: origin,
                     refused: Some("entry fixture refused".into()),
                 }
@@ -293,6 +307,7 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
             eq_client_core::WorldEvent::MotionRefused {
                 session_id: 11,
                 created: request
+                    .stamp
                     .created
                     .checked_sub(Duration::from_nanos(1))
                     .unwrap(),
@@ -304,7 +319,7 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
             &mut f,
             eq_client_core::WorldEvent::Position {
                 spawn_id: 7,
-                position: request.position,
+                position: request.command.position,
                 velocity: [0.; 3],
                 forward: 0.,
             },
@@ -313,7 +328,7 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
             &mut f,
             eq_client_core::WorldEvent::MotionRefused {
                 session_id: 11,
-                created: request.created,
+                created: request.stamp.created,
                 reason: "retired entry result".into(),
             },
         );

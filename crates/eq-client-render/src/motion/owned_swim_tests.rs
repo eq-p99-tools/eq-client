@@ -106,25 +106,34 @@ fn owner(f: &Native) -> MotionSession {
     owner
 }
 
-fn settle(f: &Native, owner: &mut MotionSession, command: ClientCommand) -> MovementRequest {
-    let ClientCommand::SwimFrame { request, controls } = command else {
-        panic!("expected actual ordinary input ledger: {command:?}");
+fn settle(
+    f: &Native,
+    owner: &mut MotionSession,
+    command: ClientCommand,
+) -> Stamped<MovementRequest> {
+    let ClientCommand::Step(Stamped {
+        stamp,
+        command: StepCommand::Swim { request, controls },
+    }) = command
+    else {
+        panic!("expected actual ordinary input ledger");
     };
-    assert_eq!(request.created, f.now);
+    let request = stamp.on(request);
+    assert_eq!(request.stamp.created, f.now);
     owner
-        .inspect_swim_replay(&request, &controls)
+        .inspect_swim_replay(request.as_ref(), &controls)
         .unwrap_or_else(|error| {
             panic!("native replay: {error}; request={request:?}; controls={controls:?}")
         });
     owner
-        .send_swim_sample(&request, Some(&controls), f.now, |_| Ok(()))
+        .send_swim_sample(request.as_ref(), Some(&controls), f.now, |_| Ok(()))
         .unwrap();
     assert!(owner.swim_basis().is_some());
     news(
         f,
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
             position: owner.position(),
             refused: None,
         },
@@ -132,8 +141,8 @@ fn settle(f: &Native, owner: &mut MotionSession, command: ClientCommand) -> Move
     news(
         f,
         eq_client_core::WorldEvent::SwimState {
-            session_id: request.session_id,
-            created: Some(request.created),
+            session_id: request.stamp.session_id,
+            created: Some(request.stamp.created),
             position: owner.position(),
             basis: owner.swim_basis(),
         },
@@ -158,11 +167,11 @@ fn turn_only_and_no_input_never_create_horizontal_travel() {
                 let before = owner.position();
                 let request = settle(&f, &mut owner, command);
                 path_xyz += f64::from(
-                    (request.position.x - before.x)
-                        .hypot(request.position.y - before.y)
-                        .hypot(request.position.z - before.z),
+                    (request.command.position.x - before.x)
+                        .hypot(request.command.position.y - before.y)
+                        .hypot(request.command.position.z - before.z),
                 );
-                assert!(request.position.x.hypot(request.position.y) < 0.001);
+                assert!(request.command.position.x.hypot(request.command.position.y) < 0.001);
                 count += 1;
             }
         }
@@ -215,7 +224,9 @@ fn release_and_correct(physical: bool) {
     for _ in 0..30 {
         for command in frame(&mut f, &mut owner) {
             let request = settle(&f, &mut owner, command);
-            carry |= (request.position.x - before.x).hypot(request.position.y - before.y) > 0.001;
+            carry |= (request.command.position.x - before.x)
+                .hypot(request.command.position.y - before.y)
+                > 0.001;
         }
     }
     assert!(carry);
@@ -224,9 +235,14 @@ fn release_and_correct(physical: bool) {
             break command;
         }
     };
-    let ClientCommand::SwimFrame { request, controls } = stale else {
+    let ClientCommand::Step(Stamped {
+        stamp,
+        command: StepCommand::Swim { request, controls },
+    }) = stale
+    else {
         panic!("missing queued owned step");
     };
+    let request = stamp.on(request);
     assert_eq!(controls.uses_scene(), physical);
     f.now += Duration::from_millis(100);
     let position = owner.position();
@@ -235,7 +251,7 @@ fn release_and_correct(physical: bool) {
     let reset = owner.swim_basis();
     assert!(
         owner
-            .send_swim_sample(&request, Some(&controls), f.now, |_| panic!(
+            .send_swim_sample(request.as_ref(), Some(&controls), f.now, |_| panic!(
                 "retired step submitted"
             ))
             .is_err()
@@ -247,7 +263,7 @@ fn release_and_correct(physical: bool) {
         &f,
         eq_client_core::WorldEvent::MotionSent {
             session_id: 11,
-            created: request.created,
+            created: request.stamp.created,
             position,
             refused: Some("retired by correction".into()),
         },
@@ -256,7 +272,7 @@ fn release_and_correct(physical: bool) {
         &f,
         eq_client_core::WorldEvent::SwimState {
             session_id: 11,
-            created: Some(request.created),
+            created: Some(request.stamp.created),
             position,
             basis: reset,
         },
@@ -265,7 +281,7 @@ fn release_and_correct(physical: bool) {
         for command in frame(&mut f, &mut owner) {
             let request = settle(&f, &mut owner, command);
             assert_eq!(
-                (request.position.x, request.position.y),
+                (request.command.position.x, request.command.position.y),
                 (position.x, position.y)
             );
         }
@@ -298,19 +314,24 @@ fn held_strafe_and_turn_both_sides_keep_native_carry_and_report_path_and_net() {
             let start = f.now;
             while f.now.duration_since(start) < Duration::from_secs(10) {
                 for command in frame(&mut f, &mut owner) {
-                    let ClientCommand::SwimFrame { request, controls } = command else {
+                    let ClientCommand::Step(Stamped {
+                        stamp,
+                        command: StepCommand::Swim { request, controls },
+                    }) = command
+                    else {
                         panic!("matched ordinary swim lost owned controls: {command:?}");
                     };
+                    let request = stamp.on(request);
+                    let sample = request.as_ref();
                     let before = owner.position();
                     owner
-                        .inspect_swim_replay(&request, &controls)
+                        .inspect_swim_replay(sample, &controls)
                         .unwrap_or_else(|error| {
                             panic!(
                                 "native replay: {error}; request={request:?}; controls={controls:?}"
                             )
                         });
-                    let result =
-                        owner.send_swim_sample(&request, Some(&controls), f.now, |_| Ok(()));
+                    let result = owner.send_swim_sample(sample, Some(&controls), f.now, |_| Ok(()));
                     if result.is_ok() {
                         accepted += 1;
                     } else {
@@ -327,7 +348,7 @@ fn held_strafe_and_turn_both_sides_keep_native_carry_and_report_path_and_net() {
                         &f,
                         eq_client_core::WorldEvent::MotionSent {
                             session_id: 11,
-                            created: request.created,
+                            created: request.stamp.created,
                             position,
                             refused: result.err().map(|error| error.to_string()),
                         },
@@ -337,7 +358,7 @@ fn held_strafe_and_turn_both_sides_keep_native_carry_and_report_path_and_net() {
                         eq_client_core::WorldEvent::SwimState {
                             session_id: 11,
                             position,
-                            created: Some(request.created),
+                            created: Some(request.stamp.created),
                             basis: owner.swim_basis(),
                         },
                     );
@@ -443,7 +464,10 @@ fn repeated_ordinary_backward_control_keeps_the_native_zero_backward_rate() {
     for _ in 0..120 {
         for command in frame(&mut f, &mut owner) {
             let request = settle(&f, &mut owner, command);
-            assert_eq!((request.position.x, request.position.y), (0., 0.));
+            assert_eq!(
+                (request.command.position.x, request.command.position.y),
+                (0., 0.)
+            );
             accepted += 1;
         }
     }
@@ -467,16 +491,21 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
             break command;
         }
     };
-    let ClientCommand::SwimFrame { request, .. } = command else {
+    let ClientCommand::Step(Stamped {
+        stamp,
+        command: StepCommand::Swim { request, .. },
+    }) = command
+    else {
         panic!("missing owned trial");
     };
+    let request = stamp.on(request);
     let rest = eq_client_core::movement::water::WetVelocity::default();
     assert_ne!(f.app.world().resource::<Controls>().wet, rest);
     news(
         &f,
         eq_client_core::WorldEvent::MotionRefused {
             session_id: 11,
-            created: request.created,
+            created: request.stamp.created,
             reason: "fixture discarded before motion owner".into(),
         },
     );
@@ -498,7 +527,7 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
         &f,
         eq_client_core::WorldEvent::SwimState {
             session_id: 11,
-            created: Some(request.created),
+            created: Some(request.stamp.created),
             position: origin,
             basis: owner.swim_basis(),
         },
@@ -508,7 +537,13 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
             break command;
         }
     };
-    assert!(matches!(next, ClientCommand::Move(_)));
+    assert!(matches!(
+        next,
+        ClientCommand::Step(Stamped {
+            command: StepCommand::Move(_),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -551,11 +586,11 @@ fn held_mouse_strafe_and_turn_use_actual_slow_and_fast_inputs_in_both_views() {
                     for command in frame(&mut f, &mut owner) {
                         let before = owner.position();
                         let request = settle(&f, &mut owner, command);
-                        snapshots += u16::from(request.heading == HeadingUpdate::Snapshot);
+                        snapshots += u16::from(request.command.heading == HeadingUpdate::Snapshot);
                         let delta = [
-                            request.position.x - before.x,
-                            request.position.y - before.y,
-                            request.position.z - before.z,
+                            request.command.position.x - before.x,
+                            request.command.position.y - before.y,
+                            request.command.position.z - before.z,
                         ];
                         path_xy += f64::from(delta[0].hypot(delta[1]));
                         path_xyz += f64::from(delta[0].hypot(delta[1]).hypot(delta[2]));

@@ -16,11 +16,13 @@ use crate::theme;
 use bevy::prelude::*;
 use eq_client_core::CastCommand;
 use eq_client_core::PostureCommand;
+use eq_client_core::buffs::BuffCommand;
 use eq_client_core::chat::ChatCommand;
+use eq_client_core::inventory::InventoryCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::settings::SettingCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
-use eq_client_core::{SpellbookCommand, stamp::Stamped};
+use eq_client_core::{SpellbookCommand, StepCommand, stamp::Stamped};
 use std::{
     sync::{
         Arc, Mutex,
@@ -153,25 +155,30 @@ pub(crate) const fn is_chat(command: &ClientCommand) -> bool {
 }
 
 fn interrupts_apply(command: &ClientCommand) -> bool {
-    if let ClientCommand::GroundFrame { state, .. } = command {
+    if let ClientCommand::Step(Stamped {
+        command: StepCommand::Ground { state, .. },
+        ..
+    }) = command
+    {
         return state.forward() || state.velocity().iter().any(|value| *value != 0.);
     }
     matches!(
         command,
-        ClientCommand::Move(_)
-            | ClientCommand::SwimFrame { .. }
-            | ClientCommand::Posture(Stamped {
-                command: PostureCommand::Jump { .. } | PostureCommand::Set { .. },
-                ..
-            })
-            | ClientCommand::Casting(Stamped {
-                command: CastCommand::Spell { .. }
-                    | CastCommand::KnightAbility { .. }
-                    | CastCommand::Discipline { .. },
-                ..
-            })
-            | ClientCommand::UseItem(_)
-            | ClientCommand::Leave(_)
+        ClientCommand::Step(Stamped {
+            command: StepCommand::Move(_) | StepCommand::Swim { .. },
+            ..
+        }) | ClientCommand::Posture(Stamped {
+            command: PostureCommand::Jump { .. } | PostureCommand::Set { .. },
+            ..
+        }) | ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell { .. }
+                | CastCommand::KnightAbility { .. }
+                | CastCommand::Discipline { .. },
+            ..
+        }) | ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Use(_),
+            ..
+        }) | ClientCommand::Leave(_)
     )
 }
 
@@ -594,9 +601,10 @@ impl Outbox {
             if world.is_unconscious()
                 && matches!(
                     command,
-                    ClientCommand::Move(_)
-                        | ClientCommand::GroundFrame { .. }
-                        | ClientCommand::Posture(_)
+                    ClientCommand::Step(Stamped {
+                        command: StepCommand::Move(_) | StepCommand::Ground { .. },
+                        ..
+                    }) | ClientCommand::Posture(_)
                 )
             {
                 return Err(Refusal::Unconscious);
@@ -612,8 +620,13 @@ impl Outbox {
                 ClientCommand::Casting(Stamped {
                     command: CastCommand::Spell { .. },
                     ..
-                }) | ClientCommand::UseItem(_)
-                    | ClientCommand::CancelBuff(_)
+                }) | ClientCommand::Inventory(Stamped {
+                    command: InventoryCommand::Use(_),
+                    ..
+                }) | ClientCommand::Buff(Stamped {
+                    command: BuffCommand::Cancel(_),
+                    ..
+                })
             ) && !self.spell_ready.load(Ordering::Relaxed)
             {
                 return Err(Refusal::SpellData);

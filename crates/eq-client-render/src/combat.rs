@@ -67,12 +67,9 @@ pub(super) fn ranged_command(
         .filter(|target| target.spawn_id.is_some())
         .ok_or("Select a ranged attack target first")?;
     let loadout = RangedLoadout::current(world.inventory())?;
-    Ok(ClientCommand::RangedAttack(RangedAttack {
-        session_id: stamp.session_id,
-        target,
-        loadout,
-        created: stamp.created,
-    }))
+    Ok(ClientCommand::Combat(stamp.on(CombatCommand::Ranged(
+        RangedAttack { target, loadout },
+    ))))
 }
 
 /// Local request state; nothing here claims the server accepted a request.

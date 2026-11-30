@@ -111,16 +111,20 @@ fn answer(
     // physical caller slice. No extra consumption is inserted into the tape.
     let now = f.now + Duration::from_millis(10);
     let (request, result) = match command {
-        ClientCommand::SwimFrame { request, controls } => {
+        ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Swim { request, controls },
+        }) => {
+            let request = stamp.on(request);
             out.owned_proposals += 1;
             out.physical_proposals += usize::from(controls.uses_scene());
-            if let Err(reason) = session.inspect_swim_replay(&request, &controls) {
+            if let Err(reason) = session.inspect_swim_replay(request.as_ref(), &controls) {
                 out.replay_mismatches += 1;
                 out.first_mismatch.get_or_insert_with(|| reason.to_string());
             }
             let prior_basis = session.swim_basis();
             let inject_failure = out.refuse_next_send;
-            let result = session.send_swim_sample(&request, Some(&controls), now, |_| {
+            let result = session.send_swim_sample(request.as_ref(), Some(&controls), now, |_| {
                 if std::mem::take(&mut out.refuse_next_send) {
                     anyhow::bail!("transient failure during local send");
                 }
@@ -132,8 +136,12 @@ fn answer(
             }
             (request, result)
         }
-        ClientCommand::Move(request) => {
-            let result = session.send_move_sample(&request, now, |_| Ok(()));
+        ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) => {
+            let request = stamp.on(request);
+            let result = session.send_move_sample(request.as_ref(), now, |_| Ok(()));
             (request, result)
         }
         _ => panic!("unexpected ordinary swim command"),
@@ -152,14 +160,14 @@ fn answer(
     }
     [
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
             position: session.position(),
             refused,
         },
         eq_client_core::WorldEvent::SwimState {
-            session_id: request.session_id,
-            created: Some(request.created),
+            session_id: request.stamp.session_id,
+            created: Some(request.stamp.created),
             position: session.position(),
             basis: session.swim_basis(),
         },
@@ -420,12 +428,20 @@ fn genuine_backing_cannot_create_fresh_horizontal_credit() {
         ],
     )
     .unwrap();
-    let mut request = MovementRequest::new(MovementMode::Swim, 11, position, created);
-    request.position.x -= 0.5;
-    assert!(session.inspect_swim_replay(&request, &controls).is_err());
+    let mut request = Stamp {
+        session_id: 11,
+        created,
+    }
+    .on(MovementRequest::new(MovementMode::Swim, position));
+    request.command.position.x -= 0.5;
     assert!(
         session
-            .send_swim_sample(&request, Some(&controls), created, |_| Ok(()))
+            .inspect_swim_replay(request.as_ref(), &controls)
+            .is_err()
+    );
+    assert!(
+        session
+            .send_swim_sample(request.as_ref(), Some(&controls), created, |_| Ok(()))
             .is_err()
     );
     assert_eq!(session.position(), position);
@@ -466,7 +482,10 @@ fn idle_floor_clipping_can_retire_replay_before_strafe() {
         assert_eq!(commands.len(), 1, "one measured ordinary sample");
         assert!(matches!(
             commands.as_slice(),
-            [ClientCommand::SwimFrame { .. }]
+            [ClientCommand::Step(Stamped {
+                command: StepCommand::Swim { .. },
+                ..
+            })]
         ));
         let mut out = Outcome::default();
         for command in commands {
@@ -788,9 +807,14 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
             break command;
         }
     };
-    let ClientCommand::SwimFrame { request, controls } = command else {
+    let ClientCommand::Step(Stamped {
+        stamp,
+        command: StepCommand::Swim { request, controls },
+    }) = command
+    else {
         panic!("physical swim command missing");
     };
+    let request = stamp.on(request);
     assert!(controls.uses_scene());
     for _ in 0..3 {
         assert_eq!(frame(&mut f, &mut session).len(), 0);
@@ -809,7 +833,7 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
     session.withdraw();
     assert!(
         session
-            .send_swim_sample(&request, Some(&controls), f.now, |_| panic!(
+            .send_swim_sample(request.as_ref(), Some(&controls), f.now, |_| panic!(
                 "withdrawn input sent"
             ))
             .is_err()
@@ -818,7 +842,7 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
         &f,
         eq_client_core::WorldEvent::MotionSent {
             session_id: 11,
-            created: request.created,
+            created: request.stamp.created,
             position: retained,
             refused: Some("test withdrawn grant".into()),
         },
@@ -827,7 +851,7 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
         &f,
         eq_client_core::WorldEvent::SwimState {
             session_id: 11,
-            created: Some(request.created),
+            created: Some(request.stamp.created),
             position: retained,
             basis: None,
         },

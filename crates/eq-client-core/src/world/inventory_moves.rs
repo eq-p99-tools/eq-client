@@ -3,6 +3,7 @@ use super::{Changes, ClientWorld, Reply};
 use crate::inventory::{
     Inventory, InventoryActor, InventoryMove, InventoryUpdate, MoveRules, MoveSequence,
 };
+use crate::stamp::{Stamp, Stamped};
 use anyhow::{Context, Result, ensure};
 use std::collections::VecDeque;
 
@@ -47,7 +48,7 @@ impl ClientWorld {
     ///
     /// # Errors
     /// Refuses unavailable providers, stale inventory and pending moves.
-    pub fn prepare_cursor_drop(&self) -> Result<crate::inventory::InventoryDrop> {
+    pub fn prepare_cursor_drop(&self) -> Result<Stamped<crate::inventory::InventoryDrop>> {
         let request = self.cursor_drop_candidate()?;
         self.check_cursor_drop(&request)?;
         Ok(request)
@@ -60,17 +61,17 @@ impl ClientWorld {
     /// # Errors
     /// Refuses the same admission, actor, current item, quantity, queue and
     /// weight/coin gates as a drop, without its extra historical basis.
-    pub fn prepare_cursor_drop_input(&self) -> Result<crate::inventory::InventoryDrop> {
+    pub fn prepare_cursor_drop_input(&self) -> Result<Stamped<crate::inventory::InventoryDrop>> {
         let request = self.cursor_drop_candidate()?;
         self.check_cursor_drop_context(&request)?;
-        self.inventory().check_ground_drop_input(&request)?;
+        self.inventory().check_ground_drop_input(&request.command)?;
         Ok(request)
     }
 
-    fn cursor_drop_candidate(&self) -> Result<crate::inventory::InventoryDrop> {
+    fn cursor_drop_candidate(&self) -> Result<Stamped<crate::inventory::InventoryDrop>> {
         let inventory = self.inventory();
+        let session_id = self.session_id().context("Enter the world first")?;
         let request = crate::inventory::InventoryDrop {
-            session_id: self.session_id().context("Enter the world first")?,
             own_id: self.player().context("The player is unavailable")?.spawn_id,
             revision: inventory.revision(),
             item: inventory
@@ -78,31 +79,36 @@ impl ClientWorld {
                 .get(&crate::inventory::InventorySlot::CURSOR)
                 .context("The cursor is empty")?
                 .clone(),
-            created: std::time::Instant::now(),
         };
-        Ok(request)
+        Ok(Stamp::now(session_id).on(request))
     }
 
     /// Revalidates an exact drop selection before sending it.
     ///
     /// # Errors
     /// Refuses a changed actor, admission, inventory, unknown load or unsupported drop.
-    pub fn check_cursor_drop(&self, request: &crate::inventory::InventoryDrop) -> Result<()> {
+    pub fn check_cursor_drop(
+        &self,
+        request: &Stamped<crate::inventory::InventoryDrop>,
+    ) -> Result<()> {
         self.check_cursor_drop_context(request)?;
-        self.inventory().plan_ground_drop(request)?;
+        self.inventory().plan_ground_drop(&request.command)?;
         Ok(())
     }
 
-    fn check_cursor_drop_context(&self, request: &crate::inventory::InventoryDrop) -> Result<()> {
+    fn check_cursor_drop_context(
+        &self,
+        request: &Stamped<crate::inventory::InventoryDrop>,
+    ) -> Result<()> {
         ensure!(
             self.in_world() && self.can(crate::Capability::GroundDropping),
             "Ground dropping is unavailable"
         );
         ensure!(
-            self.accepts_reply(request.session_id)
+            self.accepts_reply(request.stamp.session_id)
                 && self
                     .player()
-                    .is_some_and(|player| player.spawn_id == request.own_id),
+                    .is_some_and(|player| player.spawn_id == request.command.own_id),
             "The drop belongs to another admission or actor"
         );
         ensure!(
@@ -129,9 +135,11 @@ impl ClientWorld {
     /// # Errors
     /// Refuses unavailable providers/admissions, pending moves, uncertain state,
     /// populated containers and cursor queues.
-    pub fn prepare_cursor_destruction(&self) -> Result<crate::inventory::InventoryDestroy> {
+    pub fn prepare_cursor_destruction(
+        &self,
+    ) -> Result<Stamped<crate::inventory::InventoryDestroy>> {
+        let session_id = self.session_id().context("Enter the world first")?;
         let request = crate::inventory::InventoryDestroy {
-            session_id: self.session_id().context("Enter the world first")?,
             revision: self.inventory().revision(),
             item: self
                 .inventory()
@@ -139,8 +147,8 @@ impl ClientWorld {
                 .get(&crate::inventory::InventorySlot::CURSOR)
                 .context("The cursor is empty")?
                 .clone(),
-            created: std::time::Instant::now(),
         };
+        let request = Stamp::now(session_id).on(request);
         self.check_cursor_destruction(&request)?;
         Ok(request)
     }
@@ -151,10 +159,10 @@ impl ClientWorld {
     /// Changed inventory or session requires a new explicit confirmation.
     pub fn check_cursor_destruction(
         &self,
-        request: &crate::inventory::InventoryDestroy,
+        request: &Stamped<crate::inventory::InventoryDestroy>,
     ) -> Result<()> {
         ensure!(
-            self.in_world() && self.accepts_reply(request.session_id),
+            self.in_world() && self.accepts_reply(request.stamp.session_id),
             "Inventory admission changed"
         );
         ensure!(
@@ -165,7 +173,7 @@ impl ClientWorld {
             .inventory_moves
             .rules
             .context("Inventory policy is unavailable")?;
-        self.inventory().plan_destroy(rules, request)?;
+        self.inventory().plan_destroy(rules, &request.command)?;
         Ok(())
     }
 
@@ -196,12 +204,12 @@ impl ClientWorld {
     /// invalid placement and enqueue failures without changing the projection.
     pub fn queue_inventory_move(
         &mut self,
-        mut request: InventoryMove,
+        mut request: Stamped<InventoryMove>,
         actor: InventoryActor,
-        enqueue: impl FnOnce(&Self, &InventoryMove) -> Result<()>,
+        enqueue: impl FnOnce(&Self, &Stamped<InventoryMove>) -> Result<()>,
     ) -> Result<()> {
         ensure!(
-            self.in_world() && self.accepts_reply(request.session_id),
+            self.in_world() && self.accepts_reply(request.stamp.session_id),
             "Inventory admission changed"
         );
         ensure!(
@@ -217,7 +225,9 @@ impl ClientWorld {
             .inventory_moves
             .rules
             .context("Inventory placement policy is unavailable")?;
-        let update = self.inventory().plan_move_for(rules, &request, actor)?;
+        let update = self
+            .inventory()
+            .plan_move_for(rules, &request.command, actor)?;
         let id = self
             .inventory_moves
             .next_id
@@ -231,14 +241,14 @@ impl ClientWorld {
                 .back()
                 .map(|move_| move_.sequence.id),
         };
-        request.sequence = Some(sequence);
+        request.command.sequence = Some(sequence);
         let mut projected = self.inventory().clone();
         projected.apply(update.clone());
         enqueue(self, &request)?;
         self.inventory_moves.next_id = id;
         self.inventory_moves.pending.push_back(Pending {
             sequence,
-            revision: request.revision,
+            revision: request.command.revision,
             update,
         });
         self.inventory_moves.projected = Some(projected);

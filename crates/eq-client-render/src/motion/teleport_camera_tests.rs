@@ -3,6 +3,7 @@ use super::{
     latency_tests::{key, timing_app},
     *,
 };
+use eq_client_core::stamp::Stamped;
 use eq_client_core::{WorldEvent, WorldUpdate};
 use std::sync::mpsc;
 
@@ -256,7 +257,12 @@ fn an_ordinary_local_receipt_keeps_deliberate_world_yaw() {
         .requests
         .try_iter()
         .find_map(|command| {
-            if let ClientCommand::Move(request) = command {
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
+                let request = stamp.on(request);
                 Some(request)
             } else {
                 None
@@ -266,8 +272,8 @@ fn an_ordinary_local_receipt_keeps_deliberate_world_yaw() {
     key(&mut rig.app, KeyCode::ArrowUp, false);
     rig.tell(WorldEvent::MotionSent {
         session_id: 11,
-        created: request.created,
-        position: request.position,
+        created: request.stamp.created,
+        position: request.command.position,
         refused: None,
     });
     rig.tick();

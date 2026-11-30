@@ -3,6 +3,7 @@ use super::{
     latency_tests::{key, timing_app},
     *,
 };
+use eq_client_core::stamp::Stamped;
 use std::{collections::VecDeque, sync::mpsc};
 
 fn model(app: &mut App) -> Entity {
@@ -41,12 +42,12 @@ fn tick(app: &mut App, base: Instant, frame: usize) {
     app.update();
 }
 
-fn answer(news: &mpsc::Sender<eq_client_core::WorldUpdate>, request: &MovementRequest) {
+fn answer(news: &mpsc::Sender<eq_client_core::WorldUpdate>, request: &Stamped<MovementRequest>) {
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionSent {
-            session_id: request.session_id,
-            created: request.created,
-            position: request.position,
+            session_id: request.stamp.session_id,
+            created: request.stamp.created,
+            position: request.command.position,
             refused: None,
         },
     ))
@@ -128,7 +129,7 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
         used_release: false,
         used_repress: false,
     };
-    let mut replies: VecDeque<(usize, MovementRequest)> = VecDeque::new();
+    let mut replies: VecDeque<(usize, Stamped<MovementRequest>)> = VecDeque::new();
     let mut awaiting_sample = true;
     for frame in 0..45 {
         while replies.front().is_some_and(|(due, _)| *due <= frame) {
@@ -154,7 +155,12 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
         tick(&mut app, base, frame);
         for command in requests.try_iter() {
             result.commands.push(format!("{command:?}"));
-            if let ClientCommand::Move(request) = command {
+            if let ClientCommand::Step(Stamped {
+                stamp,
+                command: StepCommand::Move(request),
+            }) = command
+            {
+                let request = stamp.on(request);
                 if frame >= 12 {
                     awaiting_sample = false;
                 }
