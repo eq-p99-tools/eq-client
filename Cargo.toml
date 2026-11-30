@@ -48,8 +48,8 @@ eq-client-axes = { path = "crates/eq-client-axes" }
 eq-client-core = { path = "crates/eq-client-core" }
 eq-client-render = { path = "crates/eq-client-render" }
 anyhow = "1"
-eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "c8360ef0a08515a30557444ea4db76ef58b8924c" }
-eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "c8360ef0a08515a30557444ea4db76ef58b8924c" }
+eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "da6568a22acb5c63163b3d46aad549b80f8918a1" }
+eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "da6568a22acb5c63163b3d46aad549b80f8918a1" }
 glam = "0.32.1"
 texpresso = "2.0.2"
 parry3d = "0.30.2"
