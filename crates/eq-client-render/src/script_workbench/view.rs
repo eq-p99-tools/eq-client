@@ -1112,7 +1112,8 @@ pub(super) fn source_line(
         |symbols| syntax::tokens(source, symbols),
     );
     for (token, kind) in tokens {
-        let color = kind.color();
+        let [red, green, blue] = kind.rgb();
+        let color = Color::srgb_u8(red, green, blue);
         let span = commands
             .spawn((TextSpan::new(token), font(mono, 13.0), TextColor(color)))
             .id();

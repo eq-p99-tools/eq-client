@@ -12,88 +12,142 @@ const BUFF_PLACES: u8 = 50;
 
 /// What reads the fields for a running program: the host that shows the
 /// player the same values.
-pub(in crate::script) trait Observe {
+pub trait Observe {
     /// The field as the player sees it now.
     fn read(&self, field: Field) -> Value;
 }
 
+/// A client field an expression can read, by the name a script writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::script) enum Field {
+pub enum Field {
+    /// `melee.state`: what the melee controller is doing.
     MeleeState,
+    /// `melee.reason`: why it is in that state.
     MeleeReason,
+    /// `melee.target_id`: the spawn it is working on.
     MeleeTarget,
+    /// `melee.admission_id`: the admission its target belongs to.
     MeleeAdmission,
+    /// `melee.motion_proposed`: whether it proposed movement this frame.
     MeleeProposed,
+    /// `melee.facing_owner`: what owns the player's facing.
     MeleeFacing,
+    /// `client.ready`: whether the player is in the world.
     Ready,
+    /// `zone.name`: the zone's short name.
     Zone,
+    /// `player.level`.
     Level,
+    /// `player.reported_hp`: hit points as the server reported them.
     ReportedHp,
+    /// `player.reported_hp_max`: the reported maximum.
     ReportedHpMax,
+    /// `player.mana`.
     Mana,
+    /// `player.endurance`.
     Endurance,
+    /// `target.selected`: whether a target is selected.
     TargetSelected,
+    /// `target.name`.
     TargetName,
     // The player as the HUD, the cast bar, `/loc`, the experience bar and
     // the inventory's purse show them (6.592).
+    /// `player.hp_percent`.
     HpPercent,
+    /// `player.posture`: standing, sitting and the rest.
     Posture,
+    /// `player.casting`: whether the cast bar runs.
     Casting,
+    /// `player.stunned`.
     Stunned,
+    /// `player.loc_x`, to the nearest whole number.
     LocX,
+    /// `player.loc_y`, to the nearest whole number.
     LocY,
+    /// `player.loc_z`, to the nearest whole number.
     LocZ,
+    /// `player.exp_percent`: the experience bar's fill.
     ExpPercent,
+    /// `player.platinum` to `player.copper`: a coin in the purse.
     Coin(Coin),
     // The target as its window and a consider show it.
+    /// `target.hp_percent`.
     TargetHpPercent,
+    /// `target.con`: the color a consider gave.
     TargetCon,
+    /// `target.kind`: player, npc or corpse.
     TargetKind,
     // The pet as the pet window shows it.
+    /// `pet.present`.
     PetPresent,
+    /// `pet.name`.
     PetName,
+    /// `pet.hp_percent`.
     PetHpPercent,
     // A spell gem as the gem bar shows it, counted from 0 (6.592, O1b).
+    /// `gem1.spell` to `gem8.spell`: the spell's name.
     GemSpell(u8),
+    /// `gem1.ready` to `gem8.ready`: whether the gem is lit.
     GemReady(u8),
     // The time in Norrath as `/time` tells it.
+    /// `time.hour` to `time.year`.
     Time(TimePart),
     // The group window, its others counted from 0 (6.593, O2).
+    /// `group.present`: whether the player is in a group.
     GroupPresent,
+    /// `group.count`: how many others it holds.
     GroupCount,
+    /// `group.member1.name` to `group.member5.name`.
     GroupName(u8),
+    /// `group.member1.hp_percent` to `group.member5.hp_percent`.
     GroupHpPercent(u8),
     // The effects window, its icons counted from 0 in the order it draws them.
+    /// `buffs.count`: how many icons the effects window draws.
     BuffCount,
+    /// `buff1.spell` to `buff50.spell`: an icon's spell name.
     BuffSpell(u8),
     // The last tell the chat window shows. Never logged or reported (O-b).
+    /// `chat.last_tell`: the words of the last tell received.
     LastTell,
+    /// `chat.last_tell_from`: who sent it.
     LastTellFrom,
     // A Filters page row as the Options window shows it (6.494, K3).
+    /// `filter.ooc` and the rest: a Filters page row's mode.
     Filter(eq_client_core::filters::FilterCategory),
 }
 
 /// One part of the time `/time` tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::script) enum TimePart {
+pub enum TimePart {
+    /// `time.hour`, from 0 to 23.
     Hour,
+    /// `time.minute`.
     Minute,
+    /// `time.day`.
     Day,
+    /// `time.month`.
     Month,
+    /// `time.year`.
     Year,
 }
 
 /// A coin in the purse, as the inventory window shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::script) enum Coin {
+pub enum Coin {
+    /// `player.platinum`.
     Platinum,
+    /// `player.gold`.
     Gold,
+    /// `player.silver`.
     Silver,
+    /// `player.copper`.
     Copper,
 }
 
 impl Field {
-    pub(in crate::script) fn parse(name: &str) -> Option<Self> {
+    /// The field a script names, if the name is one.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
         match name {
             "melee.state" => Some(Self::MeleeState),
             "melee.reason" => Some(Self::MeleeReason),

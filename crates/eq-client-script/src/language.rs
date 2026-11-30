@@ -4,17 +4,18 @@ mod expression;
 mod observe;
 mod run;
 
-pub(super) use compile::{Builder, Code};
-pub(super) use observe::{Coin, Field, Observe, TimePart};
-pub(super) use run::{Run, Tick};
+pub(crate) use compile::Builder;
+pub use compile::Code;
+pub use observe::{Coin, Field, Observe, TimePart};
+pub use run::{Run, Tick};
 
 use std::{fmt, ops::Range, sync::Arc};
 
 /// A compile error and, when known, the bytes of the source it was found in.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::script) struct Fault {
-    pub(in crate::script) message: String,
-    pub(in crate::script) span: Option<Range<usize>>,
+pub(crate) struct Fault {
+    pub(crate) message: String,
+    pub(crate) span: Option<Range<usize>>,
 }
 
 impl Fault {
@@ -49,7 +50,7 @@ impl From<&str> for Fault {
 }
 
 /// Where `inner`, a slice of `outer`, starts in it.
-pub(in crate::script) fn offset(outer: &str, inner: &str) -> usize {
+pub(crate) fn offset(outer: &str, inner: &str) -> usize {
     let offset = inner.as_ptr().addr().wrapping_sub(outer.as_ptr().addr());
     debug_assert!(
         offset
@@ -61,7 +62,7 @@ pub(in crate::script) fn offset(outer: &str, inner: &str) -> usize {
 }
 
 /// Statement keywords. `def` and `return` are reserved for functions.
-pub(crate) fn keyword(word: &str) -> bool {
+pub fn keyword(word: &str) -> bool {
     matches!(
         word,
         "if" | "elif"
@@ -78,7 +79,7 @@ pub(crate) fn keyword(word: &str) -> bool {
 }
 
 /// A client field an expression can read, such as `zone.name`.
-pub(crate) fn field(name: &str) -> bool {
+pub fn field(name: &str) -> bool {
     observe::Field::parse(name).is_some()
 }
 
@@ -90,10 +91,12 @@ pub(crate) const RESERVED: &[&str] = &[
 /// What a statement line is, from its first word. One classifier serves the
 /// compiler, the highlighter and the line-at-a-time control protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Shape<'a> {
+pub enum Shape<'a> {
+    /// Nothing but space.
     Blank,
     /// A command name and the call after it, from its opening parenthesis.
     Action(&'a str, &'a str),
+    /// A statement keyword such as `if` or `while`.
     Keyword(&'a str),
     /// A name followed by `:`, `=` or `+=`, `-=`, `*=`.
     Assignment(&'a str),
@@ -106,7 +109,7 @@ pub(crate) enum Shape<'a> {
 }
 
 /// Classify a statement's code, without its indent or comment.
-pub(crate) fn shape(code: &str) -> Shape<'_> {
+pub fn shape(code: &str) -> Shape<'_> {
     let code = code.trim();
     if code.is_empty() {
         return Shape::Blank;
@@ -152,7 +155,7 @@ fn starts_statement(line: &str) -> bool {
             || matches!(shape(code), Shape::Keyword(_) | Shape::Assignment(_)))
 }
 
-pub(super) fn first_structured_line(source: &str) -> Option<usize> {
+pub(crate) fn first_structured_line(source: &str) -> Option<usize> {
     source
         .lines()
         .position(starts_statement)
@@ -160,7 +163,7 @@ pub(super) fn first_structured_line(source: &str) -> Option<usize> {
 }
 
 /// The comment boundary: the first `#` outside quoted text.
-pub(crate) fn comment(line: &str) -> usize {
+pub fn comment(line: &str) -> usize {
     let mut quote = None;
     let mut escaped = false;
     for (index, ch) in line.char_indices() {
@@ -206,12 +209,18 @@ impl fmt::Display for Kind {
     }
 }
 
+/// What an expression or a client field evaluates to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::script) enum Value {
+pub enum Value {
+    /// A whole number.
     Int(i64),
+    /// True or false.
     Bool(bool),
+    /// Text.
     Text(Arc<str>),
+    /// The client does not show this now.
     Unknown,
+    /// The client showed this in an admission it has lost.
     Stale,
 }
 

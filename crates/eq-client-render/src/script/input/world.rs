@@ -26,7 +26,7 @@ pub(in crate::script) struct WorldGesture {
 impl WorldGesture {
     pub(in crate::script) fn new(online: &OnlineState, held: bool, scroll: f32) -> Self {
         Self {
-            scope: ExpectedWorld::current(online),
+            scope: crate::script::scope::current(online),
             held,
             delta: Vec2::ZERO,
             scroll,
@@ -36,7 +36,7 @@ impl WorldGesture {
 
     pub(in crate::script) fn refusal(&self, online: &OnlineState) -> Option<String> {
         match &self.scope {
-            Some(scope) => scope.refusal(online),
+            Some(scope) => crate::script::scope::refusal(scope, online),
             None if online.enabled => Some("World gesture lost its offline input scope".into()),
             None => None,
         }

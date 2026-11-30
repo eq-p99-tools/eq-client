@@ -6,14 +6,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::script::{MAX_SOURCE_BYTES, ParseError, Program};
+use crate::{MAX_SOURCE_BYTES, ParseError, Program};
 
-pub(super) const EXAMPLE: &str = "# Run in your current game session\n# I uses your current key bindings\npress(\"I\")\nwait(1000)\npress(\"I\")\n";
+/// The script a new document starts with.
+pub const EXAMPLE: &str = "# Run in your current game session\n# I uses your current key bindings\npress(\"I\")\nwait(1000)\npress(\"I\")\n";
 
 /// The editable buffer and the exact disk snapshot it was loaded from.
 #[derive(Debug)]
-pub(super) struct Document {
+pub struct Document {
+    /// The text being edited, with `\n` newlines.
     pub text: String,
+    /// The file it was loaded from or last saved to.
     pub path: Option<PathBuf>,
     saved: String,
     disk: Option<String>,
@@ -30,7 +33,7 @@ static CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 /// The parser's verdict on one exact buffer and path. The editor's marks and
 /// the status line share it; Run still compiles the buffer it runs.
 #[derive(Debug)]
-pub(super) struct Check {
+pub struct Check {
     text: String,
     path: Option<PathBuf>,
     /// Statements and actions of a valid program.
@@ -50,6 +53,8 @@ impl Default for Document {
 }
 
 impl Document {
+    /// A document that is not on disk yet.
+    #[must_use]
     pub fn new(text: String, path: Option<PathBuf>) -> Self {
         Self {
             saved: text.clone(),
@@ -62,6 +67,8 @@ impl Document {
         }
     }
 
+    /// Whether the text differs from what was loaded or last saved.
+    #[must_use]
     pub fn dirty(&self) -> bool {
         self.text != self.saved
     }
@@ -75,11 +82,18 @@ impl Document {
     }
 
     /// Compile the buffer without changing the current executor or disk snapshot.
+    ///
+    /// # Errors
+    /// The first malformed line or a source or step limit violation.
     pub fn program(&self) -> Result<Program, ParseError> {
         Program::parse(&self.text, self.base())
     }
 
     /// The verdict for the current text and path, compiled once per change.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the check is set just above when it is not current"
+    )]
     pub fn check(&mut self) -> &Check {
         let current = self
             .check
@@ -121,6 +135,9 @@ impl Document {
         }
     }
 
+    /// A document as read from `path`, keeping the exact bytes for the
+    /// next save's comparison.
+    #[must_use]
     pub fn loaded(path: PathBuf, raw: String) -> Self {
         // Parley's editor treats CR and LF independently. Keep one visual line
         // per Windows newline while retaining the raw disk snapshot for saves.
@@ -157,7 +174,9 @@ impl Document {
     }
 }
 
-pub(super) struct Save {
+/// A save prepared from a document: the text to write and what the file
+/// must still hold for the write to go ahead.
+pub struct Save {
     path: PathBuf,
     text: String,
     expected: Option<String>,
@@ -165,13 +184,20 @@ pub(super) struct Save {
 }
 
 /// Read at most the source limit, including files that grow while being read.
-pub(super) fn read(path: &Path) -> Result<String, String> {
-    crate::script::read_source(path).map_err(|error| error.to_string())
+///
+/// # Errors
+/// The read's error as text.
+pub fn read(path: &Path) -> Result<String, String> {
+    crate::read_source(path).map_err(|error| error.to_string())
 }
 
 impl Save {
     /// Refuse external changes before replacing a loaded file. A new path must
     /// not exist; Save As never overwrites an unread document.
+    ///
+    /// # Errors
+    /// Why nothing was written: the text is too long, the file changed
+    /// outside the client, the new path exists, or the write failed.
     pub fn write(self) -> Result<(PathBuf, String), String> {
         if self.text.len() > MAX_SOURCE_BYTES {
             return Err(format!("Script exceeds {MAX_SOURCE_BYTES} bytes"));
@@ -250,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_check_compiles_once_per_text_and_path() {
-        use crate::script::COMPILES;
+        use crate::program::COMPILES;
         let mut doc = Document::new("wait(1)\npres(\"I\")\n".into(), None);
         let before = COMPILES.get();
         assert_eq!(doc.check().errors.len(), 1);
@@ -304,7 +330,7 @@ mod tests {
         assert_eq!(program.instructions()[0].line(), 2);
         assert_eq!(
             program.instructions()[0].step(),
-            &crate::script::Step::Screenshot("scenarios/look.png".into())
+            &crate::Step::Screenshot("scenarios/look.png".into())
         );
     }
 

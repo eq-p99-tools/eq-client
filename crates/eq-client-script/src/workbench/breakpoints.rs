@@ -4,12 +4,12 @@
 use std::collections::BTreeSet;
 
 /// The lines with a dot, one-based.
-pub(super) type Dots = BTreeSet<usize>;
+pub type Dots = BTreeSet<usize>;
 
 /// Toggle the dot for a click on `line`. With a valid script, a line that
 /// holds no statement (a comment, a blank, `pass`) puts the dot on the next
 /// statement below it; with errors, the dot goes where it was asked.
-pub(super) fn toggle(dots: &mut Dots, line: usize, statements: Option<&BTreeSet<usize>>) {
+pub fn toggle(dots: &mut Dots, line: usize, statements: Option<&BTreeSet<usize>>) {
     let target = match statements {
         Some(statements) => match statements.range(line..).next() {
             Some(target) => *target,
@@ -23,7 +23,7 @@ pub(super) fn toggle(dots: &mut Dots, line: usize, statements: Option<&BTreeSet<
 }
 
 /// The statement line at or after `line`, for Run to cursor.
-pub(super) fn statement_at(line: usize, statements: &BTreeSet<usize>) -> Option<usize> {
+pub fn statement_at(line: usize, statements: &BTreeSet<usize>) -> Option<usize> {
     statements.range(line..).next().copied()
 }
 
@@ -31,7 +31,7 @@ pub(super) fn statement_at(line: usize, statements: &BTreeSet<usize>) -> Option<
 /// the region between the lines both texts share at the start and at the end.
 /// Dots before it stay, dots after it move by the change in line count, and
 /// in it the first lines keep their dots while removed ones lose theirs.
-pub(super) fn follow(dots: &Dots, old: &str, new: &str) -> Dots {
+pub fn follow(dots: &Dots, old: &str, new: &str) -> Dots {
     if dots.is_empty() || old == new {
         return dots.clone();
     }

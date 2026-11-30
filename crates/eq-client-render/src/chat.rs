@@ -389,7 +389,7 @@ pub(crate) fn guard_script_requests(
         scope: &mut Option<crate::script::ExpectedWorld>,
         online: &super::online::OnlineState,
     ) -> Option<String> {
-        let reason = scope.as_ref()?.refusal(online)?;
+        let reason = crate::script::world_refusal(scope.as_ref()?, online)?;
         *scope = None;
         Some(reason)
     }

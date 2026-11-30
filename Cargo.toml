@@ -5,6 +5,7 @@ members = [
   "crates/eq-client-axes",
   "crates/eq-client-core",
   "crates/eq-client-render",
+  "crates/eq-client-script",
 ]
 resolver = "3"
 
@@ -47,6 +48,7 @@ eq-client-assets = { path = "crates/eq-client-assets" }
 eq-client-axes = { path = "crates/eq-client-axes" }
 eq-client-core = { path = "crates/eq-client-core" }
 eq-client-render = { path = "crates/eq-client-render" }
+eq-client-script = { path = "crates/eq-client-script" }
 anyhow = "1"
 eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "30f71c10b6889c0d633e5be98a906d707b44b595" }
 eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "30f71c10b6889c0d633e5be98a906d707b44b595" }

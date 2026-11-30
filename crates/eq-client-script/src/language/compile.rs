@@ -17,8 +17,10 @@ const MAX_NAME_BYTES: usize = 32;
 const MAX_NESTING: usize = 16;
 pub(super) const MAX_ITERATIONS: i64 = 100;
 
+/// A program's control flow, lowered to typed operations a
+/// [`Run`](super::Run) executes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::script) struct Code {
+pub struct Code {
     pub(super) ops: Vec<Located>,
     pub(super) variables: Vec<Variable>,
     /// Each `if` or `elif` header whose false branch enters an `else`, and
@@ -50,7 +52,7 @@ impl Code {
     /// op, every `else` entered by an edge, and every `def`, entered by a
     /// call. Internal jumps and a body's implicit return carry a line but
     /// never run as a statement.
-    pub(in crate::script) fn statement_lines(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn statement_lines(&self) -> impl Iterator<Item = usize> + '_ {
         self.ops
             .iter()
             .filter(|located| !matches!(located.op, Op::Jump(_) | Op::Return { explicit: false }))
@@ -63,7 +65,7 @@ impl Code {
 impl Code {
     /// How many variable slots the script uses.
     #[cfg(test)]
-    pub(in crate::script) fn variable_count(&self) -> usize {
+    pub(crate) fn variable_count(&self) -> usize {
         self.variables.len()
     }
 }
@@ -181,11 +183,11 @@ struct Open {
 }
 
 /// An action call's command and argument words, ready for the word grammar.
-pub(in crate::script) struct Call<'a> {
-    pub(in crate::script) command: &'a str,
-    pub(in crate::script) words: Vec<String>,
+pub(crate) struct Call<'a> {
+    pub(crate) command: &'a str,
+    pub(crate) words: Vec<String>,
     /// The bytes inside the parentheses.
-    pub(in crate::script) arguments: Range<usize>,
+    pub(crate) arguments: Range<usize>,
 }
 
 /// A function as the pre-pass reads its header.
@@ -205,12 +207,12 @@ struct Parameter {
 }
 
 /// An error on another line than the one being read.
-pub(in crate::script) struct Deferred {
-    pub(in crate::script) line: usize,
-    pub(in crate::script) fault: Fault,
+pub(crate) struct Deferred {
+    pub(crate) line: usize,
+    pub(crate) fault: Fault,
 }
 
-pub(in crate::script) struct Builder {
+pub(crate) struct Builder {
     ops: Vec<Located>,
     variables: Vec<Variable>,
     else_edges: Vec<(usize, usize)>,
@@ -231,7 +233,7 @@ pub(in crate::script) struct Builder {
 }
 
 impl Builder {
-    pub(in crate::script) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             ops: Vec::new(),
             variables: Vec::new(),
@@ -251,7 +253,7 @@ impl Builder {
 
     /// One nonblank line; a fault's span is in
     /// `raw`. An action comes back for the word grammar to check.
-    pub(in crate::script) fn statement<'a>(
+    pub(crate) fn statement<'a>(
         &mut self,
         raw: &'a str,
         line: usize,
@@ -729,13 +731,13 @@ impl Builder {
         Ok(())
     }
 
-    pub(in crate::script) fn action(&mut self, index: usize, line: usize) {
+    pub(crate) fn action(&mut self, index: usize, line: usize) {
         self.push(line, Op::Action(index));
     }
 
     /// Close every open block, as the end of the source or of a function
     /// body does.
-    pub(in crate::script) fn close_all(&mut self) {
+    pub(crate) fn close_all(&mut self) {
         while let Some(top) = self.blocks.last() {
             let (line, keyword) = (top.line, top.keyword.clone());
             if top.body.is_none() {
@@ -749,11 +751,7 @@ impl Builder {
     /// Read a column-0 `def name(param: type, ...):` header, before any
     /// line compiles, so calls before and after it both resolve. Spans are
     /// in `code`, the line without its comment. Gives the function's index.
-    pub(in crate::script) fn declare_function(
-        &mut self,
-        code: &str,
-        line: usize,
-    ) -> Result<usize, Fault> {
+    pub(crate) fn declare_function(&mut self, code: &str, line: usize) -> Result<usize, Fault> {
         self.used = true;
         let def_span = 0..3;
         let rest = code[3..].trim_start();
@@ -773,10 +771,7 @@ impl Builder {
                 name_span,
             ));
         }
-        if keyword(name)
-            || super::RESERVED.contains(&name)
-            || crate::script::COMMANDS.contains(&name)
-        {
+        if keyword(name) || super::RESERVED.contains(&name) || crate::COMMANDS.contains(&name) {
             return Err(Fault::at(
                 format!("'{name}' is reserved and can't name a function"),
                 name_span,
@@ -841,17 +836,17 @@ impl Builder {
     }
 
     /// A function's `def` line.
-    pub(in crate::script) const fn function_count(&self) -> usize {
+    pub(crate) const fn function_count(&self) -> usize {
         self.functions.len()
     }
 
-    pub(in crate::script) fn function_line(&self, function: usize) -> usize {
+    pub(crate) fn function_line(&self, function: usize) -> usize {
         self.functions[function].line
     }
 
     /// Start compiling a function's body, after every top-level line. Gives
     /// the errors on its `def` line, such as a parameter named like a global.
-    pub(in crate::script) fn begin_function(&mut self, function: usize) -> Vec<Fault> {
+    pub(crate) fn begin_function(&mut self, function: usize) -> Vec<Fault> {
         self.close_all();
         self.end.get_or_insert(self.ops.len());
         self.current = Some(function);
@@ -886,7 +881,7 @@ impl Builder {
     }
 
     /// End the body being compiled: its open blocks close and it returns.
-    pub(in crate::script) fn end_function(&mut self) {
+    pub(crate) fn end_function(&mut self) {
         self.close_all();
         self.current = None;
     }
@@ -935,7 +930,7 @@ impl Builder {
     }
 
     /// Report what only the whole source shows.
-    pub(in crate::script) fn end_of_source(&mut self) -> Vec<Deferred> {
+    pub(crate) fn end_of_source(&mut self) -> Vec<Deferred> {
         self.close_all();
         if self.used
             && let Some((line, span)) = self.stray.take()
@@ -948,7 +943,7 @@ impl Builder {
         std::mem::take(&mut self.deferred)
     }
 
-    pub(in crate::script) fn finish(self) -> Option<Code> {
+    pub(crate) fn finish(self) -> Option<Code> {
         let functions = self
             .functions
             .into_iter()
@@ -1027,7 +1022,7 @@ impl Builder {
         }
         if keyword(name)
             || super::RESERVED.contains(&name)
-            || crate::script::COMMANDS.contains(&name)
+            || crate::COMMANDS.contains(&name)
             || self.lookup(name).is_some()
         {
             return Err(format!("variable '{name}' is reserved or already declared"));
@@ -1219,7 +1214,7 @@ impl Builder {
 /// The words of an action call, from its opening parenthesis; spans in `call`.
 /// Each argument is one literal: a number as written, or quoted text.
 fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), Fault> {
-    let free = crate::script::FREE_TEXT.contains(&command);
+    let free = crate::FREE_TEXT.contains(&command);
     let inner_end = call.rfind(')').ok_or_else(|| {
         Fault::at(
             "expected ')' to close the call on the same line",
@@ -1426,7 +1421,7 @@ fn parameters(code: &str, inside: &str) -> Result<Vec<Parameter>, Fault> {
             if !valid_name(name)
                 || keyword(name)
                 || super::RESERVED.contains(&name)
-                || crate::script::COMMANDS.contains(&name)
+                || crate::COMMANDS.contains(&name)
             {
                 return Err(Fault::at(
                     format!("'{name}' can't name a parameter"),
