@@ -83,7 +83,8 @@ use eq_client_core::{
     hazards::Hazard,
     movement::{
         AirborneController, CollisionWorld, Landing, PROVISIONAL_PHYSICS, VerticalPhysics, frame,
-        frame::arc, swim_speed,
+        frame::{SentYaw, arc},
+        swim_speed,
     },
     qol::{Fix, Settings},
     stamp::Stamp,
@@ -340,16 +341,6 @@ pub(super) enum LiquidBasis {
 }
 
 const MOVE_RESULT_WAIT: Duration = Duration::from_millis(250);
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum SentYaw {
-    #[default]
-    Ordinary,
-    // The ordinary turn clock, with camera follow from the drawn actor.
-    KeyboardRate,
-    MouseRate,
-    MouseSnapshot,
-}
 
 /// How far a jump from standing still has come: with no forward input,
 /// Titanium (0x4acb42-0x4acb50) and the Mac-era client both crouch before it.
@@ -3681,7 +3672,14 @@ pub(super) fn input(
     // Following turns and goes by itself until a movement key moves the
     // player; it then ends, and the keys move them this sample. A stun
     // holds the player where they are, and following goes on after it.
-    let follow_step = if controls.following.is_some() && !stunned {
+    let follow_turn = frame::follow_turn(
+        controls.following.is_some(),
+        stunned,
+        focused && follow::moves(map, &sampled, scripted),
+    );
+    let follow_step = if follow_turn == frame::FollowTurn::Idle {
+        None
+    } else {
         let speeds = (
             controls.speed.unwrap_or(0.0),
             controls.walk_speed.or(controls.speed).unwrap_or(0.0),
@@ -3694,7 +3692,7 @@ pub(super) fn input(
         // Only an absolute heading on the wire takes the program's turn; a
         // paced one turns no faster than the turn keys.
         let turn_limit = (!heading_snapshots).then_some(TURN_RATE * span);
-        let result = if focused && follow::moves(map, &sampled, scripted) {
+        let result = if follow_turn == frame::FollowTurn::Ends {
             Err(follow::End::Stopped)
         } else {
             controls
@@ -3738,8 +3736,6 @@ pub(super) fn input(
                 None
             }
         }
-    } else {
-        None
     };
     let steering = match frame::melee_steering(frame::MeleeSteeringFacts {
         on: melee_enabled && controls.melee.active(),
@@ -4782,7 +4778,7 @@ pub(super) fn input(
     // swimmer exemption is retained from the old draft pending H1's full
     // Kedge entry/retreat check; it is not a native water rule. Fly and a
     // held server placement also keep their existing paths.
-    let refused = (!flying && !swimming && !placement_blocked)
+    let refused = frame::probes_headroom(flying, swimming, placement_blocked)
         .then(|| {
             headroom::refused_probe(
                 client,
@@ -4971,7 +4967,7 @@ pub(super) fn input(
         .key_facing
         .as_ref()
         .is_some_and(|facing| facing.source.is_some());
-    let heading = if mouse_steering || follow_heading.is_some() && !guided {
+    let heading = if frame::heading_snaps(mouse_steering, follow_heading.is_some(), guided) {
         facing
     } else {
         turn_toward(current_heading, facing, TURN_RATE * span)
@@ -5017,34 +5013,38 @@ pub(super) fn input(
     // The sample names the lift that carried the origin, or the one under
     // the landing; only the one under the landing carries the next pass.
     let (support, under) = request_support(ride, world, lifts.as_deref(), landing);
-    let boat_under = if placement_blocked || flying || swimming || surface_selected {
-        None
-    } else {
+    let sample_state = frame::SampleStateFacts {
+        placement_blocked,
+        flying,
+        swimming,
+        surface: surface_selected,
+    };
+    let boat_under = if frame::probes_carrier_floor(sample_state) {
         controls.probe_carrier_floor(world, online.world(), landing, linked, now)
+    } else {
+        None
     };
     // The sample that walks off still removes the carrying motion from its
     // own budget. Only the floor under the landing carries the next pass.
     let boat_sample = boat
         .map(|riding| riding.sample)
         .or(boat_under.map(|(sample, _)| sample));
-    let vertical_speed = if surface_selected {
-        surface_plan
+    let vertical_speed = match frame::vertical_speed(sample_state, shore.is_some()) {
+        frame::VerticalSpeed::Surface => surface_plan
             .as_ref()
             .filter(|p| !p.wet)
-            .map(|p| p.clock.velocity().units_per_second().1)
-    } else if placement_blocked || flying || swimming || shore.is_some() {
-        None
-    } else {
-        own_vertical_speed(controls.airborne.as_ref())
+            .map(|p| p.clock.velocity().units_per_second().1),
+        frame::VerticalSpeed::Unsent => None,
+        frame::VerticalSpeed::Own => own_vertical_speed(controls.airborne.as_ref()),
     };
-    let dry_pose = !placement_blocked
-        && !flying
-        && !swimming
-        && !entering
-        && shore.is_none()
-        && !surface_selected
-        && boat_sample.is_none()
-        && support.is_none();
+    let sample = frame::SampleFacts {
+        state: sample_state,
+        entering,
+        shoreline: shore.is_some(),
+        boat: boat_sample.is_some(),
+        lift: support.is_some(),
+    };
+    let dry_pose = frame::dry_pose(sample);
     // Retain only the path that reached this exact, unclipped endpoint.
     // Actor origins and collision feet differ by the existing model offset.
     if dry_pose && position == landing + Vec3::Y * body.feet_offset {
@@ -5053,16 +5053,9 @@ pub(super) fn input(
         poses.clear_positions();
     }
     let history = poses.history(carried_position, position_sent);
+    let landing_wet = world.in_swimmable_water(landing, body.height);
     let swim_controls = swim_capture
-        .filter(|_| {
-            mode == MovementMode::Swim
-                && !surface_selected
-                && !entering
-                && !placement_blocked
-                && support.is_none()
-                && boat_sample.is_none()
-                && world.in_swimmable_water(landing, body.height)
-        })
+        .filter(|_| frame::owned_swim(sample, mode == MovementMode::Swim, landing_wet))
         .and_then(|capture| capture.finish(heading));
     let owned_swim = swim_controls.is_some();
     if swimming {
@@ -5079,7 +5072,7 @@ pub(super) fn input(
     let sent = outbox.post(online.world(), |stamp| {
         // Shoreline physics already ended at the observed frame. Its next
         // request must budget from that same tick, even if planning was slow.
-        created = if surface_selected || boat_sample.is_some() || owned_swim {
+        created = if frame::budgets_from_now(surface_selected, boat_sample.is_some(), owned_swim) {
             now
         } else {
             shore.as_ref().map_or(stamp.created, |plan| plan.created)
@@ -5149,39 +5142,39 @@ pub(super) fn input(
     // origin before the sweep (0x48bd31..0x48be35). A higher next floor can
     // fail 2S+r even when the approach origin passed it. Queue after the
     // move succeeds; a jump has already made its one stand decision.
-    if !flying
-        && !placement_blocked
-        && !jumped
-        && refused.is_none()
-        && posture == Some(eq_client_core::PostureState::Ducking)
-        && let Err(reason) = controls.headroom.drive(
-            client,
-            online.world(),
-            world,
-            body,
-            crate::posture::on_mount(online.world(), spells.as_deref()),
-            &outbox,
-            now,
-            Some(position),
-            Some(headroom::StandingPath {
-                displacement: delta,
-                seconds: span,
-                diagonal: matches!(mode, MovementMode::GroundedDiagonal(_)),
-                lift: headroom::walking_lift(
-                    client,
-                    online.world(),
-                    body,
-                    linked.is_none()
-                        && raised_walk(
-                            world,
-                            landing,
-                            body.height,
-                            Some(eq_client_core::PostureState::Standing),
-                        ),
-                ),
-            }),
-        )
-    {
+    if frame::automatic_return(frame::ReturnFacts {
+        flying,
+        placement_blocked,
+        jumped,
+        refused: refused.is_some(),
+        ducking: posture == Some(eq_client_core::PostureState::Ducking),
+    }) && let Err(reason) = controls.headroom.drive(
+        client,
+        online.world(),
+        world,
+        body,
+        crate::posture::on_mount(online.world(), spells.as_deref()),
+        &outbox,
+        now,
+        Some(position),
+        Some(headroom::StandingPath {
+            displacement: delta,
+            seconds: span,
+            diagonal: matches!(mode, MovementMode::GroundedDiagonal(_)),
+            lift: headroom::walking_lift(
+                client,
+                online.world(),
+                body,
+                linked.is_none()
+                    && raised_walk(
+                        world,
+                        landing,
+                        body.height,
+                        Some(eq_client_core::PostureState::Standing),
+                    ),
+            ),
+        }),
+    ) {
         // Keep the submitted move and retry posture on a later candidate.
         debug!(?reason, "Automatic return could not be queued");
     }
@@ -5200,39 +5193,39 @@ pub(super) fn input(
         .as_ref()
         .filter(|airborne| airborne.velocity() != 0.0 || airborne.drift() != Vec3::ZERO)
         .map(|airborne| (airborne.drift(), airborne.velocity()));
-    if !surface_selected
-        && !placement_blocked
-        && (entering || swimming || matches!(mode, MovementMode::Shoreline(_)))
-        && let Some(airborne) = controls.airborne.as_mut()
+    if frame::water_ends_fall(
+        sample_state,
+        entering,
+        matches!(mode, MovementMode::Shoreline(_)),
+    ) && let Some(airborne) = controls.airborne.as_mut()
     {
         airborne.reset();
     }
-    if !surface_selected && entering {
-        // The program keeps the velocity a body enters water with and damps
-        // it (read R33): a falling body brings its fall's velocity in, so a
-        // wall that stopped the move doesn't stop it; otherwise this
-        // sample's travel. The next stroke holds it to the water's caps,
-        // where the program would damp it down instead (recording
-        // checklists 6.483 and 6.483b).
-        let moved = (position - origin) / span.max(f32::EPSILON);
-        let (across, up) = entry_velocity.unwrap_or((moved, moved.y));
-        controls.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
-            [across.x, across.z],
-            up,
-        );
-    } else if !surface_selected
-        && swimming
-        && wet_travel.is_some()
-        && !placement_blocked
-        && !world.in_swimmable_water(landing, body.height)
-    {
-        // The origin left the water: the program's next step is ordinary
-        // falling, carrying the wet velocity on with no input (read R33).
-        let ([x, z], y) = controls.wet.units_per_second();
-        if let Some(airborne) = controls.airborne.as_mut() {
-            airborne.carry_from_water(y, Vec3::new(x, 0.0, z), landing.y);
+    match frame::wet_carry(sample_state, entering, wet_travel.is_some(), landing_wet) {
+        frame::WetCarry::Enters => {
+            // The program keeps the velocity a body enters water with and damps
+            // it (read R33): a falling body brings its fall's velocity in, so a
+            // wall that stopped the move doesn't stop it; otherwise this
+            // sample's travel. The next stroke holds it to the water's caps,
+            // where the program would damp it down instead (recording
+            // checklists 6.483 and 6.483b).
+            let moved = (position - origin) / span.max(f32::EPSILON);
+            let (across, up) = entry_velocity.unwrap_or((moved, moved.y));
+            controls.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
+                [across.x, across.z],
+                up,
+            );
         }
-        controls.wet = eq_client_core::movement::water::WetVelocity::default();
+        frame::WetCarry::Leaves => {
+            // The origin left the water: the program's next step is ordinary
+            // falling, carrying the wet velocity on with no input (read R33).
+            let ([x, z], y) = controls.wet.units_per_second();
+            if let Some(airborne) = controls.airborne.as_mut() {
+                airborne.carry_from_water(y, Vec3::new(x, 0.0, z), landing.y);
+            }
+            controls.wet = eq_client_core::movement::water::WetVelocity::default();
+        }
+        frame::WetCarry::Keeps => {}
     }
     controls.recent.record(now, delta, position - origin);
     // The host's movement session budgets each sample from the previous
@@ -5274,20 +5267,15 @@ pub(super) fn input(
         }),
     ));
     debug!(target: "eq_client_render::motion::boats", support = ?boat_sample, linked = ?controls.boat, "Carrier floor sweep");
-    controls.sent_yaw = if mouse_snapshot.is_some() {
-        SentYaw::MouseSnapshot
-    } else if mouse_aim.is_some() || follow_heading.is_some() && heading_snapshots {
-        SentYaw::MouseRate
-    } else if !mouse_steering
-        && follow_heading.is_none()
-        && !matches!(mode, MovementMode::GroundedDiagonal(_))
-        && (Vec2::new(direction.x, direction.z) == Vec2::ZERO || preserve_facing)
-        && (turn != 0.0 || controls.released_turn != 0.0)
-    {
-        SentYaw::KeyboardRate
-    } else {
-        SentYaw::Ordinary
-    };
+    controls.sent_yaw = frame::sent_yaw(frame::SentYawFacts {
+        mouse_snapshot: mouse_snapshot.is_some(),
+        mouse_aim: mouse_aim.is_some(),
+        following: follow_heading.is_some(),
+        heading_snapshots,
+        diagonal: matches!(mode, MovementMode::GroundedDiagonal(_)),
+        in_place: Vec2::new(direction.x, direction.z) == Vec2::ZERO || preserve_facing,
+        turning: turn != 0.0 || controls.released_turn != 0.0,
+    });
     controls.mouse_turn -= mouse_step;
     controls.released_turn = 0.0;
     controls.held = placement_blocked.then_some(Held::PlacementBlocked);
@@ -5310,34 +5298,35 @@ pub(super) fn input(
             &mut chat,
         );
     }
-    controls.moving = position.distance_squared(origin) > 0.000_001
-        || mouse_snapshot.is_none() && (heading - current_heading).abs() > f32::EPSILON;
+    controls.moving = frame::sample_moves(
+        position.distance_squared(origin) > 0.000_001,
+        mouse_snapshot.is_some(),
+        (heading - current_heading).abs() > f32::EPSILON,
+    );
     // Until the heading sent reaches the facing, the model shows the facing.
     controls.facing = (arc(heading, facing).abs() > 0.01).then_some(facing);
     controls.wait_for(session_id, created, PendingKind::Move);
     // First-frame feedback uses the same resolved endpoint as the queued
     // request. Keep special transport/support frames on their existing
     // accepted-only path; none of their custody or physics is predicted here.
-    let preview_eligible = !placement_blocked
-        && !surface_selected
-        && !swimming
-        && !entering
-        && !flying
-        && boat_sample.is_none()
-        && support.is_none()
-        && controls.visual_boat.is_none()
-        && controls.boat.is_none()
-        && controls.riding.is_none()
-        && matches!(
+    let preview_eligible = frame::previews(frame::PreviewFacts {
+        sample,
+        boating: controls.visual_boat.is_some() || controls.boat.is_some(),
+        riding: controls.riding.is_some(),
+        grounded: matches!(
             mode,
             MovementMode::Forward
                 | MovementMode::Backward
                 | MovementMode::Walk
                 | MovementMode::Strafe(_)
                 | MovementMode::GroundedDiagonal(_)
-        );
-    controls.release_sample =
-        preview_eligible && follow_heading.is_none() && !keys.script_routing();
+        ),
+    });
+    controls.release_sample = frame::own_ground_step(
+        preview_eligible,
+        follow_heading.is_some(),
+        keys.script_routing(),
+    );
     if preview_eligible {
         controls.preview_sample(session_id, created, *drawn, position_sent);
     }
