@@ -7,31 +7,39 @@ use std::{
     time::Duration,
 };
 
-use bevy::tasks::{AsyncComputeTaskPool, TaskPool};
-
 use super::protocol::MAX_REQUEST_BYTES;
 
 // Keep the original executor budget and allow a full checklist alongside it.
 const MAX_EXPORT_BYTES: usize = 64 * 1024;
-pub(super) const MAX_STATUS_BYTES: usize = 128 * 1024 + MAX_EXPORT_BYTES;
-pub(super) const RUNBOOK_EXPORT: &str = "runbook-export.json";
-pub(super) const RUNBOOK_UI_EXPORT: &str = "runbook-ui-export.json";
+/// The largest status file published.
+pub const MAX_STATUS_BYTES: usize = 128 * 1024 + MAX_EXPORT_BYTES;
+/// The file a harness's export request writes.
+pub const RUNBOOK_EXPORT: &str = "runbook-export.json";
+/// The file the checklist window's export button writes.
+pub const RUNBOOK_UI_EXPORT: &str = "runbook-ui-export.json";
 
+/// Who asked for a checklist export.
 #[derive(Clone, Copy)]
-pub(super) enum RunbookExport {
+pub enum RunbookExport {
+    /// The harness, by this request.
     Harness(u64),
+    /// The player, with the window's button.
     Window,
 }
 
 impl RunbookExport {
-    pub(super) const fn request_id(self) -> Option<u64> {
+    /// The request that asked, when one did.
+    #[must_use]
+    pub const fn request_id(self) -> Option<u64> {
         match self {
             Self::Harness(id) => Some(id),
             Self::Window => None,
         }
     }
 
-    pub(super) const fn path(self) -> &'static str {
+    /// The file the export is written to.
+    #[must_use]
+    pub const fn path(self) -> &'static str {
         match self {
             Self::Harness(_) => RUNBOOK_EXPORT,
             Self::Window => RUNBOOK_UI_EXPORT,
@@ -41,20 +49,27 @@ impl RunbookExport {
 
 /// Serializes the last background exchange with final shutdown publication.
 #[derive(Clone)]
-pub(super) struct Writer {
+pub struct Writer {
     root: PathBuf,
     closed: Arc<Mutex<bool>>,
 }
 
 impl Writer {
-    pub(super) fn new(root: &Path) -> Self {
+    /// A writer for the exchange folder `root`.
+    #[must_use]
+    pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
             closed: Arc::new(Mutex::new(false)),
         }
     }
 
-    pub(super) fn exchange(&self, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    /// Publishes `status` and takes the waiting request, if one is.
+    ///
+    /// # Errors
+    /// The writer is closed, or the status could not be published or the
+    /// request read.
+    pub fn exchange(&self, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
         let closed = self.closed.lock().map_err(|_| "Control writer failed")?;
         if *closed {
             return Err("Control writer is closed".into());
@@ -62,7 +77,11 @@ impl Writer {
         exchange(&self.root, status)
     }
 
-    pub(super) fn export_runbook(&self, target: RunbookExport, bytes: &[u8]) -> Result<(), String> {
+    /// Writes a checklist export to the target's file.
+    ///
+    /// # Errors
+    /// The writer is closed or the file could not be written.
+    pub fn export_runbook(&self, target: RunbookExport, bytes: &[u8]) -> Result<(), String> {
         let closed = self.closed.lock().map_err(|_| "Control writer failed")?;
         if *closed {
             return Err("Control writer is closed".into());
@@ -79,7 +98,10 @@ impl Writer {
     }
 
     /// Called as the app is destroyed, after frame execution has stopped.
-    pub(super) fn close(&self, status: &[u8]) -> Result<(), String> {
+    ///
+    /// # Errors
+    /// The final status could not be published.
+    pub fn close(&self, status: &[u8]) -> Result<(), String> {
         let mut closed = self.closed.lock().map_err(|_| "Control writer failed")?;
         *closed = true;
         publish(&self.root, status)
@@ -87,14 +109,22 @@ impl Writer {
     }
 
     /// One off-frame attempt; app shutdown never joins a stuck file worker.
-    pub(super) fn finish(&self, status: Vec<u8>, limit: Duration) -> Result<(), String> {
+    /// `spawn` runs the write somewhere that is not the calling thread and
+    /// is never joined.
+    ///
+    /// # Errors
+    /// The write's own error, or that it did not finish within `limit`.
+    pub fn finish(
+        &self,
+        status: Vec<u8>,
+        limit: Duration,
+        spawn: impl FnOnce(Box<dyn FnOnce() + Send>),
+    ) -> Result<(), String> {
         let writer = self.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        AsyncComputeTaskPool::get_or_init(TaskPool::new)
-            .spawn(async move {
-                let _ = sender.send(writer.close(&status));
-            })
-            .detach();
+        spawn(Box::new(move || {
+            let _ = sender.send(writer.close(&status));
+        }));
         receiver
             .recv_timeout(limit)
             .map_err(|_| "Final control status unavailable within shutdown deadline".to_owned())?
@@ -102,7 +132,10 @@ impl Writer {
 }
 
 /// Exclusive directory creation also prevents replay from a previous process.
-pub(super) fn prepare(root: &Path) -> io::Result<()> {
+///
+/// # Errors
+/// The folder exists already or cannot be made.
+pub fn prepare(root: &Path) -> io::Result<()> {
     fs::create_dir(root)
 }
 
@@ -187,7 +220,10 @@ fn publish_file(
 }
 
 /// Publishing failure prevents accepting another request through this exchange.
-pub(super) fn exchange(root: &Path, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
+///
+/// # Errors
+/// The status could not be published or the request could not be read.
+pub fn exchange(root: &Path, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
     publish(root, status).map_err(|error| format!("Cannot publish control status: {error}"))?;
     read(root).map_err(|error| format!("Cannot read control request: {error}"))
 }
@@ -273,7 +309,8 @@ mod tests {
             writer
                 .finish(
                     b"{\"client_state\":\"closed\"}".to_vec(),
-                    Duration::from_millis(20)
+                    Duration::from_millis(20),
+                    |work| drop(std::thread::spawn(work)),
                 )
                 .is_err()
         );

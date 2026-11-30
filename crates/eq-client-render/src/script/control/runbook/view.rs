@@ -269,7 +269,7 @@ fn refresh(
     let counts = run.counts();
     for (heading, mut text) in &mut headings {
         match heading {
-            Heading::Title => text.0.clone_from(&run.title),
+            Heading::Title => run.title().clone_into(&mut text.0),
             Heading::Progress => {
                 text.0 = format!(
                     "Harness run #{} · {} pending · {} running · {} blocked · {} skipped · {} passed · {} failed{}",
@@ -294,7 +294,7 @@ fn refresh(
         .entity(parent)
         .despawn_children()
         .with_children(|list| {
-            for row in &run.rows {
+            for row in run.rows() {
                 draw_row(list, row);
             }
         });

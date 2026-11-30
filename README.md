@@ -210,8 +210,9 @@ the [script guide](docs/scripts/README.md), and
 ## Development
 
 The workspace is split into coordinate conversion (`eq-client-axes`), game state
-and rules (`eq-client-core`), installed data (`eq-client-assets`), Bevy drawing
-(`eq-client-render`), and the application and session lifetime (`eq-client`).
+and rules (`eq-client-core`), installed data (`eq-client-assets`), the script
+language (`eq-client-script`), Bevy drawing (`eq-client-render`), and the
+application and session lifetime (`eq-client`).
 Wire formats and server policies live in
 [`eq-network`](https://github.com/eq-p99-tools/eq-network). Cargo pins that
 dependency by Git revision in the committed lockfile, so no sibling checkout is

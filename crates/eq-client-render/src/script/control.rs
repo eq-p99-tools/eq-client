@@ -1,6 +1,4 @@
 //! Opt-in local control of the existing executor. No gameplay is implemented here.
-mod files;
-mod protocol;
 mod runbook;
 
 use std::{
@@ -16,6 +14,7 @@ use serde_json::{Value, json};
 use super::execution::FlowStatus;
 use super::{Phase, Program, Request, RunControl, RunStatus, Script};
 use crate::background::Background;
+use eq_client_script::control::{files, protocol};
 use protocol::{Envelope, Operation};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -381,7 +380,15 @@ impl Drop for Bridge {
             current.snapshot.message = Some("Client closed before run completed".into());
         }
         self.archive();
-        if let Err(error) = self.writer.finish(self.snapshot(), Duration::from_secs(1)) {
+        let off_frame = |work: Box<dyn FnOnce() + Send>| {
+            bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new)
+                .spawn(async move { work() })
+                .detach();
+        };
+        if let Err(error) = self
+            .writer
+            .finish(self.snapshot(), Duration::from_secs(1), off_frame)
+        {
             warn!(%error, "Script control shutdown status unavailable");
         }
     }

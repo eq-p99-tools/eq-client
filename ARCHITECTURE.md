@@ -31,6 +31,7 @@ scope; they do not parse display wording or invent a success flag.
 | `eq-network` (external) | Wire codecs, connection lifecycle, server policy, command validation | Bevy UI or assets |
 | `eq-client-core` | Reduced world state, calculations and renderer-independent rules | Socket I/O or widgets |
 | `eq-client-assets` | Owned decoded installation data | Bevy entities or session commands |
+| `eq-client-script` | The eqscript language, programs, run status, the workbench's document model and the local control protocol | Windows, the skin, the HUD or the scene; carrying out a step |
 | `eq-client-render` | Scene, UI, input, presentation and command intent | Raw packet encoding |
 | `apps/eq-client` | Configuration, network-worker lifetime and event bridge | Duplicated server policy |
 

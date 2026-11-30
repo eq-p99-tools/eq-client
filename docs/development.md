@@ -43,6 +43,32 @@ their contents. The stamp contains no build time, machine path or identity.
 Git HEAD, index, refs and tracked inputs are watched for incremental rebuilds;
 only the application receives the stamp, with no new library dependency.
 
+## Crates
+
+| Crate | Holds | May depend on |
+| --- | --- | --- |
+| `eq-client-axes` | Coordinate conversions | Nothing of ours |
+| `eq-client-core` | World state and rules, no engine | `eq-client-axes`, `eq-network-game` |
+| `eq-client-assets` | Decoded installation data, no engine | `eq-client-axes`, `libeq` |
+| `eq-client-script` | The script language, programs, run status, the workbench's documents and syntax colors, the local control protocol and its files | `eq-client-core`, and of Bevy only `bevy_ecs`, `bevy_input` and `bevy_math` |
+| `eq-client-render` | Everything drawn or clicked, and the executor that carries out a script's steps | All of the above, and Bevy |
+| `apps/eq-client` | Configuration, the network worker and the event bridge | All of the above, and `eq-network` |
+
+A crate never depends on one below it in this table, and the three engine-free crates stay that way. `eq-client-script` must
+not gain a window, render or UI dependency: a script names windows by key
+(`WINDOW_KEYS`, held equal to the window registry by a renderer test) and
+reads the client through the `language::Observe` trait, which the renderer
+implements. What clicks, types and walks stays in `eq-client-render`
+(`script.rs` and `script/`), as do the workbench's and the checklist's
+windows. The renderer re-exports the script crate's names from its `script`
+module.
+
+The language's tests run without building the renderer:
+
+```console
+cargo test -p eq-client-script --locked
+```
+
 ## Validation
 
 To run the default Windows checks locally with Rust 1.99.0, use PowerShell.
