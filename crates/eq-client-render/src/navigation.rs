@@ -80,6 +80,23 @@ pub(super) fn update(
     }
 }
 
+/// Registers the logical arrow keys with their state, after the spellbook's
+/// search and before the login's departure in the frame's typing.
+pub(crate) struct NavigationPlugin;
+
+impl Plugin for NavigationPlugin {
+    fn build(&self, app: &mut App) {
+        install(app);
+        app.add_systems(
+            Update,
+            update
+                .after(crate::spellbook::search::refresh)
+                .before(crate::login::depart)
+                .in_set(crate::Stage::Typing),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

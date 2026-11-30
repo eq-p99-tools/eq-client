@@ -156,6 +156,28 @@ pub(crate) fn shown(
     message
 }
 
+/// Registers the chat log and the trace lines, after the buff windows and
+/// before the outbox and the inventory's refusals in the frame's
+/// presentation.
+pub(crate) struct LogsPlugin;
+
+impl Plugin for LogsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (write, trace_lines)
+                .chain()
+                .after(crate::buffs::hover)
+                .after(crate::buffs::skinned_details)
+                .after(crate::buffs::short_window)
+                .after(crate::buffs::cancel)
+                .before(crate::outbox::show)
+                .before(crate::inventory::say_refusals)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

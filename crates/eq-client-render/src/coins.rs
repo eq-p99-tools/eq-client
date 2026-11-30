@@ -162,6 +162,23 @@ pub(crate) fn shown(world: &ClientWorld, place: CoinPlace, coin: Coin) -> String
         .map_or_else(String::new, |coins| coins.of(coin).to_string())
 }
 
+/// Registers the coins' clicks and change, in no order between the two,
+/// after the inventory's destruction and before its colours in the frame's
+/// input.
+pub(crate) struct CoinsPlugin;
+
+impl Plugin for CoinsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (input, change)
+                .after(crate::inventory::destruction::input)
+                .before(crate::inventory::colors::input)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

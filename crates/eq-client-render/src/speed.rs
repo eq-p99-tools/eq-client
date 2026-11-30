@@ -762,5 +762,22 @@ pub(crate) fn report(
     }
 }
 
+/// Registers the speed inputs' report, after the No Drop command and the
+/// disciplines and before the confirmation's buttons in the frame's input.
+pub(crate) struct SpeedPlugin;
+
+impl Plugin for SpeedPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            report
+                .after(crate::trade::no_drop::command)
+                .after(crate::disciplines::run)
+                .before(crate::confirm::buttons)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

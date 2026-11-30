@@ -841,8 +841,8 @@ pub(crate) fn state(app: &mut App) {
 }
 
 /// Registers the report windows: they open for their commands, their buttons
-/// act and they show, in that order. Their typing follows the chat's, so it
-/// keeps its place in the frame's listing.
+/// act and they show, in that order. Their typing follows the chat's and the
+/// map's search, at the end of the frame's typing.
 pub(crate) struct ReportWindowsPlugin;
 
 impl Plugin for ReportWindowsPlugin {
@@ -852,6 +852,13 @@ impl Plugin for ReportWindowsPlugin {
             (open, buttons, question, show)
                 .chain()
                 .in_set(crate::Slot::Answers),
+        )
+        .add_systems(
+            Update,
+            (focus, input)
+                .chain()
+                .after(crate::map::search_input)
+                .in_set(crate::Stage::Typing),
         );
     }
 }

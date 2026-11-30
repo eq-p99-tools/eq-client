@@ -168,7 +168,18 @@ pub(super) fn features(app: &mut App) {
         crate::cast_loot::CastLootPlugin,
         weather::WeatherPlugin,
     ));
-    app.add_plugins(crate::dialogs::DialogsPlugin);
+    app.add_plugins((
+        crate::dialogs::DialogsPlugin,
+        buffs::BuffsPlugin,
+        logs::LogsPlugin,
+        crate::window_mode::WindowModePlugin,
+        character_create::CharacterCreatePlugin,
+        speed::SpeedPlugin,
+        navigation::NavigationPlugin,
+        tooltip::TooltipPlugin,
+        coins::CoinsPlugin,
+        interact::InteractPlugin,
+    ));
 }
 
 /// The scene's and the sound's features that register themselves. Each
@@ -241,13 +252,9 @@ pub(super) fn schedule(app: &mut App) {
                     keys::bindings::persist,
                     keys::bindings::reload,
                     keys::bindings::capture,
-                    crate::window_mode::input,
-                    crate::window_mode::buttons,
                 )
                     .chain(),
                 login::claim,
-                character_create::claim,
-                character_create::input,
                 windows::pointer::wheel,
                 // A scrollbar's press scrolls its box as the wheel does.
                 skinned::scrollbar::scroll,
@@ -260,15 +267,12 @@ pub(super) fn schedule(app: &mut App) {
                 chat::capture,
                 spellbook::search::input,
                 spellbook::search::refresh,
-                navigation::update,
                 login::depart,
                 skinned::type_amount,
                 (
                     skinned::color_picker::manage,
                     skinned::color_picker::edit_hex,
                     map::search_input,
-                    crate::report_windows::focus,
-                    crate::report_windows::input,
                 )
                     .chain(),
             )
@@ -292,9 +296,7 @@ pub(super) fn schedule(app: &mut App) {
             options::tell_choices,
             (items::input, chat::links::input).chain(),
             (inventory::input, inventory::destruction::input).chain(),
-            (coins::input, coins::change),
             inventory::colors::input,
-            interact::input,
             (
                 target::input.before(inventory::ground_drop::input),
                 target::aim,
@@ -307,7 +309,6 @@ pub(super) fn schedule(app: &mut App) {
                 trade::input,
                 trade::no_drop::confirm,
                 trade::no_drop::command,
-                speed::report,
             )
                 .chain(),
             // Consume the drop answer in the click's frame, including the
@@ -361,8 +362,6 @@ pub(super) fn schedule(app: &mut App) {
                     character_select::update,
                     character_select::names,
                     login::quit,
-                    character_create::present,
-                    character_create::scroll,
                 )
                     .chain(),
             ),
@@ -426,20 +425,12 @@ pub(super) fn schedule(app: &mut App) {
                 )
                     .chain(),
                 spellbook::scribe_presentation,
-                buffs::update,
-                (
-                    buffs::hover,
-                    buffs::skinned_details,
-                    buffs::short_window,
-                    buffs::cancel,
-                ),
                 (
                     (
                         spell_icons::update,
                         skinned::gem::pieces.after(skinned::gem::refresh),
                     )
                         .chain(),
-                    (logs::write, logs::trace_lines).chain(),
                     (options::tell_session, options::corpse_auto_consent).chain(),
                 ),
                 (outbox::show, inventory::say_refusals),
@@ -505,8 +496,6 @@ pub(super) fn schedule(app: &mut App) {
                 abilities::needs,
                 outbox::veil,
                 outbox::grey_out,
-                tooltip::end_scripted_presses,
-                tooltip::show,
                 select_preview::veil,
                 outfit::dress,
                 character::animate,
@@ -726,12 +715,16 @@ mod tests {
         let mut app = crate::testing::app();
         configure_stages(&mut app);
         features(&mut app);
-        // The scene the program is built with, which the precipitation reads.
+        // What the program is always built with: the scene the precipitation
+        // reads, the keyboard's messages the typing reads, and the preview
+        // character creation draws.
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
             .insert_resource(crate::SceneInfo {
                 zone_name: String::new(),
-            });
+            })
+            .add_message::<bevy::input::keyboard::KeyboardInput>()
+            .init_resource::<crate::creation_preview::Preview>();
         let mut online = online::OnlineState::new(true);
         testing::admit(&mut online, 1, testing::player(7));
         app.insert_resource(online);
