@@ -11,9 +11,11 @@ mod abilities;
 mod admission;
 mod answers;
 mod belongings;
+mod camping;
 mod casting;
 mod changes;
 mod character;
+mod consents;
 mod control;
 mod gem_timing;
 mod group;
@@ -28,6 +30,7 @@ mod motions;
 mod notice;
 mod p99_gems;
 mod pet_buffs;
+mod popup;
 mod raid;
 mod read;
 mod spell_impact;
@@ -64,12 +67,9 @@ use crate::{
     BookActionStatus, CharacterChoice, Death, PlayerState, PostureState, SpawnState, SpellBook,
     WorldEvent, WorldUpdate, ZoneOffer,
     buffs::BuffTracker,
-    confirmations::{ConsentClosure, ConsentId, ConsentKind, ConsentOffer, TranslocateOffer},
+    confirmations::{ConsentClosure, ConsentId, ConsentKind},
     inventory::Inventory,
-    resurrection::ResurrectionOffer,
 };
-use eq_network_game::confirmations::OfferAnswer;
-use eq_network_game::stamp::Admitted;
 use std::{collections::BTreeMap, time::Instant};
 
 /// Own lifecycle knowledge; bind-only knowledge never manufactures packet details.
@@ -279,16 +279,9 @@ pub struct ClientWorld {
     npc_consider: NpcConsider,
     /// The time in Norrath the server last gave, and when it came.
     time: Option<(crate::clock::GameTime, Instant)>,
-    /// Guild names by number, from the world's guild list.
-    guild_names: BTreeMap<u32, String>,
-    /// The guild's members, retained across a bound ordinary character transfer.
-    guild_members: Option<Vec<crate::guild::GuildMember>>,
-    guild_membership_revision: u64,
-    guild_refusal: (u64, String),
-    /// Members added without a public-note field, until a note or full list arrives.
-    guild_unknown_notes: std::collections::BTreeSet<String>,
-    /// Guild invitations waiting for the player's answer, oldest first.
-    guild_invitations: std::collections::VecDeque<guild::GuildInvitation>,
+    /// The world's guilds, and the player's own guild's members and
+    /// invitations.
+    guild: guild::Guild,
     /// Whether looted coins are shared with the group, once known.
     auto_split: Option<bool>,
     /// Last corpse auto-consent settings received from the server.
@@ -383,17 +376,11 @@ pub struct ClientWorld {
     same_zone_relocation: Option<(u64, crate::SameZoneRelocation)>,
     last_local_pad: Option<crate::LocalPadCrossing>,
     pending_local_pad: Option<crate::LocalPadCrossing>,
-    /// The resurrection offered and not yet answered.
-    resurrection: Option<ConsentOffer<ResurrectionOffer>>,
-    /// The translocate offered and not yet answered.
-    translocate: Option<ConsentOffer<TranslocateOffer>>,
-    /// The challenge to a duel waiting for the player's answer.
-    duel: Option<crate::socials::DuelQuestion>,
-    /// The session's last reported disposition of a consent prompt.
-    last_consent_close: Option<(ConsentId, ConsentClosure)>,
-    last_consent_refusal: Option<ConsentId>,
-    popup: Option<crate::popups::PopupOffer>,
-    popup_serial: u64,
+    /// The questions that wait for the player's consent, and the session's
+    /// last word on them.
+    consents: consents::Consents,
+    /// The server's dialog that is open, and the last one's serial.
+    popup: popup::Popup,
     player_inspection: Option<crate::inspection::PlayerInspection>,
     /// The chat server channels the character is on, in slot order, as the
     /// chat server's last list named them; kept across zones until the link
@@ -405,14 +392,8 @@ pub struct ClientWorld {
     reading: Option<crate::books::BookText>,
     /// The tradeskill container whose combine waits for the server.
     combining: Option<crate::inventory::InventorySlot>,
-    /// The player's group, while they are in one. The server lists it again
-    /// after each admission.
-    group: Option<Group>,
-    /// Who invited the player to their group, until the player answers or
-    /// is in one; the session forgets it with the admission.
-    group_invitation: Option<(String, crate::group::InvitationId)>,
-    /// Whether the player agreed to join a group whose list has not come.
-    joining_group: bool,
+    /// The player's group, its invitation and a join on the way.
+    groups: group::Groups,
     /// The target the server's answer to an assist names, until the player
     /// takes it.
     assisted: Option<u16>,
@@ -420,15 +401,8 @@ pub struct ClientWorld {
     /// one named: a front end that starts auto attack on an answer
     /// (`AttackOnAssist`, read R49-8 d) sees each once.
     assist_answer: (u32, Option<u16>),
-    /// The player's raid, while they are in one. The server lists it again
-    /// after each admission.
-    raid: Option<Raid>,
-    /// Who invited the player to their raid, until the player answers or is
-    /// in one; the session forgets it with the admission.
-    raid_invitation: Option<String>,
-    /// Raid news on the way: an invitation sent or accepted, and the list
-    /// the server is sending.
-    raid_flow: raid::RaidFlow,
+    /// The player's raid, its invitation and the raid news on the way.
+    raids: raid::Raids,
     /// Item definitions the server sent for inspection.
     items: ItemCache,
     // Until any reset: the target, the motion granted and camping.
@@ -438,15 +412,8 @@ pub struct ClientWorld {
     motion: Option<MotionGrant>,
     speed_input_revision: Option<u64>,
     accepted_speed_inputs: Option<crate::SpeedInputAcceptance>,
-    camp: Option<Camp>,
-    /// Where the camp the player last asked for ends, until the session
-    /// says it began, or it ends.
-    camp_to: crate::camp::CampTo,
-    /// Where the last camp ended, until a front end takes it: one to the
-    /// desktop ends the program.
-    camped: Option<crate::camp::CampTo>,
-    /// Evidence retained separately from taking the local desktop destination.
-    camp_completion: Option<crate::camp::Completion>,
+    /// The camp under way, where the next one ends and how the last ended.
+    camping: camping::Camping,
 
     // The character: from admission until camping.
     player: Option<PlayerState>,
@@ -607,7 +574,7 @@ impl ClientWorld {
     /// session then says began ends there; one already under way keeps
     /// its own end.
     pub fn camp_to(&mut self, to: crate::camp::CampTo) {
-        self.camp_to = to;
+        self.camping.ask(to);
     }
 
     /// The player took off in a jump that costs `cost` endurance. The
@@ -624,20 +591,20 @@ impl ClientWorld {
     /// Whether the player camped to the desktop, once: a front end ends the
     /// program when it is.
     pub fn take_leaving(&mut self) -> bool {
-        self.camped.take() == Some(crate::camp::CampTo::Desktop)
+        self.camping.take_leaving()
     }
 
     /// Whether the player camped to the desktop and the program is to end.
     #[must_use]
     pub fn leaving(&self) -> bool {
-        self.camped == Some(crate::camp::CampTo::Desktop)
+        self.camping.leaving()
     }
 
     /// The last completed camp's scope and evidence, until the next camp or
     /// admission. A local deadline does not confirm server logout or cleanup.
     #[must_use]
     pub fn camp_completion(&self) -> Option<crate::camp::Completion> {
-        self.camp_completion
+        self.camping.completion()
     }
 
     /// The player's own choice of target, which the client tells the session
@@ -697,17 +664,7 @@ impl ClientWorld {
     /// Dismisses the exact prompt whose answer the front end queued.
     /// The worker's disposition and the server's result arrive separately.
     pub fn dismiss_consent(&mut self, id: ConsentId) {
-        match id.kind {
-            ConsentKind::Resurrection => {
-                let _ = self.resurrection.take_if(|current| current.id == id);
-            }
-            ConsentKind::Translocate => {
-                let _ = self.translocate.take_if(|current| current.id == id);
-            }
-            ConsentKind::Duel => {
-                let _ = self.duel.take_if(|current| current.id == id);
-            }
-        }
+        self.consents.dismiss(id);
     }
 
     /// The titles and suffixes the player may choose from, as the latest
@@ -833,7 +790,7 @@ impl ClientWorld {
             // The connection, the characters on offer and the admission.
             WorldEvent::WorldName { short_name } => {
                 if self.world_name.as_deref() != Some(short_name.as_str()) {
-                    self.forget_guild();
+                    self.guild.forget();
                 }
                 self.world_name = Some(short_name.clone());
             }
@@ -926,14 +883,13 @@ impl ClientWorld {
                 }
             }
             WorldEvent::PopupOpened(offer) => {
-                if self.in_world() && self.accepts_reply(offer.session_id) && offer.serial > self.popup_serial {
-                    self.popup_serial = offer.serial;
-                    self.popup = Some(offer.clone());
+                if self.in_world() && self.accepts_reply(offer.session_id) && self.popup.is_new(offer) {
+                    self.popup.offer(offer);
                 } else {
                     news.ignored = true;
                 }
             }
-            WorldEvent::PopupAnswer(answer) => self.popup_answer(answer),
+            WorldEvent::PopupAnswer(answer) => self.popup_answer(answer, news),
             WorldEvent::InspectionAnswer(answer) => self.inspection_answer(answer, news),
             WorldEvent::PlayerInspection(view) => {
                 let id = view.report.player_id;
@@ -1022,7 +978,6 @@ impl ClientWorld {
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
-            | WorldEvent::OfferAnswer(Admitted { event: OfferAnswer::SacrificeRefused { .. }, .. })
             | WorldEvent::BecameCorpse { .. }
             | WorldEvent::SkillReset(_)
             | WorldEvent::Effect(_)
@@ -1068,7 +1023,7 @@ impl ClientWorld {
             WorldEvent::BoatControl(packet) => {
                 if self.in_world() { self.zone.boat_notice = Some(*packet); }
             }
-            WorldEvent::BoatAnswer(answer) => self.boat_answer(answer),
+            WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
             WorldEvent::Spawns(spawns) => {
                 for spawn in spawns {
@@ -1106,7 +1061,7 @@ impl ClientWorld {
                 spawn_id,
                 state,
             } => self.zone.visibility(*spawn_id, *state),
-            WorldEvent::SightAnswer(answer) => self.sight_answer(answer),
+            WorldEvent::SightAnswer(answer) => self.sight_answer(answer, news),
             // How a spawn shows, its name and where a corpse lies are kept
             // in the zone's table, as the session keeps them; a spawn already
             // drawn shows an illusion or a new size when it is drawn anew. A
@@ -1148,7 +1103,7 @@ impl ClientWorld {
                     let guild = player.listing.guild;
                     who::relist_own(*change, self.generation, player, &mut self.displayed_level);
                     if guild != player.listing.guild {
-                        self.forget_guild();
+                        self.guild.forget();
                     }
                 }
             }
@@ -1159,10 +1114,10 @@ impl ClientWorld {
             WorldEvent::ServerFiltersKept { .. } | WorldEvent::ServerFiltersRefused { .. } => {}
             WorldEvent::ReportAnswer(answer) => self.report_answer(answer, news),
             WorldEvent::ChatAnswer(answer) => self.chat_answer(answer, news),
-            WorldEvent::GuildNames(names) => self.guild_names = names.iter().cloned().collect(),
+            WorldEvent::GuildNames(names) => self.guild.named(names),
             WorldEvent::Guild(update) => {
                 if self.connected && self.session_id.is_some() && self.pending_transfer.is_none() {
-                    self.guild_news(update);
+                    self.guild.apply(update, self.player.as_ref());
                 } else {
                     news.ignored = true;
                 }
@@ -1329,7 +1284,10 @@ impl ClientWorld {
             WorldEvent::BindWound(update) => Self::bind_wound(update, news),
             WorldEvent::WhoList(list) => news.notices.push(Notice::WhoList(list.clone())),
             // News of raids, and a raid request the session would not send.
-            WorldEvent::Raid(update) => self.raid_news(update, news),
+            WorldEvent::Raid(update) => {
+                let notice = self.raids.apply(update, self.player.as_ref());
+                news.notices.extend(notice.map(Notice::Raid));
+            }
             WorldEvent::RaidRefused(refused) => self.raid_refused(refused, news),
             // Dice nearby, the server's answer to an assist, and a roll,
             // emote or assist the session would not send.
@@ -1417,36 +1375,36 @@ impl ClientWorld {
             }
             WorldEvent::CombineAnswer(answer) => self.combine_answer(answer, news),
             // News of groups, and a group request the session would not send.
-            WorldEvent::Group(update) => self.group_news(update, news),
+            WorldEvent::Group(update) => {
+                let notice = self.groups.apply(update, self.player.as_ref());
+                news.notices.extend(notice.map(Notice::Group));
+            }
             WorldEvent::GroupAnswer(answer) => self.group_answer(answer, news),
             WorldEvent::GuildAnswer(answer) => self.guild_answer(answer, news),
             WorldEvent::Resurrection(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
-                    self.resurrection = Some(offer.clone());
+                    self.consents.offer_resurrection(offer);
                 } else {
                     news.ignored = true;
                 }
             }
             WorldEvent::TranslocateOffer(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
-                    self.translocate = Some(offer.clone());
+                    self.consents.offer_translocate(offer);
                 } else {
                     news.ignored = true;
                 }
             }
             WorldEvent::DuelOffer(question) => {
                 if self.in_world() && self.session_id == Some(question.id.session_id) {
-                    self.duel = Some(*question);
+                    self.consents.challenge(*question);
                 } else {
                     news.ignored = true;
                 }
             }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::DuelRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices.push(Notice::Duel(DuelNotice::AnswerRefused(reason.clone())));
-                } else {
-                    news.ignored = true;
+            WorldEvent::OfferAnswer(answer) => {
+                if !self.offer_answer(answer, news) {
+                    news.unshown = crate::gaps::variant_name(event);
                 }
             }
             WorldEvent::Duel(update) => self.duel_news(*update, news),
@@ -1509,8 +1467,7 @@ impl ClientWorld {
             }
             WorldEvent::ConsentClosed { id, closure } => {
                 if self.session_id == Some(id.session_id) {
-                    self.dismiss_consent(*id);
-                    self.last_consent_close = Some((*id, *closure));
+                    self.consents.closed(*id, *closure);
                     // A duel's question has no prompt yet (the duel slice), so
                     // its end says nothing, as before the repin (6.561).
                     let prompted = match id.kind {
@@ -1520,23 +1477,6 @@ impl ClientWorld {
                     if *closure == ConsentClosure::Expired && prompted {
                         news.notices.push(Notice::ConsentExpired(id.kind));
                     }
-                } else {
-                    news.ignored = true;
-                }
-            }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::ResurrectionRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices
-                        .push(Notice::ResurrectionRefused(reason.clone()));
-                } else {
-                    news.ignored = true;
-                }
-            }
-            WorldEvent::OfferAnswer(Admitted { session_id, event: OfferAnswer::TranslocateRefused { offer_id, reason } }) => {
-                if self.session_id == Some(*session_id) {
-                    self.last_consent_refusal = Some(*offer_id);
-                    news.notices.push(Notice::TranslocateRefused(reason.clone()));
                 } else {
                     news.ignored = true;
                 }
@@ -1899,19 +1839,16 @@ impl ClientWorld {
         self.target = Target::default();
         self.motion = None;
         self.reading = None;
-        self.resurrection = None;
-        self.translocate = None;
-        self.duel = None;
-        self.popup = None;
+        self.consents.withdraw();
+        self.popup.withdraw();
         self.player_inspection = None;
         self.reset_guild(reason);
         if reason != Reset::Died {
-            self.camp = None;
-            self.camp_to = crate::camp::CampTo::default();
+            self.camping.interrupt();
         }
         match reason {
             Reset::Entered => {
-                self.camp_completion = None;
+                self.camping.forget_completion();
                 self.forget_admission();
                 self.wallet = crate::money::Wallet::default();
                 self.known_cursor_coins = None;
@@ -2021,28 +1958,24 @@ impl ClientWorld {
         self.point_purchases = crate::purchases::State::default();
         self.liquid_hazards = LiquidHazardInputs::default();
         self.characters = None;
-        self.last_consent_refusal = None;
+        self.consents.forget_refusal();
         self.items = ItemCache::default();
         self.pending_transfer = None;
         self.same_zone_relocation = None;
         self.last_local_pad = None;
         self.pending_local_pad = None;
         self.reading = None;
-        self.popup_serial = 0;
+        self.popup.forget_serial();
         self.combining = None;
-        self.group = None;
-        self.group_invitation = None;
-        self.forget_guild();
+        self.groups.forget();
+        self.guild.forget();
         self.auto_split = None;
         self.corpse_auto_consent = [None; 3];
         self.requested_auto_consent = [None; 3];
         self.played = None;
         self.bound_in = None;
-        self.joining_group = false;
         self.assisted = None;
-        self.raid = None;
-        self.raid_invitation = None;
-        self.raid_flow = raid::RaidFlow::default();
+        self.raids.forget();
         self.death = None;
         self.own_stun = None;
         self.own_unconscious = None;

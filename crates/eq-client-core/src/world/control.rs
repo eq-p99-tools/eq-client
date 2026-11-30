@@ -6,14 +6,12 @@ impl ClientWorld {
     /// HP report and counted equipment. Its echo never revives a dead player.
     pub(super) fn project_unconscious(
         &mut self,
-        session_id: u64,
         revision: u64,
         unconscious: bool,
         basis: crate::control::HitPointBasis,
         news: &mut Changes,
     ) {
-        if self.session_id != Some(session_id)
-            || self.death.is_some()
+        if self.death.is_some()
             || !self.generation.models_unconscious()
             || basis
                 .current()
@@ -45,17 +43,10 @@ impl ClientWorld {
 
     /// Project the session owner's interpreted state. The raw opcode is
     /// deliberately not a second client-side timer or control authority.
-    pub(super) fn project_stun(
-        &mut self,
-        session_id: u64,
-        revision: u64,
-        state: StunState,
-        news: &mut Changes,
-    ) {
-        if self.session_id != Some(session_id)
-            || self
-                .own_stun
-                .is_some_and(|(current, _)| revision <= current)
+    pub(super) fn project_stun(&mut self, revision: u64, state: StunState, news: &mut Changes) {
+        if self
+            .own_stun
+            .is_some_and(|(current, _)| revision <= current)
         {
             news.ignored = true;
             return;

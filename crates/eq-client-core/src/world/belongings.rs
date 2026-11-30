@@ -31,7 +31,7 @@ impl ClientWorld {
         (error, string_id): (Option<&String>, Option<u32>),
         changes: &mut Changes,
     ) {
-        if self.accepts_reply(session_id) {
+        if self.connected {
             // A refusal the program words itself is said in the chat, as
             // the program says it, and not a second time by the inventory.
             let spoken = match (error, string_id) {
@@ -65,7 +65,7 @@ impl ClientWorld {
         status: &crate::loot::LootRequestStatus,
         changes: &mut Changes,
     ) {
-        if self.accepts_reply(session_id) {
+        if self.connected {
             changes.replies.push(Reply::LootRequest {
                 session_id,
                 created,
@@ -166,24 +166,6 @@ impl ClientWorld {
             && let Some(exchange) = self.zone.trade.exchange.as_mut()
         {
             exchange.undo_clicks();
-        }
-    }
-
-    /// A coin move was not sent; the coins stayed where they were.
-    pub(super) fn coins_refused(
-        &self,
-        session_id: u64,
-        reason: &str,
-        string_id: Option<u32>,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            changes.notices.push(Notice::CoinsRefused {
-                reason: reason.to_owned(),
-                string_id,
-            });
-        } else {
-            changes.ignored = true;
         }
     }
 }

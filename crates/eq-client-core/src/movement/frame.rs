@@ -1009,6 +1009,320 @@ pub const fn ground_frame(facts: GroundFrameFacts) -> bool {
         && facts.normal_speed
 }
 
+/// Who moves a followed player this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowTurn {
+    /// No follow is under way, or a stun holds the player and the follow
+    /// waits it out.
+    Idle,
+    /// A movement key of the player's ends the follow, and the keys move
+    /// them this frame.
+    Ends,
+    /// The follow takes its step.
+    Steps,
+}
+
+/// Decides who moves a followed player. `keys_move` is a movement key held
+/// while the keys are the player's.
+#[must_use]
+pub const fn follow_turn(following: bool, stunned: bool, keys_move: bool) -> FollowTurn {
+    if !following || stunned {
+        FollowTurn::Idle
+    } else if keys_move {
+        FollowTurn::Ends
+    } else {
+        FollowTurn::Steps
+    }
+}
+
+/// Whether the frame tests the candidate's headroom: not for a player who
+/// flies or swims, nor under a placement the server sent.
+#[must_use]
+pub const fn probes_headroom(flying: bool, swimming: bool, placement_blocked: bool) -> bool {
+    !flying && !swimming && !placement_blocked
+}
+
+/// Whether the sent heading takes the facing at once and not at the turn
+/// keys' rate: where the mouse steers, and under a follow unless a guide
+/// holds the facing.
+#[must_use]
+pub const fn heading_snaps(mouse_steering: bool, following: bool, guided: bool) -> bool {
+    mouse_steering || following && !guided
+}
+
+/// How the player moves when a frame builds the sample it sends.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleStateFacts {
+    /// A placement the server sent still holds the player.
+    pub placement_blocked: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The frame took clear surface motion.
+    pub surface: bool,
+}
+
+/// Whether the frame looks for a boat's deck under the landing: only under
+/// a player the ordinary path moves.
+#[must_use]
+pub const fn probes_carrier_floor(state: SampleStateFacts) -> bool {
+    !state.placement_blocked && !state.flying && !state.swimming && !state.surface
+}
+
+/// Where a sample's vertical speed comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerticalSpeed {
+    /// The surface motion's own clock.
+    Surface,
+    /// The sample names none.
+    Unsent,
+    /// The player's own rise or fall.
+    Own,
+}
+
+/// Decides where a sample's vertical speed comes from. Surface motion sends
+/// its own; a held placement, flight, a swim and a shoreline send none.
+#[must_use]
+pub const fn vertical_speed(state: SampleStateFacts, shoreline: bool) -> VerticalSpeed {
+    if state.surface {
+        VerticalSpeed::Surface
+    } else if state.placement_blocked || state.flying || state.swimming || shoreline {
+        VerticalSpeed::Unsent
+    } else {
+        VerticalSpeed::Own
+    }
+}
+
+/// What a frame knows of the sample it sends.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleFacts {
+    /// How the player moves.
+    pub state: SampleStateFacts,
+    /// The sample takes the player into water.
+    pub entering: bool,
+    /// The player wades at a shoreline.
+    pub shoreline: bool,
+    /// A boat carried the origin or lies under the landing.
+    pub boat: bool,
+    /// A lift carried the origin or lies under the landing.
+    pub lift: bool,
+}
+
+/// Whether the sample is an ordinary dry step, whose path the pose history
+/// may keep: nothing holds, carries or wets the player.
+#[must_use]
+pub const fn dry_pose(facts: SampleFacts) -> bool {
+    !facts.state.placement_blocked
+        && !facts.state.flying
+        && !facts.state.swimming
+        && !facts.entering
+        && !facts.shoreline
+        && !facts.state.surface
+        && !facts.boat
+        && !facts.lift
+}
+
+/// Whether the sample is sent with the swim's recorded controls: a swim
+/// stroke (`swim`) that ends in water (`landing_wet`), outside surface
+/// motion, an entry and a held placement, with no boat or lift.
+#[must_use]
+pub const fn owned_swim(facts: SampleFacts, swim: bool, landing_wet: bool) -> bool {
+    swim && !facts.state.surface
+        && !facts.entering
+        && !facts.state.placement_blocked
+        && !facts.lift
+        && !facts.boat
+        && landing_wet
+}
+
+/// Whether the sample's budget starts at this frame's own clock: surface
+/// motion, a boat and an owned swim do; any other takes the shoreline
+/// plan's or the stamp's.
+#[must_use]
+pub const fn budgets_from_now(surface: bool, boat: bool, owned_swim: bool) -> bool {
+    surface || boat || owned_swim
+}
+
+/// What a frame knows when a ducked player's move has been sent.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReturnFacts {
+    /// The player flies.
+    pub flying: bool,
+    /// A placement the server sent still holds the player.
+    pub placement_blocked: bool,
+    /// The sample is a jump's.
+    pub jumped: bool,
+    /// The candidate's headroom refused the move.
+    pub refused: bool,
+    /// The player ducks.
+    pub ducking: bool,
+}
+
+/// Whether the frame asks for a ducked player's automatic return to
+/// standing at the endpoint of the move it sent. A jump has already made
+/// its one stand decision.
+#[must_use]
+pub const fn automatic_return(facts: ReturnFacts) -> bool {
+    !facts.flying && !facts.placement_blocked && !facts.jumped && !facts.refused && facts.ducking
+}
+
+/// Whether the sample ends the player's rise or fall: one that enters
+/// water, swims or wades, outside surface motion and a held placement.
+#[must_use]
+pub const fn water_ends_fall(state: SampleStateFacts, entering: bool, wading: bool) -> bool {
+    !state.surface && !state.placement_blocked && (entering || state.swimming || wading)
+}
+
+/// What a sample does with the velocity the player carries in water.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WetCarry {
+    /// The player enters water and brings their velocity in.
+    Enters,
+    /// A swimmer's stroke left the water, and the fall carries the wet
+    /// velocity on.
+    Leaves,
+    /// The wet velocity stays as it is.
+    Keeps,
+}
+
+/// Decides what a sample does with the wet velocity. `stroked` is a swim
+/// stroke travelled this frame, and `landing_wet` water at the landing.
+/// Surface motion keeps its own, and a held placement leaves nothing.
+#[must_use]
+pub const fn wet_carry(
+    state: SampleStateFacts,
+    entering: bool,
+    stroked: bool,
+    landing_wet: bool,
+) -> WetCarry {
+    if state.surface {
+        WetCarry::Keeps
+    } else if entering {
+        WetCarry::Enters
+    } else if state.swimming && stroked && !state.placement_blocked && !landing_wet {
+        WetCarry::Leaves
+    } else {
+        WetCarry::Keeps
+    }
+}
+
+/// How the yaw of a sent sample was chosen, which decides how the model
+/// and the camera take the turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SentYaw {
+    /// The frame's ordinary heading.
+    #[default]
+    Ordinary,
+    /// The ordinary turn clock, with camera follow from the drawn actor.
+    KeyboardRate,
+    /// A paced turn the mouse or a follow asked for.
+    MouseRate,
+    /// An absolute heading the mouse holds.
+    MouseSnapshot,
+}
+
+/// What a frame knows of the turn in the sample it sent.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SentYawFacts {
+    /// The mouse holds an absolute heading that is not the player's.
+    pub mouse_snapshot: bool,
+    /// The mouse aims the player this frame.
+    pub mouse_aim: bool,
+    /// A follow turned the player this frame.
+    pub following: bool,
+    /// The session's wire takes absolute headings.
+    pub heading_snapshots: bool,
+    /// The frame's move is a grounded diagonal.
+    pub diagonal: bool,
+    /// The move has no direction, or it keeps the facing.
+    pub in_place: bool,
+    /// A turn key turns the player, or a released one still does.
+    pub turning: bool,
+}
+
+/// Decides how the sent sample's yaw was chosen. The mouse comes first,
+/// then a follow on a wire of absolute headings; the turn keys own a turn
+/// in place that neither mouse nor follow made.
+#[must_use]
+pub const fn sent_yaw(facts: SentYawFacts) -> SentYaw {
+    if facts.mouse_snapshot {
+        SentYaw::MouseSnapshot
+    } else if facts.mouse_aim || facts.following && facts.heading_snapshots {
+        SentYaw::MouseRate
+    } else if !facts.following && !facts.diagonal && facts.in_place && facts.turning {
+        SentYaw::KeyboardRate
+    } else {
+        SentYaw::Ordinary
+    }
+}
+
+/// Whether the sample moved or turned the player. An absolute heading the
+/// mouse holds is not a turn of the sample's.
+#[must_use]
+pub const fn sample_moves(travelled: bool, mouse_snapshot: bool, turned: bool) -> bool {
+    travelled || !mouse_snapshot && turned
+}
+
+/// What a frame knows when it decides whether to draw the sample it sent
+/// before the server answers.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewFacts {
+    /// What the frame knows of the sample.
+    pub sample: SampleFacts,
+    /// The player is aboard a boat, by the wire or by sight.
+    pub boating: bool,
+    /// The player rides a lift.
+    pub riding: bool,
+    /// The frame's move is forward, backward, a walk, a strafe or a
+    /// grounded diagonal.
+    pub grounded: bool,
+}
+
+/// Whether the sent sample is drawn at once: an ordinary move on the
+/// ground, with no transport, water or held placement in it.
+#[must_use]
+pub const fn previews(facts: PreviewFacts) -> bool {
+    !facts.sample.state.placement_blocked
+        && !facts.sample.state.surface
+        && !facts.sample.state.swimming
+        && !facts.sample.entering
+        && !facts.sample.state.flying
+        && !facts.sample.boat
+        && !facts.sample.lift
+        && !facts.boating
+        && !facts.riding
+        && facts.grounded
+}
+
+/// Whether the sent sample is an ordinary ground step of the player's own,
+/// which the display may catch up to when a key is released: a previewed
+/// one that neither a follow nor a script's route made.
+#[must_use]
+pub const fn own_ground_step(previewed: bool, following: bool, script_routing: bool) -> bool {
+    previewed && !following && !script_routing
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2461,5 +2775,444 @@ mod tests {
         ] {
             assert!(!ground_frame(facts), "{facts:?}");
         }
+    }
+
+    const ON_FOOT: SampleStateFacts = SampleStateFacts {
+        placement_blocked: false,
+        flying: false,
+        swimming: false,
+        surface: false,
+    };
+
+    const HELD_IN_PLACE: SampleStateFacts = SampleStateFacts {
+        placement_blocked: true,
+        ..ON_FOOT
+    };
+
+    const IN_FLIGHT: SampleStateFacts = SampleStateFacts {
+        flying: true,
+        ..ON_FOOT
+    };
+
+    const IN_A_SWIM: SampleStateFacts = SampleStateFacts {
+        swimming: true,
+        ..ON_FOOT
+    };
+
+    const ON_THE_SURFACE: SampleStateFacts = SampleStateFacts {
+        surface: true,
+        ..ON_FOOT
+    };
+
+    const A_DRY_STEP: SampleFacts = SampleFacts {
+        state: ON_FOOT,
+        entering: false,
+        shoreline: false,
+        boat: false,
+        lift: false,
+    };
+
+    const A_STROKE: SampleFacts = SampleFacts {
+        state: IN_A_SWIM,
+        ..A_DRY_STEP
+    };
+
+    const A_TURN_IN_PLACE: SentYawFacts = SentYawFacts {
+        mouse_snapshot: false,
+        mouse_aim: false,
+        following: false,
+        heading_snapshots: true,
+        diagonal: false,
+        in_place: true,
+        turning: true,
+    };
+
+    const A_GROUND_STEP: PreviewFacts = PreviewFacts {
+        sample: A_DRY_STEP,
+        boating: false,
+        riding: false,
+        grounded: true,
+    };
+
+    #[test]
+    fn a_follow_steps_until_a_key_ends_it_and_waits_out_a_stun() {
+        assert_eq!(follow_turn(true, false, false), FollowTurn::Steps);
+        assert_eq!(follow_turn(true, false, true), FollowTurn::Ends);
+        assert_eq!(follow_turn(true, true, false), FollowTurn::Idle);
+        assert_eq!(follow_turn(true, true, true), FollowTurn::Idle);
+        assert_eq!(follow_turn(false, false, true), FollowTurn::Idle);
+    }
+
+    #[test]
+    fn headroom_is_tested_only_on_the_ordinary_path() {
+        assert!(probes_headroom(false, false, false));
+        assert!(!probes_headroom(true, false, false));
+        assert!(!probes_headroom(false, true, false));
+        assert!(!probes_headroom(false, false, true));
+    }
+
+    #[test]
+    fn the_mouse_and_an_unguided_follow_snap_the_heading() {
+        assert!(!heading_snaps(false, false, false));
+        assert!(heading_snaps(true, false, false));
+        assert!(heading_snaps(true, false, true));
+        assert!(heading_snaps(false, true, false));
+        assert!(!heading_snaps(false, true, true));
+        assert!(!heading_snaps(false, false, true));
+    }
+
+    #[test]
+    fn a_deck_is_looked_for_only_under_the_ordinary_path() {
+        assert!(probes_carrier_floor(ON_FOOT));
+        for state in [HELD_IN_PLACE, IN_FLIGHT, IN_A_SWIM, ON_THE_SURFACE] {
+            assert!(!probes_carrier_floor(state), "{state:?}");
+        }
+    }
+
+    #[test]
+    fn surface_motion_sends_its_own_vertical_speed_before_any_other_rule() {
+        assert_eq!(vertical_speed(ON_FOOT, false), VerticalSpeed::Own);
+        assert_eq!(vertical_speed(ON_FOOT, true), VerticalSpeed::Unsent);
+        for state in [HELD_IN_PLACE, IN_FLIGHT, IN_A_SWIM] {
+            assert_eq!(
+                vertical_speed(state, false),
+                VerticalSpeed::Unsent,
+                "{state:?}"
+            );
+        }
+        assert_eq!(
+            vertical_speed(ON_THE_SURFACE, false),
+            VerticalSpeed::Surface
+        );
+        assert_eq!(
+            vertical_speed(
+                SampleStateFacts {
+                    surface: true,
+                    ..IN_A_SWIM
+                },
+                true
+            ),
+            VerticalSpeed::Surface
+        );
+    }
+
+    #[test]
+    fn anything_that_holds_carries_or_wets_the_player_ends_the_dry_pose() {
+        assert!(dry_pose(A_DRY_STEP));
+        for state in [HELD_IN_PLACE, IN_FLIGHT, IN_A_SWIM, ON_THE_SURFACE] {
+            assert!(
+                !dry_pose(SampleFacts {
+                    state,
+                    ..A_DRY_STEP
+                }),
+                "{state:?}"
+            );
+        }
+        for facts in [
+            SampleFacts {
+                entering: true,
+                ..A_DRY_STEP
+            },
+            SampleFacts {
+                shoreline: true,
+                ..A_DRY_STEP
+            },
+            SampleFacts {
+                boat: true,
+                ..A_DRY_STEP
+            },
+            SampleFacts {
+                lift: true,
+                ..A_DRY_STEP
+            },
+        ] {
+            assert!(!dry_pose(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn a_stroke_that_stays_in_open_water_is_the_swims_own() {
+        assert!(owned_swim(A_STROKE, true, true));
+        assert!(!owned_swim(A_STROKE, false, true));
+        assert!(!owned_swim(A_STROKE, true, false));
+        for facts in [
+            SampleFacts {
+                state: SampleStateFacts {
+                    surface: true,
+                    ..IN_A_SWIM
+                },
+                ..A_STROKE
+            },
+            SampleFacts {
+                state: SampleStateFacts {
+                    placement_blocked: true,
+                    ..IN_A_SWIM
+                },
+                ..A_STROKE
+            },
+            SampleFacts {
+                entering: true,
+                ..A_STROKE
+            },
+            SampleFacts {
+                boat: true,
+                ..A_STROKE
+            },
+            SampleFacts {
+                lift: true,
+                ..A_STROKE
+            },
+        ] {
+            assert!(!owned_swim(facts, true, true), "{facts:?}");
+        }
+        // The stroke's mode decides, not the frame's swim or shoreline.
+        assert!(owned_swim(
+            SampleFacts {
+                shoreline: true,
+                ..A_DRY_STEP
+            },
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn surface_motion_a_boat_and_an_owned_swim_budget_from_the_frames_clock() {
+        assert!(!budgets_from_now(false, false, false));
+        assert!(budgets_from_now(true, false, false));
+        assert!(budgets_from_now(false, true, false));
+        assert!(budgets_from_now(false, false, true));
+    }
+
+    #[test]
+    fn only_a_ducked_players_plain_move_asks_for_the_return_to_standing() {
+        let ducked = ReturnFacts {
+            flying: false,
+            placement_blocked: false,
+            jumped: false,
+            refused: false,
+            ducking: true,
+        };
+        assert!(automatic_return(ducked));
+        for facts in [
+            ReturnFacts {
+                flying: true,
+                ..ducked
+            },
+            ReturnFacts {
+                placement_blocked: true,
+                ..ducked
+            },
+            ReturnFacts {
+                jumped: true,
+                ..ducked
+            },
+            ReturnFacts {
+                refused: true,
+                ..ducked
+            },
+            ReturnFacts {
+                ducking: false,
+                ..ducked
+            },
+        ] {
+            assert!(!automatic_return(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn water_ends_a_fall_outside_surface_motion_and_a_held_placement() {
+        assert!(!water_ends_fall(ON_FOOT, false, false));
+        assert!(water_ends_fall(ON_FOOT, true, false));
+        assert!(water_ends_fall(ON_FOOT, false, true));
+        assert!(water_ends_fall(IN_A_SWIM, false, false));
+        assert!(!water_ends_fall(ON_THE_SURFACE, true, true));
+        assert!(!water_ends_fall(HELD_IN_PLACE, true, true));
+        assert!(!water_ends_fall(
+            SampleStateFacts {
+                placement_blocked: true,
+                ..IN_A_SWIM
+            },
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn an_entry_brings_velocity_in_and_a_stroke_out_of_the_water_carries_it_on() {
+        assert_eq!(wet_carry(ON_FOOT, true, false, true), WetCarry::Enters);
+        assert_eq!(
+            wet_carry(HELD_IN_PLACE, true, false, true),
+            WetCarry::Enters
+        );
+        assert_eq!(wet_carry(IN_A_SWIM, true, true, false), WetCarry::Enters);
+        assert_eq!(wet_carry(IN_A_SWIM, false, true, false), WetCarry::Leaves);
+        assert_eq!(wet_carry(IN_A_SWIM, false, true, true), WetCarry::Keeps);
+        assert_eq!(wet_carry(IN_A_SWIM, false, false, false), WetCarry::Keeps);
+        assert_eq!(wet_carry(ON_FOOT, false, true, false), WetCarry::Keeps);
+        assert_eq!(
+            wet_carry(
+                SampleStateFacts {
+                    placement_blocked: true,
+                    ..IN_A_SWIM
+                },
+                false,
+                true,
+                false
+            ),
+            WetCarry::Keeps
+        );
+        for (entering, stroked, landing_wet) in [(true, false, true), (false, true, false)] {
+            assert_eq!(
+                wet_carry(
+                    SampleStateFacts {
+                        surface: true,
+                        ..IN_A_SWIM
+                    },
+                    entering,
+                    stroked,
+                    landing_wet
+                ),
+                WetCarry::Keeps
+            );
+        }
+    }
+
+    #[test]
+    fn the_mouse_owns_the_sent_yaw_before_a_follow_and_the_turn_keys() {
+        assert_eq!(sent_yaw(A_TURN_IN_PLACE), SentYaw::KeyboardRate);
+        assert_eq!(
+            sent_yaw(SentYawFacts {
+                mouse_snapshot: true,
+                mouse_aim: true,
+                following: true,
+                ..A_TURN_IN_PLACE
+            }),
+            SentYaw::MouseSnapshot
+        );
+        assert_eq!(
+            sent_yaw(SentYawFacts {
+                mouse_aim: true,
+                ..A_TURN_IN_PLACE
+            }),
+            SentYaw::MouseRate
+        );
+        assert_eq!(
+            sent_yaw(SentYawFacts {
+                following: true,
+                ..A_TURN_IN_PLACE
+            }),
+            SentYaw::MouseRate
+        );
+        // A follow on a wire of paced headings is neither's.
+        assert_eq!(
+            sent_yaw(SentYawFacts {
+                following: true,
+                heading_snapshots: false,
+                ..A_TURN_IN_PLACE
+            }),
+            SentYaw::Ordinary
+        );
+    }
+
+    #[test]
+    fn the_turn_keys_own_only_a_turn_in_place() {
+        for facts in [
+            SentYawFacts {
+                diagonal: true,
+                ..A_TURN_IN_PLACE
+            },
+            SentYawFacts {
+                in_place: false,
+                ..A_TURN_IN_PLACE
+            },
+            SentYawFacts {
+                turning: false,
+                ..A_TURN_IN_PLACE
+            },
+        ] {
+            assert_eq!(sent_yaw(facts), SentYaw::Ordinary, "{facts:?}");
+        }
+        assert_eq!(SentYaw::default(), SentYaw::Ordinary);
+    }
+
+    #[test]
+    fn a_sample_moves_by_travel_or_a_turn_the_mouse_does_not_hold() {
+        assert!(!sample_moves(false, false, false));
+        assert!(sample_moves(true, false, false));
+        assert!(sample_moves(true, true, false));
+        assert!(sample_moves(false, false, true));
+        assert!(!sample_moves(false, true, true));
+    }
+
+    #[test]
+    fn only_an_ordinary_ground_move_is_drawn_before_its_answer() {
+        assert!(previews(A_GROUND_STEP));
+        for state in [HELD_IN_PLACE, IN_FLIGHT, IN_A_SWIM, ON_THE_SURFACE] {
+            assert!(
+                !previews(PreviewFacts {
+                    sample: SampleFacts {
+                        state,
+                        ..A_DRY_STEP
+                    },
+                    ..A_GROUND_STEP
+                }),
+                "{state:?}"
+            );
+        }
+        for sample in [
+            SampleFacts {
+                entering: true,
+                ..A_DRY_STEP
+            },
+            SampleFacts {
+                boat: true,
+                ..A_DRY_STEP
+            },
+            SampleFacts {
+                lift: true,
+                ..A_DRY_STEP
+            },
+        ] {
+            assert!(
+                !previews(PreviewFacts {
+                    sample,
+                    ..A_GROUND_STEP
+                }),
+                "{sample:?}"
+            );
+        }
+        for facts in [
+            PreviewFacts {
+                boating: true,
+                ..A_GROUND_STEP
+            },
+            PreviewFacts {
+                riding: true,
+                ..A_GROUND_STEP
+            },
+            PreviewFacts {
+                grounded: false,
+                ..A_GROUND_STEP
+            },
+        ] {
+            assert!(!previews(facts), "{facts:?}");
+        }
+        // A shoreline's plan alone does not refuse it: its mode does.
+        assert!(previews(PreviewFacts {
+            sample: SampleFacts {
+                shoreline: true,
+                ..A_DRY_STEP
+            },
+            ..A_GROUND_STEP
+        }));
+    }
+
+    #[test]
+    fn a_previewed_step_is_the_players_own_without_a_follow_or_a_route() {
+        assert!(own_ground_step(true, false, false));
+        assert!(!own_ground_step(false, false, false));
+        assert!(!own_ground_step(true, true, false));
+        assert!(!own_ground_step(true, false, true));
     }
 }

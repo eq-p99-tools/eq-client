@@ -89,6 +89,22 @@ pub(super) fn hp_tint(world: &ClientWorld) -> Option<Color> {
     }
 }
 
+/// Registers the own-HP report, between the bleed-out report and the poison
+/// wait's as the world is received.
+pub(crate) struct UnconsciousPlugin;
+
+impl Plugin for UnconsciousPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            report_hp
+                .after(crate::online::report_bleed_out)
+                .before(crate::poison_wait::report)
+                .in_set(crate::Stage::Receive),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

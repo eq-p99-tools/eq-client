@@ -83,7 +83,7 @@ impl ClientWorld {
         };
         let player = spawn.state.kind == crate::SpawnKind::Player;
         let grouped = player
-            && self.group.as_ref().is_some_and(|group| {
+            && self.group().is_some_and(|group| {
                 group
                     .members
                     .iter()
@@ -101,13 +101,12 @@ impl ClientWorld {
     /// Local transport submission or the ordered clear before its answer.
     pub(super) fn cast_pending(
         &mut self,
-        session_id: u64,
         spell_id: Option<u32>,
         gem: Option<u8>,
         now: Instant,
         changes: &mut Changes,
     ) {
-        if self.accepts_reply(session_id) && self.death.is_none() {
+        if self.connected && self.death.is_none() {
             if let Some((gem, spell)) = gem.zip(spell_id)
                 && self.player.as_ref().is_some_and(|player| {
                     player.memorized_spells.get(usize::from(gem)) == Some(&Some(spell))
@@ -124,16 +123,8 @@ impl ClientWorld {
     }
 
     /// Ends the worker's local wait for the matching pending request.
-    pub(super) fn cast_request_unconfirmed(
-        &mut self,
-        session_id: u64,
-        spell_id: u32,
-        changes: &mut Changes,
-    ) {
-        if self.accepts_reply(session_id)
-            && self.death.is_none()
-            && self.casting.pending == Some(spell_id)
-        {
+    pub(super) fn cast_request_unconfirmed(&mut self, spell_id: u32, changes: &mut Changes) {
+        if self.connected && self.death.is_none() && self.casting.pending == Some(spell_id) {
             self.casting.pending = None;
         } else {
             changes.ignored = true;
@@ -141,14 +132,8 @@ impl ClientWorld {
     }
 
     /// Keeps the worker's request context for the following own start.
-    pub(super) fn cast_late_begin(
-        &mut self,
-        session_id: u64,
-        requested_spell: u32,
-        changes: &mut Changes,
-    ) {
-        if self.accepts_reply(session_id) && self.death.is_none() && self.casting.pending.is_none()
-        {
+    pub(super) fn cast_late_begin(&mut self, requested_spell: u32, changes: &mut Changes) {
+        if self.connected && self.death.is_none() && self.casting.pending.is_none() {
             self.casting.late_begin(requested_spell);
         } else {
             changes.ignored = true;
@@ -156,14 +141,11 @@ impl ClientWorld {
     }
 
     /// Releases an identified local cast without inventing a spell result.
-    pub(super) fn release_cast_hold(&mut self, session_id: u64, spell_id: u32) -> bool {
+    pub(super) fn release_cast_hold(&mut self, spell_id: u32) -> bool {
         let Some(own_id) = self.player.as_ref().map(|player| player.spawn_id) else {
             return false;
         };
-        if !self.accepts_reply(session_id)
-            || self.death.is_some()
-            || !self.casting.release_hold(spell_id)
-        {
+        if !self.connected || self.death.is_some() || !self.casting.release_hold(spell_id) {
             return false;
         }
         if self
@@ -178,15 +160,10 @@ impl ClientWorld {
     }
 
     /// Applies the session's local release without changing buffs or cooldowns.
-    pub(super) fn song_stop_unconfirmed(
-        &mut self,
-        session_id: u64,
-        spell_id: Option<u32>,
-        changes: &mut Changes,
-    ) {
+    pub(super) fn song_stop_unconfirmed(&mut self, spell_id: Option<u32>, changes: &mut Changes) {
         let applies = match spell_id {
-            Some(spell_id) => self.release_cast_hold(session_id, spell_id),
-            None => self.accepts_reply(session_id) && self.death.is_none(),
+            Some(spell_id) => self.release_cast_hold(spell_id),
+            None => self.connected && self.death.is_none(),
         };
         if applies {
             changes.notices.push(Notice::SongStopUnconfirmed {
@@ -200,11 +177,11 @@ impl ClientWorld {
     /// The server refused the player's cast.
     pub(super) fn cast_refused(
         &self,
-        (session_id, spell_id): (u64, u32),
+        spell_id: u32,
         (reason, string_id): (&str, Option<u32>),
         changes: &mut Changes,
     ) {
-        if self.accepts_reply(session_id) && self.death.is_none() {
+        if self.connected && self.death.is_none() {
             changes.notices.push(Notice::CastRefused {
                 spell_id,
                 reason: reason.to_owned(),

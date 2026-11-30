@@ -289,7 +289,7 @@ fn native_filter_roles_use_actor_class_and_either_group_endpoint() {
     world.player.as_mut().unwrap().class = Some(1);
     world.zone.spawns.get_mut(&6).unwrap().state.class = Some(1);
     world.zone.spawns.get_mut(&5).unwrap().state.kind = SpawnKind::Player;
-    world.group = Some(Group {
+    world.groups.list(Group {
         members: vec!["A_RAT".into()],
         ..Group::default()
     });

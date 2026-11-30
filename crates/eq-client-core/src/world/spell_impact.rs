@@ -165,7 +165,7 @@ impl ClientWorld {
 
     fn impact_grouped(&self, actor: &Actor<'_>) -> bool {
         actor.kind == SpawnKind::Player
-            && self.group.as_ref().is_some_and(|group| {
+            && self.group().is_some_and(|group| {
                 group
                     .members
                     .iter()

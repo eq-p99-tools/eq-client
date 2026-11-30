@@ -410,13 +410,12 @@ impl super::ClientWorld {
     /// unread, so nothing more prints there.
     pub(super) fn hazard_reported(
         &mut self,
-        session_id: u64,
         hazard: crate::hazards::Hazard,
         amount: u32,
         record: bool,
         changes: &mut super::Changes,
     ) {
-        if self.session_id != Some(session_id) || !prints_hazard_lines(self.generation) {
+        if !prints_hazard_lines(self.generation) {
             changes.ignored = true;
             return;
         }
@@ -453,14 +452,12 @@ impl super::ClientWorld {
     /// of a newer local choice still waiting in the command queue.
     pub(super) fn target_updated(
         &mut self,
-        session_id: u64,
         request_id: u64,
         state: eq_network_game::targets::TargetState,
         server_selected: bool,
         changes: &mut super::Changes,
     ) {
         if !self.target.accepts_updates
-            || self.session_id != Some(session_id)
             || self.is_dead()
             || self.pending_transfer.is_some()
             || request_id > self.target_sequence
@@ -518,12 +515,12 @@ impl super::ClientWorld {
     /// cleared display against a still-selected session recipient.
     pub(super) fn target_refused(
         &mut self,
-        (session_id, request_id, spawn_id): (u64, u64, Option<u16>),
+        (request_id, spawn_id): (u64, Option<u16>),
         state: Option<eq_network_game::targets::TargetState>,
         reason: &str,
         changes: &mut super::Changes,
     ) {
-        if !self.accepts_reply(session_id)
+        if !self.connected
             || self.is_dead()
             || self.pending_transfer.is_some()
             || self.target.request_id != request_id
@@ -534,7 +531,7 @@ impl super::ClientWorld {
             return;
         }
         if let Some(state) = state {
-            self.target_updated(session_id, request_id, state, true, changes);
+            self.target_updated(request_id, state, true, changes);
         } else if let Some(state) = self.target.authority {
             // A shared gate refused before the target owner processed this
             // choice. Do not invent an advanced session request watermark.
@@ -600,11 +597,11 @@ impl super::ClientWorld {
     /// The server's word on a door the player used.
     pub(super) fn door_used(
         &self,
-        (session_id, door_id): (u64, u8),
+        door_id: u8,
         (error, string_id): (Option<&String>, Option<u32>),
         changes: &mut super::Changes,
     ) {
-        if self.accepts_reply(session_id) {
+        if self.connected {
             changes.notices.push(Notice::Door {
                 door_id,
                 error: error.cloned(),
@@ -657,12 +654,12 @@ impl super::ClientWorld {
     /// shows by leaving the ground.
     pub(super) fn object_refused(
         &mut self,
-        (session_id, drop_id): (u64, u32),
+        drop_id: u32,
         error: Option<&String>,
         changes: &mut super::Changes,
     ) {
         match error {
-            Some(error) if self.accepts_reply(session_id) => {
+            Some(error) if self.connected => {
                 if self.zone.asked_container == Some(drop_id) {
                     self.zone.asked_container = None;
                 }

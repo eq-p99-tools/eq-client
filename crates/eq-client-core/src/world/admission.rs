@@ -2,8 +2,7 @@
 //! admissions, the motion the session allows, transfers between zones, and
 //! camping.
 use super::{
-    Camp, Changes, CharacterList, ClientWorld, MotionGrant, Moved, Notice, Reply, Reset,
-    ServerList, Vitals,
+    Changes, CharacterList, ClientWorld, MotionGrant, Moved, Notice, Reset, ServerList, Vitals,
 };
 use crate::{
     CampStatus, Capability, CharacterChoice, PlayerState, WorldPosition, ZoneOffer, ZoneRejection,
@@ -70,7 +69,7 @@ impl ClientWorld {
         }
         // A character list is a fresh character-selection boundary, including
         // one reached without a camp-completion event.
-        self.forget_guild();
+        self.guild.forget();
         self.servers = None;
         self.characters = Some(CharacterList {
             connection_id,
@@ -129,16 +128,13 @@ impl ClientWorld {
         now: Instant,
     ) -> Changes {
         let roster = if self.guild_follows_transfer(player, zone_id, session_id) {
-            self.guild_members
-                .take()
-                .map(|members| (members, std::mem::take(&mut self.guild_unknown_notes)))
+            self.guild.take_roster()
         } else {
             None
         };
         let mut changes = self.reset(Reset::Entered);
-        if let Some((members, notes)) = roster {
-            self.guild_members = Some(members);
-            self.guild_unknown_notes = notes;
+        if let Some(roster) = roster {
+            self.guild.restore_roster(roster);
         }
         changes.entered = true;
         self.capabilities = capabilities.to_vec();
@@ -191,38 +187,24 @@ impl ClientWorld {
 
     /// The session granted calibrated motion, or withdrew it, for this
     /// admission.
-    pub(super) fn grant_motion(
-        &mut self,
-        session_id: u64,
-        grant: MotionGrant,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            if grant.units_per_second.is_none() {
-                self.accepted_speed_inputs = None;
-            }
-            self.motion = Some(grant);
-            changes.motion = true;
-        } else {
-            changes.ignored = true;
+    pub(super) fn grant_motion(&mut self, grant: MotionGrant, changes: &mut Changes) {
+        if grant.units_per_second.is_none() {
+            self.accepted_speed_inputs = None;
         }
+        self.motion = Some(grant);
+        changes.motion = true;
     }
 
     /// The session sent the player's own move, or refused it.
     pub(super) fn motion_sent(
         &mut self,
-        session_id: u64,
         created: Instant,
         position: WorldPosition,
         refused: Option<&String>,
         changes: &mut Changes,
     ) {
         match self.player.as_mut() {
-            Some(player)
-                if self.connected
-                    && self.session_id == Some(session_id)
-                    && self.death.is_none() =>
-            {
+            Some(player) if self.connected && self.death.is_none() => {
                 player.position = position;
                 changes.moved = Some(Moved {
                     created,
@@ -245,19 +227,10 @@ impl ClientWorld {
     }
 
     /// The server refused the transfer the player asked for.
-    pub(super) fn transfer_refused(
-        &mut self,
-        session_id: u64,
-        reason: ZoneRejection,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            self.pending_transfer = None;
-            self.connected = self.death.is_none();
-            changes.notices.push(Notice::TransferRefused(reason));
-        } else {
-            changes.ignored = true;
-        }
+    pub(super) fn transfer_refused(&mut self, reason: ZoneRejection, changes: &mut Changes) {
+        self.pending_transfer = None;
+        self.connected = self.death.is_none();
+        changes.notices.push(Notice::TransferRefused(reason));
     }
 
     /// Apply the received placement to the same admitted character only.
@@ -350,24 +323,10 @@ impl ClientWorld {
         changes.local_pad_completed = Some(completed);
     }
 
-    /// A zone line could not be crossed.
-    pub(super) fn zone_line_refused(&self, session_id: u64, reason: &str, changes: &mut Changes) {
-        if self.session_id == Some(session_id) {
-            changes
-                .notices
-                .push(Notice::ZoneLineRefused(reason.to_owned()));
-            changes.replies.push(Reply::ZoneLineRefused);
-        } else {
-            changes.ignored = true;
-        }
-    }
-
     /// Camping began, went on, or stopped; once camped, the character is
     /// gone.
     pub(super) fn camp_news(&mut self, status: &CampStatus, now: Instant) -> Changes {
-        // The camp under way keeps where it ends; one the session only now
-        // says began ends where the player last asked.
-        let to = self.camp.map_or(self.camp_to, |camp| camp.to);
+        let to = self.camping.destination();
         let outcome = match status {
             CampStatus::Camped => Some(crate::camp::CampOutcome::LogoutReply),
             CampStatus::ClosedWithoutReply => Some(crate::camp::CampOutcome::LocalDeadline),
@@ -383,39 +342,13 @@ impl ClientWorld {
                 outcome,
             };
             let mut changes = self.reset(Reset::Camped);
-            self.camped = Some(to);
-            self.camp_completion = Some(completion);
+            self.camping.completed(completion);
             if outcome != crate::camp::CampOutcome::LogoutReply {
                 changes.notices.push(Notice::Camp(status.clone()));
             }
             return changes;
         }
-        if matches!(status, CampStatus::Preparing | CampStatus::LoggingOut) {
-            self.camp_completion = None;
-        }
-        self.camp = match status {
-            CampStatus::Preparing => Some(Camp {
-                since: now,
-                logging_out: false,
-                to,
-            }),
-            // The countdown is the camp going on as it was.
-            CampStatus::Countdown { .. } => self.camp,
-            CampStatus::LoggingOut => Some(Camp {
-                since: self.camp.map_or(now, |camp| camp.since),
-                logging_out: true,
-                to,
-            }),
-            CampStatus::Abandoned { .. }
-            | CampStatus::Rejected(_)
-            | CampStatus::Camped
-            | CampStatus::ClosedWithoutReply
-            | CampStatus::ServerClosedWithoutReply => None,
-        };
-        if self.camp.is_none() {
-            // Abandoned or refused: the next camp ends where it asks.
-            self.camp_to = crate::camp::CampTo::default();
-        }
+        self.camping.apply(status, now);
         Changes {
             notices: vec![Notice::Camp(status.clone())],
             ..Changes::default()

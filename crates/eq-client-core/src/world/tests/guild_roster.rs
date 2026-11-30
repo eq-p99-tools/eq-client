@@ -134,7 +134,7 @@ fn membership_changes_and_character_admission_boundaries_forget_roster_evidence(
         game(&mut world, WorldEvent::Guild(add("Second")));
         world.reset(reset);
         assert!(world.guild_members().is_none(), "{reset:?}");
-        assert!(world.guild_unknown_notes.is_empty(), "{reset:?}");
+        assert!(world.guild.knows_every_note(), "{reset:?}");
     }
 }
 
@@ -284,7 +284,7 @@ fn transfer_evidence_does_not_cross_world_character_guild_or_destination_boundar
         }
         arrive(&mut world, player, zone_id);
         assert!(world.guild_members().is_none(), "case {case}");
-        assert!(world.guild_unknown_notes.is_empty(), "case {case}");
+        assert!(world.guild.knows_every_note(), "case {case}");
     }
 }
 
@@ -302,7 +302,7 @@ fn character_selection_clears_roster_even_without_a_camp_event() {
         },
     );
     assert!(world.guild_members().is_none());
-    assert!(world.guild_unknown_notes.is_empty());
+    assert!(world.guild.knows_every_note());
 }
 
 #[test]

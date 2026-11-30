@@ -159,6 +159,15 @@ pub(super) fn features(app: &mut App) {
         tradeskills::TradeskillsPlugin,
         training::TrainingPlugin,
     ));
+    // The systems that keep a place between two of the listing's own.
+    app.add_plugins((
+        crate::unconscious::UnconsciousPlugin,
+        crate::poison_wait::PoisonWaitPlugin,
+        crate::emotes::EmotesPlugin,
+        crate::disciplines::DisciplinesPlugin,
+        crate::cast_loot::CastLootPlugin,
+        weather::WeatherPlugin,
+    ));
 }
 
 /// Orders world reduction before scene reconciliation, then text entry before
@@ -195,8 +204,6 @@ pub(super) fn schedule(app: &mut App) {
                 receive_world(),
                 online::leave,
                 online::report_bleed_out,
-                crate::unconscious::report_hp,
-                crate::poison_wait::report,
                 login::watch,
                 online::tick,
                 select_preview::remember,
@@ -301,8 +308,6 @@ pub(super) fn schedule(app: &mut App) {
                 trade::input,
                 trade::no_drop::confirm,
                 trade::no_drop::command,
-                crate::emotes::run,
-                crate::disciplines::run,
                 speed::report,
             )
                 .chain(),
@@ -323,7 +328,7 @@ pub(super) fn schedule(app: &mut App) {
                     .chain(),
                 skinned::slash,
             ),
-            (hud::actions, crate::cast_loot::run).chain(),
+            hud::actions,
             hud::melody::melody.after(hud::actions),
             (
                 hud::hotbar::update,
@@ -410,7 +415,6 @@ pub(super) fn schedule(app: &mut App) {
                 motion::interpolate,
                 (crate::camera::fly_camera, crate::camera::look_keys).chain(),
                 (select_preview::orbit_input, orbit_camera).chain(),
-                weather::update,
                 crate::camera::show_player,
                 update_hud,
                 // Opens the give, quantity and training windows before their
@@ -745,6 +749,12 @@ mod tests {
         let mut app = crate::testing::app();
         configure_stages(&mut app);
         features(&mut app);
+        // The scene the program is built with, which the precipitation reads.
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(crate::SceneInfo {
+                zone_name: String::new(),
+            });
         let mut online = online::OnlineState::new(true);
         testing::admit(&mut online, 1, testing::player(7));
         app.insert_resource(online);

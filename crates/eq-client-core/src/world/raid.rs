@@ -12,8 +12,13 @@
 //! does it, not as the server tells a member who joins or enters a zone
 //! while the raid is locked (inferred: the line names the leader): the
 //! server's word names the leader as they lock it and the member as they
-//! enter, and the leader's own answer follows their request.
-use super::{Changes, ClientWorld, Notice, Party};
+//! enter, and the leader's own answer follows their request. [`Raids`] owns
+//! what the world keeps of raids and follows their news itself.
+use super::{
+    Changes, ClientWorld, Notice, Party,
+    group::{named, party},
+};
+use crate::PlayerState;
 use crate::{
     raid::{RaidMember, RaidRefusal, RaidUpdate},
     stamp::Admitted,
@@ -131,36 +136,43 @@ pub(super) struct RaidFlow {
     locking: Option<bool>,
 }
 
+/// What the world keeps of raids: the player's raid, the invitation that
+/// waits for their answer, and the news on the way.
+#[derive(Default)]
+pub(super) struct Raids {
+    /// The player's raid, while they are in one. The server lists it again
+    /// after each admission.
+    raid: Option<Raid>,
+    /// Who invited the player to their raid, until the player answers or is
+    /// in one; the session forgets it with the admission.
+    invitation: Option<String>,
+    /// Raid news on the way: an invitation sent or accepted, and the list
+    /// the server is sending.
+    flow: RaidFlow,
+}
+
 impl ClientWorld {
     /// The player's raid, while they are in one.
     #[must_use]
     pub const fn raid(&self) -> Option<&Raid> {
-        self.raid.as_ref()
+        self.raids.raid.as_ref()
     }
 
     /// Who invited the player to their raid, while the invitation waits for
     /// an answer.
     #[must_use]
     pub fn raid_invitation(&self) -> Option<&str> {
-        self.raid_invitation.as_deref()
+        self.raids.invitation.as_deref()
     }
 
     /// Whether the player leads their raid.
     #[must_use]
     pub fn leads_raid(&self) -> bool {
-        self.raid
+        self.raids
+            .raid
             .as_ref()
             .and_then(|raid| raid.leader.as_deref())
             .is_some_and(|leader| self.is_named(leader))
-    }
-
-    /// Who a name in raid news is: the player, or another by name.
-    fn raid_party(&self, name: &str) -> Party {
-        if self.is_named(name) {
-            Party::Player
-        } else {
-            Party::Named(name.to_owned())
-        }
     }
 
     /// A raid request the session would not send, told where it answers
@@ -181,34 +193,40 @@ impl ClientWorld {
             news.ignored = true;
         }
     }
+}
 
+impl Raids {
     /// Follows news of raids, and says what it tells the player.
-    pub(super) fn raid_news(&mut self, update: &RaidUpdate, news: &mut Changes) {
+    pub(super) fn apply(
+        &mut self,
+        update: &RaidUpdate,
+        player: Option<&PlayerState>,
+    ) -> Option<RaidNotice> {
         let notice = match update {
             RaidUpdate::Inviting { player } => {
-                self.raid_flow.inviting = true;
+                self.flow.inviting = true;
                 Some(RaidNotice::Inviting(player.clone()))
             }
             RaidUpdate::Accepting { inviter } => {
-                self.raid_invitation = None;
-                self.raid_flow.joining = true;
+                self.invitation = None;
+                self.flow.joining = true;
                 Some(RaidNotice::Accepting(inviter.clone()))
             }
             RaidUpdate::Declining { inviter } => {
-                self.raid_invitation = None;
+                self.invitation = None;
                 Some(RaidNotice::Declining(inviter.clone()))
             }
             // The server's answer says what came of it.
             RaidUpdate::Leaving => None,
             RaidUpdate::Invited { inviter } => {
-                self.raid_invitation = Some(inviter.clone());
+                self.invitation = Some(inviter.clone());
                 Some(RaidNotice::Invited(inviter.clone()))
             }
-            RaidUpdate::Created { leader } => self.raid_created(leader),
-            RaidUpdate::Added(member) => self.raid_added(member, false),
-            RaidUpdate::Listed(member) => self.raid_added(member, true),
+            RaidUpdate::Created { leader } => self.created(leader, player),
+            RaidUpdate::Added(member) => self.added(member, false, player),
+            RaidUpdate::Listed(member) => self.added(member, true, player),
             RaidUpdate::Removed { member } => {
-                let party = self.raid_party(member);
+                let party = party(player, member);
                 if party == Party::Player {
                     self.raid = None;
                 } else if let Some(raid) = self.raid.as_mut() {
@@ -225,7 +243,7 @@ impl ClientWorld {
                     .and_then(|raid| raid.leader.replace(name.clone()));
                 // The leader named again, as every list names them, says
                 // nothing.
-                (before.as_ref() != Some(name)).then(|| RaidNotice::Leader(self.raid_party(name)))
+                (before.as_ref() != Some(name)).then(|| RaidNotice::Leader(party(player, name)))
             }
             // A member moved takes their new place; one the roster does not
             // hold joins it without a word, as the session's own roster
@@ -239,12 +257,12 @@ impl ClientWorld {
                 None
             }
             RaidUpdate::Locking { locked } => {
-                self.raid_flow.locking = Some(*locked);
+                self.flow.locking = Some(*locked);
                 None
             }
             RaidUpdate::Locked { locked, by } => {
-                let asked = self.raid_flow.locking.take() == Some(*locked);
-                let named_player = self.is_named(by);
+                let asked = self.flow.locking.take() == Some(*locked);
+                let named_player = named(player, by);
                 self.raid.as_mut().and_then(|raid| {
                     let changed = raid.locked != *locked;
                     raid.locked = *locked;
@@ -257,24 +275,24 @@ impl ClientWorld {
         };
         // Being in a raid answers any invitation.
         if self.raid.is_some() {
-            self.raid_invitation = None;
+            self.invitation = None;
         }
-        news.notices.extend(notice.map(Notice::Raid));
+        notice
     }
 
     /// The player is in a raid: one they formed by inviting, one they
     /// joined, or theirs again as they enter a zone or move, whose members
     /// follow. A raid listed again as the player moves stays as locked as it
     /// was.
-    fn raid_created(&mut self, leader: &str) -> Option<RaidNotice> {
+    fn created(&mut self, leader: &str, player: Option<&PlayerState>) -> Option<RaidNotice> {
         let locked = self.raid.as_ref().is_some_and(|raid| raid.locked);
         self.raid = Some(Raid {
             leader: Some(leader.to_owned()),
             members: Vec::new(),
             locked,
         });
-        let flow = std::mem::take(&mut self.raid_flow);
-        if flow.inviting && self.is_named(leader) {
+        let flow = std::mem::take(&mut self.flow);
+        if flow.inviting && named(player, leader) {
             return Some(RaidNotice::Formed);
         }
         flow.joining.then_some(RaidNotice::Joined(Party::Player))
@@ -282,8 +300,13 @@ impl ClientWorld {
 
     /// A member in the player's raid: one who joined, or one the server
     /// lists, who says nothing.
-    fn raid_added(&mut self, member: &RaidMember, listing: bool) -> Option<RaidNotice> {
-        let party = self.raid_party(&member.name);
+    fn added(
+        &mut self,
+        member: &RaidMember,
+        listing: bool,
+        player: Option<&PlayerState>,
+    ) -> Option<RaidNotice> {
+        let party = party(player, &member.name);
         let members = &mut self.raid.get_or_insert_with(Raid::default).members;
         let known = members.iter().position(|known| known.name == member.name);
         match known {
@@ -291,5 +314,10 @@ impl ClientWorld {
             None => members.push(member.clone()),
         }
         (known.is_none() && !listing && party != Party::Player).then_some(RaidNotice::Joined(party))
+    }
+
+    /// Forgets the raid, its invitation and the news on the way.
+    pub(super) fn forget(&mut self) {
+        *self = Self::default();
     }
 }

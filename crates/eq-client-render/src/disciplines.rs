@@ -360,5 +360,20 @@ pub(crate) fn detail(world: &ClientWorld, names: &SpellNames, spell: u32, now: I
     format!("{name}\n{status}")
 }
 
+/// Registers the use of a discipline, between the emotes and the run speed
+/// report in the frame's input.
+pub(crate) struct DisciplinesPlugin;
+
+impl Plugin for DisciplinesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            run.after(crate::emotes::run)
+                .before(crate::speed::report)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;
