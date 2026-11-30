@@ -250,5 +250,20 @@ pub(crate) fn answer(
     said.typed(LINE_TYPE)
 }
 
+/// A surname waiting on its question, without the system that asks.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Pending>();
+}
+
+/// Registers `/surname`: its line, or its question.
+pub(crate) struct SurnamePlugin;
+
+impl Plugin for SurnamePlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(Update, command.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests;

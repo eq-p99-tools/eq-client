@@ -488,6 +488,30 @@ pub(crate) fn commands(
     }
 }
 
+/// The guild's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Invitations>()
+        .init_resource::<management::State>();
+}
+
+/// Registers the guild: invitations, the chat's guild commands, and the roster
+/// window with its management buttons.
+pub(crate) struct GuildPlugin;
+
+impl Plugin for GuildPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                (invitations, commands, management::input).in_set(crate::Slot::Answers),
+                roster::window.in_set(crate::Slot::Frames),
+                (roster::fill, management::present).in_set(crate::Slot::Fill),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{command as command_for, *};

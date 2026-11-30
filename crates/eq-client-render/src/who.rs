@@ -3,7 +3,7 @@
 //! name, race, guild and zone. `/who all` lists what the world answered; a
 //! plain `/who` lists the zone's players from what the client knows.
 use super::{chat::Said, hud::messages::Messages};
-use bevy::prelude::{Res, ResMut};
+use bevy::prelude::{App, IntoScheduleConfigs, Plugin, Res, ResMut, Update};
 use eq_client_core::{
     classes::{class_name, title_string},
     listing::Anonymity,
@@ -201,6 +201,15 @@ pub(super) fn zone_list(
         messages.as_deref().unwrap_or(&empty),
     ) {
         chat.history.push(super::chat::system_line(line));
+    }
+}
+
+/// Registers `/who`: the zone's own list, printed when the chat asks.
+pub(crate) struct WhoPlugin;
+
+impl Plugin for WhoPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, zone_list.in_set(crate::Slot::Answers));
     }
 }
 

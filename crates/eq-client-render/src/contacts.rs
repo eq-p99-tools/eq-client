@@ -336,6 +336,25 @@ fn save(store: &mut Store, contacts: &Contacts) {
     store.save(name, contacts.text(), Instant::now());
 }
 
+/// The contact lists' files, without their systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Files>();
+}
+
+/// Registers the friends, ignore and reply lists: their commands, then their
+/// files.
+pub(crate) struct ContactsPlugin;
+
+impl Plugin for ContactsPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (answers, persist).chain().in_set(crate::Slot::Answers),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -61,6 +61,16 @@ pub(super) fn window(
     *had = wanted;
 }
 
+/// Registers the group window: it opens with a group or an invitation, and
+/// Follow joins.
+pub(crate) struct GroupPlugin;
+
+impl Plugin for GroupPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (window, join).in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::windows::WindowId;

@@ -25,6 +25,7 @@
 //! they keep this client's own words.
 use super::chat::Said;
 use super::hud::messages::Messages;
+use bevy::prelude::{App, IntoScheduleConfigs, Plugin, Update};
 use eq_client_core::reports::ReportCommand;
 use eq_client_core::{
     Capability, ClientCommand, GameDialect,
@@ -342,6 +343,16 @@ fn command(asked: &Asked, world: &ClientWorld, stamp: crate::outbox::Stamp) -> C
                 },
             }))
         }
+    }
+}
+
+/// Registers the lines the report commands print. The report windows keep
+/// their place in the frame's listing, since they also read typing.
+pub(crate) struct ReportsPlugin;
+
+impl Plugin for ReportsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, say.in_set(crate::Slot::Answers));
     }
 }
 

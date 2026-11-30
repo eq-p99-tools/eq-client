@@ -499,5 +499,15 @@ pub(super) fn assist_named(
     }
 }
 
+/// Registers the answers to `/yell`, `/stopcast`, `/duel` and `/assist`, plain
+/// or with a name.
+pub(crate) struct SlashPlugin;
+
+impl Plugin for SlashPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (answers, assist_named).in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests;

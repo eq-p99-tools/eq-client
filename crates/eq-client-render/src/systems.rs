@@ -41,7 +41,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<buffs::BuffPress>()
         .init_resource::<hud::action_bar::ActionRequests>()
         .init_resource::<combat::CombatState>()
-        .init_resource::<crate::corpses::HiddenCorpses>()
         .init_resource::<combat_text::CombatText>()
         .init_resource::<weather::Field>()
         .init_resource::<crate::breath::State>()
@@ -54,13 +53,9 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<hud::hotbar::Files>()
         .init_resource::<hud::hotbar::scripts::Runs>()
         .init_resource::<crate::script::RunControl>()
-        .init_resource::<contacts::Files>()
         .init_resource::<abilities::Choices>()
         .init_resource::<abilities::choices::Files>()
         .init_resource::<abilities::picker::Picker>()
-        .init_resource::<guild::Invitations>()
-        .init_resource::<guild::management::State>()
-        .init_resource::<surname::Pending>()
         .init_resource::<crate::socials::State>()
         .init_resource::<hud::hotbar::carry::Presses>()
         .init_resource::<target::ScenePointer>()
@@ -121,14 +116,43 @@ pub(super) fn init_presentation(app: &mut App) {
 
 /// The state of every feature that registers itself as a plugin. The tests
 /// of the windows start from this state without the features' systems.
-const FEATURE_STATE: [fn(&mut App); 3] = [raid::state, reading::state, training::state];
+const FEATURE_STATE: [fn(&mut App); 7] = [
+    contacts::state,
+    crate::corpses::state,
+    guild::state,
+    raid::state,
+    reading::state,
+    surname::state,
+    training::state,
+];
 
 /// The features that register themselves: each adds its systems to the
 /// [`Slot`]s of the frame instead of the listing in [`schedule`].
 pub(super) fn features(app: &mut App) {
+    // The commands the chat notes, in the order the listing held them.
     app.add_plugins((
+        who::WhoPlugin,
+        whereabouts::WhereaboutsPlugin,
+        crate::motd::MotdPlugin,
+        crate::reports::ReportsPlugin,
+        crate::fastdrop::FastdropPlugin,
+        crate::slash::SlashPlugin,
+        crate::shield::ShieldPlugin,
+        crate::corpses::CorpsesPlugin,
+        crate::chat_channels::ChatChannelsPlugin,
+        crate::languages::LanguagesPlugin,
+        contacts::ContactsPlugin,
+        sharing::SharingPlugin,
+        surname::SurnamePlugin,
+    ));
+    // The windows.
+    app.add_plugins((
+        give::GivePlugin,
+        group::GroupPlugin,
+        guild::GuildPlugin,
         raid::RaidPlugin,
         reading::ReadingPlugin,
+        skills::SkillsPlugin,
         tracking::TrackingPlugin,
         tradeskills::TradeskillsPlugin,
         training::TrainingPlugin,
@@ -269,10 +293,6 @@ pub(super) fn schedule(app: &mut App) {
             )
                 .chain(),
             (
-                who::zone_list,
-                whereabouts::answers,
-                crate::motd::answers,
-                crate::reports::say,
                 (
                     crate::report_windows::open,
                     crate::report_windows::buttons,
@@ -280,35 +300,9 @@ pub(super) fn schedule(app: &mut App) {
                     crate::report_windows::show,
                 )
                     .chain(),
-                crate::fastdrop::answers.before(inventory::ground_drop::input),
-                crate::slash::answers,
-                crate::slash::assist_named,
-                crate::shield::answer,
-                crate::corpses::run,
                 inventory::auto::run,
-                (
-                    crate::chat_channels::answers,
-                    crate::chat_channels::autojoin,
-                    crate::chat_channels::general::reconcile,
-                )
-                    .chain(),
-                (
-                    crate::languages::command,
-                    crate::languages::speak,
-                    crate::languages::away,
-                )
-                    .chain(),
-                (contacts::answers, contacts::persist).chain(),
                 abilities::choices::persist,
-                (
-                    guild::invitations,
-                    guild::commands,
-                    guild::management::input,
-                    sharing::commands,
-                    surname::command,
-                ),
                 pet::window,
-                (group::window, group::join),
             )
                 .in_set(Slot::Answers),
             (combat::input, combat::idle_swings).chain(),
@@ -323,8 +317,6 @@ pub(super) fn schedule(app: &mut App) {
             )
                 .chain(),
             (
-                give::buttons,
-                give::inspect_theirs,
                 // Consume the drop answer in the click's frame, including
                 // the last input of an unfocused script.
                 (confirm::buttons, inventory::ground_drop::input).chain(),
@@ -445,7 +437,6 @@ pub(super) fn schedule(app: &mut App) {
                 // Opens the give, quantity and training windows before their
                 // frames are drawn.
                 (
-                    give::window,
                     skinned::quantity,
                     (pet::say_pet_target, crate::targeted::say),
                     (translocate::decline_unasked, confirm::window).chain(),
@@ -491,7 +482,6 @@ pub(super) fn schedule(app: &mut App) {
                 (
                     skinned::frames,
                     abilities::picker::frame,
-                    guild::roster::window,
                     crate::combat_abilities::window,
                     crate::purchases::window,
                 )
@@ -542,13 +532,7 @@ pub(super) fn schedule(app: &mut App) {
                         skinned::show_choices,
                         (skinned::fill_lists, skinned::option_lists::update).chain(),
                         abilities::picker::fill,
-                        skills::fill,
-                        (
-                            guild::roster::fill,
-                            guild::management::present,
-                            crate::combat_abilities::fill,
-                            crate::purchases::fill,
-                        ),
+                        (crate::combat_abilities::fill, crate::purchases::fill),
                         confirm::show,
                         (
                             map::draw,

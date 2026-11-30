@@ -298,6 +298,21 @@ fn saved_autojoin(
     )
 }
 
+/// Registers the chat channels: their commands, the `/autojoin` list and the
+/// automatic General channel, in that order.
+pub(crate) struct ChatChannelsPlugin;
+
+impl Plugin for ChatChannelsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (answers, autojoin, general::reconcile)
+                .chain()
+                .in_set(crate::Slot::Answers),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

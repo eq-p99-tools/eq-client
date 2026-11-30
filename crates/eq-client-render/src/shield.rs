@@ -183,5 +183,14 @@ pub(super) fn answer(
     }
 }
 
+/// Registers the answer to `/shield`.
+pub(crate) struct ShieldPlugin;
+
+impl Plugin for ShieldPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, answer.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests;

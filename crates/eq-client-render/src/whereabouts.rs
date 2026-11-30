@@ -318,6 +318,16 @@ pub(super) fn answers(
     }
 }
 
+/// Registers the answers to `/loc`, `/time`, `/charinfo`, `/guildstatus` and
+/// `/played`.
+pub(crate) struct WhereaboutsPlugin;
+
+impl Plugin for WhereaboutsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, answers.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

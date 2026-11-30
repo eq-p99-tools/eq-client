@@ -141,6 +141,15 @@ pub(crate) fn commands(
     }
 }
 
+/// Registers the sharing commands the chat notes.
+pub(crate) struct SharingPlugin;
+
+impl Plugin for SharingPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, commands.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

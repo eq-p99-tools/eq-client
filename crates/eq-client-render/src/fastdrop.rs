@@ -56,5 +56,19 @@ pub(super) fn answers(
         .push(crate::chat::system_line(said.typed(0x111)));
 }
 
+/// Registers the answer to `/fastdrop`, ahead of the ground drop it rules.
+pub(crate) struct FastdropPlugin;
+
+impl Plugin for FastdropPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            answers
+                .in_set(crate::Slot::Answers)
+                .before(crate::inventory::ground_drop::input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;
