@@ -18,6 +18,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_assets::regions::Medium;
+use eq_client_core::hazards::HazardCommand;
 use eq_client_core::{
     Capability, ClientCommand, GameDialect, PlayerState,
     breath::{Air, Breath, Sample, titanium_capacity, water_breathing_race},
@@ -281,15 +282,16 @@ pub(super) fn update(
         let Some((revision, player)) = world.liquid_hazard_revision().zip(world.player()) else {
             return;
         };
-        let _ = outbox.post(world, |stamp| ClientCommand::LiquidDamage {
-            session_id: stamp.session_id,
-            hazard,
-            amount,
-            observation: LiquidObservation {
-                revision,
-                position: player.position,
-                sampled_at: now,
-            },
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Hazard(stamp.on(HazardCommand::Liquid {
+                hazard,
+                amount,
+                observation: LiquidObservation {
+                    revision,
+                    position: player.position,
+                    sampled_at: now,
+                },
+            }))
         });
     };
     if let Some(amount) = state.air.advance(

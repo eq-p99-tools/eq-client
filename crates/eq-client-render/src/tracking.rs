@@ -22,6 +22,7 @@ use crate::{
     windows::{self, Shown, WindowId},
 };
 use bevy::prelude::*;
+use eq_client_core::abilities::SkillCommand;
 use eq_client_core::{
     ClientCommand,
     combat::ConColor,
@@ -351,9 +352,10 @@ pub(crate) fn buttons(
     // The session sends the stop only while following, as the program
     // stops only an active tracking.
     if stop.any() {
-        let _ = outbox.post(online.world(), |stamp| ClientCommand::Track {
-            session_id: stamp.session_id,
-            action: TrackAction::Stop,
+        let _ = outbox.post(online.world(), |stamp| {
+            ClientCommand::Skill(stamp.on(SkillCommand::Track {
+                action: TrackAction::Stop,
+            }))
         });
         online.close_track_window();
     }
@@ -367,9 +369,10 @@ pub(crate) fn buttons(
     if track.any()
         && let Some(spawn_id) = online.world().track_window().selected
     {
-        let _ = outbox.post(online.world(), |stamp| ClientCommand::Track {
-            session_id: stamp.session_id,
-            action: TrackAction::Follow(spawn_id),
+        let _ = outbox.post(online.world(), |stamp| {
+            ClientCommand::Skill(stamp.on(SkillCommand::Track {
+                action: TrackAction::Follow(spawn_id),
+            }))
         });
     }
 }
@@ -541,6 +544,7 @@ pub(crate) fn frame(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         WorldEvent,
         tracking::{Tracked, TrackingUpdate},
@@ -934,10 +938,13 @@ mod tests {
         crate::clicks::testing::click(&mut app, cancel);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Track {
-                action: TrackAction::Stop,
+            Ok(ClientCommand::Skill(Stamped {
+                command: SkillCommand::Track {
+                    action: TrackAction::Stop,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         assert!(
             !app.world()
@@ -986,10 +993,13 @@ mod tests {
         crate::clicks::testing::click(&mut app, button);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Track {
-                action: TrackAction::Follow(30),
+            Ok(ClientCommand::Skill(Stamped {
+                command: SkillCommand::Track {
+                    action: TrackAction::Follow(30),
+                    ..
+                },
                 ..
-            })
+            }))
         ));
     }
 }

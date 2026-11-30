@@ -74,6 +74,7 @@ pub use eq_network_game::group;
 pub use eq_network_game::guild;
 pub use eq_network_game::hazards;
 pub use eq_network_game::inventory;
+pub use eq_network_game::items;
 pub use eq_network_game::knights;
 pub use eq_network_game::listing;
 pub use eq_network_game::loot;

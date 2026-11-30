@@ -2,6 +2,7 @@
 use super::{online::OnlineState, outbox::Outbox};
 use crate::theme::{self, Size};
 use bevy::prelude::*;
+use eq_client_core::items::ItemCommand;
 use eq_client_core::{ClientCommand, ItemDetails, ItemLink, qol::Fix};
 use std::{
     collections::BTreeMap,
@@ -108,9 +109,10 @@ impl ItemState {
             return Err("Wait for the current item inspection");
         }
         outbox
-            .try_post(world, |stamp| ClientCommand::InspectItem {
-                session_id: stamp.session_id,
-                link_body: link.body.clone(),
+            .try_post(world, |stamp| {
+                ClientCommand::Item(stamp.on(ItemCommand::InspectLink {
+                    link_body: link.body.clone(),
+                }))
             })
             .map_err(crate::outbox::Refusal::text)?;
         debug!("Item inspection requested: ID {}", link.item_id);
@@ -672,6 +674,7 @@ pub(super) fn scroll(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamped;
 
     fn item(id: u32) -> ItemDetails {
         let mut item = crate::preview::items()[0].details.clone();
@@ -775,7 +778,7 @@ mod tests {
         state.pending.as_mut().unwrap().since -= Duration::from_secs(9);
         state.inspect_link(&other, &online, &sender).unwrap();
         assert!(
-            matches!(receiver.try_recv(), Ok(ClientCommand::InspectItem { link_body, .. }) if link_body == other.body)
+            matches!(receiver.try_recv(), Ok(ClientCommand::Item(Stamped { command: ItemCommand::InspectLink { link_body, .. }, .. })) if link_body == other.body)
         );
     }
 
@@ -928,12 +931,12 @@ mod tests {
             ))
             .id();
         crate::clicks::testing::click(&mut app, link);
+        let ClientCommand::Item(Stamped { stamp, command }) = receiver.try_recv().unwrap() else {
+            panic!("expected the link's inspection");
+        };
         assert_eq!(
-            receiver.try_recv().unwrap(),
-            ClientCommand::InspectItem {
-                session_id: 77,
-                link_body: body
-            }
+            (stamp.session_id, command),
+            (77, ItemCommand::InspectLink { link_body: body })
         );
         assert_eq!(
             app.world()

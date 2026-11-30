@@ -9,6 +9,7 @@
 use crate::{online::OnlineState, outbox::Outbox, theme};
 use bevy::prelude::*;
 use eq_client_core::CastCommand;
+use eq_client_core::abilities::SkillCommand;
 use eq_client_core::{
     ClientCommand, abilities::Ability, hotbar::Binding, knights::KnightAbility, world::ClientWorld,
 };
@@ -70,12 +71,12 @@ pub(crate) fn use_ability(
     outbox: &Outbox,
     in_liquid: bool,
 ) {
-    let _ = outbox.post(online.world(), |stamp| ClientCommand::UseAbility {
-        session_id: stamp.session_id,
-        ability,
-        target: online.world().target_intent(),
-        in_liquid,
-        created: stamp.created,
+    let _ = outbox.post(online.world(), |stamp| {
+        ClientCommand::Skill(stamp.on(SkillCommand::Use {
+            ability,
+            target: online.world().target_intent(),
+            in_liquid,
+        }))
     });
 }
 
@@ -309,10 +310,13 @@ mod tests {
         run(&mut app, "7");
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::UseAbility {
-                ability: Ability::Kick,
+            Ok(ClientCommand::Skill(Stamped {
+                command: SkillCommand::Use {
+                    ability: Ability::Kick,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         assert!(received.try_recv().is_err());
         // A button chosen empty (the program's -1): no line, no send, no
@@ -507,7 +511,7 @@ mod tests {
             assert_eq!(online.world().target().selected, spawn_id);
             use_ability(Ability::Taunt, &online, &outbox, false);
             assert!(matches!(receive.try_recv().unwrap(),
-                ClientCommand::UseAbility { target: Some(actual), .. } if actual == target));
+                ClientCommand::Skill(Stamped { command: SkillCommand::Use { target: Some(actual), .. }, .. }) if actual == target));
             assert!(
                 receive.try_recv().is_err(),
                 "incoming projection never sends a target request"
@@ -528,7 +532,10 @@ mod tests {
         use_ability(Ability::Taunt, &online, &outbox, false);
         assert!(matches!(
             receive.try_recv().unwrap(),
-            ClientCommand::UseAbility { target: None, .. }
+            ClientCommand::Skill(Stamped {
+                command: SkillCommand::Use { target: None, .. },
+                ..
+            })
         ));
         assert_eq!(online.world().target().selected, Some(42));
         assert!(!online.world().target().sent);
@@ -543,6 +550,6 @@ mod tests {
         );
         use_ability(Ability::Taunt, &online, &outbox, false);
         assert!(matches!(receive.try_recv().unwrap(),
-            ClientCommand::UseAbility { target: Some(actual), .. } if actual == target));
+            ClientCommand::Skill(Stamped { command: SkillCommand::Use { target: Some(actual), .. }, .. }) if actual == target));
     }
 }

@@ -5,6 +5,7 @@ use crate::{
     outbox::{Outbox, Refusal},
     windows::{Shown, WindowId},
 };
+use eq_client_core::items::ItemCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, books::Book};
 use eq_client_core::{poisons::PoisonCommand, stamp::Stamp, stamp::Stamped};
 
@@ -61,12 +62,7 @@ fn reading_click_posts_the_current_slot_without_inventing_text_or_opening_a_wind
     click(&online, &sender, &mut shown);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::ReadItem {
-            session_id: 7,
-            selection,
-            revision,
-            ..
-        } if revision == before.revision() && selection.slot() == InventorySlot(23)
+        ClientCommand::Item(Stamped { stamp: Stamp { session_id: 7, .. }, command: ItemCommand::Read { selection, revision, .. } }) if revision == before.revision() && selection.slot() == InventorySlot(23)
     ));
     assert!(rx.try_recv().is_err());
     assert_eq!(sender.take_refused(), []);

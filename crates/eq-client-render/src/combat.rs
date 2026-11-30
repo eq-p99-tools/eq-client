@@ -3,6 +3,7 @@
 //! The server decides every outcome; this module only sends explicit requests for
 //! the current target and prints what the server reports.
 use bevy::prelude::*;
+use eq_client_core::chat::ChatCommand;
 use eq_client_core::combat::CombatCommand;
 use eq_client_core::{
     ClientCommand, OutboundChat, PostureState,
@@ -403,10 +404,11 @@ pub(super) fn input(
         );
         // A hail is a say, in the active window's tongue (read R49-4 (b)).
         let tongue = outbox.tongue(world);
-        let _ = outbox.post(world, |stamp| ClientCommand::SendChatInAdmission {
-            session_id: stamp.session_id,
-            message: OutboundChat::Say(text),
-            tongue,
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+                message: OutboundChat::Say(text),
+                tongue,
+            }))
         });
     }
     let bar_attack = super::hud::hotbar::requested(&keys, &bindings, &bar_clicks)

@@ -11,6 +11,7 @@ use eq_client_core::{
     WorldEvent,
     popups::{Popup, PopupOffer},
 };
+use eq_client_core::{confirmations::AnswerCommand, stamp::Stamp, stamp::Stamped};
 
 fn receive(app: &mut App, serial: u64) {
     crate::online::testing::news(
@@ -264,12 +265,14 @@ fn server_dialog_chrome_moves_resizes_and_preserves_offer_content() {
     pointer(&mut app, Vec2::new(650.0, 450.0), Some(false));
     assert!(matches!(
         receiver.try_recv().unwrap(),
-        eq_client_core::ClientCommand::RespondToPopup {
-            session_id: 5,
-            serial: 10,
-            action: eq_client_core::popups::PopupAction::Dismiss,
-            ..
-        }
+        eq_client_core::ClientCommand::Answer(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: AnswerCommand::Popup {
+                serial: 10,
+                action: eq_client_core::popups::PopupAction::Dismiss,
+                ..
+            }
+        })
     ));
     crate::online::testing::news(
         &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),

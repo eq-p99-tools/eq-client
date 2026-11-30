@@ -1,7 +1,7 @@
 //! Admission-scoped stock Titanium point-purchase facts.
 pub use eq_network_game::purchases::{
-    ADVENTURE_MERCHANT_CLASS, Action, AdventureCatalog, AdventureOffer, AdventurePoints, Update,
-    leadership_cost, leadership_prerequisite,
+    ADVENTURE_MERCHANT_CLASS, Action, AdventureCatalog, AdventureOffer, AdventurePoints,
+    PurchaseCommand, Update, leadership_cost, leadership_prerequisite,
 };
 
 /// Point balances, offers, ranks and outcomes for the active admission.

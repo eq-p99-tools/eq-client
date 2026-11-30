@@ -7,6 +7,7 @@ mod movement_reports;
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
 use eq_client_core::PostureCommand;
+use eq_client_core::control::VitalsCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamp};
 use eq_client_core::{
@@ -937,10 +938,7 @@ pub(super) fn report_bleed_out(mut state: ResMut<OnlineState>, outbox: Res<super
     let Some(stamp) = outbox.peek(&state.world) else {
         return;
     };
-    let command = eq_client_core::ClientCommand::BledOut {
-        session_id: stamp.session_id,
-        created: stamp.created,
-    };
+    let command = eq_client_core::ClientCommand::Vitals(stamp.on(VitalsCommand::BledOut));
     if outbox.tell(&state.world, command) {
         let hp = state.world.take_bled_out();
         debug!(?hp, "Reported that the player bled out");
@@ -2167,7 +2165,13 @@ mod tests {
         app.update();
         let sent: Vec<_> = queue.try_iter().collect();
         assert!(
-            matches!(sent[..], [ClientCommand::BledOut { session_id: 1, .. }]),
+            matches!(
+                sent[..],
+                [ClientCommand::Vitals(Stamped {
+                    stamp: Stamp { session_id: 1, .. },
+                    command: VitalsCommand::BledOut
+                })]
+            ),
             "{sent:?}"
         );
         assert_eq!(

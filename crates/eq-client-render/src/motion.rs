@@ -75,6 +75,7 @@ use eq_client_assets::{
 };
 use eq_client_core::PostureCommand;
 use eq_client_core::ZoningCommand;
+use eq_client_core::hazards::HazardCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
     Capability, ClientCommand, DiagonalAlong, DiagonalRates, GroundedDiagonal, HeadingUpdate,
@@ -5911,12 +5912,11 @@ fn report_fall(
     let told = wanted
         && outbox.tell(
             world,
-            ClientCommand::EnvironmentalDamage {
-                session_id: stamp.session_id,
+            ClientCommand::Hazard(stamp.on(HazardCommand::Environmental {
                 hazard: Hazard::Falling,
                 amount: cost.damage,
                 safe_fall: cost.safe_fall,
-            },
+            })),
         );
     debug!(
         damage = cost.damage,
@@ -15682,18 +15682,33 @@ pub(super) mod tests {
     }
 
     /// The damage the landing sample reported, after the sample itself.
-    fn reported(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) -> Option<ClientCommand> {
+    fn reported(
+        app: &mut App,
+        receiver: &mpsc::Receiver<ClientCommand>,
+    ) -> Option<(u64, HazardCommand)> {
         app.update();
         take_landing_report(receiver)
     }
 
-    fn take_landing_report(receiver: &mpsc::Receiver<ClientCommand>) -> Option<ClientCommand> {
+    /// The damage reported after the landing's sample, with its admission.
+    /// A stamp's time is the moment of the report, so it is left out.
+    fn take_landing_report(
+        receiver: &mpsc::Receiver<ClientCommand>,
+    ) -> Option<(u64, HazardCommand)> {
         let ClientCommand::Move(request) = receiver.try_recv().unwrap() else {
             panic!("expected the landing sample")
         };
         // On the floor, three units under the player's position.
         assert!((request.position.z - 3.0).abs() < 0.001, "{request:?}");
-        receiver.try_recv().ok()
+        receiver.try_recv().ok().map(damage)
+    }
+
+    /// A damage report's admission and damage.
+    fn damage(command: ClientCommand) -> (u64, HazardCommand) {
+        match command {
+            ClientCommand::Hazard(Stamped { stamp, command }) => (stamp.session_id, command),
+            other => panic!("expected a damage report: {other:?}"),
+        }
     }
 
     #[test]
@@ -15712,12 +15727,14 @@ pub(super) mod tests {
             let (mut app, receiver) = landing(safe_fall, all.clone());
             assert_eq!(
                 reported(&mut app, &receiver),
-                Some(ClientCommand::EnvironmentalDamage {
-                    session_id: 11,
-                    hazard: Hazard::Falling,
-                    amount,
-                    safe_fall: used,
-                }),
+                Some((
+                    11,
+                    HazardCommand::Environmental {
+                        hazard: Hazard::Falling,
+                        amount,
+                        safe_fall: used
+                    }
+                )),
                 "{safe_fall:?}"
             );
             // The landing is reported once; the next sample only stops.
@@ -15805,12 +15822,14 @@ pub(super) mod tests {
             ));
             assert_eq!(
                 take_landing_report(&receiver),
-                amount.map(|amount| ClientCommand::EnvironmentalDamage {
-                    session_id: 11,
-                    hazard: Hazard::Falling,
-                    amount,
-                    safe_fall: true,
-                })
+                amount.map(|amount| (
+                    11,
+                    HazardCommand::Environmental {
+                        hazard: Hazard::Falling,
+                        amount,
+                        safe_fall: true
+                    }
+                ))
             );
             assert!(receiver.try_recv().is_err());
             let chat = app.world().resource::<crate::chat::ChatState>();
@@ -16179,13 +16198,15 @@ pub(super) mod tests {
         ready(&mut app);
         app.update();
         assert_eq!(
-            receiver.try_recv().ok(),
-            Some(ClientCommand::EnvironmentalDamage {
-                session_id: 11,
-                hazard: Hazard::Falling,
-                amount: 89,
-                safe_fall: false,
-            })
+            receiver.try_recv().ok().map(damage),
+            Some((
+                11,
+                HazardCommand::Environmental {
+                    hazard: Hazard::Falling,
+                    amount: 89,
+                    safe_fall: false
+                }
+            ))
         );
         assert!(matches!(receiver.try_recv(), Ok(ClientCommand::Move(_))));
         assert!(receiver.try_recv().is_err());

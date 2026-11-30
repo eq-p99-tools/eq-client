@@ -3,6 +3,7 @@
 //! names the caster, and Yes or No answers it. On Yes the server moves the
 //! player to the corpse as it moves them anywhere.
 use crate::{online::OnlineState, outbox::Outbox};
+use eq_client_core::confirmations::AnswerCommand;
 use eq_client_core::{ClientCommand, confirmations::ConsentId, world::ClientWorld};
 
 /// The installed client's question for a resurrection, with the caster's
@@ -27,10 +28,8 @@ pub(crate) fn question(
 /// Answers the offer waiting, Yes (true) or No.
 pub(crate) fn answer(online: &mut OnlineState, outbox: &Outbox, offer_id: ConsentId, accept: bool) {
     let sent = outbox
-        .post(online.world(), |stamp| ClientCommand::AnswerResurrection {
-            session_id: stamp.session_id,
-            offer_id,
-            accept,
+        .post(online.world(), |stamp| {
+            ClientCommand::Answer(stamp.on(AnswerCommand::Resurrection { offer_id, accept }))
         })
         .is_ok();
     if sent {

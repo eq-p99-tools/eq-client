@@ -6,6 +6,7 @@ use eq_client_core::{
     boats::{ControlState, Intent, Request, Vessel},
     movement::{CarrierSample, CollisionWorld},
 };
+use eq_client_core::{boats::BoatCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 /// Retry unanswered withdrawals locally; queue acceptance is not settlement.
@@ -133,11 +134,7 @@ pub(super) fn update(
         };
         let _ = outbox.send(
             world,
-            ClientCommand::BoatControl {
-                session_id: stamp.session_id,
-                created: stamp.created,
-                request,
-            },
+            ClientCommand::Boat(stamp.on(BoatCommand::Control { request })),
         );
     }
     if let Some(boat) = chat.boat_interacted.take() {
@@ -152,11 +149,7 @@ pub(super) fn update(
         if let Some(request) = request {
             let _ = outbox.send(
                 world,
-                ClientCommand::BoatControl {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                    request,
-                },
+                ClientCommand::Boat(stamp.on(BoatCommand::Control { request })),
             );
         }
     }
@@ -179,11 +172,15 @@ pub(super) fn update(
             && outbox
                 .send(
                     world,
-                    ClientCommand::BoatControl {
-                        session_id: stamp.session_id,
-                        created: now,
-                        request: Request::Support(support.map(|(sample, _)| sample)),
-                    },
+                    ClientCommand::Boat(
+                        Stamp {
+                            session_id: stamp.session_id,
+                            created: now,
+                        }
+                        .on(BoatCommand::Control {
+                            request: Request::Support(support.map(|(sample, _)| sample)),
+                        }),
+                    ),
                 )
                 .is_ok()
         {
@@ -198,6 +195,7 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamped;
 
     #[test]
     fn only_explicit_boat_acquire_and_release_become_intents() {
@@ -289,10 +287,13 @@ mod tests {
         let first = receiver.try_recv().unwrap();
         assert!(matches!(
             first,
-            ClientCommand::BoatControl {
-                request: Request::Support(None),
+            ClientCommand::Boat(Stamped {
+                command: BoatCommand::Control {
+                    request: Request::Support(None),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -303,10 +304,13 @@ mod tests {
         let retry = receiver.try_recv().unwrap();
         assert!(matches!(
             retry,
-            ClientCommand::BoatControl {
-                request: Request::Support(None),
+            ClientCommand::Boat(Stamped {
+                command: BoatCommand::Control {
+                    request: Request::Support(None),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert!(retry.created().unwrap() > first.created().unwrap() + Duration::from_secs(1));
         crate::online::testing::news(

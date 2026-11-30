@@ -3,6 +3,7 @@ use super::{ClientCommand, ClientWorld, Outbox, Refusal, SyncSender, TrySendErro
 use eq_client_core::exchange::TradeCommand;
 use eq_client_core::food::FoodCommand;
 use eq_client_core::inventory::InventoryDrop;
+use eq_client_core::items::ItemCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::money::CoinCommand;
@@ -139,7 +140,10 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
             command: SpellbookCommand::Scribe { .. },
             ..
         })
-        | ClientCommand::PickUp { .. }
+        | ClientCommand::Item(Stamped {
+            command: ItemCommand::PickUp { .. },
+            ..
+        })
         | ClientCommand::Looting(Stamped {
             command: LootCommand::Take { .. },
             ..

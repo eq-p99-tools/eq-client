@@ -1,7 +1,7 @@
 //! Admission-scoped buff state, independent of rendering and local spell assets.
 use crate::{Buff, BuffUpdate, SpellEffect};
 pub use eq_network_game::buffs::{
-    Applies, cancel,
+    Applies, BuffCommand, cancel,
     placement::{self, Band},
     scale_instrument_effect,
 };

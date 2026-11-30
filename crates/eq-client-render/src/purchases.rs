@@ -1,5 +1,6 @@
 //! Interactive point purchases using admission-stamped received offers.
 use eq_client_core::alternate_advancement::AdvancementCommand;
+use eq_client_core::purchases::PurchaseCommand;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
@@ -213,10 +214,9 @@ impl PurchaseState {
                 Purchase::Aa { rank, .. } => ClientCommand::Advancement(
                     stamp.on(AdvancementCommand::Train { rank_id: rank }),
                 ),
-                Purchase::Points(action) => ClientCommand::PointPurchase {
-                    session_id: stamp.session_id,
-                    action,
-                },
+                Purchase::Points(action) => {
+                    ClientCommand::Purchase(stamp.on(PurchaseCommand::Points { action }))
+                }
             })
             .is_ok()
         {
@@ -296,9 +296,10 @@ pub(super) fn open_adventure(
     merchant: u16,
 ) -> Result<(), &'static str> {
     outbox
-        .post(world, |stamp| ClientCommand::PointPurchase {
-            session_id: stamp.session_id,
-            action: Action::OpenAdventure { merchant },
+        .post(world, |stamp| {
+            ClientCommand::Purchase(stamp.on(PurchaseCommand::Points {
+                action: Action::OpenAdventure { merchant },
+            }))
         })
         .map_err(crate::outbox::Refusal::text)
 }
@@ -628,7 +629,11 @@ impl Plugin for PurchasesPlugin {
 mod tests {
     use super::*;
     use crate::online::testing;
-    use eq_client_core::{WorldEvent, options::Options};
+    use eq_client_core::{
+        WorldEvent,
+        options::Options,
+        stamp::{Stamp, Stamped},
+    };
     use std::sync::mpsc::{self, Receiver, TryRecvError};
 
     fn fixture(fast: bool) -> (App, Receiver<ClientCommand>, Entity) {
@@ -682,14 +687,16 @@ mod tests {
     fn assert_leadership_command(received: &Result<ClientCommand, TryRecvError>) {
         assert!(matches!(
             received,
-            Ok(ClientCommand::PointPurchase {
-                session_id: 9,
-                action: Action::TrainLeadership {
-                    ability: 0,
-                    rank: 0,
-                    cost: 1
+            Ok(ClientCommand::Purchase(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: PurchaseCommand::Points {
+                    action: Action::TrainLeadership {
+                        ability: 0,
+                        rank: 0,
+                        cost: 1
+                    }
                 }
-            })
+            }))
         ));
     }
 

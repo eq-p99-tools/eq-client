@@ -5,7 +5,8 @@ use super::item_models::{ItemLibrary, bounds};
 use crate::asset_loads::Asset;
 use bevy::prelude::*;
 use eq_client_core::ground::{GroundObject, ObjectKind};
-use eq_client_core::{stamp::Stamp, tradeskills::ContainerCommand};
+use eq_client_core::items::ItemCommand;
+use eq_client_core::tradeskills::ContainerCommand;
 use std::collections::BTreeMap;
 
 /// Objects are drawn this close to the player, as doors are.
@@ -178,19 +179,9 @@ pub(super) fn use_object(
     // The outbox says a refusal itself.
     let posted = outbox.post(state.world(), |stamp| {
         if container {
-            eq_client_core::ClientCommand::Container(
-                Stamp {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                }
-                .on(ContainerCommand::Open { drop_id }),
-            )
+            eq_client_core::ClientCommand::Container(stamp.on(ContainerCommand::Open { drop_id }))
         } else {
-            eq_client_core::ClientCommand::PickUp {
-                session_id: stamp.session_id,
-                drop_id,
-                created: stamp.created,
-            }
+            eq_client_core::ClientCommand::Item(stamp.on(ItemCommand::PickUp { drop_id }))
         }
     });
     if container && posted.is_ok() {

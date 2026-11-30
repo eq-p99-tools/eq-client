@@ -7,6 +7,8 @@ use crate::{
     windows::{self, Shown, Stack, WindowId},
 };
 use bevy::prelude::*;
+use eq_client_core::confirmations::AnswerCommand;
+use eq_client_core::inspection::InspectCommand;
 use eq_client_core::{
     Capability, ClientCommand, SpawnKind,
     inspection::PlayerInspection,
@@ -14,7 +16,6 @@ use eq_client_core::{
     targets::TargetState,
     world::ClientWorld,
 };
-use eq_client_core::{inspection::InspectCommand, stamp::Stamp};
 use std::time::Instant;
 
 mod stml;
@@ -49,11 +50,8 @@ pub(super) fn respond(
         return Err("The server dialog or its button changed");
     }
     outbox
-        .try_post(world, |stamp| ClientCommand::RespondToPopup {
-            session_id: stamp.session_id,
-            serial,
-            action,
-            created: stamp.created,
+        .try_post(world, |stamp| {
+            ClientCommand::Answer(stamp.on(AnswerCommand::Popup { serial, action }))
         })
         .map_err(crate::outbox::Refusal::text)
 }
@@ -88,13 +86,7 @@ pub(super) fn inspect(
     }
     outbox
         .try_post(world, |stamp| {
-            ClientCommand::Inspect(
-                Stamp {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                }
-                .on(InspectCommand::Player { target }),
-            )
+            ClientCommand::Inspect(stamp.on(InspectCommand::Player { target }))
         })
         .map_err(crate::outbox::Refusal::text)
 }
@@ -482,6 +474,10 @@ pub(super) fn scroll(
 
 #[cfg(test)]
 mod tests {
+    use eq_client_core::{
+        items::ItemCommand,
+        stamp::{Stamp, Stamped},
+    };
 
     #[test]
     fn the_note_is_told_once_each_admission_whatever_inspect_others_says() {
@@ -703,7 +699,10 @@ mod tests {
             .unwrap();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::InspectItem { session_id: 5, .. }
+            eq_client_core::ClientCommand::Item(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: ItemCommand::InspectLink { .. }
+            })
         ));
         app.update();
         assert!(z(&app, item) > z(&app, player));

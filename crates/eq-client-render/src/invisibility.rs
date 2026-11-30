@@ -5,6 +5,7 @@
 //! fade in the spell's own words (from the program, TAKP Batch 1 R1;
 //! recording checklist item 6.163).
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::buffs::BuffCommand;
 use eq_client_core::{ClientCommand, PostureState, world::ClientWorld};
 
 /// The colour the program says a spell's fade in, as a chat line's type.
@@ -50,9 +51,8 @@ pub(crate) fn drop_before_cast(
             _ => None,
         })
         .collect();
-    let sent = outbox.post(world, |stamp| ClientCommand::DropInvisibility {
-        session_id: stamp.session_id,
-        steps,
+    let sent = outbox.post(world, |stamp| {
+        ClientCommand::Buff(stamp.on(BuffCommand::DropInvisibility { steps }))
     });
     if sent.is_err() {
         return Vec::new();

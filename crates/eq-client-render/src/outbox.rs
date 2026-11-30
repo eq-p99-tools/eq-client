@@ -16,6 +16,7 @@ use crate::theme;
 use bevy::prelude::*;
 use eq_client_core::CastCommand;
 use eq_client_core::PostureCommand;
+use eq_client_core::chat::ChatCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::settings::SettingCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
@@ -143,7 +144,11 @@ pub(crate) struct Outbox {
 pub(crate) const fn is_chat(command: &ClientCommand) -> bool {
     matches!(
         command,
-        ClientCommand::SendChat(_) | ClientCommand::SendChatInAdmission { .. }
+        ClientCommand::SendChat(_)
+            | ClientCommand::Chat(Stamped {
+                command: ChatCommand::InAdmission { .. },
+                ..
+            })
     )
 }
 
@@ -455,11 +460,9 @@ impl Outbox {
             (ClientCommand::SendChat(message), Some(session_id))
                 if self.chat_admission.is_some() || tongue != Tongue::COMMON =>
             {
-                ClientCommand::SendChatInAdmission {
-                    session_id,
-                    message,
-                    tongue,
-                }
+                ClientCommand::Chat(
+                    Stamp::now(session_id).on(ChatCommand::InAdmission { message, tongue }),
+                )
             }
             (command, _) => command,
         };
@@ -555,7 +558,10 @@ impl Outbox {
         command: &ClientCommand,
     ) -> Result<&SyncSender<ClientCommand>, Refusal> {
         let queue = self.queue.as_ref().ok_or(Refusal::Offline)?;
-        if let ClientCommand::SendChatInAdmission { session_id, .. } = command
+        if let ClientCommand::Chat(Stamped {
+            stamp: Stamp { session_id, .. },
+            command: ChatCommand::InAdmission { .. },
+        }) = command
             && Some(*session_id) != world.session_id()
         {
             return Err(Refusal::Away);
@@ -827,6 +833,7 @@ pub(crate) fn offered(world: &ClientWorld, capability: Capability) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::buffs::BuffCommand;
     use eq_client_core::tradeskills::ContainerCommand;
     use eq_client_core::{OutboundChat, WorldEvent, WorldUpdate, world::NoSpells};
 
@@ -871,7 +878,10 @@ mod tests {
         scoped.send(&world, say()).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::SendChatInAdmission { session_id: 4, .. })
+            Ok(ClientCommand::Chat(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: ChatCommand::InAdmission { .. }
+            }))
         ));
         // Even while the facade exists, the shared native outbox is unscoped.
         outbox.send(&world, say()).unwrap();
@@ -952,16 +962,12 @@ mod tests {
         outbox
             .send(
                 &world,
-                ClientCommand::DropInvisibility {
-                    session_id: 4,
-                    steps: Vec::new(),
-                },
+                ClientCommand::Buff(
+                    Stamp::now(4).on(BuffCommand::DropInvisibility { steps: Vec::new() }),
+                ),
             )
             .unwrap();
-        assert!(matches!(
-            received.try_recv(),
-            Ok(ClientCommand::DropInvisibility { .. })
-        ));
+        assert!(matches!(received.try_recv(), Ok(ClientCommand::Buff(_))));
         outbox.set_spell_ready(true);
         outbox.send(&world, cast()).unwrap();
         assert!(matches!(
