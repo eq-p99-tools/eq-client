@@ -989,7 +989,7 @@ impl ClientWorld {
     /// Camping under way.
     #[must_use]
     pub const fn camp(&self) -> Option<Camp> {
-        self.camp
+        self.camping.under_way()
     }
 
     /// The coins the player carries, as last reported.

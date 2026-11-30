@@ -11,6 +11,7 @@ mod abilities;
 mod admission;
 mod answers;
 mod belongings;
+mod camping;
 mod casting;
 mod changes;
 mod character;
@@ -418,15 +419,8 @@ pub struct ClientWorld {
     motion: Option<MotionGrant>,
     speed_input_revision: Option<u64>,
     accepted_speed_inputs: Option<crate::SpeedInputAcceptance>,
-    camp: Option<Camp>,
-    /// Where the camp the player last asked for ends, until the session
-    /// says it began, or it ends.
-    camp_to: crate::camp::CampTo,
-    /// Where the last camp ended, until a front end takes it: one to the
-    /// desktop ends the program.
-    camped: Option<crate::camp::CampTo>,
-    /// Evidence retained separately from taking the local desktop destination.
-    camp_completion: Option<crate::camp::Completion>,
+    /// The camp under way, where the next one ends and how the last ended.
+    camping: camping::Camping,
 
     // The character: from admission until camping.
     player: Option<PlayerState>,
@@ -587,7 +581,7 @@ impl ClientWorld {
     /// session then says began ends there; one already under way keeps
     /// its own end.
     pub fn camp_to(&mut self, to: crate::camp::CampTo) {
-        self.camp_to = to;
+        self.camping.ask(to);
     }
 
     /// The player took off in a jump that costs `cost` endurance. The
@@ -604,20 +598,20 @@ impl ClientWorld {
     /// Whether the player camped to the desktop, once: a front end ends the
     /// program when it is.
     pub fn take_leaving(&mut self) -> bool {
-        self.camped.take() == Some(crate::camp::CampTo::Desktop)
+        self.camping.take_leaving()
     }
 
     /// Whether the player camped to the desktop and the program is to end.
     #[must_use]
     pub fn leaving(&self) -> bool {
-        self.camped == Some(crate::camp::CampTo::Desktop)
+        self.camping.leaving()
     }
 
     /// The last completed camp's scope and evidence, until the next camp or
     /// admission. A local deadline does not confirm server logout or cleanup.
     #[must_use]
     pub fn camp_completion(&self) -> Option<crate::camp::Completion> {
-        self.camp_completion
+        self.camping.completion()
     }
 
     /// The player's own choice of target, which the client tells the session
@@ -1892,12 +1886,11 @@ impl ClientWorld {
         self.player_inspection = None;
         self.reset_guild(reason);
         if reason != Reset::Died {
-            self.camp = None;
-            self.camp_to = crate::camp::CampTo::default();
+            self.camping.interrupt();
         }
         match reason {
             Reset::Entered => {
-                self.camp_completion = None;
+                self.camping.forget_completion();
                 self.forget_admission();
                 self.wallet = crate::money::Wallet::default();
                 self.known_cursor_coins = None;
