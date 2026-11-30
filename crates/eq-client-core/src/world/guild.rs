@@ -161,7 +161,7 @@ impl ClientWorld {
                 .player()
                 .and_then(|player| player.listing.guild)
                 .is_some()
-            && self.pending_transfer.is_some()
+            && self.transfers.pending()
     }
 
     /// Whether the next admission completes that same character's offered
@@ -175,8 +175,8 @@ impl ClientWorld {
         self.guild_transfer_pending()
             && self.session_id != Some(session_id)
             && self
-                .pending_transfer
-                .as_ref()
+                .transfers
+                .offer()
                 .is_some_and(|offer| offer.zone_id == zone_id)
             && self.player().is_some_and(|old| {
                 old.name == player.name && old.listing.guild == player.listing.guild

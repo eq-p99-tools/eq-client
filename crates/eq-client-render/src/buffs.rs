@@ -726,6 +726,27 @@ fn base_duration_label(duration: Option<eq_client_assets::spells::BaseDuration>)
     }
 }
 
+/// Registers the buff windows: they follow the world's buffs, then take the
+/// pointer, show their details and the short window and cancel on a click,
+/// after the spellbook's scribe prompt and before the spell icons, the logs
+/// and the options' session report in the frame's presentation.
+pub(crate) struct BuffsPlugin;
+
+impl Plugin for BuffsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (update, (hover, skinned_details, short_window, cancel))
+                .chain()
+                .after(crate::spellbook::scribe_presentation)
+                .before(crate::spell_icons::update)
+                .before(crate::logs::write)
+                .before(crate::options::tell_session)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

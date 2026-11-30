@@ -762,6 +762,33 @@ fn home(panel: &mut ChildSpawnerCommands, form: &Form) {
     );
 }
 
+/// Registers character creation: its claim of the keyboard and its typing
+/// after the login's claim and before the wheel, and its screen and scroll
+/// after the login's quit and before the chat's groups close in the frame's
+/// input.
+pub(crate) struct CharacterCreatePlugin;
+
+impl Plugin for CharacterCreatePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (claim, input)
+                .chain()
+                .after(crate::login::claim)
+                .before(crate::windows::pointer::wheel)
+                .in_set(crate::Stage::Typing),
+        )
+        .add_systems(
+            Update,
+            (present, scroll)
+                .chain()
+                .after(crate::login::quit)
+                .before(crate::chat::close_groups)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

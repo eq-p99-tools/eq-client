@@ -144,10 +144,7 @@ impl ClientWorld {
     /// The session granted calibrated motion, or withdrew it, for this
     /// admission.
     pub(super) fn grant_motion(&mut self, grant: MotionGrant, changes: &mut Changes) {
-        if grant.units_per_second.is_none() {
-            self.accepted_speed_inputs = None;
-        }
-        self.motion = Some(grant);
+        self.moving.granted(grant);
         changes.motion = true;
     }
 
@@ -175,7 +172,7 @@ impl ClientWorld {
     /// The server offered a transfer: the zone stays until the next
     /// admission.
     pub(super) fn transfer(&mut self, offer: &ZoneOffer) -> Changes {
-        self.pending_transfer = Some(offer.clone());
+        self.transfers.offered(offer);
         self.connected = false;
         self.reset(Reset::Zoning {
             to_bind: offer.to_bind,
@@ -184,7 +181,7 @@ impl ClientWorld {
 
     /// The server refused the transfer the player asked for.
     pub(super) fn transfer_refused(&mut self, reason: ZoneRejection, changes: &mut Changes) {
-        self.pending_transfer = None;
+        self.transfers.withdraw_offer();
         self.connected = !self.dying.dead();
         changes.notices.push(Notice::TransferRefused(reason));
     }
@@ -213,10 +210,7 @@ impl ClientWorld {
         // The server placed the player, so the session holds no arrival
         // aboard any longer (it forgets the boat on a zone command).
         self.zone.arrival = None;
-        let revision = self
-            .same_zone_relocation
-            .map_or(1, |(revision, _)| revision.saturating_add(1));
-        self.same_zone_relocation = Some((revision, relocation));
+        self.transfers.relocated(relocation);
     }
 
     /// Apply a pad landing to the current motion owner without recording a
@@ -231,9 +225,7 @@ impl ClientWorld {
             changes.ignored = true;
             return;
         }
-        if self.last_local_pad.is_some_and(|last| {
-            last.session_id == crossing.session_id && last.revision >= crossing.revision
-        }) {
+        if self.transfers.pad_is_stale(crossing) {
             changes.ignored = true;
             return;
         }
@@ -246,8 +238,7 @@ impl ClientWorld {
         player.position = crossing.landing;
         self.zone
             .moved(crossing.spawn_id, (crossing.landing, [0.0; 3], 0.0), now);
-        self.last_local_pad = Some(crossing);
-        self.pending_local_pad = Some(crossing);
+        self.transfers.pad_crossed(crossing);
         changes.local_pad = Some(crossing);
     }
 
@@ -261,7 +252,7 @@ impl ClientWorld {
         let crossing = completed.crossing;
         if self.session_id != Some(crossing.session_id)
             || !self.in_world()
-            || self.pending_local_pad != Some(crossing)
+            || !self.transfers.pad_awaits(crossing)
         {
             changes.ignored = true;
             return;
@@ -275,7 +266,7 @@ impl ClientWorld {
         player.position = completed.position;
         self.zone
             .moved(crossing.spawn_id, (completed.position, [0.0; 3], 0.0), now);
-        self.pending_local_pad = None;
+        self.transfers.pad_settled();
         changes.local_pad_completed = Some(completed);
     }
 

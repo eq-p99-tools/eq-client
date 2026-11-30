@@ -276,7 +276,7 @@ fn transfer_evidence_does_not_cross_world_character_guild_or_destination_boundar
                 );
             }
             4 => world.world_name = None,
-            5 => world.pending_transfer = None,
+            5 => world.transfers.withdraw_offer(),
             6 => {
                 connection(&mut world, false, true);
             }

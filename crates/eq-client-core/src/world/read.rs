@@ -46,7 +46,7 @@ impl ClientWorld {
     /// Latest session request for host-owned movement inputs; reset on admission.
     #[must_use]
     pub const fn speed_input_revision(&self) -> Option<u64> {
-        self.speed_input_revision
+        self.moving.speed_input_revision()
     }
 
     /// The local session's receipt for ready inputs in this admission/revision.
@@ -54,7 +54,7 @@ impl ClientWorld {
     /// identity and inputs; requirements, withdrawal and resets invalidate it.
     #[must_use]
     pub const fn accepted_speed_inputs(&self) -> Option<crate::SpeedInputAcceptance> {
-        self.accepted_speed_inputs
+        self.moving.accepted_speed_inputs()
     }
 
     /// Movement load in tenths from one worker replica. Unknown inventory/coins
@@ -455,7 +455,7 @@ impl ClientWorld {
     pub const fn movement_options_result(
         &self,
     ) -> Option<&(u64, Result<crate::movement::MovementOptions, String>)> {
-        self.movement_options_result.as_ref()
+        self.moving.options_result()
     }
 
     /// When this admission first established own death, for the avatar's
@@ -475,7 +475,7 @@ impl ClientWorld {
     /// The transfer the server offered, until it is answered.
     #[must_use]
     pub const fn pending_transfer(&self) -> Option<&ZoneOffer> {
-        self.pending_transfer.as_ref()
+        self.transfers.offer()
     }
 
     /// The admitted player.
@@ -967,7 +967,7 @@ impl ClientWorld {
     /// How the session lets the player move, once it says.
     #[must_use]
     pub const fn motion(&self) -> Option<MotionGrant> {
-        self.motion
+        self.moving.grant()
     }
 
     /// Camping under way.
@@ -1025,13 +1025,13 @@ impl ClientWorld {
     /// Last received same-zone repositioning with a revision within its admission.
     #[must_use]
     pub const fn last_same_zone_relocation(&self) -> Option<(u64, crate::SameZoneRelocation)> {
-        self.same_zone_relocation
+        self.transfers.relocation()
     }
 
     /// Last local WLD pad snap in the current admission.
     #[must_use]
     pub const fn last_local_pad(&self) -> Option<crate::LocalPadCrossing> {
-        self.last_local_pad
+        self.transfers.last_pad()
     }
 
     /// The player's own casting and gem timers.
@@ -1049,7 +1049,7 @@ impl ClientWorld {
     /// The player's spellbook.
     #[must_use]
     pub const fn spell_book(&self) -> Option<&SpellBook> {
-        self.spell_book.as_ref()
+        self.spellbook.book()
     }
 
     /// The spellbook change in flight, until confirmed.
@@ -1065,7 +1065,7 @@ impl ClientWorld {
     /// An absent status supplies no evidence that a request succeeded.
     #[must_use]
     pub const fn book_action_status(&self) -> Option<&BookActionStatus> {
-        self.book_action.as_ref()
+        self.spellbook.action()
     }
 
     /// A book request already sent whose matching result has not arrived.
@@ -1073,7 +1073,7 @@ impl ClientWorld {
     #[must_use]
     pub const fn book_request_pending(&self) -> bool {
         matches!(
-            self.book_action.as_ref(),
+            self.spellbook.action(),
             Some(
                 BookActionStatus::Submitted
                     | BookActionStatus::AwaitingReply
@@ -1087,13 +1087,13 @@ impl ClientWorld {
     pub const fn memorization_progress(
         &self,
     ) -> Option<&eq_network_game::spells::MemorizationProgress> {
-        self.memorization.as_ref()
+        self.spellbook.memorization()
     }
 
     /// Counts the session's spellbook replies, so that two alike still differ.
     #[must_use]
     pub const fn book_action_revision(&self) -> u64 {
-        self.book_action_revision
+        self.spellbook.action_revision()
     }
 
     /// Whether the player can act now: admitted, connected, alive and not
@@ -1103,7 +1103,7 @@ impl ClientWorld {
         self.connected
             && self.session_id.is_some()
             && !self.dying.dead()
-            && self.pending_transfer.is_none()
+            && !self.transfers.pending()
     }
 
     /// Whether a reply that names this admission still applies: it is the

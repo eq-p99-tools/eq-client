@@ -97,6 +97,24 @@ pub(crate) fn input(
     }
 }
 
+/// Registers the window mode's key and buttons, after the key bindings'
+/// capture and before the login's claim of the keyboard in the frame's
+/// typing.
+pub(crate) struct WindowModePlugin;
+
+impl Plugin for WindowModePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (input, buttons)
+                .chain()
+                .after(crate::keys::bindings::capture)
+                .before(crate::login::claim)
+                .in_set(crate::Stage::Typing),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

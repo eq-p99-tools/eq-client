@@ -32,6 +32,7 @@ mod link;
 mod login;
 mod melody;
 mod motions;
+mod moving;
 mod notice;
 mod p99_gems;
 mod pet_buffs;
@@ -41,10 +42,12 @@ mod raid;
 mod read;
 mod ruleset;
 mod spell_impact;
+mod spellbook;
 mod spells;
 mod target;
 mod tracking;
 mod trade;
+mod transfers;
 mod vitals;
 mod who;
 mod zone;
@@ -71,8 +74,7 @@ pub use vitals::{HpGauge, ReportedHp, Vitals};
 pub use who::{GuildStatus, ZonePlayer};
 
 use crate::{
-    BookActionStatus, CharacterChoice, Death, PlayerState, PostureState, SpawnState, SpellBook,
-    WorldEvent, WorldUpdate, ZoneOffer,
+    CharacterChoice, Death, PlayerState, PostureState, SpawnState, WorldEvent, WorldUpdate,
     buffs::BuffTracker,
     confirmations::{ConsentClosure, ConsentId, ConsentKind},
     inventory::Inventory,
@@ -284,8 +286,6 @@ pub struct ClientWorld {
     revision: u64,
     /// The last count given to a spawn's motion, which never repeats.
     motion_count: u64,
-    /// Counts the session's spellbook replies, so that two alike still differ.
-    book_action_revision: u64,
     /// Revisions of independently projected lists, retained across restarts.
     skills_revision: u64,
     training_revision: u64,
@@ -299,8 +299,6 @@ pub struct ClientWorld {
     /// The player's own stun and unconsciousness, as the session and the
     /// posture owner said them.
     control: control::Control,
-    /// Latest local worker policy feedback, never a server movement ACK.
-    movement_options_result: Option<(u64, Result<crate::movement::MovementOptions, String>)>,
     /// What the admission lets the player do.
     capabilities: Vec<crate::Capability>,
     /// What the admission leaves to the player, which they may do once they
@@ -314,10 +312,9 @@ pub struct ClientWorld {
     /// The player's own death, the HP at which the server takes them as
     /// dead, and a bleed-out not yet reported.
     dying: dying::Dying,
-    pending_transfer: Option<ZoneOffer>,
-    same_zone_relocation: Option<(u64, crate::SameZoneRelocation)>,
-    last_local_pad: Option<crate::LocalPadCrossing>,
-    pending_local_pad: Option<crate::LocalPadCrossing>,
+    /// The transfer the server offered, its last placement in the same
+    /// zone, and the pads the client crossed by itself.
+    transfers: transfers::Transfers,
     /// The questions that wait for the player's consent, and the session's
     /// last word on them.
     consents: consents::Consents,
@@ -345,9 +342,9 @@ pub struct ClientWorld {
     target: Target,
     /// Host choices never reuse a correlation ID after a local reset.
     target_sequence: u64,
-    motion: Option<MotionGrant>,
-    speed_input_revision: Option<u64>,
-    accepted_speed_inputs: Option<crate::SpeedInputAcceptance>,
+    /// How the session lets the player move: its grant, the speed inputs
+    /// it asked for and took, and the movement worker's last word.
+    moving: moving::Moving,
     /// The camp under way, where the next one ends and how the last ended.
     camping: camping::Camping,
 
@@ -367,15 +364,11 @@ pub struct ClientWorld {
     nourishment: Option<crate::food::Nourishment>,
     casting: Casting,
     buffs: BuffTracker,
-    spell_book: Option<SpellBook>,
-    /// The spellbook change's latest worker status, until a reset.
-    book_action: Option<BookActionStatus>,
-    memorization: Option<eq_network_game::spells::MemorizationProgress>,
-    /// When each ability timer the session started runs out; servers keep
-    /// them across zones.
-    ability_timers: std::collections::BTreeMap<crate::abilities::Recovery, Instant>,
-    /// The abilities the server type offers, once the session says.
-    offered_abilities: Option<Vec<crate::abilities::Ability>>,
+    /// The spellbook, the change in flight and the memorization gauge.
+    spellbook: spellbook::Spellbook,
+    /// The ability timers the session started, which servers keep across
+    /// zones, and the abilities the server type offers.
+    abilities: abilities::Abilities,
 
     // The zone's contents, the corpse and merchant among them.
     zone: zone::Zone,
@@ -495,7 +488,7 @@ impl ClientWorld {
             generation: self.generation,
             revision: self.revision,
             motion_count: self.motion_count,
-            book_action_revision: self.book_action_revision,
+            spellbook: self.spellbook.restarted(),
             skills_revision: self.skills_revision.wrapping_add(1),
             training_revision: self.training_revision.wrapping_add(1),
             merchant_revision: self.merchant_revision.wrapping_add(1),
@@ -692,7 +685,7 @@ impl ClientWorld {
     }
 
     fn connection(&mut self, connected: bool, ended: bool) -> Changes {
-        let transferring = self.pending_transfer.is_some();
+        let transferring = self.transfers.pending();
         self.connected = connected;
         self.zone.line_zones.staged = false;
         self.ended = ended;
@@ -733,7 +726,7 @@ impl ClientWorld {
             WorldEvent::Weather(weather) => {
                 // The session forwards this untagged event on its ordered
                 // admitted stream. There is no report to carry between zones.
-                if self.connected && self.session_id.is_some() && self.pending_transfer.is_none() {
+                if self.connected && self.session_id.is_some() && !self.transfers.pending() {
                     self.zone.weather = Some(*weather);
                 } else {
                     news.ignored = true;
@@ -775,12 +768,10 @@ impl ClientWorld {
             }
             WorldEvent::MotionAnswer(answer) => self.motion_answer(answer, news),
             WorldEvent::SpeedInputsAccepted(accepted) => {
-                if self.in_world()
+                if !(self.in_world()
                     && self.session_id == Some(accepted.session_id)
-                    && self.speed_input_revision == Some(accepted.revision)
+                    && self.moving.speed_inputs_accepted(*accepted))
                 {
-                    self.accepted_speed_inputs = Some(*accepted);
-                } else {
                     news.ignored = true;
                 }
             }
@@ -1038,7 +1029,7 @@ impl ClientWorld {
             WorldEvent::ChatAnswer(answer) => self.chat_answer(answer, news),
             WorldEvent::GuildNames(names) => self.guild.named(names),
             WorldEvent::Guild(update) => {
-                if self.connected && self.session_id.is_some() && self.pending_transfer.is_none() {
+                if self.connected && self.session_id.is_some() && !self.transfers.pending() {
                     self.guild.apply(update, self.player.as_ref());
                 } else {
                     news.ignored = true;
@@ -1194,9 +1185,7 @@ impl ClientWorld {
             WorldEvent::TradeAnswer(answer) => self.trade_answer(answer, news),
 
             // The player's abilities.
-            WorldEvent::AbilitiesOffered(offered) => {
-                self.offered_abilities = Some(offered.clone());
-            }
+            WorldEvent::AbilitiesOffered(offered) => self.abilities.offer(offered),
             WorldEvent::SkillReady(skill) => self.skill_ready(*skill),
             WorldEvent::KnightAnswer(answer) => self.knight_answer(answer, news, now),
             WorldEvent::AbilityAnswer(answer) => self.ability_answer(answer, now, news),
@@ -1425,7 +1414,7 @@ impl ClientWorld {
                 } else { news.ignored = true; }
             }
             WorldEvent::SpellEffect(effect) => self.spell_effect(effect, (now, spells), news),
-            WorldEvent::SpellBook(book) => self.spell_book = Some(book.clone()),
+            WorldEvent::SpellBook(book) => self.spellbook.received(book),
             WorldEvent::BookAction(status) => self.book_action_news(status),
         }
         changes
@@ -1669,7 +1658,6 @@ impl ClientWorld {
         self.zone.boat_notice = None;
         self.zone.arrival = None;
         self.zone.pet_buffs.suspend();
-        self.movement_options_result = None;
         self.held_models = held_models::HeldModels::default();
         if matches!(
             reason,
@@ -1679,19 +1667,16 @@ impl ClientWorld {
         } else {
             self.inventory_moves.interrupt();
         }
-        self.accepted_speed_inputs = None;
         // A refused transfer resumes this same admission. Retain its revision
         // while suspended so later input changes can still be reported.
-        if !matches!(
+        self.moving.suspend(matches!(
             reason,
             Reset::Zoning { .. }
                 | Reset::Lost {
                     ended: false,
                     transferring: true
                 }
-        ) {
-            self.speed_input_revision = None;
-        }
+        ));
         // Reset invalidates projections even when it retains part of the old world.
         self.skills_revision = self.skills_revision.wrapping_add(1);
         self.training_revision = self.training_revision.wrapping_add(1);
@@ -1700,7 +1685,6 @@ impl ClientWorld {
         // or move until the session says so again, and only a death leaves
         // camping under way.
         self.target = Target::default();
-        self.motion = None;
         self.reading = None;
         self.consents.withdraw();
         self.popup.withdraw();
@@ -1718,9 +1702,8 @@ impl ClientWorld {
                 self.nourishment = None;
                 // The server sends the inventory again after each admission.
                 self.inventory = Inventory::default();
-                self.spell_book = None;
-                self.book_action = None;
-                self.memorization = None;
+                self.spellbook.forget_book();
+                self.spellbook.drop_action();
                 self.buffs.clear();
                 self.casting = Casting::default();
             }
@@ -1728,17 +1711,15 @@ impl ClientWorld {
                 // Local camp completion invalidates the character projection;
                 // its reply/deadline evidence is retained separately.
                 self.forget_admission();
-                self.book_action = None;
-                self.memorization = None;
+                self.spellbook.drop_action();
                 self.casting = Casting::default();
                 self.vitals = Vitals::default();
                 self.inventory = Inventory::default();
                 self.wallet = crate::money::Wallet::default();
                 self.known_cursor_coins = None;
-                self.ability_timers.clear();
-                self.offered_abilities = None;
+                self.abilities.forget();
                 self.nourishment = None;
-                self.spell_book = None;
+                self.spellbook.forget_book();
                 self.buffs.clear();
                 self.session_id = None;
                 self.capabilities.clear();
@@ -1781,9 +1762,9 @@ impl ClientWorld {
         if ended {
             self.alternate_advancement = crate::alternate_advancement::State::default();
             self.point_purchases = crate::purchases::State::default();
-            self.spell_book = None;
+            self.spellbook.forget_book();
             self.login.forget_lists();
-            self.pending_transfer = None;
+            self.transfers.withdraw_offer();
             self.inventory = Inventory::default();
             self.channels.ended();
             self.forget_zone();
@@ -1798,8 +1779,7 @@ impl ClientWorld {
         self.casting.cast = None;
         self.casting.interrupted = None;
         self.casting.reset_cooldowns();
-        self.book_action = None;
-        self.memorization = None;
+        self.spellbook.drop_action();
     }
 
     /// Drops the actions in flight: a cast, its request and interruption, and
@@ -1807,8 +1787,7 @@ impl ClientWorld {
     fn drop_actions(&mut self) {
         self.buffs.clear_cancellation();
         self.casting.drop_actions();
-        self.book_action = None;
-        self.memorization = None;
+        self.spellbook.drop_action();
     }
 
     /// Forgets the admission and its zone.
@@ -1820,10 +1799,7 @@ impl ClientWorld {
         self.login.forget_characters();
         self.consents.forget_refusal();
         self.items = ItemCache::default();
-        self.pending_transfer = None;
-        self.same_zone_relocation = None;
-        self.last_local_pad = None;
-        self.pending_local_pad = None;
+        self.transfers.forget();
         self.reading = None;
         self.popup.forget_serial();
         self.combining = None;

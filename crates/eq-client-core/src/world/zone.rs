@@ -422,7 +422,7 @@ impl super::ClientWorld {
         // The native reporter sends first and subtracts locally afterward
         // (0x41c905). A transport submission is not a server HP receipt;
         // retain that report unchanged, and let the next report replace this.
-        if amount != 0 && !self.is_dead() && self.pending_transfer.is_none() {
+        if amount != 0 && !self.is_dead() && !self.transfers.pending() {
             self.vitals.local_hp_base = self
                 .vitals
                 .local_hp_base
@@ -459,7 +459,7 @@ impl super::ClientWorld {
     ) {
         if !self.target.accepts_updates
             || self.is_dead()
-            || self.pending_transfer.is_some()
+            || self.transfers.pending()
             || request_id > self.target_sequence
             || request_id < self.target.reported_request
             || self.target.authority.is_some_and(|old| {
@@ -522,7 +522,7 @@ impl super::ClientWorld {
     ) {
         if !self.connected
             || self.is_dead()
-            || self.pending_transfer.is_some()
+            || self.transfers.pending()
             || self.target.request_id != request_id
             || self.target.selected != spawn_id
             || self.target.sent
@@ -576,7 +576,7 @@ impl super::ClientWorld {
             .filter(|player| player.spawn_id == spawn_id)
         {
             player.position = position;
-            self.pending_local_pad = None;
+            self.transfers.pad_settled();
             changes.placed = Some(position);
         }
     }

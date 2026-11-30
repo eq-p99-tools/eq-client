@@ -87,6 +87,22 @@ pub(super) fn input(
     }
 }
 
+/// Registers the world's clicks, after the inventory's colours and before
+/// targeting in the frame's input.
+pub(crate) struct InteractPlugin;
+
+impl Plugin for InteractPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            input
+                .after(crate::inventory::colors::input)
+                .before(crate::target::input)
+                .in_set(crate::Stage::Input),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

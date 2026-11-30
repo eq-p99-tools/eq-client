@@ -24,9 +24,7 @@ impl ClientWorld {
     /// Whose cast it was goes by spawn ID; the name only fills the line.
     pub(super) fn spell(&mut self, update: &SpellUpdate, now: Instant, changes: &mut Changes) {
         self.cast_news(update, now);
-        if let Some(book) = self.spell_book.as_mut() {
-            book.apply(update);
-        }
+        self.spellbook.apply(update);
         let active = self.connected && !self.dying.dead();
         let other = match (self.generation, update) {
             (crate::GameDialect::Titanium, SpellUpdate::Interrupted { caster_id, .. }) => {
@@ -330,8 +328,6 @@ impl ClientWorld {
 
     /// The session's word on the spellbook change in flight.
     pub(super) fn book_action_news(&mut self, status: &BookActionStatus) {
-        self.memorization = None;
-        self.book_action = Some(status.clone());
-        self.book_action_revision = self.book_action_revision.wrapping_add(1);
+        self.spellbook.action_news(status);
     }
 }

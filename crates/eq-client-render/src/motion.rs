@@ -2952,22 +2952,21 @@ pub(super) fn input(
             (camera.yaw, player.position.heading),
             look.as_deref(),
         );
-        let own = focused
-            && !lying
-            && !controls.stun_active
-            && moving_world.is_some()
-            && controls.following.is_none()
-            && !controls.melee.owns_facing()
-            && scripted_facing.is_none()
-            && controls.mouse_heading.is_none()
-            && (intent.preserve_facing || intent.direction == Vec3::ZERO);
-        if let Some((goal, source)) = guidance.as_ref().filter(|_| {
-            focused
-                && !controls.stun_active
-                && moving_world.is_some()
-                && controls.following.is_none()
-                && controls.mouse_heading.is_none()
-        }) {
+        let owner = frame::TurnOwnerFacts {
+            focused,
+            stunned: controls.stun_active,
+            placed: moving_world.is_some(),
+            following: controls.following.is_some(),
+            mouse_heads: controls.mouse_heading.is_some(),
+        };
+        let own = frame::owns_key_turn(frame::KeyTurnFacts {
+            owner,
+            lying,
+            melee_faces: controls.melee.owns_facing(),
+            script_faces: scripted_facing.is_some(),
+            free: intent.preserve_facing || intent.direction == Vec3::ZERO,
+        });
+        if let Some((goal, source)) = guidance.as_ref().filter(|_| frame::follows_guidance(owner)) {
             let carrier = controls.visual_boat.and_then(|frame| {
                 online
                     .world()
@@ -3136,10 +3135,10 @@ pub(super) fn input(
     });
     #[cfg(test)]
     let release_safe = release_safe && !controls.suppress_release_catchup;
-    let released = release_safe
-        && controls.mouse_turn == 0.0
-        && controls.released_turn == 0.0
-        && online
+    let released = frame::released(frame::ReleasedFacts {
+        safe: release_safe,
+        turning: controls.mouse_turn != 0.0 || controls.released_turn != 0.0,
+        idle: online
             .world()
             .player()
             .zip(cameras.single().ok())
@@ -3153,21 +3152,16 @@ pub(super) fn input(
                     look.as_deref(),
                 );
                 intent.direction == Vec3::ZERO && intent.turn == 0.0
-            })
-        && moving_world
+            }),
+        ordinary_ground: moving_world
             .zip(players.single().ok())
             .zip(online.world().player())
             .is_some_and(|((world, (body, _)), player)| {
                 let feet = Vec3::from_array(eq_client_core::render_position(player.position))
                     - Vec3::Y * body.feet_offset;
-                // Unknown volume metadata keeps the existing ordinary-ground
-                // classification; known wading/water/lava keep their own path.
-                matches!(
-                    world.liquid_contact(feet, body.height),
-                    eq_client_core::movement::LiquidContact::Unmarked
-                        | eq_client_core::movement::LiquidContact::Unknown
-                )
-            });
+                frame::ordinary_ground(world.liquid_contact(feet, body.height))
+            }),
+    });
     if let Some(visual) = controls.visual.as_mut() {
         visual.release_translation(released);
     }
@@ -3208,12 +3202,7 @@ pub(super) fn input(
     ) {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;
-        if matches!(
-            world.liquid_contact(feet, body.height),
-            eq_client_core::movement::LiquidContact::Unmarked
-                | eq_client_core::movement::LiquidContact::Wading
-                | eq_client_core::movement::LiquidContact::Lava
-        ) {
+        if frame::out_of_swim(world.liquid_contact(feet, body.height)) {
             controls.floor_swim.invalidate_reset();
         }
         let mut physical = keyboard.clone();
@@ -4327,23 +4316,25 @@ pub(super) fn input(
                 || travel.y > 0.0
                 || world.support(feet).is_none())
     });
-    if direction == Vec3::ZERO
-        && turn == 0.0
-        && controls.released_turn == 0.0
-        && !controls.moving
-        && !airborne
-        && !drifting
-        && !shoreline_active
-        && controls.jump.is_none()
-        && controls.facing.is_none()
-        && controls.key_facing.as_ref().is_none_or(|facing| {
+    if frame::idles(frame::IdleFacts {
+        moves: direction != Vec3::ZERO,
+        turns: turn != 0.0,
+        release_turns: controls.released_turn != 0.0,
+        moving: controls.moving,
+        airborne,
+        drifting,
+        shoreline: shoreline_active,
+        jumping: controls.jump.is_some(),
+        facing_pending: controls.facing.is_some(),
+        // Reached is the old test as it stood, so a heading that is no
+        // number still counts as pending.
+        key_facing_pending: !controls.key_facing.as_ref().is_none_or(|facing| {
             facing.source.is_none() || arc(current_heading, facing.heading).abs() <= f32::EPSILON
-        })
-        && mouse_step == 0.0
-        && mouse_snapshot.is_none()
-        && diagonal.is_none()
-        && follow_heading.is_none_or(|heading| arc(current_heading, heading) == 0.0)
-    {
+        }),
+        mouse_turns: mouse_step != 0.0 || mouse_snapshot.is_some(),
+        diagonal: diagonal.is_some(),
+        follow_turning: follow_heading.is_some_and(|heading| arc(current_heading, heading) != 0.0),
+    }) {
         // Preserve idle return at its unchanged origin. Native zero-delta
         // call frequency is unread; it is not a reason to remove this host
         // behavior. A move or jump above never takes this idle branch.
@@ -4602,21 +4593,25 @@ pub(super) fn input(
     // grant's diagonal rates being the standing ones (read R28).
     let combined = diagonal
         .filter(|_| {
-            !script_drop_blocked
-                && (standing || moves_ducked)
-                && !jump
-                && !airborne
-                && !swimming
-                && shore.is_none()
-                && controls.facing.is_none()
-                && controls.key_facing.as_ref().is_none_or(|facing| {
-                    // A diagonal's component budgets use the accepted body
-                    // heading. Keep the existing cardinal path while that
-                    // rate-limited heading catches the stopped keyboard facing.
-                    arc(current_heading, facing.heading) == 0.
-                })
-                && !active_mouse_yaw
-                && world.support(feet).is_some()
+            frame::combines_diagonal(frame::DiagonalFacts {
+                drop_blocked: script_drop_blocked,
+                standing,
+                moves_ducked,
+                jump,
+                airborne,
+                swimming,
+                shore: shore.is_some(),
+                facing_pending: controls.facing.is_some(),
+                // A diagonal's component budgets use the accepted body
+                // heading. Keep the existing cardinal path while that
+                // rate-limited heading catches the stopped keyboard facing.
+                key_facing_behind: controls
+                    .key_facing
+                    .as_ref()
+                    .is_some_and(|facing| arc(current_heading, facing.heading) != 0.),
+                mouse_yaw: active_mouse_yaw,
+                supported: world.support(feet).is_some(),
+            })
         })
         .and_then(|intent| {
             let displacement = intent.velocity * span;
