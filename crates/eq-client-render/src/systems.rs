@@ -749,6 +749,12 @@ mod tests {
         let mut app = crate::testing::app();
         configure_stages(&mut app);
         features(&mut app);
+        // The scene the program is built with, which the precipitation reads.
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .insert_resource(crate::SceneInfo {
+                zone_name: String::new(),
+            });
         let mut online = online::OnlineState::new(true);
         testing::admit(&mut online, 1, testing::player(7));
         app.insert_resource(online);
