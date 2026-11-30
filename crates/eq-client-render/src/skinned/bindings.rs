@@ -277,7 +277,7 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
         return Some(Does::Trains);
     }
     if owner == WindowId::Map {
-        return Some(crate::map::MapButton::for_screen(id).map_or(Does::Nothing, Does::Maps));
+        return Some(crate::map::button_for_screen(id).map_or(Does::Nothing, Does::Maps));
     }
     // The first hotbar's ten buttons and page arrows share ordinary behavior.
     if owner == WindowId::Actions {
@@ -539,19 +539,6 @@ pub(super) fn qol_checkbox(id: &str) -> Option<eq_client_core::qol::Fix> {
     eq_client_core::qol::Fix::from_key(id.strip_prefix(QOL_CHECKBOX)?)
 }
 
-/// The Pet Info window's command buttons, by screen ID, with the `/pet`
-/// line each gives.
-pub(crate) const PET_COMMANDS: [(&str, &str); 8] = [
-    ("AttackButton", "/pet attack"),
-    ("FollowButton", "/pet follow"),
-    ("TauntButton", "/pet taunt"),
-    ("GuardButton", "/pet guard here"),
-    ("SitButton", "/pet sit down"),
-    ("StandButton", "/pet stand up"),
-    ("BackButton", "/pet back off"),
-    ("LostButton", "/pet get lost"),
-];
-
 /// The window an official selector button opens and closes, or hides and
 /// shows again; those for windows this client does not have do nothing.
 pub(super) fn selector_button(id: &str) -> Option<WindowId> {
@@ -615,7 +602,7 @@ pub(super) fn pet_button(id: &str) -> Does {
     {
         return Does::PetBuff(slot);
     }
-    PET_COMMANDS
+    eq_client_core::pet::BUTTONS
         .iter()
         .find(|(button, _)| *button == id)
         .map_or(Does::Nothing, |(_, command)| Does::Slash(command))

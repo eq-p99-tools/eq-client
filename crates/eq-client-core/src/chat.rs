@@ -125,6 +125,9 @@ impl ChatTab {
     }
 }
 
+/// The chat line's longest text in bytes, a script's `slash` line included.
+pub const MAX_TEXT: usize = 512;
+
 /// The installed client's string for an NPC's say, naming the speaker,
 /// then the text: the one a server's own formatted NPC say uses.
 pub const NPC_SAY: u32 = 1032;

@@ -963,6 +963,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_script_names_every_window_by_the_registrys_key() {
+        let keys: Vec<_> = WindowId::ALL.into_iter().map(WindowId::key).collect();
+        assert_eq!(keys, crate::script::WINDOW_KEYS);
+        for name in [
+            "chat-group-0",
+            "chat-group-1",
+            "chat-group-99",
+            "chat-group-x",
+            "skills",
+            "no-such",
+        ] {
+            assert_eq!(
+                WindowId::named(name).is_some(),
+                crate::script::names_window(name),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn every_window_has_one_key_and_old_names_find_it() {
         let windows: Vec<_> = WindowId::ALL.into_iter().chain(WindowId::bags()).collect();
         let mut keys: Vec<_> = windows.iter().map(|id| id.key()).collect();

@@ -33,6 +33,7 @@ mod program;
 mod report;
 mod scope;
 mod screenshot;
+mod sight;
 mod walking;
 pub(crate) use scope::ExpectedWorld;
 
@@ -41,16 +42,17 @@ use eq_client_core::{stamp::Stamp, targets::TargetCommand};
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
-use program::AppendError;
 #[cfg(test)]
 pub(crate) use program::COMPILES;
+use program::{AppendError, QueuedStep};
 pub use program::{Instruction, MAX_SOURCE_BYTES, ParseError, Program};
 mod source;
 pub use source::read_source;
 
 pub use parse::{
-    AbilityPage, BookEdit, CharacterClick, ClickTarget, PickButton, PlaceDestination, RaidClick,
-    SliderClick, Step, TradeClick, TrainingClick, parse,
+    AbilityPage, BookEdit, CharacterClick, ClickTarget, MapButton, MapControl, PickButton,
+    PlaceDestination, RaidClick, ReportWindow, SliderClick, Step, TradeClick, TrainingClick,
+    WINDOW_KEYS, names_window, parse,
 };
 pub(crate) use pointer::ScriptPointer;
 
@@ -257,13 +259,6 @@ enum Out {
 enum RunSession {
     BeforeAdmission,
     Admitted,
-}
-
-/// A source location travels with its action rather than a parallel queue.
-#[derive(Clone, Debug, PartialEq)]
-struct QueuedStep {
-    step: Step,
-    line: Option<usize>,
 }
 
 /// A walk's frames while its route searches.
@@ -784,7 +779,7 @@ impl Script {
     }
 
     /// Keep the ordinary action queue authoritative, including menu-entry retries.
-    fn queue_statement(&mut self, sight: &language::Sight, now: Duration) -> Result<(), String> {
+    fn queue_statement(&mut self, sight: &sight::Sight, now: Duration) -> Result<(), String> {
         if self.steps.is_empty()
             && let Some(run) = &mut self.language
             && let language::Tick::Action(step) = run.tick(sight, &mut self.progress, now)?
@@ -2657,7 +2652,7 @@ pub(super) fn drive(
         }
         return;
     }
-    let sight = language::Sight {
+    let sight = sight::Sight {
         motion: Some(&observed.4),
         world: online.world(),
         spells: observed.8.as_deref(),
@@ -3827,7 +3822,7 @@ fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> Option<Entit
             ClickTarget::Map(action) => map.0.is_some_and(|button| *button == action),
             ClickTarget::MapControl(control) => {
                 let (_, (watch, search, marker, target, landmark, style)) = map;
-                control.names((watch, search, marker, target, landmark, style))
+                crate::map::is_control(control, (watch, search, marker, target, landmark, style))
             }
             ClickTarget::Raid(click) => raid_action.is_some_and(|action| *action == raid(click)),
             ClickTarget::RaidRow(grouped, index) => raid_row.is_some_and(|row| {
@@ -6325,7 +6320,7 @@ mod tests {
             gm_request("emote caf\u{e9}", false, online.world()),
             typed("emote caf\u{e9}")
         );
-        let longest = "x".repeat(crate::chat::MAX_TEXT - 1);
+        let longest = "x".repeat(eq_client_core::chat::MAX_TEXT - 1);
         assert_eq!(gm_request(&longest, false, online.world()), typed(&longest));
         assert!(gm_request(&format!("{longest}x"), false, online.world()).is_err());
     }

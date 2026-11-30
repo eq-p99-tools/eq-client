@@ -90,22 +90,13 @@ const BUG_LONGEST: usize = 1024;
 /// The longest feedback this client sends ([`eq_client_core::reports`]).
 const FEEDBACK_LONGEST: usize = eq_client_core::reports::FEEDBACK_LONGEST;
 
-/// Which of the two windows.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Report {
-    /// The bug report window.
-    Bug,
-    /// The feedback window.
-    Feedback,
-}
+pub use crate::script::ReportWindow as Report;
 
-impl Report {
-    /// The window it is.
-    pub(crate) const fn window(self) -> WindowId {
-        match self {
-            Self::Bug => WindowId::BugReport,
-            Self::Feedback => WindowId::Feedback,
-        }
+/// The window a report is written in.
+pub(crate) const fn window_of(report: Report) -> WindowId {
+    match report {
+        Report::Bug => WindowId::BugReport,
+        Report::Feedback => WindowId::Feedback,
     }
 }
 
@@ -341,7 +332,7 @@ impl ReportWindows {
         if report == Report::Bug {
             self.bug.reset(world);
         }
-        shown.open(report.window());
+        shown.open(window_of(report));
     }
 
     /// Whether a check box is checked.
@@ -426,7 +417,7 @@ impl ReportWindows {
                 };
             }
             ReportButton::Cancel(report) => {
-                shown.close(report.window());
+                shown.close(window_of(report));
                 self.release(report);
                 return match report {
                     // The box keeps its words.
@@ -444,7 +435,7 @@ impl ReportWindows {
             ReportButton::Send(Report::Bug) if self.asking.is_some() => {}
             ReportButton::Send(Report::Bug) if !self.sends_system_info => return Pressed::Ask,
             ReportButton::Send(report) => {
-                shown.close(report.window());
+                shown.close(window_of(report));
                 self.release(report);
                 return self.send(report, world, stamp);
             }
@@ -559,7 +550,7 @@ pub(crate) fn open(
         .0
         .eq_directory
         .as_deref()
-        .is_some_and(|directory| screens.defines(directory, &skin.0, report.window()));
+        .is_some_and(|directory| screens.defines(directory, &skin.0, window_of(report)));
     if drawn {
         windows.open(report, online.world(), &mut shown);
     } else {
@@ -691,7 +682,7 @@ pub(crate) fn focus(
 ) {
     if windows
         .editing
-        .is_some_and(|report| !shown.displayed(report.window()))
+        .is_some_and(|report| !shown.displayed(window_of(report)))
     {
         windows.editing = None;
     }

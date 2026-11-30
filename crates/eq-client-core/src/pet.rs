@@ -2,6 +2,19 @@
 //! official client reads them.
 use crate::pets::PetCommand;
 
+/// The Pet Info window's command buttons, by the official skin's screen ID,
+/// with the `/pet` line each gives.
+pub const BUTTONS: [(&str, &str); 8] = [
+    ("AttackButton", "/pet attack"),
+    ("FollowButton", "/pet follow"),
+    ("TauntButton", "/pet taunt"),
+    ("GuardButton", "/pet guard here"),
+    ("SitButton", "/pet sit down"),
+    ("StandButton", "/pet stand up"),
+    ("BackButton", "/pet back off"),
+    ("LostButton", "/pet get lost"),
+];
+
 /// The command a `/pet` line names, by its words in any case; None for words
 /// that name none.
 #[must_use]
