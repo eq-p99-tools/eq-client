@@ -9,10 +9,19 @@ use bevy::{
     picking::Pickable,
     prelude::*,
 };
-use eq_client_core::{clock::Weather, qol::Fix, world::ClientWorld};
+use eq_client_assets::{ZoneAsset, ZonePrimitive};
+use eq_client_core::{clock::Weather, movement::CollisionWorld, qol::Fix, world::ClientWorld};
 
 const VOLUME: Vec3 = Vec3::new(96.0, 76.0, 96.0);
 const LOOK_AHEAD: f32 = 20.0;
+/// Where each drop's fall starts, above the eye: the top of the drop box at
+/// its highest look-ahead, so the answer never changes with camera pitch.
+const FALL_START: f32 = VOLUME.y * 0.5 + LOOK_AHEAD;
+/// How far above the start of its fall a drop's line test begins. The
+/// original tests a line from 500 above a drop's spawn point to 500 below it
+/// and stops the drop on the first surface from the top (`EQGraphicsDX9.dll`
+/// 0x1006db60; read 2026-11-30).
+const COVER_REACH: f32 = 500.0;
 const FADE_SECONDS: f32 = 0.5;
 
 /// Presentation tuning in world units. Density uses `EQEmu`'s ordinary 1–10
@@ -107,7 +116,10 @@ impl Field {
         self.snow.step(snow, SNOW.velocity, dt);
     }
 
-    fn geometry(&self, camera: &Transform) -> (Vec3, Quads) {
+    /// The drops around `camera`. With `world`, a drop under a surface
+    /// within [`COVER_REACH`] above the top of its fall is left out:
+    /// precipitation stops on roofs, so none falls inside a building.
+    fn geometry(&self, camera: &Transform, world: Option<&CollisionWorld>) -> (Vec3, Quads) {
         let forward = camera.rotation * Vec3::NEG_Z;
         let right = camera.rotation * Vec3::X;
         let up = camera.rotation * Vec3::Y;
@@ -118,6 +130,10 @@ impl Field {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // Both counts are bounded by their layer's limit.
         let capacity = (rain_count.ceil() + snow_count.ceil()) as usize;
+        let shelter = Shelter {
+            world,
+            top: camera.translation.y + FALL_START + COVER_REACH,
+        };
         let mut quads = Quads {
             positions: Vec::with_capacity(capacity * 4),
             colors: Vec::with_capacity(capacity * 4),
@@ -130,6 +146,7 @@ impl Field {
             (rain_count, self.rain.travel),
             (anchor, lead),
             (rain_side, rain_axis),
+            &shelter,
         );
         // Tilt the short flakes in their billboard plane.
         let diagonal = std::f32::consts::FRAC_1_SQRT_2;
@@ -138,8 +155,80 @@ impl Field {
             (snow_count, self.snow.travel),
             (anchor, lead),
             ((right + up) * diagonal, (up - right) * diagonal),
+            &shelter,
         );
         (anchor, quads)
+    }
+}
+
+/// What a drop's fall meets: the zone's drawn faces and its placed objects',
+/// whichever way they face and solid or not. The original's line test reads
+/// the zone mesh and every actor not built on a skeleton, keeps faces it
+/// treats as passable and skips those it treats as invisible, and has no
+/// facing test (`EQGraphicsDX9.dll` 0x1006dc8f..0x1006dc9f, 0x1018c510,
+/// 0x1006db40). So rain stops on awnings and tree tops, unlike a walker.
+/// Doors are left out (a labelled departure: they move, and few roof
+/// anything), and every placed object counts, skeletal or not.
+#[derive(Default, Resource)]
+pub(super) struct Cover(Option<CollisionWorld>);
+
+impl Cover {
+    /// Built with the zone's collision, off the render thread.
+    pub(super) fn of(zone: &ZoneAsset) -> Self {
+        let mut triangles = drawn_triangles(&zone.primitives, Mat4::IDENTITY);
+        for object in &zone.objects {
+            if let Some(model) = zone.models.get(object.model) {
+                let transform = super::scene_collision::object_transform(object).to_matrix();
+                triangles.extend(drawn_triangles(&model.primitives, transform));
+            }
+        }
+        Self(CollisionWorld::new(triangles).ok())
+    }
+}
+
+fn drawn_triangles(primitives: &[ZonePrimitive], transform: Mat4) -> Vec<[[f32; 3]; 3]> {
+    primitives
+        .iter()
+        .flat_map(|primitive| {
+            primitive
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter_map(|indices| {
+                    let corner = |index: u32| {
+                        let point = Vec3::from_array(*primitive.positions.get(index as usize)?);
+                        Some(transform.transform_point3(point).to_array())
+                    };
+                    Some([
+                        corner(indices[0])?,
+                        corner(indices[1])?,
+                        corner(indices[2])?,
+                    ])
+                })
+        })
+        .collect()
+}
+
+/// What stops a falling drop before it reaches its place.
+struct Shelter<'a> {
+    world: Option<&'a CollisionWorld>,
+    /// The height every drop's line test starts from.
+    top: f32,
+}
+
+impl Shelter<'_> {
+    /// Whether a surface lies between the top of the line test and `drop`,
+    /// in the renderer's frame.
+    fn covers(&self, drop: Vec3) -> bool {
+        let Some(world) = self.world else {
+            return false;
+        };
+        let fall = self.top - drop.y;
+        fall > 0.0
+            && world
+                .ray_distance(Vec3::new(drop.x, self.top, drop.z), Vec3::NEG_Y, fall)
+                .is_some()
     }
 }
 
@@ -158,6 +247,7 @@ impl Quads {
         (count, travel): (f32, Vec3),
         (anchor, lead): (Vec3, Vec3),
         (right, up): (Vec3, Vec3),
+        shelter: &Shelter,
     ) {
         let mut seed = style.seed;
         let offset = travel - anchor.rem_euclid(VOLUME);
@@ -172,6 +262,9 @@ impl Quads {
             let scale = 0.7 + 0.6 * sample(&mut seed);
             let edge = ((half - center.abs()).min_element() / 8.0).clamp(0.0, 1.0);
             let near = (((center + lead).length() - 4.0) / 8.0).clamp(0.0, 1.0);
+            if shelter.covers(anchor + center) {
+                continue;
+            }
             let [red, green, blue, alpha] = style.color;
             self.push(
                 center,
@@ -220,6 +313,7 @@ pub(super) fn update(
     online: Res<OnlineState>,
     scene: Res<SceneInfo>,
     options: Res<OptionsState>,
+    cover: Res<Cover>,
     cameras: Query<(&Camera, &Transform), With<OrbitCamera>>,
     (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
     (mut field, mut drawn): (ResMut<Field>, Local<Option<Drawn>>),
@@ -235,7 +329,7 @@ pub(super) fn update(
     if let (Some((admission, density)), Some((_, camera))) = (weather, camera) {
         field.step(admission, density, time.delta_secs());
         if field.rain.density > 0.0 || field.snow.density > 0.0 {
-            let (anchor, quads) = field.geometry(camera);
+            let (anchor, quads) = field.geometry(camera, cover.0.as_ref());
             let transform = Transform::from_translation(anchor);
             if let Some(existing) = &*drawn {
                 if let Some(mut mesh) = meshes.get_mut(&existing.mesh) {
