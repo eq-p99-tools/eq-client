@@ -736,10 +736,10 @@ mod tests {
         assert_eq!(refusal(&mut app), None, "the frame's schedule has no order");
     }
 
-    /// Every feature's plugin runs beside the others in the slots: a group's
-    /// news opens the group window, and its end closes it.
+    /// Every feature's plugin runs beside the others in the slots, and none
+    /// of them opens or closes the group window on the group's news.
     #[test]
-    fn the_group_window_opens_beside_every_other_feature() {
+    fn the_group_window_stays_as_the_player_left_it_beside_every_feature() {
         use crate::online::testing;
         use eq_client_core::{WorldEvent, group::GroupUpdate};
         let mut app = crate::testing::app();
@@ -750,32 +750,32 @@ mod tests {
         app.insert_resource(online);
         app.update();
         let group = windows::WindowId::Group;
-        assert!(!app.world().resource::<windows::Shown>().is_open(group));
-        for (update, open) in [
-            (
+        for left_open in [true, false] {
+            if !left_open {
+                app.world_mut()
+                    .resource_mut::<windows::Shown>()
+                    .close(group);
+            }
+            for update in [
                 GroupUpdate::Formed {
                     leader: "Example".into(),
                 },
-                true,
-            ),
-            (
                 GroupUpdate::Joined {
                     member: "Member".into(),
                 },
-                true,
-            ),
-            (GroupUpdate::Disbanded, false),
-        ] {
-            testing::news(
-                &mut app.world_mut().resource_mut::<online::OnlineState>(),
-                [WorldEvent::Group(update.clone())],
-            );
-            app.update();
-            assert_eq!(
-                app.world().resource::<windows::Shown>().displayed(group),
-                open,
-                "{update:?}"
-            );
+                GroupUpdate::Disbanded,
+            ] {
+                testing::news(
+                    &mut app.world_mut().resource_mut::<online::OnlineState>(),
+                    [WorldEvent::Group(update.clone())],
+                );
+                app.update();
+                assert_eq!(
+                    app.world().resource::<windows::Shown>().displayed(group),
+                    left_open,
+                    "{update:?}"
+                );
+            }
         }
     }
 

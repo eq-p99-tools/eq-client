@@ -79,13 +79,17 @@ pub(crate) struct Shown {
 
 impl Default for Shown {
     /// The effects window starts open, as in the official client, and the
-    /// hotbar and spell gems are always open.
+    /// hotbar and spell gems are always open. The group window starts open
+    /// too (inferred: the official client shows it by its saved open state,
+    /// eqgame.exe 0x43ba81, and its string for an invitation points the
+    /// player to the window's buttons).
     fn default() -> Self {
         Self {
             open: [
                 WindowId::Player,
                 WindowId::Target,
                 WindowId::Effects,
+                WindowId::Group,
                 WindowId::Spells,
                 WindowId::Actions,
             ]
@@ -425,14 +429,23 @@ mod tests {
         assert!(app.world().resource::<Shown>().displayed(WindowId::Guild));
         press(&mut app, KeyCode::KeyG);
         assert!(!app.world().resource::<Shown>().displayed(WindowId::Guild));
+        // The group window's key shows and closes it with no group.
+        assert!(app.world().resource::<Shown>().displayed(WindowId::Group));
         press(&mut app, KeyCode::KeyP);
         assert!(!app.world().resource::<Shown>().is_open(WindowId::Group));
-        app.world_mut()
-            .resource_mut::<Shown>()
-            .open(WindowId::Group);
-        assert!(!app.world().resource::<Shown>().displayed(WindowId::Group));
         press(&mut app, KeyCode::KeyP);
         assert!(app.world().resource::<Shown>().displayed(WindowId::Group));
+    }
+
+    #[test]
+    fn a_window_something_else_opens_stays_hidden_until_the_player_shows_it() {
+        let mut shown = Shown::default();
+        shown.toggle(WindowId::PetInfo);
+        assert!(!shown.is_open(WindowId::PetInfo));
+        shown.open(WindowId::PetInfo);
+        assert!(!shown.displayed(WindowId::PetInfo));
+        shown.toggle(WindowId::PetInfo);
+        assert!(shown.displayed(WindowId::PetInfo));
     }
 
     #[test]

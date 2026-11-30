@@ -5,4 +5,4 @@
   map's search box and frame, the report windows' typing, the presses that
   share the ability picker) keep their places in the listing. No behavior
   change is intended. A test runs every feature's plugin together and
-  watches the group window open and close with the group.
+  watches the group window through a group's news.

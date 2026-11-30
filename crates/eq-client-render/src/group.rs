@@ -1,8 +1,7 @@
-//! The Group window opens as the player is invited to a group or joins one,
-//! and closes when neither is so: the skin gives it no close box, and the
-//! official client's string for an invitation points the player to its
-//! buttons (inferred).
-use super::windows::{Shown, WindowId};
+//! The Group window is the player's to show and close: its key does either
+//! whatever the group, and neither a group nor an invitation opens it, as
+//! in the official client (eqgame.exe 0x4619cd, key command 0x39). It starts
+//! open (see [`crate::windows::Shown`]).
 use bevy::prelude::*;
 use eq_client_core::ClientCommand;
 use eq_client_core::{group::GroupCommand, stamp::Stamp};
@@ -40,34 +39,12 @@ pub(crate) fn joining(
     }))
 }
 
-/// Opens the group window while the player is in a group or invited to one,
-/// and closes it otherwise.
-#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(super) fn window(
-    online: Res<super::online::OnlineState>,
-    mut shown: ResMut<Shown>,
-    mut had: Local<bool>,
-) {
-    let world = online.world();
-    let wanted = world.group().is_some() || world.group_invitation().is_some();
-    if wanted == *had {
-        return;
-    }
-    if wanted {
-        shown.open(WindowId::Group);
-    } else {
-        shown.close(WindowId::Group);
-    }
-    *had = wanted;
-}
-
-/// Registers the group window: it opens with a group or an invitation, and
-/// Follow joins.
+/// Registers the group window's Follow button, which joins.
 pub(crate) struct GroupPlugin;
 
 impl Plugin for GroupPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (window, join).in_set(crate::Slot::Answers));
+        app.add_systems(Update, join.in_set(crate::Slot::Answers));
     }
 }
 
@@ -95,7 +72,7 @@ mod tests {
     }
 
     #[test]
-    fn the_group_window_opens_with_an_invitation_or_a_group() {
+    fn a_group_or_an_invitation_neither_opens_nor_closes_the_group_window() {
         let mut app = crate::testing::app();
         app.world_mut()
             .resource_mut::<crate::ViewerSettings>()
@@ -104,35 +81,40 @@ mod tests {
         let mut online = OnlineState::new(true);
         testing::admit(&mut online, 1, testing::player(7));
         app.insert_resource(online)
-            .add_systems(Update, (super::window, crate::skinned::frames).chain());
+            .add_systems(Update, (super::join, crate::skinned::frames).chain());
+        app.update();
+        // Shown with no group and no invitation.
+        assert_eq!(group_frames(&mut app), 1);
+        let updates = || {
+            [
+                GroupUpdate::Invited {
+                    inviter: "Leader".into(),
+                    player: "Example".into(),
+                    kind: eq_client_core::group::InvitationKind::Initial,
+                    id: eq_client_core::group::InvitationId::new(1),
+                },
+                // Declining leaves no group and no invitation.
+                GroupUpdate::Declining {
+                    inviter: "Leader".into(),
+                },
+                GroupUpdate::Formed {
+                    leader: "Example".into(),
+                },
+                GroupUpdate::Disbanded,
+            ]
+        };
+        for update in updates() {
+            news(&mut app, update);
+            assert_eq!(group_frames(&mut app), 1);
+        }
+        app.world_mut()
+            .resource_mut::<crate::windows::Shown>()
+            .close(WindowId::Group);
         app.update();
         assert_eq!(group_frames(&mut app), 0);
-        news(
-            &mut app,
-            GroupUpdate::Invited {
-                inviter: "Leader".into(),
-                player: "Example".into(),
-                kind: eq_client_core::group::InvitationKind::Initial,
-                id: eq_client_core::group::InvitationId::new(1),
-            },
-        );
-        assert_eq!(group_frames(&mut app), 1);
-        // Declining leaves no group and no invitation.
-        news(
-            &mut app,
-            GroupUpdate::Declining {
-                inviter: "Leader".into(),
-            },
-        );
-        assert_eq!(group_frames(&mut app), 0);
-        news(
-            &mut app,
-            GroupUpdate::Formed {
-                leader: "Example".into(),
-            },
-        );
-        assert_eq!(group_frames(&mut app), 1);
-        news(&mut app, GroupUpdate::Disbanded);
-        assert_eq!(group_frames(&mut app), 0);
+        for update in updates() {
+            news(&mut app, update);
+            assert_eq!(group_frames(&mut app), 0);
+        }
     }
 }

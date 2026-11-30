@@ -757,13 +757,13 @@ impl WindowId {
                 toggle: Toggle::Hides,
                 ..floating("PET", Placement::TopLeft(56.0, 160.0), false, &[])
             },
-            // Where the skin places it, which gives it no close box; it opens
-            // with an invitation or a group and closes when neither is left,
-            // so Escape leaves it (inferred).
+            // Where the skin places it, which gives it no close box. Its key
+            // shows it and closes it whatever the group, and neither a group
+            // nor an invitation opens it (eqgame.exe 0x4619cd, key command
+            // 0x39). Escape leaves it (inferred from the missing close box).
             Self::Group => Description {
-                toggle: Toggle::Hides,
                 closes_on_escape: false,
-                ..floating("GROUP", Placement::TopLeft(516.0, 78.0), false, &[])
+                ..floating("GROUP", Placement::TopLeft(516.0, 78.0), true, &[])
             },
             // Where the skin places it; Alt+R and `/raidwindow` open and
             // close it, as the official client's notes on raids say
