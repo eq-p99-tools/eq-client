@@ -2,8 +2,8 @@
 //! admissions, the motion the session allows, transfers between zones, and
 //! camping.
 use super::{
-    Camp, Changes, CharacterList, ClientWorld, MotionGrant, Moved, Notice, Reply, Reset,
-    ServerList, Vitals,
+    Camp, Changes, CharacterList, ClientWorld, MotionGrant, Moved, Notice, Reset, ServerList,
+    Vitals,
 };
 use crate::{
     CampStatus, Capability, CharacterChoice, PlayerState, WorldPosition, ZoneOffer, ZoneRejection,
@@ -191,38 +191,24 @@ impl ClientWorld {
 
     /// The session granted calibrated motion, or withdrew it, for this
     /// admission.
-    pub(super) fn grant_motion(
-        &mut self,
-        session_id: u64,
-        grant: MotionGrant,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            if grant.units_per_second.is_none() {
-                self.accepted_speed_inputs = None;
-            }
-            self.motion = Some(grant);
-            changes.motion = true;
-        } else {
-            changes.ignored = true;
+    pub(super) fn grant_motion(&mut self, grant: MotionGrant, changes: &mut Changes) {
+        if grant.units_per_second.is_none() {
+            self.accepted_speed_inputs = None;
         }
+        self.motion = Some(grant);
+        changes.motion = true;
     }
 
     /// The session sent the player's own move, or refused it.
     pub(super) fn motion_sent(
         &mut self,
-        session_id: u64,
         created: Instant,
         position: WorldPosition,
         refused: Option<&String>,
         changes: &mut Changes,
     ) {
         match self.player.as_mut() {
-            Some(player)
-                if self.connected
-                    && self.session_id == Some(session_id)
-                    && self.death.is_none() =>
-            {
+            Some(player) if self.connected && self.death.is_none() => {
                 player.position = position;
                 changes.moved = Some(Moved {
                     created,
@@ -245,19 +231,10 @@ impl ClientWorld {
     }
 
     /// The server refused the transfer the player asked for.
-    pub(super) fn transfer_refused(
-        &mut self,
-        session_id: u64,
-        reason: ZoneRejection,
-        changes: &mut Changes,
-    ) {
-        if self.session_id == Some(session_id) {
-            self.pending_transfer = None;
-            self.connected = self.death.is_none();
-            changes.notices.push(Notice::TransferRefused(reason));
-        } else {
-            changes.ignored = true;
-        }
+    pub(super) fn transfer_refused(&mut self, reason: ZoneRejection, changes: &mut Changes) {
+        self.pending_transfer = None;
+        self.connected = self.death.is_none();
+        changes.notices.push(Notice::TransferRefused(reason));
     }
 
     /// Apply the received placement to the same admitted character only.
@@ -348,18 +325,6 @@ impl ClientWorld {
             .moved(crossing.spawn_id, (completed.position, [0.0; 3], 0.0), now);
         self.pending_local_pad = None;
         changes.local_pad_completed = Some(completed);
-    }
-
-    /// A zone line could not be crossed.
-    pub(super) fn zone_line_refused(&self, session_id: u64, reason: &str, changes: &mut Changes) {
-        if self.session_id == Some(session_id) {
-            changes
-                .notices
-                .push(Notice::ZoneLineRefused(reason.to_owned()));
-            changes.replies.push(Reply::ZoneLineRefused);
-        } else {
-            changes.ignored = true;
-        }
     }
 
     /// Camping began, went on, or stopped; once camped, the character is

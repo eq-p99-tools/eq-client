@@ -933,7 +933,7 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            WorldEvent::PopupAnswer(answer) => self.popup_answer(answer),
+            WorldEvent::PopupAnswer(answer) => self.popup_answer(answer, news),
             WorldEvent::InspectionAnswer(answer) => self.inspection_answer(answer, news),
             WorldEvent::PlayerInspection(view) => {
                 let id = view.report.player_id;
@@ -1068,7 +1068,7 @@ impl ClientWorld {
             WorldEvent::BoatControl(packet) => {
                 if self.in_world() { self.zone.boat_notice = Some(*packet); }
             }
-            WorldEvent::BoatAnswer(answer) => self.boat_answer(answer),
+            WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
             WorldEvent::Spawns(spawns) => {
                 for spawn in spawns {
@@ -1106,7 +1106,7 @@ impl ClientWorld {
                 spawn_id,
                 state,
             } => self.zone.visibility(*spawn_id, *state),
-            WorldEvent::SightAnswer(answer) => self.sight_answer(answer),
+            WorldEvent::SightAnswer(answer) => self.sight_answer(answer, news),
             // How a spawn shows, its name and where a corpse lies are kept
             // in the zone's table, as the session keeps them; a spawn already
             // drawn shows an illusion or a new size when it is drawn anew. A

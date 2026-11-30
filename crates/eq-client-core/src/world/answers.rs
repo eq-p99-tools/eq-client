@@ -472,46 +472,49 @@ impl ClientWorld {
     }
 }
 
-/// The groups whose answers do not share one rule: each answer keeps the
-/// check it had in the reducer.
+/// The groups whose answers ask for more than the admission: each answer
+/// keeps the conditions of its own, such as a connected world or a living
+/// player.
 impl ClientWorld {
     /// The liquid hazard clock the session keeps, and a hazard it reported.
     pub(super) fn hazard_answer(&mut self, answer: &Admitted<HazardAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             HazardAnswer::LiquidRevision { revision } => {
-                if self.session_id == Some(*session_id) {
-                    self.liquid_hazards.revision = Some(*revision);
-                }
+                self.liquid_hazards.revision = Some(*revision);
             }
             HazardAnswer::Reported {
                 hazard,
                 amount,
                 record,
             } => {
-                self.hazard_reported(*session_id, *hazard, *amount, *record, news);
+                self.hazard_reported(*hazard, *amount, *record, news);
             }
         }
     }
 
     /// What the session knows of a stun or of unconsciousness holding the player.
     pub(super) fn control_answer(&mut self, answer: &Admitted<ControlAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             ControlAnswer::Stun { revision, state } => {
-                self.project_stun(*session_id, *revision, *state, news);
+                self.project_stun(*revision, *state, news);
             }
             ControlAnswer::Unconscious {
                 revision,
                 unconscious,
                 basis,
             } => {
-                self.project_unconscious(*session_id, *revision, *unconscious, *basis, news);
+                self.project_unconscious(*revision, *unconscious, *basis, news);
             }
             // The program's own stun roll was saved by a stun resist (read
             // R49-50; 6.646): its line, in colour 10.
             ControlAnswer::StunSaved { string_id } => {
-                if self.accepts_reply(*session_id) && self.death.is_none() {
+                if self.connected && self.death.is_none() {
                     news.notices.push(Notice::ServerString {
                         id: *string_id,
                         arguments: Vec::new(),
@@ -525,11 +528,13 @@ impl ClientWorld {
     }
 
     /// A popup the session closed.
-    pub(super) fn popup_answer(&mut self, answer: &Admitted<PopupAnswer>) {
-        let Admitted { session_id, event } = answer;
+    pub(super) fn popup_answer(&mut self, answer: &Admitted<PopupAnswer>, news: &mut Changes) {
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             PopupAnswer::Closed { serial } => {
-                if self.accepts_reply(*session_id)
+                if self.connected
                     && self
                         .popup
                         .as_ref()
@@ -547,7 +552,9 @@ impl ClientWorld {
         answer: &Admitted<InspectionAnswer>,
         news: &mut Changes,
     ) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             // Another player looked at the player, on the Mac era (line
             // 0x57c, %1 their name; always shown, the program's option for
@@ -556,7 +563,7 @@ impl ClientWorld {
             InspectionAnswer::InspectedBy {
                 name, string_id, ..
             } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     let name = crate::entities::display_name(name);
                     news.notices.push(Notice::ProgramLine {
                         string_id: *string_id,
@@ -569,7 +576,7 @@ impl ClientWorld {
                 }
             }
             InspectionAnswer::Refused { reason } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     news.notices
                         .push(Notice::PlayerInspectionRefused(reason.clone()));
                 }
@@ -578,16 +585,18 @@ impl ClientWorld {
     }
 
     /// The session's state of the boat the player steers, and an arrival aboard.
-    pub(super) fn boat_answer(&mut self, answer: &Admitted<BoatAnswer>) {
-        let Admitted { session_id, event } = answer;
+    pub(super) fn boat_answer(&mut self, answer: &Admitted<BoatAnswer>, news: &mut Changes) {
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             BoatAnswer::ControlState { state } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.zone.boat_control = *state;
                 }
             }
             BoatAnswer::Arrival { arrival } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.zone.arrival = Some(arrival.clone());
                 }
             }
@@ -596,27 +605,31 @@ impl ClientWorld {
 
     /// What became of a loot request.
     pub(super) fn loot_answer(&mut self, answer: &Admitted<LootAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             LootAnswer::Request {
                 created,
                 request,
                 status,
             } => {
-                self.loot_request_result(*session_id, *created, *request, status, news);
+                self.loot_request_result(answer.session_id, *created, *request, status, news);
             }
         }
     }
 
     /// The session's word on the player's target.
     pub(super) fn target_answer(&mut self, answer: &Admitted<TargetAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             TargetAnswer::Changed { request_id, state } => {
-                self.target_updated(*session_id, *request_id, *state, true, news);
+                self.target_updated(*request_id, *state, true, news);
             }
             TargetAnswer::Sent { request_id, state } => {
-                self.target_updated(*session_id, *request_id, *state, false, news);
+                self.target_updated(*request_id, *state, false, news);
             }
             TargetAnswer::Rejected {
                 request_id,
@@ -624,43 +637,47 @@ impl ClientWorld {
                 state,
                 reason,
             } => {
-                self.target_refused((*session_id, *request_id, *spawn_id), *state, reason, news);
+                self.target_refused((*request_id, *spawn_id), *state, reason, news);
             }
         }
     }
 
     /// What the player sees of the invisible.
-    pub(super) fn sight_answer(&mut self, answer: &Admitted<SightAnswer>) {
-        let Admitted { session_id, event } = answer;
+    pub(super) fn sight_answer(&mut self, answer: &Admitted<SightAnswer>, news: &mut Changes) {
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             SightAnswer::Observer { sees_invisible } => {
-                if self.session_id == Some(*session_id) {
-                    self.zone.sees_invisible = *sees_invisible;
-                }
+                self.zone.sees_invisible = *sees_invisible;
             }
         }
     }
 
     /// What became of a click on a door.
     pub(super) fn door_answer(&mut self, answer: &Admitted<DoorAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             DoorAnswer::Action {
                 door_id,
                 error,
                 string_id,
             } => {
-                self.door_used((*session_id, *door_id), (error.as_ref(), *string_id), news);
+                self.door_used(*door_id, (error.as_ref(), *string_id), news);
             }
         }
     }
 
     /// What became of a click on a ground object.
     pub(super) fn object_answer(&mut self, answer: &Admitted<ObjectAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             ObjectAnswer::Action { drop_id, error } => {
-                self.object_refused((*session_id, *drop_id), error.as_ref(), news);
+                self.object_refused(*drop_id, error.as_ref(), news);
             }
         }
     }
@@ -671,7 +688,9 @@ impl ClientWorld {
         answer: &Admitted<InventoryAnswer>,
         news: &mut Changes,
     ) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             InventoryAnswer::Action {
                 revision,
@@ -680,7 +699,7 @@ impl ClientWorld {
                 error,
             } => {
                 self.inventory_move_result(
-                    (*session_id, *revision, *sequence),
+                    (answer.session_id, *revision, *sequence),
                     update.as_ref(),
                     error.as_ref(),
                     news,
@@ -692,7 +711,7 @@ impl ClientWorld {
                 string_id,
             } => {
                 self.item_used(
-                    (*session_id, *request_id),
+                    (answer.session_id, *request_id),
                     (error.as_ref(), *string_id),
                     news,
                 );
@@ -702,10 +721,12 @@ impl ClientWorld {
 
     /// What became of a coin move or of the auto-split setting.
     pub(super) fn coin_answer(&mut self, answer: &Admitted<CoinAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             CoinAnswer::PurseUncertain => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.wallet.purse = None;
                     news.trade = true;
                 } else {
@@ -713,43 +734,40 @@ impl ClientWorld {
                 }
             }
             CoinAnswer::Refused { reason, string_id } => {
-                self.coins_refused(*session_id, reason, *string_id, news);
+                news.notices.push(Notice::CoinsRefused {
+                    reason: reason.clone(),
+                    string_id: *string_id,
+                });
             }
             CoinAnswer::AutoSplitSet { on } => {
-                if self.session_id == Some(*session_id) {
-                    self.auto_split = Some(*on);
-                    news.notices.push(Notice::AutoSplit(*on));
-                } else {
-                    news.ignored = true;
-                }
+                self.auto_split = Some(*on);
+                news.notices.push(Notice::AutoSplit(*on));
             }
         }
     }
 
     /// The session's answers about the player's own movement.
     pub(super) fn motion_answer(&mut self, answer: &Admitted<MotionAnswer>, news: &mut Changes) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             MotionAnswer::SpeedInputsRequired { revision } => {
-                if self.session_id == Some(*session_id) {
-                    self.speed_input_revision = Some(*revision);
-                    self.accepted_speed_inputs = None;
-                } else {
-                    news.ignored = true;
-                }
+                self.speed_input_revision = Some(*revision);
+                self.accepted_speed_inputs = None;
             }
             MotionAnswer::OptionsApplied {
                 request_id,
                 options,
             } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.movement_options_result = Some((*request_id, Ok(*options)));
                 } else {
                     news.ignored = true;
                 }
             }
             MotionAnswer::OptionsRefused { request_id, reason } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.movement_options_result = Some((*request_id, Err(reason.clone())));
                 } else {
                     news.ignored = true;
@@ -768,7 +786,6 @@ impl ClientWorld {
                 jump_factor,
             } => {
                 self.grant_motion(
-                    *session_id,
                     MotionGrant {
                         units_per_second: *units_per_second,
                         backward_units_per_second: *backward_units_per_second,
@@ -789,41 +806,33 @@ impl ClientWorld {
                 position,
                 refused,
             } => {
-                self.motion_sent(*session_id, *created, *position, refused.as_ref(), news);
+                self.motion_sent(*created, *position, refused.as_ref(), news);
             }
             MotionAnswer::Swim {
                 position,
                 created,
                 basis,
             } => {
-                if self.connected && self.session_id == Some(*session_id) && self.death.is_none() {
+                if self.connected && self.death.is_none() {
                     news.swim = Some((*position, *created, *basis));
                 } else {
                     news.ignored = true;
                 }
             }
             MotionAnswer::Refused { created, reason } => {
-                if self.session_id == Some(*session_id) {
-                    news.replies.push(Reply::MotionRefused {
-                        created: *created,
-                        reason: reason.clone(),
-                    });
-                } else {
-                    news.ignored = true;
-                }
+                news.replies.push(Reply::MotionRefused {
+                    created: *created,
+                    reason: reason.clone(),
+                });
             }
             // The client's line as the player goes over what they can carry
             // or comes back under it, once each way.
             MotionAnswer::Encumbrance { string_id, .. } => {
-                if self.session_id == Some(*session_id) {
-                    news.notices.push(Notice::ServerString {
-                        id: *string_id,
-                        arguments: Vec::new(),
-                        message_type: None,
-                    });
-                } else {
-                    news.ignored = true;
-                }
+                news.notices.push(Notice::ServerString {
+                    id: *string_id,
+                    arguments: Vec::new(),
+                    message_type: None,
+                });
             }
         }
     }
@@ -836,7 +845,9 @@ impl ClientWorld {
         now: Instant,
         spells: &dyn SpellCatalog,
     ) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             // A Bard's song stopped, with the program's line for the stop
             // (0x40f06d, read R49-21).
@@ -844,7 +855,7 @@ impl ClientWorld {
                 spell_id,
                 string_id,
             } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     // The stop also resets the gems' timers (6.542).
                     if let Some(player) = &self.player {
                         self.casting
@@ -863,39 +874,39 @@ impl ClientWorld {
                 }
             }
             CastAnswer::Pending { spell_id, gem } => {
-                self.cast_pending(*session_id, *spell_id, *gem, now, news);
+                self.cast_pending(*spell_id, *gem, now, news);
             }
             CastAnswer::RequestUnconfirmed { spell_id } => {
-                self.cast_request_unconfirmed(*session_id, *spell_id, news);
+                self.cast_request_unconfirmed(*spell_id, news);
             }
             CastAnswer::LateBegin { requested_spell } => {
-                self.cast_late_begin(*session_id, *requested_spell, news);
+                self.cast_late_begin(*requested_spell, news);
             }
             // A superseded cast, or one the Titanium program's own hit roll
             // cleared locally (mode 1 of 0x40f8a0, read R49-50; 6.645 S2):
             // the bar drops, with no line.
             CastAnswer::Superseded { spell_id } | CastAnswer::Cleared { spell_id } => {
-                news.ignored = !self.release_cast_hold(*session_id, *spell_id);
+                news.ignored = !self.release_cast_hold(*spell_id);
             }
             CastAnswer::Singing { spell_id } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.casting.singing = *spell_id;
                 } else {
                     news.ignored = true;
                 }
             }
             CastAnswer::SongStopUnconfirmed { spell_id } => {
-                self.song_stop_unconfirmed(*session_id, *spell_id, news);
+                self.song_stop_unconfirmed(*spell_id, news);
             }
             CastAnswer::Rejected {
                 spell_id,
                 reason,
                 string_id,
             } => {
-                self.cast_refused((*session_id, *spell_id), (reason, *string_id), news);
+                self.cast_refused(*spell_id, (reason, *string_id), news);
             }
             CastAnswer::Memorization { progress } => {
-                if self.accepts_reply(*session_id) {
+                if self.connected {
                     self.memorization = *progress;
                 } else {
                     news.ignored = true;
@@ -912,13 +923,11 @@ impl ClientWorld {
         news: &mut Changes,
         now: Instant,
     ) {
-        let Admitted { session_id, event } = answer;
+        let Some(event) = self.admitted(answer, news) else {
+            return;
+        };
         match event {
             ZoningAnswer::DeathBind => {
-                if self.session_id != Some(*session_id) {
-                    news.ignored = true;
-                    return;
-                }
                 if self.death.is_some() {
                     return;
                 }
@@ -934,16 +943,16 @@ impl ClientWorld {
                 });
             }
             ZoningAnswer::TransferRejected { reason } => {
-                self.transfer_refused(*session_id, *reason, news);
+                self.transfer_refused(*reason, news);
             }
             ZoningAnswer::LineRejected { reason } => {
-                self.zone_line_refused(*session_id, reason, news);
+                news.notices.push(Notice::ZoneLineRefused(reason.clone()));
+                news.replies.push(Reply::ZoneLineRefused);
             }
             ZoningAnswer::LocalPadRefused { revision, reason } => {
-                if self
-                    .pending_local_pad
-                    .is_some_and(|pad| pad.session_id == *session_id && pad.revision == *revision)
-                {
+                if self.pending_local_pad.is_some_and(|pad| {
+                    pad.session_id == answer.session_id && pad.revision == *revision
+                }) {
                     news.local_pad_refused = Some((*revision, reason.clone()));
                     // The host owns the single retry and reports only a final
                     // stop; an initial refusal can still finish successfully.
@@ -952,9 +961,7 @@ impl ClientWorld {
                 }
             }
             ZoningAnswer::LineZones { zones } => {
-                if self.session_id == Some(*session_id)
-                    && (self.connected || self.zone.line_zones.staged)
-                {
+                if self.connected || self.zone.line_zones.staged {
                     if self.zone.line_zones.destinations != *zones {
                         self.zone.line_zones.destinations.clone_from(zones);
                         self.zone.line_zones.revision =

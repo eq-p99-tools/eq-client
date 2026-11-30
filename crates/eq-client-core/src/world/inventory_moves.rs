@@ -269,9 +269,8 @@ impl ClientWorld {
             update,
             Some(InventoryUpdate::GroundDropProjected(_) | InventoryUpdate::GroundDropUncertain(_))
         );
-        if self.session_id != Some(session_id)
-            || drop_submission && self.ended
-            || (sequence.is_none() && !drop_submission && !self.accepts_reply(session_id))
+        if drop_submission && self.ended
+            || (sequence.is_none() && !drop_submission && !self.connected)
             || error.is_some() == update.is_some()
         {
             changes.ignored = true;
