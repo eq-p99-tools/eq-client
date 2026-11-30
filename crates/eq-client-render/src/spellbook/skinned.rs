@@ -20,8 +20,7 @@ use eq_client_core::{
 };
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
-/// The places on the two open pages: eight on each.
-pub(crate) const PLACES: usize = 16;
+pub(crate) use eq_client_core::BOOK_PLACES as PLACES;
 
 /// A place on the open pages, by its number there (`SBW_Spell0` to
 /// `SBW_Spell15`): the left page's eight, then the right's.

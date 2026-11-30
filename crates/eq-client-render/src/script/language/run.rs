@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::{
     Code, Value,
     compile::{MAX_ITERATIONS, Op, Variable},
-    observe::{Field, Sight},
+    observe::{Field, Observe},
 };
 use crate::script::{Instruction, QueuedStep, RunStatus, parse::MAX_STEPS};
 
@@ -162,11 +162,11 @@ impl Run {
 
     pub(in crate::script) fn tick(
         &mut self,
-        sight: &Sight,
+        sight: &impl Observe,
         progress: &mut RunStatus,
         now: Duration,
     ) -> Result<Tick, String> {
-        self.execute(&|field| field.read(sight), progress, now)
+        self.execute(&|field| sight.read(field), progress, now)
     }
 
     /// A run error inside a function names the function and its call.

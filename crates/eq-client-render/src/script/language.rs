@@ -5,7 +5,7 @@ mod observe;
 mod run;
 
 pub(super) use compile::{Builder, Code};
-pub(super) use observe::Sight;
+pub(super) use observe::{Coin, Field, Observe, TimePart};
 pub(super) use run::{Run, Tick};
 
 use std::{fmt, ops::Range, sync::Arc};
@@ -207,7 +207,7 @@ impl fmt::Display for Kind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Value {
+pub(in crate::script) enum Value {
     Int(i64),
     Bool(bool),
     Text(Arc<str>),

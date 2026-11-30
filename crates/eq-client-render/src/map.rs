@@ -76,75 +76,9 @@ const ARROW_EDGE: [u8; 4] = [60, 10, 10, 255];
 #[derive(Component)]
 pub(crate) struct LabelText;
 
-/// What a button of the map's toolbar does.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapButton {
-    /// Draws the map larger.
-    ZoomIn,
-    /// Draws the map smaller.
-    ZoomOut,
-    /// Moves the view a quarter of the way up, down, left or right.
-    Pan(i8, i8),
-    /// Fits the geometry and every reported position, including remote helpers.
-    Reset,
-    /// Centers a useful local view on the player.
-    Nearby,
-    /// Shows or hides the labels.
-    Labels,
-    /// Shows or hides one of the layers, 1 to 3.
-    Layer(u8),
-}
+pub use crate::script::{MapButton, MapControl};
 
-/// One of the map's own controls, as a script names it (checklist 6.589):
-/// its click runs the map's own handler, as a person's does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MapControl {
-    /// The name search box, or the landmark box when true: a click focuses it.
-    Search(bool),
-    /// Clears the name search.
-    ClearSearch,
-    /// Tracks the searched name.
-    Track,
-    /// Tracks the inspected entity's name, or stops tracking it.
-    TrackSelected,
-    /// Opens or closes the watch list.
-    WatchList,
-    /// The remove control of the watch row with this name.
-    RemoveWatch(&'static str),
-    /// The marker of a spawn, by the ids a report gives; its click pins it.
-    Marker {
-        /// The admission it was reported in.
-        admission: u64,
-        /// Its spawn id.
-        id: u16,
-        /// Its revision, so a reused id is refused.
-        revision: u64,
-    },
-    /// The inspector's Clear.
-    ClearInspector,
-    /// The inspector's Target button.
-    Target,
-    /// Opens or closes the landmarks.
-    Landmarks,
-    /// Saves the landmark box's entry.
-    SaveLandmark,
-    /// Removes the selected landmark.
-    RemoveLandmark,
-    /// The landmark row with this name: its click locates it.
-    Locate(&'static str),
-    /// Lowers the background's opacity.
-    Less,
-    /// Raises the background's opacity.
-    More,
-    /// Switches the map's style.
-    Style,
-    /// Locks or unlocks the map window.
-    Lock,
-    /// Turns the tracked outlines on or off.
-    Outlines,
-}
-
-/// What of the map's controls a node is, for [`MapControl::names`].
+/// What of the map's controls a node is, for [`is_control`].
 pub(crate) type MapParts = (
     Option<&'static controls::Control>,
     Option<&'static controls::SearchBox>,
@@ -164,68 +98,66 @@ pub(crate) type MapPartsOf<'a> = (
     Option<&'a presentation::Action>,
 );
 
-impl MapControl {
-    /// Whether a node with these parts is this control.
-    pub(crate) fn names(
-        self,
-        (control, search, marker, target, landmark, style): MapPartsOf<'_>,
-    ) -> bool {
-        use controls::Control;
-        use presentation::Action as Style;
-        match self {
-            Self::Search(landmark) => search.is_some_and(|search| {
-                *search
-                    == if landmark {
-                        controls::SearchBox::Landmark
-                    } else {
-                        controls::SearchBox::Names
-                    }
-            }),
-            Self::ClearSearch => matches!(control, Some(Control::ClearSearch)),
-            Self::Track => matches!(control, Some(Control::WatchQuery)),
-            Self::TrackSelected => matches!(control, Some(Control::WatchSelected)),
-            Self::WatchList => matches!(control, Some(Control::ToggleList)),
-            Self::RemoveWatch(wanted) => {
-                matches!(control, Some(Control::Remove(name)) if name == wanted)
-            }
-            Self::Marker { id, .. } => {
-                matches!(marker, Some(entities::Action::Select(marker)) if *marker == id)
-            }
-            Self::ClearInspector => matches!(marker, Some(entities::Action::Clear)),
-            Self::Target => target,
-            Self::Landmarks => matches!(landmark, Some(landmarks::Action::Toggle)),
-            Self::SaveLandmark => matches!(landmark, Some(landmarks::Action::Save)),
-            Self::RemoveLandmark => matches!(landmark, Some(landmarks::Action::Remove)),
-            Self::Locate(wanted) => {
-                matches!(landmark, Some(landmarks::Action::Locate(name)) if name == wanted)
-            }
-            Self::Less => matches!(style, Some(Style::Less)),
-            Self::More => matches!(style, Some(Style::More)),
-            Self::Style => matches!(style, Some(Style::Style)),
-            Self::Lock => matches!(style, Some(Style::Lock)),
-            Self::Outlines => matches!(style, Some(Style::Outlines)),
+/// Whether a node with these parts is the control a script names.
+pub(crate) fn is_control(
+    named: MapControl,
+    (control, search, marker, target, landmark, style): MapPartsOf<'_>,
+) -> bool {
+    use MapControl as Named;
+    use controls::Control;
+    use presentation::Action as Style;
+    match named {
+        Named::Search(landmark) => search.is_some_and(|search| {
+            *search
+                == if landmark {
+                    controls::SearchBox::Landmark
+                } else {
+                    controls::SearchBox::Names
+                }
+        }),
+        Named::ClearSearch => matches!(control, Some(Control::ClearSearch)),
+        Named::Track => matches!(control, Some(Control::WatchQuery)),
+        Named::TrackSelected => matches!(control, Some(Control::WatchSelected)),
+        Named::WatchList => matches!(control, Some(Control::ToggleList)),
+        Named::RemoveWatch(wanted) => {
+            matches!(control, Some(Control::Remove(name)) if name == wanted)
         }
+        Named::Marker { id, .. } => {
+            matches!(marker, Some(entities::Action::Select(marker)) if *marker == id)
+        }
+        Named::ClearInspector => matches!(marker, Some(entities::Action::Clear)),
+        Named::Target => target,
+        Named::Landmarks => matches!(landmark, Some(landmarks::Action::Toggle)),
+        Named::SaveLandmark => matches!(landmark, Some(landmarks::Action::Save)),
+        Named::RemoveLandmark => matches!(landmark, Some(landmarks::Action::Remove)),
+        Named::Locate(wanted) => {
+            matches!(landmark, Some(landmarks::Action::Locate(name)) if name == wanted)
+        }
+        Named::Less => matches!(style, Some(Style::Less)),
+        Named::More => matches!(style, Some(Style::More)),
+        Named::Style => matches!(style, Some(Style::Style)),
+        Named::Lock => matches!(style, Some(Style::Lock)),
+        Named::Outlines => matches!(style, Some(Style::Outlines)),
     }
 }
 
-impl MapButton {
-    /// The skin's button for this action, by screen ID, in the map window.
-    pub(crate) fn for_screen(id: &str) -> Option<Self> {
-        Some(match id {
-            "MVW_ZoomInButton" => Self::ZoomIn,
-            "MVW_ZoomOutButton" => Self::ZoomOut,
-            "MVW_PanUpButton" => Self::Pan(0, -1),
-            "MVW_PanDownButton" => Self::Pan(0, 1),
-            "MVW_PanLeftButton" => Self::Pan(-1, 0),
-            "MVW_PanRightButton" => Self::Pan(1, 0),
-            "MVW_PanResetButton" => Self::Nearby,
-            "MVW_LabelsToggleButton" => Self::Labels,
-            "MVW_Layer1Button" => Self::Layer(1),
-            "MVW_Layer2Button" => Self::Layer(2),
-            "MVW_Layer3Button" => Self::Layer(3),
-            _ => return None,
-        })
-    }
+/// The map toolbar action of a skin's button, by screen ID, in the map window.
+pub(crate) fn button_for_screen(id: &str) -> Option<MapButton> {
+    use MapButton as Button;
+    Some(match id {
+        "MVW_ZoomInButton" => Button::ZoomIn,
+        "MVW_ZoomOutButton" => Button::ZoomOut,
+        "MVW_PanUpButton" => Button::Pan(0, -1),
+        "MVW_PanDownButton" => Button::Pan(0, 1),
+        "MVW_PanLeftButton" => Button::Pan(-1, 0),
+        "MVW_PanRightButton" => Button::Pan(1, 0),
+        "MVW_PanResetButton" => Button::Nearby,
+        "MVW_LabelsToggleButton" => Button::Labels,
+        "MVW_Layer1Button" => Button::Layer(1),
+        "MVW_Layer2Button" => Button::Layer(2),
+        "MVW_Layer3Button" => Button::Layer(3),
+        _ => return None,
+    })
 }
 
 /// How much each zoom step enlarges the map.
@@ -1006,14 +938,14 @@ mod tests {
     #[test]
     fn the_skins_toolbar_buttons_are_known_by_name() {
         assert_eq!(
-            MapButton::for_screen("MVW_ZoomInButton"),
+            button_for_screen("MVW_ZoomInButton"),
             Some(MapButton::ZoomIn)
         );
         assert_eq!(
-            MapButton::for_screen("MVW_Layer2Button"),
+            button_for_screen("MVW_Layer2Button"),
             Some(MapButton::Layer(2))
         );
-        assert_eq!(MapButton::for_screen("MVW_ZFilterButton"), None);
+        assert_eq!(button_for_screen("MVW_ZFilterButton"), None);
     }
 
     #[test]
