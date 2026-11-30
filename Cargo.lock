@@ -2727,7 +2727,7 @@ dependencies = [
 [[package]]
 name = "eq-network"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=30f71c10b6889c0d633e5be98a906d707b44b595#30f71c10b6889c0d633e5be98a906d707b44b595"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=0476c3fdd874f59e88173068c391a64bf96010e0#0476c3fdd874f59e88173068c391a64bf96010e0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2746,7 +2746,7 @@ dependencies = [
 [[package]]
 name = "eq-network-game"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=30f71c10b6889c0d633e5be98a906d707b44b595#30f71c10b6889c0d633e5be98a906d707b44b595"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=0476c3fdd874f59e88173068c391a64bf96010e0#0476c3fdd874f59e88173068c391a64bf96010e0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2761,7 +2761,7 @@ dependencies = [
 [[package]]
 name = "eq-network-login"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=30f71c10b6889c0d633e5be98a906d707b44b595#30f71c10b6889c0d633e5be98a906d707b44b595"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=0476c3fdd874f59e88173068c391a64bf96010e0#0476c3fdd874f59e88173068c391a64bf96010e0"
 dependencies = [
  "cbc",
  "cipher",
@@ -2774,7 +2774,7 @@ dependencies = [
 [[package]]
 name = "eq-network-transport"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=30f71c10b6889c0d633e5be98a906d707b44b595#30f71c10b6889c0d633e5be98a906d707b44b595"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=0476c3fdd874f59e88173068c391a64bf96010e0#0476c3fdd874f59e88173068c391a64bf96010e0"
 dependencies = [
  "anyhow",
  "crc32fast",

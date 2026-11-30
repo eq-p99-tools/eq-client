@@ -27,6 +27,9 @@ const WINDOWS: [WindowId; 3] = [
     WindowId::Leadership,
 ];
 const AA_WAIT: Duration = Duration::from_secs(5);
+/// Room for the points line, "Waiting for the server." or a result, and a
+/// wrapped result.
+const STATUS_HEIGHT: f32 = 44.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Purchase {
@@ -71,6 +74,8 @@ struct Submitted {
 
 #[derive(Resource, Default)]
 pub(crate) struct PurchaseState {
+    /// Each window's selected row, which its buy button acts on.
+    selected: Vec<(WindowId, RowId)>,
     asking: Option<OfferKey>,
     submitted: Option<Submitted>,
     shown_catalog: Option<(u64, u64)>,
@@ -96,18 +101,73 @@ impl Titles {
 #[derive(Component)]
 pub(crate) struct Frame(WindowId);
 
-#[derive(Debug, PartialEq, Eq)]
-struct Offer {
-    key: OfferKey,
-    name: String,
-    cost: u32,
+/// What a row stands for, kept while its rank or price changes, so a
+/// selection stays on its row after a purchase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowId {
+    Aa(u32),
+    Adventure(u32),
+    Leadership(u8),
 }
 
+/// How a row's words are coloured, after the official Leadership window's
+/// rows: owned ranks gold, buyable white, anything else grey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Owned,
+    Buyable,
+    Unavailable,
+}
+
+impl Tone {
+    const fn ink(self) -> Color {
+        match self {
+            Self::Owned => theme::INK_WARM,
+            Self::Buyable => theme::INK_BRIGHT,
+            Self::Unavailable => theme::INK_DIM,
+        }
+    }
+}
+
+/// One row of a purchase list. A row with no key is shown in its place but
+/// its window's buy button stays off while it is selected: a leadership
+/// ability at its top rank, one whose prerequisite isn't owned yet, or one
+/// the points don't cover.
+#[derive(Debug, PartialEq, Eq)]
+struct Offer {
+    id: RowId,
+    key: Option<OfferKey>,
+    caption: String,
+    tone: Tone,
+}
+
+/// A window's rows. Only rows live here, so the status lines above never
+/// move them, and buying never adds or removes a leadership row.
 #[derive(Component)]
 pub(crate) struct List {
     window: WindowId,
-    drawn: Option<(String, Vec<Offer>)>,
+    drawn: Option<Vec<Offer>>,
 }
+
+/// A row: pressing it only selects it, as a list row does in the official
+/// window, so a double-click on a row never buys.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct Row {
+    window: WindowId,
+    id: RowId,
+}
+
+/// A window's buy button, which buys a rank or unit of the selected row as
+/// the button is let go. It is off while that row can't be bought and while
+/// a purchase is out, so the second click of a double-click buys nothing
+/// until the server has answered the first.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct BuyButton(WindowId);
+
+/// A window's points line, the outstanding purchase and its result, in a
+/// fixed area above the rows.
+#[derive(Component)]
+pub(crate) struct Status(WindowId);
 
 pub(crate) fn aa_available(world: &ClientWorld) -> bool {
     let titanium = match world.generation() {
@@ -148,6 +208,10 @@ fn current(world: &ClientWorld, key: OfferKey) -> bool {
                 .and_then(|ranks| ranks.get(usize::from(ability)).copied())
                 == Some(rank)
                 && leadership_cost(ability, rank) == Some(cost)
+                && points
+                    .leadership_points
+                    .and_then(|points| points.get(usize::from(ability / 16)).copied())
+                    .is_some_and(|points| points >= u32::from(cost))
         }
         Purchase::Points(Action::BuyAdventure {
             merchant,
@@ -204,6 +268,35 @@ pub(crate) fn question(world: &ClientWorld, key: OfferKey, titles: Option<&Title
 }
 
 impl PurchaseState {
+    fn selection(&self, window: WindowId) -> Option<RowId> {
+        self.selected
+            .iter()
+            .find(|(selected, _)| *selected == window)
+            .map(|(_, id)| *id)
+    }
+
+    fn select(&mut self, window: WindowId, id: RowId) {
+        self.selected.retain(|(selected, _)| *selected != window);
+        self.selected.push((window, id));
+    }
+
+    /// The offer the window's buy button would buy now, if any.
+    fn chosen(&self, world: &ClientWorld, window: WindowId) -> Option<OfferKey> {
+        let id = self.selection(window)?;
+        let session = world.session_id()?;
+        display(world, window, &Titles::default(), session)
+            .1
+            .into_iter()
+            .find(|offer| offer.id == id)?
+            .key
+            .filter(|&key| current(world, key))
+    }
+
+    /// Whether the window's buy button is on.
+    fn buyable(&self, world: &ClientWorld, window: WindowId) -> bool {
+        self.asking.is_none() && self.submitted.is_none() && self.chosen(world, window).is_some()
+    }
+
     fn submit(&mut self, world: &ClientWorld, outbox: &Outbox, key: OfferKey) {
         if self.submitted.is_some() || !current(world, key) {
             return;
@@ -304,9 +397,10 @@ pub(super) fn open_adventure(
         .map_err(crate::outbox::Refusal::text)
 }
 
-#[allow(clippy::needless_pass_by_value)] // ECS system parameters.
+#[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)] // ECS system parameters.
 pub(crate) fn input(
-    clicks: crate::clicks::Clicks<OfferKey>,
+    rows: crate::clicks::Clicks<Row>,
+    buttons: crate::clicks::Clicks<BuyButton>,
     online: Res<OnlineState>,
     outbox: Res<Outbox>,
     options: Res<OptionsState>,
@@ -316,6 +410,9 @@ pub(crate) fn input(
 ) {
     let world = online.world();
     purchases.reconcile(world);
+    for row in rows.iter().filter(|row| shown.displayed(row.window)) {
+        purchases.select(row.window, row.id);
+    }
     if let Some(key) = purchases.asking {
         let question = Question::Purchase(key);
         let open = shown.displayed(key.purchase.window());
@@ -336,9 +433,10 @@ pub(crate) fn input(
     if purchases.asking.is_some() || purchases.submitted.is_some() {
         return;
     }
-    if let Some(&key) = clicks
+    if let Some(key) = buttons
         .iter()
-        .find(|&&key| shown.displayed(key.purchase.window()) && current(world, key))
+        .filter(|button| shown.displayed(button.0))
+        .find_map(|button| purchases.chosen(world, button.0))
     {
         if options.on(key.purchase.toggle()) {
             purchases.submit(world, &outbox, key);
@@ -404,6 +502,15 @@ fn frame(commands: &mut Commands, window: WindowId) {
         .insert(Frame(window))
         .with_children(|frame| {
             frame.spawn((
+                Status(window),
+                Node {
+                    overflow: Overflow::clip(),
+                    ..crate::skinned::at(8.0, 28.0, 374.0, STATUS_HEIGHT)
+                },
+                theme::text(String::new(), Size::Small, theme::INK_BRIGHT),
+            ));
+            let top = 28.0 + STATUS_HEIGHT + 4.0;
+            frame.spawn((
                 List {
                     window,
                     drawn: None,
@@ -414,10 +521,27 @@ fn frame(commands: &mut Commands, window: WindowId) {
                 Node {
                     overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
-                    ..crate::skinned::at(8.0, 28.0, 374.0, 304.0)
+                    ..crate::skinned::at(8.0, top, 374.0, 300.0 - top)
                 },
                 BackgroundColor(theme::INSET),
             ));
+            let words = if window == WindowId::AlternateAdvancement {
+                "Train"
+            } else {
+                "Purchase"
+            };
+            frame
+                .spawn((
+                    Button,
+                    BuyButton(window),
+                    Node {
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..crate::skinned::at(8.0, 306.0, 110.0, 26.0)
+                    },
+                    BackgroundColor(theme::BUTTON),
+                ))
+                .with_child(theme::text(words, Size::Small, theme::INK_BRIGHT));
         });
 }
 
@@ -425,7 +549,7 @@ fn leadership_name(ability: u8) -> &'static str {
     match ability {
         0 | 16 => "Mark NPC",
         1 | 17 => "NPC Health",
-        2 | 18 => "Delegate Main Assist",
+        3 | 19 => "Delegate Main Assist",
         4 | 20 => "Delegate Mark NPC",
         6 => "Inspect Buffs",
         8 | 23 => "Spell Awareness",
@@ -439,6 +563,59 @@ fn leadership_name(ability: u8) -> &'static str {
     }
 }
 
+/// A leadership ability's row, shown whatever its rank, as the official
+/// window builds its rows once and only rewrites their columns: name,
+/// "rank/max", and the next rank's cost or "--" at the top rank.
+fn leadership_row(
+    ability: u8,
+    ranks: &[u8; 32],
+    points: Option<[u32; 2]>,
+    session: u64,
+) -> Option<Offer> {
+    let top = (0..=u8::MAX)
+        .take_while(|&rank| leadership_cost(ability, rank).is_some())
+        .count();
+    if top == 0 {
+        return None;
+    }
+    let kind = if ability < 16 { "Group" } else { "Raid" };
+    let rank = ranks[usize::from(ability)];
+    let cost = leadership_cost(ability, rank);
+    let price = cost.map_or_else(|| "--".to_owned(), |cost| format!("{cost} points"));
+    let caption = format!(
+        "{kind} · {} · {rank}/{top} · {price}",
+        leadership_name(ability)
+    );
+    let key = cost
+        .filter(|&cost| {
+            leadership_prerequisite(ability, ranks)
+                && points
+                    .and_then(|points| points.get(usize::from(ability / 16)).copied())
+                    .is_some_and(|points| points >= u32::from(cost))
+        })
+        .map(|cost| OfferKey {
+            session,
+            purchase: Purchase::Points(Action::TrainLeadership {
+                ability,
+                rank,
+                cost,
+            }),
+        });
+    let tone = if rank > 0 {
+        Tone::Owned
+    } else if key.is_some() {
+        Tone::Buyable
+    } else {
+        Tone::Unavailable
+    };
+    Some(Offer {
+        id: RowId::Leadership(ability),
+        key,
+        caption,
+        tone,
+    })
+}
+
 fn display(
     world: &ClientWorld,
     window: WindowId,
@@ -446,10 +623,11 @@ fn display(
     session: u64,
 ) -> (String, Vec<Offer>) {
     let points = world.point_purchases();
-    let entry = |purchase, name, cost| Offer {
-        key: OfferKey { session, purchase },
-        name,
-        cost,
+    let entry = |id, purchase, name: String, cost: u32| Offer {
+        id,
+        key: Some(OfferKey { session, purchase }),
+        caption: format!("{name} · {cost} points"),
+        tone: Tone::Buyable,
     };
     match window {
         WindowId::AlternateAdvancement => {
@@ -462,6 +640,7 @@ fn display(
                 .trainable()
                 .map(|rank| {
                     entry(
+                        RowId::Aa(rank.id),
                         Purchase::Aa {
                             rank: rank.id,
                             cost: rank.cost,
@@ -484,6 +663,7 @@ fn display(
                 .flat_map(|catalog| {
                     catalog.offers.iter().map(move |offer| {
                         entry(
+                            RowId::Adventure(offer.item),
                             Purchase::Points(Action::BuyAdventure {
                                 merchant: catalog.merchant,
                                 revision: catalog.revision,
@@ -508,23 +688,7 @@ fn display(
                 .into_iter()
                 .flat_map(|ranks| {
                     (0_u8..32).filter_map(move |ability| {
-                        let rank = ranks[usize::from(ability)];
-                        let cost = leadership_cost(ability, rank)?;
-                        if !leadership_prerequisite(ability, &ranks) {
-                            return None;
-                        }
-                        let kind = if ability < 16 { "Group" } else { "Raid" };
-                        let name =
-                            format!("{kind} · {} · Rank {}", leadership_name(ability), rank + 1);
-                        Some(entry(
-                            Purchase::Points(Action::TrainLeadership {
-                                ability,
-                                rank,
-                                cost,
-                            }),
-                            name,
-                            u32::from(cost),
-                        ))
+                        leadership_row(ability, &ranks, points.leadership_points, session)
                     })
                 })
                 .collect();
@@ -534,13 +698,18 @@ fn display(
     }
 }
 
-#[allow(clippy::needless_pass_by_value)] // ECS system parameters.
+#[allow(clippy::needless_pass_by_value, clippy::type_complexity)] // ECS system parameters.
 pub(crate) fn fill(
     mut commands: Commands,
     online: Res<OnlineState>,
     titles: Option<Res<Titles>>,
     state: Res<PurchaseState>,
+    mut statuses: Query<(&Status, &mut Text)>,
     mut lists: Query<(Entity, &mut List, Option<&Children>)>,
+    mut lights: ParamSet<(
+        Query<(&Row, &Interaction, &mut BackgroundColor)>,
+        Query<(&BuyButton, &Interaction, &mut BackgroundColor)>,
+    )>,
 ) {
     let world = online.world();
     let Some(session) = world.session_id() else {
@@ -548,47 +717,64 @@ pub(crate) fn fill(
     };
     let fallback = Titles::default();
     let titles = titles.as_deref().unwrap_or(&fallback);
-    for (entity, mut list, children) in &mut lists {
-        let mut projection = display(world, list.window, titles, session);
+    for (status, mut text) in &mut statuses {
+        let mut words = display(world, status.0, titles, session).0;
         if state
             .submitted
             .as_ref()
-            .is_some_and(|submitted| submitted.key.purchase.window() == list.window)
+            .is_some_and(|submitted| submitted.key.purchase.window() == status.0)
         {
-            projection.0.push_str("\nWaiting for the server.");
+            words.push_str("\nWaiting for the server.");
         }
-        if let Some((_, _, words)) = state
+        if let Some((_, _, feedback)) = state
             .feedback
             .as_ref()
-            .filter(|(visit, window, _)| *visit == session && *window == list.window)
+            .filter(|(visit, window, _)| *visit == session && *window == status.0)
         {
-            projection.0.push('\n');
-            projection.0.push_str(words);
+            words.push('\n');
+            words.push_str(feedback);
         }
-        if list.drawn.as_ref() == Some(&projection) {
+        if text.0 != words {
+            text.0 = words;
+        }
+    }
+    for (entity, mut list, children) in &mut lists {
+        let offers = display(world, list.window, titles, session).1;
+        if list.drawn.as_ref() == Some(&offers) {
             continue;
         }
         for child in children.into_iter().flatten() {
             commands.entity(*child).despawn();
         }
-        commands.spawn((
-            ChildOf(entity),
-            theme::text(projection.0.clone(), Size::Small, theme::INK_BRIGHT),
-        ));
-        for offer in &projection.1 {
-            row(&mut commands, entity, offer);
+        for offer in &offers {
+            row(&mut commands, entity, list.window, offer);
         }
-        list.drawn = Some(projection);
+        list.drawn = Some(offers);
+    }
+    for (row, interaction, mut color) in &mut lights.p0() {
+        color.0 = if state.selection(row.window) == Some(row.id) {
+            theme::BUTTON_ON
+        } else if *interaction == Interaction::None {
+            Color::NONE
+        } else {
+            theme::BUTTON_HOVER
+        };
+    }
+    for (button, interaction, mut color) in &mut lights.p1() {
+        color.0 = theme::button(state.buyable(world, button.0), false, *interaction);
     }
 }
 
-fn row(commands: &mut Commands, entity: Entity, offer: &Offer) {
-    let caption = format!("{} · {} points", offer.name, offer.cost);
+fn row(commands: &mut Commands, entity: Entity, window: WindowId, offer: &Offer) {
     commands
         .spawn((
             ChildOf(entity),
             Button,
-            offer.key,
+            Row {
+                window,
+                id: offer.id,
+            },
+            crate::clicks::OnPress,
             Node {
                 height: px(23),
                 flex_shrink: 0.0,
@@ -598,9 +784,11 @@ fn row(commands: &mut Commands, entity: Entity, offer: &Offer) {
             },
             BackgroundColor(Color::NONE),
         ))
-        .with_children(|row| {
-            row.spawn(theme::text(caption, Size::Small, theme::INK_BRIGHT));
-        });
+        .with_child(theme::text(
+            offer.caption.clone(),
+            Size::Small,
+            offer.tone.ink(),
+        ));
 }
 
 /// The purchase windows' state, without their systems.
@@ -632,12 +820,20 @@ mod tests {
     use eq_client_core::{
         WorldEvent,
         options::Options,
-        stamp::{Stamp, Stamped},
+        purchases::PurchaseAnswer,
+        stamp::{Admitted, Stamp, Stamped},
     };
-    use eq_client_core::{purchases::PurchaseAnswer, stamp::Admitted};
     use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-    fn fixture(fast: bool) -> (App, Receiver<ClientCommand>, Entity) {
+    struct Fixture {
+        app: App,
+        commands: Receiver<ClientCommand>,
+        /// Mark NPC's row.
+        row: Entity,
+        button: Entity,
+    }
+
+    fn fixture(fast: bool) -> Fixture {
         let mut online = OnlineState::new(true);
         testing::admit(&mut online, 9, testing::player(7));
         testing::news(
@@ -672,21 +868,27 @@ mod tests {
             .init_resource::<PurchaseState>()
             .add_systems(Update, input);
         crate::clicks::testing::install(&mut app);
-        let offer = app
+        let row = app
             .world_mut()
             .spawn((
                 Button,
-                OfferKey {
-                    session: 9,
-                    purchase: Purchase::Points(Action::TrainLeadership {
-                        ability: 0,
-                        rank: 0,
-                        cost: 1,
-                    }),
+                crate::clicks::OnPress,
+                Row {
+                    window: WindowId::Leadership,
+                    id: RowId::Leadership(0),
                 },
             ))
             .id();
-        (app, commands, offer)
+        let button = app
+            .world_mut()
+            .spawn((Button, BuyButton(WindowId::Leadership)))
+            .id();
+        Fixture {
+            app,
+            commands,
+            row,
+            button,
+        }
     }
 
     fn assert_leadership_command(received: &Result<ClientCommand, TryRecvError>) {
@@ -705,10 +907,43 @@ mod tests {
         ));
     }
 
+    fn news(app: &mut App, update: Update) {
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::PurchaseAnswer(Admitted {
+                session_id: 9,
+                event: PurchaseAnswer::Points { update },
+            })],
+        );
+    }
+
+    fn leadership_rows(app: &App) -> Vec<Offer> {
+        let online = app.world().resource::<OnlineState>();
+        display(online.world(), WindowId::Leadership, &Titles::default(), 9).1
+    }
+
     #[test]
     fn leadership_purchase_confirm_cancel_and_fast_share_the_current_offer() {
-        let (mut app, commands, offer) = fixture(false);
-        crate::clicks::testing::click(&mut app, offer);
+        let Fixture {
+            mut app,
+            commands,
+            row,
+            button,
+        } = fixture(false);
+        crate::clicks::testing::click(&mut app, button);
+        assert_eq!(
+            app.world().resource::<Asked>().question(),
+            None,
+            "nothing selected"
+        );
+        crate::clicks::testing::click(&mut app, row);
+        assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
+        assert_eq!(
+            app.world().resource::<Asked>().question(),
+            None,
+            "a row only selects"
+        );
+        crate::clicks::testing::click(&mut app, button);
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
         assert!(matches!(
             app.world().resource::<Asked>().question(),
@@ -717,39 +952,223 @@ mod tests {
         app.world_mut().resource_mut::<Asked>().give(false);
         app.update();
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
-        crate::clicks::testing::click(&mut app, offer);
+        crate::clicks::testing::click(&mut app, button);
         app.world_mut().resource_mut::<Asked>().give(true);
         app.update();
         assert_leadership_command(&commands.try_recv());
-        crate::clicks::testing::click(&mut app, offer);
+        crate::clicks::testing::click(&mut app, button);
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
 
-        let (mut app, commands, offer) = fixture(true);
-        crate::clicks::testing::click(&mut app, offer);
+        let Fixture {
+            mut app,
+            commands,
+            row,
+            button,
+        } = fixture(true);
+        crate::clicks::testing::click(&mut app, row);
+        crate::clicks::testing::click(&mut app, button);
         assert_eq!(app.world().resource::<Asked>().question(), None);
         assert_leadership_command(&commands.try_recv());
     }
 
     #[test]
     fn a_confirmation_cannot_train_an_already_updated_rank() {
-        let (mut app, commands, offer) = fixture(false);
-        crate::clicks::testing::click(&mut app, offer);
-        testing::news(
-            &mut app.world_mut().resource_mut::<OnlineState>(),
-            [WorldEvent::PurchaseAnswer(Admitted {
-                session_id: 9,
-                event: PurchaseAnswer::Points {
-                    update: Update::LeadershipRank {
-                        ability: 0,
-                        rank: 1,
-                        remaining: 4,
-                    },
-                },
-            })],
+        let Fixture {
+            mut app,
+            commands,
+            row,
+            button,
+        } = fixture(false);
+        crate::clicks::testing::click(&mut app, row);
+        crate::clicks::testing::click(&mut app, button);
+        news(
+            &mut app,
+            Update::LeadershipRank {
+                ability: 0,
+                rank: 1,
+                remaining: 4,
+            },
         );
         app.world_mut().resource_mut::<Asked>().give(true);
         app.update();
         assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    /// The live double-click (claude-492): with Fast Leadership Purchase on,
+    /// one double-click bought two abilities. As in the official window, a
+    /// double-click on a row only selects it, and a double-click on the buy
+    /// button buys once: its second click lands while the first purchase is
+    /// out, which turns the button off.
+    #[test]
+    fn a_double_click_buys_one_rank() {
+        let Fixture {
+            mut app,
+            commands,
+            row,
+            button,
+        } = fixture(true);
+        crate::clicks::testing::click(&mut app, row);
+        crate::clicks::testing::click(&mut app, row);
+        assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
+
+        crate::clicks::testing::click(&mut app, button);
+        crate::clicks::testing::click(&mut app, button);
+        assert_leadership_command(&commands.try_recv());
+        assert!(matches!(commands.try_recv(), Err(TryRecvError::Empty)));
+        let state = app.world().resource::<PurchaseState>();
+        let online = app.world().resource::<OnlineState>();
+        assert!(!state.buyable(online.world(), WindowId::Leadership));
+    }
+
+    /// Once the server's answer arrives the button is on again for the next
+    /// rank of the same row, as the official window's refresh turns it on.
+    #[test]
+    fn the_answer_turns_the_button_back_on_for_the_same_row() {
+        let Fixture {
+            mut app,
+            commands,
+            row,
+            button,
+        } = fixture(true);
+        crate::clicks::testing::click(&mut app, row);
+        crate::clicks::testing::click(&mut app, button);
+        assert_leadership_command(&commands.try_recv());
+        news(
+            &mut app,
+            Update::LeadershipRank {
+                ability: 0,
+                rank: 1,
+                remaining: 4,
+            },
+        );
+        crate::clicks::testing::click(&mut app, button);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(ClientCommand::Purchase(Stamped {
+                command: PurchaseCommand::Points {
+                    action: Action::TrainLeadership {
+                        ability: 0,
+                        rank: 1,
+                        cost: 2
+                    }
+                },
+                ..
+            }))
+        ));
+    }
+
+    /// Buying a rank, even the last one, leaves every row where it was: the
+    /// official window builds its rows once and never filters them.
+    #[test]
+    fn buying_a_leadership_rank_never_moves_a_row() {
+        let Fixture { mut app, .. } = fixture(true);
+        let mut ranks = [0; 32];
+        ranks[0] = 1;
+        news(&mut app, Update::LeadershipRanks(Some(ranks)));
+        let before = leadership_rows(&app);
+        let place = |rows: &[Offer], id| rows.iter().position(|row| row.id == id).unwrap();
+        let delegate = place(&before, RowId::Leadership(4));
+        let inspect = place(&before, RowId::Leadership(6));
+        assert!(before[delegate].key.is_some());
+        assert_eq!(
+            before[delegate].caption,
+            "Group · Delegate Mark NPC · 0/1 · 4 points"
+        );
+
+        news(
+            &mut app,
+            Update::LeadershipRank {
+                ability: 4,
+                rank: 1,
+                remaining: 9,
+            },
+        );
+        news(
+            &mut app,
+            Update::LeadershipRank {
+                ability: 6,
+                rank: 1,
+                remaining: 5,
+            },
+        );
+        let after = leadership_rows(&app);
+        assert_eq!(
+            after.iter().map(|row| row.id).collect::<Vec<_>>(),
+            before.iter().map(|row| row.id).collect::<Vec<_>>()
+        );
+        assert_eq!(after[delegate].key, None, "a bought-up row buys nothing");
+        assert_eq!(
+            after[delegate].caption,
+            "Group · Delegate Mark NPC · 1/1 · --"
+        );
+        assert_eq!(after[delegate].tone, Tone::Owned);
+        assert_eq!(
+            after[inspect].caption,
+            "Group · Inspect Buffs · 1/2 · 6 points"
+        );
+        assert!(after[inspect].key.is_none(), "5 points don't cover 6");
+    }
+
+    #[test]
+    fn a_missing_prerequisite_keeps_its_row_grey() {
+        let Fixture { app, .. } = fixture(true);
+        let rows = leadership_rows(&app);
+        let delegate = rows
+            .iter()
+            .find(|row| row.id == RowId::Leadership(4))
+            .unwrap();
+        assert_eq!(delegate.key, None);
+        assert_eq!(delegate.tone, Tone::Unavailable);
+        let mark = rows
+            .iter()
+            .find(|row| row.id == RowId::Leadership(0))
+            .unwrap();
+        assert_eq!(mark.tone, Tone::Buyable);
+    }
+
+    /// The status lines change as a purchase goes out; the rows below them
+    /// are neither redrawn nor pushed down.
+    #[test]
+    fn a_purchase_in_flight_changes_the_status_not_the_rows() {
+        let Fixture {
+            mut app,
+            commands,
+            button,
+            ..
+        } = fixture(true);
+        app.add_systems(Update, fill.after(input));
+        let status = app
+            .world_mut()
+            .spawn((Status(WindowId::Leadership), Text::default()))
+            .id();
+        let list = app
+            .world_mut()
+            .spawn(List {
+                window: WindowId::Leadership,
+                drawn: None,
+            })
+            .id();
+        app.update();
+        let children = |app: &App| -> Vec<Entity> {
+            app.world()
+                .get::<Children>(list)
+                .map(|children| children.iter().collect())
+                .unwrap_or_default()
+        };
+        let rows = children(&app);
+        assert_eq!(rows.len(), leadership_rows(&app).len());
+        assert!(
+            rows.iter()
+                .all(|row| app.world().get::<Row>(*row).is_some())
+        );
+
+        crate::clicks::testing::click(&mut app, rows[0]);
+        crate::clicks::testing::click(&mut app, button);
+        assert_leadership_command(&commands.try_recv());
+        app.update();
+        let waiting = &app.world().get::<Text>(status).unwrap().0;
+        assert!(waiting.ends_with("Waiting for the server."), "{waiting}");
+        assert_eq!(children(&app), rows);
     }
 
     #[test]
