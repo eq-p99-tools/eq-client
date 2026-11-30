@@ -139,16 +139,7 @@ fn anonymity_notice(before: Anonymity, after: Anonymity) -> Option<ListingNotice
 impl ClientWorld {
     /// The session changed how `/who` lists the player, as they asked: the
     /// player's listing follows, and the player hears of it.
-    pub(super) fn listing_set(
-        &mut self,
-        session_id: u64,
-        change: ListingChange,
-        news: &mut Changes,
-    ) {
-        if self.session_id != Some(session_id) {
-            news.ignored = true;
-            return;
-        }
+    pub(super) fn listing_set(&mut self, change: ListingChange, news: &mut Changes) {
         let program = super::prints_r49_6_lines(self.generation);
         let Some(player) = self.player.as_mut() else {
             return;
