@@ -102,7 +102,11 @@ stand, taunt and get lost. Use `/pet health` for a health report or
 refuse hold, feign, spellhold and focus.
 
 Pet Info follows ownership reports for summoned and charmed pets. Its
-health, posture and buffs come from server updates.
+health, posture and buffs come from server updates. Its key (Alt+F1 by
+default) and its selector button show and close it with or without a pet, as
+the official client's do (Titanium eqgame.exe 0x4619cd, command 0xa8). While
+Options → Pet Window Popup is on, gaining a pet shows it and losing the pet
+closes it (0x5422b5); with the option off it only follows the player.
 
 ## Camera and windows
 

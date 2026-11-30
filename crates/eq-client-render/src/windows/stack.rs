@@ -127,8 +127,7 @@ impl Shown {
         self.open.remove(&id);
     }
 
-    /// Hides a window something else opens, or shows it again, as a new pet
-    /// shows the pet window while the player wants it to pop up.
+    /// Hides a window something else opens, or shows it again.
     pub(crate) fn hide(&mut self, id: WindowId, hidden: bool) {
         if hidden {
             self.hidden.insert(id);
@@ -144,6 +143,27 @@ impl Shown {
             self.hidden.insert(id);
         } else {
             self.open.remove(&id);
+        }
+    }
+
+    /// Whether the player left the window showing: open, for one the
+    /// player opens, and not hidden, for one something else opens.
+    pub(crate) fn chosen(&self, id: WindowId) -> bool {
+        if id.describe().toggle == Toggle::Hides {
+            !self.hidden.contains(&id)
+        } else {
+            self.is_open(id)
+        }
+    }
+
+    /// Leaves the window as the player chose it, as [`Self::chosen`] reads.
+    pub(crate) fn choose(&mut self, id: WindowId, showing: bool) {
+        if id.describe().toggle == Toggle::Hides {
+            self.hide(id, !showing);
+        } else if showing {
+            self.open(id);
+        } else {
+            self.close(id);
         }
     }
 
@@ -439,12 +459,32 @@ mod tests {
     #[test]
     fn a_window_something_else_opens_stays_hidden_until_the_player_shows_it() {
         let mut shown = Shown::default();
+        shown.toggle(WindowId::ShortEffects);
+        assert!(!shown.is_open(WindowId::ShortEffects));
+        shown.open(WindowId::ShortEffects);
+        assert!(!shown.displayed(WindowId::ShortEffects));
+        shown.toggle(WindowId::ShortEffects);
+        assert!(shown.displayed(WindowId::ShortEffects));
+    }
+
+    #[test]
+    fn the_players_choice_reads_and_writes_what_their_toggle_flips() {
+        let mut shown = Shown::default();
+        // A window the player opens: the pet window starts closed.
+        assert!(!shown.chosen(WindowId::PetInfo));
         shown.toggle(WindowId::PetInfo);
+        assert!(shown.chosen(WindowId::PetInfo) && shown.displayed(WindowId::PetInfo));
+        shown.choose(WindowId::PetInfo, false);
         assert!(!shown.is_open(WindowId::PetInfo));
-        shown.open(WindowId::PetInfo);
-        assert!(!shown.displayed(WindowId::PetInfo));
-        shown.toggle(WindowId::PetInfo);
-        assert!(shown.displayed(WindowId::PetInfo));
+        // A window something else opens: the choice is the hiding, whether
+        // or not it is open now.
+        assert!(shown.chosen(WindowId::ShortEffects));
+        shown.choose(WindowId::ShortEffects, false);
+        shown.open(WindowId::ShortEffects);
+        assert!(!shown.chosen(WindowId::ShortEffects));
+        assert!(!shown.displayed(WindowId::ShortEffects));
+        shown.toggle(WindowId::ShortEffects);
+        assert!(shown.chosen(WindowId::ShortEffects));
     }
 
     #[test]
@@ -712,14 +752,11 @@ mod tests {
         assert_eq!(display(&app), Display::None);
         press(&mut app, WindowId::Actions);
         assert_eq!(display(&app), Display::Flex);
-        // The pet window shows only while it is open and not hidden.
-        press(&mut app, WindowId::PetInfo);
-        app.world_mut()
-            .resource_mut::<Shown>()
-            .open(WindowId::PetInfo);
-        assert!(!app.world().resource::<Shown>().displayed(WindowId::PetInfo));
+        // The pet window is the player's to show and close, pet or no pet.
         press(&mut app, WindowId::PetInfo);
         assert!(app.world().resource::<Shown>().displayed(WindowId::PetInfo));
+        press(&mut app, WindowId::PetInfo);
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::PetInfo));
     }
 
     #[test]
@@ -794,13 +831,14 @@ mod tests {
     #[test]
     fn closing_a_window_something_else_opens_hides_it() {
         let mut shown = Shown::default();
-        shown.open(WindowId::PetInfo);
-        shown.dismiss(WindowId::PetInfo);
-        assert!(shown.is_open(WindowId::PetInfo) && !shown.displayed(WindowId::PetInfo));
+        let id = WindowId::ShortEffects;
+        shown.open(id);
+        shown.dismiss(id);
+        assert!(shown.is_open(id) && !shown.displayed(id));
         // Its owner closing and opening it again leaves it hidden.
-        shown.close(WindowId::PetInfo);
-        shown.open(WindowId::PetInfo);
-        assert!(!shown.displayed(WindowId::PetInfo));
+        shown.close(id);
+        shown.open(id);
+        assert!(!shown.displayed(id));
         // Any other window is closed.
         shown.open(WindowId::Inventory);
         shown.dismiss(WindowId::Inventory);

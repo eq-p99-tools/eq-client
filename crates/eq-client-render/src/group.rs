@@ -1,6 +1,6 @@
 //! The Group window is the player's to show and close: its key does either
 //! whatever the group, and neither a group nor an invitation opens it, as
-//! in the official client (eqgame.exe 0x4619cd, key command 0x39). It starts
+//! in the official client (eqgame.exe 0x4619cd, key command 0x98). It starts
 //! open (see [`crate::windows::Shown`]).
 use bevy::prelude::*;
 use eq_client_core::ClientCommand;
