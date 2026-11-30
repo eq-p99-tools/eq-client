@@ -5037,26 +5037,28 @@ mod tests {
         for (request, expected) in [
             (
                 AaRequest::Train(42),
-                ClientCommand::Advancement(
-                    Stamp::now(3).on(AdvancementCommand::Train { rank_id: 42 }),
-                ),
+                AdvancementCommand::Train { rank_id: 42 },
             ),
             (
                 AaRequest::Activate(42),
-                ClientCommand::Advancement(Stamp::now(3).on(AdvancementCommand::Activate {
+                AdvancementCommand::Activate {
                     rank_id: 42,
                     target: None,
-                })),
+                },
             ),
             (
                 AaRequest::Split(0),
-                ClientCommand::Advancement(
-                    Stamp::now(3).on(AdvancementCommand::SetSplit { percentage: 0 }),
-                ),
+                AdvancementCommand::SetSplit { percentage: 0 },
             ),
         ] {
             assert_eq!(aa_request(request, Some(3), &outbox, &online), Ok(()));
-            assert_eq!(rx.try_recv().unwrap(), expected);
+            // A stamp's time is the moment of the step, so the admission and
+            // what was asked are compared.
+            let ClientCommand::Advancement(Stamped { stamp, command }) = rx.try_recv().unwrap()
+            else {
+                panic!("expected an advancement command: {expected:?}");
+            };
+            assert_eq!((stamp.session_id, command), (3, expected));
             // One command: the step neither repeats nor waits.
             assert!(rx.try_recv().is_err());
         }

@@ -800,27 +800,24 @@ fn guild_slash_steps_dispatch_typed_guild_commands_without_sending_chat() {
     for (source, expected) in [
         (
             "slash(\"guildinvite Member\")",
-            ClientCommand::Guild(Stamp::now(ADMISSION).on(GuildCommand::Invite {
+            GuildCommand::Invite {
                 name: "Member".into(),
                 officer: false,
-            })),
+            },
         ),
         (
             "slash(\"guildremove Member\")",
-            ClientCommand::Guild(Stamp::now(ADMISSION).on(GuildCommand::Remove {
+            GuildCommand::Remove {
                 name: "Member".into(),
-            })),
+            },
         ),
         (
             "slash(\"guildmotd Fixture notice\")",
-            ClientCommand::Guild(Stamp::now(ADMISSION).on(GuildCommand::SetMotd {
+            GuildCommand::SetMotd {
                 motd: "Fixture notice".into(),
-            })),
+            },
         ),
-        (
-            "slash(\"getguildmotd\")",
-            ClientCommand::Guild(Stamp::now(ADMISSION).on(GuildCommand::RequestMotd)),
-        ),
+        ("slash(\"getguildmotd\")", GuildCommand::RequestMotd),
     ] {
         let (mut app, rx) = app();
         let mut player = session::player(7);
@@ -864,7 +861,12 @@ fn guild_slash_steps_dispatch_typed_guild_commands_without_sending_chat() {
         app.world_mut()
             .run_system_once(crate::guild::commands)
             .unwrap();
-        assert_eq!(rx.try_recv().unwrap(), expected);
+        // A stamp's time is the moment of the step, so the admission and what
+        // was asked are compared.
+        let ClientCommand::Guild(Stamped { stamp, command }) = rx.try_recv().unwrap() else {
+            panic!("expected a guild command: {expected:?}");
+        };
+        assert_eq!((stamp.session_id, command), (ADMISSION, expected));
         assert!(rx.try_recv().is_err());
     }
 }

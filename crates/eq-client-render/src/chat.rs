@@ -4241,21 +4241,36 @@ mod tests {
                 Capability::Listing,
             ],
         );
-        let expected = [
-            ClientCommand::Social(Stamp::now(5).on(SocialCommand::Assist { spawn_id: 8 })),
-            ClientCommand::Social(Stamp::now(5).on(SocialCommand::Random { low: 20, high: 10 })),
-            ClientCommand::Social(Stamp::now(5).on(SocialCommand::Emote {
+        // A stamp's time is the moment of the line, so the admission and
+        // what was asked are compared.
+        let mut lines = lines.into_iter();
+        for expected in [
+            SocialCommand::Assist { spawn_id: 8 },
+            SocialCommand::Random { low: 20, high: 10 },
+            SocialCommand::Emote {
                 text: "waves.".into(),
-            })),
-            ClientCommand::Listing(Stamp::now(5).on(ListingCommand::ToggleAway)),
-            ClientCommand::Listing(Stamp::now(5).on(ListingCommand::ToggleAnonymous)),
-            ClientCommand::Listing(Stamp::now(5).on(ListingCommand::ToggleRoleplay)),
-        ];
-        for (line, expected) in lines.into_iter().zip(expected) {
-            submit_game_command(line, &mut online, &outbox, &qol).unwrap();
-            let actual = received.try_recv().unwrap();
-            assert_eq!(actual, expected);
+            },
+        ] {
+            submit_game_command(lines.next().unwrap(), &mut online, &outbox, &qol).unwrap();
+            let ClientCommand::Social(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a social command: {expected:?}");
+            };
+            assert_eq!((stamp.session_id, command), (5, expected));
         }
+        for expected in [
+            ListingCommand::ToggleAway,
+            ListingCommand::ToggleAnonymous,
+            ListingCommand::ToggleRoleplay,
+        ] {
+            submit_game_command(lines.next().unwrap(), &mut online, &outbox, &qol).unwrap();
+            let ClientCommand::Listing(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a listing command: {expected:?}");
+            };
+            assert_eq!((stamp.session_id, command), (5, expected));
+        }
+        assert!(lines.next().is_none());
     }
 
     #[test]
