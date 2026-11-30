@@ -2767,19 +2767,20 @@ pub(super) fn input(
     }
     // The turn keys ramp up from the frame one is first held, and start
     // over when the way changes or both are let go.
-    let turning = if focused && (locked_camera || look.as_deref().is_none_or(|look| !look.held)) {
+    let turn_keys = frame::turn_keys(frame::TurnKeysFacts {
+        focused,
+        lying,
+        camera_locked: locked_camera,
+        look_held: look.as_deref().is_some_and(|look| look.held),
+    });
+    let turning = if turn_keys.read {
         let held = |act| scripted.contains(&act) || map.held(&keyboard, act);
         f32::from(held(Act::TurnLeft)) - f32::from(held(Act::TurnRight))
     } else {
         0.0
     };
     let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
-    controls.observe_turn(
-        turning,
-        now,
-        cap,
-        focused && !lying && (locked_camera || look.as_deref().is_none_or(|look| !look.held)),
-    );
+    controls.observe_turn(turning, now, cap, turn_keys.turns);
     // Poll actual held input before the worker/sample gates. Position remains
     // on its ordinary path; facing consumes only frames with a held turn.
     let mut movement_keys = map.movement_keys();
@@ -2852,21 +2853,23 @@ pub(super) fn input(
     let melee_context = frame::MeleeContextFacts {
         enabled: melee_enabled,
         rooted: controls.speed == Some(0.),
-        standing,
-        stunned,
-        flying,
-        swimming,
-        camping: online.world().camp().is_some(),
-        casting: casting_holds,
-        asked: question_open,
-        jumping: controls.jump.is_some(),
-        crouching: controls.crouch.is_some(),
-        riding: controls.riding.is_some(),
-        boating: controls.boat.is_some() || controls.visual_boat.is_some(),
-        airborne: controls
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+        state: frame::MeleeStateFacts {
+            standing,
+            stunned,
+            flying,
+            swimming,
+            camping: online.world().camp().is_some(),
+            casting: casting_holds,
+            asked: question_open,
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            airborne: controls
+                .airborne
+                .as_ref()
+                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+        },
     };
     let context_holds = frame::melee_context_holds(melee_context);
     let melee_turn = frame::melee_turn(
@@ -3738,16 +3741,44 @@ pub(super) fn input(
     } else {
         None
     };
-    let steering = if !melee_enabled || !controls.melee.active() {
-        if trace_melee {
-            trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
+    let steering = match frame::melee_steering(frame::MeleeSteeringFacts {
+        on: melee_enabled && controls.melee.active(),
+        manual,
+        available: melee_available,
+        following: controls.following.is_some(),
+        state: frame::MeleeStateFacts {
+            standing,
+            stunned,
+            flying,
+            swimming,
+            camping: online.world().camp().is_some(),
+            casting: online.world().casting().holds_actions(),
+            asked: asked
+                .as_deref()
+                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            airborne: controls
+                .airborne
+                .as_ref()
+                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
+        },
+        placement_blocked,
+        refused: controls.refused.is_some(),
+    }) {
+        frame::MeleeSteering::Off => {
+            if trace_melee {
+                trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
                 attack_requested = combat.as_deref().is_some_and(|combat| combat.requested_in(session_id)),
                 moving = online.world().can(Capability::Moving), combat = online.world().can(Capability::Combat),
                 departures = online.world().can(Capability::GameplayDepartures), "Melee positioning held");
+            }
+            None
         }
-        None
-    } else if manual || !melee_available || controls.following.is_some() {
-        trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
+        frame::MeleeSteering::Yields => {
+            trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
             manual, focused, input_owned = keys.focused(), detached, stunned, following = controls.following.is_some(),
             movement = follow::moves(map, &sampled, scripted), autorun = controls.autorun,
             rmb = look.as_ref().is_some_and(|look| look.held), mouse_snapshot = mouse_snapshot.is_some(),
@@ -3755,30 +3786,11 @@ pub(super) fn input(
             scripted_facing = scripted_facing.is_some(), script = keys.script_active(), walk_toggle = keys.pressed(Act::Walk),
             stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| map.holding(&sampled, scripted).held(act)),
             "Melee positioning held");
-        controls.melee.yield_input(now);
-        None
-    } else if !standing
-        || stunned
-        || flying
-        || swimming
-        || placement_blocked
-        || controls.refused.is_some()
-        || online.world().camp().is_some()
-        || online.world().casting().holds_actions()
-        || asked
-            .as_deref()
-            .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer())
-        || controls.riding.is_some()
-        || controls.boat.is_some()
-        || controls.visual_boat.is_some()
-        || controls.jump.is_some()
-        || controls.crouch.is_some()
-        || controls
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some())
-    {
-        trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
+            controls.melee.yield_input(now);
+            None
+        }
+        frame::MeleeSteering::Held => {
+            trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
             standing, stunned, flying, swimming, placement_blocked, refused = controls.refused.is_some(),
             camp = online.world().camp().is_some(), casting = online.world().casting().holds_actions(),
             question = asked.as_deref().is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
@@ -3787,78 +3799,80 @@ pub(super) fn input(
             airborne_velocity = ?controls.airborne.as_ref().map(AirborneController::velocity),
             airborne_peak = ?controls.airborne.as_ref().and_then(AirborneController::peak),
             "Melee positioning held");
-        controls.melee.suspend("context");
-        None
-    } else {
-        let body = melee::Body {
-            position: accepted.position,
-            height: body.height,
-            offset: body.feet_offset,
-            seconds: span,
-            speeds: (
-                controls.speed.unwrap_or(0.),
-                controls.walk_speed.or(controls.speed).unwrap_or(0.),
-            ),
-            walking: controls.walking,
-        };
-        #[cfg(test)]
-        {
-            controls.test_melee.decisions += 1;
+            controls.melee.suspend("context");
+            None
         }
-        let orbit_input = melee::OrbitInput {
-            observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
-            side: orbit_side,
-            strafe: if controls.walking {
-                controls.strafe_walk_speed.or(controls.strafe_speed)
-            } else {
-                controls.strafe_speed
-            }
-            .unwrap_or(0.)
-            .min(controls.speed.unwrap_or(0.).max(0.)),
-            walking: controls.walking,
-            turn_budget: Some(
-                if [
-                    Act::StrafeLeft,
-                    Act::StrafeRight,
-                    Act::CameraLeft,
-                    Act::CameraRight,
-                ]
-                .into_iter()
-                .any(|act| map.holding(&ownership_keys, scripted).held(act))
-                {
-                    TURN_RATE.min(cap * TURN_STEP) * span
-                } else {
-                    controls.turn_held.map_or(0., |(_, since)| {
-                        let held = now.saturating_duration_since(since).as_secs_f32()
-                            + 1. / TURN_STEPS_PER_SECOND;
-                        ramped_turn(held - span, held, cap).min(TURN_RATE * span)
-                    })
-                },
-            ),
-        };
-        let turn_budget = controls
-            .key_facing
-            .as_ref()
-            .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-            .map_or(0., |facing| {
-                arc(accepted.position.heading, facing.heading).abs()
-            });
-        controls.melee.steer(
-            online.world(),
-            world,
-            &online.regions,
-            &body,
-            melee::OrbitInput {
-                turn_budget: Some(
-                    orbit_input
-                        .turn_budget
-                        .unwrap_or(turn_budget)
-                        .min(turn_budget),
+        frame::MeleeSteering::Steers => {
+            let body = melee::Body {
+                position: accepted.position,
+                height: body.height,
+                offset: body.feet_offset,
+                seconds: span,
+                speeds: (
+                    controls.speed.unwrap_or(0.),
+                    controls.walk_speed.or(controls.speed).unwrap_or(0.),
                 ),
-                ..orbit_input
-            },
-            now,
-        )
+                walking: controls.walking,
+            };
+            #[cfg(test)]
+            {
+                controls.test_melee.decisions += 1;
+            }
+            let orbit_input = melee::OrbitInput {
+                observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
+                side: orbit_side,
+                strafe: if controls.walking {
+                    controls.strafe_walk_speed.or(controls.strafe_speed)
+                } else {
+                    controls.strafe_speed
+                }
+                .unwrap_or(0.)
+                .min(controls.speed.unwrap_or(0.).max(0.)),
+                walking: controls.walking,
+                turn_budget: Some(
+                    if [
+                        Act::StrafeLeft,
+                        Act::StrafeRight,
+                        Act::CameraLeft,
+                        Act::CameraRight,
+                    ]
+                    .into_iter()
+                    .any(|act| map.holding(&ownership_keys, scripted).held(act))
+                    {
+                        TURN_RATE.min(cap * TURN_STEP) * span
+                    } else {
+                        controls.turn_held.map_or(0., |(_, since)| {
+                            let held = now.saturating_duration_since(since).as_secs_f32()
+                                + 1. / TURN_STEPS_PER_SECOND;
+                            ramped_turn(held - span, held, cap).min(TURN_RATE * span)
+                        })
+                    },
+                ),
+            };
+            let turn_budget = controls
+                .key_facing
+                .as_ref()
+                .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
+                .map_or(0., |facing| {
+                    arc(accepted.position.heading, facing.heading).abs()
+                });
+            controls.melee.steer(
+                online.world(),
+                world,
+                &online.regions,
+                &body,
+                melee::OrbitInput {
+                    turn_budget: Some(
+                        orbit_input
+                            .turn_budget
+                            .unwrap_or(turn_budget)
+                            .min(turn_budget),
+                    ),
+                    ..orbit_input
+                },
+                now,
+            )
+        }
     };
     let melee_orbit = steering
         .as_ref()

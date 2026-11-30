@@ -504,6 +504,47 @@ pub const fn jump(facts: JumpFacts) -> Jump {
     }
 }
 
+/// What a frame knows when it reads the turn keys.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TurnKeysFacts {
+    /// The movement keys are the player's this frame ([`Keys::focused`]).
+    pub focused: bool,
+    /// The player lies where the program holds a lying player still
+    /// ([`Posture::lying`]).
+    pub lying: bool,
+    /// Melee positioning locks the camera.
+    pub camera_locked: bool,
+    /// The look button is held.
+    pub look_held: bool,
+}
+
+/// What the turn keys do this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TurnKeys {
+    /// The turn keys are read: the movement keys are the player's, and the
+    /// mouse does not hold the look in a view the camera is free in.
+    pub read: bool,
+    /// A turn may run: the keys are read and the player does not lie where
+    /// the program holds a lying player still.
+    pub turns: bool,
+}
+
+/// Decides whether the turn keys are read and may turn the player. While
+/// the look button is held they strafe, unless melee positioning locks the
+/// camera.
+#[must_use]
+pub const fn turn_keys(facts: TurnKeysFacts) -> TurnKeys {
+    let read = facts.focused && (facts.camera_locked || !facts.look_held);
+    TurnKeys {
+        read,
+        turns: read && !facts.lying,
+    }
+}
+
 /// Whether this frame's input takes melee positioning's hold on the player:
 /// autorun does whoever holds the keys, and so does `stepping`, a forward or
 /// back input by key or by both mouse buttons, while the movement keys are
@@ -579,12 +620,7 @@ pub const fn manual(facts: ManualFacts) -> bool {
     reason = "each is one independent fact of the frame"
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MeleeContextFacts {
-    /// Melee positioning is on, an attack is asked for in this session, and
-    /// the session offers departures, movement and combat.
-    pub enabled: bool,
-    /// The player is rooted: their granted speed is zero.
-    pub rooted: bool,
+pub struct MeleeStateFacts {
     /// The player stands ([`Posture::standing`]).
     pub standing: bool,
     /// The world says the player is stunned.
@@ -612,15 +648,13 @@ pub struct MeleeContextFacts {
     pub airborne: bool,
 }
 
-/// Whether the player's state holds melee positioning still this frame. It
-/// moves only a standing player on the ground who is free to act: not one
-/// rooted, stunned, flying, swimming, camping, casting, answering a
-/// question, jumping, riding or in the air.
+/// Whether the player's state holds melee positioning still. It moves only
+/// a standing player on the ground who is free to act: not one stunned,
+/// flying, swimming, camping, casting, answering a question, jumping,
+/// riding or in the air.
 #[must_use]
-pub const fn melee_context_holds(facts: MeleeContextFacts) -> bool {
-    !facts.enabled
-        || facts.rooted
-        || !facts.standing
+pub const fn melee_state_holds(facts: MeleeStateFacts) -> bool {
+    !facts.standing
         || facts.stunned
         || facts.flying
         || facts.swimming
@@ -632,6 +666,26 @@ pub const fn melee_context_holds(facts: MeleeContextFacts) -> bool {
         || facts.riding
         || facts.boating
         || facts.airborne
+}
+
+/// What a frame knows when it decides, before it reads a direction, whether
+/// melee positioning may keep the input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeleeContextFacts {
+    /// Melee positioning is on, an attack is asked for in this session, and
+    /// the session offers departures, movement and combat.
+    pub enabled: bool,
+    /// The player is rooted: their granted speed is zero.
+    pub rooted: bool,
+    /// The player's state.
+    pub state: MeleeStateFacts,
+}
+
+/// Whether melee positioning is held still this frame: it is off, the
+/// player is rooted, or their state holds it ([`melee_state_holds`]).
+#[must_use]
+pub const fn melee_context_holds(facts: MeleeContextFacts) -> bool {
+    !facts.enabled || facts.rooted || melee_state_holds(facts.state)
 }
 
 /// Who moves the player in a fight this frame.
@@ -665,6 +719,62 @@ pub const fn melee_turn(
         MeleeTurn::Held
     } else {
         MeleeTurn::Free
+    }
+}
+
+/// What a frame knows when melee positioning is about to steer the player,
+/// after the frame's own input has been read.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeleeSteeringFacts {
+    /// Melee positioning is on ([`MeleeContextFacts::enabled`]) and holds
+    /// the player's place.
+    pub on: bool,
+    /// The player moves by hand ([`manual`]).
+    pub manual: bool,
+    /// The session has positioning to offer ([`Keys::melee`]).
+    pub available: bool,
+    /// A follow is under way.
+    pub following: bool,
+    /// The player's state as it is now, after this frame's jump and
+    /// posture.
+    pub state: MeleeStateFacts,
+    /// A placement the server sent still holds the player.
+    pub placement_blocked: bool,
+    /// The session refused the last sample and has not taken one since.
+    pub refused: bool,
+}
+
+/// What melee positioning does about steering the player this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeleeSteering {
+    /// Nothing: it is off or does not hold the player's place.
+    Off,
+    /// Someone else owns the input; it yields and steers nothing.
+    Yields,
+    /// The player's state, a placement or a refused sample holds it; it is
+    /// suspended and steers nothing.
+    Held,
+    /// It steers the player.
+    Steers,
+}
+
+/// Decides whether melee positioning steers the player. Being off comes
+/// first, then an owner of the input, then what holds the player; a root
+/// does not hold it here, so a rooted player is still turned to face.
+#[must_use]
+pub const fn melee_steering(facts: MeleeSteeringFacts) -> MeleeSteering {
+    if !facts.on {
+        MeleeSteering::Off
+    } else if facts.manual || !facts.available || facts.following {
+        MeleeSteering::Yields
+    } else if melee_state_holds(facts.state) || facts.placement_blocked || facts.refused {
+        MeleeSteering::Held
+    } else {
+        MeleeSteering::Steers
     }
 }
 
@@ -1666,9 +1776,7 @@ mod tests {
         script_faces: false,
     };
 
-    const IN_A_FIGHT: MeleeContextFacts = MeleeContextFacts {
-        enabled: true,
-        rooted: false,
+    const ON_THEIR_FEET: MeleeStateFacts = MeleeStateFacts {
         standing: true,
         stunned: false,
         flying: false,
@@ -1681,6 +1789,22 @@ mod tests {
         riding: false,
         boating: false,
         airborne: false,
+    };
+
+    const IN_A_FIGHT: MeleeContextFacts = MeleeContextFacts {
+        enabled: true,
+        rooted: false,
+        state: ON_THEIR_FEET,
+    };
+
+    const POSITIONING: MeleeSteeringFacts = MeleeSteeringFacts {
+        on: true,
+        manual: false,
+        available: true,
+        following: false,
+        state: ON_THEIR_FEET,
+        placement_blocked: false,
+        refused: false,
     };
 
     const HELD_FORWARD: SurfaceKeysFacts = SurfaceKeysFacts {
@@ -1866,73 +1990,178 @@ mod tests {
 
     #[test]
     fn each_hold_on_the_player_holds_melee_positioning() {
+        assert!(!melee_state_holds(ON_THEIR_FEET));
         assert!(!melee_context_holds(IN_A_FIGHT));
-        for facts in [
-            MeleeContextFacts {
-                enabled: false,
-                ..IN_A_FIGHT
-            },
-            MeleeContextFacts {
-                rooted: true,
-                ..IN_A_FIGHT
-            },
-            MeleeContextFacts {
+        for state in [
+            MeleeStateFacts {
                 standing: false,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 stunned: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 flying: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 swimming: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 camping: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 casting: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 asked: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 jumping: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 crouching: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 riding: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 boating: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
-            MeleeContextFacts {
+            MeleeStateFacts {
                 airborne: true,
-                ..IN_A_FIGHT
+                ..ON_THEIR_FEET
             },
         ] {
-            assert!(melee_context_holds(facts), "{facts:?}");
+            assert!(melee_state_holds(state), "{state:?}");
+            assert!(
+                melee_context_holds(MeleeContextFacts {
+                    state,
+                    ..IN_A_FIGHT
+                }),
+                "{state:?}"
+            );
         }
+        assert!(melee_context_holds(MeleeContextFacts {
+            enabled: false,
+            ..IN_A_FIGHT
+        }));
+        assert!(melee_context_holds(MeleeContextFacts {
+            rooted: true,
+            ..IN_A_FIGHT
+        }));
+    }
+
+    #[test]
+    fn positioning_steers_only_when_on_unowned_and_unheld() {
+        let casting = MeleeStateFacts {
+            casting: true,
+            ..ON_THEIR_FEET
+        };
+        assert_eq!(melee_steering(POSITIONING), MeleeSteering::Steers);
+        for facts in [
+            MeleeSteeringFacts {
+                state: casting,
+                ..POSITIONING
+            },
+            MeleeSteeringFacts {
+                placement_blocked: true,
+                ..POSITIONING
+            },
+            MeleeSteeringFacts {
+                refused: true,
+                ..POSITIONING
+            },
+        ] {
+            assert_eq!(melee_steering(facts), MeleeSteering::Held, "{facts:?}");
+            // An owner of the input comes before what holds the player.
+            for owned in [
+                MeleeSteeringFacts {
+                    manual: true,
+                    ..facts
+                },
+                MeleeSteeringFacts {
+                    available: false,
+                    ..facts
+                },
+                MeleeSteeringFacts {
+                    following: true,
+                    ..facts
+                },
+            ] {
+                assert_eq!(melee_steering(owned), MeleeSteering::Yields, "{owned:?}");
+                assert_eq!(
+                    melee_steering(MeleeSteeringFacts { on: false, ..owned }),
+                    MeleeSteering::Off,
+                    "{owned:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_turn_keys_strafe_under_a_held_look_unless_the_camera_is_locked() {
+        const AT_REST: TurnKeysFacts = TurnKeysFacts {
+            focused: true,
+            lying: false,
+            camera_locked: false,
+            look_held: false,
+        };
+        let turns = TurnKeys {
+            read: true,
+            turns: true,
+        };
+        let none = TurnKeys {
+            read: false,
+            turns: false,
+        };
+        let looking = TurnKeysFacts {
+            look_held: true,
+            ..AT_REST
+        };
+        assert_eq!(turn_keys(AT_REST), turns);
+        assert_eq!(turn_keys(looking), none);
+        assert_eq!(
+            turn_keys(TurnKeysFacts {
+                camera_locked: true,
+                ..looking
+            }),
+            turns
+        );
+        assert_eq!(
+            turn_keys(TurnKeysFacts {
+                focused: false,
+                camera_locked: true,
+                ..AT_REST
+            }),
+            none
+        );
+        // A lying player's keys are read but turn nothing.
+        assert_eq!(
+            turn_keys(TurnKeysFacts {
+                lying: true,
+                ..AT_REST
+            }),
+            TurnKeys {
+                read: true,
+                turns: false,
+            }
+        );
     }
 
     #[test]
     fn an_owner_of_the_input_comes_before_the_players_state() {
         let held = MeleeContextFacts {
-            casting: true,
+            rooted: true,
             ..IN_A_FIGHT
         };
         assert_eq!(melee_turn(false, true, false, IN_A_FIGHT), MeleeTurn::Free);
