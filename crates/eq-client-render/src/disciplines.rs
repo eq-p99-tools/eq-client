@@ -22,6 +22,7 @@ use crate::{
     spellbook::{DisciplineSpell, SpellNames},
 };
 use bevy::prelude::*;
+use eq_client_core::{CastCommand, stamp::Stamp};
 use eq_client_core::{ClientCommand, disciplines::Active, world::ClientWorld};
 use std::time::{Duration, Instant};
 
@@ -290,13 +291,19 @@ pub(crate) fn run(
                     continue;
                 }
                 // The outbox shows why a cast did not go.
-                let _ = outbox.post(online.world(), |stamp| ClientCommand::UseDiscipline {
-                    session_id: stamp.session_id,
-                    spell_id,
-                    timer,
-                    target_id,
-                    timed_self,
-                    created: stamp.created,
+                let _ = outbox.post(online.world(), |stamp| {
+                    ClientCommand::Casting(
+                        Stamp {
+                            session_id: stamp.session_id,
+                            created: stamp.created,
+                        }
+                        .on(CastCommand::Discipline {
+                            spell_id,
+                            timer,
+                            target_id,
+                            timed_self,
+                        }),
+                    )
                 });
             }
         }

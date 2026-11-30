@@ -1,5 +1,7 @@
 use super::*;
 use crate::online::{OnlineState, testing};
+use eq_client_core::CastCommand;
+use eq_client_core::confirmations::DuelCommand;
 use eq_client_core::{WorldEvent, world::SpellCatalog};
 use eq_client_core::{socials::SocialCommand, stamp::Stamp, stamp::Stamped};
 
@@ -173,10 +175,13 @@ fn the_answer_system_sends_once_and_says_the_line() {
         ),
         (
             Asked::StopCast,
-            ClientCommand::StopCasting {
-                session_id: 5,
-                created: std::time::Instant::now(),
-            },
+            ClientCommand::Casting(
+                Stamp {
+                    session_id: 5,
+                    created: std::time::Instant::now(),
+                }
+                .on(CastCommand::Stop),
+            ),
         ),
     ] {
         app.world_mut().resource_mut::<ChatState>().slash = Some(asked);
@@ -442,11 +447,10 @@ fn the_answer_system_sends_a_challenge_once() {
     app.update();
     assert!(matches!(
         received.try_recv(),
-        Ok(ClientCommand::ChallengeDuel {
-            session_id: 5,
-            target: 12,
-            ..
-        })
+        Ok(ClientCommand::Duel(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: DuelCommand::Challenge { target: 12, .. }
+        }))
     ));
     app.update();
     assert!(received.try_recv().is_err());

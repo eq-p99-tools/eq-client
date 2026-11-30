@@ -835,5 +835,26 @@ pub(crate) fn category_names() -> Vec<String> {
         .collect()
 }
 
+/// The report windows' state, without their systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<ReportWindows>();
+}
+
+/// Registers the report windows: they open for their commands, their buttons
+/// act and they show, in that order. Their typing follows the chat's, so it
+/// keeps its place in the frame's listing.
+pub(crate) struct ReportWindowsPlugin;
+
+impl Plugin for ReportWindowsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (open, buttons, question, show)
+                .chain()
+                .in_set(crate::Slot::Answers),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

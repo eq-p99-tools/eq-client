@@ -2,7 +2,7 @@
 //! words after the command narrow the list as the official client's do: a
 //! class, a race, a level or a range of levels, `gm`, and the start of a
 //! name, guild or zone.
-pub use eq_network_game::who::{MAX_TEXT, WhoFilter, WhoList, WhoPlayer};
+pub use eq_network_game::who::{MAX_TEXT, WhoCommand, WhoFilter, WhoList, WhoPlayer};
 
 /// What a `/who` asks: the whole world or only the zone, and about whom.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

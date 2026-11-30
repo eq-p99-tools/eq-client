@@ -6,6 +6,7 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use eq_client_core::{Capability, ClientCommand, WorldEvent, books::Book};
+use eq_client_core::{poisons::PoisonCommand, stamp::Stamp, stamp::Stamped};
 
 fn online(reading: bool) -> OnlineState {
     let mut online = OnlineState::new(true);
@@ -240,11 +241,13 @@ fn a_poison_right_clicked_goes_on_from_its_slot_and_stays_until_the_server_says(
     click(&online, &sender, &mut shown);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::ApplyPoison {
-            session_id: 7,
-            slot: InventorySlot(23),
-            ..
-        }
+        ClientCommand::Poison(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: PoisonCommand::Apply {
+                slot: InventorySlot(23),
+                ..
+            }
+        })
     ));
     assert!(rx.try_recv().is_err());
     assert_eq!(sender.take_refused(), []);
@@ -291,7 +294,13 @@ fn a_poison_in_a_bag_falls_to_the_ordinary_item_use() {
         &mut InventoryState::default(),
     );
     assert!(
-        !matches!(rx.try_recv(), Ok(ClientCommand::ApplyPoison { .. })),
+        !matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::Poison(Stamped {
+                command: PoisonCommand::Apply { .. },
+                ..
+            }))
+        ),
         "a bag slot is not the program's item use"
     );
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::online::testing;
+use eq_client_core::CastCommand;
 use eq_client_core::{ClientCommand, SpawnKind};
 use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::{
@@ -98,7 +99,7 @@ fn typed_and_hotbutton_casts_use_all_gems_and_keep_original_stamp_once() {
             app.update();
             app.update();
             assert!(
-                matches!(rx.try_recv(),Ok(ClientCommand::CastSpell{session_id:9,gem:actual,spell_id:14,target_id:42,created}) if actual==gem && created==made)
+                matches!(rx.try_recv(),Ok(ClientCommand::Casting(Stamped { stamp: Stamp { session_id:9, created }, command: CastCommand::Spell { gem:actual, spell_id:14, target_id:42 } })) if actual==gem && created==made)
             );
             assert!(rx.try_recv().is_err());
             assert!(
@@ -142,7 +143,10 @@ fn slash_cast_keeps_normal_busy_and_queue_refusals_and_never_replays() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::CastSpell { gem: 0, .. })
+        Ok(ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell { gem: 0, .. },
+            ..
+        }))
     ));
     assert!(rx.try_recv().is_err());
 }

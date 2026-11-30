@@ -842,6 +842,7 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::inventory::InventoryUpdate;
+    use eq_client_core::{money::CoinCommand, stamp::Stamped};
 
     #[test]
     fn dependent_refusals_drain_actions_without_repeating_the_root_chat_notice() {
@@ -1687,7 +1688,10 @@ mod tests {
         assert!(state.auto_inventory(online, &sender).unwrap());
         rx.try_iter()
             .filter_map(|command| match command {
-                ClientCommand::MoveCoins { transfer, .. } => Some(transfer),
+                ClientCommand::Coins(Stamped {
+                    command: CoinCommand::Move { transfer, .. },
+                    ..
+                }) => Some(transfer),
                 _ => None,
             })
             .collect()

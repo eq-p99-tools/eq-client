@@ -23,6 +23,7 @@ use eq_client_core::{
     inventory::InventorySlot,
     world::{Asker, ClientWorld, Exchange},
 };
+use eq_client_core::{exchange::TradeCommand, stamp::Stamp};
 
 /// The give window's Give button.
 #[derive(Component)]
@@ -81,10 +82,14 @@ pub(crate) fn offer(
         return Err(OfferFailure::ExchangeInProgress);
     }
     outbox
-        .try_post(world, |stamp| ClientCommand::OfferTrade {
-            session_id: stamp.session_id,
-            with_id: spawn_id,
-            created: stamp.created,
+        .try_post(world, |stamp| {
+            ClientCommand::Trade(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(TradeCommand::Offer { with_id: spawn_id }),
+            )
         })
         .map_err(OfferFailure::Refused)?;
     online.offer_trade(spawn_id);
@@ -132,8 +137,8 @@ pub(crate) fn partner(world: &ClientWorld) -> String {
 /// Closes the exchange the player walked away from; what it held comes back.
 fn cancel(online: &mut OnlineState, outbox: &Outbox) {
     // The outbox says a refusal itself; the window closes either way.
-    let _ = outbox.post(online.world(), |stamp| ClientCommand::CancelTrade {
-        session_id: stamp.session_id,
+    let _ = outbox.post(online.world(), |stamp| {
+        ClientCommand::Trade(stamp.on(TradeCommand::Cancel))
     });
     online.close_trade();
 }
@@ -263,9 +268,14 @@ pub(crate) fn buttons(
         .is_some_and(|exchange| exchange.open && !exchange.given);
     if open
         && outbox
-            .post(online.world(), |stamp| ClientCommand::AcceptTrade {
-                session_id: stamp.session_id,
-                created: stamp.created,
+            .post(online.world(), |stamp| {
+                ClientCommand::Trade(
+                    Stamp {
+                        session_id: stamp.session_id,
+                        created: stamp.created,
+                    }
+                    .on(TradeCommand::Accept),
+                )
             })
             .is_ok()
     {
@@ -293,6 +303,8 @@ impl Plugin for GivePlugin {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::money::CoinCommand;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         WorldEvent,
         exchange::ExchangeUpdate,
@@ -367,7 +379,10 @@ mod tests {
             });
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::OfferTrade { with_id: NPC, .. }
+            ClientCommand::Trade(Stamped {
+                command: TradeCommand::Offer { with_id: NPC, .. },
+                ..
+            })
         ));
         assert_eq!(online(&mut app).world().exchange().unwrap().with, NPC);
         app.update();
@@ -419,7 +434,10 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::CancelTrade { session_id: 1 }
+            ClientCommand::Trade(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: TradeCommand::Cancel
+            })
         ));
         assert!(online(&mut app).world().exchange().is_none());
     }
@@ -636,7 +654,11 @@ mod tests {
     #[test]
     fn coins_on_the_cursor_go_to_the_trade_as_the_window_opens() {
         let (_, sent, _) = open_with(eq_client_assets::ui::InstalledClient::EqMac, Vec::new(), 3);
-        let Some(ClientCommand::MoveCoins { transfer, .. }) = sent else {
+        let Some(ClientCommand::Coins(Stamped {
+            command: CoinCommand::Move { transfer, .. },
+            ..
+        })) = sent
+        else {
             panic!("the cursor's coins move in: {sent:?}");
         };
         assert_eq!(

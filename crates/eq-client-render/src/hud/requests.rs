@@ -1,6 +1,7 @@
 //! Local spell-request feedback; server notifications remain authoritative.
 
 use eq_client_core::SpellbookCommand;
+use eq_client_core::{CastCommand, stamp::Stamp};
 use eq_client_core::{ClientCommand, PlayerState};
 use std::time::Instant;
 
@@ -262,13 +263,17 @@ pub(super) fn spell_at(
                             stamp.on(SpellbookCommand::Forget { gem, spell_id }),
                         )
                     } else {
-                        ClientCommand::CastSpell {
-                            session_id: stamp.session_id,
-                            gem,
-                            spell_id,
-                            target_id,
-                            created: stamp.created,
-                        }
+                        ClientCommand::Casting(
+                            Stamp {
+                                session_id: stamp.session_id,
+                                created: stamp.created,
+                            }
+                            .on(CastCommand::Spell {
+                                gem,
+                                spell_id,
+                                target_id,
+                            }),
+                        )
                     }
                 })
                 .is_ok()

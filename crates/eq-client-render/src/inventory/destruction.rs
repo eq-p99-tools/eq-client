@@ -26,6 +26,7 @@ use eq_client_core::{
     money::{Coin, CoinDestroy, CoinPlace},
     world::ClientWorld,
 };
+use eq_client_core::{money::CoinCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,10 +254,14 @@ impl InventoryState {
         );
         let destroy = destroyed_kind(coins.coins).context("No coins on the cursor")?;
         outbox
-            .post(online.world(), |stamp| ClientCommand::DestroyCoins {
-                session_id: stamp.session_id,
-                destroy,
-                created: stamp.created,
+            .post(online.world(), |stamp| {
+                ClientCommand::Coins(
+                    Stamp {
+                        session_id: stamp.session_id,
+                        created: stamp.created,
+                    }
+                    .on(CoinCommand::Destroy { destroy }),
+                )
             })
             .map_err(|refusal| anyhow::anyhow!("{}; nothing was destroyed", refusal.text()))?;
         let mut sent = Coins::default();
@@ -439,6 +444,7 @@ pub(crate) fn input(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         Capability, WorldEvent,
         inventory::{InventorySlot, InventoryUpdate, MoveRules},
@@ -518,11 +524,10 @@ mod tests {
     fn destroyed(rx: &std::sync::mpsc::Receiver<ClientCommand>) -> Vec<(Coin, u32)> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .map(|command| match command {
-                ClientCommand::DestroyCoins {
-                    session_id: 7,
-                    destroy,
-                    ..
-                } => (destroy.coin, destroy.amount),
+                ClientCommand::Coins(Stamped {
+                    stamp: Stamp { session_id: 7, .. },
+                    command: CoinCommand::Destroy { destroy, .. },
+                }) => (destroy.coin, destroy.amount),
                 other => panic!("a coin destroy expected, got {other:?}"),
             })
             .collect()

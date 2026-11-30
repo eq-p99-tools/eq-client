@@ -2615,13 +2615,21 @@ pub(super) fn input(
         controls.mouse_heading = None;
         controls.mouse_turn = 0.;
     }
-    let water_enabled = match client {
-        InstalledClient::Titanium => true,
-        // RoF2's water is not read yet.
-        InstalledClient::EqMac | InstalledClient::Rof2 => false,
-    } && !flying
-        && online.world().can(Capability::Swimming);
-    if !water_enabled || !focused || controls.stun_active {
+    let frame::Water {
+        enabled: water_enabled,
+        keeps_shoreline,
+    } = frame::water(frame::WaterFacts {
+        read: match client {
+            InstalledClient::Titanium => true,
+            // RoF2's water is not read yet.
+            InstalledClient::EqMac | InstalledClient::Rof2 => false,
+        },
+        flying,
+        offered: online.world().can(Capability::Swimming),
+        focused,
+        stunned: controls.stun_active,
+    });
+    if !keeps_shoreline {
         controls.shoreline.reset();
     }
     // The player's own moves meet lava as the Titanium program's do and
@@ -2643,7 +2651,7 @@ pub(super) fn input(
             let origin = Vec3::from_array(eq_client_core::render_position(player.position));
             world.liquid_at(origin) == Some(eq_client_core::movement::Liquid::Lava)
         });
-    let own_world = (in_lava || controls.following.is_none() && !keys.script_routing())
+    let own_world = frame::own_moves(in_lava, controls.following.is_some(), keys.script_routing())
         .then(|| collision.0.as_ref().and_then(CollisionWorld::own_moves))
         .flatten();
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
@@ -2699,46 +2707,42 @@ pub(super) fn input(
     // where the session takes both, and no sooner after the last than the
     // installed client allows. A rooted player's jump is refused where the
     // generation's program refuses it (read R22 c): the press is dropped.
-    let rooted_still = controls.speed == Some(0.0) && !online.world().generation().root().jumps;
     // Nor does a seated player or a looter jump, and nothing stands them for
     // it: the jump waits on the can-move flag, which only standing and
     // ducking pass (read R19 c; the Mac-era client inferred, 6.600).
-    let seated = online
-        .world()
-        .generation()
-        .jump_gate()
-        .only_standing_or_ducking
-        && matches!(
-            posture,
-            Some(eq_client_core::PostureState::Sitting | eq_client_core::PostureState::Looting)
-        );
-    if focused
-        && !flying
-        && !swimming
-        && !shoreline_active
-        && !online.world().is_stunned()
-        && !lying
-        && !seated
-        && !rooted_still
-        && keys.pressed(Act::Jump)
-        && controls.airborne.is_some()
-        && controls.crouch.is_none()
-        && online.world().can(Capability::Jumping)
-    {
-        if jump_too_soon(client, controls.last_jump, now) {
-            debug!("Jump refused: too soon after the last");
-        } else if too_tired_to_jump(
+    match frame::jump(frame::JumpFacts {
+        focused,
+        pressed: keys.pressed(Act::Jump),
+        flying,
+        swimming,
+        shoreline: shoreline_active,
+        stunned: online.world().is_stunned(),
+        lying,
+        posture,
+        only_standing_or_ducking: online
+            .world()
+            .generation()
+            .jump_gate()
+            .only_standing_or_ducking,
+        rooted: controls.speed == Some(0.0),
+        root_jumps: online.world().generation().root().jumps,
+        airborne: controls.airborne.is_some(),
+        crouching: controls.crouch.is_some(),
+        offered: online.world().can(Capability::Jumping),
+        too_soon: jump_too_soon(client, controls.last_jump, now),
+        too_tired: too_tired_to_jump(
             online.world().vitals().endurance,
             hud.as_ref()
                 .and_then(|hud| hud.resource_estimate)
                 .map(|(_, endurance)| endurance),
-        ) {
-            chat.history.push(crate::chat::system_line(
-                messages.said_text(TOO_TIRED_TO_JUMP, "You are too tired to jump."),
-            ));
-        } else {
-            controls.jump = Some(now);
-        }
+        ),
+    }) {
+        frame::Jump::None => {}
+        frame::Jump::TooSoon => debug!("Jump refused: too soon after the last"),
+        frame::Jump::TooTired => chat.history.push(crate::chat::system_line(
+            messages.said_text(TOO_TIRED_TO_JUMP, "You are too tired to jump."),
+        )),
+        frame::Jump::Launch => controls.jump = Some(now),
     }
     // A completed wind-up hands the jump to the normal launch path. That
     // path makes one tested stand decision; a refused stand does not cancel

@@ -1,7 +1,12 @@
 //! A local reservation before publishing a drop to the asynchronous worker.
 use super::{ClientCommand, ClientWorld, Outbox, Refusal, SyncSender, TrySendError};
+use eq_client_core::exchange::TradeCommand;
 use eq_client_core::inventory::InventoryDrop;
 use eq_client_core::loot::LootCommand;
+use eq_client_core::merchant::MerchantCommand;
+use eq_client_core::money::CoinCommand;
+use eq_client_core::poisons::PoisonCommand;
+use eq_client_core::tradeskills::ContainerCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::sync::{Arc, Mutex};
 
@@ -121,8 +126,14 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
         }
         ClientCommand::DropItem(_)
         | ClientCommand::DestroyItem(_)
-        | ClientCommand::OfferTrade { .. }
-        | ClientCommand::DestroyCoins { .. }
+        | ClientCommand::Trade(Stamped {
+            command: TradeCommand::Offer { .. },
+            ..
+        })
+        | ClientCommand::Coins(Stamped {
+            command: CoinCommand::Destroy { .. },
+            ..
+        })
         | ClientCommand::Spellbook(Stamped {
             command: SpellbookCommand::Scribe { .. },
             ..
@@ -132,18 +143,29 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
             command: LootCommand::Take { .. },
             ..
         })
-        | ClientCommand::Combine { .. } => true,
-        ClientCommand::MoveCoins { transfer, .. } => {
+        | ClientCommand::Container(Stamped {
+            command: ContainerCommand::Combine { .. },
+            ..
+        }) => true,
+        ClientCommand::Coins(Stamped {
+            command: CoinCommand::Move { transfer, .. },
+            ..
+        }) => {
             transfer.from == eq_client_core::money::CoinPlace::Cursor
                 || transfer.to == eq_client_core::money::CoinPlace::Cursor
         }
         ClientCommand::UseItem(request) => {
             request.slot == eq_client_core::inventory::InventorySlot::CURSOR
         }
-        ClientCommand::Consume { slot, .. } | ClientCommand::ApplyPoison { slot, .. } => {
-            *slot == eq_client_core::inventory::InventorySlot::CURSOR || slot.is_in_cursor_bag()
-        }
-        ClientCommand::Sell { slot, .. } => {
+        ClientCommand::Consume { slot, .. }
+        | ClientCommand::Poison(Stamped {
+            command: PoisonCommand::Apply { slot, .. },
+            ..
+        }) => *slot == eq_client_core::inventory::InventorySlot::CURSOR || slot.is_in_cursor_bag(),
+        ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Sell { slot, .. },
+            ..
+        }) => {
             let slot = eq_client_core::inventory::InventorySlot(*slot);
             slot == eq_client_core::inventory::InventorySlot::CURSOR || slot.is_in_cursor_bag()
         }

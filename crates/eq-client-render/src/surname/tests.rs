@@ -5,6 +5,7 @@ use crate::{
     online::testing,
 };
 use eq_client_core::chat::ChatTab;
+use eq_client_core::{names::NameCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::Receiver;
 
 /// Installed lines in a made-up wording, by the ids the program reads.
@@ -201,10 +202,10 @@ fn yes_sends_the_cut_word_the_question_named_once() {
     );
     assert!(receiver.try_recv().is_err());
     clicks::click(&mut app, yes);
-    let Ok(ClientCommand::Surname {
-        session_id,
-        surname,
-    }) = receiver.try_recv()
+    let Ok(ClientCommand::Name(Stamped {
+        stamp: Stamp { session_id, .. },
+        command: NameCommand::SetSurname { surname },
+    })) = receiver.try_recv()
     else {
         panic!("expected one surname request");
     };

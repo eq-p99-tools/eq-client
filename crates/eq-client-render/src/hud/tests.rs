@@ -5,6 +5,7 @@ use crate::{
     outbox::Outbox,
 };
 use bevy::ui::RelativeCursorPosition;
+use eq_client_core::CastCommand;
 use eq_client_core::SpellbookCommand;
 use eq_client_core::{
     ClientCommand, PlayerState, SpellUpdate, WorldEvent, WorldPosition, world::ClientWorld,
@@ -244,11 +245,14 @@ fn a_gem_casts_as_its_click_is_let_go_and_a_hold_puts_it_on_a_hotbutton_instead(
     button(&mut app, Some(gem), false);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
     testing::pending_cast(&mut online(&mut app), None);
     // Let go off the gem, a quick press casts nothing.
@@ -283,22 +287,28 @@ fn a_gem_casts_as_its_click_is_let_go_and_a_hold_puts_it_on_a_hotbutton_instead(
     button(&mut app, Some(gem), false);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
     testing::pending_cast(&mut online(&mut app), None);
     button(&mut app, Some(fifth), true);
     button(&mut app, Some(fifth), false);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
 }
 
@@ -940,13 +950,15 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     crate::clicks::testing::click(&mut app, gem);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            session_id: 7,
-            gem: 0,
-            spell_id: 73,
-            target_id: 12,
-            ..
-        }
+        ClientCommand::Casting(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                target_id: 12,
+                ..
+            }
+        })
     ));
     let bar = app
         .world_mut()
@@ -955,11 +967,14 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     crate::clicks::testing::click(&mut app, bar);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
     *app.world_mut().get_mut::<Interaction>(bar).unwrap() = Interaction::None;
     app.world_mut()
@@ -1040,7 +1055,10 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     press(&mut app);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell { spell_id: 73, .. }
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell { spell_id: 73, .. },
+            ..
+        })
     ));
     assert_eq!(world(&app).casting().melody.gems(), &[] as &[u8]);
     testing::news(
@@ -1064,11 +1082,14 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     press(&mut app);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -1200,7 +1221,10 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     assert_eq!(sender.take_refused(), [crate::outbox::Refusal::Busy]);
     assert!(matches!(
         receiver.try_recv().unwrap(),
-        ClientCommand::CastSpell { target_id: 99, .. }
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell { target_id: 99, .. },
+            ..
+        })
     ));
     assert!(receiver.try_recv().is_err());
     drop(receiver);

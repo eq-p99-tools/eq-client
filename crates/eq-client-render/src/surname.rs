@@ -34,6 +34,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{Capability, ClientCommand};
+use eq_client_core::{names::NameCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 /// The level under which the program refuses.
@@ -162,10 +163,9 @@ pub(crate) fn command(
             if yes && world.session_id() == Some(session_id) {
                 let sent = outbox.send(
                     world,
-                    ClientCommand::Surname {
-                        session_id,
-                        surname: word,
-                    },
+                    ClientCommand::Name(
+                        Stamp::now(session_id).on(NameCommand::SetSurname { surname: word }),
+                    ),
                 );
                 if sent.is_ok() {
                     chat.history.push(system_line(line(

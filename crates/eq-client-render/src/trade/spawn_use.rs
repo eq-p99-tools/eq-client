@@ -11,6 +11,7 @@ use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{
     Capability, ClientCommand, SpawnKind, purchases::ADVENTURE_MERCHANT_CLASS, world::ClientWorld,
 };
+use eq_client_core::{inspection::InspectCommand, stamp::Stamp};
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
@@ -241,10 +242,14 @@ impl TradeState {
         if !near {
             return Some(Use::TooFarToInspect(id));
         }
-        let _ = outbox.post(world, |stamp| ClientCommand::InspectSpawn {
-            session_id: stamp.session_id,
-            spawn_id: id,
-            created: stamp.created,
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Inspect(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(InspectCommand::Spawn { spawn_id: id }),
+            )
         });
         None
     }
@@ -258,6 +263,7 @@ mod tests {
         windows::{Shown, WindowId},
     };
     use bevy::prelude::*;
+    use eq_client_core::merchant::MerchantCommand;
     use eq_client_core::{SpawnState, WorldEvent};
     use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
     use std::sync::mpsc::{self, Receiver};
@@ -353,11 +359,10 @@ mod tests {
             sent(&rx).as_slice(),
             [
                 ClientCommand::Consider { target_id: 8, .. },
-                ClientCommand::InspectSpawn {
-                    session_id: 1,
-                    spawn_id: 8,
-                    ..
-                },
+                ClientCommand::Inspect(Stamped {
+                    stamp: Stamp { session_id: 1, .. },
+                    command: InspectCommand::Spawn { spawn_id: 8, .. }
+                }),
             ]
         ));
         unchanged_target(&near);
@@ -402,7 +407,10 @@ mod tests {
         app.update();
         assert!(matches!(
             sent(&rx).as_slice(),
-            [ClientCommand::InspectSpawn { spawn_id: 7, .. }]
+            [ClientCommand::Inspect(Stamped {
+                command: InspectCommand::Spawn { spawn_id: 7, .. },
+                ..
+            })]
         ));
     }
 
@@ -515,12 +523,14 @@ mod tests {
             match class {
                 MERCHANT_CLASS => assert!(matches!(
                     rx.try_recv(),
-                    Ok(ClientCommand::Shop {
-                        session_id: 1,
-                        merchant_id: 8,
-                        open: true,
-                        ..
-                    })
+                    Ok(ClientCommand::Merchant(Stamped {
+                        stamp: Stamp { session_id: 1, .. },
+                        command: MerchantCommand::Shop {
+                            merchant_id: 8,
+                            open: true,
+                            ..
+                        }
+                    }))
                 )),
                 BANKER_CLASS => {
                     assert!(near.world().resource::<Shown>().is_open(WindowId::Bank));
@@ -603,11 +613,14 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Shop {
-                merchant_id: 8,
-                open: true,
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Shop {
+                    merchant_id: 8,
+                    open: true,
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         unchanged_target(&app);
     }

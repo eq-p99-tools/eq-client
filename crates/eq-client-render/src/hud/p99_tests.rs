@@ -3,6 +3,7 @@ use crate::{
     online::{OnlineState, testing},
     spellbook::SpellNames,
 };
+use eq_client_core::{CastCommand, stamp::Stamped};
 use eq_client_core::{
     SpellUpdate, WorldEvent,
     spell_tables::{Binding, Context, Event, Fact, Policy, SpellId, Stage, Table, Update},
@@ -152,11 +153,14 @@ fn p99_normal_requests_block_at_5999_admit_at_6000_and_send_once_while_pending()
     press(&online, 0, boundary);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        eq_client_core::ClientCommand::CastSpell {
-            gem: 0,
-            spell_id: 73,
+        eq_client_core::ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
             ..
-        }
+        })
     ));
     news(
         &mut online,

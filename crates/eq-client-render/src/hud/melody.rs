@@ -5,6 +5,7 @@
 
 use bevy::prelude::*;
 use eq_client_core::{Capability, ClientCommand};
+use eq_client_core::{CastCommand, stamp::Stamp};
 
 /// The Bard's class number, as the program's song test reads it.
 const BARD: u32 = 8;
@@ -83,9 +84,14 @@ fn start(
 
 /// The program's song stop, as `/stopsong` sends it.
 fn stop_song(online: &crate::online::OnlineState, outbox: &crate::outbox::Outbox) {
-    let _ = outbox.post(online.world(), |stamp| ClientCommand::StopSong {
-        session_id: stamp.session_id,
-        created: stamp.created,
+    let _ = outbox.post(online.world(), |stamp| {
+        ClientCommand::Casting(
+            Stamp {
+                session_id: stamp.session_id,
+                created: stamp.created,
+            }
+            .on(CastCommand::StopSong),
+        )
     });
 }
 
@@ -93,6 +99,7 @@ fn stop_song(online: &crate::online::OnlineState, outbox: &crate::outbox::Outbox
 mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{SpellUpdate, WorldEvent};
     use std::sync::mpsc::Receiver;
 
@@ -178,8 +185,14 @@ mod tests {
     fn sent(rx: &Receiver<ClientCommand>) -> String {
         rx.try_iter()
             .map(|command| match command {
-                ClientCommand::StopSong { .. } => "s".to_owned(),
-                ClientCommand::CastSpell { gem, .. } => (gem + 1).to_string(),
+                ClientCommand::Casting(Stamped {
+                    command: CastCommand::StopSong,
+                    ..
+                }) => "s".to_owned(),
+                ClientCommand::Casting(Stamped {
+                    command: CastCommand::Spell { gem, .. },
+                    ..
+                }) => (gem + 1).to_string(),
                 other => format!("{other:?}"),
             })
             .collect::<Vec<_>>()

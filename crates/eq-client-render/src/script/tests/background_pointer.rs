@@ -7,6 +7,7 @@ use bevy::{
     input::{ButtonState, mouse::MouseButtonInput, touch::Touches},
     ui::{UiStack, UiSystems, ui_focus_system, update::propagate_ui_target_cameras},
 };
+use eq_client_core::CastCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 #[derive(Default, Resource)]
@@ -153,11 +154,14 @@ fn scripted_gem_clicks_and_hotkeys_send_nothing_during_post_memorize_refresh() {
             } else {
                 assert!(matches!(
                     rx.try_recv(),
-                    Ok(ClientCommand::CastSpell {
-                        gem: 0,
-                        spell_id: 73,
+                    Ok(ClientCommand::Casting(Stamped {
+                        command: CastCommand::Spell {
+                            gem: 0,
+                            spell_id: 73,
+                            ..
+                        },
                         ..
-                    })
+                    }))
                 ));
                 assert!(rx.try_recv().is_err(), "one gesture sends at most once");
             }
@@ -208,7 +212,7 @@ fn p99_normal_script_clicks_and_hotkeys_keep_b_usable_and_gate_repeated_a() {
             }
             if allowed {
                 assert!(
-                    matches!(rx.try_recv(), Ok(ClientCommand::CastSpell { gem, spell_id, .. }) if gem == index && spell_id == spell)
+                    matches!(rx.try_recv(), Ok(ClientCommand::Casting(Stamped { command: CastCommand::Spell { gem, spell_id, .. }, .. })) if gem == index && spell_id == spell)
                 );
             }
             assert!(

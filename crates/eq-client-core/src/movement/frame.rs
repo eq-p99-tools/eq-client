@@ -359,6 +359,148 @@ pub const fn autorun(latched: bool, facts: AutorunFacts) -> bool {
     latched && facts.may_latch
 }
 
+/// What a frame knows about the water the player may swim.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaterFacts {
+    /// The installed client's water is read.
+    pub read: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The session offers swimming.
+    pub offered: bool,
+    /// The movement keys are the player's this frame ([`Keys::focused`]).
+    pub focused: bool,
+    /// A stun holds the player.
+    pub stunned: bool,
+}
+
+/// What the frame does about water.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Water {
+    /// The player may swim: a flier does not, nor does anyone where the
+    /// water is unread or the session offers no swimming.
+    pub enabled: bool,
+    /// The wade at a shoreline goes on. It starts over when the player
+    /// cannot swim, when the keys are not theirs, and under a stun.
+    pub keeps_shoreline: bool,
+}
+
+/// Decides whether the player may swim this frame and whether a wade at a
+/// shoreline goes on.
+#[must_use]
+pub const fn water(facts: WaterFacts) -> Water {
+    let enabled = facts.read && !facts.flying && facts.offered;
+    Water {
+        enabled,
+        keeps_shoreline: enabled && facts.focused && !facts.stunned,
+    }
+}
+
+/// Whether this frame's moves are the player's own, which meet lava as the
+/// program's do, and not a follow's or a script route's, which this client
+/// keeps out of it. A body already in lava swims it whatever moves it, so
+/// a follow or a route started there carries it out.
+#[must_use]
+pub const fn own_moves(in_lava: bool, following: bool, script_routing: bool) -> bool {
+    in_lava || !following && !script_routing
+}
+
+/// What a frame knows when the jump key is read.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JumpFacts {
+    /// The movement keys are the player's this frame ([`Keys::focused`]).
+    pub focused: bool,
+    /// The jump key was pressed this frame.
+    pub pressed: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The player wades at a shoreline.
+    pub shoreline: bool,
+    /// The world says the player is stunned.
+    pub stunned: bool,
+    /// The player lies where the program holds a lying player still
+    /// ([`Posture::lying`]).
+    pub lying: bool,
+    /// The player's posture, if the world reports one.
+    pub posture: Option<PostureState>,
+    /// The generation's jump waits on the can-move flag, which only standing
+    /// and ducking pass.
+    pub only_standing_or_ducking: bool,
+    /// The player is rooted: their granted speed is zero.
+    pub rooted: bool,
+    /// The generation's program lets a rooted player jump.
+    pub root_jumps: bool,
+    /// The frame can rise and fall.
+    pub airborne: bool,
+    /// A jump's wind-up is under way or just ended.
+    pub crouching: bool,
+    /// The session offers jumping.
+    pub offered: bool,
+    /// The last jump was too recent for the installed client.
+    pub too_soon: bool,
+    /// The player's endurance is too low to jump.
+    pub too_tired: bool,
+}
+
+/// What the jump key does this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Jump {
+    /// Nothing: no press, or one the frame drops without a word.
+    None,
+    /// The press is dropped: too soon after the last jump.
+    TooSoon,
+    /// The press is dropped, and the player is told they are too tired.
+    TooTired,
+    /// The jump starts.
+    Launch,
+}
+
+/// Decides what a press of the jump key does. A flier, a swimmer, a wader,
+/// a stunned, lying, seated or looting player and a rooted one where the
+/// program refuses it do not jump, and nothing stands a seated player for
+/// it. A press that could jump is still dropped too soon after the last, and
+/// after that when the player is too tired.
+#[must_use]
+pub const fn jump(facts: JumpFacts) -> Jump {
+    let seated = facts.only_standing_or_ducking
+        && matches!(
+            facts.posture,
+            Some(PostureState::Sitting | PostureState::Looting)
+        );
+    let rooted_still = facts.rooted && !facts.root_jumps;
+    let may = facts.focused
+        && !facts.flying
+        && !facts.swimming
+        && !facts.shoreline
+        && !facts.stunned
+        && !facts.lying
+        && !seated
+        && !rooted_still
+        && facts.pressed
+        && facts.airborne
+        && !facts.crouching
+        && facts.offered;
+    if !may {
+        Jump::None
+    } else if facts.too_soon {
+        Jump::TooSoon
+    } else if facts.too_tired {
+        Jump::TooTired
+    } else {
+        Jump::Launch
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -903,5 +1045,208 @@ mod tests {
                 ..sitting
             }
         ));
+    }
+
+    const WET: WaterFacts = WaterFacts {
+        read: true,
+        flying: false,
+        offered: true,
+        focused: true,
+        stunned: false,
+    };
+
+    #[test]
+    fn a_flier_or_an_unread_or_unoffered_water_does_not_swim() {
+        assert_eq!(
+            water(WET),
+            Water {
+                enabled: true,
+                keeps_shoreline: true
+            }
+        );
+        for facts in [
+            WaterFacts { read: false, ..WET },
+            WaterFacts {
+                flying: true,
+                ..WET
+            },
+            WaterFacts {
+                offered: false,
+                ..WET
+            },
+        ] {
+            assert_eq!(
+                water(facts),
+                Water {
+                    enabled: false,
+                    keeps_shoreline: false
+                },
+                "{facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wade_starts_over_without_the_keys_or_under_a_stun() {
+        for facts in [
+            WaterFacts {
+                focused: false,
+                ..WET
+            },
+            WaterFacts {
+                stunned: true,
+                ..WET
+            },
+        ] {
+            assert_eq!(
+                water(facts),
+                Water {
+                    enabled: true,
+                    keeps_shoreline: false
+                },
+                "{facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_follow_or_a_route_is_not_the_players_own_move_unless_already_in_lava() {
+        assert!(own_moves(false, false, false));
+        assert!(!own_moves(false, true, false));
+        assert!(!own_moves(false, false, true));
+        assert!(own_moves(true, true, true));
+    }
+
+    const LEAP: JumpFacts = JumpFacts {
+        focused: true,
+        pressed: true,
+        flying: false,
+        swimming: false,
+        shoreline: false,
+        stunned: false,
+        lying: false,
+        posture: Some(PostureState::Standing),
+        only_standing_or_ducking: true,
+        rooted: false,
+        root_jumps: false,
+        airborne: true,
+        crouching: false,
+        offered: true,
+        too_soon: false,
+        too_tired: false,
+    };
+
+    #[test]
+    fn a_free_press_jumps_and_each_hold_on_the_player_drops_it() {
+        assert_eq!(jump(LEAP), Jump::Launch);
+        for facts in [
+            JumpFacts {
+                focused: false,
+                ..LEAP
+            },
+            JumpFacts {
+                pressed: false,
+                ..LEAP
+            },
+            JumpFacts {
+                flying: true,
+                ..LEAP
+            },
+            JumpFacts {
+                swimming: true,
+                ..LEAP
+            },
+            JumpFacts {
+                shoreline: true,
+                ..LEAP
+            },
+            JumpFacts {
+                stunned: true,
+                ..LEAP
+            },
+            JumpFacts {
+                lying: true,
+                ..LEAP
+            },
+            JumpFacts {
+                airborne: false,
+                ..LEAP
+            },
+            JumpFacts {
+                crouching: true,
+                ..LEAP
+            },
+            JumpFacts {
+                offered: false,
+                ..LEAP
+            },
+        ] {
+            assert_eq!(jump(facts), Jump::None, "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn a_seated_player_or_a_looter_jumps_only_where_the_gate_is_not_the_can_move_flag() {
+        for posture in [PostureState::Sitting, PostureState::Looting] {
+            let seated = JumpFacts {
+                posture: Some(posture),
+                ..LEAP
+            };
+            assert_eq!(jump(seated), Jump::None, "{posture:?}");
+            assert_eq!(
+                jump(JumpFacts {
+                    only_standing_or_ducking: false,
+                    ..seated
+                }),
+                Jump::Launch,
+                "{posture:?}"
+            );
+        }
+        // Ducking passes the flag, and so does a posture the world has not
+        // reported.
+        for posture in [Some(PostureState::Ducking), None] {
+            assert_eq!(jump(JumpFacts { posture, ..LEAP }), Jump::Launch);
+        }
+    }
+
+    #[test]
+    fn a_rooted_player_jumps_only_where_the_program_lets_them() {
+        let rooted = JumpFacts {
+            rooted: true,
+            ..LEAP
+        };
+        assert_eq!(jump(rooted), Jump::None);
+        assert_eq!(
+            jump(JumpFacts {
+                root_jumps: true,
+                ..rooted
+            }),
+            Jump::Launch
+        );
+    }
+
+    #[test]
+    fn a_press_that_could_jump_is_dropped_too_soon_before_it_is_too_tired() {
+        let soon = JumpFacts {
+            too_soon: true,
+            too_tired: true,
+            ..LEAP
+        };
+        assert_eq!(jump(soon), Jump::TooSoon);
+        assert_eq!(
+            jump(JumpFacts {
+                too_soon: false,
+                ..soon
+            }),
+            Jump::TooTired
+        );
+        // A press the frame drops anyway says nothing of either.
+        assert_eq!(
+            jump(JumpFacts {
+                swimming: true,
+                ..soon
+            }),
+            Jump::None
+        );
     }
 }

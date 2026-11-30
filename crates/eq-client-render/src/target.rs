@@ -1375,6 +1375,7 @@ fn joined(parts: &[&str]) -> String {
 mod tests {
     use super::*;
     use eq_client_core::{SpawnState, WorldPosition};
+    use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 
     #[test]
     fn named_targets_accept_the_shown_or_full_server_name() {
@@ -2270,11 +2271,10 @@ mod tests {
         click(&mut app);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::OfferTrade {
-                session_id: 1,
-                with_id: NPC,
-                ..
-            }
+            ClientCommand::Trade(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: TradeCommand::Offer { with_id: NPC, .. }
+            })
         ));
         // Clicking again while the offer is pending is a silent no-op.
         click(&mut app);
@@ -2681,7 +2681,13 @@ mod tests {
             let sent: Vec<_> = commands.try_iter().collect();
             assert_eq!(
                 sent.iter()
-                    .filter(|command| matches!(command, ClientCommand::OfferTrade { .. }))
+                    .filter(|command| matches!(
+                        command,
+                        ClientCommand::Trade(Stamped {
+                            command: TradeCommand::Offer { .. },
+                            ..
+                        })
+                    ))
                     .count(),
                 usize::from(replacement == 0)
             );

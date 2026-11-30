@@ -1,5 +1,5 @@
 //! Effect 234's total for the Apply Poison wait, which this client sums and
-//! tells the session ([`ClientCommand::PoisonWait`], checklist 6.493b): the
+//! tells the session ([`eq_client_core::poisons::PoisonCommand::Wait`], checklist 6.493b): the
 //! program's tick waits that many ms in place of 10 s when it is not 0 (read
 //! R49-1f).
 //!
@@ -16,6 +16,7 @@
 use bevy::prelude::*;
 use eq_client_assets::spells::Effect;
 use eq_client_core::{ClientCommand, PlayerState, world::ClientWorld};
+use eq_client_core::{poisons::PoisonCommand, stamp::Stamp};
 
 use super::{online::OnlineState, outbox::Outbox};
 
@@ -151,10 +152,7 @@ pub(super) fn report(
     }
     if outbox.tell(
         world,
-        ClientCommand::PoisonWait {
-            session_id,
-            total_ms,
-        },
+        ClientCommand::Poison(Stamp::now(session_id).on(PoisonCommand::Wait { total_ms })),
     ) {
         told.0 = Some((session_id, total_ms));
     }

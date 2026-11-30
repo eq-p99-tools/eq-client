@@ -11,9 +11,11 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use eq_client_core::CastCommand;
 use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::listing::ListingCommand;
 use eq_client_core::socials::SocialCommand;
+use eq_client_core::who::WhoCommand;
 use eq_client_core::{
     ClientCommand, GameDialect, ItemLink, OutboundChat,
     chat::{Arrival, ChannelName, ChatHistory, ChatLine, ChatTab, Message, Source, channel_rgb},
@@ -2421,10 +2423,9 @@ fn contacts_command(
             }
             outbox.send(
                 online.world(),
-                ClientCommand::WhoFriends {
-                    session_id,
+                ClientCommand::Who(Stamp::now(session_id).on(WhoCommand::Friends {
                     names: state.contacts.lists.friends.names().to_vec(),
-                },
+                })),
             )?;
         }
     }
@@ -2965,18 +2966,17 @@ fn social_commands(
             stamp().map(|stamp| vec![ClientCommand::Listing(stamp.on(ListingCommand::ToggleAway))])
         }
         "anonymous" | "roleplay" if words.is_empty() => stamp().map(|stamp| {
-            let session_id = stamp.session_id;
             vec![if name == "roleplay" {
-                ClientCommand::Listing(Stamp::now(session_id).on(ListingCommand::ToggleRoleplay))
+                ClientCommand::Listing(stamp.on(ListingCommand::ToggleRoleplay))
             } else {
-                ClientCommand::Listing(Stamp::now(session_id).on(ListingCommand::ToggleAnonymous))
+                ClientCommand::Listing(stamp.on(ListingCommand::ToggleAnonymous))
             }]
         }),
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {
             Ok(vec![ClientCommand::Social(
-                Stamp::now(stamp()?.session_id).on(SocialCommand::Random { low, high }),
+                stamp()?.on(SocialCommand::Random { low, high }),
             )])
         }),
         // An emote, in the player's words after their name.
@@ -2988,7 +2988,7 @@ fn social_commands(
         // The target of the player named, or else of the player's target.
         "assist" => assisted(words, online).and_then(|spawn_id| {
             Ok(vec![ClientCommand::Social(
-                Stamp::now(stamp()?.session_id).on(SocialCommand::Assist { spawn_id }),
+                stamp()?.on(SocialCommand::Assist { spawn_id }),
             )])
         }),
         // Groups: an invitation takes a name, the rest no words.
@@ -3055,10 +3055,13 @@ fn stop_song_command(
         return Err("Only Bards can stop a song".into());
     }
     let stamp = stamp()?;
-    Ok(ClientCommand::StopSong {
-        session_id: stamp.session_id,
-        created: stamp.created,
-    })
+    Ok(ClientCommand::Casting(
+        Stamp {
+            session_id: stamp.session_id,
+            created: stamp.created,
+        }
+        .on(CastCommand::StopSong),
+    ))
 }
 
 /// Builds a pet order from the current ownership and selected target.
@@ -3137,10 +3140,9 @@ fn game_commands(
             if !request.everywhere {
                 return Err("The zone's /who is listed by chat, not sent".into());
             }
-            Ok(vec![ClientCommand::WhoAll {
-                session_id: stamp()?.session_id,
+            Ok(vec![ClientCommand::Who(stamp()?.on(WhoCommand::All {
                 filter: request.filter,
-            }])
+            }))])
         }),
         // Who may drag the player's corpses; the session refuses no name.
         "consent" | "deny" => stamp().map(|stamp| {
@@ -3178,11 +3180,11 @@ fn game_commands(
         _ if !words.is_empty() => return None,
         // A player's corpse the player targets, pulled close or dragged.
         "corpse" | "corpsedrag" => corpse_for_pull(online).and_then(|spawn_id| {
-            let session_id = stamp()?.session_id;
+            let stamp = stamp()?;
             Ok(vec![if name == "corpse" {
-                ClientCommand::Corpse(Stamp::now(session_id).on(CorpseCommand::Summon { spawn_id }))
+                ClientCommand::Corpse(stamp.on(CorpseCommand::Summon { spawn_id }))
             } else {
-                ClientCommand::Corpse(Stamp::now(session_id).on(CorpseCommand::Drag { spawn_id }))
+                ClientCommand::Corpse(stamp.on(CorpseCommand::Drag { spawn_id }))
             }])
         }),
         // The targeted corpse, or every corpse when none is targeted.
@@ -3930,14 +3932,16 @@ mod tests {
             .unwrap()
             .unwrap()
             .as_slice(),
-            [ClientCommand::WhoAll {
-                session_id: 4,
-                filter: eq_client_core::who::WhoFilter {
-                    class: Some(12),
-                    levels: Some((50, 60)),
-                    ..
-                },
-            }]
+            [ClientCommand::Who(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: WhoCommand::All {
+                    filter: eq_client_core::who::WhoFilter {
+                        class: Some(12),
+                        levels: Some((50, 60)),
+                        ..
+                    }
+                }
+            })]
         ));
 
         // Typed, a bare `/` lists the zone as `/who` does, with no refusal.
@@ -4056,7 +4060,10 @@ mod tests {
         submit_game_command("/StopSong", &mut online, &outbox, &qol).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::StopSong { session_id: 5, .. })
+            Ok(ClientCommand::Casting(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: CastCommand::StopSong
+            }))
         ));
     }
 
@@ -4633,14 +4640,16 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::WhoAll {
-                session_id: 4,
-                filter: eq_client_core::who::WhoFilter {
-                    class: Some(12),
-                    levels: Some((50, 60)),
-                    ..
-                },
-            }]
+            [ClientCommand::Who(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: WhoCommand::All {
+                    filter: eq_client_core::who::WhoFilter {
+                        class: Some(12),
+                        levels: Some((50, 60)),
+                        ..
+                    }
+                }
+            })]
         ));
         assert!(
             game_commands("/who", &online, &outbox, &Settings::default())

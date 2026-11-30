@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::options::{Options, Toggle};
 use eq_client_core::{exchange::PlayerTrade, food::AutoEat};
+use eq_client_core::{exchange::TradeCommand, stamp::Stamp};
 use std::time::Instant;
 
 mod session_choices;
@@ -403,10 +404,9 @@ pub(crate) fn tell_session(
         && crate::outbox::offered(online.world(), eq_client_core::Capability::Giving)
         && outbox.tell(
             online.world(),
-            eq_client_core::ClientCommand::SetPlayerTrade {
-                session_id,
-                policy: trade,
-            },
+            eq_client_core::ClientCommand::Trade(
+                Stamp::now(session_id).on(TradeCommand::SetPolicy { policy: trade }),
+            ),
         )
     {
         state.bypass_change_detection().told_trade = Some((session_id, trade));

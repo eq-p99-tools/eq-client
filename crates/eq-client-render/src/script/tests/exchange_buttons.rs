@@ -10,6 +10,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{ClientCommand, SpawnKind, WorldEvent, exchange::ExchangeUpdate};
+use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 use std::{path::Path, sync::mpsc};
 
 #[derive(Clone, Copy)]
@@ -114,7 +115,10 @@ fn named_give_and_trade_buttons_dispatch_the_ordinary_accept_or_cancel_once() {
             assert!(
                 matches!(
                     sent.as_slice(),
-                    [ClientCommand::AcceptTrade { session_id: 7, .. }]
+                    [ClientCommand::Trade(Stamped {
+                        stamp: Stamp { session_id: 7, .. },
+                        command: TradeCommand::Accept
+                    })]
                 ),
                 "{source}: {sent:?}"
             );
@@ -131,7 +135,10 @@ fn named_give_and_trade_buttons_dispatch_the_ordinary_accept_or_cancel_once() {
             assert!(
                 matches!(
                     sent.as_slice(),
-                    [ClientCommand::CancelTrade { session_id: 7 }]
+                    [ClientCommand::Trade(Stamped {
+                        stamp: Stamp { session_id: 7, .. },
+                        command: TradeCommand::Cancel
+                    })]
                 ),
                 "{source}: {sent:?}"
             );
@@ -159,7 +166,10 @@ fn done_give_and_done_trade_resolve_the_cancel_body_button() {
         );
         assert!(matches!(
             receiver.try_iter().collect::<Vec<_>>().as_slice(),
-            [ClientCommand::CancelTrade { session_id: 7 }]
+            [ClientCommand::Trade(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: TradeCommand::Cancel
+            })]
         ));
         assert!(
             app.world()

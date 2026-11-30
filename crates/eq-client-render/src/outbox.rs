@@ -14,6 +14,7 @@ pub(crate) use self::book::{BOOK_TIMEOUT, BookEditReceipt};
 use self::book::{BookQueue, Expected};
 use crate::theme;
 use bevy::prelude::*;
+use eq_client_core::CastCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
@@ -153,9 +154,12 @@ fn interrupts_apply(command: &ClientCommand) -> bool {
             | ClientCommand::SwimFrame { .. }
             | ClientCommand::Jump { .. }
             | ClientCommand::SetPosture { .. }
-            | ClientCommand::CastSpell { .. }
-            | ClientCommand::UseKnightAbility { .. }
-            | ClientCommand::UseDiscipline { .. }
+            | ClientCommand::Casting(Stamped {
+                command: CastCommand::Spell { .. }
+                    | CastCommand::KnightAbility { .. }
+                    | CastCommand::Discipline { .. },
+                ..
+            })
             | ClientCommand::UseItem(_)
             | ClientCommand::Camp { .. }
             | ClientCommand::ExitAtOnce { .. }
@@ -590,8 +594,10 @@ impl Outbox {
             }
             if matches!(
                 command,
-                ClientCommand::CastSpell { .. }
-                    | ClientCommand::UseItem(_)
+                ClientCommand::Casting(Stamped {
+                    command: CastCommand::Spell { .. },
+                    ..
+                }) | ClientCommand::UseItem(_)
                     | ClientCommand::CancelBuff(_)
             ) && !self.spell_ready.load(Ordering::Relaxed)
             {
@@ -812,6 +818,7 @@ pub(crate) fn offered(world: &ClientWorld, capability: Capability) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::tradeskills::ContainerCommand;
     use eq_client_core::{OutboundChat, WorldEvent, WorldUpdate, world::NoSpells};
 
     fn admitted(capabilities: Vec<Capability>) -> ClientWorld {
@@ -882,24 +889,32 @@ mod tests {
         let (queue, received) = std::sync::mpsc::sync_channel(4);
         let outbox = Outbox::new(Some(queue));
         let world = admitted(vec![Capability::Tradeskills]);
-        let combine = |container| ClientCommand::Combine {
-            session_id: 4,
-            container,
-            created: Instant::now(),
+        let combine = |container| {
+            ClientCommand::Container(
+                Stamp {
+                    session_id: 4,
+                    created: Instant::now(),
+                }
+                .on(ContainerCommand::Combine { container }),
+            )
         };
         outbox.send(&world, combine(InventorySlot(23))).unwrap();
         for command in [
             combine(WORLD_CONTAINER),
-            ClientCommand::OpenContainer {
-                session_id: 4,
-                drop_id: 71,
-                created: Instant::now(),
-            },
-            ClientCommand::CloseContainer {
-                session_id: 4,
-                drop_id: 5,
-                created: Instant::now(),
-            },
+            ClientCommand::Container(
+                Stamp {
+                    session_id: 4,
+                    created: Instant::now(),
+                }
+                .on(ContainerCommand::Open { drop_id: 71 }),
+            ),
+            ClientCommand::Container(
+                Stamp {
+                    session_id: 4,
+                    created: Instant::now(),
+                }
+                .on(ContainerCommand::Close { drop_id: 5 }),
+            ),
         ] {
             assert_eq!(
                 outbox.send(&world, command),
@@ -908,10 +923,13 @@ mod tests {
         }
         assert!(matches!(
             received.try_recv().unwrap(),
-            ClientCommand::Combine {
-                container: InventorySlot(23),
+            ClientCommand::Container(Stamped {
+                command: ContainerCommand::Combine {
+                    container: InventorySlot(23),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert!(received.try_recv().is_err());
         assert!(world.container().is_none());
@@ -923,12 +941,18 @@ mod tests {
         let (queue, received) = std::sync::mpsc::sync_channel(2);
         let outbox = Outbox::new(Some(queue));
         let world = admitted(vec![Capability::Casting, Capability::Talking]);
-        let cast = || ClientCommand::CastSpell {
-            session_id: 4,
-            gem: 0,
-            spell_id: 1,
-            target_id: 7,
-            created: Instant::now(),
+        let cast = || {
+            ClientCommand::Casting(
+                Stamp {
+                    session_id: 4,
+                    created: Instant::now(),
+                }
+                .on(CastCommand::Spell {
+                    gem: 0,
+                    spell_id: 1,
+                    target_id: 7,
+                }),
+            )
         };
         outbox.set_spell_ready(false);
         assert_eq!(outbox.send(&world, cast()), Err(Refusal::SpellData));
@@ -957,7 +981,10 @@ mod tests {
         outbox.send(&world, cast()).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::CastSpell { .. })
+            Ok(ClientCommand::Casting(Stamped {
+                command: CastCommand::Spell { .. },
+                ..
+            }))
         ));
     }
 
@@ -966,12 +993,18 @@ mod tests {
         let (queue, _received) = std::sync::mpsc::sync_channel(1);
         let outbox = Outbox::new(Some(queue));
         outbox.set_spell_ready(false);
-        let cast = || ClientCommand::CastSpell {
-            session_id: 4,
-            gem: 0,
-            spell_id: 1,
-            target_id: 7,
-            created: Instant::now(),
+        let cast = || {
+            ClientCommand::Casting(
+                Stamp {
+                    session_id: 4,
+                    created: Instant::now(),
+                }
+                .on(CastCommand::Spell {
+                    gem: 0,
+                    spell_id: 1,
+                    target_id: 7,
+                }),
+            )
         };
         assert_eq!(
             outbox.send(&ClientWorld::default(), cast()),

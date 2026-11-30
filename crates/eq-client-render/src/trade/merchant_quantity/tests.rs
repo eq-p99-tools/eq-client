@@ -8,6 +8,7 @@ use eq_client_core::{
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
     merchant::{MerchantItem, MerchantUpdate},
 };
+use eq_client_core::{merchant::MerchantCommand, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
 fn stock(item: InventoryItem, quantity: u32, price: u32) -> WorldEvent {
@@ -143,19 +144,27 @@ fn merchant_quantity_partial_buy_and_sale_only_queue_exact_intent() {
         match (chosen, rx.try_recv().unwrap()) {
             (
                 Chosen::Ware(3),
-                ClientCommand::Buy {
-                    slot: 3,
-                    quantity: 2,
+                ClientCommand::Merchant(Stamped {
+                    command:
+                        MerchantCommand::Buy {
+                            slot: 3,
+                            quantity: 2,
+                            ..
+                        },
                     ..
-                },
+                }),
             )
             | (
                 Chosen::Carried(23),
-                ClientCommand::Sell {
-                    slot: 23,
-                    quantity: 2,
+                ClientCommand::Merchant(Stamped {
+                    command:
+                        MerchantCommand::Sell {
+                            slot: 23,
+                            quantity: 2,
+                            ..
+                        },
                     ..
-                },
+                }),
             ) => (),
             other => panic!("wrong merchant intent: {other:?}"),
         }
@@ -383,11 +392,14 @@ fn merchant_quantity_sale_can_select_the_remaining_received_stack() {
     submit(&mut trade, &online, &outbox, selection, count).unwrap();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::Sell {
-            slot: 23,
-            quantity: 3,
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Sell {
+                slot: 23,
+                quantity: 3,
+                ..
+            },
             ..
-        })
+        }))
     ));
 }
 
@@ -462,11 +474,14 @@ fn merchant_quantity_product_buttons_share_the_picker_and_close_discards_it() {
     click(&mut app, SplitAction::Confirm);
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::Buy {
-            slot: 3,
-            quantity: 2,
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Buy {
+                slot: 3,
+                quantity: 2,
+                ..
+            },
             ..
-        })
+        }))
     ));
     click(&mut app, super::super::Action::BuyChosen);
     assert!(rx.try_recv().is_err());
@@ -475,7 +490,10 @@ fn merchant_quantity_product_buttons_share_the_picker_and_close_discards_it() {
     click(&mut app, super::super::Action::EndShop);
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::Shop { open: false, .. })
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Shop { open: false, .. },
+            ..
+        }))
     ));
     assert!(rx.try_recv().is_err());
 
@@ -488,7 +506,10 @@ fn merchant_quantity_product_buttons_share_the_picker_and_close_discards_it() {
     assert!(!app.world().resource::<InventoryState>().picking_merchant());
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::Shop { open: false, .. })
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Shop { open: false, .. },
+            ..
+        }))
     ));
     assert!(rx.try_recv().is_err());
 }
@@ -568,7 +589,13 @@ fn a_buy_follows_the_programs_order_and_lines() {
     testing::news(&mut online, [WorldEvent::Coins(Coins::from_copper(1_000))]);
     let selection = choose(&mut trade, online.world(), Chosen::Ware(3));
     submit(&mut trade, &online, &outbox, selection, 1).unwrap();
-    assert!(matches!(rx.try_recv(), Ok(ClientCommand::Buy { .. })));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Buy { .. },
+            ..
+        }))
+    ));
     // A buy that went shows as waiting; the silent refusal of a second
     // press neither sends nor changes that.
     assert_eq!(trade.merchant_status(), Some("Waiting for merchant"));
@@ -608,11 +635,14 @@ fn titanium_sale_words_wait_for_a_matched_result_after_the_item_has_left() {
     submit(&mut trade, &online, &outbox, selection, 1).unwrap();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::Sell {
-            slot: 23,
-            quantity: 1,
+        Ok(ClientCommand::Merchant(Stamped {
+            command: MerchantCommand::Sell {
+                slot: 23,
+                quantity: 1,
+                ..
+            },
             ..
-        })
+        }))
     ));
     let result = |slot, quantity| {
         WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Sold {
@@ -685,11 +715,14 @@ fn failed_send_refusal_close_and_other_generations_never_say_native_sale_success
             submit(&mut trade, &online, &outbox, selection, 1).unwrap();
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Sell {
-                    slot: 23,
-                    quantity: 1,
+                Ok(ClientCommand::Merchant(Stamped {
+                    command: MerchantCommand::Sell {
+                        slot: 23,
+                        quantity: 1,
+                        ..
+                    },
                     ..
-                })
+                }))
             ));
             assert!(rx.try_recv().is_err(), "one successful submission only");
         }
@@ -760,7 +793,7 @@ fn titanium_eligible_zero_value_sale_waits_for_the_server() {
             submit(&mut trade, &online, &outbox, selection, quantity).unwrap();
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Sell { slot: 23, quantity: sent, .. }) if sent == quantity
+                Ok(ClientCommand::Merchant(Stamped { command: MerchantCommand::Sell { slot: 23, quantity: sent, .. }, .. })) if sent == quantity
             ));
             assert!(rx.try_recv().is_err());
             assert!(trade.merchant_pending.is_some());
