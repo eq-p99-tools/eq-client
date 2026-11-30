@@ -36,6 +36,8 @@ pub(super) struct PreparedEntry {
     entry: Entry,
     collision: Collision,
     terrain: TerrainSurface,
+    /// What rain and snow stop on.
+    cover: super::weather::Cover,
     /// The triangles to build the zone's navigation mesh over, when it is
     /// built.
     navmesh: Option<Vec<[[f32; 3]; 3]>>,
@@ -238,10 +240,12 @@ impl Entry {
         let swim_origin = titanium_swimming.then_some(self.body.feet_offset);
         let collision = Collision(collision_world(&self.zone, triangles, swim_origin));
         let terrain = TerrainSurface::from_primitives(&self.zone.primitives);
+        let cover = super::weather::Cover::of(&self.zone);
         PreparedEntry {
             entry: self,
             collision,
             terrain,
+            cover,
             navmesh,
         }
     }
@@ -352,6 +356,7 @@ impl Scene<'_, '_> {
         }
         commands.insert_resource(Collision(None));
         commands.insert_resource(TerrainSurface(Vec::new()));
+        commands.insert_resource(super::weather::Cover::default());
         commands.remove_resource::<super::lighting::SceneLights>();
         commands.insert_resource(doors::Models::default());
         commands.insert_resource(SceneInfo {
@@ -376,6 +381,7 @@ impl Scene<'_, '_> {
             entry,
             collision,
             terrain,
+            cover,
             navmesh,
         } = prepared;
         let Entry {
@@ -391,6 +397,7 @@ impl Scene<'_, '_> {
         let world = collision.0.clone();
         commands.insert_resource(collision);
         commands.insert_resource(terrain);
+        commands.insert_resource(cover);
         commands.insert_resource(SceneInfo {
             zone_name: zone.short_name.clone(),
         });
