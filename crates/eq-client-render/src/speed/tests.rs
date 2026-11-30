@@ -4,6 +4,7 @@ use eq_client_core::{
     BaseAttributes, Buff, BuffUpdate, Coins, WorldEvent,
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
 };
+use eq_client_core::{movement::MotionCommand, stamp::Stamp, stamp::Stamped};
 
 /// The exact inputs, as a Ready report carries them: an unproven effect
 /// is `Err(Missing::Effects)` here, while [`super::calculate`] gives the
@@ -638,6 +639,23 @@ fn synthetic_speed_song() -> crate::spellbook::SpellNames {
     crate::spellbook::SpellNames::parse(&fields.join("^"))
 }
 
+/// A ready speed report's admission, revision, report id and inputs.
+fn ready_report(command: &ClientCommand) -> (u64, u64, u64, SpeedInputs) {
+    let ClientCommand::Motion(Stamped {
+        stamp,
+        command:
+            MotionCommand::SpeedInputs {
+                revision,
+                report_id,
+                state: SpeedInputState::Ready(inputs),
+            },
+    }) = command
+    else {
+        panic!("expected a ready speed report");
+    };
+    (stamp.session_id, *revision, *report_id, *inputs)
+}
+
 #[test]
 fn bard_speed_reports_follow_landing_refresh_and_fade_across_equipment_changes() {
     let mut state = online();
@@ -703,15 +721,8 @@ fn bard_speed_reports_follow_landing_refresh_and_fade_across_equipment_changes()
             events.into_iter().chain(required),
         );
         app.update();
-        let ClientCommand::SpeedInputs {
-            session_id,
-            revision: report_revision,
-            report_id,
-            state: SpeedInputState::Ready(inputs),
-        } = rx.try_recv().unwrap()
-        else {
-            panic!("expected a ready speed report");
-        };
+        let (session_id, report_revision, report_id, inputs) =
+            ready_report(&rx.try_recv().unwrap());
         assert_eq!(
             (session_id, report_revision, inputs.rate),
             (2, revision, rate)
@@ -805,10 +816,13 @@ fn readiness_tracks_receipts_even_when_the_unavailable_report_is_unchanged() {
     );
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Unavailable(Missing::Inventory),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Unavailable(Missing::Inventory),
+                ..
+            },
             ..
-        })
+        }))
     ));
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -821,10 +835,13 @@ fn readiness_tracks_receipts_even_when_the_unavailable_report_is_unchanged() {
     );
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Unavailable(Missing::Coins),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Unavailable(Missing::Coins),
+                ..
+            },
             ..
-        })
+        }))
     ));
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -851,10 +868,13 @@ fn readiness_tracks_receipts_even_when_the_unavailable_report_is_unchanged() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Ready(_),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Ready(_),
+                ..
+            },
             ..
-        })
+        }))
     ));
     // Local readiness and successful enqueue do not clear a pending notice.
     assert_eq!(
@@ -951,13 +971,16 @@ fn spell_provider_recovery_requires_a_fresh_matching_movement_receipt() {
     // force is told nothing (6.451).
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded {
-                missing: Missing::Effects,
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded {
+                    missing: Missing::Effects,
+                    ..
+                },
                 ..
             },
             ..
-        })
+        }))
     ));
     assert_eq!(movement_notice(&app), "");
     // Provider replacement and real registration/replay restore the same input
@@ -987,12 +1010,15 @@ fn spell_provider_recovery_requires_a_fresh_matching_movement_receipt() {
 }
 
 fn receipt(command: &ClientCommand, granted: bool) -> eq_client_core::SpeedInputAcceptance {
-    let ClientCommand::SpeedInputs {
-        session_id,
-        revision,
-        report_id,
-        state: SpeedInputState::Ready(inputs),
-    } = *command
+    let ClientCommand::Motion(Stamped {
+        stamp: Stamp { session_id, .. },
+        command:
+            MotionCommand::SpeedInputs {
+                revision,
+                report_id,
+                state: SpeedInputState::Ready(inputs),
+            },
+    }) = *command
     else {
         panic!("expected the actual ready report")
     };
@@ -1111,10 +1137,13 @@ fn identical_value_recovery_uses_a_fresh_identity_and_rejects_the_old_receipt() 
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded { .. },
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded { .. },
+                ..
+            },
             ..
-        })
+        }))
     ));
     // The grant in force goes on, so nothing is said (6.451).
     assert_eq!(movement_notice(&app), "");
@@ -1219,13 +1248,16 @@ fn pending_drop_keeps_movement_bounded_until_inventory_is_invalidated() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded {
-                missing: Missing::Inventory,
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded {
+                    missing: Missing::Inventory,
+                    ..
+                },
                 ..
             },
             ..
-        })
+        }))
     ));
     // Nothing is said under a grant (6.451); without one, what is missing.
     assert_eq!(movement_notice(&app), "");
@@ -1327,10 +1359,14 @@ fn a_full_queue_retries_one_identity_and_new_states_supersede_it() {
     app.update();
     ready(&mut app.world_mut().resource_mut::<OnlineState>());
     app.update();
-    let ClientCommand::SpeedInputs {
-        report_id: missing_id,
+    let ClientCommand::Motion(Stamped {
+        command:
+            MotionCommand::SpeedInputs {
+                report_id: missing_id,
+                ..
+            },
         ..
-    } = rx.try_recv().unwrap()
+    }) = rx.try_recv().unwrap()
     else {
         panic!("expected the queued unavailable report")
     };
@@ -1481,13 +1517,16 @@ fn unresolved_strength_and_predicted_load_keep_their_actual_refusal() {
     // from at once (6.451).
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded {
-                missing: Missing::Effects,
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded {
+                    missing: Missing::Effects,
+                    ..
+                },
                 ..
             },
             ..
-        })
+        }))
     ));
 
     let mut state = online();
@@ -1514,13 +1553,16 @@ fn unresolved_strength_and_predicted_load_keep_their_actual_refusal() {
     );
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded {
-                missing: Missing::Prediction,
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded {
+                    missing: Missing::Prediction,
+                    ..
+                },
                 ..
             },
             ..
-        })
+        }))
     ));
 }
 
@@ -1974,19 +2016,25 @@ fn reports_withdrawal_recovery_each_revision_and_retries_full_queue() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Unavailable(_),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Unavailable(_),
+                ..
+            },
             ..
-        })
+        }))
     ));
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            revision: 1,
-            state: SpeedInputState::Ready(SpeedInputs { weight: 0, .. }),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                revision: 1,
+                state: SpeedInputState::Ready(SpeedInputs { weight: 0, .. }),
+                ..
+            },
             ..
-        })
+        }))
     ));
     app.update();
     assert!(rx.try_recv().is_err());
@@ -2000,11 +2048,14 @@ fn reports_withdrawal_recovery_each_revision_and_retries_full_queue() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            revision: 2,
-            state: SpeedInputState::Ready(_),
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                revision: 2,
+                state: SpeedInputState::Ready(_),
+                ..
+            },
             ..
-        })
+        }))
     ));
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -2013,13 +2064,16 @@ fn reports_withdrawal_recovery_each_revision_and_retries_full_queue() {
     app.update();
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SpeedInputs {
-            state: SpeedInputState::Bounded {
-                missing: Missing::Inventory,
+        Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::SpeedInputs {
+                state: SpeedInputState::Bounded {
+                    missing: Missing::Inventory,
+                    ..
+                },
                 ..
             },
             ..
-        })
+        }))
     ));
 }
 
@@ -2182,11 +2236,15 @@ fn reported(
             }]),
     );
     app.update();
-    let Ok(ClientCommand::SpeedInputs {
-        revision: actual,
-        state,
+    let Ok(ClientCommand::Motion(Stamped {
+        command:
+            MotionCommand::SpeedInputs {
+                revision: actual,
+                state,
+                ..
+            },
         ..
-    }) = rx.try_recv()
+    })) = rx.try_recv()
     else {
         panic!("inventory change must report the current input revision")
     };

@@ -3,6 +3,7 @@ use crate::{
     online::{OnlineState, testing},
     spellbook::SpellNames,
 };
+use eq_client_core::PostureCommand;
 use eq_client_core::{SpellUpdate, WorldEvent};
 use eq_client_core::{SpellbookCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
@@ -266,16 +267,19 @@ fn stops_on_player_interruption_even_when_the_last_step_succeeded() {
     assert_eq!(h.tick(&mut active), None);
     h.expect(Step::Forget(0, 42));
     h.outbox
-        .post(h.online.world(), |stamp| ClientCommand::SetPosture {
-            session_id: stamp.session_id,
-            spawn_id: 7,
-            posture: eq_client_core::Posture::Standing,
-            created: stamp.created,
+        .post(h.online.world(), |stamp| {
+            ClientCommand::Posture(stamp.on(PostureCommand::Set {
+                spawn_id: 7,
+                posture: eq_client_core::Posture::Standing,
+            }))
         })
         .unwrap();
     assert!(matches!(
         h.sent.try_recv(),
-        Ok(ClientCommand::SetPosture { .. })
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set { .. },
+            ..
+        }))
     ));
     h.forget(0, 42);
     assert_eq!(

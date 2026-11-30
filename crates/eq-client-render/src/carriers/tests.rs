@@ -5,6 +5,7 @@ use eq_client_core::{
     ClientCommand, GameDialect, WorldEvent, WorldPosition,
     movement::{Carriers, CollisionWorld},
 };
+use eq_client_core::{stamp::Stamped, targets::TargetCommand};
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 fn asset() -> ActorAsset {
@@ -148,10 +149,13 @@ fn failed_loading_and_unknown_actors_keep_ordinary_name_and_target_roots_without
         );
         assert!(matches!(
             received.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                spawn_id: Some(8),
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(8),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         let collision = app
             .world()

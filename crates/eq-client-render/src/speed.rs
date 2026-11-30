@@ -12,6 +12,7 @@ use eq_client_core::{ClientCommand, GameDialect, world::ClientWorld};
 use eq_client_core::{
     EqMacFatigueInputs, SpeedInputState, SpeedInputUnavailable as Missing, SpeedInputs,
 };
+use eq_client_core::{movement::MotionCommand, stamp::Stamp};
 
 /// Evaluated direct spell contributions, before combining active effects.
 #[derive(Clone, Copy, Default)]
@@ -752,12 +753,11 @@ pub(crate) fn report(
     if !report.posted {
         report.posted = outbox.tell(
             world,
-            ClientCommand::SpeedInputs {
-                session_id,
+            ClientCommand::Motion(Stamp::now(session_id).on(MotionCommand::SpeedInputs {
                 revision,
                 report_id: report.id,
                 state,
-            },
+            })),
         );
     }
 }

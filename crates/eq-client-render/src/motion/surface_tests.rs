@@ -1,6 +1,7 @@
 //! Deterministic normal-input/local-result surface regression fixtures.
 use super::*;
 use eq_client_core::movement::{Liquid, Liquids, SurfaceRegion};
+use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::{MotionSession, SpeedState, titanium_speeds};
 use serde_json::{Value, json};
 use std::sync::mpsc;
@@ -205,7 +206,10 @@ impl Native {
         let mut requests = Vec::new();
         for command in commands {
             match command {
-                ClientCommand::ClimbReach { per_step, .. } => self.session.set_climb(per_step),
+                ClientCommand::Motion(Stamped {
+                    command: MotionCommand::ClimbReach { per_step, .. },
+                    ..
+                }) => self.session.set_climb(per_step),
                 ClientCommand::Move(request) => requests.push(request),
                 _ => (),
             }

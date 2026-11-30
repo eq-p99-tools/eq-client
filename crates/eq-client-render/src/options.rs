@@ -3,7 +3,9 @@
 use crate::profile_files::{CharacterProfile, Store};
 use bevy::prelude::*;
 use eq_client_core::corpses::CorpseCommand;
+use eq_client_core::food::FoodCommand;
 use eq_client_core::options::{Options, Toggle};
+use eq_client_core::settings::SettingCommand;
 use eq_client_core::{exchange::PlayerTrade, food::AutoEat};
 use eq_client_core::{exchange::TradeCommand, stamp::Stamp};
 use std::time::Instant;
@@ -419,10 +421,9 @@ pub(crate) fn tell_session(
     if state.told == Some((session_id, auto_eat)) {
         return;
     }
-    let command = eq_client_core::ClientCommand::AutoEat {
-        session_id,
-        auto_eat,
-    };
+    let command = eq_client_core::ClientCommand::Food(
+        Stamp::now(session_id).on(FoodCommand::AutoEat { auto_eat }),
+    );
     if outbox.tell(online.world(), command) {
         state.told = Some((session_id, auto_eat));
     }
@@ -445,7 +446,9 @@ fn tell_helm(
             !crate::outbox::offered(online.world(), eq_client_core::Capability::ShowingHelm)
                 || outbox.tell(
                     online.world(),
-                    eq_client_core::ClientCommand::ShowHelm { session_id, show },
+                    eq_client_core::ClientCommand::Setting(
+                        Stamp::now(session_id).on(SettingCommand::ShowHelm { show }),
+                    ),
                 )
         }
         Some((seen, _)) if seen == session_id => false,
@@ -480,10 +483,11 @@ fn tell_filters(
     let told = held == wanted
         || outbox.tell(
             online.world(),
-            eq_client_core::ClientCommand::SetServerFilters {
-                session_id,
-                filters: wanted.clone(),
-            },
+            eq_client_core::ClientCommand::Setting(Stamp::now(session_id).on(
+                SettingCommand::ServerFilters {
+                    filters: wanted.clone(),
+                },
+            )),
         );
     let known = if told { wanted } else { held };
     if state.filters.as_ref() != Some(&(session_id, known.clone())) {
@@ -493,6 +497,8 @@ fn tell_filters(
 
 #[cfg(test)]
 mod tests {
+    use eq_client_core::movement::MotionCommand;
+    use eq_network_game::stamp::Stamped;
     #[test]
     fn a_forced_setting_stays_on_over_a_saved_choice() {
         use eq_client_core::qol::Fix;
@@ -781,7 +787,7 @@ mod tests {
             .add_systems(Update, tell_choices.after(persist));
         enter(&mut app, 1, "Example");
         app.update();
-        assert!(receiver.try_iter().any(|command| matches!(command, ClientCommand::SetMovementOptions { options, .. } if options.fly)));
+        assert!(receiver.try_iter().any(|command| matches!(command, ClientCommand::Motion(Stamped { command: MotionCommand::Options { options, .. }, .. }) if options.fly)));
         enter(&mut app, 2, "Another");
         app.update();
         let commands: Vec<_> = receiver.try_iter().collect();
@@ -789,11 +795,13 @@ mod tests {
         assert!(!options.qol.on(Fix::Fly));
         assert!(!options.qol.on(Fix::AutoLoot));
         // A new admission already starts with the defaults.
-        assert!(
-            !commands
-                .iter()
-                .any(|command| matches!(command, ClientCommand::SetMovementOptions { .. }))
-        );
+        assert!(!commands.iter().any(|command| matches!(
+            command,
+            ClientCommand::Motion(Stamped {
+                command: MotionCommand::Options { .. },
+                ..
+            })
+        )));
         let _ = std::fs::remove_dir_all(directory);
     }
 
@@ -848,10 +856,9 @@ mod tests {
         app.update();
         assert_eq!(
             rx.try_recv().unwrap(),
-            ClientCommand::AutoEat {
-                session_id: 2,
+            ClientCommand::Food(Stamp::now(2).on(FoodCommand::AutoEat {
                 auto_eat: AutoEat::Anything
-            }
+            }))
         );
         app.update();
         assert!(
@@ -865,10 +872,9 @@ mod tests {
         app.update();
         assert_eq!(
             rx.try_recv().unwrap(),
-            ClientCommand::AutoEat {
-                session_id: 2,
+            ClientCommand::Food(Stamp::now(2).on(FoodCommand::AutoEat {
                 auto_eat: AutoEat::Plain
-            }
+            }))
         );
         meal_admission(&mut app, 3, false);
         app.update();
@@ -890,10 +896,9 @@ mod tests {
         meal_admission(&mut app, 4, true);
         assert!(app.world().resource::<crate::outbox::Outbox>().tell(
             app.world().resource::<OnlineState>().world(),
-            ClientCommand::AutoEat {
-                session_id: 4,
+            ClientCommand::Food(Stamp::now(4).on(FoodCommand::AutoEat {
                 auto_eat: AutoEat::Anything
-            },
+            })),
         ));
         app.update();
         assert_eq!(app.world().resource::<OptionsState>().told, None);
@@ -901,10 +906,9 @@ mod tests {
         app.update();
         assert_eq!(
             rx.try_recv().unwrap(),
-            ClientCommand::AutoEat {
-                session_id: 4,
+            ClientCommand::Food(Stamp::now(4).on(FoodCommand::AutoEat {
                 auto_eat: AutoEat::Plain
-            }
+            }))
         );
     }
 
@@ -923,7 +927,15 @@ mod tests {
         let helm = |receiver: &std::sync::mpsc::Receiver<ClientCommand>| {
             receiver
                 .try_iter()
-                .filter(|command| matches!(command, ClientCommand::ShowHelm { .. }))
+                .filter(|command| {
+                    matches!(
+                        command,
+                        ClientCommand::Setting(Stamped {
+                            command: SettingCommand::ShowHelm { .. },
+                            ..
+                        })
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         // An admission starts from the option as it is.
@@ -937,10 +949,9 @@ mod tests {
         crate::clicks::testing::click(&mut app, checkbox);
         assert_eq!(
             helm(&receiver),
-            [ClientCommand::ShowHelm {
-                session_id: 1,
-                show: !shown
-            }]
+            [ClientCommand::Setting(
+                Stamp::now(1).on(SettingCommand::ShowHelm { show: !shown })
+            )]
         );
         // Told once.
         app.update();
@@ -974,10 +985,10 @@ mod tests {
             receiver
                 .try_iter()
                 .filter_map(|command| match command {
-                    ClientCommand::SetServerFilters {
-                        session_id,
-                        filters,
-                    } => Some((session_id, filters.get(FilterCategory::Shouts))),
+                    ClientCommand::Setting(Stamped {
+                        stamp: Stamp { session_id, .. },
+                        command: SettingCommand::ServerFilters { filters },
+                    }) => Some((session_id, filters.get(FilterCategory::Shouts))),
                     _ => None,
                 })
                 .collect::<Vec<_>>()

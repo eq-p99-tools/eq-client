@@ -139,6 +139,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing as session};
     use eq_client_assets::ui::InstalledClient;
+    use eq_client_core::{PostureCommand, stamp::Stamp, stamp::Stamped};
     use std::time::{Duration, Instant};
 
     fn floor() -> CollisionWorld {
@@ -610,7 +611,10 @@ mod tests {
                         let mut commands: Vec<_> = requests.try_iter().collect();
                         assert!(commands.iter().any(|command| matches!(
                             command,
-                            eq_client_core::ClientCommand::Jump { .. }
+                            eq_client_core::ClientCommand::Posture(Stamped {
+                                command: PostureCommand::Jump { .. },
+                                ..
+                            })
                         )));
                         // Only the wall-clock request stamps differ between the
                         // two executions. Preserve and compare every action field.
@@ -619,7 +623,10 @@ mod tests {
                                 eq_client_core::ClientCommand::Move(request) => {
                                     request.created = stamp;
                                 }
-                                eq_client_core::ClientCommand::Jump { created, .. } => {
+                                eq_client_core::ClientCommand::Posture(Stamped {
+                                    stamp: Stamp { created, .. },
+                                    command: PostureCommand::Jump { .. },
+                                }) => {
                                     *created = stamp;
                                 }
                                 _ => {}

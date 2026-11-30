@@ -6,6 +6,8 @@ mod movement_reports;
 
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
+use eq_client_core::PostureCommand;
+use eq_client_core::movement::MotionCommand;
 use eq_client_core::{SpellbookCommand, stamp::Stamp};
 use eq_client_core::{
     WorldEvent, WorldUpdate,
@@ -99,10 +101,9 @@ impl OnlineState {
         if outbox
             .send(
                 &self.world,
-                eq_client_core::ClientCommand::MovementPacketSnapshot {
-                    session_id,
-                    request_id,
-                },
+                eq_client_core::ClientCommand::Motion(
+                    Stamp::now(session_id).on(MotionCommand::PacketSnapshot { request_id }),
+                ),
             )
             .is_err()
             && let Some(report) = self.movement_reports.failed(request_id)
@@ -1273,10 +1274,10 @@ fn apply(
         if changes.feign_landed
             && let Some(spawn_id) = world.player().map(|player| player.spawn_id)
         {
-            let _ = outbox.post(world, |stamp| eq_client_core::ClientCommand::FeignLanded {
-                session_id: stamp.session_id,
-                spawn_id,
-                created: stamp.created,
+            let _ = outbox.post(world, |stamp| {
+                eq_client_core::ClientCommand::Posture(
+                    stamp.on(PostureCommand::FeignLanded { spawn_id }),
+                )
             });
         }
     }
@@ -1985,11 +1986,10 @@ mod tests {
         assert!(
             matches!(
                 commands[..],
-                [ClientCommand::FeignLanded {
-                    session_id: 5,
-                    spawn_id: 7,
-                    ..
-                }]
+                [ClientCommand::Posture(Stamped {
+                    stamp: Stamp { session_id: 5, .. },
+                    command: PostureCommand::FeignLanded { spawn_id: 7, .. }
+                })]
             ),
             "{commands:?}"
         );

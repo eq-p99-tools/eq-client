@@ -9,6 +9,7 @@ use eq_client_core::{
     movement::CollisionWorld,
     world_position,
 };
+use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 use std::{
     num::NonZeroU32,
     sync::{Mutex, mpsc},
@@ -221,18 +222,22 @@ fn a_full_outbox_never_puts_an_unsent_move_in_flight() {
         .position;
     let (sender, commands) = mpsc::sync_channel(1);
     sender
-        .send(ClientCommand::SelectTarget {
-            request_id: 1,
-            session_id: 11,
-            spawn_id: None,
-            expected_pet: None,
-        })
+        .send(ClientCommand::Target(Stamp::now(11).on(
+            TargetCommand::Select {
+                request_id: 1,
+                spawn_id: None,
+                expected_pet: None,
+            },
+        )))
         .unwrap();
     app.insert_resource(Outbox::new(Some(sender)));
     app.update();
     assert!(matches!(
         commands.try_recv(),
-        Ok(ClientCommand::SelectTarget { .. })
+        Ok(ClientCommand::Target(Stamped {
+            command: TargetCommand::Select { .. },
+            ..
+        }))
     ));
     assert!(commands.try_recv().is_err());
 

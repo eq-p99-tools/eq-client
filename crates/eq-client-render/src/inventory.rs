@@ -13,8 +13,9 @@ pub(crate) use interaction::{Handed, SplitAction};
 
 use crate::theme::{self, Size};
 use bevy::prelude::*;
+use eq_client_core::food::FoodCommand;
 use eq_client_core::inventory::{Inventory, InventorySlot, InventoryUpdate};
-use eq_client_core::{poisons::PoisonCommand, stamp::Stamp};
+use eq_client_core::poisons::PoisonCommand;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Tab {
@@ -545,21 +546,11 @@ fn right_click(
         // session sits the player and waits; the server's own record takes
         // the poison out (6.493).
         let _ = sender.post(online.world(), |stamp| {
-            eq_client_core::ClientCommand::Poison(
-                Stamp {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                }
-                .on(PoisonCommand::Apply { slot }),
-            )
+            eq_client_core::ClientCommand::Poison(stamp.on(PoisonCommand::Apply { slot }))
         });
     } else if eq_client_core::food::Meal::of_item_type(item.rules.item_type).is_some() {
         let _ = sender.post(online.world(), |stamp| {
-            eq_client_core::ClientCommand::Consume {
-                session_id: stamp.session_id,
-                slot,
-                created: stamp.created,
-            }
+            eq_client_core::ClientCommand::Food(stamp.on(FoodCommand::Consume { slot }))
         });
     } else {
         items.open_received(item.details.clone());

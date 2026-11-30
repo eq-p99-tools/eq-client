@@ -4,6 +4,7 @@ use bevy::prelude::Vec3;
 use eq_client_core::{
     ClientCommand, LocalPadCompletion, LocalPadCrossing, PadArrivalStep, WorldPosition,
 };
+use eq_client_core::{ZoningCommand, stamp::Stamp};
 use std::time::Instant;
 
 pub(super) struct PendingPad {
@@ -83,11 +84,17 @@ impl Controls {
         let Some(prepared) = pad.prepared.as_ref() else {
             return;
         };
-        match outbox.try_post(world, |_| ClientCommand::FinishLocalPad {
-            session_id: pad.crossing.session_id,
-            revision: pad.crossing.revision,
-            step: prepared.step,
-            created: prepared.created,
+        match outbox.try_post(world, |_| {
+            ClientCommand::Zoning(
+                Stamp {
+                    session_id: pad.crossing.session_id,
+                    created: prepared.created,
+                }
+                .on(ZoningCommand::FinishLocalPad {
+                    revision: pad.crossing.revision,
+                    step: prepared.step,
+                }),
+            )
         }) {
             Ok(()) => pad.submitted = true,
             Err(crate::outbox::Refusal::Busy) => (),

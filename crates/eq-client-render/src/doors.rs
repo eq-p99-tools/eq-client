@@ -1,5 +1,6 @@
 //! Local-model presentation of server-defined doors. Door actions remain separate from placement.
 use bevy::prelude::*;
+use eq_client_core::doors::DoorCommand;
 use eq_client_core::doors::{DoorRadius, titanium::rider_reach};
 use eq_client_core::movement::CollisionMesh;
 use eq_client_core::{ClientCommand, GameDialect, doors::Door};
@@ -339,9 +340,8 @@ pub(super) fn report_radii(
 ) {
     if let Some(models) = models {
         tell_radii(state.world(), &models, &mut told, |radii| {
-            outbox.try_post(state.world(), |stamp| ClientCommand::DoorRadii {
-                session_id: stamp.session_id,
-                radii,
+            outbox.try_post(state.world(), |stamp| {
+                ClientCommand::Door(stamp.on(DoorCommand::Radii { radii }))
             })
         });
     }
@@ -667,12 +667,7 @@ fn post(
     outbox: &crate::outbox::Outbox,
 ) {
     let _ = outbox.post(state.world(), |stamp| {
-        eq_client_core::ClientCommand::ClickDoor {
-            session_id: stamp.session_id,
-            door_id,
-            point,
-            created: stamp.created,
-        }
+        eq_client_core::ClientCommand::Door(stamp.on(DoorCommand::Click { door_id, point }))
     });
 }
 
@@ -830,6 +825,8 @@ pub(super) fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamp;
+    use eq_network_game::stamp::Stamped;
 
     fn model_with_radius(radius: Option<f32>) -> Model {
         Model {
@@ -952,13 +949,14 @@ mod tests {
             .insert_resource(crate::outbox::Outbox::new(Some(sender)))
             .add_systems(Update, report_radii);
         app.update();
-        let expected = |radius| ClientCommand::DoorRadii {
-            session_id: 3,
-            radii: vec![DoorRadius {
-                door_id: 0,
-                model: "TEST".into(),
-                radius,
-            }],
+        let expected = |radius| {
+            ClientCommand::Door(Stamp::now(3).on(DoorCommand::Radii {
+                radii: vec![DoorRadius {
+                    door_id: 0,
+                    model: "TEST".into(),
+                    radius,
+                }],
+            }))
         };
         assert_eq!(receiver.try_recv().unwrap(), expected(12.0));
         // Once for a list that doesn't change.
@@ -1519,11 +1517,10 @@ mod tests {
         app.update();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::ClickDoor {
-                session_id: 11,
-                door_id: 0,
-                ..
-            }
+            eq_client_core::ClientCommand::Door(Stamped {
+                stamp: Stamp { session_id: 11, .. },
+                command: DoorCommand::Click { door_id: 0, .. }
+            })
         ));
         assert_eq!(
             app.world()

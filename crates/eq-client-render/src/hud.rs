@@ -12,6 +12,7 @@ mod tests;
 
 use crate::theme::{self, Size};
 use bevy::prelude::*;
+use eq_client_core::PostureCommand;
 
 /// What the HUD shows besides the world and the lines: estimated maxima.
 #[derive(Resource, Default)]
@@ -717,12 +718,10 @@ pub(super) fn actions(
     if let Some(posture) = requested {
         // The outbox shows why a stance did not go.
         let _ = outbox.post(online.world(), |stamp| {
-            eq_client_core::ClientCommand::SetPosture {
-                session_id: stamp.session_id,
+            eq_client_core::ClientCommand::Posture(stamp.on(PostureCommand::Set {
                 spawn_id: player_id,
                 posture,
-                created: stamp.created,
-            }
+            }))
         });
     }
 }

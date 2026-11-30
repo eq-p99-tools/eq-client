@@ -1,6 +1,7 @@
 //! A local reservation before publishing a drop to the asynchronous worker.
 use super::{ClientCommand, ClientWorld, Outbox, Refusal, SyncSender, TrySendError};
 use eq_client_core::exchange::TradeCommand;
+use eq_client_core::food::FoodCommand;
 use eq_client_core::inventory::InventoryDrop;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
@@ -157,7 +158,10 @@ pub(super) fn consumes_cursor(command: &ClientCommand) -> bool {
         ClientCommand::UseItem(request) => {
             request.slot == eq_client_core::inventory::InventorySlot::CURSOR
         }
-        ClientCommand::Consume { slot, .. }
+        ClientCommand::Food(Stamped {
+            command: FoodCommand::Consume { slot, .. },
+            ..
+        })
         | ClientCommand::Poison(Stamped {
             command: PoisonCommand::Apply { slot, .. },
             ..

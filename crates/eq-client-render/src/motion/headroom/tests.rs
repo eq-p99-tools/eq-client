@@ -12,6 +12,7 @@ use eq_client_core::{
     movement::{AirborneController, CollisionWorld},
     world_position,
 };
+use eq_client_core::{PostureCommand, stamp::Stamped};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -300,7 +301,10 @@ fn commands(receiver: &mpsc::Receiver<ClientCommand>) -> Vec<Posture> {
     receiver
         .try_iter()
         .filter_map(|command| match command {
-            ClientCommand::SetPosture { posture, .. } => Some(posture),
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { posture, .. },
+                ..
+            }) => Some(posture),
             _ => None,
         })
         .collect()
@@ -312,7 +316,10 @@ fn accepted_commands(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) ->
     let mut postures = Vec::new();
     for command in receiver.try_iter() {
         match command {
-            ClientCommand::SetPosture { posture, .. } => postures.push(posture),
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { posture, .. },
+                ..
+            }) => postures.push(posture),
             ClientCommand::Move(request) => {
                 testing::news(
                     &mut app.world_mut().resource_mut::<online::OnlineState>(),
@@ -355,11 +362,13 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
                 app.update();
                 assert!(app.world().resource::<Controls>().headroom_refused);
                 let first: Vec<_> = receiver.try_iter().collect();
-                assert!(
-                    !first
-                        .iter()
-                        .any(|command| matches!(command, ClientCommand::SetPosture { .. }))
-                );
+                assert!(!first.iter().any(|command| matches!(
+                    command,
+                    ClientCommand::Posture(Stamped {
+                        command: PostureCommand::Set { .. },
+                        ..
+                    })
+                )));
                 assert!(first.iter().any(|command| matches!(command, ClientCommand::Move(request)
                     if request.position.x == 0.0 && request.position.y == 0.0 && request.position.z == 3.75)), "{first:?}");
                 app.update();
@@ -430,10 +439,13 @@ fn automatic_return_checks_the_next_floor_before_standing_at_the_bank_boundary()
     assert!(
         !sent.iter().any(|command| matches!(
             command,
-            ClientCommand::SetPosture {
-                posture: Posture::Standing,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set {
+                    posture: Posture::Standing,
+                    ..
+                },
                 ..
-            }
+            })
         )),
         "a passing old origin must not stand before the low candidate: {sent:?}"
     );
@@ -751,10 +763,13 @@ fn automatic_return_rate_horizon_uses_current_direction_and_release_stays_still(
         assert!(
             sent.iter().any(|command| matches!(
                 command,
-                ClientCommand::SetPosture {
-                    posture: Posture::Standing,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Set {
+                        posture: Posture::Standing,
+                        ..
+                    },
                     ..
-                }
+                })
             )),
             "release={release}: {sent:?}"
         );
@@ -1102,7 +1117,7 @@ fn gallery_jumps_launch_after_windup_even_when_the_optional_stand_is_refused() {
         let sent: Vec<_> = receiver.try_iter().collect();
         assert!(
             sent.iter().any(|command| matches!(command,
-            ClientCommand::Jump { posture, .. } if *posture == expected)),
+            ClientCommand::Posture(Stamped { command: PostureCommand::Jump { posture, .. }, .. }) if *posture == expected)),
             "floor={floor}, {sent:?}"
         );
         assert!(!app.world().resource::<Controls>().headroom_refused);
@@ -1132,9 +1147,13 @@ fn a_jump_without_starting_floor_is_silent_without_a_headroom_refusal() {
     app.update();
     let sent: Vec<_> = receiver.try_iter().collect();
     assert!(
-        !sent
-            .iter()
-            .any(|command| matches!(command, ClientCommand::Jump { .. })),
+        !sent.iter().any(|command| matches!(
+            command,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Jump { .. },
+                ..
+            })
+        )),
         "{sent:?}"
     );
     assert!(!app.world().resource::<Controls>().headroom_refused);
@@ -1151,8 +1170,13 @@ fn a_refused_jump_endpoint_keeps_the_eligible_launch_command() {
     app.update();
     let sent: Vec<_> = receiver.try_iter().collect();
     assert!(
-        sent.iter()
-            .any(|command| matches!(command, ClientCommand::Jump { .. })),
+        sent.iter().any(|command| matches!(
+            command,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Jump { .. },
+                ..
+            })
+        )),
         "{sent:?}"
     );
     assert!(app.world().resource::<Controls>().headroom_refused);

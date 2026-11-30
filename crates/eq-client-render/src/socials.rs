@@ -521,6 +521,7 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{PostureCommand, stamp::Stamp, stamp::Stamped};
     use std::time::Duration;
 
     fn with_social(text: &str) -> (State, u32) {
@@ -625,12 +626,14 @@ mod tests {
         }
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::SetPosture {
-                session_id: 1,
-                spawn_id: 1,
-                posture: Posture::Sitting,
-                ..
-            })
+            Ok(ClientCommand::Posture(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: PostureCommand::Set {
+                    spawn_id: 1,
+                    posture: Posture::Sitting,
+                    ..
+                }
+            }))
         ));
         assert_eq!(
             rx.try_recv().unwrap(),

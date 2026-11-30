@@ -8,10 +8,11 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::combat::CombatCommand;
+use eq_client_core::inspection::InspectCommand;
 use eq_client_core::{
     Capability, ClientCommand, SpawnKind, purchases::ADVENTURE_MERCHANT_CLASS, world::ClientWorld,
 };
-use eq_client_core::{inspection::InspectCommand, stamp::Stamp};
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
@@ -207,11 +208,11 @@ impl TradeState {
             // outbox/session path owns capability, admission and spawn
             // checks.
             if matches!(spawn.kind, SpawnKind::Npc | SpawnKind::Player) {
-                let _ = outbox.post(world, |stamp| ClientCommand::Consider {
-                    session_id: stamp.session_id,
-                    own_id: player.spawn_id,
-                    target_id: id,
-                    created: stamp.created,
+                let _ = outbox.post(world, |stamp| {
+                    ClientCommand::Combat(stamp.on(CombatCommand::Consider {
+                        own_id: player.spawn_id,
+                        target_id: id,
+                    }))
                 });
             }
             Some(spawn)
@@ -243,13 +244,7 @@ impl TradeState {
             return Some(Use::TooFarToInspect(id));
         }
         let _ = outbox.post(world, |stamp| {
-            ClientCommand::Inspect(
-                Stamp {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                }
-                .on(InspectCommand::Spawn { spawn_id: id }),
-            )
+            ClientCommand::Inspect(stamp.on(InspectCommand::Spawn { spawn_id: id }))
         });
         None
     }
@@ -358,7 +353,10 @@ mod tests {
         assert!(matches!(
             sent(&rx).as_slice(),
             [
-                ClientCommand::Consider { target_id: 8, .. },
+                ClientCommand::Combat(Stamped {
+                    command: CombatCommand::Consider { target_id: 8, .. },
+                    ..
+                }),
                 ClientCommand::Inspect(Stamped {
                     stamp: Stamp { session_id: 1, .. },
                     command: InspectCommand::Spawn { spawn_id: 8, .. }
@@ -372,7 +370,10 @@ mod tests {
         far.update();
         assert!(matches!(
             sent(&rx).as_slice(),
-            [ClientCommand::Consider { target_id: 8, .. }]
+            [ClientCommand::Combat(Stamped {
+                command: CombatCommand::Consider { target_id: 8, .. },
+                ..
+            })]
         ));
         let chat = far.world().resource::<crate::chat::ChatState>();
         let said = format!(
@@ -393,7 +394,10 @@ mod tests {
         npc.update();
         assert!(matches!(
             sent(&rx).as_slice(),
-            [ClientCommand::Consider { target_id: 8, .. }]
+            [ClientCommand::Combat(Stamped {
+                command: CombatCommand::Consider { target_id: 8, .. },
+                ..
+            })]
         ));
     }
 
@@ -421,7 +425,10 @@ mod tests {
             app.update();
             assert!(matches!(
                 sent(rx).as_slice(),
-                [ClientCommand::Consider { target_id: 8, .. }]
+                [ClientCommand::Combat(Stamped {
+                    command: CombatCommand::Consider { target_id: 8, .. },
+                    ..
+                })]
             ));
         };
         // Inspect Others off.
@@ -472,7 +479,10 @@ mod tests {
         test.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Consider { target_id: 8, .. })
+            Ok(ClientCommand::Combat(Stamped {
+                command: CombatCommand::Consider { target_id: 8, .. },
+                ..
+            }))
         ));
         let chat = test.world().resource::<crate::chat::ChatState>();
         assert_eq!(chat.boat_interacted, None);
@@ -484,7 +494,10 @@ mod tests {
         test.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Consider { target_id: 8, .. })
+            Ok(ClientCommand::Combat(Stamped {
+                command: CombatCommand::Consider { target_id: 8, .. },
+                ..
+            }))
         ));
     }
 
@@ -500,12 +513,14 @@ mod tests {
             app.update();
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Consider {
-                    session_id: 1,
-                    own_id: 7,
-                    target_id: 8,
-                    ..
-                })
+                Ok(ClientCommand::Combat(Stamped {
+                    stamp: Stamp { session_id: 1, .. },
+                    command: CombatCommand::Consider {
+                        own_id: 7,
+                        target_id: 8,
+                        ..
+                    }
+                }))
             ));
             unchanged_target(&app);
             assert!(!app.world().resource::<Shown>().is_open(WindowId::Bank));
@@ -551,7 +566,10 @@ mod tests {
             far.update();
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Consider { target_id: 8, .. })
+                Ok(ClientCommand::Combat(Stamped {
+                    command: CombatCommand::Consider { target_id: 8, .. },
+                    ..
+                }))
             ));
             assert!(!far.world().resource::<Shown>().is_open(WindowId::Bank));
             unchanged_target(&far);

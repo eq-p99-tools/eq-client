@@ -73,6 +73,9 @@ use eq_client_assets::{
     regions::ZoneLine,
     ui::InstalledClient,
 };
+use eq_client_core::PostureCommand;
+use eq_client_core::ZoningCommand;
+use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
     Capability, ClientCommand, DiagonalAlong, DiagonalRates, GroundedDiagonal, HeadingUpdate,
     JumpPosture, MovementMode, MovementRequest, Pace, Posture, StrafeSide, Support,
@@ -3573,11 +3576,11 @@ pub(super) fn input(
             .regions
             .zone_line_at(eq_client_core::render_position(position));
         if let Some(destination) = controls.boundary.observe(boundary) {
-            if let Err(reason) = outbox.post(online.world(), |stamp| ClientCommand::CrossZoneLine {
-                session_id: stamp.session_id,
-                destination,
-                position,
-                created: stamp.created,
+            if let Err(reason) = outbox.post(online.world(), |stamp| {
+                ClientCommand::Zoning(stamp.on(ZoningCommand::CrossLine {
+                    destination,
+                    position,
+                }))
             }) {
                 controls.send_failed(reason);
                 controls.held = Some(Held::Refused);
@@ -4263,9 +4266,8 @@ pub(super) fn input(
         && controls.climb_sent != Some((session, physics.reach()))
     {
         let per_step = physics.reach();
-        if let Err(reason) = outbox.post(online.world(), |stamp| ClientCommand::ClimbReach {
-            session_id: stamp.session_id,
-            per_step,
+        if let Err(reason) = outbox.post(online.world(), |stamp| {
+            ClientCommand::Motion(stamp.on(MotionCommand::ClimbReach { per_step }))
         }) {
             controls.send_failed(reason);
             controls.held = Some(Held::Refused);
@@ -4804,10 +4806,10 @@ pub(super) fn input(
     // updates. A refused movement candidate does not cancel an otherwise
     // eligible launch's command or endurance (the accepted jump bridge).
     if jumped
-        && let Err(reason) = outbox.post(online.world(), |stamp| ClientCommand::Jump {
-            session_id: stamp.session_id,
-            posture: jump_posture,
-            created: stamp.created,
+        && let Err(reason) = outbox.post(online.world(), |stamp| {
+            ClientCommand::Posture(stamp.on(PostureCommand::Jump {
+                posture: jump_posture,
+            }))
         })
     {
         controls.airborne = previous_airborne;
@@ -5724,11 +5726,8 @@ fn post_posture(
 ) -> Result<(), crate::outbox::Refusal> {
     let spawn_id = world.player().map(|player| player.spawn_id);
     let spawn_id = spawn_id.ok_or(crate::outbox::Refusal::NotAdmitted)?;
-    outbox.post(world, |stamp| ClientCommand::SetPosture {
-        session_id: stamp.session_id,
-        spawn_id,
-        posture,
-        created: stamp.created,
+    outbox.post(world, |stamp| {
+        ClientCommand::Posture(stamp.on(PostureCommand::Set { spawn_id, posture }))
     })
 }
 
@@ -6368,6 +6367,8 @@ pub(super) mod tests {
         movement::{Liquid, Liquids, RunSpeedMultiplier},
         options::Level,
     };
+    use eq_client_core::{stamp::Stamp, targets::TargetCommand};
+    use eq_network_game::stamp::Stamped;
 
     #[test]
     #[allow(
@@ -6768,12 +6769,15 @@ pub(super) mod tests {
                 .options
                 .set_level(Level::RunSpeed, percent);
             app.update();
-            let ClientCommand::SetMovementOptions {
-                session_id: 11,
-                request_id,
-                options,
-                ..
-            } = receiver.try_recv().unwrap()
+            let ClientCommand::Motion(Stamped {
+                stamp: Stamp { session_id: 11, .. },
+                command:
+                    MotionCommand::Options {
+                        request_id,
+                        options,
+                        ..
+                    },
+            }) = receiver.try_recv().unwrap()
             else {
                 panic!("expected speed change");
             };
@@ -7289,11 +7293,13 @@ pub(super) mod tests {
         app.update();
         let controls = app.world().resource::<Controls>();
         assert!(controls.autorun && controls.jump.is_none());
-        assert!(
-            !receiver
-                .try_iter()
-                .any(|command| matches!(command, ClientCommand::Jump { .. }))
-        );
+        assert!(!receiver.try_iter().any(|command| matches!(
+            command,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Jump { .. },
+                ..
+            })
+        )));
     }
 
     #[test]
@@ -7360,11 +7366,13 @@ pub(super) mod tests {
         assert_eq!(request.mode, MovementMode::Fall);
         assert!(request.position.x.abs() < f32::EPSILON && request.position.y.abs() < f32::EPSILON);
         assert!(request.position.z < 53.0);
-        assert!(
-            !commands
-                .iter()
-                .any(|command| matches!(command, ClientCommand::Jump { .. }))
-        );
+        assert!(!commands.iter().any(|command| matches!(
+            command,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Jump { .. },
+                ..
+            })
+        )));
     }
 
     /// A size 6 human, standing 3.75 above its feet.
@@ -8866,17 +8874,24 @@ pub(super) mod tests {
         assert!(
             sent.iter().any(|command| matches!(
                 command,
-                ClientCommand::Jump {
-                    posture: JumpPosture::Keep,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Jump {
+                        posture: JumpPosture::Keep,
+                        ..
+                    },
                     ..
-                }
+                })
             )),
             "{sent:?}"
         );
         assert!(
-            !sent
-                .iter()
-                .any(|command| matches!(command, ClientCommand::SetPosture { .. })),
+            !sent.iter().any(|command| matches!(
+                command,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Set { .. },
+                    ..
+                })
+            )),
             "{sent:?}"
         );
         assert!(app.world().resource::<Controls>().jump.is_none());
@@ -8927,17 +8942,24 @@ pub(super) mod tests {
                 assert!(
                     sent.iter().any(|command| matches!(
                         command,
-                        ClientCommand::Jump {
-                            posture: JumpPosture::Keep,
+                        ClientCommand::Posture(Stamped {
+                            command: PostureCommand::Jump {
+                                posture: JumpPosture::Keep,
+                                ..
+                            },
                             ..
-                        }
+                        })
                     )),
                     "{client:?} script={scripted}: {sent:?}"
                 );
                 assert!(
-                    !sent
-                        .iter()
-                        .any(|command| matches!(command, ClientCommand::SetPosture { .. })),
+                    !sent.iter().any(|command| matches!(
+                        command,
+                        ClientCommand::Posture(Stamped {
+                            command: PostureCommand::Set { .. },
+                            ..
+                        })
+                    )),
                     "{sent:?}"
                 );
                 assert_eq!(
@@ -8990,17 +9012,30 @@ pub(super) mod tests {
         let stances = sent
             .iter()
             .filter_map(|command| match command {
-                ClientCommand::SetPosture { posture, .. } => Some(*posture),
-                ClientCommand::Jump {
-                    posture: JumpPosture::StandIfDucked,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Set { posture, .. },
                     ..
-                } => Some(Posture::Standing),
+                }) => Some(*posture),
+                ClientCommand::Posture(Stamped {
+                    command:
+                        PostureCommand::Jump {
+                            posture: JumpPosture::StandIfDucked,
+                            ..
+                        },
+                    ..
+                }) => Some(Posture::Standing),
                 _ => None,
             })
             .collect();
-        let jumped = sent
-            .iter()
-            .any(|command| matches!(command, ClientCommand::Jump { .. }));
+        let jumped = sent.iter().any(|command| {
+            matches!(
+                command,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Jump { .. },
+                    ..
+                })
+            )
+        });
         (stances, jumped)
     }
 
@@ -9019,7 +9054,10 @@ pub(super) mod tests {
                 assert!(
                     !sent.iter().any(|command| matches!(
                         command,
-                        ClientCommand::SetPosture { .. } | ClientCommand::Jump { .. }
+                        ClientCommand::Posture(Stamped {
+                            command: PostureCommand::Set { .. } | PostureCommand::Jump { .. },
+                            ..
+                        })
                     )),
                     "{client:?} {posture:?}: {sent:?}"
                 );
@@ -9894,10 +9932,10 @@ pub(super) mod tests {
             player,
         );
         app.update();
-        let ClientCommand::ClimbReach {
-            session_id: 12,
-            per_step,
-        } = receiver.try_recv().unwrap()
+        let ClientCommand::Motion(Stamped {
+            stamp: Stamp { session_id: 12, .. },
+            command: MotionCommand::ClimbReach { per_step },
+        }) = receiver.try_recv().unwrap()
         else {
             panic!("expected reach for the new admission");
         };
@@ -10197,7 +10235,10 @@ pub(super) mod tests {
     ) -> Result<ClientCommand, std::sync::mpsc::TryRecvError> {
         loop {
             match receiver.try_recv()? {
-                ClientCommand::ClimbReach { .. } => {}
+                ClientCommand::Motion(Stamped {
+                    command: MotionCommand::ClimbReach { .. },
+                    ..
+                }) => {}
                 command => return Ok(command),
             }
         }
@@ -10486,7 +10527,11 @@ pub(super) mod tests {
             std::thread::sleep(Duration::from_millis(17));
             app.update();
             while let Ok(command) = receiver.try_recv() {
-                if let ClientCommand::ClimbReach { per_step, .. } = command {
+                if let ClientCommand::Motion(Stamped {
+                    command: MotionCommand::ClimbReach { per_step, .. },
+                    ..
+                }) = command
+                {
                     session.set_climb(per_step);
                 }
                 if let ClientCommand::Move(request) = command {
@@ -11455,17 +11500,29 @@ pub(super) mod tests {
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
         app.update();
-        let ClientCommand::SetMovementOptions {
-            request_id,
-            options,
+        let ClientCommand::Motion(Stamped {
+            command:
+                MotionCommand::Options {
+                    request_id,
+                    options,
+                    ..
+                },
             ..
-        } = receiver.try_recv().unwrap()
+        }) = receiver.try_recv().unwrap()
         else {
             panic!("flight policy request");
         };
         assert!(options.fly);
-        let only_settings =
-            |command| !matches!(command, ClientCommand::Move(_) | ClientCommand::Jump { .. });
+        let only_settings = |command| {
+            !matches!(
+                command,
+                ClientCommand::Move(_)
+                    | ClientCommand::Posture(Stamped {
+                        command: PostureCommand::Jump { .. },
+                        ..
+                    })
+            )
+        };
         assert!(receiver.try_iter().all(only_settings));
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
@@ -12417,9 +12474,13 @@ pub(super) mod tests {
         }
         let (sent, _) = rooted_attempt_sends(Attempt::Key(KeyCode::Space));
         assert!(
-            !sent
-                .iter()
-                .any(|command| matches!(command, ClientCommand::Jump { .. })),
+            !sent.iter().any(|command| matches!(
+                command,
+                ClientCommand::Posture(Stamped {
+                    command: PostureCommand::Jump { .. },
+                    ..
+                })
+            )),
             "{sent:?}"
         );
     }
@@ -12601,9 +12662,13 @@ pub(super) mod tests {
             );
             let sent: Vec<_> = receiver.try_iter().collect();
             assert!(
-                !sent
-                    .iter()
-                    .any(|command| matches!(command, ClientCommand::SetPosture { .. })),
+                !sent.iter().any(|command| matches!(
+                    command,
+                    ClientCommand::Posture(Stamped {
+                        command: PostureCommand::Set { .. },
+                        ..
+                    })
+                )),
                 "{generation:?} sent {sent:?}"
             );
             if !runs {
@@ -12879,11 +12944,13 @@ pub(super) mod tests {
         let (request_id, options) = commands
             .iter()
             .find_map(|command| match command {
-                ClientCommand::SetMovementOptions {
-                    request_id,
-                    options,
-                    ..
-                } => Some((*request_id, *options)),
+                ClientCommand::Motion(stamped) => match stamped.command {
+                    MotionCommand::Options {
+                        request_id,
+                        options,
+                    } => Some((request_id, options)),
+                    _ => None,
+                },
                 _ => None,
             })
             .unwrap();
@@ -14897,7 +14964,10 @@ pub(super) mod tests {
         // A withdrawn grant resets the climb advertisement as well as input.
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::ClimbReach { .. })
+            Ok(ClientCommand::Motion(Stamped {
+                command: MotionCommand::ClimbReach { .. },
+                ..
+            }))
         ));
         let Ok(ClientCommand::Move(request)) = receiver.try_recv() else {
             panic!("passive fall missing");
@@ -15322,16 +15392,17 @@ pub(super) mod tests {
         controls.airborne = Some(AirborneController::default());
         controls.climb_sent = None;
         app.update();
-        let climb = |feet: f32, size: f32| ClientCommand::ClimbReach {
-            session_id: 11,
-            per_step: eq_client_assets::falls::TITANIUM.walk_climb(
-                eq_client_assets::falls::EdgeBody {
-                    race: 1,
-                    stand_height: feet,
-                    size,
-                    lifted: true,
-                },
-            ),
+        let climb = |feet: f32, size: f32| {
+            ClientCommand::Motion(Stamp::now(11).on(MotionCommand::ClimbReach {
+                per_step: eq_client_assets::falls::TITANIUM.walk_climb(
+                    eq_client_assets::falls::EdgeBody {
+                        race: 1,
+                        stand_height: feet,
+                        size,
+                        lifted: true,
+                    },
+                ),
+            }))
         };
         assert_eq!(receiver.try_recv().ok(), Some(climb(3.0, 6.0)));
         // Once is enough while the body stays the same.
@@ -15361,12 +15432,13 @@ pub(super) mod tests {
         let (mut app, _) = app();
         let (sender, receiver) = mpsc::sync_channel(1);
         sender
-            .send(ClientCommand::SelectTarget {
-                request_id: 1,
-                session_id: 11,
-                spawn_id: None,
-                expected_pet: None,
-            })
+            .send(ClientCommand::Target(Stamp::now(11).on(
+                TargetCommand::Select {
+                    request_id: 1,
+                    spawn_id: None,
+                    expected_pet: None,
+                },
+            )))
             .unwrap();
         app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
         app.update();
@@ -15719,7 +15791,10 @@ pub(super) mod tests {
             app.update();
             assert!(matches!(
                 receiver.try_recv(),
-                Ok(ClientCommand::ClimbReach { session_id: 11, .. })
+                Ok(ClientCommand::Motion(Stamped {
+                    stamp: Stamp { session_id: 11, .. },
+                    command: MotionCommand::ClimbReach { .. }
+                }))
             ));
             assert_eq!(
                 take_landing_report(&receiver),
@@ -16140,12 +16215,12 @@ pub(super) mod tests {
         let floor = |height| CollisionWorld::new(flat_surface(height)).unwrap();
         let (sender, receiver) = mpsc::sync_channel(1);
         sender
-            .try_send(ClientCommand::CrossZoneLine {
-                session_id: 11,
-                destination: eq_client_core::ZoneLineDestination::Reference(1),
-                position: eq_client_core::WorldPosition::default(),
-                created: Instant::now(),
-            })
+            .try_send(ClientCommand::Zoning(Stamp::now(11).on(
+                ZoningCommand::CrossLine {
+                    destination: eq_client_core::ZoneLineDestination::Reference(1),
+                    position: eq_client_core::WorldPosition::default(),
+                },
+            )))
             .unwrap();
         app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
         let entry = app
@@ -16207,12 +16282,13 @@ pub(super) mod tests {
         // A moving floor cannot replace the arrival observation on retry.
         app.insert_resource(Collision(Some(floor(20.0))));
         app.update();
-        let ClientCommand::FinishLocalPad {
-            session_id,
-            revision,
-            step,
-            created,
-        } = receiver.try_recv().unwrap()
+        let ClientCommand::Zoning(Stamped {
+            stamp: Stamp {
+                session_id,
+                created,
+            },
+            command: ZoningCommand::FinishLocalPad { revision, step },
+        }) = receiver.try_recv().unwrap()
         else {
             panic!("expected pad completion before ordinary input");
         };
@@ -16235,12 +16311,13 @@ pub(super) mod tests {
         app.update();
         assert_eq!(
             receiver.try_recv().unwrap(),
-            ClientCommand::FinishLocalPad {
-                session_id,
-                revision,
-                step,
-                created,
-            }
+            ClientCommand::Zoning(
+                Stamp {
+                    session_id,
+                    created
+                }
+                .on(ZoningCommand::FinishLocalPad { revision, step })
+            )
         );
         let completed = eq_client_core::LocalPadCompletion {
             crossing,

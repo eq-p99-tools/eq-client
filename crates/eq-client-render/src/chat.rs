@@ -12,6 +12,8 @@ use bevy::{
     window::PrimaryWindow,
 };
 use eq_client_core::CastCommand;
+use eq_client_core::LeaveCommand;
+use eq_client_core::PostureCommand;
 use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::listing::ListingCommand;
 use eq_client_core::socials::SocialCommand;
@@ -3055,13 +3057,7 @@ fn stop_song_command(
         return Err("Only Bards can stop a song".into());
     }
     let stamp = stamp()?;
-    Ok(ClientCommand::Casting(
-        Stamp {
-            session_id: stamp.session_id,
-            created: stamp.created,
-        }
-        .on(CastCommand::StopSong),
-    ))
+    Ok(ClientCommand::Casting(stamp.on(CastCommand::StopSong)))
 }
 
 /// Builds a pet order from the current ownership and selected target.
@@ -3121,12 +3117,10 @@ fn game_commands(
     let posture = |posture| {
         let stamp = stamp()?;
         let player = online.world().player().ok_or("Enter the world first")?;
-        Ok(ClientCommand::SetPosture {
-            session_id: stamp.session_id,
+        Ok(ClientCommand::Posture(stamp.on(PostureCommand::Set {
             spawn_id: player.spawn_id,
             posture,
-            created: stamp.created,
-        })
+        })))
     };
     if let Some(commands) = social_commands(&name, words, online, &stamp) {
         return Some(commands);
@@ -3161,19 +3155,13 @@ fn game_commands(
         "camp" => eq_client_core::camp::destination(words).and_then(|_| {
             if qol.on(Fix::ExitAtOnce) {
                 let stamp = stamp()?;
-                return Ok(vec![ClientCommand::ExitAtOnce {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                }]);
+                return Ok(vec![ClientCommand::Leave(stamp.on(LeaveCommand::AtOnce))]);
             }
             let sit = posture(eq_client_core::Posture::Sitting)?;
             let stamp = stamp()?;
             Ok(vec![
                 sit,
-                ClientCommand::Camp {
-                    session_id: stamp.session_id,
-                    created: stamp.created,
-                },
+                ClientCommand::Leave(stamp.on(LeaveCommand::Camp)),
             ])
         }),
         // The rest take no words; with words, they are chat.
@@ -4436,13 +4424,18 @@ mod tests {
         assert!(matches!(
             commands.as_slice(),
             [
-                ClientCommand::SetPosture {
-                    session_id: 4,
-                    spawn_id: 12,
-                    posture: eq_client_core::Posture::Sitting,
-                    ..
-                },
-                ClientCommand::Camp { session_id: 4, .. }
+                ClientCommand::Posture(Stamped {
+                    stamp: Stamp { session_id: 4, .. },
+                    command: PostureCommand::Set {
+                        spawn_id: 12,
+                        posture: eq_client_core::Posture::Sitting,
+                        ..
+                    }
+                }),
+                ClientCommand::Leave(Stamped {
+                    stamp: Stamp { session_id: 4, .. },
+                    command: LeaveCommand::Camp
+                })
             ]
         ));
         assert!(matches!(
@@ -4450,10 +4443,13 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::SetPosture {
-                posture: eq_client_core::Posture::Standing,
+            [ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set {
+                    posture: eq_client_core::Posture::Standing,
+                    ..
+                },
                 ..
-            }]
+            })]
         ));
         // Words after a command that takes none make it chat.
         assert!(game_commands("/sit down", &online, &outbox, &Settings::default()).is_none());
@@ -4473,11 +4469,17 @@ mod tests {
                     .unwrap()
                     .as_slice(),
                 [
-                    ClientCommand::SetPosture {
-                        posture: eq_client_core::Posture::Sitting,
+                    ClientCommand::Posture(Stamped {
+                        command: PostureCommand::Set {
+                            posture: eq_client_core::Posture::Sitting,
+                            ..
+                        },
                         ..
-                    },
-                    ClientCommand::Camp { session_id: 4, .. }
+                    }),
+                    ClientCommand::Leave(Stamped {
+                        stamp: Stamp { session_id: 4, .. },
+                        command: LeaveCommand::Camp
+                    })
                 ]
             ));
             assert_eq!(camp_destination(typed), Some(CampTo::Desktop));
@@ -4514,11 +4516,17 @@ mod tests {
         );
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::SetPosture { .. })
+            Ok(ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { .. },
+                ..
+            }))
         ));
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::Camp { .. })
+            Ok(ClientCommand::Leave(Stamped {
+                command: LeaveCommand::Camp,
+                ..
+            }))
         ));
         online.tell(
             &eq_client_core::WorldUpdate::Game(eq_client_core::WorldEvent::Camp(
@@ -4548,7 +4556,10 @@ mod tests {
                     .unwrap()
                     .unwrap()
                     .as_slice(),
-                [ClientCommand::ExitAtOnce { session_id: 4, .. }]
+                [ClientCommand::Leave(Stamped {
+                    stamp: Stamp { session_id: 4, .. },
+                    command: LeaveCommand::AtOnce
+                })]
             ));
         }
         assert!(
@@ -4564,7 +4575,10 @@ mod tests {
         submit_game_command("/camp desktop", &mut online, &outbox, &qol).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::ExitAtOnce { session_id: 4, .. })
+            Ok(ClientCommand::Leave(Stamped {
+                stamp: Stamp { session_id: 4, .. },
+                command: LeaveCommand::AtOnce
+            }))
         ));
         assert!(received.try_recv().is_err());
         assert!(online.world().connected() && !online.world().leaving());

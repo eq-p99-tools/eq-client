@@ -127,6 +127,7 @@ mod tests {
     use crate::online::{OnlineState, testing};
     use bevy::prelude::*;
     use eq_client_core::{WorldEvent, world::Link};
+    use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 
     #[test]
     fn pet_target_uses_normal_selection_and_rejects_an_invisible_pet() {
@@ -161,9 +162,7 @@ mod tests {
         );
         target_pet(&mut online).unwrap();
         assert!(
-            matches!(receiver.try_recv().unwrap(), ClientCommand::SelectTarget {
-            session_id: 1, spawn_id: Some(8), expected_pet: Some(pet), ..
-        } if pet == identity)
+            matches!(receiver.try_recv().unwrap(), ClientCommand::Target(Stamped { stamp: Stamp { session_id: 1, .. }, command: TargetCommand::Select { spawn_id: Some(8), expected_pet: Some(pet), .. } }) if pet == identity)
         );
         assert_eq!(online.world().target().selected, Some(8));
         testing::news(

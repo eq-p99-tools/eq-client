@@ -11,6 +11,7 @@ use crate::{keys::Act, outbox::Outbox};
 use bevy::{prelude::*, window::PrimaryWindow};
 use door_click::{Door, DoorClicks};
 use eq_client_assets::ui::{ClickMiss, InstalledClient, SpawnPick, TargetByName};
+use eq_client_core::targets::TargetCommand;
 use eq_client_core::{ClientCommand, SpawnKind, targeting::cycle};
 use picking::PosedBox;
 
@@ -576,11 +577,12 @@ pub(super) fn try_select(
     // Offline, the choice is the viewer's alone; online, the outbox says
     // why a choice did not leave.
     if online.enabled {
-        outbox.try_post(online.world(), |stamp| ClientCommand::SelectTarget {
-            session_id: stamp.session_id,
-            request_id,
-            spawn_id: selected,
-            expected_pet,
+        outbox.try_post(online.world(), |stamp| {
+            ClientCommand::Target(stamp.on(TargetCommand::Select {
+                request_id,
+                spawn_id: selected,
+                expected_pet,
+            }))
         })?;
     }
     // A choice sent says nothing, as in the official client.
@@ -1374,6 +1376,7 @@ fn joined(parts: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::doors::DoorCommand;
     use eq_client_core::{SpawnState, WorldPosition};
     use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 
@@ -1709,7 +1712,10 @@ mod tests {
         assert_eq!(selected(&app), None);
         assert!(matches!(
             commands.try_recv(),
-            Ok(ClientCommand::SelectTarget { spawn_id: None, .. })
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select { spawn_id: None, .. },
+                ..
+            }))
         ));
         assert!(commands.try_recv().is_err());
         assert_eq!(said(&app), lines);
@@ -1953,7 +1959,10 @@ mod tests {
         assert_eq!(selected(&app), None);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget { spawn_id: None, .. })
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select { spawn_id: None, .. },
+                ..
+            }))
         ));
     }
 
@@ -2007,43 +2016,58 @@ mod tests {
         assert_eq!(target_key(&mut app, KeyCode::F2), Some(9));
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget {
-                spawn_id: Some(9),
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(9),
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         assert_eq!(target_key(&mut app, KeyCode::F2), Some(12));
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget {
-                spawn_id: Some(12),
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(12),
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         assert_eq!(target_key(&mut app, KeyCode::F3), Some(8));
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget {
-                spawn_id: Some(8),
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(8),
+                    ..
+                },
                 ..
-            })
+            }))
         ));
         assert_eq!(target_key(&mut app, KeyCode::F6), Some(8));
         assert!(receiver.try_recv().is_err());
         assert_eq!(target_key(&mut app, KeyCode::F4), None);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget { spawn_id: None, .. })
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select { spawn_id: None, .. },
+                ..
+            }))
         ));
         assert_eq!(target_key(&mut app, KeyCode::F1), Some(7));
         assert!(receiver.try_recv().is_ok());
         assert_eq!(target_key(&mut app, KeyCode::F1), Some(13));
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SelectTarget {
-                spawn_id: Some(13),
+            Ok(ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(13),
+                    ..
+                },
                 ..
-            })
+            }))
         ));
     }
 
@@ -2083,7 +2107,7 @@ mod tests {
         ] {
             assert_eq!(target_key(&mut app, key), Some(expected), "{key:?}");
             assert!(
-                matches!(receiver.try_recv(), Ok(ClientCommand::SelectTarget { spawn_id: Some(id), .. }) if id == expected)
+                matches!(receiver.try_recv(), Ok(ClientCommand::Target(Stamped { command: TargetCommand::Select { spawn_id: Some(id), .. }, .. })) if id == expected)
             );
         }
     }
@@ -2415,12 +2439,15 @@ mod tests {
         frame(&mut app, center, false);
         // The click names where the pointer's ray met the door as drawn, in
         // the server's frame: the middle of the screen falls on its origin.
-        let ClientCommand::ClickDoor {
-            session_id: 1,
-            door_id: 0,
-            point: Some(point),
-            ..
-        } = commands.try_recv().unwrap()
+        let ClientCommand::Door(Stamped {
+            stamp: Stamp { session_id: 1, .. },
+            command:
+                DoorCommand::Click {
+                    door_id: 0,
+                    point: Some(point),
+                    ..
+                },
+        }) = commands.try_recv().unwrap()
         else {
             panic!("a door click with its point");
         };
@@ -2750,8 +2777,13 @@ mod tests {
             }
             let sent: Vec<_> = commands.try_iter().collect();
             assert!(
-                sent.iter()
-                    .any(|command| matches!(command, ClientCommand::ClickDoor { .. })),
+                sent.iter().any(|command| matches!(
+                    command,
+                    ClientCommand::Door(Stamped {
+                        command: DoorCommand::Click { .. },
+                        ..
+                    })
+                )),
                 "{label}: legacy door gesture lost"
             );
             assert!(
@@ -2798,7 +2830,13 @@ mod tests {
             let sent: Vec<_> = commands.try_iter().collect();
             assert_eq!(
                 sent.iter()
-                    .filter(|command| matches!(command, ClientCommand::ClickDoor { .. }))
+                    .filter(|command| matches!(
+                        command,
+                        ClientCommand::Door(Stamped {
+                            command: DoorCommand::Click { .. },
+                            ..
+                        })
+                    ))
                     .count(),
                 1
             );
@@ -2910,7 +2948,13 @@ mod tests {
         );
         assert_eq!(
             sent.iter()
-                .filter(|command| matches!(command, ClientCommand::ClickDoor { .. }))
+                .filter(|command| matches!(
+                    command,
+                    ClientCommand::Door(Stamped {
+                        command: DoorCommand::Click { .. },
+                        ..
+                    })
+                ))
                 .count(),
             1,
             "excluded cursor must keep the ordinary door gesture; destroy={destroy_first}, snapshot={snapshot_after_arrival}"
@@ -3151,10 +3195,13 @@ mod tests {
         assert!(app.world().resource::<ScenePointer>().acted);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                spawn_id: Some(NPC),
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(NPC),
+                    ..
+                },
                 ..
-            }
+            })
         ));
 
         // Behind a wall the pick names nothing, so the aim refuses.
@@ -3204,7 +3251,10 @@ mod tests {
         scripted_frame(&mut app, Thing::Door(0), Some(center), false);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::ClickDoor { door_id: 0, .. }
+            ClientCommand::Door(Stamped {
+                command: DoorCommand::Click { door_id: 0, .. },
+                ..
+            })
         ));
         assert!(commands.try_recv().is_err());
         assert!(app.world().resource::<ScenePointer>().refused.is_none());
@@ -3245,7 +3295,10 @@ mod tests {
         }
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::ClickDoor { door_id: 0, .. }
+            ClientCommand::Door(Stamped {
+                command: DoorCommand::Click { door_id: 0, .. },
+                ..
+            })
         ));
         assert!(app.world().resource::<ScenePointer>().refused.is_none());
     }
@@ -3307,10 +3360,13 @@ mod tests {
         press_use(&mut app);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                spawn_id: Some(NPC),
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(NPC),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert!(commands.try_recv().is_err());
         assert_eq!(right_clicked(&app), Some(NPC));
@@ -3331,10 +3387,7 @@ mod tests {
             press_use(&mut app);
             assert!(matches!(
                 commands.try_recv().unwrap(),
-                ClientCommand::SelectTarget {
-                    spawn_id: Some(target),
-                    ..
-                } if target == id
+                ClientCommand::Target(Stamped { command: TargetCommand::Select { spawn_id: Some(target), .. }, .. }) if target == id
             ));
             assert_eq!(right_clicked(&app), None, "{kind:?}");
         }
@@ -3361,12 +3414,15 @@ mod tests {
         press_use(&mut app);
         // One press is one click, at the point the ray met the door, in the
         // server's frame: the middle of the view falls on its origin.
-        let ClientCommand::ClickDoor {
-            session_id: 1,
-            door_id: 0,
-            point: Some(point),
-            ..
-        } = commands.try_recv().unwrap()
+        let ClientCommand::Door(Stamped {
+            stamp: Stamp { session_id: 1, .. },
+            command:
+                DoorCommand::Click {
+                    door_id: 0,
+                    point: Some(point),
+                    ..
+                },
+        }) = commands.try_recv().unwrap()
         else {
             panic!("a door click with its point");
         };
@@ -3418,10 +3474,13 @@ mod tests {
         press_use(&mut app);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                spawn_id: Some(NPC),
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    spawn_id: Some(NPC),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         // A pick at the window's middle would have found nothing there.
         let mut state =
@@ -3473,11 +3532,15 @@ mod tests {
         let outbox = app.world().resource::<Outbox>();
         let drawn = Vec3::new(0.5, 1.0, -0.25);
         super::super::doors::click(0, drawn, online, outbox);
-        let ClientCommand::ClickDoor {
-            door_id: 0,
-            point: Some(point),
+        let ClientCommand::Door(Stamped {
+            command:
+                DoorCommand::Click {
+                    door_id: 0,
+                    point: Some(point),
+                    ..
+                },
             ..
-        } = commands.try_recv().unwrap()
+        }) = commands.try_recv().unwrap()
         else {
             panic!("a door click with its point");
         };
@@ -3486,7 +3549,10 @@ mod tests {
         super::super::doors::open(0, online, outbox);
         assert!(matches!(
             commands.try_recv().unwrap(),
-            ClientCommand::ClickDoor { point: None, .. }
+            ClientCommand::Door(Stamped {
+                command: DoorCommand::Click { point: None, .. },
+                ..
+            })
         ));
     }
 
@@ -3499,12 +3565,14 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                request_id: 1,
-                session_id: 1,
-                spawn_id: Some(7),
-                expected_pet: None,
-            }
+            ClientCommand::Target(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: TargetCommand::Select {
+                    request_id: 1,
+                    spawn_id: Some(7),
+                    expected_pet: None
+                }
+            })
         ));
         assert_eq!(app.world().get::<Text>(label).unwrap().0, "You");
         assert_eq!(app.world().get::<Node>(bar).unwrap().width, percent(55));

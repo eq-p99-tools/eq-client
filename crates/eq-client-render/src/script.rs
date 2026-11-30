@@ -37,6 +37,7 @@ mod walking;
 pub(crate) use scope::ExpectedWorld;
 
 use eq_client_core::alternate_advancement::AdvancementCommand;
+use eq_client_core::{stamp::Stamp, targets::TargetCommand};
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
@@ -3535,11 +3536,13 @@ fn gm_request(
                     .is_some_and(|spawn| spawn.state.kind == SpawnKind::Npc)
             });
         if let Some((session_id, target)) = selection {
-            return Ok(ClientCommand::DepopLocalNpc {
-                session_id,
-                target,
-                created: std::time::Instant::now(),
-            });
+            return Ok(ClientCommand::Target(
+                Stamp {
+                    session_id,
+                    created: std::time::Instant::now(),
+                }
+                .on(TargetCommand::DepopLocalNpc { target }),
+            ));
         }
     }
     Ok(ClientCommand::SendChat(OutboundChat::Say(format!(
@@ -5013,6 +5016,7 @@ fn runs(distance: Option<f32>, range: f32) -> bool {
 mod tests {
     use eq_client_core::confirmations::DuelCommand;
     use eq_client_core::exchange::TradeCommand;
+    use eq_client_core::movement::MotionCommand;
     use eq_client_core::{
         loot::LootCommand,
         stamp::{Stamp, Stamped},
@@ -6355,15 +6359,17 @@ mod tests {
         session::news(&mut online, [target(8, 3)]);
         assert!(matches!(
             gm_request("depop", true, online.world()),
-            Ok(ClientCommand::DepopLocalNpc {
-                session_id: 1,
-                target: TargetState {
-                    revision: 3,
-                    spawn_id: Some(8),
-                    available: true
-                },
-                ..
-            })
+            Ok(ClientCommand::Target(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: TargetCommand::DepopLocalNpc {
+                    target: TargetState {
+                        revision: 3,
+                        spawn_id: Some(8),
+                        available: true
+                    },
+                    ..
+                }
+            }))
         ));
         // Off a local session the helper never runs: the line goes as typed.
         assert_eq!(gm_request("depop", false, online.world()), typed("depop"));
@@ -8083,10 +8089,10 @@ mod tests {
         // the offer, send a move or wait for the trade server's answer.
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::MovementPacketSnapshot {
-                session_id: 9,
-                request_id: 1
-            })
+            Ok(ClientCommand::Motion(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: MotionCommand::PacketSnapshot { request_id: 1 }
+            }))
         ));
         assert!(rx.try_recv().is_err());
     }

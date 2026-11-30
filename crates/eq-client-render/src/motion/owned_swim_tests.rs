@@ -1,5 +1,6 @@
 //! Controlled input through production Receive/Input/Present; no gameplay.
 use super::*;
+use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::MotionSession;
 
 #[path = "delayed_reset_tests.rs"]
@@ -54,7 +55,10 @@ fn frame_for(f: &mut Native, owner: &mut MotionSession, step: Duration) -> Vec<C
         .filter_map(|command| match command {
             // A real correction also re-observes body climb before its first
             // movement frame. Preserve that ordinary owner input in this replay.
-            ClientCommand::ClimbReach { per_step, .. } => {
+            ClientCommand::Motion(Stamped {
+                command: MotionCommand::ClimbReach { per_step, .. },
+                ..
+            }) => {
                 owner.set_climb(per_step);
                 None
             }

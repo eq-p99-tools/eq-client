@@ -3,6 +3,7 @@
 //! The server decides every outcome; this module only sends explicit requests for
 //! the current target and prints what the server reports.
 use bevy::prelude::*;
+use eq_client_core::combat::CombatCommand;
 use eq_client_core::{
     ClientCommand, OutboundChat, PostureState,
     combat::{ConColor, Damage, DamageOutcome, SPELL_DAMAGE_KIND},
@@ -303,10 +304,8 @@ pub(super) fn input(
         return;
     };
     let attack = |enabled| {
-        move |stamp: crate::outbox::Stamp| ClientCommand::AutoAttack {
-            session_id: stamp.session_id,
-            enabled,
-            created: stamp.created,
+        move |stamp: crate::outbox::Stamp| {
+            ClientCommand::Combat(stamp.on(CombatCommand::AutoAttack { enabled }))
         }
     };
     let spawn = online
@@ -387,11 +386,11 @@ pub(super) fn input(
     if keys.pressed(Act::Consider) {
         match spawn {
             Some((target_id, _)) => {
-                let _ = outbox.post(world, |stamp| ClientCommand::Consider {
-                    session_id: stamp.session_id,
-                    own_id: player.spawn_id,
-                    target_id,
-                    created: stamp.created,
+                let _ = outbox.post(world, |stamp| {
+                    ClientCommand::Combat(stamp.on(CombatCommand::Consider {
+                        own_id: player.spawn_id,
+                        target_id,
+                    }))
                 });
             }
             None => feedback(messages.said(12240, &[])),
@@ -481,11 +480,7 @@ fn set_attack(
     if outbox
         .send(
             world,
-            ClientCommand::AutoAttack {
-                session_id: stamp.session_id,
-                enabled,
-                created: stamp.created,
-            },
+            ClientCommand::Combat(stamp.on(CombatCommand::AutoAttack { enabled })),
         )
         .is_err()
     {
@@ -766,6 +761,8 @@ mod spell_impact_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamp;
+    use eq_network_game::stamp::Stamped;
 
     fn table() -> Messages {
         Messages::parse(
@@ -1054,9 +1051,9 @@ mod tests {
             .set_test_time(made + std::time::Duration::from_secs(1));
         app.update();
         for enabled in [true, false] {
-            assert!(matches!(rx.try_recv(), Ok(ClientCommand::AutoAttack {
-                session_id: 7, enabled: actual, created,
-            }) if actual == enabled && created == made));
+            assert!(
+                matches!(rx.try_recv(), Ok(ClientCommand::Combat(Stamped { stamp: Stamp { session_id: 7, created }, command: CombatCommand::AutoAttack { enabled: actual } })) if actual == enabled && created == made)
+            );
         }
         assert!(rx.try_recv().is_err());
     }
@@ -1172,11 +1169,10 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::AutoAttack {
-                enabled: true,
-                session_id: 7,
-                ..
-            })
+            Ok(ClientCommand::Combat(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: CombatCommand::AutoAttack { enabled: true, .. }
+            }))
         ));
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -1186,12 +1182,14 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Consider {
-                session_id: 7,
-                own_id: 12,
-                target_id: 30,
-                ..
-            })
+            Ok(ClientCommand::Combat(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: CombatCommand::Consider {
+                    own_id: 12,
+                    target_id: 30,
+                    ..
+                }
+            }))
         ));
         assert!(rx.try_recv().is_err());
     }
@@ -1199,11 +1197,10 @@ mod tests {
     /// The auto attack the frame sent, if it sent one, and nothing else.
     fn sent(rx: &std::sync::mpsc::Receiver<ClientCommand>) -> Option<bool> {
         let enabled = rx.try_recv().ok().map(|command| {
-            let ClientCommand::AutoAttack {
-                session_id: 7,
-                enabled,
-                ..
-            } = command
+            let ClientCommand::Combat(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: CombatCommand::AutoAttack { enabled, .. },
+            }) = command
             else {
                 panic!("the hotbutton sent something else: {command:?}");
             };
@@ -1456,11 +1453,8 @@ mod tests {
         assert_eq!(sent(&rx), Some(true));
         // A queue to the session with its one place taken.
         let (tx, full) = std::sync::mpsc::sync_channel(1);
-        let filler = ClientCommand::AutoAttack {
-            session_id: 7,
-            enabled: true,
-            created: std::time::Instant::now(),
-        };
+        let filler =
+            ClientCommand::Combat(Stamp::now(7).on(CombatCommand::AutoAttack { enabled: true }));
         tx.try_send(filler).unwrap();
         app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
         testing::news(
@@ -1489,11 +1483,10 @@ mod tests {
     fn toggles(rx: &std::sync::mpsc::Receiver<ClientCommand>, session: u64) -> Vec<bool> {
         rx.try_iter()
             .map(|command| {
-                let ClientCommand::AutoAttack {
-                    session_id,
-                    enabled,
-                    ..
-                } = command
+                let ClientCommand::Combat(Stamped {
+                    stamp: Stamp { session_id, .. },
+                    command: CombatCommand::AutoAttack { enabled, .. },
+                }) = command
                 else {
                     panic!("something else was sent: {command:?}");
                 };
@@ -1688,10 +1681,8 @@ mod tests {
             let outbox = app.world().resource::<crate::outbox::Outbox>();
             for _ in 0..4 {
                 outbox
-                    .try_post(online.world(), |stamp| ClientCommand::AutoAttack {
-                        session_id: stamp.session_id,
-                        enabled: true,
-                        created: stamp.created,
+                    .try_post(online.world(), |stamp| {
+                        ClientCommand::Combat(stamp.on(CombatCommand::AutoAttack { enabled: true }))
                     })
                     .unwrap();
             }

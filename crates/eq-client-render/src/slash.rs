@@ -16,9 +16,10 @@ use super::hud::messages::Messages;
 use crate::outbox::{self, Outbox};
 use bevy::prelude::*;
 use eq_client_core::CastCommand;
+use eq_client_core::confirmations::DuelCommand;
+use eq_client_core::settings::SettingCommand;
 use eq_client_core::socials::SocialCommand;
 use eq_client_core::{Capability, ClientCommand, world::ClientWorld};
-use eq_client_core::{confirmations::DuelCommand, stamp::Stamp};
 
 /// `/yell`'s line, said as the yell goes (0x46791a).
 const YELLED: u32 = 0x331f;
@@ -355,36 +356,19 @@ pub(super) fn answers(
             if let Some(send) = send {
                 let _ = outbox.post(world, |stamp| match send {
                     Sent::Yell => ClientCommand::Social(stamp.on(SocialCommand::YellForHelp)),
-                    Sent::StopCast => ClientCommand::Casting(
-                        Stamp {
-                            session_id: stamp.session_id,
-                            created: stamp.created,
-                        }
-                        .on(CastCommand::Stop),
-                    ),
+                    Sent::StopCast => ClientCommand::Casting(stamp.on(CastCommand::Stop)),
                     // The plain form's own test of a self target is unread
                     // (checklist 6.490): it goes as the target is.
                     Sent::Assist => ClientCommand::Social(stamp.on(SocialCommand::Assist {
                         spawn_id: target.unwrap_or_default(),
                     })),
-                    Sent::Duel { target } => ClientCommand::Duel(
-                        Stamp {
-                            session_id: stamp.session_id,
-                            created: stamp.created,
-                        }
-                        .on(DuelCommand::Challenge { target }),
-                    ),
-                    Sent::Decline => ClientCommand::Duel(
-                        Stamp {
-                            session_id: stamp.session_id,
-                            created: stamp.created,
-                        }
-                        .on(DuelCommand::Decline),
-                    ),
-                    Sent::Looking(on) => ClientCommand::LookForGroup {
-                        session_id: stamp.session_id,
-                        on,
-                    },
+                    Sent::Duel { target } => {
+                        ClientCommand::Duel(stamp.on(DuelCommand::Challenge { target }))
+                    }
+                    Sent::Decline => ClientCommand::Duel(stamp.on(DuelCommand::Decline)),
+                    Sent::Looking(on) => {
+                        ClientCommand::Setting(stamp.on(SettingCommand::LookForGroup { on }))
+                    }
                 });
             }
         }

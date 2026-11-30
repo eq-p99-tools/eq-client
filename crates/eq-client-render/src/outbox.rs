@@ -15,6 +15,9 @@ use self::book::{BookQueue, Expected};
 use crate::theme;
 use bevy::prelude::*;
 use eq_client_core::CastCommand;
+use eq_client_core::PostureCommand;
+use eq_client_core::movement::MotionCommand;
+use eq_client_core::settings::SettingCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
@@ -152,8 +155,10 @@ fn interrupts_apply(command: &ClientCommand) -> bool {
         command,
         ClientCommand::Move(_)
             | ClientCommand::SwimFrame { .. }
-            | ClientCommand::Jump { .. }
-            | ClientCommand::SetPosture { .. }
+            | ClientCommand::Posture(Stamped {
+                command: PostureCommand::Jump { .. } | PostureCommand::Set { .. },
+                ..
+            })
             | ClientCommand::Casting(Stamped {
                 command: CastCommand::Spell { .. }
                     | CastCommand::KnightAbility { .. }
@@ -161,8 +166,7 @@ fn interrupts_apply(command: &ClientCommand) -> bool {
                 ..
             })
             | ClientCommand::UseItem(_)
-            | ClientCommand::Camp { .. }
-            | ClientCommand::ExitAtOnce { .. }
+            | ClientCommand::Leave(_)
     )
 }
 
@@ -466,7 +470,10 @@ impl Outbox {
             // Both read programs silently keep a ducked player ducked when
             // the manual transition lacks room: no packet and no chat line.
             // Every source, including script facades, goes through here.
-            if let ClientCommand::SetPosture { posture, .. } = &command
+            if let ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { posture, .. },
+                ..
+            }) = &command
                 && !self.posture_allowed(world, *posture)
             {
                 return Ok(());
@@ -561,12 +568,16 @@ impl Outbox {
             }
             let preference = matches!(
                 command,
-                ClientCommand::SetMovementOptions { .. }
-                    | ClientCommand::Spellbook(Stamped {
-                        command: SpellbookCommand::SetOptions { .. },
-                        ..
-                    })
-                    | ClientCommand::AnswerListPolls { .. }
+                ClientCommand::Motion(Stamped {
+                    command: MotionCommand::Options { .. },
+                    ..
+                }) | ClientCommand::Spellbook(Stamped {
+                    command: SpellbookCommand::SetOptions { .. },
+                    ..
+                }) | ClientCommand::Setting(Stamped {
+                    command: SettingCommand::ListPolls { .. },
+                    ..
+                })
             );
             if preference && command.session_id() != world.session_id() {
                 return Err(Refusal::Away);
@@ -579,9 +590,7 @@ impl Outbox {
                     command,
                     ClientCommand::Move(_)
                         | ClientCommand::GroundFrame { .. }
-                        | ClientCommand::Jump { .. }
-                        | ClientCommand::SetPosture { .. }
-                        | ClientCommand::FeignLanded { .. }
+                        | ClientCommand::Posture(_)
                 )
             {
                 return Err(Refusal::Unconscious);
@@ -890,31 +899,13 @@ mod tests {
         let outbox = Outbox::new(Some(queue));
         let world = admitted(vec![Capability::Tradeskills]);
         let combine = |container| {
-            ClientCommand::Container(
-                Stamp {
-                    session_id: 4,
-                    created: Instant::now(),
-                }
-                .on(ContainerCommand::Combine { container }),
-            )
+            ClientCommand::Container(Stamp::now(4).on(ContainerCommand::Combine { container }))
         };
         outbox.send(&world, combine(InventorySlot(23))).unwrap();
         for command in [
             combine(WORLD_CONTAINER),
-            ClientCommand::Container(
-                Stamp {
-                    session_id: 4,
-                    created: Instant::now(),
-                }
-                .on(ContainerCommand::Open { drop_id: 71 }),
-            ),
-            ClientCommand::Container(
-                Stamp {
-                    session_id: 4,
-                    created: Instant::now(),
-                }
-                .on(ContainerCommand::Close { drop_id: 5 }),
-            ),
+            ClientCommand::Container(Stamp::now(4).on(ContainerCommand::Open { drop_id: 71 })),
+            ClientCommand::Container(Stamp::now(4).on(ContainerCommand::Close { drop_id: 5 })),
         ] {
             assert_eq!(
                 outbox.send(&world, command),
@@ -942,17 +933,11 @@ mod tests {
         let outbox = Outbox::new(Some(queue));
         let world = admitted(vec![Capability::Casting, Capability::Talking]);
         let cast = || {
-            ClientCommand::Casting(
-                Stamp {
-                    session_id: 4,
-                    created: Instant::now(),
-                }
-                .on(CastCommand::Spell {
-                    gem: 0,
-                    spell_id: 1,
-                    target_id: 7,
-                }),
-            )
+            ClientCommand::Casting(Stamp::now(4).on(CastCommand::Spell {
+                gem: 0,
+                spell_id: 1,
+                target_id: 7,
+            }))
         };
         outbox.set_spell_ready(false);
         assert_eq!(outbox.send(&world, cast()), Err(Refusal::SpellData));
@@ -994,17 +979,11 @@ mod tests {
         let outbox = Outbox::new(Some(queue));
         outbox.set_spell_ready(false);
         let cast = || {
-            ClientCommand::Casting(
-                Stamp {
-                    session_id: 4,
-                    created: Instant::now(),
-                }
-                .on(CastCommand::Spell {
-                    gem: 0,
-                    spell_id: 1,
-                    target_id: 7,
-                }),
-            )
+            ClientCommand::Casting(Stamp::now(4).on(CastCommand::Spell {
+                gem: 0,
+                spell_id: 1,
+                target_id: 7,
+            }))
         };
         assert_eq!(
             outbox.send(&ClientWorld::default(), cast()),
@@ -1028,10 +1007,10 @@ mod tests {
         let (queue, received) = std::sync::mpsc::sync_channel(1);
         let outbox = Outbox::new(Some(queue));
         let world = admitted(vec![Capability::Talking]);
-        let jump = |stamp: Stamp| ClientCommand::Jump {
-            session_id: stamp.session_id,
-            posture: eq_client_core::JumpPosture::Keep,
-            created: stamp.created,
+        let jump = |stamp: Stamp| {
+            ClientCommand::Posture(stamp.on(PostureCommand::Jump {
+                posture: eq_client_core::JumpPosture::Keep,
+            }))
         };
         assert_eq!(
             outbox.post(&world, jump),
