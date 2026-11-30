@@ -20,7 +20,7 @@ impl ClientWorld {
     /// The current received server dialog, if still open at this time.
     #[must_use]
     pub fn popup(&self, now: std::time::Instant) -> Option<&crate::popups::PopupOffer> {
-        self.popup.as_ref().filter(|offer| {
+        self.popup.open().filter(|offer| {
             self.accepts_reply(offer.session_id) && offer.expires_at.is_none_or(|until| now < until)
         })
     }

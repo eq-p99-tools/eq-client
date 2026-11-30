@@ -566,13 +566,8 @@ impl ClientWorld {
         };
         match event {
             PopupAnswer::Closed { serial } => {
-                if self.connected
-                    && self
-                        .popup
-                        .as_ref()
-                        .is_some_and(|offer| offer.serial == *serial)
-                {
-                    self.popup = None;
+                if self.connected {
+                    self.popup.close(*serial);
                 }
             }
         }

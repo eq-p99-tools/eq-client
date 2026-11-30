@@ -30,6 +30,7 @@ mod motions;
 mod notice;
 mod p99_gems;
 mod pet_buffs;
+mod popup;
 mod raid;
 mod read;
 mod spell_impact;
@@ -378,8 +379,8 @@ pub struct ClientWorld {
     /// The questions that wait for the player's consent, and the session's
     /// last word on them.
     consents: consents::Consents,
-    popup: Option<crate::popups::PopupOffer>,
-    popup_serial: u64,
+    /// The server's dialog that is open, and the last one's serial.
+    popup: popup::Popup,
     player_inspection: Option<crate::inspection::PlayerInspection>,
     /// The chat server channels the character is on, in slot order, as the
     /// chat server's last list named them; kept across zones until the link
@@ -882,9 +883,8 @@ impl ClientWorld {
                 }
             }
             WorldEvent::PopupOpened(offer) => {
-                if self.in_world() && self.accepts_reply(offer.session_id) && offer.serial > self.popup_serial {
-                    self.popup_serial = offer.serial;
-                    self.popup = Some(offer.clone());
+                if self.in_world() && self.accepts_reply(offer.session_id) && self.popup.is_new(offer) {
+                    self.popup.offer(offer);
                 } else {
                     news.ignored = true;
                 }
@@ -1840,7 +1840,7 @@ impl ClientWorld {
         self.motion = None;
         self.reading = None;
         self.consents.withdraw();
-        self.popup = None;
+        self.popup.withdraw();
         self.player_inspection = None;
         self.reset_guild(reason);
         if reason != Reset::Died {
@@ -1965,7 +1965,7 @@ impl ClientWorld {
         self.last_local_pad = None;
         self.pending_local_pad = None;
         self.reading = None;
-        self.popup_serial = 0;
+        self.popup.forget_serial();
         self.combining = None;
         self.groups.forget();
         self.guild.forget();
