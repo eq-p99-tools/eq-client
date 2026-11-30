@@ -836,6 +836,35 @@ impl Particles {
     }
 }
 
+/// Registers the spell effects: their particles load between the daylight
+/// and the sounds as the world is received, and they are drawn between the
+/// characters' animation and the sounds.
+pub(crate) struct SpellEffectsPlugin;
+
+impl Plugin for SpellEffectsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            load.after(crate::daylight::update)
+                .before(crate::sounds::load)
+                .in_set(crate::Stage::Receive),
+        )
+        .add_systems(
+            Update,
+            (
+                update,
+                ambient::update,
+                actor::pose_equipment,
+                actor::update,
+            )
+                .chain()
+                .after(crate::character::animate)
+                .before(crate::sounds::update)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

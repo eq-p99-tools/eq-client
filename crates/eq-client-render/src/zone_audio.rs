@@ -840,6 +840,22 @@ fn font(state: &mut Font, path: Option<&Path>) -> Option<Arc<SoundFont>> {
     }
 }
 
+/// Registers the zone's music and emitters, between the sounds and the
+/// target's marker.
+pub(crate) struct ZoneAudioPlugin;
+
+impl Plugin for ZoneAudioPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            update
+                .after(crate::sounds::update)
+                .before(crate::target::marker::update)
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

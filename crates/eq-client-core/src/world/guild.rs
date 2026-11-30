@@ -91,7 +91,7 @@ impl ClientWorld {
         &self,
         audience: crate::corpses::ConsentAudience,
     ) -> Option<bool> {
-        self.corpse_auto_consent[audience.index()]
+        self.auto_consent.reported(audience)
     }
 
     /// The preference last sent on this visit, which carries no server acknowledgement.
@@ -100,7 +100,7 @@ impl ClientWorld {
         &self,
         audience: crate::corpses::ConsentAudience,
     ) -> Option<bool> {
-        self.requested_auto_consent[audience.index()]
+        self.auto_consent.requested(audience)
     }
 
     /// `/played`'s fields from the latest Titanium profile, and when the

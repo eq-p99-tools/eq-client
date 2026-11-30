@@ -3110,29 +3110,30 @@ pub(super) fn input(
     // Read held intent before the pending/sample gates. This only selects a
     // display clock: it does not consume taps, end `moving`, or send a stop.
     controls.prepare_translation_restore(online.world());
-    let release_safe = controls.visual.is_some()
-        && controls.release_sample
-        && focused
-        && !controls.stun_active
-        && standing
-        && !flying
-        && !swimming
-        && !shoreline_active
-        && controls.following.is_none()
-        && !controls.melee.driving()
-        && !keys.script_routing()
-        && controls.riding.is_none()
-        && controls.boat.is_none()
-        && controls.visual_boat.is_none()
-        && controls.jump.is_none()
-        && controls.crouch.is_none()
-        && scripted_facing.is_none()
-        && mouse_aim.is_none_or(|yaw| yaw == 0.0)
-        && !aim.as_ref().is_some_and(|aim| aim.acquired)
-        && controls
+    let release_safe = frame::release_safe(frame::ReleaseFacts {
+        drawn: controls.visual.is_some(),
+        own_step: controls.release_sample,
+        focused,
+        stunned: controls.stun_active,
+        standing,
+        flying,
+        swimming,
+        shoreline: shoreline_active,
+        following: controls.following.is_some(),
+        melee_driving: controls.melee.driving(),
+        script_routing: keys.script_routing(),
+        riding: controls.riding.is_some(),
+        boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+        jumping: controls.jump.is_some(),
+        crouching: controls.crouch.is_some(),
+        script_faces: scripted_facing.is_some(),
+        mouse_turns: mouse_aim.is_some_and(|yaw| yaw != 0.0),
+        aim_acquired: aim.as_ref().is_some_and(|aim| aim.acquired),
+        airborne: controls
             .airborne
             .as_ref()
-            .is_none_or(|airborne| airborne.velocity() == 0.0 && airborne.peak().is_none());
+            .is_some_and(|airborne| airborne.velocity() != 0.0 || airborne.peak().is_some()),
+    });
     #[cfg(test)]
     let release_safe = release_safe && !controls.suppress_release_catchup;
     let released = release_safe
@@ -3263,45 +3264,50 @@ pub(super) fn input(
             .any(|key| keyboard.just_pressed(*key) && !keyboard.pressed(*key));
         // Losing keyboard ownership stops new input. The established wet
         // controller still observes idle frames and the body's passive sink.
-        let passive = !detached
-            && !stunned
-            && controls.speed.is_some()
-            && controls.floor_swim.active()
-            && intent.direction == Vec3::ZERO
-            && intent.turn == 0.;
-        let eligible = match online.world().generation() {
-            eq_client_core::GameDialect::Titanium => true,
-            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
-        } && (focused || passive)
-            && !between_frame_tap
-            && !at_line
-            && controls.jump.is_none()
-            && controls.crouch.is_none()
-            && frame_swim::supports(&controls, &intent, facing, pitch)
-            && standing
-            && swimming
-            && !flying
-            && !placement_blocked
-            && controls.pad.is_none()
-            && controls.riding.is_none()
-            && controls.boat.is_none()
-            && controls.visual_boat.is_none()
-            && !controls.stun_active
-            && !shoreline_active
-            && controls
+        let passive = frame::passive_swim(frame::PassiveSwimFacts {
+            detached,
+            stunned,
+            granted: controls.speed.is_some(),
+            active: controls.floor_swim.active(),
+            idle: intent.direction == Vec3::ZERO && intent.turn == 0.,
+        });
+        let eligible = frame::swim_frame(frame::SwimFrameFacts {
+            read: match online.world().generation() {
+                eq_client_core::GameDialect::Titanium => true,
+                eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+            },
+            focused,
+            passive,
+            tapped_between: between_frame_tap,
+            at_line,
+            jumping: controls.jump.is_some(),
+            crouching: controls.crouch.is_some(),
+            supported: frame_swim::supports(&controls, &intent, facing, pitch),
+            standing,
+            swimming,
+            flying,
+            placement_blocked,
+            pad: controls.pad.is_some(),
+            riding: controls.riding.is_some(),
+            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            stunned: controls.stun_active,
+            shoreline: shoreline_active,
+            straddling: controls
                 .straddle
-                .is_none_or(|(_, latest)| controls.speeds() == latest)
-            && controls.following.is_none()
-            && !keys.script_routing()
+                .is_some_and(|(_, latest)| controls.speeds() != latest),
+            following: controls.following.is_some(),
+            script_routing: keys.script_routing(),
             // A scripted face uses the achieved, rate-limited heading above.
             // Keep replaying those frames from the established wet state.
-            && (scripted_facing.is_none() || (controls.floor_swim.active() && guided_script_turn))
-            && !held.held(Act::Jump)
-            && !held.held(Act::Duck)
-            && controls.water_jump.is_none()
-            && controls.surface_hop_applied.is_none()
-            && controls.ground.current.is_none()
-            && !controls.movement_options.fly;
+            script_faces: scripted_facing.is_some()
+                && !(controls.floor_swim.active() && guided_script_turn),
+            jump_key: held.held(Act::Jump),
+            duck_key: held.held(Act::Duck),
+            water_jump: controls.water_jump.is_some(),
+            surface_hop: controls.surface_hop_applied.is_some(),
+            ground_frame: controls.ground.current.is_some(),
+            fly_option: controls.movement_options.fly,
+        });
         #[cfg(test)]
         let eligible = eligible && !controls.suppress_floor_swim;
         if frame_swim::input(
@@ -3533,12 +3539,13 @@ pub(super) fn input(
         controls.held = Some(Held::Withdrawn);
         return;
     }
-    let boat = if placement_blocked || flying || swimming {
-        None
-    } else {
+    let carried = frame::follows_carriers(placement_blocked, flying, swimming);
+    let boat = if carried {
         controls
             .boat
             .and_then(|riding| riding.carried(online.world().carriers(), now))
+    } else {
+        None
     };
     if boat.is_none() {
         controls.boat = None;
@@ -3551,23 +3558,22 @@ pub(super) fn input(
     // since, however long the frame took, as the program's floor sweep
     // stands its rider on it each frame; one that sank leaves them to fall
     // at once (read R1).
-    let ride = if placement_blocked || flying || swimming {
-        Ride::default()
-    } else {
+    let ride = if carried {
         ride(
             lifts.as_deref(),
             online.world().doors(),
             controls.riding.map(|(door, at, _)| (door, at)),
             now,
         )
+    } else {
+        Ride::default()
     };
     let (origin, feet) = (origin + Vec3::Y * ride.rise, feet + Vec3::Y * ride.rise);
-    let surface_world = if !placement_blocked
-        && !flying
-        && !swimming
-        && options.options.qol.on(Fix::JesusMode)
-        && online.world().can(Capability::GameplayDepartures)
-    {
+    let surface_world = if frame::walks_on_liquid(
+        carried,
+        options.options.qol.on(Fix::JesusMode),
+        online.world().can(Capability::GameplayDepartures),
+    ) {
         world.with_liquid_support(feet, body.height)
     } else {
         None
@@ -3575,10 +3581,10 @@ pub(super) fn input(
     let world = surface_world.as_ref().unwrap_or(world);
     // A door that moved into the body, such as a lift landing around a
     // player beside it, does not hold them in (recording checklist 6.439).
-    let released_world = if placement_blocked || flying {
-        None
-    } else {
+    let released_world = if frame::releases_doors(placement_blocked, flying) {
         world.releasing_overlapped_doors(feet, body.height)
+    } else {
+        None
     };
     let world = released_world.as_ref().unwrap_or(world);
     if !placement_blocked && let Some(player) = online.world().player() {

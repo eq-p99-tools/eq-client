@@ -912,6 +912,20 @@ pub(super) fn create_material(
     })
 }
 
+/// Registers the animated terrain and object textures' frames.
+pub(crate) struct AnimationPlugin;
+
+impl Plugin for AnimationPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (animate_terrain, animate_objects)
+                .chain()
+                .in_set(crate::Stage::Present),
+        );
+    }
+}
+
 #[cfg(test)]
 mod terrain_tests {
     use super::*;

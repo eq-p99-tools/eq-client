@@ -4,8 +4,8 @@
 //! so an answer to an earlier admission changes nothing and is marked
 //! ignored.
 use super::{
-    Changes, ClientWorld, DuelNotice, MotionGrant, Notice, OwnDeath, Party, Reply, Reset,
-    STUN_SAVED_COLOUR, SpellCatalog,
+    Changes, ClientWorld, DuelNotice, MotionGrant, Notice, Party, Reply, Reset, STUN_SAVED_COLOUR,
+    SpellCatalog,
 };
 use eq_network_game::abilities::AbilityAnswer;
 use eq_network_game::alternate_advancement::AdvancementAnswer;
@@ -122,7 +122,7 @@ impl ClientWorld {
         };
         match event {
             CorpseAnswer::AutoConsentSent { audience, enabled } => {
-                self.requested_auto_consent[audience.index()] = Some(*enabled);
+                self.auto_consent.sent(*audience, *enabled);
                 news.notices.push(Notice::CorpseAutoConsentRequested {
                     audience: *audience,
                     enabled: *enabled,
@@ -329,7 +329,8 @@ impl ClientWorld {
                     string_id: *string_id,
                     arguments,
                     common_alternate: self
-                        .language_zero_selector
+                        .rules
+                        .language_zero_selector()
                         .map(crate::rules::LanguageZeroSelector::alternate_name),
                 });
             }
@@ -534,19 +535,25 @@ impl ClientWorld {
         };
         match event {
             ControlAnswer::Stun { revision, state } => {
-                self.project_stun(*revision, *state, news);
+                self.control.project_stun(*revision, *state, news);
             }
             ControlAnswer::Unconscious {
                 revision,
                 unconscious,
                 basis,
             } => {
-                self.project_unconscious(*revision, *unconscious, *basis, news);
+                // Its echo never revives a dead player.
+                if self.dying.dead() || !self.generation.models_unconscious() {
+                    news.ignored = true;
+                } else {
+                    self.control
+                        .project_unconscious(*revision, *unconscious, *basis, news);
+                }
             }
             // The program's own stun roll was saved by a stun resist (read
             // R49-50; 6.646): its line, in colour 10.
             ControlAnswer::StunSaved { string_id } => {
-                if self.connected && self.death.is_none() {
+                if self.connected && !self.dying.dead() {
                     news.notices.push(Notice::ServerString {
                         id: *string_id,
                         arguments: Vec::new(),
@@ -840,7 +847,7 @@ impl ClientWorld {
                 created,
                 basis,
             } => {
-                if self.connected && self.death.is_none() {
+                if self.connected && !self.dying.dead() {
                     news.swim = Some((*position, *created, *basis));
                 } else {
                     news.ignored = true;
@@ -955,12 +962,11 @@ impl ClientWorld {
         };
         match event {
             ZoningAnswer::DeathBind => {
-                if self.death.is_some() {
+                if self.dying.dead() {
                     return;
                 }
-                self.death = Some(OwnDeath::BindTransfer { since: now });
+                self.dying.bind_transfer(now);
                 self.own_health(0);
-                self.bled_out = None;
                 self.zone.trade.exchange = None;
                 // The reset's own changes are the whole of this update's.
                 *news = self.reset(Reset::Died);

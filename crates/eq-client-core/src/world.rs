@@ -10,13 +10,17 @@
 mod abilities;
 mod admission;
 mod answers;
+mod assist;
 mod belongings;
 mod camping;
 mod casting;
 mod changes;
+mod channels;
 mod character;
 mod consents;
 mod control;
+mod corpse_consent;
+mod dying;
 mod gem_timing;
 mod group;
 mod guild;
@@ -25,14 +29,17 @@ mod inventory_moves;
 mod items;
 mod landings;
 mod link;
+mod login;
 mod melody;
 mod motions;
 mod notice;
 mod p99_gems;
 mod pet_buffs;
+mod place;
 mod popup;
 mod raid;
 mod read;
+mod ruleset;
 mod spell_impact;
 mod spells;
 mod target;
@@ -71,21 +78,6 @@ use crate::{
     inventory::Inventory,
 };
 use std::{collections::BTreeMap, time::Instant};
-
-/// Own lifecycle knowledge; bind-only knowledge never manufactures packet details.
-enum OwnDeath {
-    Reported { details: Death, since: Instant },
-    BindTransfer { since: Instant },
-}
-
-/// The posture owner's interpreted control and its optional accepted HP
-/// basis. A new server report invalidates the basis without waking anyone.
-#[derive(Clone, Copy, Debug)]
-struct OwnConsciousness {
-    revision: u64,
-    unconscious: bool,
-    basis: Option<crate::control::HitPointBasis>,
-}
 
 /// The characters the world server offered to play.
 #[derive(Clone, Debug, PartialEq)]
@@ -241,16 +233,6 @@ enum NpcConsider {
     ClassicLevel,
 }
 
-/// The chat server link as the session told it.
-#[derive(Clone, Copy, Debug, Default)]
-struct ChatLinkState {
-    /// How many times a link has taken the login, so the autojoin goes once
-    /// for each (read R49-12 c, checklist 6.616).
-    logins: u64,
-    /// Whether a link has taken the login and not ended since.
-    up: bool,
-}
-
 /// What the server has told the client, kept by one writer. Its fields go
 /// in order of how long they last: the connection's, the admission's, the
 /// character's, and the zone's, which leaving the zone forgets in one step.
@@ -284,29 +266,20 @@ pub struct ClientWorld {
     guild: guild::Guild,
     /// Whether looted coins are shared with the group, once known.
     auto_split: Option<bool>,
-    /// Last corpse auto-consent settings received from the server.
-    corpse_auto_consent: [Option<bool>; 3],
-    /// Requests sent in the current admission, independent of confirmation.
-    requested_auto_consent: [Option<bool>; 3],
+    /// Corpse auto-consent: the server profile's settings, and what the
+    /// player asked for since.
+    auto_consent: corpse_consent::AutoConsent,
     /// `/played`'s fields from the latest Titanium profile, and when it
     /// came (checklist 6.490b).
     played: Option<(crate::played::PlayedTime, Instant)>,
     /// The primary bind point's zone, as this admission's profile said it
     /// (checklist 6.524).
     bound_in: Option<u16>,
-    /// The login server's worlds, until the chosen world lists characters.
-    servers: Option<ServerList>,
-    characters: Option<CharacterList>,
-    /// The world's answers to the player's character creations, counted, and
-    /// the last of them.
-    creation: Option<Creation>,
-    name_suggestion: Option<NameSuggestion>,
-    name_generator: Option<bool>,
-    /// Whether the world turns the petition window on (Titanium's
-    /// log-server byte), for [`eq_network_game::reports::petition_form`].
-    petition_window: Option<bool>,
-    /// The world's expansion mask, when it reported one.
-    expansions: Option<crate::rules::Expansions>,
+    /// The login server's worlds, the world server's characters, and its
+    /// answers to a character or a name the player asked for.
+    login: login::Login,
+    /// The world's own rules, which stay with it across admissions.
+    rules: ruleset::Ruleset,
     /// The last revision given to a spawn, which never repeats.
     revision: u64,
     /// The last count given to a spawn's motion, which never repeats.
@@ -323,11 +296,9 @@ pub struct ClientWorld {
     liquid_hazards: LiquidHazardInputs,
     alternate_advancement: crate::alternate_advancement::State,
     point_purchases: crate::purchases::State,
-    /// The session's interpreted stun state and latest revision; None is
-    /// unknown/unconfigured, not proof of clear control.
-    own_stun: Option<(u64, crate::control::StunState)>,
-    /// The posture owner's accepted HP basis and admission-scoped control.
-    own_unconscious: Option<OwnConsciousness>,
+    /// The player's own stun and unconsciousness, as the session and the
+    /// posture owner said them.
+    control: control::Control,
     /// Latest local worker policy feedback, never a server movement ACK.
     movement_options_result: Option<(u64, Result<crate::movement::MovementOptions, String>)>,
     /// What the admission lets the player do.
@@ -335,43 +306,14 @@ pub struct ClientWorld {
     /// What the admission leaves to the player, which they may do once they
     /// turn it on.
     choices: Vec<crate::Capability>,
-    zone_name: String,
-    /// The zone's number, as the server gave it at entry.
-    zone_number: Option<u16>,
-    far_clip: Option<f32>,
-    /// The zone header's minimum clip, once this admission's header came.
-    min_clip: Option<f32>,
-    /// The world's player-versus-player ruleset, by the server's number, as
-    /// its rules last said: 0 until they say. The Titanium program keeps it
-    /// from its start, whatever zone or character follows (0x4a4cd5).
-    pvp_rule: u32,
-    /// The received world setting choosing language zero's installed name.
-    /// Like the world's other rules it survives zone/character admission,
-    /// and a new session's restart clears it to unknown.
-    language_zero_selector: Option<crate::rules::LanguageZeroSelector>,
-    /// Whether the world turns on the program's listener garble: Titanium's
-    /// log-server word at 16, or `EQMac`'s `gibberish` at the same place
-    /// (reads R49-4 (c), R49-4m). Kept like the other rules.
-    listener_garble: Option<bool>,
-    /// The zone header's gravity, once this admission's header came.
-    zone_gravity: Option<f32>,
-    /// The zone header's top (`max_z`) and lowest height (its underworld),
-    /// once this admission's header came.
-    zone_heights: Option<crate::ZoneHeights>,
-    /// The zone header's classic model scale flag, as it came; None until
-    /// this admission's header comes, and where the generation has none.
-    classic_model_scale_flag: Option<u32>,
+    /// The admission's zone, and what its header said.
+    place: place::Place,
     /// The spell action flag that says a spell landed on its target, as the
     /// admission says for its server type; None records no landings.
     spell_landing_flag: Option<u8>,
-    death: Option<OwnDeath>,
-    /// The HP at or below which the server takes the player as dead, where
-    /// it leaves that death to the client's own report; the session names
-    /// it only where it can count what the player's items add.
-    death_threshold: Option<i32>,
-    /// The player's HP, with what their items add, when the server's last
-    /// report said they bled out, until a front end reports it.
-    bled_out: Option<i64>,
+    /// The player's own death, the HP at which the server takes them as
+    /// dead, and a bleed-out not yet reported.
+    dying: dying::Dying,
     pending_transfer: Option<ZoneOffer>,
     same_zone_relocation: Option<(u64, crate::SameZoneRelocation)>,
     last_local_pad: Option<crate::LocalPadCrossing>,
@@ -382,12 +324,8 @@ pub struct ClientWorld {
     /// The server's dialog that is open, and the last one's serial.
     popup: popup::Popup,
     player_inspection: Option<crate::inspection::PlayerInspection>,
-    /// The chat server channels the character is on, in slot order, as the
-    /// chat server's last list named them; kept across zones until the link
-    /// ends or the character leaves the world.
-    chat_channels: Vec<String>,
-    /// The chat server link's logins taken, and whether one is up.
-    chat_link: ChatLinkState,
+    /// The chat server's channels the character is on, and its link.
+    channels: channels::Channels,
     /// The book or note open to read.
     reading: Option<crate::books::BookText>,
     /// The tradeskill container whose combine waits for the server.
@@ -395,12 +333,10 @@ pub struct ClientWorld {
     /// The player's group, its invitation and a join on the way.
     groups: group::Groups,
     /// The target the server's answer to an assist names, until the player
-    /// takes it.
-    assisted: Option<u16>,
-    /// How many assist answers have named a target, wrapping, and the last
-    /// one named: a front end that starts auto attack on an answer
-    /// (`AttackOnAssist`, read R49-8 d) sees each once.
-    assist_answer: (u32, Option<u16>),
+    /// takes it, and the count of such answers: a front end that starts
+    /// auto attack on an answer (`AttackOnAssist`, read R49-8 d) sees each
+    /// once.
+    assist: assist::Assist,
     /// The player's raid, its invitation and the raid news on the way.
     raids: raid::Raids,
     /// Item definitions the server sent for inspection.
@@ -471,7 +407,7 @@ impl ClientWorld {
                 let mut changes = self.connection(link.connected(), link.ended());
                 changes.notices.push(Notice::Connection {
                     link: *link,
-                    dead: self.death.is_some(),
+                    dead: self.dying.dead(),
                 });
                 changes
             }
@@ -547,10 +483,7 @@ impl ClientWorld {
     /// The player asked to play on a world of the login server's list, by
     /// its place; the list waits for the login server's answer.
     pub fn ask_server(&mut self, index: usize) {
-        if let Some(list) = self.servers.as_mut() {
-            list.asked = Some(index);
-            list.refused = None;
-        }
+        self.login.ask_server(index);
     }
 
     /// Forgets everything the servers said, for a new session: only the
@@ -643,7 +576,7 @@ impl ClientWorld {
     /// The target the server's answer to the player's assist names, taken
     /// once: a front end targets it as the player would.
     pub fn take_assisted(&mut self) -> Option<u16> {
-        self.assisted.take()
+        self.assist.take()
     }
 
     /// How many assist answers have named a target, wrapping, and the
@@ -651,14 +584,14 @@ impl ClientWorld {
     /// it takes nothing.
     #[must_use]
     pub const fn assist_answer(&self) -> (u32, Option<u16>) {
-        self.assist_answer
+        self.assist.answer()
     }
 
     /// The player's HP, with what their items add, when the server's last
     /// report said they bled out, taken once: a front end reports it to the
     /// session (`eq_client_core::control::VitalsCommand::BledOut`).
     pub fn take_bled_out(&mut self) -> Option<i64> {
-        self.bled_out.take()
+        self.dying.take_bled_out()
     }
 
     /// Dismisses the exact prompt whose answer the front end queued.
@@ -684,21 +617,21 @@ impl ClientWorld {
     /// The chat server channels the character is on, in slot order: the
     /// first is `/1`.
     pub fn chat_channels(&self) -> &[String] {
-        &self.chat_channels
+        self.channels.joined()
     }
 
     /// How many times a chat server link has taken the login: a change says
     /// a link has just come up.
     #[must_use]
     pub const fn chat_links_up(&self) -> u64 {
-        self.chat_link.logins
+        self.channels.logins()
     }
 
     /// Whether a chat server link is up: it has taken the login and not
     /// ended since.
     #[must_use]
     pub const fn chat_link_up(&self) -> bool {
-        self.chat_link.up
+        self.channels.up()
     }
 
     /// Puts away the received equipment report.
@@ -859,7 +792,7 @@ impl ClientWorld {
                 return self.died(death, now);
             }
             WorldEvent::ZoningAnswer(answer) => self.zoning_answer(answer, news, now),
-            WorldEvent::DeathThreshold(threshold) => self.death_threshold = Some(*threshold),
+            WorldEvent::DeathThreshold(threshold) => self.dying.threshold(*threshold),
             WorldEvent::ZoneTransfer(offer) => return self.transfer(offer),
             WorldEvent::SameZoneRelocated(relocation) => {
                 self.same_zone_relocated(*relocation, now, news);
@@ -923,25 +856,14 @@ impl ClientWorld {
 
             // The world's own rules stay with it across admissions.
             WorldEvent::Rules(rules) => {
-                self.pvp_rule = rules.pvp;
-                if let Some(selector) = rules.language_zero_selector
-                    && self.language_zero_selector != Some(selector)
-                {
-                    self.language_zero_selector = Some(selector);
+                if self.rules.apply(rules) {
                     self.skills_revision = self.skills_revision.wrapping_add(1);
-                }
-                if let Some(enabled) = rules.name_generator { self.name_generator = Some(enabled); }
-                if let Some(on) = rules.petition_window {
-                    self.petition_window = Some(on);
-                }
-                if let Some(on) = rules.listener_garble.or(rules.gibberish) {
-                    self.listener_garble = Some(on);
                 }
             }
             WorldEvent::NameSuggestion { selection_id, request_id, name } => {
-                self.name_suggestion = Some(NameSuggestion { selection_id: *selection_id, request_id: *request_id, name: name.clone() });
+                self.login.suggested(*selection_id, *request_id, name.clone());
             }
-            WorldEvent::Expansions(expansions) => self.expansions = Some(*expansions),
+            WorldEvent::Expansions(expansions) => self.rules.expansions_reported(*expansions),
 
             // Nothing here shows the world's other rules, its chat server,
             // a zone it says is down, or the rest of the zone header. Nor
@@ -1253,8 +1175,7 @@ impl ClientWorld {
             WorldEvent::AutoSplit(on) => self.auto_split = Some(*on),
             WorldEvent::PurchaseAnswer(answer) => self.purchase_answer(answer, news),
             WorldEvent::CorpseAutoConsent(reported) => {
-                self.corpse_auto_consent = *reported;
-                self.requested_auto_consent = [None; 3];
+                self.auto_consent.report(*reported);
             }
             WorldEvent::CorpseAnswer(answer) => self.corpse_answer(answer, news),
             // The bind point's zone, as each zone-in's profile says it: the
@@ -1292,25 +1213,16 @@ impl ClientWorld {
             // Dice nearby, the server's answer to an assist, and a roll,
             // emote or assist the session would not send.
             WorldEvent::Roll(roll) => news.notices.push(Notice::Roll(roll.clone())),
-            WorldEvent::Assisted(answer) => {
-                self.assisted = answer.target;
-                if answer.target.is_some() {
-                    self.assist_answer = (self.assist_answer.0.wrapping_add(1), answer.target);
-                }
-            }
+            WorldEvent::Assisted(answer) => self.assist.apply(answer.target),
             // The chat server's channels (recording checklist 6.509).
-            WorldEvent::Channel(event) => self.channel_event(event, news),
-            WorldEvent::ChannelLink(link) => match link {
-                eq_network_game::chat_server::ChannelLink::Up => {
-                    self.chat_link.logins = self.chat_link.logins.wrapping_add(1);
-                    self.chat_link.up = true;
-                }
-                eq_network_game::chat_server::ChannelLink::Lost { .. } => {
-                    self.chat_link.up = false;
-                    self.chat_channels.clear();
-                    news.notices.push(Notice::Channel(ChannelLine::Lost));
-                }
-            },
+            WorldEvent::Channel(event) => {
+                news.notices
+                    .extend(self.channels.apply(event).map(Notice::Channel));
+            }
+            WorldEvent::ChannelLink(link) => {
+                news.notices
+                    .extend(self.channels.link(*link).map(Notice::Channel));
+            }
             WorldEvent::SocialAnswer(answer) => self.social_answer(answer, news),
 
             // Food and drink: the session eats and drinks for the player.
@@ -1507,7 +1419,7 @@ impl ClientWorld {
                 self.buff(update, now, news);
             }
             WorldEvent::BuffCancellation(update) => {
-                if self.accepts_reply(update.session_id) && self.death.is_none() {
+                if self.accepts_reply(update.session_id) && !self.dying.dead() {
                     self.buffs.cancellation_news(update.clone());
                     news.notices.push(Notice::BuffCancellation(update.clone()));
                 } else { news.ignored = true; }
@@ -1542,7 +1454,7 @@ impl ClientWorld {
             .player
             .as_ref()
             .is_some_and(|player| u32::from(player.spawn_id) == death.spawn_id);
-        let already_dead = own && self.death.is_some();
+        let already_dead = own && self.dying.dead();
         // Who died and who killed them, named before the corpse takes its
         // name; a death of no one the player knows says nothing.
         let slain = if already_dead {
@@ -1574,11 +1486,7 @@ impl ClientWorld {
             Changes::default()
         } else {
             self.own_health(0);
-            self.death = Some(OwnDeath::Reported {
-                details: death.clone(),
-                since: self.death_since().unwrap_or(now),
-            });
-            self.bled_out = None;
+            self.dying.reported(death, now);
             // The server closes a window the player dies with.
             self.zone.trade.exchange = None;
             if already_dead {
@@ -1754,51 +1662,6 @@ impl ClientWorld {
             })
     }
 
-    /// Keeps the chat server's list of joined channels, and tells the rest
-    /// as lines. The server's text is untrusted: its item links are read as
-    /// any chat's, and it prints through the ordinary chat path.
-    fn channel_event(
-        &mut self,
-        event: &eq_network_game::chat_server::ChannelEvent,
-        news: &mut Changes,
-    ) {
-        use eq_network_game::chat_server::ChannelEvent;
-        let line = match event {
-            ChannelEvent::Joined { channels } => {
-                self.chat_channels.clone_from(channels);
-                return;
-            }
-            ChannelEvent::Message {
-                channel,
-                sender,
-                text,
-            } => ChannelLine::Message {
-                slot: self
-                    .chat_channels
-                    .iter()
-                    .position(|joined| joined.eq_ignore_ascii_case(channel))
-                    .map(|index| index + 1),
-                channel: plain(channel),
-                sender: plain(sender),
-                text: eq_network_game::chat::message(text.as_bytes(), false).into(),
-            },
-            ChannelEvent::Notice { text } => {
-                ChannelLine::Notice(eq_network_game::chat::message(text.as_bytes(), false).into())
-            }
-            ChannelEvent::MemberJoined { channel, name } => ChannelLine::Member {
-                channel: plain(channel),
-                name: plain(name),
-                joined: true,
-            },
-            ChannelEvent::MemberLeft { channel, name } => ChannelLine::Member {
-                channel: plain(channel),
-                name: plain(name),
-                joined: false,
-            },
-        };
-        news.notices.push(Notice::Channel(line));
-    }
-
     /// Forgets what the reason makes stale, and says so.
     fn reset(&mut self, reason: Reset) -> Changes {
         self.zone.line_zones.staged = false;
@@ -1883,8 +1746,7 @@ impl ClientWorld {
                 self.player = None;
                 self.connected = false;
                 // A camp ends the chat server link.
-                self.chat_channels.clear();
-                self.chat_link.up = false;
+                self.channels.ended();
             }
             Reset::Lost {
                 ended,
@@ -1920,12 +1782,10 @@ impl ClientWorld {
             self.alternate_advancement = crate::alternate_advancement::State::default();
             self.point_purchases = crate::purchases::State::default();
             self.spell_book = None;
-            self.servers = None;
-            self.characters = None;
+            self.login.forget_lists();
             self.pending_transfer = None;
             self.inventory = Inventory::default();
-            self.chat_channels.clear();
-            self.chat_link.up = false;
+            self.channels.ended();
             self.forget_zone();
         }
     }
@@ -1957,7 +1817,7 @@ impl ClientWorld {
         self.alternate_advancement = crate::alternate_advancement::State::default();
         self.point_purchases = crate::purchases::State::default();
         self.liquid_hazards = LiquidHazardInputs::default();
-        self.characters = None;
+        self.login.forget_characters();
         self.consents.forget_refusal();
         self.items = ItemCache::default();
         self.pending_transfer = None;
@@ -1970,17 +1830,13 @@ impl ClientWorld {
         self.groups.forget();
         self.guild.forget();
         self.auto_split = None;
-        self.corpse_auto_consent = [None; 3];
-        self.requested_auto_consent = [None; 3];
+        self.auto_consent.forget();
         self.played = None;
         self.bound_in = None;
-        self.assisted = None;
+        self.assist.withdraw();
         self.raids.forget();
-        self.death = None;
-        self.own_stun = None;
-        self.own_unconscious = None;
-        self.death_threshold = None;
-        self.bled_out = None;
+        self.dying.forget();
+        self.control.forget();
         self.forget_zone();
     }
 
@@ -1993,13 +1849,6 @@ impl ClientWorld {
 
 #[cfg(test)]
 mod tests;
-
-/// A name the chat server sent, a channel's or a player's, as plain text:
-/// without control characters, the item link marker among them, so that it
-/// prints as words and can start no link.
-fn plain(name: &str) -> String {
-    name.chars().filter(|c| !c.is_control()).collect()
-}
 
 /// The colour the Titanium program prints a stun save's line in (0x1679,
 /// 0x2375; read R49-50).

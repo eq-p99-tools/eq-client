@@ -363,7 +363,7 @@ impl ClientWorld {
                         listing: spawn.listing,
                     }),
             )
-            .filter(|player| player.matches(filter, &self.zone_name))
+            .filter(|player| player.matches(filter, self.place.name()))
             .collect();
         players.sort_by(|first, second| first.name.cmp(&second.name));
         players
