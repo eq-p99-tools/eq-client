@@ -227,9 +227,7 @@ impl ClientWorld {
             self.vitals.reported_hp = Some(report);
             self.vitals.local_hp_damage = 0;
             self.vitals.local_hp_base = None;
-            if let Some(control) = &mut self.own_unconscious {
-                control.basis = None;
-            }
+            self.control.withdraw_basis();
             self.refresh_item_hp();
             self.show_hp();
             self.bleed_out_news();
@@ -248,13 +246,8 @@ impl ClientWorld {
     /// rule too, and refuses a report it rules out.
     fn bleed_out_news(&mut self) {
         let current = self.counted_hit_points();
-        self.bled_out = current.filter(|current| {
-            self.death.is_none()
-                && self.can(crate::Capability::BleedingOut)
-                && self
-                    .death_threshold
-                    .is_some_and(|threshold| *current <= i64::from(threshold))
-        });
+        let reports = self.can(crate::Capability::BleedingOut);
+        self.dying.hp_reported(current, reports);
     }
 
     /// Notes the player's health.

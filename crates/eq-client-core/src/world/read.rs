@@ -189,13 +189,13 @@ impl ClientWorld {
     /// characters.
     #[must_use]
     pub const fn servers(&self) -> Option<&ServerList> {
-        self.servers.as_ref()
+        self.login.servers()
     }
 
     /// The characters the world server offered, until one enters the world.
     #[must_use]
     pub const fn characters(&self) -> Option<&CharacterList> {
-        self.characters.as_ref()
+        self.login.characters()
     }
 
     /// Expansions the world lets this account use; unknown until reported.
@@ -205,7 +205,7 @@ impl ClientWorld {
 
     /// Last name suggestion, scoped to a frontend request.
     pub const fn name_suggestion(&self) -> Option<&super::NameSuggestion> {
-        self.name_suggestion.as_ref()
+        self.login.name_suggestion()
     }
 
     /// How the generation's program takes `/petition` in this world: as
@@ -227,7 +227,7 @@ impl ClientWorld {
     /// The world's last answer to a character the player asked for.
     #[must_use]
     pub const fn creation(&self) -> Option<&super::Creation> {
-        self.creation.as_ref()
+        self.login.creation()
     }
 
     /// What the admission lets the player do: a front end greys out or hides
@@ -282,20 +282,14 @@ impl ClientWorld {
     /// unknown/unconfigured semantics; charm, roots and death are separate.
     #[must_use]
     pub const fn stun_state(&self) -> Option<crate::control::StunState> {
-        match self.own_stun {
-            Some((_, state)) => Some(state),
-            None => None,
-        }
+        self.control.stun_state()
     }
 
     /// The latest stun transition revision, including expiry. Consumers can
     /// withdraw queued intent even when a complete stun crossed one frame.
     #[must_use]
     pub const fn stun_revision(&self) -> Option<u64> {
-        match self.own_stun {
-            Some((revision, _)) => Some(revision),
-            None => None,
-        }
+        self.control.stun_revision()
     }
 
     /// Whether a verified own stun is active. False is not proof of known
@@ -312,9 +306,7 @@ impl ClientWorld {
     #[must_use]
     pub fn is_unconscious(&self) -> bool {
         !self.is_dead()
-            && (self
-                .own_unconscious
-                .is_some_and(|control| control.unconscious)
+            && (self.control.unconscious()
                 || self
                     .hit_point_basis()
                     .and_then(crate::control::HitPointBasis::current)
@@ -325,7 +317,7 @@ impl ClientWorld {
     /// report or equipment count. It does not acknowledge any server action.
     #[must_use]
     pub fn accepted_hit_point_basis(&self) -> Option<crate::control::HitPointBasis> {
-        self.own_unconscious.and_then(|control| control.basis)
+        self.control.accepted_basis()
     }
 
     /// A full received HP count ready for Titanium's posture owner. Missing
@@ -447,17 +439,14 @@ impl ClientWorld {
     /// A death-only bind transfer supplies lifecycle knowledge without details.
     #[must_use]
     pub const fn death(&self) -> Option<&Death> {
-        match self.death.as_ref() {
-            Some(super::OwnDeath::Reported { details, .. }) => Some(details),
-            _ => None,
-        }
+        self.dying.details()
     }
 
     /// Whether the session established death from a death event or a death-only
     /// bind transfer. This never implies any killer or corpse details.
     #[must_use]
     pub const fn is_dead(&self) -> bool {
-        self.death.is_some()
+        self.dying.dead()
     }
 
     /// Latest admission-scoped feedback from the local movement worker. Success
@@ -473,19 +462,14 @@ impl ClientWorld {
     /// death animation. This does not establish a corpse in the entity map.
     #[must_use]
     pub const fn death_since(&self) -> Option<std::time::Instant> {
-        match self.death {
-            Some(
-                super::OwnDeath::Reported { since, .. } | super::OwnDeath::BindTransfer { since },
-            ) => Some(since),
-            None => None,
-        }
+        self.dying.since()
     }
 
     /// The player's HP, with what their items add, when the server's last
     /// report said they bled out and no front end has reported it yet.
     #[must_use]
     pub const fn bled_out(&self) -> Option<i64> {
-        self.bled_out
+        self.dying.bled_out()
     }
 
     /// The transfer the server offered, until it is answered.
@@ -868,7 +852,7 @@ impl ClientWorld {
     /// server reported, with what equipped items add when it leaves that out.
     #[must_use]
     pub fn hit_points(&self) -> Option<(u32, u32)> {
-        self.vitals.hit_points(self.death.is_some())
+        self.vitals.hit_points(self.dying.dead())
     }
 
     /// Titanium's signed own-HP gauge, separate from the text's clamped HP
@@ -1118,7 +1102,7 @@ impl ClientWorld {
     pub const fn in_world(&self) -> bool {
         self.connected
             && self.session_id.is_some()
-            && self.death.is_none()
+            && !self.dying.dead()
             && self.pending_transfer.is_none()
     }
 

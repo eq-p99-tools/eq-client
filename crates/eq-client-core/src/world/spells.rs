@@ -27,7 +27,7 @@ impl ClientWorld {
         if let Some(book) = self.spell_book.as_mut() {
             book.apply(update);
         }
-        let active = self.connected && self.death.is_none();
+        let active = self.connected && !self.dying.dead();
         let other = match (self.generation, update) {
             (crate::GameDialect::Titanium, SpellUpdate::Interrupted { caster_id, .. }) => {
                 InterruptPrint::TitaniumOther(self.other_caster(*caster_id))
@@ -106,7 +106,7 @@ impl ClientWorld {
         now: Instant,
         changes: &mut Changes,
     ) {
-        if self.connected && self.death.is_none() {
+        if self.connected && !self.dying.dead() {
             if let Some((gem, spell)) = gem.zip(spell_id)
                 && self.player.as_ref().is_some_and(|player| {
                     player.memorized_spells.get(usize::from(gem)) == Some(&Some(spell))
@@ -124,7 +124,7 @@ impl ClientWorld {
 
     /// Ends the worker's local wait for the matching pending request.
     pub(super) fn cast_request_unconfirmed(&mut self, spell_id: u32, changes: &mut Changes) {
-        if self.connected && self.death.is_none() && self.casting.pending == Some(spell_id) {
+        if self.connected && !self.dying.dead() && self.casting.pending == Some(spell_id) {
             self.casting.pending = None;
         } else {
             changes.ignored = true;
@@ -133,7 +133,7 @@ impl ClientWorld {
 
     /// Keeps the worker's request context for the following own start.
     pub(super) fn cast_late_begin(&mut self, requested_spell: u32, changes: &mut Changes) {
-        if self.connected && self.death.is_none() && self.casting.pending.is_none() {
+        if self.connected && !self.dying.dead() && self.casting.pending.is_none() {
             self.casting.late_begin(requested_spell);
         } else {
             changes.ignored = true;
@@ -145,7 +145,7 @@ impl ClientWorld {
         let Some(own_id) = self.player.as_ref().map(|player| player.spawn_id) else {
             return false;
         };
-        if !self.connected || self.death.is_some() || !self.casting.release_hold(spell_id) {
+        if !self.connected || self.dying.dead() || !self.casting.release_hold(spell_id) {
             return false;
         }
         if self
@@ -163,7 +163,7 @@ impl ClientWorld {
     pub(super) fn song_stop_unconfirmed(&mut self, spell_id: Option<u32>, changes: &mut Changes) {
         let applies = match spell_id {
             Some(spell_id) => self.release_cast_hold(spell_id),
-            None => self.connected && self.death.is_none(),
+            None => self.connected && !self.dying.dead(),
         };
         if applies {
             changes.notices.push(Notice::SongStopUnconfirmed {
@@ -181,7 +181,7 @@ impl ClientWorld {
         (reason, string_id): (&str, Option<u32>),
         changes: &mut Changes,
     ) {
-        if self.connected && self.death.is_none() {
+        if self.connected && !self.dying.dead() {
             changes.notices.push(Notice::CastRefused {
                 spell_id,
                 reason: reason.to_owned(),

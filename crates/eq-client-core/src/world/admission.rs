@@ -1,9 +1,7 @@
 //! News about the session's course: the worlds and characters on offer,
 //! admissions, the motion the session allows, transfers between zones, and
 //! camping.
-use super::{
-    Changes, CharacterList, ClientWorld, MotionGrant, Moved, Notice, Reset, ServerList, Vitals,
-};
+use super::{Changes, ClientWorld, MotionGrant, Moved, Notice, Reset, Vitals};
 use crate::{
     CampStatus, Capability, CharacterChoice, PlayerState, WorldPosition, ZoneOffer, ZoneRejection,
     servers::{ServerChoice, ServerRefusal},
@@ -19,12 +17,7 @@ impl ClientWorld {
         servers: &[ServerChoice],
         changes: &mut Changes,
     ) {
-        self.servers = Some(ServerList {
-            selection_id,
-            servers: servers.to_vec(),
-            asked: None,
-            refused: None,
-        });
+        self.login.servers_offered(selection_id, servers);
         changes.servers = true;
     }
 
@@ -36,13 +29,10 @@ impl ClientWorld {
         refusal: &ServerRefusal,
         changes: &mut Changes,
     ) {
-        match self.servers.as_mut() {
-            Some(list) if list.selection_id == selection_id => {
-                list.asked = None;
-                list.refused = Some(refusal.clone());
-                changes.servers = true;
-            }
-            _ => changes.ignored = true,
+        if self.login.server_refused(selection_id, refusal) {
+            changes.servers = true;
+        } else {
+            changes.ignored = true;
         }
     }
 
@@ -50,34 +40,21 @@ impl ClientWorld {
     /// server's list is done with.
     pub(super) fn offered(
         &mut self,
-        (connection_id, selection_id): (u64, u64),
+        offer: (u64, u64),
         characters: &[CharacterChoice],
-        (creation, deletion): (
+        rules: (
             Option<crate::creation::Rules>,
             Option<crate::deletion::Rules>,
         ),
         changes: &mut Changes,
     ) {
-        if connection_id == 0
-            || self.characters.as_ref().is_some_and(|list| {
-                connection_id < list.connection_id
-                    || (connection_id == list.connection_id && selection_id <= list.selection_id)
-            })
-        {
+        if !self.login.characters_offered(offer, characters, rules) {
             changes.ignored = true;
             return;
         }
         // A character list is a fresh character-selection boundary, including
         // one reached without a camp-completion event.
         self.guild.forget();
-        self.servers = None;
-        self.characters = Some(CharacterList {
-            connection_id,
-            selection_id,
-            characters: characters.to_vec(),
-            creation,
-            deletion,
-        });
         changes.characters = true;
     }
 
@@ -89,12 +66,7 @@ impl ClientWorld {
         outcome: crate::creation::CreationOutcome,
         changes: &mut Changes,
     ) {
-        let count = self.creation.as_ref().map_or(0, |last| last.count) + 1;
-        self.creation = Some(super::Creation {
-            count,
-            name: name.to_owned(),
-            outcome,
-        });
+        self.login.created(name, outcome);
         if outcome != crate::creation::CreationOutcome::Created {
             changes.notices.push(Notice::CreationRefused {
                 name: name.to_owned(),
@@ -204,7 +176,7 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         match self.player.as_mut() {
-            Some(player) if self.connected && self.death.is_none() => {
+            Some(player) if self.connected && !self.dying.dead() => {
                 player.position = position;
                 changes.moved = Some(Moved {
                     created,
@@ -229,7 +201,7 @@ impl ClientWorld {
     /// The server refused the transfer the player asked for.
     pub(super) fn transfer_refused(&mut self, reason: ZoneRejection, changes: &mut Changes) {
         self.pending_transfer = None;
-        self.connected = self.death.is_none();
+        self.connected = !self.dying.dead();
         changes.notices.push(Notice::TransferRefused(reason));
     }
 
