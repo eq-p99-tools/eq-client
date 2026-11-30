@@ -826,7 +826,7 @@ pub(super) fn reconcile(
 mod tests {
     use super::*;
     use eq_client_core::stamp::Stamp;
-    use eq_network_game::stamp::Stamped;
+    use eq_client_core::stamp::Stamped;
 
     fn model_with_radius(radius: Option<f32>) -> Model {
         Model {
@@ -949,16 +949,24 @@ mod tests {
             .insert_resource(crate::outbox::Outbox::new(Some(sender)))
             .add_systems(Update, report_radii);
         app.update();
-        let expected = |radius| {
-            ClientCommand::Door(Stamp::now(3).on(DoorCommand::Radii {
-                radii: vec![DoorRadius {
-                    door_id: 0,
-                    model: "TEST".into(),
-                    radius,
-                }],
-            }))
+        // A stamp's time is the moment of the report, so the admission and
+        // the radii are compared.
+        let heard = |receiver: &std::sync::mpsc::Receiver<ClientCommand>| {
+            let ClientCommand::Door(Stamped { stamp, command }) = receiver.try_recv().unwrap()
+            else {
+                panic!("expected the door radii");
+            };
+            (stamp.session_id, command)
         };
-        assert_eq!(receiver.try_recv().unwrap(), expected(12.0));
+        let expected = |radius| {
+            let radii = vec![DoorRadius {
+                door_id: 0,
+                model: "TEST".into(),
+                radius,
+            }];
+            (3, DoorCommand::Radii { radii })
+        };
+        assert_eq!(heard(&receiver), expected(12.0));
         // Once for a list that doesn't change.
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -968,7 +976,7 @@ mod tests {
             .0
             .insert("TEST".into(), model_with_radius(Some(10.0)));
         app.update();
-        assert_eq!(receiver.try_recv().unwrap(), expected(15.0));
+        assert_eq!(heard(&receiver), expected(15.0));
     }
     #[test]
     fn door_collision_follows_the_visible_hinge_pose() {

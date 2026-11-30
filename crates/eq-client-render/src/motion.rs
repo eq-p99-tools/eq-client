@@ -6363,12 +6363,12 @@ fn turn_toward(current: f32, desired: f32, limit: f32) -> f32 {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         movement::{Liquid, Liquids, RunSpeedMultiplier},
         options::Level,
     };
     use eq_client_core::{stamp::Stamp, targets::TargetCommand};
-    use eq_network_game::stamp::Stamped;
 
     #[test]
     #[allow(
@@ -15392,19 +15392,26 @@ pub(super) mod tests {
         controls.airborne = Some(AirborneController::default());
         controls.climb_sent = None;
         app.update();
-        let climb = |feet: f32, size: f32| {
-            ClientCommand::Motion(Stamp::now(11).on(MotionCommand::ClimbReach {
-                per_step: eq_client_assets::falls::TITANIUM.walk_climb(
-                    eq_client_assets::falls::EdgeBody {
-                        race: 1,
-                        stand_height: feet,
-                        size,
-                        lifted: true,
-                    },
-                ),
-            }))
+        // A stamp's time is the moment of the report, so the admission and
+        // the reach are compared.
+        let heard = |receiver: &mpsc::Receiver<ClientCommand>| {
+            let ClientCommand::Motion(Stamped { stamp, command }) = receiver.try_recv().unwrap()
+            else {
+                panic!("expected the climb reach");
+            };
+            (stamp.session_id, command)
         };
-        assert_eq!(receiver.try_recv().ok(), Some(climb(3.0, 6.0)));
+        let climb = |feet: f32, size: f32| {
+            let per_step =
+                eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
+                    race: 1,
+                    stand_height: feet,
+                    size,
+                    lifted: true,
+                });
+            (11, MotionCommand::ClimbReach { per_step })
+        };
+        assert_eq!(heard(&receiver), climb(3.0, 6.0));
         // Once is enough while the body stays the same.
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -15413,7 +15420,7 @@ pub(super) mod tests {
         let mut body = bodies.single_mut(app.world_mut()).unwrap();
         (body.feet_offset, body.size) = (1.875, 3.0);
         app.update();
-        assert_eq!(receiver.try_recv().ok(), Some(climb(1.875, 3.0)));
+        assert_eq!(heard(&receiver), climb(1.875, 3.0));
     }
 
     #[test]

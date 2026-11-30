@@ -102,8 +102,8 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::stamp::Stamp;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{ClientCommand, WorldEvent};
-    use eq_network_game::stamp::Stamped;
     use std::sync::mpsc::Receiver;
 
     /// An app with the seat, a player (spawn 7) admitted in session 9, and

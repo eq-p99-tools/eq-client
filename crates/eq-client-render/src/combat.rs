@@ -762,7 +762,7 @@ mod spell_impact_tests;
 mod tests {
     use super::*;
     use eq_client_core::stamp::Stamp;
-    use eq_network_game::stamp::Stamped;
+    use eq_client_core::stamp::Stamped;
 
     fn table() -> Messages {
         Messages::parse(

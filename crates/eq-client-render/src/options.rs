@@ -498,7 +498,7 @@ fn tell_filters(
 #[cfg(test)]
 mod tests {
     use eq_client_core::movement::MotionCommand;
-    use eq_network_game::stamp::Stamped;
+    use eq_client_core::stamp::Stamped;
     #[test]
     fn a_forced_setting_stays_on_over_a_saved_choice() {
         use eq_client_core::qol::Fix;
@@ -805,6 +805,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(directory);
     }
 
+    /// The admission and the meal choice of the next command sent: a
+    /// stamp's time is the moment it was told, so it is not compared.
+    fn meal(rx: &std::sync::mpsc::Receiver<eq_client_core::ClientCommand>) -> (u64, AutoEat) {
+        let eq_client_core::ClientCommand::Food(Stamped {
+            stamp,
+            command: FoodCommand::AutoEat { auto_eat },
+        }) = rx.try_recv().unwrap()
+        else {
+            panic!("expected a meal choice");
+        };
+        (stamp.session_id, auto_eat)
+    }
+
     fn meal_admission(app: &mut App, session_id: u64, meals: bool) {
         use eq_client_core::{Capability, WorldEvent};
         let mut online = OnlineState::new(true);
@@ -831,7 +844,7 @@ mod tests {
 
     #[test]
     fn meal_preferences_wait_for_support_and_survive_admission_changes() {
-        use eq_client_core::{ClientCommand, qol::Fix};
+        use eq_client_core::qol::Fix;
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let mut app = crate::testing::app();
         let mut options = Options::default();
@@ -854,12 +867,7 @@ mod tests {
         );
         meal_admission(&mut app, 2, true);
         app.update();
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            ClientCommand::Food(Stamp::now(2).on(FoodCommand::AutoEat {
-                auto_eat: AutoEat::Anything
-            }))
-        );
+        assert_eq!(meal(&rx), (2, AutoEat::Anything));
         app.update();
         assert!(
             rx.try_recv().is_err(),
@@ -870,12 +878,7 @@ mod tests {
             .options
             .set(Toggle::Qol(Fix::SkipModifiedFood), true);
         app.update();
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            ClientCommand::Food(Stamp::now(2).on(FoodCommand::AutoEat {
-                auto_eat: AutoEat::Plain
-            }))
-        );
+        assert_eq!(meal(&rx), (2, AutoEat::Plain));
         meal_admission(&mut app, 3, false);
         app.update();
         assert!(rx.try_recv().is_err());
@@ -904,12 +907,7 @@ mod tests {
         assert_eq!(app.world().resource::<OptionsState>().told, None);
         rx.try_recv().unwrap();
         app.update();
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            ClientCommand::Food(Stamp::now(4).on(FoodCommand::AutoEat {
-                auto_eat: AutoEat::Plain
-            }))
-        );
+        assert_eq!(meal(&rx), (4, AutoEat::Plain));
     }
 
     #[test]
@@ -927,14 +925,12 @@ mod tests {
         let helm = |receiver: &std::sync::mpsc::Receiver<ClientCommand>| {
             receiver
                 .try_iter()
-                .filter(|command| {
-                    matches!(
-                        command,
-                        ClientCommand::Setting(Stamped {
-                            command: SettingCommand::ShowHelm { .. },
-                            ..
-                        })
-                    )
+                .filter_map(|command| match command {
+                    ClientCommand::Setting(Stamped {
+                        stamp,
+                        command: command @ SettingCommand::ShowHelm { .. },
+                    }) => Some((stamp.session_id, command)),
+                    _ => None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -947,11 +943,11 @@ mod tests {
             .spawn((Interaction::None, OptionCheckbox(Toggle::ShowHelm)))
             .id();
         crate::clicks::testing::click(&mut app, checkbox);
+        // A stamp's time is the moment of the click, so the admission and
+        // the choice are compared.
         assert_eq!(
             helm(&receiver),
-            [ClientCommand::Setting(
-                Stamp::now(1).on(SettingCommand::ShowHelm { show: !shown })
-            )]
+            [(1, SettingCommand::ShowHelm { show: !shown })]
         );
         // Told once.
         app.update();
