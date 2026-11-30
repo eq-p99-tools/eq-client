@@ -220,5 +220,20 @@ fn answer(
     }
 }
 
+/// Which corpses are hidden, without the system that hides them.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<HiddenCorpses>();
+}
+
+/// Registers `/hidecorpses`: its answer, and the hidden corpses it keeps.
+pub(crate) struct CorpsesPlugin;
+
+impl Plugin for CorpsesPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(Update, run.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests;

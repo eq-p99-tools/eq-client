@@ -273,6 +273,22 @@ pub(crate) fn buttons(
     }
 }
 
+/// Registers the give window: it opens before its frame is drawn, and its
+/// buttons act.
+pub(crate) struct GivePlugin;
+
+impl Plugin for GivePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                (buttons, inspect_theirs).in_set(crate::Slot::Buttons),
+                window.in_set(crate::Slot::Opening),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

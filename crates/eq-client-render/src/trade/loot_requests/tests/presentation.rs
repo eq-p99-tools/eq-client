@@ -3,6 +3,7 @@ mod range;
 use super::*;
 use crate::{outbox::Outbox, skinned::Skinned, trade::Panel, windows::WindowId};
 use eq_client_core::{Coins, GameDialect, inventory::InventoryUpdate, loot::LootResponse};
+use eq_client_core::{loot::LootCommand, stamp::Stamped};
 
 fn host(skinned: bool, dialect: GameDialect) -> Host {
     let mut host = Host::new();
@@ -103,7 +104,10 @@ fn loot_grant_pending_escape_leaves_an_unrelated_visible_popup_first() {
             .reset_all();
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(host.world().loot().is_none());
     }
@@ -149,7 +153,10 @@ fn loot_grant_pending_escape_never_answers_or_closes_an_unrelated_server_dialog(
         );
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(host.commands.try_recv().is_err());
         assert!(host.app.world().get_entity(dialog).is_ok());
@@ -242,7 +249,10 @@ fn loot_grant_reopening_another_corpse_waits_for_its_own_answer() {
         assert_eq!(frames(&mut host).len(), 1);
         assert!(matches!(
             host.click(Action::EndLoot),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert_eq!(frames(&mut host), Vec::<Entity>::new());
         let mut corpse = crate::online::testing::pet(10, 7);
@@ -265,7 +275,10 @@ fn loot_grant_reopening_another_corpse_waits_for_its_own_answer() {
             .reset_all();
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::Loot { corpse_id: 10, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::Open { corpse_id: 10, .. },
+                ..
+            })
         ));
         assert_eq!(frames(&mut host), Vec::<Entity>::new());
         host.hear(WorldEvent::Loot(LootUpdate::Listed { corpse_id: 9 }));
@@ -306,7 +319,10 @@ fn loot_grant_pending_escape_cancels_without_a_frame_or_a_late_reopen() {
         );
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(host.world().loot().is_none());
         assert_eq!(frames(&mut host), Vec::<Entity>::new());
@@ -336,7 +352,10 @@ fn loot_grant_empty_automatic_loot_waits_for_listing_before_closing() {
         host.hear(WorldEvent::Loot(LootUpdate::Listed { corpse_id: 9 }));
         assert!(matches!(
             host.commands.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(host.world().loot().is_none());
         assert_eq!(frames(&mut host), Vec::<Entity>::new());
@@ -365,7 +384,10 @@ fn loot_grant_failed_close_preserves_the_frame_and_a_new_close_can_end_it() {
         crate::clicks::testing::click(&mut host.app, button);
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            ClientCommand::EndLoot { corpse_id: 9, .. }
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::End { corpse_id: 9, .. },
+                ..
+            })
         ));
         assert!(host.world().loot().is_none());
         assert_eq!(frames(&mut host), Vec::<Entity>::new());

@@ -5,9 +5,11 @@ use crate::{
     outbox::Outbox,
 };
 use bevy::ui::RelativeCursorPosition;
+use eq_client_core::SpellbookCommand;
 use eq_client_core::{
     ClientCommand, PlayerState, SpellUpdate, WorldEvent, WorldPosition, world::ClientWorld,
 };
+use eq_client_core::{group::GroupCommand, stamp::Stamp, stamp::Stamped};
 
 #[test]
 fn fallback_hp_fill_uses_the_signed_purple_scale_and_restores_normal_tint() {
@@ -161,11 +163,14 @@ fn a_gem_clicked_with_a_spell_from_the_book_memorizes_it_instead_of_casting() {
     crate::clicks::testing::click(&mut app, gem);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::MemorizeSpell {
-            gem: 0,
-            spell_id: 74,
+        ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Memorize {
+                gem: 0,
+                spell_id: 74,
+                ..
+            },
             ..
-        }
+        })
     ));
     assert!(rx.try_recv().is_err());
     assert!(
@@ -576,7 +581,10 @@ fn a_hotbuttons_camp_and_group_kinds_send_what_their_buttons_send() {
     tap(&mut app, KeyCode::Digit3);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::Disband { session_id: 7 }
+        ClientCommand::Group(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: GroupCommand::Disband
+        })
     ));
     assert!(rx.try_recv().is_err());
 }
@@ -884,11 +892,14 @@ fn right_click_does_not_forget_an_empty_or_replaced_gem() {
     right(&mut app, Some(gem), false);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::ForgetSpell {
-            gem: 0,
-            spell_id: 74,
+        ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Forget {
+                gem: 0,
+                spell_id: 74,
+                ..
+            },
             ..
-        }
+        })
     ));
     right(&mut app, Some(gem), true);
     right(&mut app, Some(gem), false);
@@ -1004,7 +1015,10 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     forget(&mut app);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::ForgetSpell { spell_id: 73, .. }
+        ClientCommand::Spellbook(Stamped {
+            command: SpellbookCommand::Forget { spell_id: 73, .. },
+            ..
+        })
     ));
     // The book holds one edit until its answer; this one is refused, so the
     // gem keeps its spell for the steps below.
@@ -1106,12 +1120,14 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     forget(&mut app);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::ForgetSpell {
-            session_id: 7,
-            gem: 0,
-            spell_id: 73,
-            ..
-        }
+        ClientCommand::Spellbook(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: SpellbookCommand::Forget {
+                gem: 0,
+                spell_id: 73,
+                ..
+            }
+        })
     ));
     assert_eq!(world(&app).player().unwrap().memorized_spells[0], Some(73));
     app.world_mut()

@@ -7,6 +7,7 @@ use bevy::{
     input::{ButtonState, mouse::MouseButtonInput, touch::Touches},
     ui::{UiStack, UiSystems, ui_focus_system, update::propagate_ui_target_cameras},
 };
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 
 #[derive(Default, Resource)]
 struct Recorded {
@@ -467,11 +468,14 @@ fn a_native_right_release_cannot_complete_a_cancelled_script_gem_click() {
         }
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::ForgetSpell {
-                gem: 0,
-                spell_id: 73,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Forget {
+                    gem: 0,
+                    spell_id: 73,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         assert!(rx.try_recv().is_err());
     }

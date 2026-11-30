@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::testing;
 use eq_client_core::{ClientCommand, SpawnKind};
+use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -155,11 +156,10 @@ fn loot_uses_only_selected_corpses_ignores_words_and_does_not_toggle_or_bulk_loo
         app.update();
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Loot {
-                session_id: 9,
-                corpse_id: 42,
-                ..
-            })
+            Ok(ClientCommand::Looting(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: LootCommand::Open { corpse_id: 42, .. }
+            }))
         ));
         line(&mut app, "/loot", true).unwrap();
         app.update();

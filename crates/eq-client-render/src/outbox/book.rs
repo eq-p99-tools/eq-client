@@ -1,6 +1,7 @@
 //! Local arbitration for the worker's untagged spellbook results.
 use super::Refusal;
 use eq_client_core::{BookActionStatus, ClientCommand, SpellUpdate, WorldEvent};
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -28,19 +29,34 @@ pub(super) enum Expected {
 impl Expected {
     pub(super) fn from_command(command: &ClientCommand) -> Option<Self> {
         Some(match *command {
-            ClientCommand::ForgetSpell { gem, spell_id, .. } => Self::Forget(gem, spell_id),
-            ClientCommand::MemorizeSpell { gem, spell_id, .. } => Self::Slot {
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Forget { gem, spell_id, .. },
+                ..
+            }) => Self::Forget(gem, spell_id),
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Memorize { gem, spell_id, .. },
+                ..
+            }) => Self::Slot {
                 slot: u32::from(gem),
                 spell: spell_id,
                 mode: 1,
             },
-            ClientCommand::ScribeSpell { slot, spell_id, .. } => Self::Slot {
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Scribe { slot, spell_id, .. },
+                ..
+            }) => Self::Slot {
                 slot: u32::from(slot),
                 spell: spell_id,
                 mode: 0,
             },
-            ClientCommand::DeleteSpell { slot, .. } => Self::Delete(slot),
-            ClientCommand::SwapSpell { from, to, .. } => Self::Swap(from, to),
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Delete { slot, .. },
+                ..
+            }) => Self::Delete(slot),
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Swap { from, to, .. },
+                ..
+            }) => Self::Swap(from, to),
             _ => return None,
         })
     }

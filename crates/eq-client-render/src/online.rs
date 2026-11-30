@@ -6,6 +6,7 @@ mod movement_reports;
 
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
+use eq_client_core::{SpellbookCommand, stamp::Stamp};
 use eq_client_core::{
     WorldEvent, WorldUpdate,
     world::{Changes, ClientWorld, Moved, NoSpells, Reply, Reset, SpellCatalog},
@@ -561,10 +562,13 @@ pub(super) fn poll_memorization(
     {
         outbox.tell(
             world,
-            eq_client_core::ClientCommand::PollSpellbook {
-                session_id,
-                created: now,
-            },
+            eq_client_core::ClientCommand::Spellbook(
+                Stamp {
+                    session_id,
+                    created: now,
+                }
+                .on(SpellbookCommand::Poll),
+            ),
         );
     }
 }
@@ -1850,6 +1854,7 @@ pub(crate) mod testing {
 mod tests {
     mod target_end;
     use super::*;
+    use eq_client_core::stamp::Stamped;
 
     #[test]
     fn memorization_polls_only_active_admitted_preparation_with_the_update_timestamp() {
@@ -1879,7 +1884,7 @@ mod tests {
         );
         poll_memorization(state.world(), &outbox, now);
         assert!(
-            matches!(sent.try_recv(), Ok(ClientCommand::PollSpellbook { session_id: 5, created }) if created == now)
+            matches!(sent.try_recv(), Ok(ClientCommand::Spellbook(Stamped { stamp: Stamp { session_id: 5, created }, command: SpellbookCommand::Poll })) if created == now)
         );
         testing::connect(&mut state, false);
         poll_memorization(state.world(), &outbox, now);
@@ -2013,11 +2018,11 @@ mod tests {
         testing::book(&mut state, SpellBook::default());
         let (sender, sent) = mpsc::sync_channel(4);
         let outbox = Outbox::new(Some(sender));
-        let forget = |stamp: crate::outbox::Stamp| ClientCommand::ForgetSpell {
-            session_id: stamp.session_id,
-            gem: 1,
-            spell_id: 42,
-            created: stamp.created,
+        let forget = |stamp: crate::outbox::Stamp| {
+            ClientCommand::Spellbook(stamp.on(SpellbookCommand::Forget {
+                gem: 1,
+                spell_id: 42,
+            }))
         };
         outbox.post(state.world(), forget).unwrap();
         sent.try_recv().unwrap();

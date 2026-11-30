@@ -3,6 +3,7 @@
 use crate::hud::action_bar::BookChange;
 use crate::theme::{self, Size};
 use bevy::prelude::*;
+use eq_client_core::{SpellbookCommand, stamp::Stamped};
 mod lines;
 mod scribe;
 pub(crate) mod search;
@@ -1115,13 +1116,11 @@ fn request_memorize(
         "The selected spell is no longer in the spellbook"
     );
     let receipt = outbox.post_book_edit(online.world(), |stamp| {
-        eq_client_core::ClientCommand::MemorizeSpell {
+        eq_client_core::ClientCommand::Spellbook(stamp.on(SpellbookCommand::Memorize {
             preparation: Some(memorization_inputs(online.world(), names, spell_id)),
-            session_id: stamp.session_id,
             gem,
             spell_id,
-            created: stamp.created,
-        }
+        }))
     })?;
     Ok((spell_id, receipt))
 }
@@ -1154,7 +1153,11 @@ fn request_scribe(
     let (state, outbox) = online.zip(outbox).context("Connect to scribe a scroll")?;
     let stamp = outbox.stamp(state.world())?;
     let command = prepare_scribe(online, book, Some(stamp), None, names)?;
-    let eq_client_core::ClientCommand::ScribeSpell { spell_id, .. } = command else {
+    let eq_client_core::ClientCommand::Spellbook(Stamped {
+        command: SpellbookCommand::Scribe { spell_id, .. },
+        ..
+    }) = command
+    else {
         anyhow::bail!("Scribe request was not a scribe");
     };
     let receipt = outbox.send_book_edit(state.world(), command)?;
@@ -1296,13 +1299,13 @@ fn prepare_scribe(
     let slot = u16::try_from(slot).map_err(|error| own(&error.to_string()))?;
     book.scribe_packet(inventory, inventory.revision(), slot, spell_id)
         .map_err(|error| own(&error.to_string()))?;
-    Ok(eq_client_core::ClientCommand::ScribeSpell {
-        session_id: stamp.session_id,
-        revision: inventory.revision(),
-        slot,
-        spell_id,
-        created: stamp.created,
-    })
+    Ok(eq_client_core::ClientCommand::Spellbook(stamp.on(
+        SpellbookCommand::Scribe {
+            revision: inventory.revision(),
+            slot,
+            spell_id,
+        },
+    )))
 }
 
 /// The Titanium program's own tests at the scribe press, in its order (R27,
@@ -1421,6 +1424,7 @@ mod tests {
     }
     use super::*;
     use bevy::window::PrimaryWindow;
+    use eq_client_core::stamp::Stamp;
 
     #[test]
     fn an_aliased_cast_result_releases_only_the_cast_fence() {
@@ -1584,7 +1588,7 @@ mod tests {
         let names = super::SpellNames::parse(&fields.join("^"));
         request_scribe(Some(&online), Some(&book), Some(&sender), &names).unwrap();
         assert!(
-            matches!(rx.try_recv().unwrap(), eq_client_core::ClientCommand::ScribeSpell { session_id: 7, slot: 0, spell_id: 73, revision, .. } if revision == before.revision())
+            matches!(rx.try_recv().unwrap(), eq_client_core::ClientCommand::Spellbook(Stamped { stamp: Stamp { session_id: 7, .. }, command: SpellbookCommand::Scribe { slot: 0, spell_id: 73, revision, .. } }) if revision == before.revision())
         );
         assert_eq!(online.world().inventory(), &before);
         crate::online::testing::connect(&mut online, false);
@@ -1765,12 +1769,14 @@ mod tests {
         click(&mut app, button(Action::Confirm));
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::DeleteSpell {
-                session_id: 7,
-                slot: 3,
-                spell_id: 42,
-                ..
-            }
+            eq_client_core::ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Delete {
+                    slot: 3,
+                    spell_id: 42,
+                    ..
+                }
+            })
         ));
         app.world_mut()
             .resource_mut::<crate::windows::Shown>()
@@ -2009,12 +2015,14 @@ mod tests {
         crate::clicks::testing::click(&mut app, gem);
         assert!(matches!(
             rx.try_recv().unwrap(),
-            eq_client_core::ClientCommand::MemorizeSpell {
-                session_id: 7,
-                gem: 2,
-                spell_id: 42,
-                ..
-            }
+            eq_client_core::ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Memorize {
+                    gem: 2,
+                    spell_id: 42,
+                    ..
+                }
+            })
         ));
         // A request sent says nothing until the server answers.
         assert_eq!(app.world().resource::<BookSelection>().message, "");
@@ -2061,12 +2069,14 @@ mod tests {
         crate::clicks::testing::click(&mut app, gem);
         assert!(matches!(
             rx.try_recv().unwrap(),
-            eq_client_core::ClientCommand::MemorizeSpell {
-                session_id: 7,
-                gem: 2,
-                spell_id: 42,
-                ..
-            }
+            eq_client_core::ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: SpellbookCommand::Memorize {
+                    gem: 2,
+                    spell_id: 42,
+                    ..
+                }
+            })
         ));
         {
             let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();

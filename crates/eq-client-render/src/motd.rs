@@ -51,5 +51,14 @@ pub(super) fn answers(
     }
 }
 
+/// Registers the answer to `/motd`.
+pub(crate) struct MotdPlugin;
+
+impl Plugin for MotdPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, answers.in_set(crate::Slot::Answers));
+    }
+}
+
 #[cfg(test)]
 mod tests;

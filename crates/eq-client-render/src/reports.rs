@@ -25,6 +25,8 @@
 //! they keep this client's own words.
 use super::chat::Said;
 use super::hud::messages::Messages;
+use bevy::prelude::{App, IntoScheduleConfigs, Plugin, Update};
+use eq_client_core::reports::ReportCommand;
 use eq_client_core::{
     Capability, ClientCommand, GameDialect,
     reports::{BugCategory, BugPlace, BugReport, BugTarget, PetitionForm},
@@ -305,17 +307,15 @@ pub(crate) fn place(world: &ClientWorld) -> Option<BugPlace> {
 /// The command a typed report sends, for this admission.
 fn command(asked: &Asked, world: &ClientWorld, stamp: crate::outbox::Stamp) -> ClientCommand {
     match asked {
-        Asked::Petition(words) | Asked::GuideHelp(words) => ClientCommand::SendPetition {
-            session_id: stamp.session_id,
-            text: words.clone(),
-            created: stamp.created,
-        },
-        Asked::Feedback(words) => ClientCommand::SendFeedback {
-            session_id: stamp.session_id,
+        Asked::Petition(words) | Asked::GuideHelp(words) => {
+            ClientCommand::Report(stamp.on(ReportCommand::Petition {
+                text: words.clone(),
+            }))
+        }
+        Asked::Feedback(words) => ClientCommand::Report(stamp.on(ReportCommand::Feedback {
             text: words.clone(),
             place: place(world),
-            created: stamp.created,
-        },
+        })),
         Asked::Bug(words) => {
             let (category, text) = category(words);
             let (category, text) = if text.is_empty() {
@@ -323,8 +323,7 @@ fn command(asked: &Asked, world: &ClientWorld, stamp: crate::outbox::Stamp) -> C
             } else {
                 (category, text)
             };
-            ClientCommand::ReportBug {
-                session_id: stamp.session_id,
+            ClientCommand::Report(stamp.on(ReportCommand::Bug {
                 report: BugReport {
                     category,
                     text: text.to_owned(),
@@ -342,15 +341,26 @@ fn command(asked: &Asked, world: &ClientWorld, stamp: crate::outbox::Stamp) -> C
                     crash: false,
                     character_flags: false,
                 },
-                created: stamp.created,
-            }
+            }))
         }
+    }
+}
+
+/// Registers the lines the report commands print. The report windows keep
+/// their place in the frame's listing, since they also read typing.
+pub(crate) struct ReportsPlugin;
+
+impl Plugin for ReportsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, say.in_set(crate::Slot::Answers));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::Stamp;
+    use eq_client_core::stamp::Stamped;
 
     #[test]
     fn typed_lines_name_their_report_and_keep_their_words() {
@@ -435,11 +445,14 @@ mod tests {
                 else {
                     panic!("expected a nonblank report: {generation:?}: {words}");
                 };
-                let ClientCommand::ReportBug {
-                    session_id,
-                    report,
-                    created,
-                } = *command
+                let ClientCommand::Report(Stamped {
+                    stamp:
+                        Stamp {
+                            session_id,
+                            created,
+                        },
+                    command: ReportCommand::Bug { report },
+                }) = *command
                 else {
                     panic!("expected a bug report");
                 };
@@ -452,7 +465,7 @@ mod tests {
             assert!(
                 matches!(answer(&Asked::Feedback("a note".into()), world, stamp),
                 Ok(Answer::Send(command, _)) if matches!(*command,
-                    ClientCommand::SendFeedback { ref text, .. } if text == "a note"))
+                    ClientCommand::Report(Stamped { command: ReportCommand::Feedback { ref text, .. }, .. }) if text == "a note"))
             );
         }
     }

@@ -9,6 +9,7 @@ use crate::{
     theme::{self, Size},
 };
 use bevy::prelude::*;
+use eq_client_core::loot::LootCommand;
 use eq_client_core::{ClientCommand, SpawnKind, inventory::InventoryItem, world::ClientWorld};
 
 use super::windows;
@@ -171,11 +172,7 @@ impl TradeState {
         outbox
             .send(
                 online.world(),
-                ClientCommand::Loot {
-                    session_id: stamp.session_id,
-                    corpse_id,
-                    created: stamp.created,
-                },
+                ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
             )
             .map_err(Refusal::text)?;
         online.open_loot(corpse_id);
@@ -854,14 +851,18 @@ pub(super) fn input(
                     && let Some(corpse_id) = corpse
                     && send(
                         online.world(),
-                        ClientCommand::LootItem {
-                            session_id,
-                            corpse_id,
-                            own_id,
-                            place,
-                            auto,
-                            created: now,
-                        },
+                        ClientCommand::Looting(
+                            Stamp {
+                                session_id,
+                                created: now,
+                            }
+                            .on(LootCommand::Take {
+                                corpse_id,
+                                own_id,
+                                place,
+                                auto,
+                            }),
+                        ),
                     )
                 {
                     window.pending = Some(PendingLoot::new(
@@ -888,10 +889,9 @@ pub(super) fn input(
                 if let Some(corpse_id) = corpse.filter(|_| trade.loot.is_some())
                     && send(
                         online.world(),
-                        ClientCommand::EndLoot {
-                            session_id,
-                            corpse_id,
-                        },
+                        ClientCommand::Looting(
+                            Stamp::now(session_id).on(LootCommand::End { corpse_id }),
+                        ),
                     )
                 {
                     online.close_loot();
@@ -1032,14 +1032,18 @@ pub(super) fn input(
         Some((corpse_id, Some(place), _)) => {
             if send(
                 online.world(),
-                ClientCommand::LootItem {
-                    session_id,
-                    corpse_id,
-                    own_id,
-                    place,
-                    auto: true,
-                    created: now,
-                },
+                ClientCommand::Looting(
+                    Stamp {
+                        session_id,
+                        created: now,
+                    }
+                    .on(LootCommand::Take {
+                        corpse_id,
+                        own_id,
+                        place,
+                        auto: true,
+                    }),
+                ),
             ) && let Some(window) = trade.loot.as_mut()
             {
                 window.pending = Some(PendingLoot::new(
@@ -1056,10 +1060,7 @@ pub(super) fn input(
         Some((corpse_id, None, false))
             if send(
                 online.world(),
-                ClientCommand::EndLoot {
-                    session_id,
-                    corpse_id,
-                },
+                ClientCommand::Looting(Stamp::now(session_id).on(LootCommand::End { corpse_id })),
             ) =>
         {
             online.close_loot();
@@ -1433,6 +1434,7 @@ fn button(parent: &mut ChildSpawnerCommands, action: Action, label: &str) {
 mod tests {
     use super::*;
     use eq_client_core::merchant::MerchantItem;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{loot::LootUpdate, merchant::MerchantUpdate};
     use std::collections::BTreeMap;
 
@@ -1579,7 +1581,10 @@ mod tests {
         crate::clicks::testing::click(&mut app, one);
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::LootItem { place: 0, .. })
+            Ok(ClientCommand::Looting(Stamped {
+                command: LootCommand::Take { place: 0, .. },
+                ..
+            }))
         ));
         assert_eq!(
             app.world()

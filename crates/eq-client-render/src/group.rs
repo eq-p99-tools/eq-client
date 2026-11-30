@@ -5,6 +5,7 @@
 use super::windows::{Shown, WindowId};
 use bevy::prelude::*;
 use eq_client_core::ClientCommand;
+use eq_client_core::{group::GroupCommand, stamp::Stamp};
 
 /// The group window's Follow button, shown while an invitation waits: it
 /// joins that group, as the official client's group-window buttons accept
@@ -33,11 +34,10 @@ pub(crate) fn joining(
     world: &eq_client_core::world::ClientWorld,
     session_id: u64,
 ) -> ClientCommand {
-    ClientCommand::FollowGroup {
-        session_id,
+    ClientCommand::Group(Stamp::now(session_id).on(GroupCommand::Follow {
         inviter: world.group_invitation().unwrap_or_default().to_owned(),
         invitation_id: world.group_invitation_id(),
-    }
+    }))
 }
 
 /// Opens the group window while the player is in a group or invited to one,
@@ -59,6 +59,16 @@ pub(super) fn window(
         shown.close(WindowId::Group);
     }
     *had = wanted;
+}
+
+/// Registers the group window: it opens with a group or an invitation, and
+/// Follow joins.
+pub(crate) struct GroupPlugin;
+
+impl Plugin for GroupPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (window, join).in_set(crate::Slot::Answers));
+    }
 }
 
 #[cfg(test)]

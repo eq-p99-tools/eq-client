@@ -231,6 +231,15 @@ pub(crate) fn fill(
     }
 }
 
+/// Registers the Skills window's list, filled while it shows.
+pub(crate) struct SkillsPlugin;
+
+impl Plugin for SkillsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, fill.in_set(crate::Slot::Fill));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

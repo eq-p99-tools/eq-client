@@ -330,5 +330,18 @@ pub(crate) fn away(
     }
 }
 
+/// Registers the spoken language: `/language`, then the tongue the outbox
+/// speaks, then the away reply.
+pub(crate) struct LanguagesPlugin;
+
+impl Plugin for LanguagesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (command, speak, away).chain().in_set(crate::Slot::Answers),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

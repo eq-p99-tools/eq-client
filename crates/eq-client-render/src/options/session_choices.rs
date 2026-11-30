@@ -3,6 +3,7 @@ use bevy::prelude::*;
 use eq_client_core::{
     Capability, ClientCommand, movement::MovementOptions, qol::Fix, world::ClientWorld,
 };
+use eq_client_core::{SpellbookCommand, stamp::Stamp};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -253,10 +254,9 @@ pub(crate) fn tell(
         && told.book != Some((session_id, memorize_without_sitting))
         && outbox.tell(
             world,
-            ClientCommand::SetBookOptions {
-                session_id,
+            ClientCommand::Spellbook(Stamp::now(session_id).on(SpellbookCommand::SetOptions {
                 memorize_without_sitting,
-            },
+            })),
         )
     {
         told.book = Some((session_id, memorize_without_sitting));
@@ -280,6 +280,7 @@ pub(crate) fn tell(
 mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{WorldEvent, WorldUpdate, ZoneOffer, ZoneRejection, options::Level};
     use std::sync::{Mutex, mpsc};
 
@@ -325,10 +326,13 @@ mod tests {
         // The queued speed choice must resolve before the next one is sent.
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            ClientCommand::SetBookOptions {
-                memorize_without_sitting: false,
+            ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::SetOptions {
+                    memorize_without_sitting: false,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -532,7 +536,11 @@ mod tests {
             assert_eq!(sync.next_id, 0, "no movement option submission attempted");
             assert!(!commands.try_iter().any(|command| matches!(
                 command,
-                ClientCommand::SetMovementOptions { .. } | ClientCommand::SetBookOptions { .. }
+                ClientCommand::SetMovementOptions { .. }
+                    | ClientCommand::Spellbook(Stamped {
+                        command: SpellbookCommand::SetOptions { .. },
+                        ..
+                    })
             )));
         };
         check_ordinary_policy(&app);

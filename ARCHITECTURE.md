@@ -146,16 +146,27 @@ group has in the listing. A new window therefore adds one plugin to
 `systems::features` and no line to the listing or to the resource list; a
 feature whose state the windows' tests need also lists its `state` function in
 `systems::FEATURE_STATE`. A system that must run before or after a named
-system keeps its place in the listing. The raid, reading, tracking, tradeskill
-and training windows register this way; the rest of the listing moves a
-feature at a time. A test builds the frame's schedule with every plugin, so an
-edge that contradicts the listing fails there.
+system keeps its place in the listing, or names that system from its plugin
+when it is the feature's only edge (`/fastdrop` runs before the ground drop it
+rules). Twenty-two features register this way: the chat's commands whose
+answers are their whole frame (`/who`, `/loc` and its kin, `/motd`, the report
+lines, `/fastdrop`, `/yell` and its kin, `/shield`, `/hidecorpses`, the chat
+channels, the spoken language, the contact lists, sharing and `/surname`) and
+the give, group, guild, raid, reading, skills, tracking, tradeskill and
+training windows. `systems::features` adds them in the order the listing held
+them. The rest of the listing moves a feature at a time; a feature with
+systems in an ordered chain waits until that chain has a slot of its own. A
+test builds the frame's schedule with every plugin, so an edge that
+contradicts the listing fails there.
 
 The decisions a movement frame makes before it reads a direction live in
 `eq-client-core::movement::frame` as functions of plain facts: whether the
-frame runs at all (`entry`) and the autorun latch after the frame's presses
-(`autorun`). `motion::input` gathers the facts and applies the verdict. The
-rest of that system moves the same way, a phase at a time.
+frame runs at all (`entry`), whose the movement keys are (`keys`), what the
+player's posture allows (`posture`), who steers (`steering`), the heading the
+mouse holds and the turn it owes the wire (`mouse_heading`, `mouse_turn`), and
+the autorun latch after the frame's presses (`autorun`). `motion::input`
+gathers the facts and applies the verdict. The rest of that system moves the
+same way, a phase at a time.
 
 `camera` owns attached/free view state. Detaching consumes movement input for the
 camera and clears character input, but does not suspend authoritative position

@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::{OnlineState, testing};
 use eq_client_core::{WorldEvent, world::SpellCatalog};
+use eq_client_core::{socials::SocialCommand, stamp::Stamp, stamp::Stamped};
 
 /// Spell data that knows one spell's effects: 500 summons a mount, 501
 /// doesn't.
@@ -162,10 +163,13 @@ fn the_answer_system_sends_once_and_says_the_line() {
     for (asked, expected) in [
         (
             Asked::Yell,
-            ClientCommand::YellForHelp {
-                session_id: 5,
-                created: std::time::Instant::now(),
-            },
+            ClientCommand::Social(
+                Stamp {
+                    session_id: 5,
+                    created: std::time::Instant::now(),
+                }
+                .on(SocialCommand::YellForHelp),
+            ),
         ),
         (
             Asked::StopCast,
@@ -224,10 +228,10 @@ fn a_plain_assist_takes_the_target_and_says_two_lines_without_one() {
     app.update();
     assert!(matches!(
         received.try_recv().unwrap(),
-        ClientCommand::Assist {
-            session_id: 5,
-            spawn_id: 9
-        }
+        ClientCommand::Social(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: SocialCommand::Assist { spawn_id: 9 }
+        })
     ));
 }
 
@@ -578,15 +582,18 @@ fn assist_with_a_name_takes_the_shortest_prefix_match_and_keeps_the_target() {
     assert_eq!(assist_with(&mut app, "FRI"), Vec::<String>::new());
     assert!(matches!(
         received.try_recv().unwrap(),
-        ClientCommand::Assist {
-            session_id: 5,
-            spawn_id: 21
-        }
+        ClientCommand::Social(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: SocialCommand::Assist { spawn_id: 21 }
+        })
     ));
     assert_eq!(assist_with(&mut app, "friendl"), Vec::<String>::new());
     assert!(matches!(
         received.try_recv().unwrap(),
-        ClientCommand::Assist { spawn_id: 20, .. }
+        ClientCommand::Social(Stamped {
+            command: SocialCommand::Assist { spawn_id: 20, .. },
+            ..
+        })
     ));
     // The assist doesn't change the target; its answer does.
     assert_eq!(

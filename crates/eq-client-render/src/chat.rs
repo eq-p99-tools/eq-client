@@ -11,12 +11,16 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
+use eq_client_core::corpses::CorpseCommand;
+use eq_client_core::listing::ListingCommand;
+use eq_client_core::socials::SocialCommand;
 use eq_client_core::{
     ClientCommand, GameDialect, ItemLink, OutboundChat,
     chat::{Arrival, ChannelName, ChatHistory, ChatLine, ChatTab, Message, Source, channel_rgb},
     qol::{Fix, Settings},
     raid::RaidCommand,
 };
+use eq_client_core::{group::GroupCommand, stamp::Stamp};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 mod draft;
@@ -2815,20 +2819,22 @@ fn group_command(
     session_id: u64,
 ) -> ClientCommand {
     match name {
-        "invite" => ClientCommand::InviteToGroup {
-            session_id,
-            name: words
-                .split_whitespace()
-                .next()
-                .map_or_else(|| targeted_player(online), str::to_owned),
-        },
+        "invite" => ClientCommand::Group(
+            Stamp::now(session_id).on(GroupCommand::Invite {
+                name: words
+                    .split_whitespace()
+                    .next()
+                    .map_or_else(|| targeted_player(online), str::to_owned),
+            }),
+        ),
         _ => match online.world().group_invitation() {
-            Some(inviter) => ClientCommand::DeclineGroup {
-                session_id,
-                inviter: inviter.to_owned(),
-                invitation_id: online.world().group_invitation_id(),
-            },
-            None => ClientCommand::Disband { session_id },
+            Some(inviter) => {
+                ClientCommand::Group(Stamp::now(session_id).on(GroupCommand::Decline {
+                    inviter: inviter.to_owned(),
+                    invitation_id: online.world().group_invitation_id(),
+                }))
+            }
+            None => ClientCommand::Group(Stamp::now(session_id).on(GroupCommand::Disband)),
         },
     }
 }
@@ -2955,41 +2961,35 @@ fn social_commands(
 ) -> Option<Result<Vec<ClientCommand>, String>> {
     Some(match name {
         // How `/who` lists the player: away, anonymous or roleplaying.
-        "afk" => stamp().map(|stamp| {
-            vec![ClientCommand::ToggleAway {
-                session_id: stamp.session_id,
-            }]
-        }),
+        "afk" => {
+            stamp().map(|stamp| vec![ClientCommand::Listing(stamp.on(ListingCommand::ToggleAway))])
+        }
         "anonymous" | "roleplay" if words.is_empty() => stamp().map(|stamp| {
             let session_id = stamp.session_id;
             vec![if name == "roleplay" {
-                ClientCommand::ToggleRoleplay { session_id }
+                ClientCommand::Listing(Stamp::now(session_id).on(ListingCommand::ToggleRoleplay))
             } else {
-                ClientCommand::ToggleAnonymous { session_id }
+                ClientCommand::Listing(Stamp::now(session_id).on(ListingCommand::ToggleAnonymous))
             }]
         }),
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {
-            Ok(vec![ClientCommand::Random {
-                session_id: stamp()?.session_id,
-                low,
-                high,
-            }])
+            Ok(vec![ClientCommand::Social(
+                Stamp::now(stamp()?.session_id).on(SocialCommand::Random { low, high }),
+            )])
         }),
         // An emote, in the player's words after their name.
         "emote" if !words.is_empty() => stamp().map(|stamp| {
-            vec![ClientCommand::Emote {
-                session_id: stamp.session_id,
+            vec![ClientCommand::Social(stamp.on(SocialCommand::Emote {
                 text: words.to_owned(),
-            }]
+            }))]
         }),
         // The target of the player named, or else of the player's target.
         "assist" => assisted(words, online).and_then(|spawn_id| {
-            Ok(vec![ClientCommand::Assist {
-                session_id: stamp()?.session_id,
-                spawn_id,
-            }])
+            Ok(vec![ClientCommand::Social(
+                Stamp::now(stamp()?.session_id).on(SocialCommand::Assist { spawn_id }),
+            )])
         }),
         // Groups: an invitation takes a name, the rest no words.
         // Raids: an invitation takes a name or the targeted player, the rest
@@ -3144,11 +3144,10 @@ fn game_commands(
         }),
         // Who may drag the player's corpses; the session refuses no name.
         "consent" | "deny" => stamp().map(|stamp| {
-            vec![ClientCommand::Consent {
-                session_id: stamp.session_id,
+            vec![ClientCommand::Corpse(stamp.on(CorpseCommand::Consent {
                 name: words.to_owned(),
                 given: name == "consent",
-            }]
+            }))]
         }),
         // A command to the player's pet, aimed at the target where it takes one.
         // A word that names no order sends nothing and says nothing, as the
@@ -3181,23 +3180,16 @@ fn game_commands(
         "corpse" | "corpsedrag" => corpse_for_pull(online).and_then(|spawn_id| {
             let session_id = stamp()?.session_id;
             Ok(vec![if name == "corpse" {
-                ClientCommand::SummonCorpse {
-                    session_id,
-                    spawn_id,
-                }
+                ClientCommand::Corpse(Stamp::now(session_id).on(CorpseCommand::Summon { spawn_id }))
             } else {
-                ClientCommand::DragCorpse {
-                    session_id,
-                    spawn_id,
-                }
+                ClientCommand::Corpse(Stamp::now(session_id).on(CorpseCommand::Drag { spawn_id }))
             }])
         }),
         // The targeted corpse, or every corpse when none is targeted.
         "corpsedrop" => stamp().map(|stamp| {
-            vec![ClientCommand::DropCorpse {
-                session_id: stamp.session_id,
+            vec![ClientCommand::Corpse(stamp.on(CorpseCommand::Drop {
                 spawn_id: targeted_corpse(online).ok(),
-            }]
+            }))]
         }),
         "sit" => posture(sit_command(online.world())).map(|command| vec![command]),
         "stand" => posture(eq_client_core::Posture::Standing).map(|command| vec![command]),
@@ -3359,6 +3351,8 @@ mod tests {
         },
         ui::ComputedStackIndex,
     };
+    use eq_client_core::reports::ReportCommand;
+    use eq_client_core::stamp::Stamped;
 
     fn overlapping_tell_windows() -> (App, std::sync::mpsc::Receiver<ClientCommand>, Entity) {
         use bevy::input::mouse::{MouseButtonInput, mouse_button_input_system};
@@ -4247,29 +4241,36 @@ mod tests {
                 Capability::Listing,
             ],
         );
-        let expected = [
-            ClientCommand::Assist {
-                session_id: 5,
-                spawn_id: 8,
-            },
-            ClientCommand::Random {
-                session_id: 5,
-                low: 20,
-                high: 10,
-            },
-            ClientCommand::Emote {
-                session_id: 5,
+        // A stamp's time is the moment of the line, so the admission and
+        // what was asked are compared.
+        let mut lines = lines.into_iter();
+        for expected in [
+            SocialCommand::Assist { spawn_id: 8 },
+            SocialCommand::Random { low: 20, high: 10 },
+            SocialCommand::Emote {
                 text: "waves.".into(),
             },
-            ClientCommand::ToggleAway { session_id: 5 },
-            ClientCommand::ToggleAnonymous { session_id: 5 },
-            ClientCommand::ToggleRoleplay { session_id: 5 },
-        ];
-        for (line, expected) in lines.into_iter().zip(expected) {
-            submit_game_command(line, &mut online, &outbox, &qol).unwrap();
-            let actual = received.try_recv().unwrap();
-            assert_eq!(actual, expected);
+        ] {
+            submit_game_command(lines.next().unwrap(), &mut online, &outbox, &qol).unwrap();
+            let ClientCommand::Social(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a social command: {expected:?}");
+            };
+            assert_eq!((stamp.session_id, command), (5, expected));
         }
+        for expected in [
+            ListingCommand::ToggleAway,
+            ListingCommand::ToggleAnonymous,
+            ListingCommand::ToggleRoleplay,
+        ] {
+            submit_game_command(lines.next().unwrap(), &mut online, &outbox, &qol).unwrap();
+            let ClientCommand::Listing(Stamped { stamp, command }) = received.try_recv().unwrap()
+            else {
+                panic!("expected a listing command: {expected:?}");
+            };
+            assert_eq!((stamp.session_id, command), (5, expected));
+        }
+        assert!(lines.next().is_none());
     }
 
     #[test]
@@ -4653,14 +4654,17 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::Consent { session_id: 4, name, given: true }] if name == "Helper"
+            [ClientCommand::Corpse(Stamped { stamp: Stamp { session_id: 4, .. }, command: CorpseCommand::Consent { name, given: true } })] if name == "Helper"
         ));
         assert!(matches!(
             game_commands("/deny Helper", &online, &outbox, &Settings::default())
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::Consent { given: false, .. }]
+            [ClientCommand::Corpse(Stamped {
+                command: CorpseCommand::Consent { given: false, .. },
+                ..
+            })]
         ));
         assert_eq!(
             game_commands("/corpsedrag", &online, &outbox, &Settings::default()).unwrap(),
@@ -4689,7 +4693,10 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::DropCorpse { spawn_id: None, .. }]
+            [ClientCommand::Corpse(Stamped {
+                command: CorpseCommand::Drop { spawn_id: None, .. },
+                ..
+            })]
         ));
     }
     #[test]
@@ -5281,15 +5288,16 @@ mod tests {
         send_typed(&mut app, "/petition  I am stuck in the wall. ");
         assert!(matches!(
             receiver.try_recv(),
-            Ok(ClientCommand::SendPetition { session_id: 1, text, .. })
+            Ok(ClientCommand::Report(Stamped { stamp: Stamp { session_id: 1, .. }, command: ReportCommand::Petition { text, .. } }))
                 if text == "I am stuck in the wall."
         ));
         // `/bug` is `/bugreport`, as the official parser resolves it.
         send_typed(&mut app, "/bug doors: it will not open");
         match receiver.try_recv() {
-            Ok(ClientCommand::ReportBug {
-                session_id, report, ..
-            }) => {
+            Ok(ClientCommand::Report(Stamped {
+                stamp: Stamp { session_id, .. },
+                command: ReportCommand::Bug { report, .. },
+            })) => {
                 assert_eq!(session_id, 1);
                 assert_eq!(report.category, BugCategory::DoorsAndPortals);
                 assert_eq!(report.text, "it will not open");
@@ -5346,12 +5354,7 @@ mod tests {
                 "{line}"
             );
             assert!(
-                matches!(
-                    receiver.try_recv(),
-                    Ok(ClientCommand::SendPetition { .. }
-                        | ClientCommand::ReportBug { .. }
-                        | ClientCommand::SendFeedback { .. })
-                ),
+                matches!(receiver.try_recv(), Ok(ClientCommand::Report(_))),
                 "{line}"
             );
         }
@@ -5401,9 +5404,10 @@ mod tests {
                 ("/bugreport pathing:", BugCategory::Other, "pathing:"),
             ] {
                 send_typed(&mut app, line);
-                let ClientCommand::ReportBug {
-                    session_id, report, ..
-                } = receiver.try_recv().unwrap()
+                let ClientCommand::Report(Stamped {
+                    stamp: Stamp { session_id, .. },
+                    command: ReportCommand::Bug { report, .. },
+                }) = receiver.try_recv().unwrap()
                 else {
                     panic!("expected bug report: {generation:?}: {line}");
                 };
@@ -5415,7 +5419,7 @@ mod tests {
             }
             send_typed(&mut app, "/feedback a note");
             assert!(
-                matches!(receiver.try_recv(), Ok(ClientCommand::SendFeedback { text, .. }) if text == "a note")
+                matches!(receiver.try_recv(), Ok(ClientCommand::Report(Stamped { command: ReportCommand::Feedback { text, .. }, .. })) if text == "a note")
             );
             assert!(receiver.try_recv().is_err());
         }
@@ -6734,11 +6738,11 @@ mod tests {
         let accept = crate::group::joining(online.world(), 7);
         let decline = group_command("disband", "", &online, 7);
         assert!(
-            matches!(&accept, ClientCommand::FollowGroup { session_id: 7, inviter, invitation_id }
+            matches!(&accept, ClientCommand::Group(Stamped { stamp: Stamp { session_id: 7, .. }, command: GroupCommand::Follow { inviter, invitation_id } })
             if inviter == "Leader" && *invitation_id == InvitationId::new(1))
         );
         assert!(
-            matches!(&decline, ClientCommand::DeclineGroup { session_id: 7, inviter, invitation_id }
+            matches!(&decline, ClientCommand::Group(Stamped { stamp: Stamp { session_id: 7, .. }, command: GroupCommand::Decline { inviter, invitation_id } })
             if inviter == "Leader" && *invitation_id == InvitationId::new(1))
         );
         testing::news(

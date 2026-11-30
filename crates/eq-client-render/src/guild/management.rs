@@ -10,6 +10,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{Capability, ClientCommand, listing::GuildRank, world::ClientWorld};
+use eq_client_core::{guild::GuildCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -44,13 +45,18 @@ impl Action {
         let session_id = selected.session;
         let name = selected.member.clone();
         match self {
-            Self::Remove => ClientCommand::GuildRemove { session_id, name },
-            Self::Promote => ClientCommand::GuildInvite {
-                session_id,
-                name,
-                officer: true,
-            },
-            Self::Demote => ClientCommand::GuildDemote { session_id, name },
+            Self::Remove => {
+                ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Remove { name }))
+            }
+            Self::Promote => {
+                ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Invite {
+                    name,
+                    officer: true,
+                }))
+            }
+            Self::Demote => {
+                ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Demote { name }))
+            }
         }
     }
 }

@@ -79,7 +79,7 @@ use eq_client_core::{
     hazards::Hazard,
     movement::{
         AirborneController, CollisionWorld, Landing, PROVISIONAL_PHYSICS, VerticalPhysics, frame,
-        swim_speed,
+        frame::arc, swim_speed,
     },
     qol::{Fix, Settings},
     world::ClientWorld,
@@ -2477,12 +2477,17 @@ pub(super) fn input(
         return;
     }
     let native_focused = keys.focused();
-    let focused = (native_focused || keys.script_walk_available())
-        && !detached
-        && !stunned
-        && controls.speed.is_some();
-    let melee_available =
-        keys.automatic_input_available() && !detached && !stunned && controls.speed.is_some();
+    let frame::Keys {
+        focused,
+        melee: melee_available,
+    } = frame::keys(frame::KeysFacts {
+        native: native_focused,
+        script_walk: keys.script_walk_available(),
+        automatic: keys.automatic_input_available(),
+        detached,
+        stunned,
+        granted: controls.speed.is_some(),
+    });
     let melee_requested = trace_melee
         && combat
             .as_deref()
@@ -2498,70 +2503,61 @@ pub(super) fn input(
     // Where the program holds a lying player still (read R19 c), the keys
     // neither move nor turn them, nor jump; mouse look turns them in the
     // chase views only.
-    let posture = online
-        .world()
-        .player()
-        .and_then(|player| online.world().posture(player.spawn_id));
-    let lying = online.world().generation().lying().holds_still
-        && posture == Some(eq_client_core::PostureState::Lying);
+    let posture_facts =
+        frame::PostureFacts::of(online.world(), controls.posture, controls.posture_changes);
+    let posture = posture_facts.posture;
+    let frame::Posture {
+        standing,
+        lying,
+        ducked: moves_ducked,
+        changed: posture_changed,
+        may_latch,
+    } = frame::posture(posture_facts);
     let first_person = cameras
         .single()
         .is_ok_and(|(camera, _)| camera.is_first_person());
     if lying {
         controls.facing = None;
     }
-    let scripted_facing = focused
-        .then(|| keys.scripted_facing())
-        .flatten()
-        .filter(|_| !lying);
-    let script_guidance = focused
-        .then(|| keys.scripted_guidance())
-        .flatten()
-        .filter(|_| {
-            !lying && (scripted_facing.is_some() || look.as_ref().is_none_or(|look| !look.held))
-        });
     let scripted = keys.scripted();
-    let scripted_turn =
-        !lying && (scripted.contains(&Act::TurnLeft) || scripted.contains(&Act::TurnRight));
-    let heading_snapshots = online.world().generation().supports_heading_snapshots();
+    let offered_facing = keys.scripted_facing();
+    let offered_guidance = focused.then(|| keys.scripted_guidance()).flatten();
     // Following owns the heading, so a mouse turn meanwhile is not kept for
     // the sample after it ends.
-    let mouse_allowed = focused
-        && scripted_facing.is_none()
-        && !scripted_turn
-        && controls.following.is_none()
-        && !(lying && first_person)
-        && !aim.as_ref().is_some_and(|aim| aim.interrupted);
+    let steering = frame::steering(frame::SteeringFacts {
+        focused,
+        lying,
+        first_person,
+        script_faces: offered_facing.is_some(),
+        script_guides: offered_guidance.is_some(),
+        script_turns: scripted.contains(&Act::TurnLeft) || scripted.contains(&Act::TurnRight),
+        look_held: look.as_ref().is_some_and(|look| look.held),
+        following: controls.following.is_some(),
+        aim_interrupted: aim.as_ref().is_some_and(|aim| aim.interrupted),
+    });
+    let scripted_facing = offered_facing.filter(|_| steering.script_facing);
+    let script_guidance = offered_guidance.filter(|_| steering.script_guidance);
+    let mouse_allowed = steering.mouse;
+    let heading_snapshots = online.world().generation().supports_heading_snapshots();
     let mouse_aim = aim
         .as_ref()
         .and_then(|aim| aim.horizontal)
         .filter(|_| mouse_allowed);
-    if !heading_snapshots || !mouse_allowed {
-        controls.mouse_heading = None;
-    } else if let Some(heading) = aim.as_ref().and_then(|aim| aim.heading) {
-        // Acquiring a look turns the actor to the existing camera even with
-        // no drag. Each later frame keeps that view as its turn baseline.
-        // Preserve the exact prior value within a heading round trip's f32
-        // resolution; an aligned view must not invent a tiny new sample.
-        let prior = controls.mouse_heading.or_else(|| {
-            online
-                .world()
-                .player()
-                .map(|player| player.position.heading)
-        });
-        controls.mouse_heading = Some(
-            prior
-                .filter(|prior| arc(*prior, heading).abs() <= 512.0 * f32::EPSILON)
-                .unwrap_or(heading),
-        );
-    }
-    if let Some(yaw) = mouse_aim.filter(|_| !heading_snapshots) {
-        let limit = MOUSE_WIRE_RATE * MAX_CYCLE;
-        controls.mouse_turn =
-            (controls.mouse_turn + yaw * (512.0 / std::f32::consts::TAU)).clamp(-limit, limit);
-    } else {
-        controls.mouse_turn = 0.0;
-    }
+    controls.mouse_heading = frame::mouse_heading(frame::MouseHeadingFacts {
+        snapshots: heading_snapshots,
+        allowed: mouse_allowed,
+        aim: aim.as_ref().and_then(|aim| aim.heading),
+        kept: controls.mouse_heading,
+        player: online
+            .world()
+            .player()
+            .map(|player| player.position.heading),
+    });
+    controls.mouse_turn = frame::mouse_turn(
+        controls.mouse_turn,
+        mouse_aim.filter(|_| !heading_snapshots),
+        MOUSE_WIRE_RATE * MAX_CYCLE,
+    );
     if focused && keys.pressed(Act::Walk) && controls.walk_speed.is_some() {
         controls.walking = !controls.walking;
     }
@@ -2590,14 +2586,8 @@ pub(super) fn input(
     // before. Whether a movement key still held sets its bit again after the
     // clear is unread; held keys go on as before (inferred, 6.460). A known
     // posture becoming unknown also counts as a change here.
-    let changes = online.world().player_posture_changes();
-    let posture_changed =
-        changes != controls.posture_changes || (controls.posture.is_some() && posture.is_none());
-    controls.posture_changes = changes;
+    controls.posture_changes = posture_facts.changes;
     controls.posture = posture;
-    let standing = posture.is_none_or(|posture| posture == eq_client_core::PostureState::Standing);
-    let moves_ducked = online.world().generation().ducking().moves_ducked
-        && posture == Some(eq_client_core::PostureState::Ducking);
     controls.autorun = frame::autorun(
         controls.autorun,
         frame::AutorunFacts {
@@ -2605,7 +2595,7 @@ pub(super) fn input(
             toggled: keys.pressed(Act::Autorun),
             stepped: keys.pressed(Act::Forward) || keys.pressed(Act::Back),
             posture_changed,
-            may_latch: standing || lying || moves_ducked,
+            may_latch,
         },
     );
     let now = controls.now();
@@ -6366,11 +6356,6 @@ fn movement_input(
 /// Rotates through the shortest arc without snapping across the heading wrap.
 fn turn_toward(current: f32, desired: f32, limit: f32) -> f32 {
     (current + arc(current, desired).clamp(-limit, limit)).rem_euclid(512.0)
-}
-
-/// The shortest signed turn from one heading to another, in heading units.
-fn arc(from: f32, to: f32) -> f32 {
-    (to - from + 256.0).rem_euclid(512.0) - 256.0
 }
 
 #[cfg(test)]

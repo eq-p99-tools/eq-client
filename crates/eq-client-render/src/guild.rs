@@ -31,6 +31,7 @@ use eq_client_core::{
     listing::GuildRank,
     world::{ClientWorld, GuildInvitation},
 };
+use eq_client_core::{guild::GuildCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 pub(crate) mod management;
@@ -185,10 +186,11 @@ fn handling(
 
 /// Sends an answer to an invitation; the outbox says a refusal itself.
 fn send(online: &OnlineState, outbox: &Outbox, inviter: &str, answer: InviteAnswer) {
-    let _ = outbox.post(online.world(), |stamp| ClientCommand::AnswerGuildInvite {
-        session_id: stamp.session_id,
-        inviter: inviter.to_owned(),
-        answer,
+    let _ = outbox.post(online.world(), |stamp| {
+        ClientCommand::Guild(stamp.on(GuildCommand::AnswerInvite {
+            inviter: inviter.to_owned(),
+            answer,
+        }))
     });
 }
 
@@ -340,12 +342,14 @@ fn command(
         };
     }
     Ok(match command {
-        Command::GetMotd => (ClientCommand::RequestGuildMotd { session_id }, None),
+        Command::GetMotd => (
+            ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::RequestMotd)),
+            None,
+        ),
         Command::SetMotd(motd) => (
-            ClientCommand::SetGuildMotd {
-                session_id,
-                motd: motd.clone(),
-            },
+            ClientCommand::Guild(
+                Stamp::now(session_id).on(GuildCommand::SetMotd { motd: motd.clone() }),
+            ),
             None,
         ),
         Command::Invite(words) => return invite(words, world, messages, (session_id, rank, &own)),
@@ -378,7 +382,10 @@ fn command(
                     format!("You remove {name} from your guild.")
                 },
             );
-            (ClientCommand::GuildRemove { session_id, name }, Some(said))
+            (
+                ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Remove { name })),
+                Some(said),
+            )
         }
         Command::Leader(words) => {
             if rank < 2 {
@@ -397,7 +404,7 @@ fn command(
                 &format!("You make {name} the leader of your guild."),
             );
             (
-                ClientCommand::GuildMakeLeader { session_id, name },
+                ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::MakeLeader { name })),
                 Some(said),
             )
         }
@@ -450,11 +457,7 @@ fn invite(
         &format!("You invite {name} into your guild."),
     );
     Ok((
-        ClientCommand::GuildInvite {
-            session_id,
-            name,
-            officer,
-        },
+        ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Invite { name, officer })),
         Some(said),
     ))
 }
@@ -485,9 +488,34 @@ pub(crate) fn commands(
     }
 }
 
+/// The guild's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<Invitations>()
+        .init_resource::<management::State>();
+}
+
+/// Registers the guild: invitations, the chat's guild commands, and the roster
+/// window with its management buttons.
+pub(crate) struct GuildPlugin;
+
+impl Plugin for GuildPlugin {
+    fn build(&self, app: &mut App) {
+        state(app);
+        app.add_systems(
+            Update,
+            (
+                (invitations, commands, management::input).in_set(crate::Slot::Answers),
+                roster::window.in_set(crate::Slot::Frames),
+                (roster::fill, management::present).in_set(crate::Slot::Fill),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{command as command_for, *};
+    use eq_client_core::stamp::Stamped;
 
     #[test]
     fn guild_commands_follow_the_official_prefix_rule() {
@@ -640,10 +668,13 @@ mod tests {
         assert!(
             matches!(
                 sent.as_slice(),
-                [ClientCommand::AnswerGuildInvite {
-                    answer: InviteAnswer::Decline,
+                [ClientCommand::Guild(Stamped {
+                    command: GuildCommand::AnswerInvite {
+                        answer: InviteAnswer::Decline,
+                        ..
+                    },
                     ..
-                }]
+                })]
             ),
             "{sent:?}"
         );
@@ -697,7 +728,7 @@ mod tests {
         // Named as typed, sent as the list spells it, with its line.
         let (sent, said) = command_for(&remove, online.world(), &messages).unwrap();
         assert!(
-            matches!(&sent, ClientCommand::GuildRemove { name, .. } if name == "Member"),
+            matches!(&sent, ClientCommand::Guild(Stamped { command: GuildCommand::Remove { name, .. }, .. }) if name == "Member"),
             "{sent:?}"
         );
         assert!(said.is_some());
@@ -713,7 +744,7 @@ mod tests {
         let (sent, _) =
             command_for(&Command::Leader("MEMBER".into()), online.world(), &messages).unwrap();
         assert!(
-            matches!(&sent, ClientCommand::GuildMakeLeader { name, .. } if name == "Member"),
+            matches!(&sent, ClientCommand::Guild(Stamped { command: GuildCommand::MakeLeader { name, .. }, .. }) if name == "Member"),
             "{sent:?}"
         );
     }

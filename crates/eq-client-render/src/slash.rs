@@ -15,6 +15,7 @@ use super::chat::{ChatState, Said};
 use super::hud::messages::Messages;
 use crate::outbox::{self, Outbox};
 use bevy::prelude::*;
+use eq_client_core::socials::SocialCommand;
 use eq_client_core::{Capability, ClientCommand, world::ClientWorld};
 
 /// `/yell`'s line, said as the yell goes (0x46791a).
@@ -351,20 +352,16 @@ pub(super) fn answers(
             }
             if let Some(send) = send {
                 let _ = outbox.post(world, |stamp| match send {
-                    Sent::Yell => ClientCommand::YellForHelp {
-                        session_id: stamp.session_id,
-                        created: stamp.created,
-                    },
+                    Sent::Yell => ClientCommand::Social(stamp.on(SocialCommand::YellForHelp)),
                     Sent::StopCast => ClientCommand::StopCasting {
                         session_id: stamp.session_id,
                         created: stamp.created,
                     },
                     // The plain form's own test of a self target is unread
                     // (checklist 6.490): it goes as the target is.
-                    Sent::Assist => ClientCommand::Assist {
-                        session_id: stamp.session_id,
+                    Sent::Assist => ClientCommand::Social(stamp.on(SocialCommand::Assist {
                         spawn_id: target.unwrap_or_default(),
-                    },
+                    })),
                     Sent::Duel { target } => ClientCommand::ChallengeDuel {
                         session_id: stamp.session_id,
                         target,
@@ -463,9 +460,8 @@ pub(super) fn assist_named(
     let world = online.world();
     let client = settings.map_or_else(Default::default, |settings| settings.0.installed_client);
     let assist = |spawn_id| {
-        let _ = outbox.post(world, |stamp| ClientCommand::Assist {
-            session_id: stamp.session_id,
-            spawn_id,
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Social(stamp.on(SocialCommand::Assist { spawn_id }))
         });
     };
     if !client.runs_r46_forms() {
@@ -500,6 +496,16 @@ pub(super) fn assist_named(
         }
         AssistWords::Named(Some(spawn_id)) => assist(spawn_id),
         AssistWords::Named(None) => (),
+    }
+}
+
+/// Registers the answers to `/yell`, `/stopcast`, `/duel` and `/assist`, plain
+/// or with a name.
+pub(crate) struct SlashPlugin;
+
+impl Plugin for SlashPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (answers, assist_named).in_set(crate::Slot::Answers));
     }
 }
 

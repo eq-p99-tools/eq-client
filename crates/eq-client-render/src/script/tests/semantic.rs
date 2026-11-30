@@ -11,6 +11,8 @@ use crate::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{ClientCommand, ItemLink, SpawnKind, WorldEvent, chat::Source};
+use eq_client_core::{guild::GuildCommand, stamp::Stamp};
+use eq_client_core::{loot::LootCommand, stamp::Stamped};
 use std::{path::Path, sync::mpsc};
 
 const ADMISSION: u64 = 9;
@@ -58,11 +60,16 @@ fn normal_script_slash_cast_and_loot_share_the_ordinary_action_paths() {
         } else {
             assert!(matches!(
                 command,
-                ClientCommand::Loot {
-                    session_id: ADMISSION,
-                    corpse_id: TARGET,
-                    ..
-                }
+                ClientCommand::Looting(Stamped {
+                    stamp: Stamp {
+                        session_id: ADMISSION,
+                        ..
+                    },
+                    command: LootCommand::Open {
+                        corpse_id: TARGET,
+                        ..
+                    }
+                })
             ));
         }
         assert!(rx.try_recv().is_err());
@@ -151,11 +158,16 @@ fn scripted_interaction_opens_only_the_exact_selected_service() {
             _ => {
                 assert!(matches!(
                     rx.try_recv(),
-                    Ok(ClientCommand::Loot {
-                        session_id: ADMISSION,
-                        corpse_id: TARGET,
-                        ..
-                    })
+                    Ok(ClientCommand::Looting(Stamped {
+                        stamp: Stamp {
+                            session_id: ADMISSION,
+                            ..
+                        },
+                        command: LootCommand::Open {
+                            corpse_id: TARGET,
+                            ..
+                        }
+                    }))
                 ));
                 let loot = online.world().loot().unwrap();
                 assert_eq!(loot.corpse_id, TARGET);
@@ -788,32 +800,24 @@ fn guild_slash_steps_dispatch_typed_guild_commands_without_sending_chat() {
     for (source, expected) in [
         (
             "slash(\"guildinvite Member\")",
-            ClientCommand::GuildInvite {
-                session_id: ADMISSION,
+            GuildCommand::Invite {
                 name: "Member".into(),
                 officer: false,
             },
         ),
         (
             "slash(\"guildremove Member\")",
-            ClientCommand::GuildRemove {
-                session_id: ADMISSION,
+            GuildCommand::Remove {
                 name: "Member".into(),
             },
         ),
         (
             "slash(\"guildmotd Fixture notice\")",
-            ClientCommand::SetGuildMotd {
-                session_id: ADMISSION,
+            GuildCommand::SetMotd {
                 motd: "Fixture notice".into(),
             },
         ),
-        (
-            "slash(\"getguildmotd\")",
-            ClientCommand::RequestGuildMotd {
-                session_id: ADMISSION,
-            },
-        ),
+        ("slash(\"getguildmotd\")", GuildCommand::RequestMotd),
     ] {
         let (mut app, rx) = app();
         let mut player = session::player(7);
@@ -857,7 +861,12 @@ fn guild_slash_steps_dispatch_typed_guild_commands_without_sending_chat() {
         app.world_mut()
             .run_system_once(crate::guild::commands)
             .unwrap();
-        assert_eq!(rx.try_recv().unwrap(), expected);
+        // A stamp's time is the moment of the step, so the admission and what
+        // was asked are compared.
+        let ClientCommand::Guild(Stamped { stamp, command }) = rx.try_recv().unwrap() else {
+            panic!("expected a guild command: {expected:?}");
+        };
+        assert_eq!((stamp.session_id, command), (ADMISSION, expected));
         assert!(rx.try_recv().is_err());
     }
 }
@@ -1016,16 +1025,13 @@ fn fixed_qol_slash_reports_take_the_typed_route_and_its_pace() {
         assert!(
             matches!(
                 sent[0],
-                ClientCommand::SendPetition {
-                    session_id: ADMISSION,
+                ClientCommand::Report(Stamped {
+                    stamp: Stamp {
+                        session_id: ADMISSION,
+                        ..
+                    },
                     ..
-                } | ClientCommand::ReportBug {
-                    session_id: ADMISSION,
-                    ..
-                } | ClientCommand::SendFeedback {
-                    session_id: ADMISSION,
-                    ..
-                }
+                })
             ),
             "{line}: {sent:?}"
         );
