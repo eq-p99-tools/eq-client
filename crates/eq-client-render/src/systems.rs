@@ -45,7 +45,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<weather::Field>()
         .init_resource::<crate::breath::State>()
         .init_resource::<trade::TradeState>()
-        .init_resource::<crate::report_windows::ReportWindows>()
         .init_resource::<escape::Escape>()
         .init_resource::<windows::pointer::Wheel>()
         .init_resource::<skin::UiSkin>()
@@ -99,13 +98,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<keys::presses::Presses>()
         .init_resource::<crate::window_mode::Windowed>()
         .init_resource::<character_create::Editor>()
-        .init_resource::<crate::purchases::PurchaseState>()
         .init_resource::<confirm::Asked>()
-        .init_resource::<map::MapView>()
-        .init_resource::<map::Presentation>()
-        .init_resource::<map::WatchState>()
-        .init_resource::<map::MapMotion>()
-        .init_resource::<map::Landmarks>()
         .init_resource::<login::FrontEnd>()
         .init_resource::<login::LoginLook>();
     // A feature that registers itself keeps its own state beside its systems.
@@ -116,12 +109,15 @@ pub(super) fn init_presentation(app: &mut App) {
 
 /// The state of every feature that registers itself as a plugin. The tests
 /// of the windows start from this state without the features' systems.
-const FEATURE_STATE: [fn(&mut App); 7] = [
+const FEATURE_STATE: [fn(&mut App); 10] = [
     contacts::state,
     crate::corpses::state,
     guild::state,
+    map::state,
+    crate::purchases::state,
     raid::state,
     reading::state,
+    crate::report_windows::state,
     surname::state,
     training::state,
 ];
@@ -144,14 +140,20 @@ pub(super) fn features(app: &mut App) {
         contacts::ContactsPlugin,
         sharing::SharingPlugin,
         surname::SurnamePlugin,
+        crate::targeted::TargetedPlugin,
     ));
     // The windows.
     app.add_plugins((
+        crate::combat_abilities::CombatAbilitiesPlugin,
         give::GivePlugin,
         group::GroupPlugin,
         guild::GuildPlugin,
+        map::MapPlugin,
+        pet::PetPlugin,
+        crate::purchases::PurchasesPlugin,
         raid::RaidPlugin,
         reading::ReadingPlugin,
+        crate::report_windows::ReportWindowsPlugin,
         skills::SkillsPlugin,
         tracking::TrackingPlugin,
         tradeskills::TradeskillsPlugin,
@@ -292,19 +294,7 @@ pub(super) fn schedule(app: &mut App) {
                 target::aim,
             )
                 .chain(),
-            (
-                (
-                    crate::report_windows::open,
-                    crate::report_windows::buttons,
-                    crate::report_windows::question,
-                    crate::report_windows::show,
-                )
-                    .chain(),
-                inventory::auto::run,
-                abilities::choices::persist,
-                pet::window,
-            )
-                .in_set(Slot::Answers),
+            (inventory::auto::run, abilities::choices::persist).in_set(Slot::Answers),
             (combat::input, combat::idle_swings).chain(),
             (
                 trade::loot_range::input,
@@ -316,21 +306,10 @@ pub(super) fn schedule(app: &mut App) {
                 speed::report,
             )
                 .chain(),
-            (
-                // Consume the drop answer in the click's frame, including
-                // the last input of an unfocused script.
-                (confirm::buttons, inventory::ground_drop::input).chain(),
-                (
-                    map::buttons,
-                    map::presentation_actions,
-                    map::inspect,
-                    map::control_actions,
-                    map::landmark_actions,
-                    map::target_input,
-                    map::scroll_watches,
-                )
-                    .chain(),
-            )
+            // Consume the drop answer in the click's frame, including the
+            // last input of an unfocused script.
+            (confirm::buttons, inventory::ground_drop::input)
+                .chain()
                 .in_set(Slot::Buttons),
             (
                 (
@@ -438,11 +417,7 @@ pub(super) fn schedule(app: &mut App) {
                 // frames are drawn.
                 (
                     skinned::quantity,
-                    (pet::say_pet_target, crate::targeted::say),
                     (translocate::decline_unasked, confirm::window).chain(),
-                    (map::sample_movement, map::load).chain(),
-                    (map::persist_watches, map::watch_alert).chain(),
-                    map::persist_presentation,
                 )
                     .in_set(Slot::Opening),
             )
@@ -479,13 +454,7 @@ pub(super) fn schedule(app: &mut App) {
                 ),
                 (outbox::show, inventory::say_refusals),
                 (hud::action_bar::cast_window, hud::action_bar::update),
-                (
-                    skinned::frames,
-                    abilities::picker::frame,
-                    crate::combat_abilities::window,
-                    crate::purchases::window,
-                )
-                    .in_set(Slot::Frames),
+                (skinned::frames, abilities::picker::frame).in_set(Slot::Frames),
                 (
                     chat::reconcile,
                     skinned::apply,
@@ -512,7 +481,7 @@ pub(super) fn schedule(app: &mut App) {
                         spellbook::sets::ui::present,
                     ),
                     (skinned::open_filters, skinned::tabs).chain(),
-                    (abilities::present, crate::combat_abilities::present),
+                    abilities::present,
                     (
                         (
                             skinned::slide,
@@ -532,20 +501,7 @@ pub(super) fn schedule(app: &mut App) {
                         skinned::show_choices,
                         (skinned::fill_lists, skinned::option_lists::update).chain(),
                         abilities::picker::fill,
-                        (crate::combat_abilities::fill, crate::purchases::fill),
                         confirm::show,
-                        (
-                            map::draw,
-                            map::draw_landmarks,
-                            map::update_entities,
-                            map::update_items,
-                            map::draw_movement,
-                            map::update_controls,
-                            map::show_target,
-                            map::present,
-                            map::present_landmarks,
-                        )
-                            .chain(),
                         (skinned::scrollbar::page_layout, skinned::scrollbar::place),
                         skinned::rewind,
                     )
@@ -778,6 +734,49 @@ mod tests {
         schedule(&mut app);
         features(&mut app);
         assert_eq!(refusal(&mut app), None, "the frame's schedule has no order");
+    }
+
+    /// Every feature's plugin runs beside the others in the slots: a group's
+    /// news opens the group window, and its end closes it.
+    #[test]
+    fn the_group_window_opens_beside_every_other_feature() {
+        use crate::online::testing;
+        use eq_client_core::{WorldEvent, group::GroupUpdate};
+        let mut app = crate::testing::app();
+        configure_stages(&mut app);
+        features(&mut app);
+        let mut online = online::OnlineState::new(true);
+        testing::admit(&mut online, 1, testing::player(7));
+        app.insert_resource(online);
+        app.update();
+        let group = windows::WindowId::Group;
+        assert!(!app.world().resource::<windows::Shown>().is_open(group));
+        for (update, open) in [
+            (
+                GroupUpdate::Formed {
+                    leader: "Example".into(),
+                },
+                true,
+            ),
+            (
+                GroupUpdate::Joined {
+                    member: "Member".into(),
+                },
+                true,
+            ),
+            (GroupUpdate::Disbanded, false),
+        ] {
+            testing::news(
+                &mut app.world_mut().resource_mut::<online::OnlineState>(),
+                [WorldEvent::Group(update.clone())],
+            );
+            app.update();
+            assert_eq!(
+                app.world().resource::<windows::Shown>().displayed(group),
+                open,
+                "{update:?}"
+            );
+        }
     }
 
     /// A slot holds its place: an edge that puts it on the other side of a

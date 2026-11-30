@@ -105,6 +105,22 @@ pub(super) fn window(
     *had = pet;
 }
 
+/// Registers the pet window: it opens for a pet's arrival, and the pet's
+/// target is said before any frame is drawn.
+pub(crate) struct PetPlugin;
+
+impl Plugin for PetPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                window.in_set(crate::Slot::Answers),
+                say_pet_target.in_set(crate::Slot::Opening),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::windows::{Shown, WindowId};

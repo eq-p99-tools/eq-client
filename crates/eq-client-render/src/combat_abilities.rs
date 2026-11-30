@@ -193,5 +193,22 @@ pub(crate) fn input(mut chat: ResMut<ChatState>, rows: crate::clicks::Clicks<Ent
     }
 }
 
+/// Registers the combat abilities window: its frame, and what it shows. Its
+/// presses share the ability picker's, so they keep their place in the
+/// frame's listing.
+pub(crate) struct CombatAbilitiesPlugin;
+
+impl Plugin for CombatAbilitiesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                window.in_set(crate::Slot::Frames),
+                (present, fill).in_set(crate::Slot::Fill),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

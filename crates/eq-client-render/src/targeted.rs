@@ -217,5 +217,14 @@ pub(crate) fn say(mut chat: ResMut<ChatState>, messages: Option<Res<Messages>>) 
     chat.history.push(super::chat::system_line(said));
 }
 
+/// Registers the line a refused `/ttell` says.
+pub(crate) struct TargetedPlugin;
+
+impl Plugin for TargetedPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, say.in_set(crate::Slot::Opening));
+    }
+}
+
 #[cfg(test)]
 mod tests;

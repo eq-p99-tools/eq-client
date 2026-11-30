@@ -758,6 +758,61 @@ fn stroke(pixels: &mut [u8], (width, height): (u32, u32), from: Vec2, to: Vec2, 
     }
 }
 
+/// The map's state, without its systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<MapView>()
+        .init_resource::<Presentation>()
+        .init_resource::<WatchState>()
+        .init_resource::<MapMotion>()
+        .init_resource::<Landmarks>();
+}
+
+/// Registers the map window: its buttons, what it loads and saves before its
+/// frame is drawn, and its drawing. The search box's typing, the keys that
+/// move the map and the window's own frame follow named systems, so they
+/// keep their places in the frame's listing.
+pub(crate) struct MapPlugin;
+
+impl Plugin for MapPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                (
+                    buttons,
+                    presentation_actions,
+                    inspect,
+                    control_actions,
+                    landmark_actions,
+                    target_input,
+                    scroll_watches,
+                )
+                    .chain()
+                    .in_set(crate::Slot::Buttons),
+                (
+                    (sample_movement, load).chain(),
+                    (persist_watches, watch_alert).chain(),
+                    persist_presentation,
+                )
+                    .in_set(crate::Slot::Opening),
+                (
+                    draw,
+                    draw_landmarks,
+                    update_entities,
+                    update_items,
+                    draw_movement,
+                    update_controls,
+                    show_target,
+                    present,
+                    present_landmarks,
+                )
+                    .chain()
+                    .in_set(crate::Slot::Fill),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

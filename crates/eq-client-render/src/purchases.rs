@@ -602,6 +602,28 @@ fn row(commands: &mut Commands, entity: Entity, offer: &Offer) {
         });
 }
 
+/// The purchase windows' state, without their systems.
+pub(crate) fn state(app: &mut App) {
+    app.init_resource::<PurchaseState>();
+}
+
+/// Registers the purchase windows: their frames, and what they list. Their
+/// presses share the ability picker's, so they keep their place in the
+/// frame's listing.
+pub(crate) struct PurchasesPlugin;
+
+impl Plugin for PurchasesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                window.in_set(crate::Slot::Frames),
+                fill.in_set(crate::Slot::Fill),
+            ),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
