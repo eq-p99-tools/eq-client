@@ -1323,6 +1323,227 @@ pub const fn own_ground_step(previewed: bool, following: bool, script_routing: b
     previewed && !following && !script_routing
 }
 
+/// What a frame knows when it decides whether the display may catch up to
+/// a released key.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseFacts {
+    /// The player's own model is drawn from a sent sample.
+    pub drawn: bool,
+    /// The latest sent sample is an ordinary ground step of the player's
+    /// own ([`own_ground_step`]).
+    pub own_step: bool,
+    /// The movement keys are the player's this frame ([`Keys::focused`]).
+    pub focused: bool,
+    /// A stun holds the player.
+    pub stunned: bool,
+    /// The player stands ([`Posture::standing`]).
+    pub standing: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The player wades at a shoreline.
+    pub shoreline: bool,
+    /// A follow is under way.
+    pub following: bool,
+    /// Melee positioning drives the player.
+    pub melee_driving: bool,
+    /// A script's route moves the player.
+    pub script_routing: bool,
+    /// The player rides a lift.
+    pub riding: bool,
+    /// The player is aboard a boat, by the wire or by sight.
+    pub boating: bool,
+    /// A jump is under way.
+    pub jumping: bool,
+    /// A jump's wind-up is under way or just ended.
+    pub crouching: bool,
+    /// A script faces the player.
+    pub script_faces: bool,
+    /// The mouse turns the player this frame.
+    pub mouse_turns: bool,
+    /// The mouse has taken the aim.
+    pub aim_acquired: bool,
+    /// The player rises or falls, or has not yet landed from a peak.
+    pub airborne: bool,
+}
+
+/// Whether the display may catch up to a released key: the last sample was
+/// the player's own step on the ground, and nothing else moves, turns or
+/// carries them now.
+#[must_use]
+pub const fn release_safe(facts: ReleaseFacts) -> bool {
+    facts.drawn
+        && facts.own_step
+        && facts.focused
+        && !facts.stunned
+        && facts.standing
+        && !facts.flying
+        && !facts.swimming
+        && !facts.shoreline
+        && !facts.following
+        && !facts.melee_driving
+        && !facts.script_routing
+        && !facts.riding
+        && !facts.boating
+        && !facts.jumping
+        && !facts.crouching
+        && !facts.script_faces
+        && !facts.mouse_turns
+        && !facts.aim_acquired
+        && !facts.airborne
+}
+
+/// What a frame knows when a swimmer's keys are not theirs.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassiveSwimFacts {
+    /// The camera flies free of the player.
+    pub detached: bool,
+    /// The world says the player is stunned.
+    pub stunned: bool,
+    /// The session grants a speed.
+    pub granted: bool,
+    /// The swim frames are established.
+    pub active: bool,
+    /// The frame's input neither moves nor turns the player.
+    pub idle: bool,
+}
+
+/// Whether the established swim frames go on without the keys: losing the
+/// keyboard stops new input, and the frames still observe idle frames and
+/// the body's passive sink.
+#[must_use]
+pub const fn passive_swim(facts: PassiveSwimFacts) -> bool {
+    !facts.detached && !facts.stunned && facts.granted && facts.active && facts.idle
+}
+
+/// What a frame knows when it decides whether the swim frames run it.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwimFrameFacts {
+    /// The session's generation is the one the swim frames were read for.
+    pub read: bool,
+    /// The movement keys are the player's this frame ([`Keys::focused`]).
+    pub focused: bool,
+    /// The established frames go on without the keys ([`passive_swim`]).
+    pub passive: bool,
+    /// A movement key went down and up between two frames.
+    pub tapped_between: bool,
+    /// The player is at a zone line.
+    pub at_line: bool,
+    /// A jump is under way.
+    pub jumping: bool,
+    /// A jump's wind-up is under way or just ended.
+    pub crouching: bool,
+    /// The frame's input is one the swim frames follow.
+    pub supported: bool,
+    /// The player stands ([`Posture::standing`]).
+    pub standing: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// A placement the server sent still holds the player.
+    pub placement_blocked: bool,
+    /// A pad's landing is pending.
+    pub pad: bool,
+    /// The player rides a lift.
+    pub riding: bool,
+    /// The player is aboard a boat, by the wire or by sight.
+    pub boating: bool,
+    /// A stun holds the player.
+    pub stunned: bool,
+    /// The player wades at a shoreline.
+    pub shoreline: bool,
+    /// A speed grant arrived inside the span and is not yet applied whole.
+    pub straddling: bool,
+    /// A follow is under way.
+    pub following: bool,
+    /// A script's route moves the player.
+    pub script_routing: bool,
+    /// A script faces the player, other than a guided turn of established
+    /// frames.
+    pub script_faces: bool,
+    /// The jump key is held.
+    pub jump_key: bool,
+    /// The duck key is held.
+    pub duck_key: bool,
+    /// A jump out of the water is under way.
+    pub water_jump: bool,
+    /// A surface hop was applied and waits for its answer.
+    pub surface_hop: bool,
+    /// A ground frame is under way.
+    pub ground_frame: bool,
+    /// The fly option is on.
+    pub fly_option: bool,
+}
+
+/// Whether the swim frames run this frame: a standing swimmer at the keys
+/// (or passive without them), with input the frames follow, where the
+/// frames are read and nothing else holds, carries or moves the player.
+#[must_use]
+pub const fn swim_frame(facts: SwimFrameFacts) -> bool {
+    facts.read
+        && (facts.focused || facts.passive)
+        && !facts.tapped_between
+        && !facts.at_line
+        && !facts.jumping
+        && !facts.crouching
+        && facts.supported
+        && facts.standing
+        && facts.swimming
+        && !facts.flying
+        && !facts.placement_blocked
+        && !facts.pad
+        && !facts.riding
+        && !facts.boating
+        && !facts.stunned
+        && !facts.shoreline
+        && !facts.straddling
+        && !facts.following
+        && !facts.script_routing
+        && !facts.script_faces
+        && !facts.jump_key
+        && !facts.duck_key
+        && !facts.water_jump
+        && !facts.surface_hop
+        && !facts.ground_frame
+        && !facts.fly_option
+}
+
+/// Whether a boat or a lift may carry the player this frame: not one held
+/// by a placement, flying or swimming.
+#[must_use]
+pub const fn follows_carriers(placement_blocked: bool, flying: bool, swimming: bool) -> bool {
+    !placement_blocked && !flying && !swimming
+}
+
+/// Whether liquid holds the player up this frame: one a carrier could carry
+/// ([`follows_carriers`]), with the option on, where the session allows
+/// departures.
+#[must_use]
+pub const fn walks_on_liquid(carried: bool, option: bool, departures: bool) -> bool {
+    carried && option && departures
+}
+
+/// Whether a door that moved into the body lets the player out: not one
+/// held by a placement or flying.
+#[must_use]
+pub const fn releases_doors(placement_blocked: bool, flying: bool) -> bool {
+    !placement_blocked && !flying
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3214,5 +3435,323 @@ mod tests {
         assert!(!own_ground_step(false, false, false));
         assert!(!own_ground_step(true, true, false));
         assert!(!own_ground_step(true, false, true));
+    }
+
+    const A_RELEASED_STEP: ReleaseFacts = ReleaseFacts {
+        drawn: true,
+        own_step: true,
+        focused: true,
+        stunned: false,
+        standing: true,
+        flying: false,
+        swimming: false,
+        shoreline: false,
+        following: false,
+        melee_driving: false,
+        script_routing: false,
+        riding: false,
+        boating: false,
+        jumping: false,
+        crouching: false,
+        script_faces: false,
+        mouse_turns: false,
+        aim_acquired: false,
+        airborne: false,
+    };
+
+    const A_SWIM_FRAME: SwimFrameFacts = SwimFrameFacts {
+        read: true,
+        focused: true,
+        passive: false,
+        tapped_between: false,
+        at_line: false,
+        jumping: false,
+        crouching: false,
+        supported: true,
+        standing: true,
+        swimming: true,
+        flying: false,
+        placement_blocked: false,
+        pad: false,
+        riding: false,
+        boating: false,
+        stunned: false,
+        shoreline: false,
+        straddling: false,
+        following: false,
+        script_routing: false,
+        script_faces: false,
+        jump_key: false,
+        duck_key: false,
+        water_jump: false,
+        surface_hop: false,
+        ground_frame: false,
+        fly_option: false,
+    };
+
+    #[test]
+    fn each_missing_fact_keeps_the_display_from_catching_up_on_release() {
+        assert!(release_safe(A_RELEASED_STEP));
+        for facts in [
+            ReleaseFacts {
+                drawn: false,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                own_step: false,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                focused: false,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                stunned: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                standing: false,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                flying: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                swimming: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                shoreline: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                following: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                melee_driving: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                script_routing: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                riding: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                boating: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                jumping: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                crouching: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                script_faces: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                mouse_turns: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                aim_acquired: true,
+                ..A_RELEASED_STEP
+            },
+            ReleaseFacts {
+                airborne: true,
+                ..A_RELEASED_STEP
+            },
+        ] {
+            assert!(!release_safe(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn established_swim_frames_go_on_idle_without_the_keys() {
+        let idle = PassiveSwimFacts {
+            detached: false,
+            stunned: false,
+            granted: true,
+            active: true,
+            idle: true,
+        };
+        assert!(passive_swim(idle));
+        for facts in [
+            PassiveSwimFacts {
+                detached: true,
+                ..idle
+            },
+            PassiveSwimFacts {
+                stunned: true,
+                ..idle
+            },
+            PassiveSwimFacts {
+                granted: false,
+                ..idle
+            },
+            PassiveSwimFacts {
+                active: false,
+                ..idle
+            },
+            PassiveSwimFacts {
+                idle: false,
+                ..idle
+            },
+        ] {
+            assert!(!passive_swim(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn the_swim_frames_run_at_the_keys_or_passive_without_them() {
+        assert!(swim_frame(A_SWIM_FRAME));
+        assert!(swim_frame(SwimFrameFacts {
+            focused: false,
+            passive: true,
+            ..A_SWIM_FRAME
+        }));
+        assert!(!swim_frame(SwimFrameFacts {
+            focused: false,
+            ..A_SWIM_FRAME
+        }));
+    }
+
+    #[test]
+    fn each_missing_fact_of_the_player_refuses_the_swim_frames() {
+        for facts in [
+            SwimFrameFacts {
+                read: false,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                tapped_between: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                at_line: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                jumping: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                crouching: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                supported: false,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                standing: false,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                swimming: false,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                flying: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                placement_blocked: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                pad: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                riding: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                boating: true,
+                ..A_SWIM_FRAME
+            },
+        ] {
+            assert!(!swim_frame(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn each_other_claim_on_the_frame_refuses_the_swim_frames() {
+        for facts in [
+            SwimFrameFacts {
+                stunned: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                shoreline: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                straddling: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                following: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                script_routing: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                script_faces: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                jump_key: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                duck_key: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                water_jump: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                surface_hop: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                ground_frame: true,
+                ..A_SWIM_FRAME
+            },
+            SwimFrameFacts {
+                fly_option: true,
+                ..A_SWIM_FRAME
+            },
+        ] {
+            assert!(!swim_frame(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn carriers_liquid_and_doors_serve_only_a_player_on_the_ordinary_path() {
+        assert!(follows_carriers(false, false, false));
+        assert!(!follows_carriers(true, false, false));
+        assert!(!follows_carriers(false, true, false));
+        assert!(!follows_carriers(false, false, true));
+        assert!(walks_on_liquid(true, true, true));
+        assert!(!walks_on_liquid(false, true, true));
+        assert!(!walks_on_liquid(true, false, true));
+        assert!(!walks_on_liquid(true, true, false));
+        assert!(releases_doors(false, false));
+        assert!(!releases_doors(true, false));
+        assert!(!releases_doors(false, true));
     }
 }
