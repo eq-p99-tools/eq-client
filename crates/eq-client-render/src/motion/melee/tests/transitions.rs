@@ -1,6 +1,7 @@
 use super::*;
 use eq_client_assets::regions::{ZoneLine, ZoneRegions};
 use eq_client_core::movement::{CollisionMesh, CollisionWorld};
+use eq_client_core::{ZoningCommand, stamp::Stamped};
 use std::sync::Arc;
 
 #[test]
@@ -77,6 +78,20 @@ fn melee_refuses_new_carrier_support_but_allows_the_same_static_floor() {
             .unwrap()
             .forward
     );
+}
+
+/// Whether the command asks to cross zone line 7.
+fn crosses_line_seven(command: &ClientCommand) -> bool {
+    matches!(
+        command,
+        ClientCommand::Zoning(Stamped {
+            command: ZoningCommand::CrossLine {
+                destination: eq_client_core::ZoneLineDestination::Reference(7),
+                ..
+            },
+            ..
+        })
+    )
 }
 
 #[test]
@@ -168,13 +183,7 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
             app.update();
             let after: Vec<_> = requests.try_iter().collect();
             assert!(
-                after.iter().any(|command| matches!(
-                    command,
-                    ClientCommand::CrossZoneLine {
-                        destination: eq_client_core::ZoneLineDestination::Reference(7),
-                        ..
-                    }
-                )),
+                after.iter().any(crosses_line_seven),
                 "ordinary crossing after its local result and100ms gate: {after:?}"
             );
         } else {

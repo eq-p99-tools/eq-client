@@ -6,6 +6,8 @@ use crate::{
 };
 use bevy::ui::RelativeCursorPosition;
 use eq_client_core::CastCommand;
+use eq_client_core::LeaveCommand;
+use eq_client_core::PostureCommand;
 use eq_client_core::SpellbookCommand;
 use eq_client_core::{
     ClientCommand, PlayerState, SpellUpdate, WorldEvent, WorldPosition, world::ClientWorld,
@@ -433,7 +435,7 @@ fn native_sit_stand_chord_uses_reported_posture_and_respects_typing() {
             );
             chord(&mut app);
             assert!(
-                matches!(rx.try_recv(), Ok(ClientCommand::SetPosture { posture, .. }) if posture == wanted)
+                matches!(rx.try_recv(), Ok(ClientCommand::Posture(Stamped { command: PostureCommand::Set { posture, .. }, .. })) if posture == wanted)
             );
             // A key does not manufacture the server's changed posture.
             assert_eq!(
@@ -480,7 +482,7 @@ fn the_duck_key_toggles_between_standing_and_ducking_and_leaves_other_stances() 
         tap(&mut app, KeyCode::KeyC);
         match wanted {
             Some(wanted) => assert!(
-                matches!(rx.try_recv(), Ok(ClientCommand::SetPosture { posture, .. }) if posture == wanted),
+                matches!(rx.try_recv(), Ok(ClientCommand::Posture(Stamped { command: PostureCommand::Set { posture, .. }, .. })) if posture == wanted),
                 "{reported:?}"
             ),
             None => assert!(rx.try_recv().is_err(), "{reported:?}"),
@@ -522,12 +524,7 @@ fn a_hotbuttons_sit_and_stand_send_the_postures_their_keys_send_and_say_a_refusa
             assert!(
                 matches!(
                     sent,
-                    ClientCommand::SetPosture {
-                        session_id: 7,
-                        spawn_id: 12,
-                        posture,
-                        ..
-                    } if posture == wanted
+                    ClientCommand::Posture(Stamped { stamp: Stamp { session_id: 7, .. }, command: PostureCommand::Set { spawn_id: 12, posture, .. } }) if posture == wanted
                 ),
                 "{pressed:?}: {sent:?}"
             );
@@ -568,14 +565,20 @@ fn a_hotbuttons_camp_and_group_kinds_send_what_their_buttons_send() {
     tap(&mut app, KeyCode::Digit1);
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::SetPosture {
-            posture: eq_client_core::Posture::Sitting,
+        ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                posture: eq_client_core::Posture::Sitting,
+                ..
+            },
             ..
-        }
+        })
     ));
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::Camp { session_id: 7, .. }
+        ClientCommand::Leave(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: LeaveCommand::Camp
+        })
     ));
     // Follow follows the target on foot, which movement starts; it sends
     // nothing of its own.
@@ -618,7 +621,10 @@ fn opted_in_camp_hotbutton_sends_no_sit_and_flight_duck_sends_no_posture() {
     tap(&mut app, KeyCode::Digit1);
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::ExitAtOnce { session_id: 7, .. })
+        Ok(ClientCommand::Leave(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: LeaveCommand::AtOnce
+        }))
     ));
     assert!(rx.try_recv().is_err());
     crate::keys::testing::bind(
@@ -639,10 +645,13 @@ fn opted_in_camp_hotbutton_sends_no_sit_and_flight_duck_sends_no_posture() {
     tap(&mut app, KeyCode::KeyC);
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::SetPosture {
-            posture: eq_client_core::Posture::Ducking,
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                posture: eq_client_core::Posture::Ducking,
+                ..
+            },
             ..
-        })
+        }))
     ));
 }
 
@@ -983,10 +992,13 @@ fn gem_clicks_cast_or_forget_without_predicting_slots_and_chat_blocks_actions() 
     app.update();
     assert!(matches!(
         rx.try_recv().unwrap(),
-        ClientCommand::SetPosture {
-            posture: eq_client_core::Posture::Sitting,
+        ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                posture: eq_client_core::Posture::Sitting,
+                ..
+            },
             ..
-        }
+        })
     ));
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -1465,7 +1477,7 @@ fn titaniums_sit_toggle_refuses_under_a_mesmerize() {
     );
     chord(&mut app);
     assert!(
-        matches!(rx.try_recv(), Ok(ClientCommand::SetPosture { posture, .. }) if posture == Posture::Standing)
+        matches!(rx.try_recv(), Ok(ClientCommand::Posture(Stamped { command: PostureCommand::Set { posture, .. }, .. })) if posture == Posture::Standing)
     );
     testing::news(
         &mut online(&mut app),

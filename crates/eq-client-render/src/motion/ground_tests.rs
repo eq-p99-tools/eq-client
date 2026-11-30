@@ -1,6 +1,7 @@
 //! Actual input/receive/present with the unchanged ordinary session guard.
 use super::*;
 use eq_client_core::movement::{Liquid, Liquids};
+use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::{GroundSampleResult, MotionSession, TITANIUM_FLAGS, UpdateGate};
 use std::{collections::VecDeque, sync::mpsc};
 
@@ -1662,12 +1663,17 @@ impl Scene {
                 assert_eq!(self.owner.sampled(), self.independent_owner.sampled());
                 self.reply(request.created, None);
             }
-            ClientCommand::ClimbReach { per_step, .. } => {
-                self.owner.set_climb(per_step);
-                self.independent_owner.set_climb(per_step);
-            }
+            ClientCommand::Motion(Stamped {
+                command: MotionCommand::ClimbReach { per_step },
+                ..
+            }) => self.climb(per_step),
             _ => (),
         }
+    }
+
+    fn climb(&mut self, per_step: f32) {
+        self.owner.set_climb(per_step);
+        self.independent_owner.set_climb(per_step);
     }
 
     fn step(&mut self, held: bool) -> Row {

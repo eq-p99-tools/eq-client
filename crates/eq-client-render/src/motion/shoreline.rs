@@ -291,6 +291,7 @@ impl Control {
 mod tests {
     use super::*;
     use eq_client_core::movement::{Liquid, Liquids};
+    use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Gap {
@@ -451,7 +452,11 @@ mod tests {
         assert!(!app.world().resource::<Controls>().movement_options.fly);
         assert!(commands.try_iter().all(|command| !matches!(
             command,
-            ClientCommand::Move(_) | ClientCommand::SetMovementOptions { .. }
+            ClientCommand::Move(_)
+                | ClientCommand::Motion(Stamped {
+                    command: MotionCommand::Options { .. },
+                    ..
+                })
         )));
 
         let start = Instant::now();

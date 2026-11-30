@@ -15,6 +15,7 @@ use eq_client_core::{
     ClientCommand,
     options::{Level, Toggle},
 };
+use eq_client_core::{combat::CombatCommand, stamp::Stamped};
 use std::{sync::mpsc::Receiver, time::Duration};
 
 fn world_with_theme() -> (App, Receiver<ClientCommand>) {
@@ -70,7 +71,7 @@ fn attack(app: &mut App, rx: &Receiver<ClientCommand>, enabled: bool) {
         });
     app.update();
     assert!(
-        matches!(rx.try_recv(), Ok(ClientCommand::AutoAttack { enabled: value, .. }) if value == enabled)
+        matches!(rx.try_recv(), Ok(ClientCommand::Combat(Stamped { command: CombatCommand::AutoAttack { enabled: value, .. }, .. })) if value == enabled)
     );
 }
 

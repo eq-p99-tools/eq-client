@@ -22,6 +22,7 @@ use super::chat::{ChatState, Said};
 use super::hud::messages::Messages;
 use crate::outbox::{self, Outbox};
 use bevy::prelude::*;
+use eq_client_core::combat::CombatCommand;
 use eq_client_core::{Capability, ClientCommand, GameDialect, world::ClientWorld};
 
 /// The Warrior's class number.
@@ -174,10 +175,8 @@ pub(super) fn answer(
             chat.refuse(Said::own(outbox::UNAVAILABLE));
         }
         Outcome::Send(spawn_id) => {
-            let _ = outbox.post(world, |stamp| ClientCommand::Shield {
-                session_id: stamp.session_id,
-                spawn_id,
-                created: stamp.created,
+            let _ = outbox.post(world, |stamp| {
+                ClientCommand::Combat(stamp.on(CombatCommand::Shield { spawn_id }))
             });
         }
     }

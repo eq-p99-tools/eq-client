@@ -8,7 +8,7 @@
 //! says why an ability did not go.
 use crate::{online::OnlineState, outbox::Outbox, theme};
 use bevy::prelude::*;
-use eq_client_core::{CastCommand, stamp::Stamp};
+use eq_client_core::CastCommand;
 use eq_client_core::{
     ClientCommand, abilities::Ability, hotbar::Binding, knights::KnightAbility, world::ClientWorld,
 };
@@ -58,11 +58,7 @@ pub(super) fn knight_command(
         .filter(|target| target.spawn_id.is_some())
         .ok_or("Select a target for that first")?;
     Ok(ClientCommand::Casting(
-        Stamp {
-            session_id: stamp.session_id,
-            created: stamp.created,
-        }
-        .on(CastCommand::KnightAbility { ability, target }),
+        stamp.on(CastCommand::KnightAbility { ability, target }),
     ))
 }
 
@@ -252,6 +248,7 @@ pub(crate) fn present(
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::{stamp::Stamped, targets::TargetCommand};
 
     /// An admitted monk with every strike, taunt, feign death and mend.
     fn monk() -> OnlineState {
@@ -519,11 +516,14 @@ mod tests {
         crate::target::select(&mut online, &outbox, Some(42));
         assert!(matches!(
             receive.try_recv().unwrap(),
-            ClientCommand::SelectTarget {
-                request_id: 1,
-                spawn_id: Some(42),
+            ClientCommand::Target(Stamped {
+                command: TargetCommand::Select {
+                    request_id: 1,
+                    spawn_id: Some(42),
+                    ..
+                },
                 ..
-            }
+            })
         ));
         use_ability(Ability::Taunt, &online, &outbox, false);
         assert!(matches!(

@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::{OnlineState, testing};
 use eq_client_core::WorldEvent;
+use eq_client_core::{combat::CombatCommand, stamp::Stamp, stamp::Stamped};
 
 /// A world with the player (7, "Example") of this class and level, a
 /// Friendly (20) and a Friend (21), on a server that takes shields.
@@ -167,11 +168,10 @@ fn the_answer_system_sends_once_or_says_its_lines() {
     assert_eq!(shield_with(&mut app, ""), 0);
     assert!(matches!(
         received.try_recv().unwrap(),
-        ClientCommand::Shield {
-            session_id: 5,
-            spawn_id: 20,
-            ..
-        }
+        ClientCommand::Combat(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: CombatCommand::Shield { spawn_id: 20, .. }
+        })
     ));
     assert!(received.try_recv().is_err());
     assert_eq!(shield_with(&mut app, "exam"), 1);

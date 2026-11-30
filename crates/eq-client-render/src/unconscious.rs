@@ -96,6 +96,7 @@ pub(super) fn hp_tint(world: &ClientWorld) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::{PostureCommand, stamp::Stamp};
     use eq_client_core::{WorldEvent, inventory::InventoryUpdate};
     use std::sync::mpsc;
 
@@ -169,23 +170,31 @@ mod tests {
         assert_eq!(
             outbox.send(
                 online.world(),
-                ClientCommand::Jump {
-                    session_id: 1,
-                    posture: eq_client_core::JumpPosture::Keep,
-                    created,
-                }
+                ClientCommand::Posture(
+                    Stamp {
+                        session_id: 1,
+                        created
+                    }
+                    .on(PostureCommand::Jump {
+                        posture: eq_client_core::JumpPosture::Keep
+                    })
+                )
             ),
             Err(crate::outbox::Refusal::Unconscious)
         );
         assert_eq!(
             outbox.send(
                 online.world(),
-                ClientCommand::SetPosture {
-                    session_id: 1,
-                    spawn_id: 7,
-                    posture: eq_client_core::Posture::Standing,
-                    created,
-                }
+                ClientCommand::Posture(
+                    Stamp {
+                        session_id: 1,
+                        created
+                    }
+                    .on(PostureCommand::Set {
+                        spawn_id: 7,
+                        posture: eq_client_core::Posture::Standing
+                    })
+                )
             ),
             Err(crate::outbox::Refusal::Unconscious)
         );

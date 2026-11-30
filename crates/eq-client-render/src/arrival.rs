@@ -6,6 +6,7 @@
 //! session hears the result once and takes it, or uses the zone's safe
 //! point when nothing was found.
 use bevy::prelude::*;
+use eq_client_core::ZoningCommand;
 use eq_client_core::{
     ClientCommand, WorldPosition,
     boats::riders::Arrival,
@@ -136,11 +137,7 @@ pub(super) fn place(
     if outbox
         .send(
             world,
-            ClientCommand::ArrivalPlacement {
-                session_id: stamp.session_id,
-                position,
-                created: stamp.created,
-            },
+            ClientCommand::Zoning(stamp.on(ZoningCommand::Arrival { position })),
         )
         .is_ok()
     {

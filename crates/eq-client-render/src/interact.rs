@@ -91,6 +91,7 @@ pub(super) fn input(
 mod tests {
     use super::*;
     use eq_client_core::ground::{GroundObject, ObjectUpdate};
+    use eq_client_core::{doors::DoorCommand, stamp::Stamp, stamp::Stamped};
 
     fn state() -> super::super::online::OnlineState {
         let mut state = super::super::online::OnlineState::new(true);
@@ -319,11 +320,10 @@ mod tests {
         app.update();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::ClickDoor {
-                session_id: 11,
-                door_id: 7,
-                ..
-            }
+            eq_client_core::ClientCommand::Door(Stamped {
+                stamp: Stamp { session_id: 11, .. },
+                command: DoorCommand::Click { door_id: 7, .. }
+            })
         ));
         assert!(receiver.try_recv().is_err());
         let world = app

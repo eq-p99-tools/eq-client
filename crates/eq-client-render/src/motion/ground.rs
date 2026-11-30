@@ -6,6 +6,7 @@ use super::{
 };
 use bevy::prelude::{Entity, Has, Quat, Query, Transform, Vec2, Vec3, With};
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
     ClientCommand, GroundState, HeadingUpdate, MovementMode, MovementRequest, WorldPosition,
     movement::{
@@ -541,9 +542,8 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         && controls.climb_sent != Some((session, physics.reach()))
     {
         let per_step = physics.reach();
-        if let Err(reason) = outbox.post(online.world(), |stamp| ClientCommand::ClimbReach {
-            session_id: stamp.session_id,
-            per_step,
+        if let Err(reason) = outbox.post(online.world(), |stamp| {
+            ClientCommand::Motion(stamp.on(MotionCommand::ClimbReach { per_step }))
         }) {
             controls.send_failed(reason);
             controls.held = Some(Held::Refused);

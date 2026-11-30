@@ -211,6 +211,7 @@ mod tests {
     use super::*;
     use crate::online::testing;
     use eq_client_core::{ClientCommand, WorldEvent, WorldPosition};
+    use eq_client_core::{PostureCommand, stamp::Stamp, stamp::Stamped};
     use std::{sync::mpsc, time::Instant};
 
     const HUMAN: PlayerBody = PlayerBody {
@@ -293,11 +294,11 @@ mod tests {
                     let script = outbox.for_script(Some(11));
                     let sender = if scripted { &script } else { &outbox };
                     sender
-                        .post(state.world(), |stamp| ClientCommand::SetPosture {
-                            session_id: stamp.session_id,
-                            spawn_id: 7,
-                            posture: Posture::Ducking,
-                            created: stamp.created,
+                        .post(state.world(), |stamp| {
+                            ClientCommand::Posture(stamp.on(PostureCommand::Set {
+                                spawn_id: 7,
+                                posture: Posture::Ducking,
+                            }))
                         })
                         .unwrap();
                     let sent = rx.try_recv().is_ok();
@@ -366,12 +367,16 @@ mod tests {
                         let sender = if scripted { &script } else { &outbox };
                         assert!(
                             sender
-                                .post(state.world(), |stamp| ClientCommand::SetPosture {
-                                    session_id: stamp.session_id,
-                                    spawn_id: 7,
-                                    posture: target,
-                                    created: Instant::now(),
-                                })
+                                .post(state.world(), |stamp| ClientCommand::Posture(
+                                    Stamp {
+                                        session_id: stamp.session_id,
+                                        created: Instant::now()
+                                    }
+                                    .on(PostureCommand::Set {
+                                        spawn_id: 7,
+                                        posture: target
+                                    })
+                                ))
                                 .is_ok()
                         );
                         let allowed = clears
@@ -418,14 +423,12 @@ mod tests {
                 let answer = jump_posture(state.world(), &outbox);
                 assert_eq!(answer, expected, "{client:?}, ceiling={ceiling}");
                 outbox
-                    .post(state.world(), |stamp| ClientCommand::Jump {
-                        session_id: stamp.session_id,
-                        posture: answer,
-                        created: stamp.created,
+                    .post(state.world(), |stamp| {
+                        ClientCommand::Posture(stamp.on(PostureCommand::Jump { posture: answer }))
                     })
                     .unwrap();
                 assert!(
-                    matches!(rx.try_recv(), Ok(ClientCommand::Jump { posture, .. }) if posture==expected)
+                    matches!(rx.try_recv(), Ok(ClientCommand::Posture(Stamped { command: PostureCommand::Jump { posture, .. }, .. })) if posture==expected)
                 );
                 assert!(rx.try_recv().is_err());
                 assert_eq!(outbox.take_refused(), Vec::new());

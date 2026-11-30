@@ -1,5 +1,7 @@
 //! Runtime option synchronization with the current admission's worker.
 use bevy::prelude::*;
+use eq_client_core::movement::MotionCommand;
+use eq_client_core::settings::SettingCommand;
 use eq_client_core::{
     Capability, ClientCommand, movement::MovementOptions, qol::Fix, world::ClientWorld,
 };
@@ -126,12 +128,16 @@ impl MovementSync {
         let request_id = self.next_id;
         if outbox.tell(
             world,
-            ClientCommand::SetMovementOptions {
-                session_id,
-                request_id,
-                options: wanted,
-                created: now,
-            },
+            ClientCommand::Motion(
+                Stamp {
+                    session_id,
+                    created: now,
+                }
+                .on(MotionCommand::Options {
+                    request_id,
+                    options: wanted,
+                }),
+            ),
         ) {
             self.pending = Some(Pending {
                 request_id,
@@ -266,10 +272,9 @@ pub(crate) fn tell(
         && told.polls != Some((session_id, enabled))
         && outbox.tell(
             world,
-            ClientCommand::AnswerListPolls {
-                session_id,
-                enabled,
-            },
+            ClientCommand::Setting(
+                Stamp::now(session_id).on(SettingCommand::ListPolls { enabled }),
+            ),
         )
     {
         told.polls = Some((session_id, enabled));
@@ -312,12 +317,15 @@ mod tests {
         // Change the preference while an older choice occupies the queue.
         set_run_speed(&mut app, 140);
         app.update();
-        let ClientCommand::SetMovementOptions {
-            session_id: 1,
-            request_id,
-            options,
-            ..
-        } = receiver.try_recv().unwrap()
+        let ClientCommand::Motion(Stamped {
+            stamp: Stamp { session_id: 1, .. },
+            command:
+                MotionCommand::Options {
+                    request_id,
+                    options,
+                    ..
+                },
+        }) = receiver.try_recv().unwrap()
         else {
             panic!("initial speed choice");
         };
@@ -344,12 +352,15 @@ mod tests {
         );
         app.update();
         assert!(
-            matches!(receiver.try_recv().unwrap(), ClientCommand::SetMovementOptions { session_id: 1, options, .. } if options.run_speed_multiplier.percent() == 140)
+            matches!(receiver.try_recv().unwrap(), ClientCommand::Motion(Stamped { stamp: Stamp { session_id: 1, .. }, command: MotionCommand::Options { options, .. } }) if options.run_speed_multiplier.percent() == 140)
         );
         app.update();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            ClientCommand::AnswerListPolls { enabled: false, .. }
+            ClientCommand::Setting(Stamped {
+                command: SettingCommand::ListPolls { enabled: false, .. },
+                ..
+            })
         ));
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -360,7 +371,7 @@ mod tests {
         );
         app.update();
         assert!(
-            matches!(receiver.try_recv().unwrap(), ClientCommand::SetMovementOptions { session_id: 2, options, .. } if options.run_speed_multiplier.percent() == 140)
+            matches!(receiver.try_recv().unwrap(), ClientCommand::Motion(Stamped { stamp: Stamp { session_id: 2, .. }, command: MotionCommand::Options { options, .. } }) if options.run_speed_multiplier.percent() == 140)
         );
     }
 
@@ -428,12 +439,15 @@ mod tests {
             commands
                 .try_iter()
                 .find_map(|command| match command {
-                    ClientCommand::SetMovementOptions {
-                        session_id: 1,
-                        request_id,
-                        options,
-                        ..
-                    } => Some((request_id, options)),
+                    ClientCommand::Motion(Stamped {
+                        stamp: Stamp { session_id: 1, .. },
+                        command:
+                            MotionCommand::Options {
+                                request_id,
+                                options,
+                                ..
+                            },
+                    }) => Some((request_id, options)),
                     _ => None,
                 })
                 .expect("movement choice for the current admission")
@@ -536,11 +550,13 @@ mod tests {
             assert_eq!(sync.next_id, 0, "no movement option submission attempted");
             assert!(!commands.try_iter().any(|command| matches!(
                 command,
-                ClientCommand::SetMovementOptions { .. }
-                    | ClientCommand::Spellbook(Stamped {
-                        command: SpellbookCommand::SetOptions { .. },
-                        ..
-                    })
+                ClientCommand::Motion(Stamped {
+                    command: MotionCommand::Options { .. },
+                    ..
+                }) | ClientCommand::Spellbook(Stamped {
+                    command: SpellbookCommand::SetOptions { .. },
+                    ..
+                })
             )));
         };
         check_ordinary_policy(&app);
@@ -567,12 +583,18 @@ mod tests {
         let start = Instant::now();
         let deadline = start + REPLY_TIMEOUT;
         let queued = |wanted, now| {
-            let ClientCommand::SetMovementOptions {
-                session_id: 1,
-                request_id,
-                options,
-                created,
-            } = commands.try_recv().unwrap()
+            let ClientCommand::Motion(Stamped {
+                stamp:
+                    Stamp {
+                        session_id: 1,
+                        created,
+                    },
+                command:
+                    MotionCommand::Options {
+                        request_id,
+                        options,
+                    },
+            }) = commands.try_recv().unwrap()
             else {
                 panic!("movement choice for the current admission");
             };
@@ -662,11 +684,15 @@ mod tests {
         let (low, middle, high) = (options(100), options(120), options(140));
         let submit = |sync: &mut MovementSync, online: &OnlineState, wanted, now| {
             sync.tell(online.world(), &outbox, wanted, now);
-            let ClientCommand::SetMovementOptions {
-                request_id,
-                options,
+            let ClientCommand::Motion(Stamped {
+                command:
+                    MotionCommand::Options {
+                        request_id,
+                        options,
+                        ..
+                    },
                 ..
-            } = commands.try_recv().unwrap()
+            }) = commands.try_recv().unwrap()
             else {
                 panic!("movement choice");
             };
@@ -706,6 +732,21 @@ mod tests {
         assert_eq!(sync.conservative, None);
     }
 
+    /// The movement options a queued command asks for, with its request id.
+    fn asked(command: &ClientCommand) -> Option<(u64, MovementOptions)> {
+        match command {
+            ClientCommand::Motion(Stamped {
+                command:
+                    MotionCommand::Options {
+                        request_id,
+                        options,
+                    },
+                ..
+            }) => Some((*request_id, *options)),
+            _ => None,
+        }
+    }
+
     #[test]
     fn only_matching_worker_feedback_updates_speed_and_refusals_retry_with_a_new_id() {
         let (mut app, receiver) = fixture(8);
@@ -718,21 +759,10 @@ mod tests {
                 .usable(Some(1), wanted)
         };
         assert_eq!(applied(&app), Some(normal));
-        assert!(
-            !receiver
-                .try_iter()
-                .any(|command| matches!(command, ClientCommand::SetMovementOptions { .. }))
-        );
+        assert!(!receiver.try_iter().any(|command| asked(&command).is_some()));
         set_run_speed(&mut app, 120);
         app.update();
-        let ClientCommand::SetMovementOptions {
-            request_id,
-            options,
-            ..
-        } = receiver.try_recv().unwrap()
-        else {
-            panic!("policy request")
-        };
+        let (request_id, options) = asked(&receiver.try_recv().unwrap()).expect("policy request");
         assert_eq!(usable(&app, options), Some(normal));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -768,14 +798,7 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         app.world_mut().resource_mut::<MovementSync>().retry_after = None;
         app.update();
-        let ClientCommand::SetMovementOptions {
-            request_id: retry,
-            options,
-            ..
-        } = receiver.try_recv().unwrap()
-        else {
-            panic!("retry")
-        };
+        let (retry, options) = asked(&receiver.try_recv().unwrap()).expect("retry");
         assert_ne!(retry, request_id);
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -798,8 +821,9 @@ mod tests {
         app.update();
         assert_eq!(applied(&app), Some(options));
         assert_eq!(usable(&app, normal), Some(normal));
-        assert!(
-            matches!(receiver.try_recv().unwrap(), ClientCommand::SetMovementOptions { options, .. } if options == normal)
+        assert_eq!(
+            asked(&receiver.try_recv().unwrap()).map(|(_, options)| options),
+            Some(normal)
         );
         // Returning the slider upward while the lower choice is in flight
         // cannot let a movement sample overtake the worker's lower budget.
@@ -821,7 +845,10 @@ mod tests {
         app.update();
         assert!(receiver.try_iter().any(|command| matches!(
             command,
-            ClientCommand::AnswerListPolls { enabled: true, .. }
+            ClientCommand::Setting(Stamped {
+                command: SettingCommand::ListPolls { enabled: true, .. },
+                ..
+            })
         )));
         testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -841,7 +868,10 @@ mod tests {
         app.update();
         assert!(receiver.try_iter().any(|command| matches!(
             command,
-            ClientCommand::AnswerListPolls { enabled: false, .. }
+            ClientCommand::Setting(Stamped {
+                command: SettingCommand::ListPolls { enabled: false, .. },
+                ..
+            })
         )));
     }
 }

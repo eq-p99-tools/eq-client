@@ -117,6 +117,10 @@ pub(super) fn unavailable(label: &str, mut state: Value, reason: &str) -> Report
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::{
+        movement::MotionCommand,
+        stamp::{Stamp, Stamped},
+    };
     use std::time::Duration;
 
     #[test]
@@ -133,10 +137,10 @@ mod tests {
         online.report_movement("start", json!({ "session_position": before }), &outbox);
         assert!(matches!(
             queue.try_recv(),
-            Ok(ClientCommand::MovementPacketSnapshot {
-                session_id: 7,
-                request_id: 1
-            })
+            Ok(ClientCommand::Motion(Stamped {
+                stamp: Stamp { session_id: 7, .. },
+                command: MotionCommand::PacketSnapshot { request_id: 1 }
+            }))
         ));
         assert!(queue.try_recv().is_err());
         assert_eq!(online.world().player().unwrap().position, before);

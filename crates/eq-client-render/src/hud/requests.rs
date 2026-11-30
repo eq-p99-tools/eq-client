@@ -1,7 +1,8 @@
 //! Local spell-request feedback; server notifications remain authoritative.
 
+use eq_client_core::CastCommand;
+use eq_client_core::PostureCommand;
 use eq_client_core::SpellbookCommand;
-use eq_client_core::{CastCommand, stamp::Stamp};
 use eq_client_core::{ClientCommand, PlayerState};
 use std::time::Instant;
 
@@ -249,11 +250,11 @@ pub(super) fn spell_at(
             stand_first,
         }) => {
             if stand_first {
-                let _ = outbox.post(world, |stamp| ClientCommand::SetPosture {
-                    session_id: stamp.session_id,
-                    spawn_id: player.spawn_id,
-                    posture: eq_client_core::Posture::Standing,
-                    created: stamp.created,
+                let _ = outbox.post(world, |stamp| {
+                    ClientCommand::Posture(stamp.on(PostureCommand::Set {
+                        spawn_id: player.spawn_id,
+                        posture: eq_client_core::Posture::Standing,
+                    }))
                 });
             }
             outbox
@@ -263,17 +264,11 @@ pub(super) fn spell_at(
                             stamp.on(SpellbookCommand::Forget { gem, spell_id }),
                         )
                     } else {
-                        ClientCommand::Casting(
-                            Stamp {
-                                session_id: stamp.session_id,
-                                created: stamp.created,
-                            }
-                            .on(CastCommand::Spell {
-                                gem,
-                                spell_id,
-                                target_id,
-                            }),
-                        )
+                        ClientCommand::Casting(stamp.on(CastCommand::Spell {
+                            gem,
+                            spell_id,
+                            target_id,
+                        }))
                     }
                 })
                 .is_ok()

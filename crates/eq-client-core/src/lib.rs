@@ -54,7 +54,7 @@ pub use eq_network_game::chat::{OutboundChat, Tongue};
 pub use eq_network_game::clock;
 pub use eq_network_game::combat;
 pub use eq_network_game::command::GameCommand as ClientCommand;
-pub use eq_network_game::command::{JumpPosture, Posture};
+pub use eq_network_game::command::{JumpPosture, Posture, PostureCommand};
 pub use eq_network_game::confirmations;
 pub use eq_network_game::control;
 pub use eq_network_game::corpses;
@@ -93,6 +93,7 @@ pub use eq_network_game::reach;
 pub use eq_network_game::reports;
 pub use eq_network_game::resurrection;
 pub use eq_network_game::servers;
+pub use eq_network_game::settings;
 pub use eq_network_game::socials;
 pub use eq_network_game::spells::BookActionStatus;
 pub use eq_network_game::spells::CastCommand;
@@ -111,7 +112,8 @@ pub use eq_network_game::zones;
 pub use eq_network_game::zoning::ZoneOffer;
 pub use eq_network_game::zoning::ZoneRejection;
 pub use eq_network_game::zoning::{
-    LocalPadCompletion, LocalPadCrossing, PadArrivalStep, SameZoneRelocation, ZoneLineDestination,
+    LeaveCommand, LocalPadCompletion, LocalPadCrossing, PadArrivalStep, SameZoneRelocation,
+    ZoneLineDestination, ZoningCommand,
 };
 pub use eq_network_game::{inspection, popups};
 

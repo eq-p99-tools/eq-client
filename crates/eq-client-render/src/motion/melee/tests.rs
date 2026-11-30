@@ -4,6 +4,7 @@ use crate::{
     online::{OnlineState, testing},
 };
 use eq_client_core::{ClientCommand, SpawnState, WorldEvent, qol::Fix};
+use eq_client_core::{combat::CombatCommand, stamp::Stamped};
 
 mod cadence;
 mod lock;
@@ -392,7 +393,10 @@ fn moves(rx: &std::sync::mpsc::Receiver<ClientCommand>) -> Vec<eq_client_core::M
     rx.try_iter()
         .filter_map(|command| match command {
             ClientCommand::Move(request) => Some(request),
-            ClientCommand::AutoAttack { .. } => None,
+            ClientCommand::Combat(Stamped {
+                command: CombatCommand::AutoAttack { .. },
+                ..
+            }) => None,
             other => panic!("melee positioning generated a non-movement request: {other:?}"),
         })
         .collect()
@@ -437,7 +441,13 @@ fn melee_ui_option_and_normal_attack_button_drive_one_bounded_move() {
     assert_eq!(
         commands
             .iter()
-            .filter(|command| matches!(command, ClientCommand::AutoAttack { enabled: true, .. }))
+            .filter(|command| matches!(
+                command,
+                ClientCommand::Combat(Stamped {
+                    command: CombatCommand::AutoAttack { enabled: true, .. },
+                    ..
+                })
+            ))
             .count(),
         1
     );

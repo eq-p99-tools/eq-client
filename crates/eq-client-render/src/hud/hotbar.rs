@@ -832,6 +832,9 @@ pub(crate) fn item_actions(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::LeaveCommand;
+    use eq_client_core::PostureCommand;
+    use eq_client_core::combat::CombatCommand;
     use eq_client_core::{group::GroupCommand, stamp::Stamp};
 
     #[test]
@@ -843,12 +846,10 @@ mod tests {
             assert_eq!(need(Some(action)), Needs::Capability(Capability::Posture));
         }
         // Sitting and standing use the independent posture capability.
-        let posture = ClientCommand::SetPosture {
-            session_id: 1,
+        let posture = ClientCommand::Posture(Stamp::now(1).on(PostureCommand::Set {
             spawn_id: 1,
             posture: Posture::Sitting,
-            created: std::time::Instant::now(),
-        };
+        }));
         assert_eq!(posture.capability(), Some(Capability::Posture));
         let item = Action::Item {
             slot: eq_client_core::inventory::InventorySlot(22),
@@ -869,18 +870,23 @@ mod tests {
         let sent = [
             (
                 Action::Attack,
-                ClientCommand::AutoAttack {
-                    session_id: 1,
-                    enabled: true,
-                    created,
-                },
+                ClientCommand::Combat(
+                    Stamp {
+                        session_id: 1,
+                        created,
+                    }
+                    .on(CombatCommand::AutoAttack { enabled: true }),
+                ),
             ),
             (
                 Action::Camp,
-                ClientCommand::Camp {
-                    session_id: 1,
-                    created,
-                },
+                ClientCommand::Leave(
+                    Stamp {
+                        session_id: 1,
+                        created,
+                    }
+                    .on(LeaveCommand::Camp),
+                ),
             ),
             (
                 Action::Invite,

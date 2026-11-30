@@ -9,6 +9,7 @@ use crate::{
     theme::{self, Size},
 };
 use bevy::prelude::*;
+use eq_client_core::combat::CombatCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, SpawnKind, inventory::InventoryItem, world::ClientWorld};
@@ -203,17 +204,11 @@ impl TradeState {
         outbox
             .send(
                 world,
-                ClientCommand::Merchant(
-                    Stamp {
-                        session_id: stamp.session_id,
-                        created: stamp.created,
-                    }
-                    .on(MerchantCommand::Shop {
-                        merchant_id,
-                        own_id,
-                        open: true,
-                    }),
-                ),
+                ClientCommand::Merchant(stamp.on(MerchantCommand::Shop {
+                    merchant_id,
+                    own_id,
+                    open: true,
+                })),
             )
             .map_err(Refusal::text)?;
         // The latest request is the one awaiting an answer. A request the
@@ -691,12 +686,16 @@ pub(super) fn input(
                 // merchant instead of asking to trade (TAKP read T6).
                 send(
                     online.world(),
-                    ClientCommand::Consider {
-                        session_id,
-                        own_id,
-                        target_id: merchant_id,
-                        created: now,
-                    },
+                    ClientCommand::Combat(
+                        Stamp {
+                            session_id,
+                            created: now,
+                        }
+                        .on(CombatCommand::Consider {
+                            own_id,
+                            target_id: merchant_id,
+                        }),
+                    ),
                 );
             } else {
                 // Only the server's answer opens the window. Where the reach
@@ -2265,7 +2264,10 @@ mod tests {
         ));
         assert!(matches!(
             ask(InstalledClient::EqMac, 21.0),
-            Some(ClientCommand::Consider { target_id: 8, .. })
+            Some(ClientCommand::Combat(Stamped {
+                command: CombatCommand::Consider { target_id: 8, .. },
+                ..
+            }))
         ));
         // Titanium's reach is unread: it asks, and the server decides.
         assert!(matches!(

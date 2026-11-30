@@ -1,5 +1,6 @@
 //! One virtual monotonic clock for input, request creation and local-result delivery.
 use super::*;
+use eq_client_core::{combat::CombatCommand, stamp::Stamped};
 use std::collections::VecDeque;
 
 const RUN: f32 = 29.866_667;
@@ -166,7 +167,10 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
         for command in requests.try_iter() {
             let request = match command {
                 ClientCommand::Move(request) => request,
-                ClientCommand::AutoAttack { .. } => continue,
+                ClientCommand::Combat(Stamped {
+                    command: CombatCommand::AutoAttack { .. },
+                    ..
+                }) => continue,
                 other => panic!("unexpected clock-fixture request: {other:?}"),
             };
             assert!(pending.is_empty(), "one actual request may be in flight");

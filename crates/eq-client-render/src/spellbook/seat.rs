@@ -4,6 +4,7 @@
 //! Actual spellbook actions retain their separate session validation.
 use crate::windows::{Shown, WindowId};
 use bevy::prelude::*;
+use eq_client_core::PostureCommand;
 use eq_client_core::{PostureState, world::ClientWorld};
 
 /// What the seat saw last frame: whether the book was open, and the
@@ -88,11 +89,11 @@ fn sit(world: &ClientWorld, posture: Option<PostureState>, outbox: Option<&crate
         return;
     }
     // The outbox shows why a sit did not go.
-    let _ = outbox.post(world, |stamp| eq_client_core::ClientCommand::SetPosture {
-        session_id: stamp.session_id,
-        spawn_id: player.spawn_id,
-        posture: eq_client_core::Posture::Sitting,
-        created: stamp.created,
+    let _ = outbox.post(world, |stamp| {
+        eq_client_core::ClientCommand::Posture(stamp.on(PostureCommand::Set {
+            spawn_id: player.spawn_id,
+            posture: eq_client_core::Posture::Sitting,
+        }))
     });
 }
 
@@ -100,6 +101,8 @@ fn sit(world: &ClientWorld, posture: Option<PostureState>, outbox: Option<&crate
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamp;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{ClientCommand, WorldEvent};
     use std::sync::mpsc::Receiver;
 
@@ -146,12 +149,13 @@ mod tests {
         receiver
             .try_iter()
             .map(|command| match command {
-                ClientCommand::SetPosture {
-                    session_id: 9,
-                    spawn_id,
-                    posture,
-                    ..
-                } => (spawn_id, posture),
+                ClientCommand::Posture(Stamped {
+                    stamp: Stamp { session_id: 9, .. },
+                    command:
+                        PostureCommand::Set {
+                            spawn_id, posture, ..
+                        },
+                }) => (spawn_id, posture),
                 other => panic!("unexpected {other:?}"),
             })
             .collect()

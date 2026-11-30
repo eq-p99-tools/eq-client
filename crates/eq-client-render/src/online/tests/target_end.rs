@@ -2,6 +2,7 @@
 use super::*;
 use crate::{combat::CombatState, outbox::Outbox};
 use eq_client_core::{ClientCommand, Death};
+use eq_client_core::{combat::CombatCommand, stamp::Stamp, stamp::Stamped};
 
 #[test]
 fn target_death_and_despawn_send_one_quiet_off_and_do_not_resume_idle_swings() {
@@ -28,11 +29,9 @@ fn target_death_and_despawn_send_one_quiet_off_and_do_not_resume_idle_swings() {
             app.world_mut().resource_mut::<CombatState>().auto_attack = true;
             if full {
                 commands
-                    .try_send(ClientCommand::AutoAttack {
-                        session_id: 1,
-                        enabled: true,
-                        created: std::time::Instant::now(),
-                    })
+                    .try_send(ClientCommand::Combat(
+                        Stamp::now(1).on(CombatCommand::AutoAttack { enabled: true }),
+                    ))
                     .unwrap();
             }
             let event = if despawn {
@@ -53,18 +52,20 @@ fn target_death_and_despawn_send_one_quiet_off_and_do_not_resume_idle_swings() {
             if full {
                 assert!(matches!(
                     requests.try_recv().unwrap(),
-                    ClientCommand::AutoAttack { enabled: true, .. }
+                    ClientCommand::Combat(Stamped {
+                        command: CombatCommand::AutoAttack { enabled: true, .. },
+                        ..
+                    })
                 ));
                 assert!(requests.try_recv().is_err());
                 app.update(); // Only the unsent off retries after queue space.
             }
             assert!(matches!(
                 requests.try_recv().unwrap(),
-                ClientCommand::AutoAttack {
-                    enabled: false,
-                    session_id: 1,
-                    ..
-                }
+                ClientCommand::Combat(Stamped {
+                    stamp: Stamp { session_id: 1, .. },
+                    command: CombatCommand::AutoAttack { enabled: false, .. }
+                })
             ));
             let lines = app
                 .world()

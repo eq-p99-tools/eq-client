@@ -1,6 +1,7 @@
 use super::*;
 use crate::{clicks::testing as clicks, online::testing as session};
 use eq_client_core::{ClientCommand, SpawnKind, WorldEvent, WorldPosition};
+use eq_client_core::{stamp::Stamp, stamp::Stamped, targets::TargetCommand};
 use std::sync::mpsc::Receiver;
 
 fn app() -> (App, Receiver<ClientCommand>) {
@@ -90,12 +91,14 @@ fn pin_and_track_are_local_and_target_posts_exactly_one_selection_command() {
     clicks::click(&mut app, target);
     assert!(matches!(
         receive.try_recv().unwrap(),
-        ClientCommand::SelectTarget {
-            request_id: 1,
-            session_id: 1,
-            spawn_id: Some(2),
-            expected_pet: None,
-        }
+        ClientCommand::Target(Stamped {
+            stamp: Stamp { session_id: 1, .. },
+            command: TargetCommand::Select {
+                request_id: 1,
+                spawn_id: Some(2),
+                expected_pet: None
+            }
+        })
     ));
     assert!(receive.try_recv().is_err());
     assert_eq!(app.world().get::<Text>(target).unwrap().0, "Targeted");
@@ -184,11 +187,12 @@ fn full_outbox_keeps_the_old_target_and_self_target_needs_no_spawn_entry() {
     let online = app.world().resource::<OnlineState>();
     app.world()
         .resource::<Outbox>()
-        .post(online.world(), |stamp| ClientCommand::SelectTarget {
-            request_id: 1,
-            session_id: stamp.session_id,
-            spawn_id: None,
-            expected_pet: None,
+        .post(online.world(), |stamp| {
+            ClientCommand::Target(stamp.on(TargetCommand::Select {
+                request_id: 1,
+                spawn_id: None,
+                expected_pet: None,
+            }))
         })
         .unwrap();
     pin(&mut app, 2);
@@ -208,10 +212,13 @@ fn full_outbox_keeps_the_old_target_and_self_target_needs_no_spawn_entry() {
     clicks::click(&mut app, target);
     assert!(matches!(
         receive.try_recv().unwrap(),
-        ClientCommand::SelectTarget {
-            spawn_id: Some(1),
+        ClientCommand::Target(Stamped {
+            command: TargetCommand::Select {
+                spawn_id: Some(1),
+                ..
+            },
             ..
-        }
+        })
     ));
     session::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -275,11 +282,13 @@ fn map_target_uses_current_observer_sight_and_keeps_the_clip_limit() {
     clicks::click(&mut app, target);
     assert!(matches!(
         receive.try_recv().unwrap(),
-        ClientCommand::SelectTarget {
-            session_id: 1,
-            spawn_id: Some(2),
-            ..
-        }
+        ClientCommand::Target(Stamped {
+            stamp: Stamp { session_id: 1, .. },
+            command: TargetCommand::Select {
+                spawn_id: Some(2),
+                ..
+            }
+        })
     ));
     session::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
