@@ -7,7 +7,7 @@
 //! Each decision takes plain facts and
 //! returns a verdict, so the renderer's input system gathers the facts and
 //! applies the result, and the rules are tested here without a renderer.
-use crate::{PostureState, world::ClientWorld};
+use crate::{PostureState, movement::LiquidContact, world::ClientWorld};
 
 /// Whether a movement frame runs, decided before any key is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1542,6 +1542,211 @@ pub const fn walks_on_liquid(carried: bool, option: bool, departures: bool) -> b
 #[must_use]
 pub const fn releases_doors(placement_blocked: bool, flying: bool) -> bool {
     !placement_blocked && !flying
+}
+
+/// What a frame knows of who may turn the player by the keys or by a guide.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug)]
+pub struct TurnOwnerFacts {
+    /// The window has the keyboard.
+    pub focused: bool,
+    /// A stun holds the player.
+    pub stunned: bool,
+    /// The zone's collision world is there to move in.
+    pub placed: bool,
+    /// A follow is under way.
+    pub following: bool,
+    /// The mouse holds the heading.
+    pub mouse_heads: bool,
+}
+
+/// Whether a guide's goal turns the player this frame: the window has the
+/// keyboard, nothing holds the player, and neither a follow nor the mouse
+/// has the heading.
+#[must_use]
+pub const fn follows_guidance(owner: TurnOwnerFacts) -> bool {
+    owner.focused && !owner.stunned && owner.placed && !owner.following && !owner.mouse_heads
+}
+
+/// What a frame knows when it decides whether the keys turn the facing.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug)]
+pub struct KeyTurnFacts {
+    /// Who else may have the heading.
+    pub owner: TurnOwnerFacts,
+    /// The player lies down.
+    pub lying: bool,
+    /// Melee positioning has the facing.
+    pub melee_faces: bool,
+    /// A script faces the player.
+    pub script_faces: bool,
+    /// The keys' intent leaves the facing free: it keeps the facing, or
+    /// moves nowhere.
+    pub free: bool,
+}
+
+/// Whether the keys turn the facing this frame: a player up and unheld at
+/// the keyboard, whose heading nothing else has, with an intent that leaves
+/// the facing free.
+#[must_use]
+pub const fn owns_key_turn(facts: KeyTurnFacts) -> bool {
+    follows_guidance(facts.owner)
+        && !facts.lying
+        && !facts.melee_faces
+        && !facts.script_faces
+        && facts.free
+}
+
+/// Whether the body stands on ordinary ground for the release catch-up:
+/// unknown volume data keeps the ordinary classification, and known wading,
+/// water and lava keep their own path.
+#[must_use]
+pub const fn ordinary_ground(contact: LiquidContact) -> bool {
+    matches!(contact, LiquidContact::Unmarked | LiquidContact::Unknown)
+}
+
+/// Whether the body is known to be out of swimming water: dry, wading or
+/// in lava, where the swim frames' reset no longer holds.
+#[must_use]
+pub const fn out_of_swim(contact: LiquidContact) -> bool {
+    matches!(
+        contact,
+        LiquidContact::Unmarked | LiquidContact::Wading | LiquidContact::Lava
+    )
+}
+
+/// What a frame knows when it decides whether the display catches up to a
+/// released key now.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReleasedFacts {
+    /// The release is safe to catch up to ([`release_safe`]).
+    pub safe: bool,
+    /// The mouse or a released turn key still turns the player.
+    pub turning: bool,
+    /// The keys ask for no move and no turn.
+    pub idle: bool,
+    /// The body stands on ordinary ground ([`ordinary_ground`]).
+    pub ordinary_ground: bool,
+}
+
+/// Whether the display catches up to a released key now: it is safe, the
+/// player neither turns nor asks to move, and stands on ordinary ground.
+#[must_use]
+pub const fn released(facts: ReleasedFacts) -> bool {
+    facts.safe && !facts.turning && facts.idle && facts.ordinary_ground
+}
+
+/// What a frame knows when it decides whether it sends no move at all.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug)]
+pub struct IdleFacts {
+    /// The intent moves the player.
+    pub moves: bool,
+    /// The intent turns the player.
+    pub turns: bool,
+    /// A released turn key still turns the player.
+    pub release_turns: bool,
+    /// The last sample moved the player.
+    pub moving: bool,
+    /// The player rises, falls or may fall.
+    pub airborne: bool,
+    /// A wet body drifts or sinks.
+    pub drifting: bool,
+    /// The player wades at a shoreline.
+    pub shoreline: bool,
+    /// A jump is under way.
+    pub jumping: bool,
+    /// A facing waits to be reached.
+    pub facing_pending: bool,
+    /// The keys' facing has a source and is not yet reached.
+    pub key_facing_pending: bool,
+    /// The mouse turns the player or holds the heading.
+    pub mouse_turns: bool,
+    /// The keys ask for a diagonal.
+    pub diagonal: bool,
+    /// A follow's heading is not yet reached.
+    pub follow_turning: bool,
+}
+
+/// Whether the frame is idle: nothing moves, turns, carries or drops the
+/// player, so no move is sent and the idle return keeps its origin.
+#[must_use]
+pub const fn idles(facts: IdleFacts) -> bool {
+    !facts.moves
+        && !facts.turns
+        && !facts.release_turns
+        && !facts.moving
+        && !facts.airborne
+        && !facts.drifting
+        && !facts.shoreline
+        && !facts.jumping
+        && !facts.facing_pending
+        && !facts.key_facing_pending
+        && !facts.mouse_turns
+        && !facts.diagonal
+        && !facts.follow_turning
+}
+
+/// What a frame knows when it decides whether a diagonal goes as one
+/// combined step.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug)]
+pub struct DiagonalFacts {
+    /// A script's drop consent refuses the step.
+    pub drop_blocked: bool,
+    /// The player stands.
+    pub standing: bool,
+    /// The generation moves a ducking player ducked.
+    pub moves_ducked: bool,
+    /// The jump key asks for a jump.
+    pub jump: bool,
+    /// The player rises, falls or may fall.
+    pub airborne: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The player wades at a shoreline.
+    pub shore: bool,
+    /// A facing waits to be reached.
+    pub facing_pending: bool,
+    /// The rate-limited heading has not caught the keys' facing.
+    pub key_facing_behind: bool,
+    /// The mouse turns the heading this frame.
+    pub mouse_yaw: bool,
+    /// Ground is under the feet.
+    pub supported: bool,
+}
+
+/// Whether a diagonal goes as one combined step: a player on the ground,
+/// standing or ducked where ducked players move, whose heading is settled
+/// and whom nothing else moves. Otherwise the cardinal path takes it.
+#[must_use]
+pub const fn combines_diagonal(facts: DiagonalFacts) -> bool {
+    !facts.drop_blocked
+        && (facts.standing || facts.moves_ducked)
+        && !facts.jump
+        && !facts.airborne
+        && !facts.swimming
+        && !facts.shore
+        && !facts.facing_pending
+        && !facts.key_facing_behind
+        && !facts.mouse_yaw
+        && facts.supported
 }
 
 #[cfg(test)]
@@ -3753,5 +3958,270 @@ mod tests {
         assert!(releases_doors(false, false));
         assert!(!releases_doors(true, false));
         assert!(!releases_doors(false, true));
+    }
+
+    const A_KEY_TURN: KeyTurnFacts = KeyTurnFacts {
+        owner: TurnOwnerFacts {
+            focused: true,
+            stunned: false,
+            placed: true,
+            following: false,
+            mouse_heads: false,
+        },
+        lying: false,
+        melee_faces: false,
+        script_faces: false,
+        free: true,
+    };
+
+    #[test]
+    fn a_guide_and_the_keys_turn_only_a_player_whose_heading_is_free() {
+        let owner = A_KEY_TURN.owner;
+        assert!(follows_guidance(owner));
+        assert!(owns_key_turn(A_KEY_TURN));
+        for other in [
+            TurnOwnerFacts {
+                focused: false,
+                ..owner
+            },
+            TurnOwnerFacts {
+                stunned: true,
+                ..owner
+            },
+            TurnOwnerFacts {
+                placed: false,
+                ..owner
+            },
+            TurnOwnerFacts {
+                following: true,
+                ..owner
+            },
+            TurnOwnerFacts {
+                mouse_heads: true,
+                ..owner
+            },
+        ] {
+            assert!(!follows_guidance(other), "{other:?}");
+            assert!(
+                !owns_key_turn(KeyTurnFacts {
+                    owner: other,
+                    ..A_KEY_TURN
+                }),
+                "{other:?}"
+            );
+        }
+        for facts in [
+            KeyTurnFacts {
+                lying: true,
+                ..A_KEY_TURN
+            },
+            KeyTurnFacts {
+                melee_faces: true,
+                ..A_KEY_TURN
+            },
+            KeyTurnFacts {
+                script_faces: true,
+                ..A_KEY_TURN
+            },
+            KeyTurnFacts {
+                free: false,
+                ..A_KEY_TURN
+            },
+        ] {
+            assert!(!owns_key_turn(facts), "{facts:?}");
+        }
+    }
+
+    #[test]
+    fn liquid_contact_sorts_ordinary_ground_from_water() {
+        use crate::movement::SwimDepth;
+        assert!(ordinary_ground(LiquidContact::Unmarked));
+        assert!(ordinary_ground(LiquidContact::Unknown));
+        assert!(!ordinary_ground(LiquidContact::Wading));
+        assert!(!ordinary_ground(LiquidContact::Lava));
+        assert!(out_of_swim(LiquidContact::Unmarked));
+        assert!(out_of_swim(LiquidContact::Wading));
+        assert!(out_of_swim(LiquidContact::Lava));
+        assert!(!out_of_swim(LiquidContact::Unknown));
+        for depth in [SwimDepth::Surface, SwimDepth::Submerged] {
+            assert!(!ordinary_ground(LiquidContact::Swimming(depth)));
+            assert!(!out_of_swim(LiquidContact::Swimming(depth)));
+        }
+    }
+
+    #[test]
+    fn the_display_catches_up_only_to_a_safe_idle_release_on_ordinary_ground() {
+        let base = ReleasedFacts {
+            safe: true,
+            turning: false,
+            idle: true,
+            ordinary_ground: true,
+        };
+        assert!(released(base));
+        for facts in [
+            ReleasedFacts {
+                safe: false,
+                ..base
+            },
+            ReleasedFacts {
+                turning: true,
+                ..base
+            },
+            ReleasedFacts {
+                idle: false,
+                ..base
+            },
+            ReleasedFacts {
+                ordinary_ground: false,
+                ..base
+            },
+        ] {
+            assert!(!released(facts), "{facts:?}");
+        }
+    }
+
+    const AN_IDLE_FRAME: IdleFacts = IdleFacts {
+        moves: false,
+        turns: false,
+        release_turns: false,
+        moving: false,
+        airborne: false,
+        drifting: false,
+        shoreline: false,
+        jumping: false,
+        facing_pending: false,
+        key_facing_pending: false,
+        mouse_turns: false,
+        diagonal: false,
+        follow_turning: false,
+    };
+
+    #[test]
+    fn anything_that_moves_or_turns_the_player_ends_the_idle_frame() {
+        assert!(idles(AN_IDLE_FRAME));
+        for facts in [
+            IdleFacts {
+                moves: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                turns: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                release_turns: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                moving: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                airborne: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                drifting: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                shoreline: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                jumping: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                facing_pending: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                key_facing_pending: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                mouse_turns: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                diagonal: true,
+                ..AN_IDLE_FRAME
+            },
+            IdleFacts {
+                follow_turning: true,
+                ..AN_IDLE_FRAME
+            },
+        ] {
+            assert!(!idles(facts), "{facts:?}");
+        }
+    }
+
+    const A_DIAGONAL: DiagonalFacts = DiagonalFacts {
+        drop_blocked: false,
+        standing: true,
+        moves_ducked: false,
+        jump: false,
+        airborne: false,
+        swimming: false,
+        shore: false,
+        facing_pending: false,
+        key_facing_behind: false,
+        mouse_yaw: false,
+        supported: true,
+    };
+
+    #[test]
+    fn a_diagonal_combines_on_settled_ground_standing_or_ducked_where_ducked_move() {
+        assert!(combines_diagonal(A_DIAGONAL));
+        assert!(combines_diagonal(DiagonalFacts {
+            standing: false,
+            moves_ducked: true,
+            ..A_DIAGONAL
+        }));
+        for facts in [
+            DiagonalFacts {
+                drop_blocked: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                standing: false,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                jump: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                airborne: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                swimming: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                shore: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                facing_pending: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                key_facing_behind: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                mouse_yaw: true,
+                ..A_DIAGONAL
+            },
+            DiagonalFacts {
+                supported: false,
+                ..A_DIAGONAL
+            },
+        ] {
+            assert!(!combines_diagonal(facts), "{facts:?}");
+        }
     }
 }
