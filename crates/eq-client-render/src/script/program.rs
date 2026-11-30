@@ -42,6 +42,13 @@ impl Instruction {
     }
 }
 
+/// A source location travels with its action rather than a parallel queue.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct QueuedStep {
+    pub(super) step: Step,
+    pub(super) line: Option<usize>,
+}
+
 /// An immutable execution snapshot, independent of subsequent editor changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {

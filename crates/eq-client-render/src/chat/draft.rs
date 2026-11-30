@@ -2,8 +2,7 @@
 use eq_client_core::{GameDialect, ItemLink, chat::chat_link};
 use std::ops::Range;
 
-/// The chat line's longest text in bytes, a script's `slash` line included.
-pub(crate) const MAX_TEXT: usize = 512;
+use eq_client_core::chat::MAX_TEXT;
 
 #[derive(Clone, Default)]
 pub(super) struct Draft {

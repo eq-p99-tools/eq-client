@@ -26,7 +26,6 @@ pub(crate) use presentation::show;
 use presentation::{fraction, gauge_text, label_text, raid_text, shown_now};
 
 mod bindings;
-pub(crate) use bindings::PET_COMMANDS;
 use bindings::{Does, buff_label, does, pet_posture_button};
 #[cfg(test)]
 use bindings::{GroupButton, RaidButton, effect_label, selector_button};

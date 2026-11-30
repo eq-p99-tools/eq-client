@@ -408,7 +408,7 @@ pub enum ClickTarget {
     BugType,
     /// The bug report or feedback window's text box, which takes the
     /// keyboard as a player's click does.
-    ReportBox(crate::report_windows::Report),
+    ReportBox(ReportWindow),
     /// A choice in the open drop-down's list, from zero.
     Choice(usize),
     /// A row of the Training window's list, its Train button or its Done
@@ -436,10 +436,10 @@ pub enum ClickTarget {
     /// Combine on the window of the tradeskill container in this pack slot.
     Combine(i32),
     /// A button of the map's toolbar.
-    Map(crate::map::MapButton),
+    Map(MapButton),
     /// One of the map's search, watch, inspector, landmark or presentation
     /// controls (checklist 6.589).
-    MapControl(crate::map::MapControl),
+    MapControl(MapControl),
     /// A place on the skin's spellbook's open pages, from zero
     /// (`SBW_Spell0` to `SBW_Spell15`).
     BookPlace(u8),
@@ -476,6 +476,83 @@ pub enum ClickTarget {
     /// A hotbutton of the action bar, the client's own or the skin's, from
     /// zero.
     HotButton(usize),
+}
+
+/// What a button of the map's toolbar does.
+#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapButton {
+    /// Draws the map larger.
+    ZoomIn,
+    /// Draws the map smaller.
+    ZoomOut,
+    /// Moves the view a quarter of the way up, down, left or right.
+    Pan(i8, i8),
+    /// Fits the geometry and every reported position, including remote helpers.
+    Reset,
+    /// Centers a useful local view on the player.
+    Nearby,
+    /// Shows or hides the labels.
+    Labels,
+    /// Shows or hides one of the layers, 1 to 3.
+    Layer(u8),
+}
+
+/// One of the map's own controls, as a script names it (checklist 6.589):
+/// its click runs the map's own handler, as a person's does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapControl {
+    /// The name search box, or the landmark box when true: a click focuses it.
+    Search(bool),
+    /// Clears the name search.
+    ClearSearch,
+    /// Tracks the searched name.
+    Track,
+    /// Tracks the inspected entity's name, or stops tracking it.
+    TrackSelected,
+    /// Opens or closes the watch list.
+    WatchList,
+    /// The remove control of the watch row with this name.
+    RemoveWatch(&'static str),
+    /// The marker of a spawn, by the ids a report gives; its click pins it.
+    Marker {
+        /// The admission it was reported in.
+        admission: u64,
+        /// Its spawn id.
+        id: u16,
+        /// Its revision, so a reused id is refused.
+        revision: u64,
+    },
+    /// The inspector's Clear.
+    ClearInspector,
+    /// The inspector's Target button.
+    Target,
+    /// Opens or closes the landmarks.
+    Landmarks,
+    /// Saves the landmark box's entry.
+    SaveLandmark,
+    /// Removes the selected landmark.
+    RemoveLandmark,
+    /// The landmark row with this name: its click locates it.
+    Locate(&'static str),
+    /// Lowers the background's opacity.
+    Less,
+    /// Raises the background's opacity.
+    More,
+    /// Switches the map's style.
+    Style,
+    /// Locks or unlocks the map window.
+    Lock,
+    /// Turns the tracked outlines on or off.
+    Outlines,
+}
+
+/// Which of the two report windows a click names.
+#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportWindow {
+    /// The bug report window.
+    Bug,
+    /// The feedback window.
+    Feedback,
 }
 
 /// The skin's character list's buttons.
@@ -771,8 +848,8 @@ pub(super) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("gm", words) => parse_gm(words)?,
         ("chat", words) => parse_chat(words)?,
         ("drag", [window, x, y]) => Step::Drag(
-            crate::windows::WindowId::named(window)
-                .map(|_| (*window).to_owned())
+            names_window(window)
+                .then(|| (*window).to_owned())
                 .ok_or_else(|| format!("no window is named {window}"))?,
             bevy::math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
         ),
@@ -943,7 +1020,7 @@ fn parse_slash(words: &[&str]) -> Result<Step, String> {
         return Err("slash takes a command without its leading slash".into());
     }
     let line = format!("/{}", words.join(" "));
-    let longest = crate::chat::MAX_TEXT;
+    let longest = eq_client_core::chat::MAX_TEXT;
     if line.len() > longest {
         return Err(format!(
             "a slash line is at most {longest} bytes, as the chat line is"
@@ -989,7 +1066,7 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
     }
     if window == "pet" {
         let line = format!("/pet {}", words.join(" "));
-        return crate::skinned::PET_COMMANDS
+        return eq_client_core::pet::BUTTONS
             .iter()
             .map(|(_, command)| *command)
             .find(|command| *command == line)
@@ -1042,7 +1119,7 @@ fn window_control(target: ClickTarget) -> Result<ClickTarget, String> {
 
 /// A drop-down, or a report window's text box.
 fn form_click(kind: &str, which: &str) -> Result<ClickTarget, String> {
-    use crate::report_windows::Report;
+    use ReportWindow as Report;
     Ok(match (kind, which) {
         ("dropdown", "key_filter") => ClickTarget::KeyFilter,
         ("dropdown", "bug_type") => ClickTarget::BugType,
@@ -1146,7 +1223,7 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
             place
                 .parse::<u8>()
                 .ok()
-                .filter(|place| usize::from(*place) < crate::spellbook::PLACES)
+                .filter(|place| usize::from(*place) < eq_client_core::BOOK_PLACES)
                 .ok_or_else(|| String::from("expected a book place from 0 to 15"))?,
         ),
         ["book_page", way @ ("next" | "back")] => ClickTarget::BookPage(*way == "next"),
@@ -1306,8 +1383,7 @@ fn coin_place(word: &str) -> Result<eq_client_core::money::CoinPlace, String> {
 
 /// A place counted from one, as a script names it, from zero.
 /// The map toolbar's button a script names.
-fn map_button(action: &str) -> Result<crate::map::MapButton, String> {
-    use crate::map::MapButton;
+fn map_button(action: &str) -> Result<MapButton, String> {
     Ok(match action {
         "zoom_in" => MapButton::ZoomIn,
         "zoom_out" => MapButton::ZoomOut,
@@ -1368,7 +1444,7 @@ pub(super) fn gm_command(words: &[&str]) -> Result<String, String> {
         return Err("gm takes a command without its leading #".into());
     }
     let text = words.join(" ");
-    let longest = crate::chat::MAX_TEXT;
+    let longest = eq_client_core::chat::MAX_TEXT;
     if text.len() + 1 > longest {
         return Err(format!(
             "a gm line is at most {longest} bytes with its #, as the chat line is"
@@ -1380,20 +1456,82 @@ pub(super) fn gm_command(words: &[&str]) -> Result<String, String> {
     Ok(text)
 }
 
+/// The windows a script may name, by the keys the client's window registry
+/// gives them and in its order. The client holds the two lists equal.
+pub const WINDOW_KEYS: [&str; 48] = [
+    "status",
+    "target",
+    "player",
+    "spells",
+    "actions",
+    "cast-bar",
+    "breath",
+    "effects",
+    "short-effects",
+    "chat",
+    "inventory",
+    "bank",
+    "spellbook",
+    "item",
+    "loot",
+    "merchant",
+    "give",
+    "trade",
+    "quantity",
+    "actions-window",
+    "pet-info",
+    "group",
+    "raid",
+    "guild",
+    "options",
+    "advanced_display",
+    "load_skin",
+    "training",
+    "tracking",
+    "skill-select",
+    "skills",
+    "combat-abilities",
+    "alternate-advancement",
+    "adventure-merchant",
+    "leadership",
+    "confirmation",
+    "server-dialog",
+    "player-inspection",
+    "note",
+    "bug-report",
+    "feedback",
+    "book",
+    "world-container",
+    "map",
+    "selector",
+    "character-select",
+    "scripts",
+    "runbook",
+];
+
+/// Whether a script may name this window: one of [`WINDOW_KEYS`], or a
+/// detached chat group, `chat-group-1` up to one for each chat tab.
+#[must_use]
+pub fn names_window(name: &str) -> bool {
+    if let Some(slot) = name.strip_prefix("chat-group-") {
+        let limit = eq_client_core::chat::ChatTab::ALL.len();
+        return slot
+            .parse::<u8>()
+            .is_ok_and(|slot| slot != 0 && usize::from(slot) <= limit);
+    }
+    WINDOW_KEYS.contains(&name)
+}
+
 /// A window's key, such as `skills`, as the window registry spells it.
 fn window_key(key: &str) -> Result<&'static str, String> {
-    crate::windows::WindowId::ALL
+    WINDOW_KEYS
         .into_iter()
-        .find_map(|id| match id.key() {
-            std::borrow::Cow::Borrowed(name) if name == key => Some(name),
-            _ => None,
-        })
+        .find(|name| *name == key)
         .ok_or_else(|| "expected a window, by its key such as skills".into())
 }
 
 /// One of the map's own controls by its words (checklist 6.589).
-fn map_control(words: &[&str]) -> Result<crate::map::MapControl, String> {
-    use crate::map::MapControl;
+fn map_control(words: &[&str]) -> Result<MapControl, String> {
     Ok(match words {
         ["map_search", "names"] => MapControl::Search(false),
         ["map_search", "landmark"] => MapControl::Search(true),
@@ -2208,7 +2346,7 @@ mod tests {
         }
         // Only the chat line's own limits apply: its length, counting the
         // slash, and no control characters.
-        let longest = format!("say {}", "a".repeat(crate::chat::MAX_TEXT - 5));
+        let longest = format!("say {}", "a".repeat(eq_client_core::chat::MAX_TEXT - 5));
         assert_eq!(
             parse(&format!("slash(\"{longest}\")"), base).unwrap(),
             [Step::Slash(format!("/{longest}"))]
@@ -2254,7 +2392,6 @@ mod tests {
 
     #[test]
     fn map_controls_name_the_maps_own_buttons_and_rows() {
-        use crate::map::MapControl;
         let base = std::path::Path::new(".");
         for (line, control) in [
             (
@@ -2713,7 +2850,7 @@ mod tests {
         }
         // Only the chat line's own limits: its length with the `#`, and no
         // control characters; and the `#` is the step's own.
-        let longest = "a".repeat(crate::chat::MAX_TEXT - 1);
+        let longest = "a".repeat(eq_client_core::chat::MAX_TEXT - 1);
         assert_eq!(
             parse(&format!("gm(\"{longest}\")"), base).unwrap(),
             [Step::Gm(longest.clone())]

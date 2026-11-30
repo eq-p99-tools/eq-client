@@ -103,6 +103,9 @@ pub use eq_network_game::spells::SpellBook;
 pub use eq_network_game::spells::SpellUpdate;
 pub use eq_network_game::spells::SpellbookCommand;
 pub use eq_network_game::spells::{BardMemorization, MemorizationInputs, MemorizationProgress};
+/// The places on the spellbook's two open pages, eight on each, as the
+/// official client's window numbers them (`SBW_Spell0` to `SBW_Spell15`).
+pub const BOOK_PLACES: usize = 16;
 pub use eq_network_game::stamp;
 pub use eq_network_game::stats;
 pub use eq_network_game::sysinfo::{Machine, SysInfo};
