@@ -266,8 +266,7 @@ impl ClientWorld {
         };
         match event {
             GuildAnswer::Refused { reason, string_id } => {
-                self.guild_refusal.0 = self.guild_refusal.0.wrapping_add(1);
-                self.guild_refusal.1.clone_from(reason);
+                self.guild.refused(reason);
                 news.notices.push(Notice::GuildRefused {
                     reason: reason.clone(),
                     string_id: *string_id,

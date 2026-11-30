@@ -70,7 +70,7 @@ impl ClientWorld {
         }
         // A character list is a fresh character-selection boundary, including
         // one reached without a camp-completion event.
-        self.forget_guild();
+        self.guild.forget();
         self.servers = None;
         self.characters = Some(CharacterList {
             connection_id,
@@ -129,16 +129,13 @@ impl ClientWorld {
         now: Instant,
     ) -> Changes {
         let roster = if self.guild_follows_transfer(player, zone_id, session_id) {
-            self.guild_members
-                .take()
-                .map(|members| (members, std::mem::take(&mut self.guild_unknown_notes)))
+            self.guild.take_roster()
         } else {
             None
         };
         let mut changes = self.reset(Reset::Entered);
-        if let Some((members, notes)) = roster {
-            self.guild_members = Some(members);
-            self.guild_unknown_notes = notes;
+        if let Some(roster) = roster {
+            self.guild.restore_roster(roster);
         }
         changes.entered = true;
         self.capabilities = capabilities.to_vec();

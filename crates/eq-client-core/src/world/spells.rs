@@ -83,7 +83,7 @@ impl ClientWorld {
         };
         let player = spawn.state.kind == crate::SpawnKind::Player;
         let grouped = player
-            && self.group.as_ref().is_some_and(|group| {
+            && self.group().is_some_and(|group| {
                 group
                     .members
                     .iter()

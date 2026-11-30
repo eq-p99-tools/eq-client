@@ -157,7 +157,7 @@ impl ClientWorld {
             _ => None,
         };
         if guild != player.listing.guild {
-            self.forget_guild();
+            self.guild.forget();
         }
         news.notices.extend(notice.map(Notice::Listing));
     }
@@ -195,7 +195,7 @@ impl ClientWorld {
     /// A guild's name, by its number in the world's guild list.
     #[must_use]
     pub fn guild_name(&self, number: u32) -> Option<&str> {
-        self.guild_names.get(&number).map(String::as_str)
+        self.guild.name(number)
     }
 
     /// Whether a living player of this name, in any case, is in the zone:

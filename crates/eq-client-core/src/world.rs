@@ -279,16 +279,9 @@ pub struct ClientWorld {
     npc_consider: NpcConsider,
     /// The time in Norrath the server last gave, and when it came.
     time: Option<(crate::clock::GameTime, Instant)>,
-    /// Guild names by number, from the world's guild list.
-    guild_names: BTreeMap<u32, String>,
-    /// The guild's members, retained across a bound ordinary character transfer.
-    guild_members: Option<Vec<crate::guild::GuildMember>>,
-    guild_membership_revision: u64,
-    guild_refusal: (u64, String),
-    /// Members added without a public-note field, until a note or full list arrives.
-    guild_unknown_notes: std::collections::BTreeSet<String>,
-    /// Guild invitations waiting for the player's answer, oldest first.
-    guild_invitations: std::collections::VecDeque<guild::GuildInvitation>,
+    /// The world's guilds, and the player's own guild's members and
+    /// invitations.
+    guild: guild::Guild,
     /// Whether looted coins are shared with the group, once known.
     auto_split: Option<bool>,
     /// Last corpse auto-consent settings received from the server.
@@ -405,14 +398,8 @@ pub struct ClientWorld {
     reading: Option<crate::books::BookText>,
     /// The tradeskill container whose combine waits for the server.
     combining: Option<crate::inventory::InventorySlot>,
-    /// The player's group, while they are in one. The server lists it again
-    /// after each admission.
-    group: Option<Group>,
-    /// Who invited the player to their group, until the player answers or
-    /// is in one; the session forgets it with the admission.
-    group_invitation: Option<(String, crate::group::InvitationId)>,
-    /// Whether the player agreed to join a group whose list has not come.
-    joining_group: bool,
+    /// The player's group, its invitation and a join on the way.
+    groups: group::Groups,
     /// The target the server's answer to an assist names, until the player
     /// takes it.
     assisted: Option<u16>,
@@ -420,15 +407,8 @@ pub struct ClientWorld {
     /// one named: a front end that starts auto attack on an answer
     /// (`AttackOnAssist`, read R49-8 d) sees each once.
     assist_answer: (u32, Option<u16>),
-    /// The player's raid, while they are in one. The server lists it again
-    /// after each admission.
-    raid: Option<Raid>,
-    /// Who invited the player to their raid, until the player answers or is
-    /// in one; the session forgets it with the admission.
-    raid_invitation: Option<String>,
-    /// Raid news on the way: an invitation sent or accepted, and the list
-    /// the server is sending.
-    raid_flow: raid::RaidFlow,
+    /// The player's raid, its invitation and the raid news on the way.
+    raids: raid::Raids,
     /// Item definitions the server sent for inspection.
     items: ItemCache,
     // Until any reset: the target, the motion granted and camping.
@@ -833,7 +813,7 @@ impl ClientWorld {
             // The connection, the characters on offer and the admission.
             WorldEvent::WorldName { short_name } => {
                 if self.world_name.as_deref() != Some(short_name.as_str()) {
-                    self.forget_guild();
+                    self.guild.forget();
                 }
                 self.world_name = Some(short_name.clone());
             }
@@ -1148,7 +1128,7 @@ impl ClientWorld {
                     let guild = player.listing.guild;
                     who::relist_own(*change, self.generation, player, &mut self.displayed_level);
                     if guild != player.listing.guild {
-                        self.forget_guild();
+                        self.guild.forget();
                     }
                 }
             }
@@ -1159,10 +1139,10 @@ impl ClientWorld {
             WorldEvent::ServerFiltersKept { .. } | WorldEvent::ServerFiltersRefused { .. } => {}
             WorldEvent::ReportAnswer(answer) => self.report_answer(answer, news),
             WorldEvent::ChatAnswer(answer) => self.chat_answer(answer, news),
-            WorldEvent::GuildNames(names) => self.guild_names = names.iter().cloned().collect(),
+            WorldEvent::GuildNames(names) => self.guild.named(names),
             WorldEvent::Guild(update) => {
                 if self.connected && self.session_id.is_some() && self.pending_transfer.is_none() {
-                    self.guild_news(update);
+                    self.guild.apply(update, self.player.as_ref());
                 } else {
                     news.ignored = true;
                 }
@@ -1329,7 +1309,10 @@ impl ClientWorld {
             WorldEvent::BindWound(update) => Self::bind_wound(update, news),
             WorldEvent::WhoList(list) => news.notices.push(Notice::WhoList(list.clone())),
             // News of raids, and a raid request the session would not send.
-            WorldEvent::Raid(update) => self.raid_news(update, news),
+            WorldEvent::Raid(update) => {
+                let notice = self.raids.apply(update, self.player.as_ref());
+                news.notices.extend(notice.map(Notice::Raid));
+            }
             WorldEvent::RaidRefused(refused) => self.raid_refused(refused, news),
             // Dice nearby, the server's answer to an assist, and a roll,
             // emote or assist the session would not send.
@@ -1417,7 +1400,10 @@ impl ClientWorld {
             }
             WorldEvent::CombineAnswer(answer) => self.combine_answer(answer, news),
             // News of groups, and a group request the session would not send.
-            WorldEvent::Group(update) => self.group_news(update, news),
+            WorldEvent::Group(update) => {
+                let notice = self.groups.apply(update, self.player.as_ref());
+                news.notices.extend(notice.map(Notice::Group));
+            }
             WorldEvent::GroupAnswer(answer) => self.group_answer(answer, news),
             WorldEvent::GuildAnswer(answer) => self.guild_answer(answer, news),
             WorldEvent::Resurrection(offer) => {
@@ -2030,19 +2016,15 @@ impl ClientWorld {
         self.reading = None;
         self.popup_serial = 0;
         self.combining = None;
-        self.group = None;
-        self.group_invitation = None;
-        self.forget_guild();
+        self.groups.forget();
+        self.guild.forget();
         self.auto_split = None;
         self.corpse_auto_consent = [None; 3];
         self.requested_auto_consent = [None; 3];
         self.played = None;
         self.bound_in = None;
-        self.joining_group = false;
         self.assisted = None;
-        self.raid = None;
-        self.raid_invitation = None;
-        self.raid_flow = raid::RaidFlow::default();
+        self.raids.forget();
         self.death = None;
         self.own_stun = None;
         self.own_unconscious = None;
