@@ -4,6 +4,7 @@ use crate::{
     online::OnlineState,
     outbox::{Outbox, Stamp},
 };
+use eq_client_core::items::ItemCommand;
 use eq_client_core::{
     ClientCommand,
     inventory::{Inventory, InventoryActor, InventoryMove, MoveQuantity},
@@ -149,11 +150,11 @@ impl InventoryState {
                 "Wait for current inventory before reading"
             );
             let selection = eq_client_core::books::ReadSelection::capture(inventory, slot)?;
-            sender.post(online.world(), |stamp| ClientCommand::ReadItem {
-                session_id: stamp.session_id,
-                revision: inventory.revision(),
-                selection: Box::new(selection),
-                created: stamp.created,
+            sender.post(online.world(), |stamp| {
+                ClientCommand::Item(stamp.on(ItemCommand::Read {
+                    revision: inventory.revision(),
+                    selection: Box::new(selection),
+                }))
             })?;
             Ok(())
         })();

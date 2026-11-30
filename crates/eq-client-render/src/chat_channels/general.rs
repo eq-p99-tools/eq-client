@@ -3,6 +3,7 @@
 
 use crate::{ViewerSettings, online::OnlineState, options::OptionsState, outbox::Outbox};
 use bevy::prelude::*;
+use eq_client_core::chat::ChatCommand;
 use eq_client_core::{Capability, ClientCommand};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,10 +94,10 @@ fn submit(
 ) -> bool {
     !list.is_empty()
         && outbox
-            .try_post(world, |stamp| ClientCommand::ChatChannel {
-                session_id: stamp.session_id,
-                text: format!("/{verb} {}", list.join(",")),
-                created: stamp.created,
+            .try_post(world, |stamp| {
+                ClientCommand::Chat(stamp.on(ChatCommand::Channel {
+                    text: format!("/{verb} {}", list.join(",")),
+                }))
             })
             .is_ok()
 }
@@ -215,6 +216,7 @@ impl GeneralChannels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::stamp::{Stamp, Stamped};
 
     #[test]
     fn automatic_channel_requests_leave_the_explicit_autojoin_list_alone() {
@@ -238,9 +240,7 @@ mod tests {
         };
         assert!(channels.apply(world, &outbox, (eligible, true), Some("general:test")));
         assert!(
-            matches!(rx.try_recv().unwrap(), ClientCommand::ChatChannel {
-            session_id: 7, ref text, ..
-        } if text == "/join Warrior")
+            matches!(rx.try_recv().unwrap(), ClientCommand::Chat(Stamped { stamp: Stamp { session_id: 7, .. }, command: ChatCommand::Channel { ref text, .. } }) if text == "/join Warrior")
         );
         assert!(channels.apply(world, &outbox, (eligible, true), Some("general:test")));
         assert!(matches!(
@@ -249,9 +249,7 @@ mod tests {
         ));
         assert!(channels.apply(world, &outbox, (eligible, false), Some("general:test")));
         assert!(
-            matches!(rx.try_recv().unwrap(), ClientCommand::ChatChannel {
-            session_id: 7, ref text, ..
-        } if text == "/leave Warrior")
+            matches!(rx.try_recv().unwrap(), ClientCommand::Chat(Stamped { stamp: Stamp { session_id: 7, .. }, command: ChatCommand::Channel { ref text, .. } }) if text == "/leave Warrior")
         );
     }
 

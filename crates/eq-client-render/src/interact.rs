@@ -91,6 +91,7 @@ pub(super) fn input(
 mod tests {
     use super::*;
     use eq_client_core::ground::{GroundObject, ObjectUpdate};
+    use eq_client_core::items::ItemCommand;
     use eq_client_core::{doors::DoorCommand, stamp::Stamp, stamp::Stamped};
 
     fn state() -> super::super::online::OnlineState {
@@ -433,11 +434,10 @@ mod tests {
         app.update();
         assert!(matches!(
             receiver.try_recv().unwrap(),
-            eq_client_core::ClientCommand::PickUp {
-                session_id: 11,
-                drop_id: 71,
-                ..
-            }
+            eq_client_core::ClientCommand::Item(Stamped {
+                stamp: Stamp { session_id: 11, .. },
+                command: ItemCommand::PickUp { drop_id: 71, .. }
+            })
         ));
     }
 }

@@ -686,7 +686,7 @@ impl ClientWorld {
 
     /// The player's HP, with what their items add, when the server's last
     /// report said they bled out, taken once: a front end reports it to the
-    /// session (`ClientCommand::BledOut`).
+    /// session (`eq_client_core::control::VitalsCommand::BledOut`).
     pub fn take_bled_out(&mut self) -> Option<i64> {
         self.bled_out.take()
     }

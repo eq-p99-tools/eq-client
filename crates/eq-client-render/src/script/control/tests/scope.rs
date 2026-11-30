@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::OnlineState;
 use eq_client_core::{WorldEvent, ZoneOffer};
+use eq_client_core::{chat::ChatCommand, stamp::Stamp, stamp::Stamped};
 
 fn admitted() -> App {
     let mut app = app();
@@ -448,13 +449,18 @@ fn controlled_gm_and_chat_queue_the_originating_admission() {
         frame(&mut app, ms);
     }
     for expected in ["#level 1", "synthetic"] {
+        let ClientCommand::Chat(Stamped { stamp, command }) = received.try_recv().unwrap() else {
+            panic!("expected the words {expected:?}");
+        };
         assert_eq!(
-            received.try_recv().unwrap(),
-            ClientCommand::SendChatInAdmission {
-                session_id: 7,
-                message: OutboundChat::Say(expected.into()),
-                tongue: eq_client_core::Tongue::COMMON,
-            }
+            (stamp.session_id, command),
+            (
+                7,
+                ChatCommand::InAdmission {
+                    message: OutboundChat::Say(expected.into()),
+                    tongue: eq_client_core::Tongue::COMMON
+                }
+            )
         );
     }
     request(&mut app, 2, json!({"op":"stop","run_id":1}));
@@ -491,7 +497,10 @@ fn synthetic_enter_stamps_its_draft_without_changing_native_chat() {
     }
     assert!(matches!(
         received.try_recv(),
-        Ok(ClientCommand::SendChatInAdmission { session_id: 7, .. })
+        Ok(ClientCommand::Chat(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: ChatCommand::InAdmission { .. }
+        }))
     ));
     assert!(received.try_recv().is_err());
 }
@@ -513,7 +522,10 @@ fn a_scripted_hail_key_queues_a_current_admission_message() {
     scoped(&mut app, "press(\"Y\")\nwait(1000)\n");
     assert!(matches!(
         received.try_recv(),
-        Ok(ClientCommand::SendChatInAdmission { session_id: 7, .. })
+        Ok(ClientCommand::Chat(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: ChatCommand::InAdmission { .. }
+        }))
     ));
 }
 

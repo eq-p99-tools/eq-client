@@ -11,6 +11,9 @@ use crate::{
 use bevy::{prelude::*, window::PrimaryWindow};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::CastCommand;
+use eq_client_core::abilities::SkillCommand;
+use eq_client_core::chat::ChatCommand;
+use eq_client_core::items::ItemCommand;
 use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::{ClientCommand, ItemLink, SpawnKind, WorldEvent, chat::Source};
 use eq_client_core::{guild::GuildCommand, stamp::Stamp};
@@ -344,12 +347,12 @@ fn scripted_item_inspection_reuses_the_exact_received_link_and_definition() {
     let source = format!("inspect_link({ADMISSION}, {message}, 0)");
     start(&mut app, &source);
     frame_at(&mut app, 0);
+    let ClientCommand::Item(Stamped { stamp, command }) = rx.try_recv().unwrap() else {
+        panic!("expected the link's inspection");
+    };
     assert_eq!(
-        rx.try_recv().unwrap(),
-        ClientCommand::InspectItem {
-            session_id: ADMISSION,
-            link_body: body
-        }
+        (stamp.session_id, command),
+        (ADMISSION, ItemCommand::InspectLink { link_body: body })
     );
     assert_eq!(
         app.world().resource::<ItemState>().inspection(),
@@ -796,7 +799,10 @@ fn scripted_item_inspection_does_not_replace_a_pending_request() {
     refused(&app, 2, "Wait for the current item inspection");
     assert!(matches!(
         rx.try_recv(),
-        Ok(ClientCommand::InspectItem { .. })
+        Ok(ClientCommand::Item(Stamped {
+            command: ItemCommand::InspectLink { .. },
+            ..
+        }))
     ));
     assert!(rx.try_recv().is_err());
     assert_eq!(
@@ -911,24 +917,39 @@ fn slash_step(line: &str, prepare: impl FnOnce(&mut App)) -> (App, Vec<ClientCom
     (app, sent)
 }
 
+/// The admission and words of each chat command sent. A stamp's time is the
+/// moment of sending, so it is left out.
+fn words(sent: &[ClientCommand]) -> Vec<(u64, ChatCommand)> {
+    sent.iter()
+        .map(|command| match command {
+            ClientCommand::Chat(Stamped { stamp, command }) => (stamp.session_id, command.clone()),
+            other => panic!("expected chat words: {other:?}"),
+        })
+        .collect()
+}
+
 #[test]
 fn a_slash_step_runs_its_line_as_typing_would() {
     use eq_client_core::OutboundChat;
-    let said = |message| ClientCommand::SendChatInAdmission {
-        session_id: ADMISSION,
-        message,
-        tongue: eq_client_core::Tongue::COMMON,
+    let said = |message| {
+        (
+            ADMISSION,
+            ChatCommand::InAdmission {
+                message,
+                tongue: eq_client_core::Tongue::COMMON,
+            },
+        )
     };
     // Chat words go as typed ones do, stamped with the script's admission.
     let (app, sent) = slash_step("say Hail", |_| ());
-    assert_eq!(sent, [said(OutboundChat::Say("Hail".into()))]);
+    assert_eq!(words(&sent), [said(OutboundChat::Say("Hail".into()))]);
     assert_eq!(
         app.world().resource::<RunStatus>().phase(),
         Phase::Completed
     );
     let (_, sent) = slash_step("tell Friend Hello there", |_| ());
     assert_eq!(
-        sent,
+        words(&sent),
         [said(OutboundChat::Tell {
             recipient: "Friend".into(),
             message: "Hello there".into(),
@@ -944,7 +965,7 @@ fn a_slash_step_runs_its_line_as_typing_would() {
             .heard("Teller");
     });
     assert_eq!(
-        sent,
+        words(&sent),
         [said(OutboundChat::Tell {
             recipient: "Teller".into(),
             message: "thanks".into(),
@@ -1187,13 +1208,16 @@ fn a_named_or_numbered_skill_reaches_train_after_row_order_changes() {
             crate::clicks::testing::click(&mut app, train);
             assert!(matches!(
                 rx.try_recv(),
-                Ok(ClientCommand::Training {
-                    request: TrainingRequest::PracticeAt {
-                        trainer: TARGET,
-                        subject: TrainingSubject::Skill(53)
+                Ok(ClientCommand::Skill(Stamped {
+                    command: SkillCommand::Train {
+                        request: TrainingRequest::PracticeAt {
+                            trainer: TARGET,
+                            subject: TrainingSubject::Skill(53)
+                        },
+                        ..
                     },
                     ..
-                })
+                }))
             ));
         } else {
             assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
@@ -1359,7 +1383,11 @@ fn a_chat_pace_refusal_after_a_gm_or_typed_say_fails_it_but_not_after_an_emote()
         assert_eq!(
             sent.as_ref().is_ok_and(|command| matches!(
                 command,
-                ClientCommand::SendChat(_) | ClientCommand::SendChatInAdmission { .. }
+                ClientCommand::SendChat(_)
+                    | ClientCommand::Chat(Stamped {
+                        command: ChatCommand::InAdmission { .. },
+                        ..
+                    })
             )),
             chats,
             "{source}: {sent:?}"

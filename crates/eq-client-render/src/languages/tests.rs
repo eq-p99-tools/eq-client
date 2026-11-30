@@ -4,6 +4,7 @@ use eq_client_core::{
     ClientCommand, OutboundChat,
     chat::{ChannelName, ChatLine, ChatTab, Message, Source},
 };
+use eq_client_core::{chat::ChatCommand, stamp::Stamped};
 use std::sync::mpsc::Receiver;
 
 /// Installed lines in a made-up wording, by the ids the program reads.
@@ -60,6 +61,15 @@ fn texts(app: &App) -> Vec<String> {
     lines(app).into_iter().map(|(text, _)| text).collect()
 }
 
+/// The admission and words of the next chat command sent. A stamp's time is
+/// the moment of sending, so it is left out.
+fn words(sent: &Receiver<ClientCommand>) -> (u64, ChatCommand) {
+    let ClientCommand::Chat(Stamped { stamp, command }) = sent.try_recv().unwrap() else {
+        panic!("expected chat words");
+    };
+    (stamp.session_id, command)
+}
+
 fn say(app: &App) {
     let online = app.world().resource::<OnlineState>();
     app.world()
@@ -107,12 +117,15 @@ fn a_number_is_an_index_into_the_known_list_and_the_send_carries_its_tongue() {
     assert_eq!(texts(&app).last().unwrap(), "Speaking Dwarvish (2).");
     say(&app);
     assert_eq!(
-        sent.try_recv().unwrap(),
-        ClientCommand::SendChatInAdmission {
-            session_id: 5,
-            message: OutboundChat::Say("hail".into()),
-            tongue: Tongue::spoken(&player(), 3, eq_client_core::chat::Speaker::default()).unwrap(),
-        }
+        words(&sent),
+        (
+            5,
+            ChatCommand::InAdmission {
+                message: OutboundChat::Say("hail".into()),
+                tongue: Tongue::spoken(&player(), 3, eq_client_core::chat::Speaker::default())
+                    .unwrap()
+            }
+        )
     );
     ask(&mut app, "/language 3");
     assert_eq!(texts(&app).last().unwrap(), "Speaking Gnomish (3).");
@@ -208,15 +221,17 @@ fn a_tell_heard_while_away_gets_the_away_reply_unless_it_is_one() {
     away_now(&mut app);
     hear(&mut app, tell("Friend", "hello"));
     assert_eq!(
-        sent.try_recv().unwrap(),
-        ClientCommand::SendChatInAdmission {
-            session_id: 5,
-            message: OutboundChat::Tell {
-                recipient: "Friend".into(),
-                message: "Sorry, I am AFK right now.".into(),
-            },
-            tongue: Tongue::COMMON,
-        }
+        words(&sent),
+        (
+            5,
+            ChatCommand::InAdmission {
+                message: OutboundChat::Tell {
+                    recipient: "Friend".into(),
+                    message: "Sorry, I am AFK right now.".into(),
+                },
+                tongue: Tongue::COMMON
+            }
+        )
     );
     // Another's away reply gets none back.
     hear(&mut app, tell("Friend", "AFK: Sorry, I am AFK right now."));

@@ -34,6 +34,7 @@
 //!   server." instead: an always-on quality-of-life departure that only adds
 //!   what the player would otherwise have to guess (reviewer Q3).
 use super::chat::{ChatState, Said};
+use eq_client_core::chat::ChatCommand;
 pub(super) mod general;
 use crate::outbox::{self, Outbox};
 use bevy::prelude::*;
@@ -190,10 +191,8 @@ pub(super) fn answers(
             chat.refuse(Said::own("You are not connected to the chat server."));
             continue;
         }
-        let _ = outbox.post(world, |stamp| ClientCommand::ChatChannel {
-            session_id: stamp.session_id,
-            text,
-            created: stamp.created,
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Chat(stamp.on(ChatCommand::Channel { text }))
         });
     }
 }
@@ -271,10 +270,10 @@ pub(super) fn autojoin(
         // are this client's, in its colour (R49-12 c).
         Said::own(format!("Autojoining channels: {}", shown(&list))).typed(AUTOJOINING_COLOUR),
     ));
-    let _ = outbox.post(world, |stamp| ClientCommand::ChatChannel {
-        session_id: stamp.session_id,
-        text: format!("/join {list}"),
-        created: stamp.created,
+    let _ = outbox.post(world, |stamp| {
+        ClientCommand::Chat(stamp.on(ChatCommand::Channel {
+            text: format!("/join {list}"),
+        }))
     });
 }
 
@@ -318,6 +317,7 @@ mod tests {
     use super::*;
     use crate::online::{OnlineState, testing};
     use eq_client_core::WorldEvent;
+    use eq_client_core::stamp::{Stamp, Stamped};
 
     fn admitted(capabilities: Vec<Capability>) -> OnlineState {
         let mut online = OnlineState::new(true);
@@ -480,9 +480,10 @@ mod tests {
             .push(Asked::Send("/join general".into()));
         app.update();
         match received.try_recv().unwrap() {
-            ClientCommand::ChatChannel {
-                session_id, text, ..
-            } => {
+            ClientCommand::Chat(Stamped {
+                stamp: Stamp { session_id, .. },
+                command: ChatCommand::Channel { text, .. },
+            }) => {
                 assert_eq!(session_id, 5);
                 assert_eq!(text, "/join general");
             }
@@ -596,7 +597,10 @@ mod tests {
         keeping(&mut app, "general");
         app.update();
         match received.try_recv().unwrap() {
-            ClientCommand::ChatChannel { text, .. } => assert_eq!(text, "/join general"),
+            ClientCommand::Chat(Stamped {
+                command: ChatCommand::Channel { text, .. },
+                ..
+            }) => assert_eq!(text, "/join general"),
             other => panic!("{other:?}"),
         }
         app.update();
@@ -676,7 +680,10 @@ mod tests {
         app.update();
         match received.try_recv().unwrap() {
             // The password goes to the chat server, as the program sends it.
-            ClientCommand::ChatChannel { text, .. } => {
+            ClientCommand::Chat(Stamped {
+                command: ChatCommand::Channel { text, .. },
+                ..
+            }) => {
                 assert_eq!(text, "/join general, trade:secret");
             }
             other => panic!("{other:?}"),
@@ -691,7 +698,10 @@ mod tests {
         app.update();
         assert!(matches!(
             received.try_recv().unwrap(),
-            ClientCommand::ChatChannel { .. }
+            ClientCommand::Chat(Stamped {
+                command: ChatCommand::Channel { .. },
+                ..
+            })
         ));
         assert!(received.try_recv().is_err());
     }

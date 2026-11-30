@@ -16,6 +16,7 @@ use eq_client_core::LeaveCommand;
 use eq_client_core::PostureCommand;
 use eq_client_core::corpses::CorpseCommand;
 use eq_client_core::listing::ListingCommand;
+use eq_client_core::pets::PetRequest;
 use eq_client_core::socials::SocialCommand;
 use eq_client_core::who::WhoCommand;
 use eq_client_core::{
@@ -24,6 +25,7 @@ use eq_client_core::{
     qol::{Fix, Settings},
     raid::RaidCommand,
 };
+use eq_client_core::{abilities::SkillCommand, stamp::Stamped};
 use eq_client_core::{group::GroupCommand, stamp::Stamp};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
@@ -2505,10 +2507,13 @@ fn send_game(
 ) -> Result<(), crate::outbox::Refusal> {
     let stops_tracking = matches!(
         command,
-        ClientCommand::Track {
-            action: eq_client_core::tracking::TrackAction::Stop,
+        ClientCommand::Skill(Stamped {
+            command: SkillCommand::Track {
+                action: eq_client_core::tracking::TrackAction::Stop,
+                ..
+            },
             ..
-        }
+        })
     );
     outbox.send(online.world(), command)?;
     if stops_tracking {
@@ -3069,13 +3074,11 @@ fn pet_order(
     let command = eq_client_core::pet::command(words)
         .ok_or_else(|| format!("Unknown pet command: {words}"))?;
     let stamp = stamp()?;
-    Ok(ClientCommand::Pet {
-        session_id: stamp.session_id,
+    Ok(ClientCommand::Pet(stamp.on(PetRequest::Order {
         command,
         pet: world.pet_intent(),
         target: world.target_intent().filter(|_| command.names_target()),
-        created: stamp.created,
-    })
+    })))
 }
 /// The posture `/sit` asks for. Where the generation's sit toggle stands a
 /// player lying or looting (`SitToggle`; Titanium's `/sit` runs it,
@@ -3212,9 +3215,10 @@ fn class_command(
                 Err(format!("Use /{name} without arguments"))
             }
         }
-        "stoptracking" if words.is_empty() => stamp().map(|stamp| ClientCommand::Track {
-            session_id: stamp.session_id,
-            action: eq_client_core::tracking::TrackAction::Stop,
+        "stoptracking" if words.is_empty() => stamp().map(|stamp| {
+            ClientCommand::Skill(stamp.on(SkillCommand::Track {
+                action: eq_client_core::tracking::TrackAction::Stop,
+            }))
         }),
         _ => return None,
     })
@@ -3341,6 +3345,7 @@ mod tests {
         },
         ui::ComputedStackIndex,
     };
+    use eq_client_core::chat::ChatCommand;
     use eq_client_core::reports::ReportCommand;
     use eq_client_core::stamp::Stamped;
 
@@ -3492,7 +3497,10 @@ mod tests {
             app.update();
             let sent = match receiver.try_recv().unwrap() {
                 ClientCommand::SendChat(message)
-                | ClientCommand::SendChatInAdmission { message, .. } => message,
+                | ClientCommand::Chat(Stamped {
+                    command: ChatCommand::InAdmission { message, .. },
+                    ..
+                }) => message,
                 other => panic!("expected a tell, got {other:?}"),
             };
             assert_eq!(
@@ -4079,10 +4087,12 @@ mod tests {
         submit_game_command("/stoptracking", &mut online, &outbox, &Settings::default()).unwrap();
         assert!(matches!(
             received.try_recv(),
-            Ok(ClientCommand::Track {
-                session_id: 5,
-                action: TrackAction::Stop
-            })
+            Ok(ClientCommand::Skill(Stamped {
+                stamp: Stamp { session_id: 5, .. },
+                command: SkillCommand::Track {
+                    action: TrackAction::Stop
+                }
+            }))
         ));
         assert!(!online.world().track_window().open);
     }
@@ -4152,9 +4162,10 @@ mod tests {
         submit_typed_line("/tt hi there", &mut chat, &mut online, &outbox, &qol).unwrap();
         let typed = |received: &std::sync::mpsc::Receiver<ClientCommand>| {
             received.try_recv().map(|command| match command {
-                ClientCommand::SendChatInAdmission { message, .. } => {
-                    ClientCommand::SendChat(message)
-                }
+                ClientCommand::Chat(Stamped {
+                    command: ChatCommand::InAdmission { message, .. },
+                    ..
+                }) => ClientCommand::SendChat(message),
                 other => other,
             })
         };
@@ -4700,10 +4711,13 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .as_slice(),
-            [ClientCommand::Pet {
-                command: eq_client_core::pets::PetCommand::BackOff,
+            [ClientCommand::Pet(Stamped {
+                command: PetRequest::Order {
+                    command: eq_client_core::pets::PetCommand::BackOff,
+                    ..
+                },
                 ..
-            }]
+            })]
         ));
         for silent in ["/pet dance", "/pet"] {
             assert_eq!(

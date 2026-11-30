@@ -2,6 +2,7 @@ use super::*;
 use crate::{Collision, OrbitCamera, motion::Controls, online::testing, systems};
 use bevy::ecs::schedule::{LogLevel, ScheduleBuildSettings};
 use eq_client_assets::regions::{Liquid, ZoneRegions};
+use eq_client_core::hazards::HazardCommand;
 use eq_client_core::{
     BaseAttributes, ItemHitPoints, MovementMode, MovementRequest, WorldEvent, WorldUpdate,
     hazards::TitaniumEnvironment,
@@ -89,12 +90,15 @@ fn due_lava_heat_waits_for_the_matching_move_in_the_update_schedule() {
         },
     );
     app.update();
-    let ClientCommand::LiquidDamage {
-        session_id,
-        hazard,
-        amount,
-        observation,
-    } = commands.try_recv().unwrap()
+    let ClientCommand::Hazard(Stamped {
+        stamp: Stamp { session_id, .. },
+        command:
+            HazardCommand::Liquid {
+                hazard,
+                amount,
+                observation,
+            },
+    }) = commands.try_recv().unwrap()
     else {
         panic!("expected one lava report")
     };
@@ -102,11 +106,13 @@ fn due_lava_heat_waits_for_the_matching_move_in_the_update_schedule() {
     assert_eq!(observation.revision, 10);
     assert_eq!(observation.position, pending.position);
     app.update();
-    assert!(
-        commands
-            .try_iter()
-            .all(|command| !matches!(command, ClientCommand::LiquidDamage { .. }))
-    );
+    assert!(commands.try_iter().all(|command| !matches!(
+        command,
+        ClientCommand::Hazard(Stamped {
+            command: HazardCommand::Liquid { .. },
+            ..
+        })
+    )));
 }
 
 #[test]
@@ -184,7 +190,10 @@ fn lava_heat_still_burns_while_the_player_swims_it() {
     let reports: Vec<_> = commands
         .try_iter()
         .filter_map(|command| match command {
-            ClientCommand::LiquidDamage { hazard, amount, .. } => Some((hazard, amount)),
+            ClientCommand::Hazard(Stamped {
+                command: HazardCommand::Liquid { hazard, amount, .. },
+                ..
+            }) => Some((hazard, amount)),
             _ => None,
         })
         .collect();
@@ -379,11 +388,13 @@ fn an_overdue_move_withholds_the_stale_gauge_and_recovers_on_a_late_result() {
     // A fresh observation takes the due check once, using the same reserve.
     assert_eq!(app.world().resource::<State>().air().unwrap().remaining, 0);
     app.update();
-    assert!(
-        commands
-            .try_iter()
-            .all(|command| !matches!(command, ClientCommand::LiquidDamage { .. }))
-    );
+    assert!(commands.try_iter().all(|command| !matches!(
+        command,
+        ClientCommand::Hazard(Stamped {
+            command: HazardCommand::Liquid { .. },
+            ..
+        })
+    )));
 }
 
 #[test]
@@ -551,12 +562,15 @@ fn assert_report(
     revision: u64,
     position: eq_client_core::WorldPosition,
 ) {
-    let ClientCommand::LiquidDamage {
-        session_id,
-        hazard,
-        amount,
-        observation,
-    } = commands.try_recv().unwrap()
+    let ClientCommand::Hazard(Stamped {
+        stamp: Stamp { session_id, .. },
+        command:
+            HazardCommand::Liquid {
+                hazard,
+                amount,
+                observation,
+            },
+    }) = commands.try_recv().unwrap()
     else {
         panic!("expected a liquid report");
     };

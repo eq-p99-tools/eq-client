@@ -29,6 +29,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_assets::skills::SkillRules;
+use eq_client_core::chat::ChatCommand;
 use eq_client_core::{
     ClientCommand, OutboundChat, PlayerState,
     chat::Tongue,
@@ -319,13 +320,14 @@ pub(crate) fn away(
         if prefixes.iter().any(|prefix| tell.text.starts_with(prefix)) {
             continue;
         }
-        let _ = outbox.post(world, |stamp| ClientCommand::SendChatInAdmission {
-            session_id: stamp.session_id,
-            message: OutboundChat::Tell {
-                recipient: tell.sender.clone(),
-                message: reply.to_owned(),
-            },
-            tongue,
+        let _ = outbox.post(world, |stamp| {
+            ClientCommand::Chat(stamp.on(ChatCommand::InAdmission {
+                message: OutboundChat::Tell {
+                    recipient: tell.sender.clone(),
+                    message: reply.to_owned(),
+                },
+                tongue,
+            }))
         });
     }
 }

@@ -2,6 +2,7 @@
 //! host sends no raw posture, death, or predicted environmental HP here.
 use crate::{online::OnlineState, outbox::Outbox};
 use bevy::prelude::*;
+use eq_client_core::control::VitalsCommand;
 use eq_client_core::{ClientCommand, control::HitPointBasis, world::ClientWorld};
 use std::time::{Duration, Instant};
 
@@ -35,11 +36,7 @@ pub(super) fn report_hp(
     }
     if outbox.tell(
         world,
-        ClientCommand::OwnHitPoints {
-            session_id: stamp.session_id,
-            basis,
-            created: stamp.created,
-        },
+        ClientCommand::Vitals(stamp.on(VitalsCommand::HitPoints { basis })),
     ) {
         *submitted = Some((stamp.session_id, basis, Instant::now()));
     }
@@ -96,6 +93,8 @@ pub(super) fn hp_tint(world: &ClientWorld) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::hazards::HazardCommand;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{PostureCommand, stamp::Stamp};
     use eq_client_core::{WorldEvent, inventory::InventoryUpdate};
     use std::sync::mpsc;
@@ -126,7 +125,10 @@ mod tests {
         let sent: Vec<_> = queue.try_iter().collect();
         assert!(matches!(
             sent[..],
-            [ClientCommand::OwnHitPoints { session_id: 1, .. }]
+            [ClientCommand::Vitals(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: VitalsCommand::HitPoints { .. }
+            })]
         ));
         let basis = app
             .world()
@@ -202,17 +204,19 @@ mod tests {
         outbox
             .send(
                 online.world(),
-                ClientCommand::EnvironmentalDamage {
-                    session_id: 1,
+                ClientCommand::Hazard(Stamp::now(1).on(HazardCommand::Environmental {
                     hazard: eq_client_core::hazards::Hazard::Falling,
                     amount: 2,
                     safe_fall: false,
-                },
+                })),
             )
             .unwrap();
         assert!(matches!(
             queue.try_recv(),
-            Ok(ClientCommand::EnvironmentalDamage { .. })
+            Ok(ClientCommand::Hazard(Stamped {
+                command: HazardCommand::Environmental { .. },
+                ..
+            }))
         ));
     }
 }

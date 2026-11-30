@@ -12,6 +12,7 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use bevy::prelude::*;
+use eq_client_core::abilities::SkillCommand;
 use eq_client_core::{
     ClientCommand, Coins,
     training::{PracticePoints, TrainingRequest, TrainingSubject, practice_cost},
@@ -192,10 +193,8 @@ fn in_coins(copper: u64) -> Coins {
 
 /// Sends one training request; a refusal shows in the chat.
 fn ask(request: TrainingRequest, world: &ClientWorld, outbox: &Outbox) {
-    let _ = outbox.post(world, |stamp| ClientCommand::Training {
-        session_id: stamp.session_id,
-        request,
-        created: stamp.created,
+    let _ = outbox.post(world, |stamp| {
+        ClientCommand::Skill(stamp.on(SkillCommand::Train { request }))
     });
 }
 
@@ -372,6 +371,7 @@ pub(crate) fn practice_points(world: &ClientWorld) -> String {
 mod tests {
     use super::*;
     use crate::online::testing;
+    use eq_client_core::stamp::Stamped;
     use eq_client_core::{
         WorldEvent,
         training::{TrainingOffer, TrainingUpdate},
@@ -407,10 +407,13 @@ mod tests {
         app.update();
         assert!(matches!(
             rx.try_recv().unwrap(),
-            ClientCommand::Training {
-                request: TrainingRequest::End,
+            ClientCommand::Skill(Stamped {
+                command: SkillCommand::Train {
+                    request: TrainingRequest::End,
+                    ..
+                },
                 ..
-            }
+            })
         ));
         {
             let mut online = app.world_mut().resource_mut::<OnlineState>();
@@ -484,13 +487,16 @@ mod tests {
         crate::clicks::testing::click(&mut app, train);
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Training {
-                request: TrainingRequest::PracticeAt {
-                    trainer: 42,
-                    subject: TrainingSubject::Language(5)
+            Ok(ClientCommand::Skill(Stamped {
+                command: SkillCommand::Train {
+                    request: TrainingRequest::PracticeAt {
+                        trainer: 42,
+                        subject: TrainingSubject::Language(5)
+                    },
+                    ..
                 },
                 ..
-            })
+            }))
         ));
         assert!(rx.try_recv().is_err());
         let online = app.world().resource::<OnlineState>();

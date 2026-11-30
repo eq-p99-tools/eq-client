@@ -8,6 +8,7 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use eq_client_assets::ui::InstalledClient;
+use eq_client_core::abilities::SkillCommand;
 use eq_client_core::combat::CombatCommand;
 use eq_client_core::inspection::InspectCommand;
 use eq_client_core::{
@@ -151,11 +152,9 @@ impl TradeState {
             (Use::Trade(trainer), class) if crate::training::is_guildmaster(class) => outbox
                 .send(
                     world,
-                    ClientCommand::Training {
-                        session_id: stamp.session_id,
+                    ClientCommand::Skill(stamp.on(SkillCommand::Train {
                         request: eq_client_core::training::TrainingRequest::Open { trainer },
-                        created: stamp.created,
-                    },
+                    })),
                 )
                 .map_err(crate::outbox::Refusal::text),
             // `eligible` never names a boat or an inspection: the script's
@@ -553,11 +552,13 @@ mod tests {
                 }
                 _ => assert!(matches!(
                     rx.try_recv(),
-                    Ok(ClientCommand::Training {
-                        session_id: 1,
-                        request: eq_client_core::training::TrainingRequest::Open { trainer: 8 },
-                        ..
-                    })
+                    Ok(ClientCommand::Skill(Stamped {
+                        stamp: Stamp { session_id: 1, .. },
+                        command: SkillCommand::Train {
+                            request: eq_client_core::training::TrainingRequest::Open { trainer: 8 },
+                            ..
+                        }
+                    }))
                 )),
             }
             unchanged_target(&near);
@@ -612,11 +613,13 @@ mod tests {
         });
         assert!(matches!(
             rx.try_recv(),
-            Ok(ClientCommand::Training {
-                session_id: 1,
-                request: eq_client_core::training::TrainingRequest::Open { trainer: 8 },
-                ..
-            })
+            Ok(ClientCommand::Skill(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: SkillCommand::Train {
+                    request: eq_client_core::training::TrainingRequest::Open { trainer: 8 },
+                    ..
+                }
+            }))
         ));
     }
 

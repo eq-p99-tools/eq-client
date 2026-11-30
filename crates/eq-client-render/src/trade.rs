@@ -9,6 +9,7 @@ use crate::{
     theme::{self, Size},
 };
 use bevy::prelude::*;
+use eq_client_core::abilities::SkillCommand;
 use eq_client_core::combat::CombatCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
@@ -708,11 +709,15 @@ pub(super) fn input(
             // A guildmaster's answer opens the Training window.
             send(
                 online.world(),
-                ClientCommand::Training {
-                    session_id,
-                    request: eq_client_core::training::TrainingRequest::Open { trainer },
-                    created: now,
-                },
+                ClientCommand::Skill(
+                    Stamp {
+                        session_id,
+                        created: now,
+                    }
+                    .on(SkillCommand::Train {
+                        request: eq_client_core::training::TrainingRequest::Open { trainer },
+                    }),
+                ),
             );
         } else if banker {
             // A banker opens the bank, drawn from the skin, while in reach.
