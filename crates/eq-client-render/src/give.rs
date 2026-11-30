@@ -138,7 +138,7 @@ pub(crate) fn partner(world: &ClientWorld) -> String {
 fn cancel(online: &mut OnlineState, outbox: &Outbox) {
     // The outbox says a refusal itself; the window closes either way.
     let _ = outbox.post(online.world(), |stamp| {
-        ClientCommand::Trade(Stamp::now(stamp.session_id).on(TradeCommand::Cancel))
+        ClientCommand::Trade(stamp.on(TradeCommand::Cancel))
     });
     online.close_trade();
 }

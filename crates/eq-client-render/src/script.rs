@@ -36,7 +36,7 @@ mod screenshot;
 mod walking;
 pub(crate) use scope::ExpectedWorld;
 
-use eq_client_core::{alternate_advancement::AdvancementCommand, stamp::Stamp};
+use eq_client_core::alternate_advancement::AdvancementCommand;
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
@@ -3487,21 +3487,18 @@ fn aa_request(
     }
     outbox
         .for_script(admission)
-        .post(world, |stamp| {
-            let session_id = stamp.session_id;
-            match request {
-                parse::AaRequest::Train(rank_id) => ClientCommand::Advancement(
-                    Stamp::now(session_id).on(AdvancementCommand::Train { rank_id }),
-                ),
-                parse::AaRequest::Activate(rank_id) => ClientCommand::Advancement(
-                    Stamp::now(session_id).on(AdvancementCommand::Activate {
-                        rank_id,
-                        target: None,
-                    }),
-                ),
-                parse::AaRequest::Split(percentage) => ClientCommand::Advancement(
-                    Stamp::now(session_id).on(AdvancementCommand::SetSplit { percentage }),
-                ),
+        .post(world, |stamp| match request {
+            parse::AaRequest::Train(rank_id) => {
+                ClientCommand::Advancement(stamp.on(AdvancementCommand::Train { rank_id }))
+            }
+            parse::AaRequest::Activate(rank_id) => {
+                ClientCommand::Advancement(stamp.on(AdvancementCommand::Activate {
+                    rank_id,
+                    target: None,
+                }))
+            }
+            parse::AaRequest::Split(percentage) => {
+                ClientCommand::Advancement(stamp.on(AdvancementCommand::SetSplit { percentage }))
             }
         })
         .map_err(|refusal| refusal.text().to_owned())
@@ -5016,7 +5013,10 @@ fn runs(distance: Option<f32>, range: f32) -> bool {
 mod tests {
     use eq_client_core::confirmations::DuelCommand;
     use eq_client_core::exchange::TradeCommand;
-    use eq_client_core::{loot::LootCommand, stamp::Stamped};
+    use eq_client_core::{
+        loot::LootCommand,
+        stamp::{Stamp, Stamped},
+    };
     mod background_pointer;
     mod exchange_buttons;
     mod private;

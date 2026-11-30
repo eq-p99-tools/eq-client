@@ -31,7 +31,7 @@ pub(crate) fn change(
     if buttons.any() {
         // The outbox says a refusal itself.
         let _ = outbox.post(online.world(), |stamp| {
-            ClientCommand::Coins(Stamp::now(stamp.session_id).on(CoinCommand::Change))
+            ClientCommand::Coins(stamp.on(CoinCommand::Change))
         });
     }
 }

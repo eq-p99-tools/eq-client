@@ -5,8 +5,8 @@
 use crate::{hud::messages::Messages, online::OnlineState, outbox::Outbox};
 use bevy::prelude::*;
 use eq_client_assets::ui::TranslocateQuestion;
+use eq_client_core::confirmations::ConsentCommand;
 use eq_client_core::{ClientCommand, chat::ChatLine, confirmations::ConsentId, world::ClientWorld};
-use eq_client_core::{confirmations::ConsentCommand, stamp::Stamp};
 
 /// What the dialog asks about the offer waiting, in the installed client's
 /// words where it has them.
@@ -45,9 +45,7 @@ pub(crate) fn answer(
 ) -> Option<ChatLine> {
     outbox
         .post(online.world(), |stamp| {
-            ClientCommand::Consent(
-                Stamp::now(stamp.session_id).on(ConsentCommand::Translocate { offer_id, accept }),
-            )
+            ClientCommand::Consent(stamp.on(ConsentCommand::Translocate { offer_id, accept }))
         })
         .ok()?;
     online.dismiss_consent(offer_id);

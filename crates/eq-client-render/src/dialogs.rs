@@ -229,9 +229,7 @@ pub(super) fn sync_note(
     if let Some(note) = sync.due()
         && outbox
             .try_post(world, |stamp| {
-                ClientCommand::Inspect(
-                    Stamp::now(stamp.session_id).on(InspectCommand::SetNote { note: Some(note) }),
-                )
+                ClientCommand::Inspect(stamp.on(InspectCommand::SetNote { note: Some(note) }))
             })
             .is_ok()
     {

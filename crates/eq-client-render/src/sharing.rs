@@ -15,8 +15,8 @@ use crate::hud::messages::Messages;
 use crate::online::OnlineState;
 use crate::outbox::Outbox;
 use bevy::prelude::*;
+use eq_client_core::money::CoinCommand;
 use eq_client_core::{ClientCommand, Coins};
-use eq_client_core::{money::CoinCommand, stamp::Stamp};
 
 /// The installed client's words that turn `/autosplit` off and on.
 pub(crate) mod words {
@@ -124,15 +124,13 @@ pub(crate) fn commands(
     match asked {
         Command::Split(coins) => {
             let _ = outbox.post(world, |stamp| {
-                ClientCommand::Coins(Stamp::now(stamp.session_id).on(CoinCommand::Split { coins }))
+                ClientCommand::Coins(stamp.on(CoinCommand::Split { coins }))
             });
         }
         Command::AutoSplit(typed) => match auto_split(&typed, world.auto_split(), messages) {
             Some(on) => {
                 let _ = outbox.post(world, |stamp| {
-                    ClientCommand::Coins(
-                        Stamp::now(stamp.session_id).on(CoinCommand::SetAutoSplit { on }),
-                    )
+                    ClientCommand::Coins(stamp.on(CoinCommand::SetAutoSplit { on }))
                 });
             }
             None => chat
