@@ -78,7 +78,7 @@ use eq_client_core::{
     world_position,
 };
 use glam::{Quat, Vec2, Vec3};
-pub use placement::{PlacementSource, ServerPlacement};
+pub use placement::{PlacementSource, Placements, ServerPlacement};
 use std::time::{Duration, Instant};
 use tracing::{debug, trace};
 
