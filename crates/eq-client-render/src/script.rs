@@ -358,10 +358,12 @@ impl Script {
     #[must_use]
     pub fn from_program(program: Program) -> Self {
         let accepted = program.statement_count();
+        // Actions with expression arguments count as action lines too.
+        let actions = program.action_count();
         let (source, instructions, code) = program.into_parts();
         let mut script = Self {
             accepted,
-            progress: RunStatus::queued(instructions.len(), source),
+            progress: RunStatus::queued(actions, source),
             ..Self::new(Vec::new())
         };
         if let Some(code) = code {
