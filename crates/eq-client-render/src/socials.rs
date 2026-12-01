@@ -306,8 +306,7 @@ impl State {
     }
 
     /// Log local scheduling state for script acceptance without logging macro text.
-    pub(crate) fn report(&self, label: &str) {
-        let now = Instant::now();
+    pub(crate) fn report(&self, label: &str, now: Instant) {
         let run = self.run.as_ref().map(|run| {
             (
                 run.admission,
@@ -327,8 +326,9 @@ pub(super) fn prepare(
     settings: Res<crate::ViewerSettings>,
     profile: Res<Profile>,
     mut state: ResMut<State>,
+    real: crate::real_clock::RealClock,
 ) {
-    state.file.retry(Instant::now());
+    state.file.retry(real.now());
     if !state.file.loaded {
         state.file.open(settings.0.settings_directory.as_ref());
     }
@@ -421,9 +421,10 @@ pub(super) fn update(
         Option<Res<crate::hud::messages::Messages>>,
         Option<ResMut<hotbar::carry::Carry>>,
     ),
+    real: crate::real_clock::RealClock,
 ) {
     // The frame's own instant, so that the runner's steps follow frames.
-    let now = time.last_update().unwrap_or_else(Instant::now);
+    let now = time.last_update().unwrap_or_else(|| real.now());
     state.retire_script(script.as_deref(), &online);
     let admission = online
         .world()

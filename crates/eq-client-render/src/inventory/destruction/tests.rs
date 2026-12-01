@@ -162,10 +162,16 @@ fn a_refused_destroy_says_nothing_was_destroyed() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     let refusal = state
-        .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+        .destroy_action(
+            Action::Confirm,
+            &online,
+            &outbox,
+            &mut asked,
+            Instant::now(),
+        )
         .unwrap_err();
     assert_eq!(
         refusal.to_string(),
@@ -269,7 +275,7 @@ fn a_server_that_does_not_take_destroying_coins_is_never_asked() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     let refusal = state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap_err();
     assert_eq!(refusal.to_string(), COINS_UNOFFERED);
     assert!(asked.question().is_none());
@@ -284,7 +290,7 @@ fn coins_that_change_after_the_question_are_not_destroyed() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     testing::news(
         &mut online,
@@ -300,7 +306,13 @@ fn coins_that_change_after_the_question_are_not_destroyed() {
     );
     assert!(
         state
-            .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+            .destroy_action(
+                Action::Confirm,
+                &online,
+                &outbox,
+                &mut asked,
+                Instant::now()
+            )
             .is_err()
     );
     assert!(asked.question().is_none());
@@ -327,7 +339,7 @@ fn an_item_on_the_cursor_is_destroyed_as_before_whatever_coins_are_there() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     assert!(matches!(
         asked.question(),
@@ -473,7 +485,7 @@ fn a_destroy_still_asks_with_fast_drop_on() {
     );
     let mut asked = Asked::default();
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     assert!(matches!(
         asked.question(),
@@ -490,7 +502,7 @@ fn cancel_and_confirm_use_one_frozen_whole_cursor_and_never_remove_locally() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     assert!(matches!(
         asked.question(),
@@ -498,20 +510,32 @@ fn cancel_and_confirm_use_one_frozen_whole_cursor_and_never_remove_locally() {
     ));
     assert!(rx.try_recv().is_err());
     state
-        .destroy_action(Action::Cancel, &online, &outbox, &mut asked)
+        .destroy_action(Action::Cancel, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     assert!(asked.question().is_none());
     assert!(
         state
-            .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+            .destroy_action(
+                Action::Confirm,
+                &online,
+                &outbox,
+                &mut asked,
+                Instant::now()
+            )
             .is_err()
     );
     assert!(rx.try_recv().is_err());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     state
-        .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+        .destroy_action(
+            Action::Confirm,
+            &online,
+            &outbox,
+            &mut asked,
+            Instant::now(),
+        )
         .unwrap();
     let ClientCommand::Inventory(Stamped {
         command: InventoryCommand::Destroy(request),
@@ -525,12 +549,18 @@ fn cancel_and_confirm_use_one_frozen_whole_cursor_and_never_remove_locally() {
     assert_eq!(request.item.stack_count, Some(7));
     assert!(
         state
-            .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+            .destroy_action(
+                Action::Confirm,
+                &online,
+                &outbox,
+                &mut asked,
+                Instant::now()
+            )
             .is_err()
     );
     assert!(
         state
-            .destroy_action(Action::Select, &online, &outbox, &mut asked)
+            .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
             .is_err()
     );
     assert!(rx.try_recv().is_err());
@@ -549,7 +579,7 @@ fn replacement_quantity_change_and_link_reset_void_consent_without_a_packet() {
         let outbox = Outbox::new(Some(tx));
         let (mut state, mut asked) = (InventoryState::default(), Asked::default());
         state
-            .destroy_action(Action::Select, &online, &outbox, &mut asked)
+            .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
             .unwrap();
         if case == 2 {
             testing::link(&mut online, eq_client_core::world::Link::Zoning);
@@ -563,7 +593,13 @@ fn replacement_quantity_change_and_link_reset_void_consent_without_a_packet() {
         }
         assert!(
             state
-                .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+                .destroy_action(
+                    Action::Confirm,
+                    &online,
+                    &outbox,
+                    &mut asked,
+                    Instant::now()
+                )
                 .is_err()
         );
         assert!(state.destruction.selected.is_none());
@@ -579,11 +615,17 @@ fn queue_failure_releases_confirmation_and_reset_does_not_replay() {
     let outbox = Outbox::new(Some(tx));
     let (mut state, mut asked) = (InventoryState::default(), Asked::default());
     state
-        .destroy_action(Action::Select, &online, &outbox, &mut asked)
+        .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
         .unwrap();
     assert!(
         state
-            .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+            .destroy_action(
+                Action::Confirm,
+                &online,
+                &outbox,
+                &mut asked,
+                Instant::now()
+            )
             .is_err()
     );
     assert!(state.destruction.pending.is_none());
@@ -592,7 +634,13 @@ fn queue_failure_releases_confirmation_and_reset_does_not_replay() {
     state.forget();
     assert!(
         state
-            .destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+            .destroy_action(
+                Action::Confirm,
+                &online,
+                &outbox,
+                &mut asked,
+                Instant::now()
+            )
             .is_err()
     );
 }
@@ -622,7 +670,7 @@ fn unsupported_provider_contents_and_cursor_queue_never_open_confirmation() {
         let (mut state, mut asked) = (InventoryState::default(), Asked::default());
         assert!(
             state
-                .destroy_action(Action::Select, &online, &outbox, &mut asked)
+                .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
                 .is_err()
         );
         assert!(asked.question().is_none());

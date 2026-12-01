@@ -86,6 +86,7 @@ impl Apply {
         target: Gems,
         world: &ClientWorld,
         outbox: &Outbox,
+        now: Instant,
     ) -> anyhow::Result<Self> {
         use anyhow::{Context, ensure};
         let seen = world.gems();
@@ -101,7 +102,7 @@ impl Apply {
                 ),
             "Wait until your character can act"
         );
-        outbox.begin_spell_set(world, Instant::now())?;
+        outbox.begin_spell_set(world, now)?;
         Ok(Self {
             name,
             target,
@@ -220,6 +221,7 @@ impl Apply {
                         requests,
                         (BookChange::Memorize, spell, receipt),
                         format!("Memorizing {} into gem {}", names.label(spell), gem + 1),
+                        now,
                     );
                 } else if let Some(requests) = requests {
                     requests.book = None;

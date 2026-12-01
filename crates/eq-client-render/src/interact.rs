@@ -39,8 +39,8 @@ pub(super) enum Use {
 }
 
 /// The door or object nearest the player within reach, if any.
-pub(super) fn nearest(state: &super::online::OnlineState) -> Option<Use> {
-    let door = super::doors::nearest(state);
+pub(super) fn nearest(state: &super::online::OnlineState, now: std::time::Instant) -> Option<Use> {
+    let door = super::doors::nearest(state, now);
     let item = state
         .world()
         .player()
@@ -72,11 +72,12 @@ pub(super) fn input(
     outbox: Res<crate::outbox::Outbox>,
     mut state: ResMut<super::online::OnlineState>,
     options: Option<Res<crate::options::OptionsState>>,
+    real: crate::real_clock::RealClock,
 ) {
     if !keys.pressed(super::keys::Act::Use) || by_ray(&state, &qol(options.as_deref())) {
         return;
     }
-    match nearest(&state) {
+    match nearest(&state, real.now()) {
         Some(Use::Door(door_id, _)) => super::doors::open(door_id, &state, &outbox),
         Some(Use::Object(drop_id)) => {
             if let Some(refusal) = super::ground::use_object(drop_id, &mut state, &outbox) {

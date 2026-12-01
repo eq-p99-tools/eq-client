@@ -821,19 +821,21 @@ pub(super) fn scroll(
 pub(crate) fn settle(
     mut state: ResMut<InventoryState>,
     mut online: ResMut<super::online::OnlineState>,
+    real: crate::real_clock::RealClock,
 ) {
-    tell(&mut state, &mut online);
+    tell(&mut state, &mut online, real.now());
 }
 
 /// Gives the world the demo's news and follows what it changed.
-fn tell(state: &mut InventoryState, online: &mut super::online::OnlineState) {
+fn tell(
+    state: &mut InventoryState,
+    online: &mut super::online::OnlineState,
+    now: std::time::Instant,
+) {
     use eq_client_core::{WorldEvent, WorldUpdate, world::NoSpells};
     for update in std::mem::take(&mut state.demo_news) {
         let news = WorldUpdate::Game(WorldEvent::Inventory(update));
-        if online
-            .tell(&news, std::time::Instant::now(), &NoSpells)
-            .inventory
-        {
+        if online.tell(&news, now, &NoSpells).inventory {
             state.refresh(online.world().inventory().stale());
         }
     }

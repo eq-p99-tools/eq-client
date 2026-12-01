@@ -87,7 +87,7 @@ type GaugeContentQueries<'w, 's> = (
 pub(crate) fn show(
     online: Res<crate::online::OnlineState>,
     labels: LabelResources<'_>,
-    breath: Res<crate::breath::State>,
+    (breath, real): (Res<crate::breath::State>, crate::real_clock::RealClock),
     (combat, trade, book, requests): (
         Res<crate::combat::CombatState>,
         Res<crate::trade::TradeState>,
@@ -98,15 +98,16 @@ pub(crate) fn show(
     (mut texts, mut lines, mut hp_images): GaugeContentQueries<'_, '_>,
     mut boxes: Query<(&Shows, &mut Visibility)>,
 ) {
+    let now = real.now();
     let world = online.world();
     for (normal, mut image) in &mut hp_images {
         image.color = crate::unconscious::hp_tint(world).unwrap_or(normal.0);
     }
     let estimate = labels.0.resource_estimate;
     show_boxes(&mut boxes, world, &combat, &trade);
-    fill_gauges(&mut fills, world, (estimate, &requests), &breath);
+    fill_gauges(&mut fills, world, (estimate, &requests), &breath, now);
     for (tint, mut image) in &mut lines {
-        let ratio = lines_source(world, (estimate, &requests), tint.0);
+        let ratio = lines_source(world, (estimate, &requests), tint.0, now);
         let color = if ratio <= -0.01 {
             Color::srgb_u8(192, 192, 192)
         } else {
@@ -229,6 +230,7 @@ fn fill_gauges(
     world: &eq_client_core::world::ClientWorld,
     estimate_and_requests: (Option<(u32, u32)>, &crate::hud::action_bar::ActionRequests),
     breath: &crate::breath::State,
+    now: std::time::Instant,
 ) {
     for (shows, mut node, step) in fills {
         if let Shows::Fill(kind) | Shows::LinesFill(kind) = *shows {
@@ -236,13 +238,13 @@ fn fill_gauges(
             let fraction = if kind == 8 {
                 breath.air().map_or(0.0, eq_client_core::breath::Air::ratio)
             } else {
-                filled(world, estimate_and_requests, kind)
+                filled(world, estimate_and_requests, kind, now)
             };
             let fraction = if matches!(shows, Shows::LinesFill(_)) {
                 lines_fraction(if kind == 8 {
                     fraction
                 } else {
-                    lines_source(world, estimate_and_requests, kind)
+                    lines_source(world, estimate_and_requests, kind, now)
                 })
             } else {
                 fraction.clamp(0.0, 1.0)
@@ -258,13 +260,14 @@ fn lines_source(
     world: &eq_client_core::world::ClientWorld,
     estimate_and_requests: (Option<(u32, u32)>, &crate::hud::action_bar::ActionRequests),
     kind: u32,
+    now: std::time::Instant,
 ) -> f32 {
     if kind == 1
         && let Some(gauge) = world.hit_point_gauge()
     {
         return f32::from(gauge.value()) / 1000.0;
     }
-    filled(world, estimate_and_requests, kind)
+    filled(world, estimate_and_requests, kind, now)
 }
 
 /// The native gauge's integer thousandths keep a bubble full at its final
@@ -406,9 +409,9 @@ pub(super) fn filled(
     world: &eq_client_core::world::ClientWorld,
     (estimate, requests): (Option<(u32, u32)>, &crate::hud::action_bar::ActionRequests),
     kind: u32,
+    now: std::time::Instant,
 ) -> f32 {
     use crate::hud::action_bar::{BookChange, book_progress};
-    let now = std::time::Instant::now();
     match kind {
         // Titanium's authored memorize gauge shows remaining points. The
         // action bar shows completion; both read the same worker countdown.
@@ -419,18 +422,30 @@ pub(super) fn filled(
             eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => completed,
         }),
         10 => book_progress(world, requests, BookChange::Scribe, now),
-        _ => fraction(world, estimate, kind),
+        _ => fraction_at(world, estimate, kind, now),
     }
     .unwrap_or(0.0)
 }
 
-/// How full a gauge is, by the official client's numbering.
+/// How full a gauge is now, by the official client's numbering.
+#[cfg(test)]
 pub(super) fn fraction(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
     kind: u32,
 ) -> Option<f32> {
     fraction_at(world, estimate, kind, std::time::Instant::now())
+}
+
+/// The player's hit points as a fraction: gauge 1's, which no time moves.
+#[allow(clippy::cast_possible_truncation, reason = "a fraction for drawing")]
+fn hit_point_fraction(
+    world: &eq_client_core::world::ClientWorld,
+    estimate: Option<(u32, u32)>,
+) -> Option<f32> {
+    crate::hud::Stat::Hp
+        .ratio(world, estimate)
+        .map(|ratio| ratio as f32)
 }
 
 #[allow(clippy::cast_possible_truncation, reason = "a fraction for drawing")]
@@ -443,7 +458,7 @@ pub(super) fn fraction_at(
     use crate::hud::Stat;
     let stat = |stat: Stat| stat.ratio(world, estimate).map(|ratio| ratio as f32);
     match kind {
-        1 => stat(Stat::Hp),
+        1 => hit_point_fraction(world, estimate),
         2 => stat(Stat::Mana),
         3 => stat(Stat::Stamina),
         4 => stat(Stat::Experience),
@@ -583,7 +598,7 @@ pub(super) fn label_text(
         25 => number(load.and_then(|(_, capacity)| capacity)),
         17 => number(world.hit_points().map(|(current, _)| current)),
         18 => number(world.hit_points().map(|(_, maximum)| maximum)),
-        19 => percent(fraction(world, estimate, 1)),
+        19 => percent(hit_point_fraction(world, estimate)),
         // Mana and endurance as the program's label provider makes them
         // (0x559fb3, read R49-37b): current x 100 / maximum in whole numbers,
         // at most 100 (0x5593e8), "%d" with no sign, and 0 while the maximum

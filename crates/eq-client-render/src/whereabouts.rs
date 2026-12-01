@@ -117,6 +117,7 @@ fn answer(
     earth: jiff::civil::DateTime,
     messages: &Messages,
     installed: InstalledClient,
+    now: std::time::Instant,
 ) -> Result<Vec<Said>, String> {
     let player = world.player().ok_or("Enter the world first")?;
     let clock = installed.clock();
@@ -133,7 +134,12 @@ fn answer(
         }
         Asked::Played => {
             let (time, at) = world.played().ok_or("Your played time is not known yet")?;
-            played(time, at.elapsed(), &jiff::tz::TimeZone::system(), messages)
+            played(
+                time,
+                now.saturating_duration_since(at),
+                &jiff::tz::TimeZone::system(),
+                messages,
+            )
         }
         Asked::Location => {
             let numbers = whereabouts::location(player.position);
@@ -148,7 +154,7 @@ fn answer(
                     messages.said_text(string, "The time can't be told here."),
                 ]);
             }
-            let norrath = world.game_time(std::time::Instant::now()).map_or_else(
+            let norrath = world.game_time(now).map_or_else(
                 || Said::own("The time in Norrath is not known yet."),
                 |time| {
                     let shown = clock.shown_hour(time.hour);
@@ -295,6 +301,7 @@ pub(super) fn answers(
     online: Res<super::online::OnlineState>,
     messages: Option<Res<Messages>>,
     settings: Res<crate::ViewerSettings>,
+    real: crate::real_clock::RealClock,
 ) {
     let Some(asked) = chat.asked.take() else {
         return;
@@ -308,6 +315,7 @@ pub(super) fn answers(
         now,
         messages,
         settings.0.installed_client,
+        real.now(),
     ) {
         Ok(lines) => {
             for line in lines {

@@ -643,12 +643,13 @@ pub(super) fn interpolate(
         &mut Transform,
         Option<&mut character::Corpse>,
     )>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = collision
         .as_ref()
         .and_then(|collision| collision.0.as_ref());
     let weight = 1.0 - (-time.delta_secs().min(0.1) / 0.1).exp();
-    let now = std::time::Instant::now();
+    let now = real.now();
     let dialect = dialect(settings.0.installed_client);
     // A spawn on the ground falls as the player does, in the program's units
     // a 50 ms step.

@@ -14,6 +14,7 @@ pub(super) fn report_hp(
     outbox: Res<Outbox>,
     names: Option<Res<crate::spellbook::SpellNames>>,
     mut submitted: Local<Submitted>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let Some((mut basis, stamp)) = world.hit_point_basis().zip(outbox.peek(world)) else {
@@ -30,7 +31,7 @@ pub(super) fn report_hp(
     if submitted.is_some_and(|(admission, previous, sent)| {
         admission == stamp.session_id
             && previous == basis
-            && sent.elapsed() < Duration::from_millis(250)
+            && real.now().saturating_duration_since(sent) < Duration::from_millis(250)
     }) {
         return;
     }
@@ -38,7 +39,7 @@ pub(super) fn report_hp(
         world,
         ClientCommand::Vitals(stamp.on(VitalsCommand::HitPoints { basis })),
     ) {
-        *submitted = Some((stamp.session_id, basis, Instant::now()));
+        *submitted = Some((stamp.session_id, basis, real.now()));
     }
 }
 

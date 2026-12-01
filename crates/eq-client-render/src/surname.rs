@@ -153,6 +153,7 @@ fn outcome(words: &str, level: u8, surname_set: bool) -> Outcome {
 pub(crate) fn command(
     (mut chat, online, messages): (ResMut<ChatState>, Res<OnlineState>, Option<Res<Messages>>),
     (outbox, mut dialog, mut pending): (Res<Outbox>, ResMut<Asked>, ResMut<Pending>),
+    real: crate::real_clock::RealClock,
 ) {
     let messages = messages.as_deref();
     let world = online.world();
@@ -175,7 +176,9 @@ pub(crate) fn command(
                     )));
                 }
             }
-        } else if since.elapsed() >= QUESTION_WAIT || world.session_id() != Some(session_id) {
+        } else if real.now().saturating_duration_since(since) >= QUESTION_WAIT
+            || world.session_id() != Some(session_id)
+        {
             if dialog.question() == Some(Question::Surname) {
                 dialog.withdraw();
             }
@@ -208,7 +211,7 @@ pub(crate) fn command(
                 return;
             };
             if pending.asking.is_none() && dialog.ask(Question::Surname) {
-                pending.asking = Some((surname, session_id, Instant::now()));
+                pending.asking = Some((surname, session_id, real.now()));
             } else {
                 chat.refuse(Said::own("Answer the open question first."));
             }

@@ -327,10 +327,11 @@ pub(crate) fn cast_window(
     settings: Res<crate::ViewerSettings>,
     online: Res<crate::online::OnlineState>,
     mut shown: ResMut<crate::windows::Shown>,
+    real: crate::real_clock::RealClock,
 ) {
     let id = crate::windows::WindowId::CastBar;
     let wanted = skin_shows_casts(&settings)
-        && cast_window_visible(online.world(), settings.0.installed_client, Instant::now());
+        && cast_window_visible(online.world(), settings.0.installed_client, real.now());
     if wanted != shown.is_open(id) {
         if wanted {
             shown.open(id);
@@ -357,6 +358,7 @@ pub(crate) fn update(
     mut bars: Query<&mut Node, (With<ActionBar>, Without<ActionFill>)>,
     mut labels: Query<&mut Text, With<ActionLabel>>,
     mut fills: Query<(&mut Node, &mut BackgroundColor), With<ActionFill>>,
+    real: crate::real_clock::RealClock,
 ) {
     let (online, requests, settings, options) = state;
     let (names, messages) = definitions;
@@ -364,7 +366,7 @@ pub(crate) fn update(
         online.world(),
         &requests,
         (&names, &messages),
-        Instant::now(),
+        real.now(),
         skin_shows_casts(&settings),
         &options.options.qol,
     );

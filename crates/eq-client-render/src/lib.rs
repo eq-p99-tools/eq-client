@@ -104,6 +104,7 @@ mod notices;
 mod online;
 mod options;
 mod purchases;
+mod real_clock;
 pub use options::initial_player_trade;
 mod outbox;
 mod outfit;
@@ -1476,7 +1477,7 @@ fn move_player(
 /// debug overlay is on. With nothing to show, the box hides.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn update_hud(
-    motion: Res<motion::Controls>,
+    (motion, real): (Res<motion::Controls>, real_clock::RealClock),
     (scene, settings, notices, map): (
         Res<SceneInfo>,
         Res<ViewerSettings>,
@@ -1500,7 +1501,7 @@ fn update_hud(
     if !free.is_empty() {
         lines.push(map.named(keys::Act::FreeCamera, "Free camera - return to character"));
     }
-    let nearest = interact::nearest(&online);
+    let nearest = interact::nearest(&online, real.now());
     // Where the key casts the centre ray, the nearest thing is not what it
     // uses, so it is not offered (the program shows no such hint).
     let by_ray = interact::by_ray(&online, &interact::qol(options.as_deref()));

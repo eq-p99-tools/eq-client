@@ -134,7 +134,12 @@ mod tests {
         let before = online.world().player().unwrap().position;
         let (sender, queue) = mpsc::sync_channel(4);
         let outbox = crate::outbox::Outbox::new(Some(sender));
-        online.report_movement("start", json!({ "session_position": before }), &outbox);
+        online.report_movement(
+            "start",
+            json!({ "session_position": before }),
+            &outbox,
+            Instant::now(),
+        );
         assert!(matches!(
             queue.try_recv(),
             Ok(ClientCommand::Motion(Stamped {

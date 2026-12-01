@@ -588,6 +588,7 @@ pub(super) fn update(
     outbox: Option<Res<crate::outbox::Outbox>>,
     mut selection: ResMut<BookSelection>,
     actions: BookActions,
+    real: crate::real_clock::RealClock,
 ) {
     let (scribe, (mut deletion, deletion_clicks), mut requests, options) = actions;
     // Asking before a deletion, unless the player turned it off.
@@ -621,6 +622,7 @@ pub(super) fn update(
                     requests.as_deref_mut(),
                     (BookChange::Scribe, spell, receipt),
                     format!("Scribing {}", names.label(spell)),
+                    real.now(),
                 );
                 String::new()
             }
@@ -699,6 +701,7 @@ pub(super) fn update(
                     requests.as_deref_mut(),
                     (BookChange::Memorize, spell, receipt),
                     label,
+                    real.now(),
                 );
                 String::new()
             }
@@ -722,10 +725,11 @@ fn note(
     requests: Option<&mut super::hud::action_bar::ActionRequests>,
     (change, spell, receipt): (BookChange, u32, crate::outbox::BookEditReceipt),
     label: String,
+    now: std::time::Instant,
 ) {
     if let Some(requests) = requests {
         requests.book = Some(super::hud::action_bar::BookRequest {
-            since: std::time::Instant::now(),
+            since: now,
             label,
             change,
             spell,

@@ -46,8 +46,9 @@ pub(crate) fn prepare(
     profile: Res<crate::profile_files::Profile>,
     bindings: ResMut<Bindings>,
     files: ResMut<Files>,
+    real: crate::real_clock::RealClock,
 ) {
-    persist(settings, profile, bindings, files);
+    persist(settings, profile, bindings, files, real);
 }
 
 /// Loads the hotbar of whoever is playing, and saves a change to their own
@@ -60,17 +61,18 @@ pub(crate) fn persist(
     profile: Res<crate::profile_files::Profile>,
     mut bindings: ResMut<Bindings>,
     mut files: ResMut<Files>,
+    real: crate::real_clock::RealClock,
 ) {
     let store = &mut files.0;
-    store.retry(Instant::now());
+    store.retry(real.now());
     if store.loaded && store.profile == profile.key() {
         if bindings.is_changed() {
-            save(store, &bindings);
+            save(store, &bindings, real.now());
         }
         return;
     }
     if store.loaded {
-        save(store, &bindings);
+        save(store, &bindings, real.now());
     } else {
         store.open(settings.0.settings_directory.as_ref());
     }
@@ -109,12 +111,12 @@ pub(crate) fn persist(
 }
 
 /// Writes the hotbar to the profile's file when it changed since last time.
-fn save(store: &mut Store, bindings: &Bindings) {
+fn save(store: &mut Store, bindings: &Bindings, now: Instant) {
     let Some(profile) = &store.profile else {
         return;
     };
     let name = crate::profile_files::exact_name("hotbar", profile);
-    store.save(name, bindings.text(), Instant::now());
+    store.save(name, bindings.text(), now);
 }
 
 fn legacy_file_name(profile: &CharacterProfile) -> String {
@@ -393,7 +395,7 @@ type Labels<'w, 's> = Query<
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn presentation(
     mut commands: Commands,
-    bindings: Res<Bindings>,
+    (bindings, real): (Res<Bindings>, crate::real_clock::RealClock),
     (online, options): (
         Res<crate::online::OnlineState>,
         Res<crate::options::OptionsState>,
@@ -403,7 +405,7 @@ pub(crate) fn presentation(
     mut slots: SlotButtons,
     mut labels: Labels,
 ) {
-    let now = std::time::Instant::now();
+    let now = real.now();
     let inventory = online.world().inventory();
     let qol = &options.options.qol;
     let hovered = slots

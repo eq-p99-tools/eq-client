@@ -26,9 +26,10 @@ pub(super) struct Store {
 /// Loads the current character's window layout and saves changes to their file.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn persist(
-    (time, windows): (
+    (time, windows, real): (
         Res<Time<Real>>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
+        crate::real_clock::RealClock,
     ),
     (settings, profile): (
         Res<crate::ViewerSettings>,
@@ -46,14 +47,19 @@ pub(super) fn persist(
         drag.cursor = None;
     }
     if drag.active.is_none() {
-        store.files.retry(Instant::now());
+        store.files.retry(real.now());
     }
     if !store.files.loaded || profile.is_changed() {
         for (mut frame, mut node) in &mut frames {
             frame.clear_size(&mut node);
         }
         if store.files.loaded {
-            save(&mut store, &layouts, chat.as_ref().map(|chat| &chat.groups));
+            save(
+                &mut store,
+                &layouts,
+                chat.as_ref().map(|chat| &chat.groups),
+                real.now(),
+            );
         } else {
             store.files.open(settings.0.settings_directory.as_ref());
         }
@@ -92,7 +98,12 @@ pub(super) fn persist(
     store.since_check += time.delta();
     if (store.since_check >= SAVE_INTERVAL || exiting) && drag.active.is_none() {
         store.since_check = Duration::ZERO;
-        save(&mut store, &layouts, chat.as_ref().map(|chat| &chat.groups));
+        save(
+            &mut store,
+            &layouts,
+            chat.as_ref().map(|chat| &chat.groups),
+            real.now(),
+        );
     }
 }
 
@@ -155,11 +166,9 @@ fn seed(
 }
 
 /// Writes the placements to the profile's file when they changed since last time.
-fn save(store: &mut Store, layouts: &Layouts, groups: Option<&crate::chat::Groups>) {
+fn save(store: &mut Store, layouts: &Layouts, groups: Option<&crate::chat::Groups>, now: Instant) {
     let name = file_name(store.files.profile.as_ref());
-    store
-        .files
-        .save(name, profile_text(layouts, groups), Instant::now());
+    store.files.save(name, profile_text(layouts, groups), now);
 }
 
 fn profile_text(layouts: &Layouts, groups: Option<&crate::chat::Groups>) -> String {

@@ -132,7 +132,11 @@ type Arrows<'w, 's> = crate::clicks::Clicks<'w, 's, TurnsPages>;
     reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
 )]
 pub(crate) fn clicks(
-    (keys, mouse): (crate::keys::Keys, Res<ButtonInput<MouseButton>>),
+    (keys, mouse, real): (
+        crate::keys::Keys,
+        Res<ButtonInput<MouseButton>>,
+        crate::real_clock::RealClock,
+    ),
     (shown, skinned): (Res<crate::windows::Shown>, Res<crate::skinned::Skinned>),
     (online, outbox): (Res<crate::online::OnlineState>, Res<crate::outbox::Outbox>),
     (names, messages): (Res<SpellNames>, Res<crate::hud::messages::Messages>),
@@ -266,6 +270,7 @@ pub(crate) fn clicks(
                 (slot, in_place, item.scroll_spell),
                 (&names, &messages),
                 requests.as_deref_mut(),
+                real.now(),
             );
             if let Some(said) = refusal {
                 chat.refuse(said);
@@ -609,6 +614,7 @@ fn scribe(
     (slot, in_place, scroll): (usize, Option<u32>, Option<u32>),
     (names, messages): (&SpellNames, &crate::hud::messages::Messages),
     requests: Option<&mut ActionRequests>,
+    now: std::time::Instant,
 ) -> Option<Said> {
     let world = online.world();
     let book = world.spell_book();
@@ -651,6 +657,7 @@ fn scribe(
         requests,
         (BookChange::Scribe, scroll, receipt),
         format!("Scribing {}", names.label(scroll)),
+        now,
     );
     None
 }
@@ -664,6 +671,7 @@ pub(crate) fn memorize(
     (online, outbox): (&crate::online::OnlineState, &crate::outbox::Outbox),
     (names, messages): (&SpellNames, &crate::hud::messages::Messages),
     requests: Option<&mut ActionRequests>,
+    now: std::time::Instant,
 ) -> Option<Said> {
     let world = online.world();
     if !held.kept(world.spell_book()) {
@@ -689,6 +697,7 @@ pub(crate) fn memorize(
         requests,
         (BookChange::Memorize, spell, receipt),
         format!("Memorizing {} into gem {}", names.label(spell), gem + 1),
+        now,
     );
     None
 }

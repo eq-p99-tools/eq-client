@@ -762,6 +762,7 @@ impl Controls {
         world: &ClientWorld,
         transform: &mut Transform,
     ) -> Option<bool> {
+        let now = self.now();
         let carrier = self.visual_boat;
         let keyboard = self.key_facing.as_mut().map(|facing| {
             facing.carry(carrier);
@@ -773,7 +774,7 @@ impl Controls {
         } else if std::mem::take(&mut self.restore_key_facing) {
             world.player().map(|player| {
                 self.boat
-                    .and_then(|riding| riding.carried(world.carriers(), Instant::now()))
+                    .and_then(|riding| riding.carried(world.carriers(), now))
                     .map_or(player.position.heading, |riding| riding.position.heading)
             })
         } else {
@@ -835,9 +836,10 @@ impl Controls {
         position: eq_client_core::WorldPosition,
         carriers: &eq_client_core::movement::Carriers,
     ) {
+        let now = self.now();
         let carried = self.boat.and_then(|riding| {
             riding
-                .carried(carriers, Instant::now())
+                .carried(carriers, now)
                 .map(|carried| (riding, carried))
         });
         if let Some(frame) = self.visual_boat
@@ -1757,7 +1759,7 @@ impl Controls {
                 .latest(frame.sample.spawn_id)
                 .filter(|report| report.sample().incarnation == frame.sample.incarnation)
             {
-                let pose = report.pose(Instant::now());
+                let pose = report.pose(self.now());
                 // advance() above writes local coordinates. With no remaining
                 // segment, recover the shown local point from its last frame.
                 if !advanced_in_boat {
@@ -6157,6 +6159,7 @@ pub(super) fn interpolate(
     mut players: Query<(Entity, &mut Transform), With<Player>>,
     mut cameras: Query<(&mut OrbitCamera, Has<crate::camera::FreeCamera>)>,
     mut displayed_mouse: Local<Option<Entity>>,
+    real: crate::real_clock::RealClock,
 ) {
     if std::mem::take(&mut controls.server_chase_placed) {
         *displayed_mouse = None;
@@ -6200,12 +6203,7 @@ pub(super) fn interpolate(
     // A rising lift carries the drawn model on its floor between samples,
     // as the program draws its rider; the samples sent are unchanged.
     if let Some((door, at, sent)) = controls.riding {
-        let floor = sent
-            + online
-                .world()
-                .doors()
-                .lifts()
-                .rise(door, at, std::time::Instant::now());
+        let floor = sent + online.world().doors().lifts().rise(door, at, real.now());
         transform.translation.y = transform.translation.y.max(floor);
     }
     controls.carry_display(online.world().carriers(), advanced_in_boat, &mut transform);

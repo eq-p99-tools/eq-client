@@ -188,6 +188,7 @@ pub(super) fn check(
 /// A cast from a gem that holds a spell first runs `before`, which may
 /// send what the installed client sends before its own checks (the
 /// Mac-era program's invisibility drop) and gives back the lines to say.
+#[cfg(test)]
 pub(super) fn spell(
     chat: &mut crate::chat::ChatState,
     world: &eq_client_core::world::ClientWorld,

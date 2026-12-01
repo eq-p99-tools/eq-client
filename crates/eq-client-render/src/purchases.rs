@@ -297,7 +297,7 @@ impl PurchaseState {
         self.asking.is_none() && self.submitted.is_none() && self.chosen(world, window).is_some()
     }
 
-    fn submit(&mut self, world: &ClientWorld, outbox: &Outbox, key: OfferKey) {
+    fn submit(&mut self, world: &ClientWorld, outbox: &Outbox, key: OfferKey, now: Instant) {
         if self.submitted.is_some() || !current(world, key) {
             return;
         }
@@ -315,7 +315,7 @@ impl PurchaseState {
         {
             self.submitted = Some(Submitted {
                 key,
-                at: Instant::now(),
+                at: now,
                 previous_result: world
                     .point_purchases()
                     .outcome
@@ -325,7 +325,7 @@ impl PurchaseState {
         }
     }
 
-    fn reconcile(&mut self, world: &ClientWorld) {
+    fn reconcile(&mut self, world: &ClientWorld, now: Instant) {
         let Some(submitted) = self.submitted.as_ref() else {
             return;
         };
@@ -348,7 +348,7 @@ impl PurchaseState {
                 .and_then(|(_, result)| point_result(action, result)),
         };
         if let Some(result) = result.or_else(|| {
-            (submitted.at.elapsed() >= AA_WAIT)
+            (now.saturating_duration_since(submitted.at) >= AA_WAIT)
                 .then(|| "No matching result received. The purchase outcome is unknown.".to_owned())
         }) {
             self.submitted = None;
@@ -407,9 +407,10 @@ pub(crate) fn input(
     shown: Res<Shown>,
     mut asked: ResMut<Asked>,
     mut purchases: ResMut<PurchaseState>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
-    purchases.reconcile(world);
+    purchases.reconcile(world, real.now());
     for row in rows.iter().filter(|row| shown.displayed(row.window)) {
         purchases.select(row.window, row.id);
     }
@@ -419,7 +420,7 @@ pub(crate) fn input(
         if let Some(confirmed) = asked.answer(question) {
             purchases.asking = None;
             if confirmed && open {
-                purchases.submit(world, &outbox, key);
+                purchases.submit(world, &outbox, key, real.now());
             }
             return;
         }
@@ -439,7 +440,7 @@ pub(crate) fn input(
         .find_map(|button| purchases.chosen(world, button.0))
     {
         if options.on(key.purchase.toggle()) {
-            purchases.submit(world, &outbox, key);
+            purchases.submit(world, &outbox, key, real.now());
         } else if asked.ask(Question::Purchase(key)) {
             purchases.asking = Some(key);
         }

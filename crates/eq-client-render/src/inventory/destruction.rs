@@ -95,7 +95,7 @@ impl CursorCoins {
 /// The coins on the cursor when no item is there: what the Destroy control
 /// destroys instead of an item. None with an item on the cursor (it goes as
 /// it always has) or no coins.
-fn cursor_coins(world: &ClientWorld) -> Option<CursorCoins> {
+fn cursor_coins(world: &ClientWorld, now: Instant) -> Option<CursorCoins> {
     let coins = world.coins_in(CoinPlace::Cursor)?;
     let item = world
         .inventory()
@@ -104,7 +104,7 @@ fn cursor_coins(world: &ClientWorld) -> Option<CursorCoins> {
     (!item && !coins.is_empty()).then_some(CursorCoins {
         session_id: world.session_id()?,
         coins,
-        asked_at: Instant::now(),
+        asked_at: now,
     })
 }
 
@@ -300,6 +300,7 @@ impl InventoryState {
         online: &OnlineState,
         outbox: &Outbox,
         asked: &mut Asked,
+        now: Instant,
     ) -> anyhow::Result<()> {
         use anyhow::ensure;
         if action == Action::Cancel {
@@ -318,7 +319,7 @@ impl InventoryState {
         match action {
             Action::Select => {
                 self.cancel_destruction(asked);
-                if let Some(coins) = cursor_coins(online.world()) {
+                if let Some(coins) = cursor_coins(online.world(), now) {
                     return self.ask_coin_destroy(coins, online, asked);
                 }
                 let request = online.world().prepare_cursor_destruction()?;
@@ -380,6 +381,7 @@ pub(crate) fn input(
     options: Option<Res<crate::options::OptionsState>>,
     clicks: crate::clicks::Clicks<Action>,
     mut buttons: Query<(&Action, &mut Node)>,
+    real: crate::real_clock::RealClock,
 ) {
     if state.destruction.selected.is_none()
         && matches!(asked.question(), Some(Question::DestroyItem { .. }))
@@ -416,19 +418,21 @@ pub(crate) fn input(
     if let Some(coins) = state.destruction.coins {
         if let Some(yes) = asked.answer(coins.question()) {
             action = Some(if yes { Action::Confirm } else { Action::Cancel });
-        } else if action.is_none() && coins.asked_at.elapsed() >= QUESTION_WAIT {
+        } else if action.is_none()
+            && real.now().saturating_duration_since(coins.asked_at) >= QUESTION_WAIT
+        {
             // The program's dialog closes unanswered after 10 s, as a No.
             action = Some(Action::Cancel);
         }
     }
     if !invalid && let Some(action) = action {
-        let result = state.destroy_action(action, &online, &outbox, &mut asked);
+        let result = state.destroy_action(action, &online, &outbox, &mut asked, real.now());
         let fast_item = action == Action::Select
             && options.is_some_and(|o| o.options.fast_item_destroy)
             && state.destruction.selected.is_some();
         let result = result.and_then(|()| {
             if fast_item {
-                state.destroy_action(Action::Confirm, &online, &outbox, &mut asked)
+                state.destroy_action(Action::Confirm, &online, &outbox, &mut asked, real.now())
             } else {
                 Ok(())
             }

@@ -1219,6 +1219,7 @@ type DriverContext<'w, 's> = (
     Option<Res<'w, super::ViewerSettings>>,
     Option<ResMut<'w, RunControl>>,
     Query<'w, 's, Has<super::camera::FreeCamera>, With<super::OrbitCamera>>,
+    crate::real_clock::RealClock<'w>,
 );
 
 /// The keyboard as a script presses it: each press and release sets the
@@ -1442,7 +1443,7 @@ pub(super) fn drive(
         pointer::Aim,
         Option<ResMut<crate::target::ScenePointer>>,
     ),
-    (windows, settings, mut control, detached_camera): DriverContext,
+    (windows, settings, mut control, detached_camera, real): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<AppExit>,
@@ -2073,9 +2074,10 @@ pub(super) fn drive(
                 let height =
                     crate::posture::movement_height(client, online.world(), &body, posture);
                 let headroom_refused = observed.4.headroom_refused
-                    && observed.4.last_sent.is_some_and(|sent| {
-                        std::time::Instant::now().saturating_duration_since(sent) <= elapsed
-                    });
+                    && observed
+                        .4
+                        .last_sent
+                        .is_some_and(|sent| real.now().saturating_duration_since(sent) <= elapsed);
                 if headroom_refused && !observed.4.headroom_retry {
                     script.stop(&mut keys, &mut mouse, HEADROOM_REFUSED);
                     return;
@@ -2182,7 +2184,7 @@ pub(super) fn drive(
                         );
                     }
                     script.following = Some(following);
-                    log_quiet(&mut script.quiet, &observed.4, std::time::Instant::now());
+                    log_quiet(&mut script.quiet, &observed.4, real.now());
                 } else {
                     script.quiet = None;
                 }
@@ -2260,7 +2262,14 @@ pub(super) fn drive(
                         log_partial_route(&online, end);
                     }
                 } else if !searching && route.is_searching() {
-                    log_stall(true, (feet, height), script.following, &observed.4, world);
+                    log_stall(
+                        true,
+                        (feet, height),
+                        script.following,
+                        &observed.4,
+                        world,
+                        real.now(),
+                    );
                 }
                 let distance = Vec2::new(goal.x - feet.x, goal.z - feet.z).length();
                 // Where an object walk ends, so a partial route shows in the log.
@@ -2286,7 +2295,14 @@ pub(super) fn drive(
                     }
                     RouteStep::Stalled => {
                         let refused = observed.4.refused.as_deref();
-                        log_stall(false, (feet, height), script.following, &observed.4, world);
+                        log_stall(
+                            false,
+                            (feet, height),
+                            script.following,
+                            &observed.4,
+                            world,
+                            real.now(),
+                        );
                         let reason = refused.map_or_else(
                             || "walk made no progress, even after searching again".to_owned(),
                             |refused| {
@@ -2651,7 +2667,7 @@ pub(super) fn drive(
         world: online.world(),
         spells: observed.8.as_deref(),
         clock: client.clock(),
-        now: std::time::Instant::now(),
+        now: real.now(),
         chat: Some(&chat),
         filters: observed
             .9
@@ -2806,7 +2822,7 @@ pub(super) fn drive(
             } else if outbox.sent_chat() {
                 // A typed chat word (`say`, `ooc` and the rest) meets the
                 // session's pace, so a refusal after it fails this step.
-                script.chatted = Some((std::time::Instant::now(), script.progress.line()));
+                script.chatted = Some((real.now(), script.progress.line()));
             }
             return;
         }
@@ -2827,7 +2843,7 @@ pub(super) fn drive(
             match request {
                 Ok(()) => {
                     script.stepped_social = single_step;
-                    script.chatted = Some((std::time::Instant::now(), script.progress.line()));
+                    script.chatted = Some((real.now(), script.progress.line()));
                 }
                 Err(error) => script.stop(&mut keys, &mut mouse, &error),
             }
@@ -2883,9 +2899,14 @@ pub(super) fn drive(
             serial,
             action,
         } => {
-            if let Err(reason) =
-                super::dialogs::respond(online.world(), &observed.1, *admission, *serial, *action)
-            {
+            if let Err(reason) = super::dialogs::respond(
+                online.world(),
+                &observed.1,
+                *admission,
+                *serial,
+                *action,
+                real.now(),
+            ) {
                 script.stop(&mut keys, &mut mouse, reason);
             }
             return;
@@ -2915,7 +2936,7 @@ pub(super) fn drive(
                     .script_links(*admission)
                     .find(|(id, index, _)| id == message && index == ordinal)
                     .ok_or("Item link is unknown or no longer available")?;
-                item.inspect_link(link, &online, &observed.1)
+                item.inspect_link(link, &online, &observed.1, real.now())
             })();
             if let Err(reason) = result {
                 script.stop(&mut keys, &mut mouse, reason);
@@ -2973,7 +2994,7 @@ pub(super) fn drive(
             match sent {
                 Err(error) => script.stop(&mut keys, &mut mouse, &error),
                 Ok(()) if chats => {
-                    script.chatted = Some((std::time::Instant::now(), script.progress.line()));
+                    script.chatted = Some((real.now(), script.progress.line()));
                 }
                 Ok(()) => (),
             }
@@ -3169,6 +3190,7 @@ pub(super) fn drive(
                 &chat,
                 players.single().ok(),
                 cameras.single().ok(),
+                real.now(),
             );
             report::movement_state(
                 label,
@@ -3179,8 +3201,9 @@ pub(super) fn drive(
                 collision.as_deref().and_then(|world| world.0.as_ref()),
                 &observed,
                 detached_camera.single().ok(),
+                real.now(),
             );
-            report::surroundings(&online, &observed);
+            report::surroundings(&online, &observed, real.now());
             if let Some(windows) = observed.15.3.as_deref() {
                 info!(
                     label,
@@ -3190,12 +3213,12 @@ pub(super) fn drive(
             }
             report::game_messages(&mut script.chat_seen, &chat);
             report::item_links(label, &online, &chat, &item);
-            report::dialogs(label, online.world());
+            report::dialogs(label, online.world(), real.now());
             if let Some(flights) = observed.12.as_ref() {
                 flights.report(label, online.world().session_id());
             }
             if let Some(socials) = observed.13.as_ref() {
-                socials.report(label);
+                socials.report(label, real.now());
             }
             return;
         }
@@ -4444,9 +4467,9 @@ fn log_stall(
     following: Option<Following>,
     controls: &super::motion::Controls,
     world: &eq_client_core::movement::CollisionWorld,
+    now: std::time::Instant,
 ) {
     let refused = controls.refused.as_deref();
-    let now = std::time::Instant::now();
     let motion = controls.recent.last_second(now);
     let stance = Stance::at(world, controls, (feet, height), now);
     let feet = eq_point(feet);

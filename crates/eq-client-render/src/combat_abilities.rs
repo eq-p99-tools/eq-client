@@ -165,8 +165,9 @@ pub(crate) fn present(
     online: Res<OnlineState>,
     names: Res<SpellNames>,
     mut labels: Query<(&EntryLabel, &mut Text, &mut TextColor)>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     let world = online.world();
     for (EntryLabel(spell), mut text, mut color) in &mut labels {
         let wanted = caption(world, &names, *spell, now);

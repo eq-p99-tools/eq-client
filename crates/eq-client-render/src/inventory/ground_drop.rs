@@ -192,8 +192,9 @@ pub(crate) fn input(
         ResMut<crate::chat::ChatState>,
         Option<Res<crate::motion::Controls>>,
     ),
+    real: crate::real_clock::RealClock,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     let on_carrier = controls
         .as_ref()
         .is_some_and(|controls| controls.carrier_support().is_some());

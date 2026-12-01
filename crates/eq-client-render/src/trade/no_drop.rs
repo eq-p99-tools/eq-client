@@ -137,6 +137,7 @@ pub(crate) fn confirm(
     mut trade: ResMut<TradeState>,
     mut asked: ResMut<Asked>,
     mut chat: ResMut<crate::chat::ChatState>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     if let Some((question, since)) = trade.no_drop.asking {
@@ -147,7 +148,10 @@ pub(crate) fn confirm(
             take(&mut trade, world, &outbox, question, &mut chat);
         } else if answer.is_some() {
             trade.no_drop.asking = None;
-        } else if !still || since.elapsed() >= WAIT || asked.question() != Some(question) {
+        } else if !still
+            || real.now().saturating_duration_since(since) >= WAIT
+            || asked.question() != Some(question)
+        {
             if asked.question() == Some(question) {
                 asked.withdraw();
             }
@@ -158,7 +162,7 @@ pub(crate) fn confirm(
         && trade.no_drop.asking.is_none()
         && asked.ask(question)
     {
-        trade.no_drop.asking = Some((question, Instant::now()));
+        trade.no_drop.asking = Some((question, real.now()));
     }
 }
 

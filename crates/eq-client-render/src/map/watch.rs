@@ -90,17 +90,18 @@ pub(crate) fn persist(
     settings: Res<crate::ViewerSettings>,
     profile: Res<Profile>,
     mut state: ResMut<WatchState>,
+    real: crate::real_clock::RealClock,
 ) {
     let state = state.bypass_change_detection();
-    state.store.retry(Instant::now());
+    state.store.retry(real.now());
     if state.store.loaded && state.store.profile == profile.key() {
         if state.dirty {
-            save(state);
+            save(state, real.now());
         }
         return;
     }
     if state.store.loaded {
-        save(state);
+        save(state, real.now());
     } else {
         state.store.open(settings.0.settings_directory.as_ref());
     }
@@ -121,10 +122,10 @@ fn file_name(store: &Store) -> String {
     crate::profile_files::name("map-watches", SHARED, store.profile.as_ref())
 }
 
-fn save(state: &mut WatchState) {
+fn save(state: &mut WatchState, now: Instant) {
     state
         .store
-        .save(file_name(&state.store), state.names.text(), Instant::now());
+        .save(file_name(&state.store), state.names.text(), now);
     state.dirty = false;
 }
 

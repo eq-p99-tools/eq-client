@@ -595,8 +595,9 @@ pub(super) fn animate(
     mut characters: Animated,
     mut held_items: HeldItems,
     (mut joints, placed): (Joints, Placed),
+    real: crate::real_clock::RealClock,
 ) {
-    let now = std::time::Instant::now();
+    let now = real.now();
     let world = online.world();
     let measuring = bevy::log::tracing::enabled!(bevy::log::Level::DEBUG);
     let lod = options
@@ -932,12 +933,13 @@ pub(super) fn lie(
     options: Res<crate::options::OptionsState>,
     corpses: Query<(&AnimatedCharacter, &Corpse)>,
     mut models: Query<&mut Transform>,
+    real: crate::real_clock::RealClock,
 ) {
     let on = options
         .options
         .qol
         .on(eq_client_core::qol::Fix::CorpsesAlongGround);
-    let now = std::time::Instant::now();
+    let now = real.now();
     for (character, corpse) in &corpses {
         let tilt = corpse
             .tilt

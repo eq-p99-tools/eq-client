@@ -465,9 +465,10 @@ pub(crate) fn persist(
     profile: Res<crate::profile_files::Profile>,
     mut choices: ResMut<Choices>,
     mut files: ResMut<Files>,
+    real: crate::real_clock::RealClock,
 ) {
     let store = &mut files.0;
-    let now = std::time::Instant::now();
+    let now = real.now();
     store.retry(now);
     if store.loaded && store.profile == profile.key() {
         if choices.is_changed() {

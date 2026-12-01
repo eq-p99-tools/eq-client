@@ -347,17 +347,18 @@ pub(crate) fn persist(
     settings: Res<crate::ViewerSettings>,
     profile: Res<crate::profile_files::Profile>,
     mut state: ResMut<OptionsState>,
+    real: crate::real_clock::RealClock,
 ) {
     let changed = state.is_changed();
-    state.bypass_change_detection().store.retry(Instant::now());
+    state.bypass_change_detection().store.retry(real.now());
     if state.store.loaded && !profile.is_changed() {
         if changed {
-            save(state.bypass_change_detection());
+            save(state.bypass_change_detection(), real.now());
         }
         return;
     }
     if state.store.loaded {
-        save(&mut state);
+        save(&mut state, real.now());
     } else {
         state.store.open(settings.0.settings_directory.as_ref());
     }
@@ -378,10 +379,10 @@ pub(crate) fn persist(
 }
 
 /// Writes the options to the profile's file when they changed since last time.
-fn save(state: &mut OptionsState) {
+fn save(state: &mut OptionsState, now: Instant) {
     let name = file_name(state.store.profile.as_ref());
     let text = state.persisted_options().text();
-    state.store.save(name, text, Instant::now());
+    state.store.save(name, text, now);
 }
 
 /// The shared file, or the profile's own.

@@ -102,6 +102,7 @@ pub(super) fn run(
     settings: Res<crate::ViewerSettings>,
     map: Res<crate::keys::KeyMap>,
     options: Res<crate::options::OptionsState>,
+    real: crate::real_clock::RealClock,
 ) {
     let mut sent_cast = false;
     for Asked { stamp, action } in std::mem::take(&mut chat.cast_loot) {
@@ -121,6 +122,7 @@ pub(super) fn run(
                     (&mut chat, &online, &bound),
                     (&names, &messages, &settings),
                     (&map, Some(&options)),
+                    real.now(),
                 );
             }
             Action::Loot { target: None, .. } => chat.refuse(

@@ -137,13 +137,16 @@ impl CombatState {
     /// when the option is `on`: the answer that sets the target starts auto
     /// attack. The program's attack block \[0x92384c\] is unread; the attack
     /// press's own refusals stand in for it (checklist 6.490).
-    fn follow_assists(&mut self, world: &eq_client_core::world::ClientWorld, on: bool) {
+    fn follow_assists(
+        &mut self,
+        world: &eq_client_core::world::ClientWorld,
+        on: bool,
+        now: std::time::Instant,
+    ) {
         let (answers, assisted) = world.assist_answer();
         if self.seen_assists != answers {
             self.seen_assists = answers;
-            self.assist_attack = assisted
-                .filter(|_| on)
-                .map(|id| (id, std::time::Instant::now()));
+            self.assist_attack = assisted.filter(|_| on).map(|id| (id, now));
         }
     }
 
@@ -243,11 +246,12 @@ fn assisted_attack(
     combat: &mut CombatState,
     world: &eq_client_core::world::ClientWorld,
     own_id: u16,
+    now: std::time::Instant,
 ) -> bool {
     let Some((id, since)) = combat.assist_attack else {
         return false;
     };
-    if since.elapsed() > ASSIST_ATTACK_WAIT {
+    if now.saturating_duration_since(since) > ASSIST_ATTACK_WAIT {
         combat.assist_attack = None;
         return false;
     }
@@ -280,6 +284,7 @@ pub(super) fn input(
         Res<super::hud::hotbar::Bindings>,
         Option<Res<crate::options::OptionsState>>,
     ),
+    real: crate::real_clock::RealClock,
 ) {
     use super::keys::Act;
     let world = online.world();
@@ -297,7 +302,7 @@ pub(super) fn input(
         .as_ref()
         .is_some_and(|options| options.options.attack_on_assist)
         && settings.0.installed_client.runs_r46_forms();
-    combat.follow_assists(world, on);
+    combat.follow_assists(world, on, real.now());
     let Some(player) = world.player() else {
         return;
     };
@@ -350,7 +355,7 @@ pub(super) fn input(
             }
         }
     }
-    if assisted_attack(&mut combat, world, player.spawn_id)
+    if assisted_attack(&mut combat, world, player.spawn_id, real.now())
         && live
         && posture.is_none()
         && outbox.post(world, attack(true)).is_ok()

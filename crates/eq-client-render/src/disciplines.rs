@@ -257,6 +257,7 @@ pub(crate) fn run(
         Option<Res<crate::ViewerSettings>>,
         Option<Res<crate::keys::KeyMap>>,
     ),
+    real: crate::real_clock::RealClock,
 ) {
     if chat.disciplines.is_empty() {
         return;
@@ -264,7 +265,7 @@ pub(crate) fn run(
     let client = settings.map_or_else(Default::default, |settings| settings.0.installed_client);
     let empty = Messages::default();
     let messages = messages.as_deref().unwrap_or(&empty);
-    let now = Instant::now();
+    let now = real.now();
     for asked in std::mem::take(&mut chat.disciplines) {
         if !client.runs_disciplines() {
             chat.refuse(Said::own("This client does not take disciplines yet."));

@@ -266,7 +266,11 @@ fn observe_head(
 
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn update(
-    (online, motion): (Res<OnlineState>, Res<crate::motion::Controls>),
+    (online, motion, real): (
+        Res<OnlineState>,
+        Res<crate::motion::Controls>,
+        crate::real_clock::RealClock,
+    ),
     options: Res<OptionsState>,
     spells: Res<SpellNames>,
     body: Query<&head::Basis, With<Player>>,
@@ -275,7 +279,7 @@ pub(super) fn update(
     mut shown: ResMut<Shown>,
 ) {
     let world = online.world();
-    let now = Instant::now();
+    let now = real.now();
     let qol = &options.options.qol;
     let movement = motion.liquid_basis(world.session_id(), now);
     let report = |hazard, amount| {

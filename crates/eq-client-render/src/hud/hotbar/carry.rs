@@ -348,7 +348,7 @@ type Controls<'w, 's> = Query<
     reason = "keep ownership, pickup and release decisions in gesture order"
 )]
 pub(crate) fn route(
-    keys: crate::keys::Keys,
+    (keys, real): (crate::keys::Keys, crate::real_clock::RealClock),
     mouse: Res<ButtonInput<MouseButton>>,
     (online, hand): (
         Res<crate::online::OnlineState>,
@@ -366,7 +366,7 @@ pub(crate) fn route(
     ),
     mut controls: Controls,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     presses.clicked = None;
     presses.taken = false;
     let world = online.world();

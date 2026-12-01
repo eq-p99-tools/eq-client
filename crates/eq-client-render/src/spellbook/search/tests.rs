@@ -111,6 +111,7 @@ fn skinned_results_keep_the_real_slot_and_clear_restores_the_open_spread() {
                 app.world().resource::<crate::hud::messages::Messages>(),
             ),
             None,
+            std::time::Instant::now(),
         )
     };
     assert!(memorize(&app).is_none());

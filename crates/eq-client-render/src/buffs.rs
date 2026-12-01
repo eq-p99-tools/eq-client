@@ -476,8 +476,9 @@ pub(super) fn hover(
     entries: Query<(&Entry, &Interaction)>,
     effects: Query<(&Unplaced, &Interaction)>,
     mut hints: Query<&mut Text, With<Hint>>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     let qol = &options.options.qol;
     let buffs = online.world().buffs();
     let hovered = entries
@@ -610,8 +611,9 @@ pub(super) fn skinned_details(
         &Interaction,
         &mut crate::tooltip::Tooltip,
     )>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     let qol = &options.options.qol;
     let buffs = online.world().buffs();
     for (shows, interaction, mut tooltip) in &mut buttons {

@@ -96,7 +96,7 @@ pub(super) fn update(
     bodies: Query<&crate::PlayerBody>,
     mut chat: Option<ResMut<crate::chat::ChatState>>,
     outbox: Res<crate::outbox::Outbox>,
-    mut last: Local<LastSupport>,
+    (mut last, real): (Local<LastSupport>, crate::real_clock::RealClock),
 ) {
     let Some(chat) = chat.as_deref_mut() else {
         return;
@@ -163,7 +163,7 @@ pub(super) fn update(
             incarnation: sample.incarnation,
         });
         let key = Some((stamp.session_id, vessel));
-        let now = Instant::now();
+        let now = real.now();
         let retry = vessel != Some(selected)
             && last
                 .sent
@@ -302,7 +302,10 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         // The first queued request can now be stale at the worker. It supplied
         // no state result, so its queue acceptance must not suppress withdrawal.
-        std::thread::sleep(Duration::from_millis(1050));
+        // The retry's wait passes on the world's own clock, with no sleep.
+        app.insert_resource(crate::real_clock::TestNow(
+            std::time::Instant::now() + Duration::from_millis(1050),
+        ));
         app.update();
         let retry = receiver.try_recv().unwrap();
         assert!(matches!(

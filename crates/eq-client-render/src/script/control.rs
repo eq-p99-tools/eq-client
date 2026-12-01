@@ -448,6 +448,7 @@ fn receive(
     (settings, online): (Res<crate::ViewerSettings>, Res<crate::online::OnlineState>),
     mut control: ResMut<RunControl>,
     mut focus: Option<ResMut<InputFocus>>,
+    real: crate::real_clock::RealClock,
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
     let admission_id = runbook::admission_id(&online);
@@ -461,7 +462,7 @@ fn receive(
     let bytes = match result {
         Ok(bytes) => {
             bridge.io_error = None;
-            bridge.last_exchange = Some(Instant::now());
+            bridge.last_exchange = Some(real.now());
             bytes
         }
         Err(error) => {

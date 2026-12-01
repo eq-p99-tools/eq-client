@@ -81,9 +81,9 @@ impl Sets {
         self.store.directory.is_some() && self.store.profile.is_some() && !self.load_error
     }
 
-    fn save(&mut self) {
+    fn save(&mut self, now: Instant) {
         if let Some(name) = self.file_name() {
-            self.store.save(name, encode(&self.saved), Instant::now());
+            self.store.save(name, encode(&self.saved), now);
         }
     }
 
@@ -157,11 +157,12 @@ pub(crate) fn follow(
     settings: Res<crate::ViewerSettings>,
     profile: Res<profile_files::Profile>,
     mut sets: ResMut<Sets>,
+    real: crate::real_clock::RealClock,
 ) {
     if !sets.store.loaded {
         sets.store.open(settings.0.settings_directory.as_ref());
     }
-    sets.store.retry(Instant::now());
+    sets.store.retry(real.now());
     sets.follow(profile.key_ref());
 }
 

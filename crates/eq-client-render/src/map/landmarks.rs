@@ -52,10 +52,10 @@ impl Landmarks {
         self.places.values().copied().map(map_at)
     }
 
-    fn save(&mut self) {
+    fn save(&mut self, now: Instant) {
         if let Some(scope) = &self.scope {
             self.store
-                .save(scope.file.clone(), encode(&self.places), Instant::now());
+                .save(scope.file.clone(), encode(&self.places), now);
         }
         self.revision = self.revision.wrapping_add(1);
     }
@@ -111,9 +111,10 @@ pub(crate) fn follow(
     view: Res<MapView>,
     mut typing: ResMut<Typing>,
     mut state: ResMut<Landmarks>,
+    real: crate::real_clock::RealClock,
 ) {
     let state = state.bypass_change_detection();
-    state.store.retry(Instant::now());
+    state.store.retry(real.now());
     let world = online.world();
     let scope = profile
         .key_ref()
@@ -204,6 +205,7 @@ pub(crate) fn actions(
     mut view: ResMut<MapView>,
     mut state: ResMut<Landmarks>,
     mut watches: ResMut<WatchState>,
+    real: crate::real_clock::RealClock,
 ) {
     let state = &mut *state;
     for action in clicks.iter() {
@@ -228,7 +230,7 @@ pub(crate) fn actions(
                                 "Landmark saved"
                             }
                             .into();
-                            state.save();
+                            state.save(real.now());
                         } else {
                             state.status = "This zone's landmark list is full".into();
                         }
@@ -249,7 +251,7 @@ pub(crate) fn actions(
                     if let Some(name) = state.selected.take() {
                         state.places.remove(&name);
                         state.status = "Landmark removed".into();
-                        state.save();
+                        state.save(real.now());
                     }
                 }
                 _ => (),
@@ -411,7 +413,7 @@ mod tests {
         let mut state = app.world_mut().resource_mut::<Landmarks>();
         assert!(state.writable);
         state.places.insert("New landmark".into(), [0.0; 3]);
-        state.save();
+        state.save(Instant::now());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), oversized);
         state
             .store

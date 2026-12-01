@@ -42,9 +42,10 @@ pub(super) fn respond(
     admission: u64,
     serial: u64,
     action: PopupAction,
+    now: Instant,
 ) -> Result<(), &'static str> {
     let offer = world
-        .popup(Instant::now())
+        .popup(now)
         .ok_or("There is no current server dialog")?;
     if (offer.session_id, offer.serial) != (admission, serial) || !offer.popup.allows(action) {
         return Err("The server dialog or its button changed");
@@ -98,6 +99,7 @@ pub(super) fn buttons(
     mut chat: ResMut<crate::chat::ChatState>,
     dialogs: Clicks<DialogButton>,
     inspect_buttons: Clicks<InspectButton>,
+    real: crate::real_clock::RealClock,
 ) {
     if let Some(button) = dialogs.iter().next() {
         if let Err(reason) = respond(
@@ -106,6 +108,7 @@ pub(super) fn buttons(
             button.admission,
             button.serial,
             button.action,
+            real.now(),
         ) {
             chat.refuse(reason);
         }
@@ -237,8 +240,9 @@ pub(super) fn present(
     escape: Res<crate::escape::Escape>,
     mut art: crate::sheets::Art,
     (mut popup, mut inspection): (Local<RenderedPopup>, Local<RenderedInspection>),
+    real: crate::real_clock::RealClock,
 ) {
-    let offer = online.world().popup(Instant::now());
+    let offer = online.world().popup(real.now());
     let key = offer.map(|offer| (offer.session_id, offer.serial));
     if key != popup.as_ref().map(|(key, _)| *key) {
         if let Some((_, entity)) = popup.take() {

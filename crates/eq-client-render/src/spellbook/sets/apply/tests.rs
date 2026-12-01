@@ -40,7 +40,13 @@ impl Harness {
     }
 
     fn start(&self, target: Gems) -> anyhow::Result<Apply> {
-        Apply::start("Travel".into(), target, self.online.world(), &self.outbox)
+        Apply::start(
+            "Travel".into(),
+            target,
+            self.online.world(),
+            &self.outbox,
+            Instant::now(),
+        )
     }
 
     fn tick(&self, active: &mut Apply) -> Option<String> {
