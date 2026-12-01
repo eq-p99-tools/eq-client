@@ -10,8 +10,7 @@ use eq_client_core::{
 };
 use eq_network::client::{
     CancellationToken, Client, ClientConfig, ClientEvent, ClientIdentity, ConnectionState,
-    InstalledZoneBoundaries, LoginError, PlayerAdmissionError, RecordEvent, RunOptions,
-    ServerProtocol,
+    InstalledZoneBoundaries, RecordEvent, RunError, RunOptions, ServerProtocol,
 };
 use std::{
     env,
@@ -433,13 +432,15 @@ impl eq_client_render::Worker for SessionWorker {
 
 /// Why a session ended, as the login screen says it: the login server's
 /// refusal of the account, or what went wrong, in the library's words.
-fn player_words(error: &anyhow::Error) -> String {
-    if let Some(refusal) = error.downcast_ref::<LoginError>() {
-        refusal.to_string()
-    } else if let Some(admission) = error.downcast_ref::<PlayerAdmissionError>() {
-        format!("{admission}. Log in again to retry entering the character.")
-    } else {
-        format!("The session ended: {error}")
+fn player_words(error: &RunError) -> String {
+    match error {
+        RunError::Login(refusal) => refusal.to_string(),
+        RunError::PlayerAdmission(admission) => {
+            format!("{admission}. Log in again to retry entering the character.")
+        }
+        // The handler's failure, the server's ending of the session and
+        // everything else read as the library words them.
+        _ => format!("The session ended: {error}"),
     }
 }
 
