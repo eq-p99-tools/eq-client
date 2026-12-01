@@ -102,7 +102,7 @@ impl Document {
         if !current {
             let (counts, errors, statements) = match Program::check(&self.text, self.base()) {
                 Ok(program) => (
-                    Some((program.statement_count(), program.instructions().len())),
+                    Some((program.statement_count(), program.action_count())),
                     Vec::new(),
                     Some(program.statement_lines()),
                 ),

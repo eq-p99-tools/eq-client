@@ -8,7 +8,9 @@ Scripts read like a small subset of Python. Write one statement per line. Every 
 
 ## Actions
 
-Each action takes literal arguments, separated by commas: quoted text, such as `"I"` or `'CTRL+I'`, and numbers, such as `500` or `-55`. An argument names one word, so `click("button", "spellbook", "Spellbook_Search")` takes three. The commands that carry free text (`report`, `slash`, `social`, `server`, `gm` and `chat`) take one quoted string, such as `report("camera check complete")`. Use `wait_select()` with empty parentheses for a command with no arguments. Action arguments cannot read variables yet. [The command reference](reference.md) lists each action.
+Each action takes literal arguments, separated by commas: quoted text, such as `"I"` or `'CTRL+I'`, and numbers, such as `500` or `-55`. An argument names one word, so `click("button", "spellbook", "Spellbook_Search")` takes three. The commands that carry free text (`report`, `slash`, `social`, `server`, `gm` and `chat`) take one quoted string, such as `report("camera check complete")`. Use `wait_select()` with empty parentheses for a command with no arguments. [The command reference](reference.md) lists each action.
+
+An argument can also be an int expression, such as `click("bag", 2, i + 1)`: a variable, a client field or arithmetic on them. The action puts its words together when it runs, so a number that is out of range, or a value that is unknown or stale, stops the run on that line. Text arguments stay quoted, and the free-text commands and `screenshot` take only quoted text.
 
 ## Variables and expressions
 
@@ -47,6 +49,13 @@ Each field below reads only what one of the client's windows or typed commands a
 - `buffs.count` is how many effects the effects window shows, and `buff1.spell` to `buff50.spell` their spells in the order the window draws them. They are unknown before the server lists the player's effects.
 - `chat.last_tell` is the text of the last tell the chat window shows, and `chat.last_tell_from` who sent it. A run that reads them keeps them on the player's own screen: no log, `report()` line, Runbook export or gap record carries them.
 - `filter.ooc`, `filter.shouts`, `filter.bard_songs` and the other Filters page rows, by each kind's stable name, are the mode the row's label shows: `show`, `hide`, `mine` or `group`. A row the playing server's page hides is unknown. Swarm pets' deaths have no row, so no field.
+- `inventory.open` is whether the inventory window is open. `cursor.name` is the item on the cursor and `cursor.count` how many it holds; with nothing on the cursor they are `""` and `0`.
+- The carried inventory is read by place, counted from 1 as `click("pack", ...)` and `click("bag", ...)` count it: pack 1 to 8 are the inventory window's carried slots, and cell 1 to 10 the cells of the bag in a pack. The numbers can be expressions, such as `item_count(2, i + 1)`:
+  - `item_name(pack)` and `item_name(pack, cell)` are the item's name there, `""` for an empty place.
+  - `item_count(pack)` and `item_count(pack, cell)` are how many are there: the stack's count, 1 for an item that doesn't stack and 0 for an empty place.
+  - `is_bag(pack)` is whether the pack holds a bag, `bag_size(pack)` how many cells that bag has (0 with no bag) and `bag_open(pack)` whether its window is open.
+
+  They are unknown before the server sends the inventory and stale while it owes a correction. A number out of range stops the run.
 
 Nothing on screen gives a target's distance, the player's carried weight or heading, or the target's level, so no field reads them.
 

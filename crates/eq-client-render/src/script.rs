@@ -2674,6 +2674,7 @@ pub(super) fn drive(
             .9
             .as_deref()
             .map(|options| &options.options.chat_filters),
+        shown: Some(&shown),
     };
     if let Err(reason) = script.queue_statement(&sight, now) {
         script.stop(&mut keys, &mut mouse, &reason);

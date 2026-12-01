@@ -28,6 +28,7 @@ fn p99_script_gem_readiness_matches_the_inclusive_early_start_boundary() {
             motion: None,
             chat: None,
             filters: None,
+            shown: None,
         };
         assert_eq!(see(&sight, "gem1.ready"), Value::Bool(ready));
         assert_eq!(see(&sight, "gem2.ready"), Value::Bool(true));
@@ -59,6 +60,7 @@ fn read_with(
             now: std::time::Instant::now(),
             chat: None,
             filters: None,
+            shown: None,
         },
         name,
     )
@@ -74,6 +76,7 @@ fn read_chat(online: &OnlineState, name: &str, chat: &crate::chat::ChatState) ->
             now: std::time::Instant::now(),
             chat: Some(chat),
             filters: None,
+            shown: None,
         },
         name,
     )
@@ -95,6 +98,7 @@ fn melee_queries_are_typed_local_state_and_do_not_invent_an_admission_or_target(
         now: std::time::Instant::now(),
         chat: None,
         filters: None,
+        shown: None,
     };
     for (name, expected) in [
         ("melee.state", text("disabled")),
@@ -131,6 +135,7 @@ fn filter_fields_read_what_the_filters_page_shows() {
                 now: std::time::Instant::now(),
                 chat: None,
                 filters,
+                shown: None,
             },
             name,
         )
@@ -500,4 +505,90 @@ fn tell_fields_read_the_last_tell_the_chat_window_shows() {
         read_chat(&online, "chat.last_tell_from", &chat),
         text("Other")
     );
+}
+
+#[test]
+fn inventory_fields_read_the_inventory_and_bag_windows() {
+    use super::super::language::Place;
+    use crate::windows::{Shown, WindowId};
+    use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut shown = Shown::default();
+    let sight = |online: &OnlineState, shown: &Shown, field: Field| {
+        Sight {
+            motion: None,
+            world: online.world(),
+            spells: None,
+            clock: TITANIUM,
+            now: std::time::Instant::now(),
+            chat: None,
+            filters: None,
+            shown: Some(shown),
+        }
+        .read(field)
+    };
+    let cell = |pack, cell| Place {
+        pack,
+        cell: Some(cell),
+    };
+    let pack = |pack| Place { pack, cell: None };
+    // Before the server's inventory arrives, nothing is known.
+    assert_eq!(
+        sight(&online, &shown, Field::ItemCount(cell(0, 0))),
+        Value::Unknown
+    );
+    // The preview's inventory: a backpack of 8 in pack 1 with 20 rations
+    // in its first cell, a satchel of 10 in pack 2 and a lantern on the
+    // cursor.
+    session::inventory(
+        &mut online,
+        InventoryUpdate::Snapshot(crate::preview::items()),
+    );
+    for (field, value) in [
+        (Field::ItemName(cell(0, 0)), text("Preview rations")),
+        (Field::ItemCount(cell(0, 0)), Value::Int(20)),
+        (Field::ItemCount(cell(0, 2)), Value::Int(0)),
+        (Field::ItemName(cell(0, 2)), text("")),
+        (Field::ItemName(pack(0)), text("Preview backpack")),
+        (Field::ItemCount(pack(0)), Value::Int(1)),
+        (Field::ItemCount(cell(1, 0)), Value::Int(50)),
+        (Field::IsBag(0), Value::Bool(true)),
+        (Field::IsBag(2), Value::Bool(false)),
+        (Field::BagSize(0), Value::Int(8)),
+        (Field::BagSize(1), Value::Int(10)),
+        (Field::BagSize(2), Value::Int(0)),
+        (Field::BagOpen(0), Value::Bool(false)),
+        (Field::BagOpen(2), Value::Bool(false)),
+        (Field::CursorName, text("Preview lantern")),
+        (Field::CursorCount, Value::Int(1)),
+        (Field::InventoryOpen, Value::Bool(false)),
+    ] {
+        assert_eq!(sight(&online, &shown, field), value, "{field:?}");
+    }
+    shown.open(WindowId::Inventory);
+    shown.open(WindowId::Bag(22));
+    // A pack with no bag has no bag window, whatever is listed open.
+    shown.open(WindowId::Bag(24));
+    assert_eq!(
+        sight(&online, &shown, Field::InventoryOpen),
+        Value::Bool(true)
+    );
+    assert_eq!(sight(&online, &shown, Field::BagOpen(0)), Value::Bool(true));
+    assert_eq!(
+        sight(&online, &shown, Field::BagOpen(1)),
+        Value::Bool(false)
+    );
+    assert_eq!(
+        sight(&online, &shown, Field::BagOpen(2)),
+        Value::Bool(false)
+    );
+    // An empty cursor holds nothing.
+    let without_cursor = crate::preview::items()
+        .into_iter()
+        .filter(|item| item.slot != InventorySlot::CURSOR)
+        .collect();
+    session::inventory(&mut online, InventoryUpdate::Snapshot(without_cursor));
+    assert_eq!(sight(&online, &shown, Field::CursorCount), Value::Int(0));
+    assert_eq!(sight(&online, &shown, Field::CursorName), text(""));
 }

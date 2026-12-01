@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use super::{
     Code, Value,
-    compile::{MAX_ITERATIONS, Op, Variable},
+    compile::{Argument, MAX_ITERATIONS, Op, Variable},
     observe::{Field, Observe},
 };
 use crate::{Instruction, QueuedStep, RunStatus, parse::MAX_STEPS};
@@ -161,7 +161,7 @@ impl Run {
                 .code
                 .ops
                 .get(self.pc)
-                .is_some_and(|located| matches!(located.op, Op::Action(_)))
+                .is_some_and(|located| matches!(located.op, Op::Action(_) | Op::Compose { .. }))
     }
 
     /// Keeps or lifts the default length's counts, as the player's run
@@ -283,6 +283,36 @@ impl Run {
                 Tick::Action(QueuedStep {
                     step: action.step.clone(),
                     line: Some(action.line),
+                })
+            }
+            Op::Compose { command, arguments } => {
+                if self.counted && self.yielded_actions >= MAX_STEPS {
+                    return Err(format!("maximum of {MAX_STEPS} executed actions reached"));
+                }
+                let mut words = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    words.push(match argument {
+                        Argument::Word(word) => word.clone(),
+                        Argument::Number(expression) => match self.evaluate(expression, read)? {
+                            Value::Int(number) => number.to_string(),
+                            Value::Unknown => {
+                                return Err(format!("an argument of {command} is unknown"));
+                            }
+                            Value::Stale => {
+                                return Err(format!("an argument of {command} is stale"));
+                            }
+                            _ => unreachable!("action expressions were checked to be int"),
+                        },
+                    });
+                }
+                let words = words.iter().map(String::as_str).collect::<Vec<_>>();
+                let step = crate::parse::parse_words(command, &words)
+                    .map_err(|message| format!("{command}({}): {message}", words.join(", ")))?;
+                self.yielded_actions = self.yielded_actions.saturating_add(1);
+                self.next_action = now + ACTION_INTERVAL;
+                Tick::Action(QueuedStep {
+                    step,
+                    line: Some(located.line),
                 })
             }
             Op::Store(index, expression) | Op::Assign(index, expression) => {

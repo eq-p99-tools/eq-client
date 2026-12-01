@@ -641,3 +641,87 @@ fn large_documents_are_rejected_even_if_they_only_contain_comments() {
     assert_eq!(error.line, None);
     assert!(error.message.contains("source limit"));
 }
+
+#[test]
+fn packs_and_bag_cells_are_numbered_from_one() {
+    use crate::ClickTarget;
+    let click = |source: &str| {
+        Program::parse(source, Path::new("."))
+            .map(|program| program.instructions()[0].step().clone())
+            .map_err(|error| error.message)
+    };
+    assert_eq!(
+        click("click(\"pack\", 1)\n"),
+        Ok(Step::Click(ClickTarget::Slot(22)))
+    );
+    assert_eq!(
+        click("right_click(\"pack\", 8)\n"),
+        Ok(Step::RightClick(ClickTarget::Slot(29)))
+    );
+    assert_eq!(
+        click("click(\"bag\", 1, 5)\n"),
+        Ok(Step::Click(ClickTarget::Slot(255)))
+    );
+    assert_eq!(
+        click("click(\"bag\", 8, 10)\n"),
+        Ok(Step::Click(ClickTarget::Slot(330)))
+    );
+    for (bad, message) in [
+        ("click(\"pack\", 0)\n", "a pack number runs from 1 to 8"),
+        ("click(\"pack\", 9)\n", "a pack number runs from 1 to 8"),
+        (
+            "click(\"bag\", 1, 0)\n",
+            "a bag cell number runs from 1 to 10",
+        ),
+        (
+            "click(\"bag\", 1, 11)\n",
+            "a bag cell number runs from 1 to 10",
+        ),
+    ] {
+        assert_eq!(click(bad), Err(message.into()), "{bad}");
+    }
+}
+
+#[test]
+fn action_expressions_are_whole_numbers_and_their_errors_point_at_them() {
+    let source = concat!(
+        "word: text = \"I\"\n",
+        "press(word)\n",
+        "report(word)\n",
+        "screenshot(1 + 1)\n",
+        "click(\"bag\", 1, missing + 1)\n",
+        "click(\"bag\", 1, is_bag(1))\n",
+    );
+    assert_eq!(
+        spans(source),
+        [
+            (2, "word"),
+            (3, "word"),
+            (4, "1 + 1"),
+            (5, "missing"),
+            (6, "is_bag(1)"),
+        ]
+    );
+    let program = Program::parse(
+        "for i in range(2):\n    click(\"bag\", 2, i + 1)\nwait(1)\n",
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(program.action_count(), 2);
+    // An expression makes a structured program, which a followed script
+    // can't take.
+    assert!(matches!(
+        Program::parse_append("click(\"slot\", 250 + 5)\n", Path::new(".")),
+        Err(AppendError::Structured(_))
+    ));
+    // Readings take a pack, and an item reading a cell too.
+    for bad in [
+        "b: bool = is_bag(1, 2)\n",
+        "n: int = item_count()\n",
+        "n: int = item_count(1, 2, 3)\n",
+        "t: text = item_name(\"1\")\n",
+        "is_bag: int = 0\n",
+    ] {
+        assert_eq!(Program::diagnostics(bad, Path::new(".")).len(), 1, "{bad}");
+    }
+}

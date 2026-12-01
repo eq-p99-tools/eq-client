@@ -75,6 +75,20 @@ press("I")
 report("camera check complete")
 ```
 
+## Spread a stack across a bag
+
+Packs and bag cells are numbered from 1. This takes one gem at a time from the stack in bag 1's fifth cell and puts one in each empty cell of bag 2, checking each place first. Open Inventory and both bags before you run it; with an empty cursor, Ctrl+click takes one item off a stack, as it does for a person.
+
+```eqscript
+if is_bag(1) and is_bag(2) and bag_open(1) and bag_open(2) and cursor.count == 0:
+    for i in range(bag_size(2)):
+        if item_count(2, i + 1) == 0 and item_count(1, 5) > 0:
+            click_with("ctrl", "bag", 1, 5)
+            click("bag", 2, i + 1)
+else:
+    report("open both bags and empty the cursor first")
+```
+
 ## Optional offline and startup use
 
 For a bounded attached-camera check, launch with `--script-background` and

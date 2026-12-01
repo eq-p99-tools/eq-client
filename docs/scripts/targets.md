@@ -9,6 +9,8 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 ## Inventory, spells and money
 
 - `slot number`: an inventory slot; carried top-level slots start at 22.
+- `pack number`: a carried pack slot from 1 to 8, in the inventory window's order; `pack 1` is `slot 22`.
+- `bag pack cell`: cell 1 to 10 of the bag in pack slot 1 to 8; `bag 1 5` is `slot 255`. A cell takes a click only while its bag's window is open, as it does for a person: right-click the pack to open it. `click_with("ctrl", "bag", 1, 5)` takes one item off a stack there, and `click("bag", 2, 1)` puts the cursor's item in bag 2's first cell.
 - `store`: auto-store the item on the cursor.
 - `drop`: select the eligible whole cursor item or stack for ground dropping
   on local-only Titanium EQEmu. The saved drop preference applies: the default

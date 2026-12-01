@@ -9,6 +9,16 @@ const GROUP_PLACES: u8 = 5;
 /// The most effects a script can name by place, more than any effects
 /// window shows.
 const BUFF_PLACES: u8 = 50;
+/// The carried pack slots, numbered from 1 by `pack` and the inventory
+/// readings.
+pub const PACKS: u8 = 8;
+/// The cells a bag window can have, numbered from 1.
+pub const BAG_CELLS: u8 = 10;
+/// The first carried pack slot's protocol number.
+const FIRST_PACK_SLOT: i32 = 22;
+/// The protocol number of the first cell of the bag in the first pack slot.
+/// Each pack's bag holds the next [`BAG_CELLS`].
+const FIRST_BAG_CELL_SLOT: i32 = 251;
 
 /// What reads the fields for a running program: the host that shows the
 /// player the same values.
@@ -114,6 +124,135 @@ pub enum Field {
     // A Filters page row as the Options window shows it (6.494, K3).
     /// `filter.ooc` and the rest: a Filters page row's mode.
     Filter(eq_client_core::filters::FilterCategory),
+    // The inventory and bag windows. The places are read by the
+    // `item_name(...)` family, whose numbers may be expressions.
+    /// `inventory.open`: whether the inventory window is open.
+    InventoryOpen,
+    /// `cursor.name`: the item on the cursor, empty text without one.
+    CursorName,
+    /// `cursor.count`: how many the cursor holds, 0 without an item.
+    CursorCount,
+    /// `item_name(pack)` or `item_name(pack, cell)`: the item there, empty
+    /// text for an empty place.
+    ItemName(Place),
+    /// `item_count(pack)` or `item_count(pack, cell)`: how many are there,
+    /// 1 for an item that doesn't stack and 0 for an empty place.
+    ItemCount(Place),
+    /// `is_bag(pack)`: whether the pack slot holds a bag.
+    IsBag(u8),
+    /// `bag_size(pack)`: how many cells the bag there has, 0 for no bag.
+    BagSize(u8),
+    /// `bag_open(pack)`: whether the bag there has its window open.
+    BagOpen(u8),
+}
+
+/// A carried inventory place by number: a pack slot, counted from 0 in the
+/// inventory window's order, and a cell inside the bag there, counted from
+/// 0, or none for the pack slot itself. Scripts write both from 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The pack slot, 0 to 7.
+    pub pack: u8,
+    /// The cell inside its bag, 0 to 9, or none for the pack slot.
+    pub cell: Option<u8>,
+}
+
+impl Place {
+    /// The place for 1-based numbers as a script writes them, or what is
+    /// out of range.
+    ///
+    /// # Errors
+    /// A pack outside 1 to 8 or a cell outside 1 to 10.
+    pub fn numbered(pack: i64, cell: Option<i64>) -> Result<Self, &'static str> {
+        let pack = u8::try_from(pack)
+            .ok()
+            .filter(|pack| (1..=PACKS).contains(pack))
+            .ok_or("a pack number runs from 1 to 8")?;
+        let cell = cell
+            .map(|cell| {
+                u8::try_from(cell)
+                    .ok()
+                    .filter(|cell| (1..=BAG_CELLS).contains(cell))
+                    .ok_or("a bag cell number runs from 1 to 10")
+            })
+            .transpose()?;
+        Ok(Self {
+            pack: pack - 1,
+            cell: cell.map(|cell| cell - 1),
+        })
+    }
+
+    /// The place's protocol slot number, which `click("slot", ...)` takes:
+    /// 22 to 29 for the pack slots, 251 to 330 for their bags' cells.
+    #[must_use]
+    pub fn slot(self) -> i32 {
+        let pack = i32::from(self.pack);
+        match self.cell {
+            None => FIRST_PACK_SLOT + pack,
+            Some(cell) => FIRST_BAG_CELL_SLOT + pack * i32::from(BAG_CELLS) + i32::from(cell),
+        }
+    }
+
+    /// The pack slot's own protocol number, where the bag holding this
+    /// place's cell sits.
+    #[must_use]
+    pub fn pack_slot(self) -> i32 {
+        FIRST_PACK_SLOT + i32::from(self.pack)
+    }
+}
+
+/// A reading that takes place numbers, which may be expressions:
+/// `item_name(1, 5)`, `is_bag(pack)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Query {
+    ItemName,
+    ItemCount,
+    IsBag,
+    BagSize,
+    BagOpen,
+}
+
+impl Query {
+    /// The reading a script names, if the name is one.
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "item_name" => Self::ItemName,
+            "item_count" => Self::ItemCount,
+            "is_bag" => Self::IsBag,
+            "bag_size" => Self::BagSize,
+            "bag_open" => Self::BagOpen,
+            _ => return None,
+        })
+    }
+
+    /// How many numbers it takes, fewest and most: a pack, and for an
+    /// item a cell in the bag there.
+    pub(super) const fn arity(self) -> (usize, usize) {
+        match self {
+            Self::ItemName | Self::ItemCount => (1, 2),
+            Self::IsBag | Self::BagSize | Self::BagOpen => (1, 1),
+        }
+    }
+
+    pub(super) const fn kind(self) -> Kind {
+        match self {
+            Self::ItemName => Kind::Text,
+            Self::ItemCount | Self::BagSize => Kind::Int,
+            Self::IsBag | Self::BagOpen => Kind::Bool,
+        }
+    }
+
+    /// The field these numbers name, or why they name none.
+    pub(super) fn field(self, pack: i64, cell: Option<i64>) -> Result<Field, &'static str> {
+        let place = Place::numbered(pack, cell)?;
+        Ok(match self {
+            Self::ItemName => Field::ItemName(place),
+            Self::ItemCount => Field::ItemCount(place),
+            Self::IsBag => Field::IsBag(place.pack),
+            Self::BagSize => Field::BagSize(place.pack),
+            Self::BagOpen => Field::BagOpen(place.pack),
+        })
+    }
 }
 
 /// One part of the time `/time` tells.
@@ -192,6 +331,9 @@ impl Field {
             "buffs.count" => Some(Self::BuffCount),
             "chat.last_tell" => Some(Self::LastTell),
             "chat.last_tell_from" => Some(Self::LastTellFrom),
+            "inventory.open" => Some(Self::InventoryOpen),
+            "cursor.name" => Some(Self::CursorName),
+            "cursor.count" => Some(Self::CursorCount),
             _ => Self::filter(name)
                 .or_else(|| Self::gem(name))
                 .or_else(|| Self::member(name))
@@ -253,7 +395,10 @@ impl Field {
             | Self::Stunned
             | Self::PetPresent
             | Self::GemReady(_)
-            | Self::GroupPresent => Kind::Bool,
+            | Self::GroupPresent
+            | Self::InventoryOpen
+            | Self::IsBag(_)
+            | Self::BagOpen(_) => Kind::Bool,
             Self::MeleeState
             | Self::MeleeReason
             | Self::MeleeFacing
@@ -269,7 +414,9 @@ impl Field {
             | Self::BuffSpell(_)
             | Self::LastTell
             | Self::LastTellFrom
-            | Self::Filter(_) => Kind::Text,
+            | Self::Filter(_)
+            | Self::CursorName
+            | Self::ItemName(_) => Kind::Text,
             Self::MeleeTarget
             | Self::Level
             | Self::ReportedHp
@@ -287,7 +434,10 @@ impl Field {
             | Self::Time(_)
             | Self::GroupCount
             | Self::GroupHpPercent(_)
-            | Self::BuffCount => Kind::Int,
+            | Self::BuffCount
+            | Self::CursorCount
+            | Self::ItemCount(_)
+            | Self::BagSize(_) => Kind::Int,
         }
     }
 
