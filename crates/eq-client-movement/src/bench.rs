@@ -1,0 +1,465 @@
+//! A bench for running the player's movement with no engine: a world a
+//! session admitted the player into, a floor, a keyboard, a clock the test
+//! moves, and a sender that keeps what was sent. A test holds keys, runs
+//! frames with [`Bench::frame`], and answers the proposals as the session's
+//! worker would with [`Bench::accept`] or [`Bench::refuse`].
+//!
+//! The sender takes every command stamped in the current admission. The
+//! renderer's own outbox checks more (capabilities, the spell book); what
+//! it refuses is tested there.
+use crate::{
+    Attack, Controls, Drawn, FollowAsked, InputReads, KeyFacts, Look, Online, Placements,
+    PlayerBody, Pointer, StepOutput, StepState, Viewing, melee, step,
+};
+use eq_client_assets::{regions::ZoneRegions, ui::InstalledClient};
+use eq_client_core::{
+    ClientCommand, MovementRequest, PlayerState, Posture, StepCommand, WorldEvent, WorldPosition,
+    WorldUpdate,
+    movement::{
+        CollisionWorld, MotionAnswer,
+        keys::{Act, ActSet, Keyboard},
+    },
+    outbox::{Refusal, Sender},
+    qol::Settings,
+    stamp::{Admitted, Stamp, Stamped},
+    world::{ClientWorld, Link, NoSpells},
+    world_position,
+};
+use glam::{Quat, Vec3};
+use std::{
+    cell::{Cell, RefCell},
+    time::{Duration, Instant},
+};
+
+mod boat;
+mod duck;
+mod lift;
+mod melee_gate;
+
+/// The session the bench admits the player in.
+pub(crate) const SESSION: u64 = 11;
+/// The player's spawn.
+pub(crate) const PLAYER: u16 = 7;
+
+/// A sender that stamps with the bench's clock and keeps what it is given.
+#[derive(Default)]
+pub(crate) struct Sent {
+    now: Cell<Option<Instant>>,
+    commands: RefCell<Vec<ClientCommand>>,
+    refusals: RefCell<Vec<Refusal>>,
+}
+
+impl Sender for Sent {
+    fn peek(&self, world: &ClientWorld) -> Option<Stamp> {
+        world.in_world().then_some(())?;
+        self.stamp_now(world).ok()
+    }
+
+    fn stamp_now(&self, world: &ClientWorld) -> Result<Stamp, Refusal> {
+        Ok(Stamp {
+            session_id: world.session_id().ok_or(Refusal::NotAdmitted)?,
+            created: self.now.get().expect("the bench sets the clock"),
+        })
+    }
+
+    fn deliver(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
+        self.check_command(world, &command)?;
+        self.commands.borrow_mut().push(command);
+        Ok(())
+    }
+
+    fn refused(&self, refusal: Refusal) {
+        self.refusals.borrow_mut().push(refusal);
+    }
+
+    fn check_command(&self, world: &ClientWorld, _: &ClientCommand) -> Result<(), Refusal> {
+        world.session_id().map(|_| ()).ok_or(Refusal::NotAdmitted)
+    }
+
+    fn posture_allowed(&self, _: &ClientWorld, _: Posture) -> bool {
+        true
+    }
+}
+
+/// A human player, 6 units tall, with this spawn at this position.
+pub(crate) fn player(spawn_id: u16, position: WorldPosition) -> PlayerState {
+    PlayerState {
+        name: "Example".into(),
+        titanium_environment: None,
+        base_attributes: None,
+        deity: None,
+        class: Some(1),
+        spawn_id,
+        race: 1,
+        gender: 0,
+        level: 1,
+        position,
+        mana: 0,
+        endurance: Some(0),
+        skills: None,
+        practice_points: None,
+        languages: None,
+        intoxication: None,
+        disciplines: None,
+        spell_refresh_ms: None,
+        memorized_spells: [None; 8],
+        size: 6.0,
+        walk_speed: 0.0,
+        run_speed: 0.0,
+        hp_percent: Some(100),
+        appearance: eq_client_core::outfit::Appearance::default(),
+        listing: eq_client_core::listing::Listing::default(),
+        name_parts: eq_client_core::names::NameParts::default(),
+        posture: None,
+    }
+}
+
+/// Two triangles of level floor at this height, 2,000 units on a side.
+pub(crate) fn floor(height: f32) -> [[[f32; 3]; 3]; 2] {
+    let e = 1000.0;
+    [
+        [[-e, height, -e], [e, height, e], [e, height, -e]],
+        [[-e, height, -e], [-e, height, e], [e, height, e]],
+    ]
+}
+
+/// The movement of one admitted player, run a frame at a time.
+pub(crate) struct Bench {
+    /// The world as the session has it.
+    pub world: ClientWorld,
+    /// The zone's regions.
+    pub regions: ZoneRegions,
+    /// The zone's collision.
+    pub collision: CollisionWorld,
+    /// The fixes and conveniences chosen.
+    pub qol: Settings,
+    /// The movement state.
+    pub controls: Controls,
+    /// The server's placements, as the news told them.
+    pub placements: Placements,
+    /// The movement keys.
+    pub keys: Keyboard,
+    /// The player's body.
+    pub body: PlayerBody,
+    /// Where the player is drawn.
+    pub drawn: Drawn,
+    /// The camera.
+    pub viewing: Viewing,
+    /// Auto attack, where a test turns it on.
+    pub attack: Option<Attack>,
+    /// The installed client the rules are taken from.
+    pub client: InstalledClient,
+    /// The bench's clock.
+    pub now: Instant,
+    /// The lifts a rider may stand on: each door's centre and reach, as
+    /// the renderer lists them from its drawn doors.
+    pub lifts: Option<crate::LiftReach>,
+    /// Whether the player chose to duck under low ceilings by itself.
+    pub auto_duck: bool,
+    /// Whether the player chose to stand again by itself.
+    pub auto_stand: bool,
+    /// Every line the frames said.
+    pub said: Vec<eq_client_core::chat::Notice>,
+    follow_asked: Option<FollowAsked>,
+    told_wait: Option<u64>,
+    input_trace: melee::InputTrace,
+    sent: Sent,
+}
+
+impl Bench {
+    /// A Titanium player admitted on this collision with its origin at
+    /// `origin` in render space, facing `heading`, granted a run of 6 units
+    /// a second, at rest since two seconds ago.
+    pub(crate) fn new(collision: CollisionWorld, origin: Vec3, heading: f32) -> Self {
+        let now = Instant::now();
+        let position = world_position(origin.to_array(), heading);
+        let mut bench = Self {
+            world: ClientWorld::default(),
+            regions: ZoneRegions::default(),
+            collision,
+            qol: Settings::default(),
+            controls: Controls::default(),
+            placements: Placements::default(),
+            keys: Keyboard::default(),
+            body: PlayerBody {
+                feet_offset: 3.0,
+                height: 6.0,
+                size: 6.0,
+            },
+            drawn: Drawn {
+                translation: origin,
+                rotation: Quat::from_rotation_y(eq_client_core::render_heading(heading)),
+                ..Drawn::default()
+            },
+            viewing: Viewing {
+                yaw: eq_client_core::render_heading(heading) + std::f32::consts::PI,
+                look: 0.0,
+                first_person: false,
+                detached: false,
+            },
+            attack: None,
+            client: InstalledClient::Titanium,
+            now,
+            lifts: None,
+            auto_duck: false,
+            auto_stand: false,
+            said: Vec::new(),
+            follow_asked: None,
+            told_wait: None,
+            input_trace: melee::InputTrace::default(),
+            sent: Sent::default(),
+        };
+        bench.news([WorldEvent::Entered {
+            capabilities: eq_client_core::Capability::ALL.to_vec(),
+            choices: Vec::new(),
+            session_id: SESSION,
+            zone: "qeytoqrg".into(),
+            player: Box::new(player(PLAYER, position)),
+            far_clip: None,
+            spell_landing_flag: None,
+            zone_id: 0,
+        }]);
+        bench
+            .world
+            .apply(&WorldUpdate::Connection(Link::Connected), now, &NoSpells);
+        bench.controls.test.now = Some(now);
+        bench.controls.granted.speed = Some(6.0);
+        bench.controls.sample.last_accepted = now.checked_sub(Duration::from_secs(2)).unwrap();
+        // The session has heard this body's climb a step, so that the
+        // samples are the only commands a test sees.
+        bench.controls.vertical.climb_sent = Some((
+            SESSION,
+            eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
+                race: 1,
+                stand_height: 3.0,
+                size: 6.0,
+                lifted: true,
+            }),
+        ));
+        bench
+    }
+
+    /// Applies the session's news to the world and hands what it changes to
+    /// the movement state, as the renderer's receiver does: a grant, a
+    /// local result for a move, a placement.
+    pub(crate) fn news(&mut self, events: impl IntoIterator<Item = WorldEvent>) {
+        for event in events {
+            let changes = self
+                .world
+                .apply(&WorldUpdate::Game(event), self.now, &NoSpells);
+            self.placements.observe(&self.world, &changes);
+            if changes.motion
+                && let Some(grant) = self.world.motion()
+            {
+                self.controls.grant(grant, self.world.generation().root());
+            }
+            if let Some(moved) = &changes.moved {
+                self.controls.answered(
+                    self.world.session_id(),
+                    moved,
+                    Some(self.drawn),
+                    self.world.carriers(),
+                );
+            }
+            if changes.placed.is_some() {
+                if changes.same_zone_relocation {
+                    self.controls.same_zone_landed();
+                } else {
+                    self.controls.rebase();
+                }
+            }
+        }
+    }
+
+    /// Holds the keys bound to these commands down.
+    pub(crate) fn hold(&mut self, acts: &[Act]) {
+        self.keys.press(ActSet::of(acts));
+    }
+
+    /// Lets every key go.
+    pub(crate) fn release(&mut self) {
+        self.keys.reset_all();
+    }
+
+    /// Runs one frame `span` after the last and hands back what it sent.
+    pub(crate) fn frame(&mut self, span: Duration) -> Vec<ClientCommand> {
+        self.now += span;
+        self.controls.test.now = Some(self.now);
+        self.sent.now.set(Some(self.now));
+        let mut pressed = ActSet::NONE;
+        for act in Act::ALL {
+            if self.keys.held(act) {
+                pressed.insert(act);
+            }
+        }
+        let inputs = InputReads {
+            keys: KeyFacts {
+                board: self.keys.clone(),
+                scripted: ActSet::NONE,
+                pressed,
+                focused: true,
+                automatic: true,
+                script_walk: false,
+                script_routing: false,
+                script_active: false,
+                script_orbit_keys: false,
+                scripted_facing: None,
+                scripted_guidance: None,
+                script_drop_policy: None,
+            },
+            delta: Some(span),
+            online: Online {
+                world: &self.world,
+                regions: &self.regions,
+                enabled: true,
+                server_placement: self.placements.last(&self.world),
+                placement_revision: self.placements.revision(),
+            },
+            collision: Some(&self.collision),
+            qol: &self.qol,
+            auto_duck: self.auto_duck,
+            auto_stand: self.auto_stand,
+            movement: Some(eq_client_core::movement::offered_options(
+                &self.qol,
+                &self.world,
+            )),
+            lifts: self.lifts.as_ref(),
+            attack: self.attack,
+            question: false,
+            spawned: Some((self.body, self.drawn)),
+            viewing: Some(self.viewing),
+            client: self.client,
+            resources: None,
+            look: Some(Look::default()),
+            aim: Some(Pointer::default()),
+            mounted: false,
+            rooted: false,
+        };
+        let StepOutput { said } = step(
+            &inputs,
+            &mut StepState {
+                controls: &mut self.controls,
+                follow_asked: &mut self.follow_asked,
+                told_wait: &mut self.told_wait,
+                input_trace: &mut self.input_trace,
+            },
+            &self.sent,
+        );
+        self.said.extend(said);
+        self.keys.clear();
+        std::mem::take(&mut *self.sent.commands.borrow_mut())
+    }
+
+    /// Runs frames of `span` until one sends a movement request, and hands
+    /// that back. Panics after `limit` frames with none.
+    pub(crate) fn frames_to_move(
+        &mut self,
+        span: Duration,
+        limit: usize,
+    ) -> Stamped<MovementRequest> {
+        for _ in 0..limit {
+            for command in self.frame(span) {
+                if let Some(request) = moved(command) {
+                    return request;
+                }
+            }
+        }
+        panic!("no movement request in {limit} frames");
+    }
+
+    /// Answers a request as a worker that takes it: the player is where it
+    /// asked to be.
+    pub(crate) fn accept(&mut self, request: &Stamped<MovementRequest>) {
+        self.answer(request, request.command.position, None);
+    }
+
+    /// Answers a request as a worker that refuses it: the player stays.
+    pub(crate) fn refuse(&mut self, request: &Stamped<MovementRequest>, reason: &str) {
+        let stays = self.world.player().expect("an admitted player").position;
+        self.answer(request, stays, Some(reason.into()));
+    }
+
+    fn answer(
+        &mut self,
+        request: &Stamped<MovementRequest>,
+        position: WorldPosition,
+        refused: Option<String>,
+    ) {
+        self.news([WorldEvent::MotionAnswer(Admitted {
+            session_id: request.stamp.session_id,
+            event: MotionAnswer::Sent {
+                created: request.stamp.created,
+                position,
+                refused,
+            },
+        })]);
+    }
+
+    /// Where the session has the player, in render space.
+    pub(crate) fn origin(&self) -> Vec3 {
+        Vec3::from_array(eq_client_core::render_position(
+            self.world.player().expect("an admitted player").position,
+        ))
+    }
+}
+
+/// The movement request a command carries, if it is an ordinary move.
+pub(crate) fn moved(command: ClientCommand) -> Option<Stamped<MovementRequest>> {
+    match command {
+        ClientCommand::Step(Stamped {
+            stamp,
+            command: StepCommand::Move(request),
+        }) => Some(stamp.on(request)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_held_forward_key_walks_the_floor_with_no_engine() {
+    let collision = CollisionWorld::new(floor(0.0)).unwrap();
+    // Heading 384 faces EQ's -X, as the renderer's own fixture does.
+    let mut bench = Bench::new(collision, Vec3::new(0.0, 3.0, 0.0), 384.0);
+    let start = bench.origin();
+    bench.hold(&[Act::Forward]);
+    let frame = Duration::from_micros(16_667);
+
+    let first = bench.frames_to_move(frame, 30);
+    assert_eq!(first.stamp.session_id, SESSION);
+    bench.accept(&first);
+    let after_first = bench.origin();
+    assert!(
+        (after_first - start).length() > 0.05,
+        "the first sample moves the player: {start} to {after_first}"
+    );
+    assert!((after_first.y - start.y).abs() < 0.01, "and keeps it level");
+
+    let second = bench.frames_to_move(frame, 30);
+    bench.accept(&second);
+    let after_second = bench.origin();
+    let step_one = after_first - start;
+    let step_two = after_second - after_first;
+    assert!(
+        step_one.normalize().dot(step_two.normalize()) > 0.99,
+        "both samples go the same way: {step_one} then {step_two}"
+    );
+
+    // A refused sample leaves the player where the session has it.
+    let third = bench.frames_to_move(frame, 30);
+    bench.refuse(&third, "test");
+    assert_eq!(bench.origin(), after_second);
+
+    // Nothing held, nothing sent, once the release is settled.
+    bench.release();
+    let mut quiet = 0;
+    for _ in 0..120 {
+        let sent: Vec<_> = bench.frame(frame).into_iter().filter_map(moved).collect();
+        for request in &sent {
+            bench.accept(request);
+        }
+        quiet = if sent.is_empty() { quiet + 1 } else { 0 };
+    }
+    assert!(
+        quiet >= 30,
+        "the player comes to rest: {quiet} quiet frames"
+    );
+}

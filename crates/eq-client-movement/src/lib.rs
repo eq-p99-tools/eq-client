@@ -1,5 +1,7 @@
 //! Calibrated P99 input; no movement is generated without a session grant.
 pub mod aim;
+#[cfg(test)]
+mod bench;
 pub mod boats;
 pub mod body;
 pub mod drawn;
@@ -78,7 +80,7 @@ use eq_client_core::{
     world_position,
 };
 use glam::{Quat, Vec2, Vec3};
-pub use placement::{PlacementSource, ServerPlacement};
+pub use placement::{PlacementSource, Placements, ServerPlacement};
 use std::time::{Duration, Instant};
 use tracing::{debug, trace};
 
@@ -1835,6 +1837,62 @@ impl Controls {
         true
     }
 
+    /// Takes the worker's local result for the player's move: whichever of
+    /// the ground frames, the floor swim or the pending sample it answers
+    /// settles with it, and an accepted position is shown on the carrier
+    /// the model is drawn on. `drawn` is where the model is drawn now, when
+    /// there is one.
+    pub fn answered(
+        &mut self,
+        admission_id: Option<u64>,
+        moved: &eq_client_core::world::Moved,
+        drawn: Option<Drawn>,
+        carriers: &eq_client_core::movement::Carriers,
+    ) {
+        if self.ground_result(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.as_deref(),
+        ) {
+            return;
+        }
+        if self.floor_swim_result(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.as_deref(),
+        ) {
+            if moved.refused.is_none()
+                && let Some(drawn) = drawn
+            {
+                self.display_carrier_sample(drawn, moved.position, carriers);
+            }
+            return;
+        }
+        let previewed = self.reconcile_preview(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.is_some(),
+        );
+        if self.moved(admission_id, moved.created) {
+            self.resolve_swim(admission_id, moved.created, moved.refused.is_some());
+            self.resolve_surface(
+                admission_id,
+                moved.created,
+                moved.position,
+                moved.refused.is_some(),
+            );
+            self.resolve_carrier(moved.created, moved.refused.is_some());
+            self.resolve_water_entry(moved.refused.is_some());
+            self.sample.refused.clone_from(&moved.refused);
+        }
+        if !previewed && let Some(drawn) = drawn {
+            self.display_carrier_sample(drawn, moved.position, carriers);
+        }
+    }
+
     /// Takes a refusal of the move made at `created`: as a ground frame's when
     /// it is one, as the pending move's otherwise.
     pub fn refuse_move(&mut self, world: &ClientWorld, created: Instant, reason: &str) {
@@ -2666,16 +2724,29 @@ struct Before<'a> {
     aimed: &'a aim::Aim,
 }
 
-/// What a frame of the input system changes: the movement state, the lines
-/// it says, the outbox it sends through, and its own memories.
-pub struct InputWrites<'a> {
+/// What the phases of a frame change: the movement state, the lines the
+/// frame says, the sender it sends through, and the frame's own memories.
+/// [`step`] makes it from its arguments.
+pub(crate) struct InputWrites<'a> {
     /// A send leaves at once and answers at once.
-    pub outbox: &'a dyn eq_client_core::outbox::Sender,
+    pub(crate) outbox: &'a dyn eq_client_core::outbox::Sender,
+    /// The movement state.
+    pub(crate) controls: &'a mut Controls,
+    /// The lines the frame says in the chat, in the order it says them.
+    pub(crate) said: Vec<Notice>,
+    /// A `/follow` the chat took, until the frame answers it.
+    pub(crate) follow_asked: &'a mut Option<FollowAsked>,
+    /// The session last told to wait for its movement settings.
+    pub(crate) told_wait: &'a mut Option<u64>,
+    /// The melee assist's count of input passes.
+    pub(crate) input_trace: &'a mut melee::InputTrace,
+}
+
+/// What a frame of movement keeps between frames and may change: the
+/// movement state and the three memories that live outside it.
+pub struct StepState<'a> {
     /// The movement state.
     pub controls: &'a mut Controls,
-    /// The lines the frame says in the chat, in the order it says them. The
-    /// system writes them to the chat after the last phase.
-    pub said: Vec<Notice>,
     /// A `/follow` the chat took, until the frame answers it.
     pub follow_asked: &'a mut Option<FollowAsked>,
     /// The session last told to wait for its movement settings.
@@ -2684,9 +2755,37 @@ pub struct InputWrites<'a> {
     pub input_trace: &'a mut melee::InputTrace,
 }
 
+/// What a frame of movement hands back beside what it changed and sent.
+#[derive(Debug, Default)]
+pub struct StepOutput {
+    /// The lines the frame says in the chat, in the order it says them.
+    pub said: Vec<Notice>,
+}
+
+/// One frame of the player's own movement. It reads `inputs`, changes
+/// `state`, sends at most one movement proposal and what goes with it
+/// through `sender`, and hands back the lines to say. It touches nothing
+/// else: no engine, no clock but `inputs`' and the state's own, no file.
+pub fn step(
+    inputs: &InputReads,
+    state: &mut StepState<'_>,
+    sender: &dyn eq_client_core::outbox::Sender,
+) -> StepOutput {
+    let mut writes = InputWrites {
+        outbox: sender,
+        controls: &mut *state.controls,
+        said: Vec::new(),
+        follow_asked: &mut *state.follow_asked,
+        told_wait: &mut *state.told_wait,
+        input_trace: &mut *state.input_trace,
+    };
+    phases(inputs, &mut writes);
+    StepOutput { said: writes.said }
+}
+
 /// One frame of the input system: its fourteen phases in order. A phase
 /// that answers None ends the frame.
-pub fn phases(reads: &InputReads, writes: &mut InputWrites) {
+fn phases(reads: &InputReads, writes: &mut InputWrites) {
     let Some(entered) = enter::enter(reads, writes) else {
         return;
     };

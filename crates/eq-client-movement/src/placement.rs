@@ -30,6 +30,72 @@ pub enum PlacementSource {
     SameZoneRelocation,
 }
 
+/// The server's placements of the player as the session's changes tell
+/// them: the last one, and a count that tells one from the next.
+#[derive(Clone, Copy, Default)]
+pub struct Placements {
+    last: Option<ServerPlacement>,
+    revision: u64,
+}
+
+impl Placements {
+    /// Takes one update's changes, with the world as it stands after them.
+    /// A reset, an admission, a placement or a pad crossing counts; a reset
+    /// forgets the last placement, and an admission or a placement in the
+    /// current session becomes it.
+    pub fn observe(
+        &mut self,
+        world: &eq_client_core::world::ClientWorld,
+        changes: &eq_client_core::world::Changes,
+    ) {
+        if changes.reset.is_some()
+            || changes.entered
+            || changes.placed.is_some()
+            || changes.local_pad.is_some()
+        {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        if changes.reset.is_some() {
+            self.last = None;
+        }
+        let received = if let Some(position) = changes.placed {
+            let source = if changes.same_zone_relocation {
+                PlacementSource::SameZoneRelocation
+            } else {
+                PlacementSource::PositionUpdate
+            };
+            Some((position, source))
+        } else if changes.entered {
+            world
+                .player()
+                .map(|p| (p.position, PlacementSource::Admission))
+        } else {
+            None
+        };
+        if let Some((admission_id, (position, source))) = world.session_id().zip(received) {
+            self.last = Some(ServerPlacement {
+                admission_id,
+                position,
+                source,
+            });
+        }
+    }
+
+    /// The last server placement, while the world is connected in the
+    /// session it was received in. It stays separate from local motion
+    /// submissions.
+    pub fn last(&self, world: &eq_client_core::world::ClientWorld) -> Option<ServerPlacement> {
+        self.last
+            .filter(|entry| world.connected() && world.session_id() == Some(entry.admission_id))
+    }
+
+    /// The count of placements and resets: a change breaks continuity for
+    /// local hazards.
+    pub const fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 /// Titanium's explicit relocation floor probe starts one unit above the
 /// received origin. Ordinary fall and stair rules use their own probes.
 const TITANIUM_PLACEMENT_PROBE: f32 = 1.0;

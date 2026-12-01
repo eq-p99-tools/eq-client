@@ -4,6 +4,7 @@
 mod damage_trace;
 mod movement_reports;
 
+use super::motion::Placements;
 pub(super) use super::motion::{PlacementSource, ServerPlacement};
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
@@ -54,8 +55,7 @@ pub(super) struct OnlineState {
     pub(super) chat_link_expansion: Option<eq_client_core::chat::LinkExpansion>,
     /// Changes when a new worker replaces the current connection.
     pub(super) connection_revision: u64,
-    server_placement: Option<ServerPlacement>,
-    placement_revision: u64,
+    placements: Placements,
     loading: super::background::Background<Result<super::zone::PreparedEntry, String>>,
     /// A new zone's admission and the news after it, held back while the
     /// loading screen waits for the player's casting gesture over the zone
@@ -100,48 +100,16 @@ impl OnlineState {
 
     /// The last server placement remains separate from local motion submissions.
     pub(super) fn server_placement(&self) -> Option<ServerPlacement> {
-        self.server_placement.filter(|entry| {
-            self.world.connected() && self.world.session_id() == Some(entry.admission_id)
-        })
+        self.placements.last(&self.world)
     }
 
     /// A placement or reset breaks continuity for local hazards.
     pub(super) const fn placement_revision(&self) -> u64 {
-        self.placement_revision
+        self.placements.revision()
     }
 
     fn observe_server_placement(&mut self, changes: &Changes) {
-        if changes.reset.is_some()
-            || changes.entered
-            || changes.placed.is_some()
-            || changes.local_pad.is_some()
-        {
-            self.placement_revision = self.placement_revision.wrapping_add(1);
-        }
-        if changes.reset.is_some() {
-            self.server_placement = None;
-        }
-        let received = if let Some(position) = changes.placed {
-            let source = if changes.same_zone_relocation {
-                PlacementSource::SameZoneRelocation
-            } else {
-                PlacementSource::PositionUpdate
-            };
-            Some((position, source))
-        } else if changes.entered {
-            self.world
-                .player()
-                .map(|p| (p.position, PlacementSource::Admission))
-        } else {
-            None
-        };
-        if let Some((admission_id, (position, source))) = self.world.session_id().zip(received) {
-            self.server_placement = Some(ServerPlacement {
-                admission_id,
-                position,
-                source,
-            });
-        }
+        self.placements.observe(&self.world, changes);
     }
 
     /// Whether the admitted zone's scene is still loading in the background.
@@ -481,8 +449,7 @@ impl OnlineState {
             checking_files: None,
             chat_link_expansion: None,
             connection_revision: 0,
-            server_placement: None,
-            placement_revision: 0,
+            placements: Placements::default(),
             loading: default(),
             held: Vec::new(),
             movement_reports: default(),
@@ -736,58 +703,12 @@ impl Panels<'_> {
             "Current-admission movement worker result; no server acknowledgment implied"
         );
 
-        if self.motion.ground_result(
+        self.motion.answered(
             admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.as_deref(),
-        ) {
-            return;
-        }
-        if self.motion.floor_swim_result(
-            admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.as_deref(),
-        ) {
-            if moved.refused.is_none()
-                && let Some(transform) = drawn
-            {
-                self.motion.display_carrier_sample(
-                    crate::motion::drawn_of(&transform),
-                    moved.position,
-                    carriers,
-                );
-            }
-            return;
-        }
-        let previewed = self.motion.reconcile_preview(
-            admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.is_some(),
+            moved,
+            drawn.as_ref().map(crate::motion::drawn_of),
+            carriers,
         );
-        if self.motion.moved(admission_id, moved.created) {
-            self.motion
-                .resolve_swim(admission_id, moved.created, moved.refused.is_some());
-            self.motion.resolve_surface(
-                admission_id,
-                moved.created,
-                moved.position,
-                moved.refused.is_some(),
-            );
-            self.motion
-                .resolve_carrier(moved.created, moved.refused.is_some());
-            self.motion.resolve_water_entry(moved.refused.is_some());
-            self.motion.sample.refused.clone_from(&moved.refused);
-        }
-        if !previewed && let Some(transform) = drawn {
-            self.motion.display_carrier_sample(
-                crate::motion::drawn_of(&transform),
-                moved.position,
-                carriers,
-            );
-        }
     }
 
     /// Tells each notice but those the generation's program hides by the
