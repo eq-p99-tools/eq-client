@@ -4,7 +4,7 @@ use std::{ops::Range, sync::Arc};
 
 use super::{
     Fault, Kind, Value,
-    observe::{Field, Query},
+    observe::{Field, Observe, Query},
 };
 
 const MAX_TOKENS: usize = 96;
@@ -23,6 +23,8 @@ enum Node {
     Field(Field),
     /// A reading by place numbers, evaluated when the expression runs.
     Query(Query, Vec<Expr>),
+    /// `seen_text("...")`: whether chat has shown this text since the mark.
+    SeenText(Arc<str>),
     Unary(Unary, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
 }
@@ -114,12 +116,13 @@ impl Expr {
     pub(super) fn evaluate(
         &self,
         variables: &[Option<Value>],
-        read: &impl Fn(Field) -> Value,
+        read: &impl Observe,
     ) -> Result<Value, &'static str> {
         match &self.node {
             Node::Literal(value) => Ok(value.clone()),
             Node::Variable(index) => variables[*index].clone().ok_or(UNSET),
-            Node::Field(field) => Ok(read(*field)),
+            Node::Field(field) => Ok(read.read(*field)),
+            Node::SeenText(text) => Ok(read.seen_text(text)),
             Node::Query(query, numbers) => {
                 let mut values = Vec::with_capacity(numbers.len());
                 for number in numbers {
@@ -129,7 +132,7 @@ impl Expr {
                         _ => unreachable!("place numbers were checked during compilation"),
                     }
                 }
-                Ok(read(query.field(values[0], values.get(1).copied())?))
+                Ok(read.read(query.field(values[0], values.get(1).copied())?))
             }
             Node::Unary(op, child) => {
                 let value = child.evaluate(variables, read)?;
@@ -373,7 +376,7 @@ impl Expr {
     pub(super) fn reads(&self, into: &mut Vec<usize>) {
         match &self.node {
             Node::Variable(index) => into.push(*index),
-            Node::Literal(_) | Node::Field(_) => (),
+            Node::Literal(_) | Node::Field(_) | Node::SeenText(_) => (),
             Node::Query(_, numbers) => numbers.iter().for_each(|number| number.reads(into)),
             Node::Unary(_, child) => child.reads(into),
             Node::Binary(_, left, right) => {
@@ -492,16 +495,10 @@ impl<'source, Lookup: Fn(&str) -> Option<(usize, Kind)>> Parser<'_, 'source, Loo
                     node: Node::Unary(op, Box::new(child)),
                 });
             }
-            Token::Word(word)
-                if Query::parse(word).is_some()
-                    && matches!(
-                        self.remaining.first(),
-                        Some(Spanned {
-                            token: Token::Open,
-                            ..
-                        })
-                    ) =>
-            {
+            Token::Word("seen_text") if self.calls() => {
+                (Kind::Bool, Node::SeenText(self.seen_words(span)?))
+            }
+            Token::Word(word) if Query::parse(word).is_some() && self.calls() => {
                 let query = Query::parse(word).expect("checked by the guard");
                 self.take();
                 return self.query(query, span);
@@ -581,6 +578,38 @@ impl<'source, Lookup: Fn(&str) -> Option<(usize, Kind)>> Parser<'_, 'source, Loo
     }
 
     /// The rest of a group whose opening parenthesis is at `open`.
+    /// Whether a parenthesis follows: the word before it is called.
+    fn calls(&self) -> bool {
+        matches!(
+            self.remaining.first(),
+            Some(Spanned {
+                token: Token::Open,
+                ..
+            })
+        )
+    }
+
+    /// `seen_text`'s parenthesized words: one written, nonempty text.
+    fn seen_words(&mut self, span: Range<usize>) -> Result<Arc<str>, Fault> {
+        self.take();
+        match (self.take(), self.take()) {
+            (
+                Some(Spanned {
+                    token: Token::Text(text),
+                    ..
+                }),
+                Some(Spanned {
+                    token: Token::Close,
+                    ..
+                }),
+            ) if !text.trim().is_empty() => Ok(text),
+            _ => Err(Fault::at(
+                "seen_text takes the quoted text to look for, such as seen_text(\"worn off\")",
+                span,
+            )),
+        }
+    }
+
     fn group(&mut self, open: Range<usize>) -> Result<Expr, Fault> {
         let value = self.binary(1)?;
         match self.take() {
@@ -680,5 +709,41 @@ mod tests {
             Some(5)
         );
         assert!(limited_condition("True limit 5", |_| None).is_err());
+    }
+
+    #[test]
+    fn seen_text_asks_the_reader_for_its_written_words() {
+        struct Chat;
+        impl Observe for Chat {
+            fn read(&self, _: Field) -> Value {
+                Value::Unknown
+            }
+            fn seen_text(&self, text: &str) -> Value {
+                Value::Bool(text == "worn off")
+            }
+        }
+        let seen = |source: &str| parse(source, |_| None).unwrap().evaluate(&[], &Chat);
+        assert_eq!(seen("seen_text(\"worn off\")"), Ok(Value::Bool(true)));
+        assert_eq!(
+            seen("not seen_text('resisted') and seen_text(\"worn off\")"),
+            Ok(Value::Bool(true))
+        );
+        // A reader without chat knows nothing of it.
+        assert_eq!(
+            parse("seen_text('x')", |_| None)
+                .unwrap()
+                .evaluate(&[], &|_| Value::Unknown),
+            Ok(Value::Unknown)
+        );
+        // Only written words: no variable, nothing empty, nothing else.
+        let words = |name: &str| (name == "words").then_some((0, Kind::Text));
+        for bad in [
+            "seen_text(words)",
+            "seen_text('')",
+            "seen_text('a', 'b')",
+            "seen_text",
+        ] {
+            assert!(parse(bad, words).is_err(), "{bad}");
+        }
     }
 }

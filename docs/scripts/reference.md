@@ -48,6 +48,12 @@ Run a script from the workbench while logged in to act on your current character
 - `wait_zone(shortname)`: wait for admission to the named zone.
 - `wait_dead(milliseconds)`: wait for the targeted NPC to die or leave.
 - `wait(milliseconds)`: wait without sending input.
+- `wait_text(words, milliseconds)`: wait for a chat line holding the words,
+  ignoring case, that arrived since the run started or since the last
+  `forget_text()`. The time running out ends the step without stopping the
+  run; `seen_text(words)` tells which ended it.
+- `forget_text()`: from here on, only chat lines that arrive after this step
+  count for `wait_text` and `seen_text`.
 
 ## Keys and UI
 
@@ -162,6 +168,11 @@ Key names are case-insensitive. Combine them with `+`, such as `alt+1`. Supporte
   pitch moves only the camera.
 - `approach(range, milliseconds)`: approach the current target.
 - `approach("object", kind, range, milliseconds)`: approach a tradeskill container type.
+- `keep_away(range, milliseconds)`: back away from the current target, turning
+  to face it, until it is at least the range away (flat, as `approach`
+  measures). The step ends at the range, when the target is gone, or when the
+  time runs out. Backing up moves at the slower backward pace and does not
+  search for a route: check what is behind first.
 - `walk(range, milliseconds)`: follow a searched path toward the target.
 - `walk("object", kind, range, milliseconds)`: path toward a tradeskill container type.
 - `walk_to(x, y, z, range, milliseconds)`: path to EQ coordinates at the requested floor (feet), without selecting a target. A coordinate with no floor at the requested height refuses before travel; known swimming destinations remain eligible. A partial route or timeout fails unless the place is reached.

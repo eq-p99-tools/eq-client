@@ -89,6 +89,24 @@ else:
     report("open both bags and empty the cursor first")
 ```
 
+## Root, keep away and nuke
+
+Gem 1 holds a root and gem 2 a nuke; target the NPC first. A target that still moves isn't rooted, so the loop roots it again, waiting for the line the server prints when the root lands. Use the words your own chat window shows for it. It backs off when the target is close, and nukes when gem 2 lights. Look behind you first: backing up doesn't search for a route.
+
+```eqscript
+while known(target.kind) and target.kind == "npc":
+    if target.moving and gem1.ready:
+        forget_text()
+        slash("cast 1")
+        wait_text("adhere to the ground", 8000)
+    elif target.distance < 40:
+        keep_away(60, 3000)
+    elif gem2.ready:
+        slash("cast 2")
+    else:
+        wait(250)
+```
+
 ## Optional offline and startup use
 
 For a bounded attached-camera check, launch with `--script-background` and

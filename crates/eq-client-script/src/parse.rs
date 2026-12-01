@@ -91,6 +91,13 @@ pub enum Step {
     /// starts is an NPC's corpse or has left the zone: a fight's end, however
     /// long it lasts.
     WaitDead(Duration),
+    /// Waits until a chat line holding this text, in any case, is newer than
+    /// the run's text mark, or the time runs out; either way the run goes on,
+    /// and `seen_text` then says which. It reads the mark and leaves it.
+    WaitText(String, Duration),
+    /// Sets the run's text mark: `seen_text` looks only at chat lines that
+    /// arrive after it.
+    ForgetText,
     /// Runs a game slash command such as `/camp`; chat text is refused.
     Slash(String),
     /// Asks the session for one AA request, in this client's own script words
@@ -160,6 +167,9 @@ pub enum Step {
     /// Moves forward while ordinary keyboard turns guide toward the current
     /// target, until it is within a distance, for a bounded duration.
     Approach(f32, Duration),
+    /// Moves backward while ordinary keyboard turns keep the current target
+    /// ahead, until it is at least a distance away, for a bounded duration.
+    KeepAway(f32, Duration),
     /// Chases the current target as a player's hands would: every frame it
     /// turns toward where the target is drawn now (its last reported position
     /// carried on as the generation's program carries it) and moves forward while the target
@@ -729,6 +739,8 @@ pub const COMMANDS: &[&str] = &[
     "wait_zone",
     "wait_relocation",
     "wait_dead",
+    "wait_text",
+    "forget_text",
     "slash",
     "boat",
     "train_aa",
@@ -751,6 +763,7 @@ pub const COMMANDS: &[&str] = &[
     "move",
     "with_drops",
     "approach",
+    "keep_away",
     "chase",
     "walk",
     "walk_to",
@@ -839,6 +852,10 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("wait_zone", [zone]) => Step::WaitZone(zone.to_ascii_lowercase()),
         ("wait_relocation", [duration]) => Step::WaitRelocation(millis(duration, MAX_WAIT)?),
         ("wait_dead", [duration]) => Step::WaitDead(millis(duration, MAX_WAIT)?),
+        ("wait_text", [text, duration]) => {
+            Step::WaitText(chat_text(text)?.to_owned(), millis(duration, MAX_WAIT)?)
+        }
+        ("forget_text", []) => Step::ForgetText,
         ("slash", words) => parse_slash(words)?,
         ("boat", [intent @ ("acquire" | "release")]) => Step::Slash(format!("/boat {intent}")),
         ("train_aa", [id]) => Step::AlternateAdvancement(AaRequest::Train(rank_id(id)?)),
@@ -895,6 +912,9 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         },
         ("approach", [range, duration]) => {
             Step::Approach(number(range, 1.0, 200.0)?, millis(duration, MAX_HOLD)?)
+        }
+        ("keep_away", [range, duration]) => {
+            Step::KeepAway(number(range, 1.0, 200.0)?, millis(duration, MAX_HOLD)?)
         }
         ("chase", [range, limit]) => {
             Step::Chase(number(range, 1.0, 200.0)?, millis(limit, MAX_WAIT)?)
@@ -1136,6 +1156,17 @@ fn form_click(kind: &str, which: &str) -> Result<ClickTarget, String> {
         ("dropdown", _) => return Err("expected key_filter or bug_type".into()),
         _ => return Err("expected bug_text or feedback_text".into()),
     })
+}
+
+/// Text a chat line is searched for: not empty, and at most 120 bytes.
+fn chat_text(text: &str) -> Result<&str, String> {
+    if text.trim().is_empty() {
+        Err("expected text to look for in chat".into())
+    } else if text.len() > 120 {
+        Err("chat text to look for is limited to 120 bytes".into())
+    } else {
+        Ok(text)
+    }
 }
 
 /// An inventory slot button: `slot` by its protocol number, `pack` by a
