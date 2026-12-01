@@ -1,8 +1,8 @@
 //! Completed native dry frames; prediction and local admission remain separate.
 use super::{
-    Controls, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, OrbitCamera, Player, PlayerBody,
-    START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats, headroom, pose,
-    ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
+    Controls, Drawn, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, OrbitCamera, Player,
+    PlayerBody, START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats,
+    headroom, pose, ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
 };
 use bevy::prelude::{Entity, Has, Quat, Query, Transform, Vec2, Vec3, With};
 use eq_client_assets::ui::InstalledClient;
@@ -38,7 +38,7 @@ pub(super) struct Frame {
     pub motion: GroundMotion,
     pub position: WorldPosition,
     pub state: GroundState,
-    pub drawn: Transform,
+    pub drawn: Drawn,
     pub pose: pose::Snapshot,
     pub follows: bool,
     pub heading: HeadingUpdate,
@@ -65,7 +65,7 @@ impl Frame {
             motion,
             position: world_position(origin.to_array(), heading),
             state,
-            drawn: Transform::from_translation(origin).with_rotation(Quat::from_rotation_y(
+            drawn: Drawn::from_translation(origin).with_rotation(Quat::from_rotation_y(
                 eq_client_core::render_heading(facing),
             )),
             // Keep owned momentum for the pose as the existing airborne/dry
@@ -399,7 +399,7 @@ pub(super) struct Context<'a> {
     pub online: super::Online<'a>,
     pub world: &'a CollisionWorld,
     pub body: &'a PlayerBody,
-    pub drawn: &'a Transform,
+    pub drawn: &'a Drawn,
     pub outbox: &'a dyn crate::outbox::Sender,
     pub now: Instant,
     pub first_span: Duration,
@@ -419,9 +419,11 @@ pub(super) fn present(
     let Some(frame) = controls.ground.current else {
         return false;
     };
-    if let Ok((entity, mut transform)) = players.single_mut() {
+    if let Ok((entity, mut placed)) = players.single_mut() {
+        // The model is worked on as a plain value and written back once.
+        let mut transform = super::drawn_of(&placed);
         controls.apply_translation_restore(&mut transform);
-        *transform = frame.drawn;
+        transform = frame.drawn;
         let preview = controls.turn.mouse_heading;
         if let Some(heading) = preview {
             transform.rotation = Quat::from_rotation_y(eq_client_core::render_heading(heading));
@@ -429,6 +431,7 @@ pub(super) fn present(
         let key_follow = controls.present_key_facing(world, &mut transform);
         *displayed_mouse = preview.map(|_| entity);
         controls.display.drawn_pose = Some(frame.pose);
+        *placed = super::transform_of(transform);
         for (mut camera, free) in cameras {
             camera.focus = transform.translation;
             // A retained ground follow flag shares the legacy presenter's
@@ -437,7 +440,7 @@ pub(super) fn present(
                 && !free
                 && !controls.melee_camera_locked(world)
             {
-                crate::camera::start_behind(&mut camera, &transform);
+                crate::camera::start_behind(&mut camera, &placed);
             }
         }
     }

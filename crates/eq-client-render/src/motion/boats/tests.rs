@@ -280,14 +280,14 @@ fn accepted_walking_interpolates_in_the_boat_frame_before_world_carry() {
         },
         ..super::super::Controls::default()
     };
-    let from = Transform::from_translation(Vec3::from_array(eq_client_core::render_position(
-        WorldPosition {
+    let from = crate::motion::Drawn::from_translation(Vec3::from_array(
+        eq_client_core::render_position(WorldPosition {
             x: 20.0,
             ..WorldPosition::default()
-        },
-    )));
+        }),
+    ));
     controls.display_carrier_sample(from, riding.position, &carriers);
-    let mut shown = Transform::default();
+    let mut shown = crate::motion::Drawn::default();
     controls
         .display
         .visual

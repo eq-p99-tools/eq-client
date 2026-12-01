@@ -4,15 +4,15 @@
 use super::enter::Entered;
 use super::ready::Ready;
 use super::{
-    Capability, ClientCommand, CollisionWorld, Fix, Held, InputReads, InputWrites, InstalledClient,
-    PendingKind, PlayerBody, Ride, Transform, Vec3, Viewing, ZoningCommand, boats, frame, melee,
-    ride,
+    Capability, ClientCommand, CollisionWorld, Drawn, Fix, Held, InputReads, InputWrites,
+    InstalledClient, PendingKind, PlayerBody, Ride, Vec3, Viewing, ZoningCommand, boats, frame,
+    melee, ride,
 };
 
 /// What a sample starts from.
 pub(super) struct Placed<'a> {
     pub body: &'a PlayerBody,
-    pub drawn: &'a Transform,
+    pub drawn: &'a Drawn,
     pub camera: Viewing,
     /// The player as the session last accepted them.
     pub accepted: &'a eq_client_core::PlayerState,

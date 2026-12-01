@@ -152,14 +152,15 @@ impl Playhead {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Drawn;
     use super::*;
 
     fn visual() -> VisualMotion {
         let rotation = Quat::from_rotation_y(0.731);
         VisualMotion::start(
-            Transform::default().with_rotation(rotation),
+            Drawn::default().with_rotation(rotation),
             Segment {
-                to: Transform::from_xyz(1.0, 0.0, 0.0).with_rotation(rotation),
+                to: Drawn::from_xyz(1.0, 0.0, 0.0).with_rotation(rotation),
                 span: 0.2,
                 snap: false,
                 follow_heading: false,
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn release_finishes_translation_in_three_frames_without_changing_rotation_time() {
         let (mut before, mut after) = (visual(), visual());
-        let (mut ordinary, mut shown) = (Transform::default(), Transform::default());
+        let (mut ordinary, mut shown) = (Drawn::default(), Drawn::default());
         before.advance(0.02, &mut ordinary);
         after.advance(0.02, &mut shown);
         after.release_translation(true);
@@ -213,14 +214,14 @@ mod tests {
     #[test]
     fn short_remaining_motion_is_never_slowed_by_the_finish_window() {
         let mut visual = visual();
-        let mut shown = Transform::default();
+        let mut shown = Drawn::default();
         visual.advance(0.19, &mut shown);
         visual.release_translation(true);
         visual.advance(0.011, &mut shown);
         assert_eq!(shown.translation, Vec3::X);
         let playhead = visual.translation.as_mut().unwrap();
         playhead.push(&Segment {
-            to: Transform::from_xyz(2.0, 0.0, 0.0),
+            to: Drawn::from_xyz(2.0, 0.0, 0.0),
             span: 0.005,
             snap: false,
             follow_heading: false,
@@ -232,7 +233,7 @@ mod tests {
     #[test]
     fn restarting_keeps_the_advanced_cursor_and_does_not_replay_distance() {
         let mut visual = visual();
-        let mut shown = Transform::default();
+        let mut shown = Drawn::default();
         visual.advance(0.02, &mut shown);
         visual.release_translation(true);
         visual.advance(0.02, &mut shown);
@@ -249,7 +250,7 @@ mod tests {
             assert_eq!(playhead.advance(0.016), Vec3::X);
         }
         playhead.push(&Segment {
-            to: Transform::from_xyz(2.0, 0.0, 0.0),
+            to: Drawn::from_xyz(2.0, 0.0, 0.0),
             span: 0.1,
             snap: false,
             follow_heading: false,
@@ -264,14 +265,14 @@ mod tests {
         let mut visual = visual();
         visual.queue.extend([
             Segment {
-                to: Transform::from_xyz(1.0, 0.0, 1.0),
+                to: Drawn::from_xyz(1.0, 0.0, 1.0),
                 span: 0.2,
                 snap: false,
                 follow_heading: false,
                 pose: None,
             },
             Segment {
-                to: Transform::from_xyz(2.0, 0.0, 1.0),
+                to: Drawn::from_xyz(2.0, 0.0, 1.0),
                 span: 0.2,
                 snap: false,
                 follow_heading: false,
@@ -301,7 +302,7 @@ mod tests {
         playhead.release(true);
         assert_eq!(playhead.advance(0.05), Vec3::X);
         playhead.push(&Segment {
-            to: Transform::from_xyz(1.0, 0.0, 0.0),
+            to: Drawn::from_xyz(1.0, 0.0, 0.0),
             span: 0.1,
             snap: false,
             follow_heading: false,

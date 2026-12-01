@@ -1133,16 +1133,16 @@ const HUMAN: super::PlayerBody = super::PlayerBody {
 #[test]
 fn visual_motion_interpolates_without_extrapolation_and_preserves_scale() {
     let mut visual = super::VisualMotion::start(
-        bevy::prelude::Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         super::Segment {
-            to: bevy::prelude::Transform::from_xyz(10.0, 0.0, 0.0),
+            to: crate::motion::Drawn::from_xyz(10.0, 0.0, 0.0),
             span: 0.1,
             snap: false,
             follow_heading: false,
             pose: None,
         },
     );
-    let mut transform = bevy::prelude::Transform::from_scale(bevy::prelude::Vec3::splat(2.0));
+    let mut transform = crate::motion::Drawn::from_scale(bevy::prelude::Vec3::splat(2.0));
     visual.advance(0.05, &mut transform);
     assert!((transform.translation.x - 5.0).abs() < 0.001);
     visual.advance(1.0, &mut transform);
@@ -1152,7 +1152,7 @@ fn visual_motion_interpolates_without_extrapolation_and_preserves_scale() {
 
 #[test]
 fn each_sample_plays_over_the_span_it_covers_in_turn() {
-    use bevy::prelude::{Transform, Vec3};
+    use bevy::prelude::Vec3;
     let mut controls = super::Controls {
         sample: super::SampleControls {
             sent_span: super::MAX_CYCLE,
@@ -1161,18 +1161,18 @@ fn each_sample_plays_over_the_span_it_covers_in_turn() {
         ..super::Controls::default()
     };
     controls.display_sample(
-        Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
     // The next is accepted while the first still plays: it waits.
     controls.sample.sent_span = 0.1;
     controls.display_sample(
-        Transform::from_xyz(4.0, 0.0, 0.0),
+        crate::motion::Drawn::from_xyz(4.0, 0.0, 0.0),
         eq_client_core::world_position([14.0, 0.0, 0.0], 0.0),
     );
     let visual = controls.display.visual.as_mut().unwrap();
     assert!((visual.duration - super::MAX_CYCLE).abs() < f32::EPSILON);
-    let mut shown = Transform::IDENTITY;
+    let mut shown = crate::motion::Drawn::IDENTITY;
     visual.advance(0.2, &mut shown);
     assert!((shown.translation - Vec3::new(8.0, 0.0, 0.0)).length() < 0.001);
     // Past the first's end, the time left over plays the second.
@@ -1230,7 +1230,6 @@ fn held_run(
 
 #[test]
 fn the_shown_pace_holds_steady_through_jittered_round_trips() {
-    use bevy::prelude::Transform;
     use std::cell::RefCell;
     // Round trips of none to two frames, as the session's answers come.
     let trips = [1, 0, 2, 1, 1, 0, 2, 2, 0, 1];
@@ -1261,7 +1260,7 @@ fn the_shown_pace_holds_steady_through_jittered_round_trips() {
     assert!(swing(&before) > 0.1, "{}", swing(&before));
     // Played back over the time each covers, the pace stays the run's.
     let controls = RefCell::new(super::Controls::default());
-    let shown = RefCell::new(Transform::IDENTITY);
+    let shown = RefCell::new(crate::motion::Drawn::IDENTITY);
     let after = held_run(
         4.0,
         &trips,
@@ -2231,7 +2230,7 @@ fn a_titanium_jump_rises_at_its_own_speed_within_the_guards_allowance() {
 fn motion_reset_discards_pending_visual_transition() {
     let mut controls = super::Controls::default();
     controls.display_sample(
-        bevy::prelude::Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
     assert!(controls.display.visual.is_some());
@@ -2241,9 +2240,9 @@ fn motion_reset_discards_pending_visual_transition() {
 
 #[test]
 fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
-    use bevy::prelude::{Quat, Transform};
+    use bevy::prelude::Quat;
     let facing = |heading| Quat::from_rotation_y(eq_client_core::render_heading(heading));
-    let start = Transform::from_rotation(facing(0.0));
+    let start = crate::motion::Drawn::from_rotation(facing(0.0));
     // In a tenth of a second the turn keys turn 24 heading units. A
     // quarter turn shows at once, and the position still eases.
     let mut controls = super::Controls::default();
@@ -4476,7 +4475,7 @@ pub(super) fn accept_now(app: &mut App, request: &Stamped<MovementRequest>) {
     );
     let world = app.world_mut();
     let mut players = world.query_filtered::<&Transform, With<Player>>();
-    let drawn = *players.single(world).unwrap();
+    let drawn = crate::motion::drawn_of(players.single(world).unwrap());
     let mut controls = app.world_mut().resource_mut::<Controls>();
     let previewed = controls.reconcile_preview(
         Some(request.stamp.session_id),
@@ -6580,8 +6579,8 @@ fn a_root_keeps_autorun_on_titanium_and_it_runs_again_on_the_fade() {
         },
         display: DisplayControls {
             visual: Some(VisualMotion {
-                from: Transform::IDENTITY,
-                to: Transform::from_xyz(1.0, 0.0, 0.0),
+                from: crate::motion::Drawn::IDENTITY,
+                to: crate::motion::Drawn::from_xyz(1.0, 0.0, 0.0),
                 elapsed: 0.0,
                 duration: 0.1,
                 follow_heading: false,
@@ -7191,7 +7190,7 @@ fn accept(app: &mut App, request: &Stamped<MovementRequest>) -> Instant {
     );
     let world = app.world_mut();
     let mut players = world.query_filtered::<&Transform, With<Player>>();
-    let drawn = *players.single(world).unwrap();
+    let drawn = crate::motion::drawn_of(players.single(world).unwrap());
     let mut controls = app.world_mut().resource_mut::<Controls>();
     let previewed = controls.reconcile_preview(
         Some(request.stamp.session_id),

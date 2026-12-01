@@ -5,6 +5,8 @@ mod belongings_tests;
 #[cfg(test)]
 mod boat_pace_tests;
 mod boats;
+mod drawn;
+pub(crate) use drawn::Drawn;
 #[cfg(test)]
 mod carrier_floor_tests;
 #[cfg(test)]
@@ -662,7 +664,7 @@ impl Controls {
         }
     }
 
-    fn yield_key_facing(&mut self, drawn: Transform) {
+    fn yield_key_facing(&mut self, drawn: Drawn) {
         if self.turn.key_facing.take().is_some() {
             // A new orientation owner starts from the actual drawn yaw;
             // old keyboard samples must not resume their heading playback.
@@ -684,7 +686,7 @@ impl Controls {
         &mut self,
         session_id: Option<u64>,
         created: Instant,
-        from: Transform,
+        from: Drawn,
         position: eq_client_core::WorldPosition,
     ) {
         #[cfg(test)]
@@ -771,7 +773,7 @@ impl Controls {
                     eq_client_core::movement::carrier_local(riding.pose, riding.position),
                 ))
             } else {
-                boats::to_local(frame.pose, Transform::from_translation(position)).translation
+                boats::to_local(frame.pose, Drawn::from_translation(position)).translation
             }
         })
     }
@@ -792,17 +794,13 @@ impl Controls {
         }
     }
 
-    fn apply_translation_restore(&mut self, transform: &mut Transform) {
+    fn apply_translation_restore(&mut self, transform: &mut Drawn) {
         if let Some(position) = self.display.restored_translation.take() {
             transform.translation = position;
         }
     }
 
-    fn present_key_facing(
-        &mut self,
-        world: &ClientWorld,
-        transform: &mut Transform,
-    ) -> Option<bool> {
+    fn present_key_facing(&mut self, world: &ClientWorld, transform: &mut Drawn) -> Option<bool> {
         let now = self.now();
         let carrier = self.carrier.visual_boat;
         let keyboard = self.turn.key_facing.as_mut().map(|facing| {
@@ -837,7 +835,7 @@ impl Controls {
         keyboard.map(|(_, follow)| follow)
     }
 
-    fn advance_display(&mut self, seconds: f32, transform: &mut Transform) -> bool {
+    fn advance_display(&mut self, seconds: f32, transform: &mut Drawn) -> bool {
         let Some(visual) = self.display.visual.as_mut() else {
             return false;
         };
@@ -865,7 +863,7 @@ impl Controls {
     /// still be turning toward. A facing change beyond what the turn keys
     /// turn in the sample's span is the player facing a new way at once, so
     /// it shows at once while the positions still play.
-    pub fn display_sample(&mut self, from: Transform, position: eq_client_core::WorldPosition) {
+    pub fn display_sample(&mut self, from: Drawn, position: eq_client_core::WorldPosition) {
         let pose = self
             .display
             .sample_pose
@@ -878,7 +876,7 @@ impl Controls {
     /// when drawing. Pending and refused endpoints never enter this queue.
     pub(super) fn display_carrier_sample(
         &mut self,
-        from: Transform,
+        from: Drawn,
         position: eq_client_core::WorldPosition,
         carriers: &eq_client_core::movement::Carriers,
     ) {
@@ -909,7 +907,7 @@ impl Controls {
                 .carrier
                 .visual_boat
                 .map_or(carried.pose, |frame| frame.pose);
-            let from = Transform {
+            let from = Drawn {
                 // The drawn root still belongs to the last displayed frame.
                 // Converting its position with the newer sample's pose invents
                 // deck travel whenever an idle display queue is restarted.
@@ -934,7 +932,7 @@ impl Controls {
 
     fn display_in_frame(
         &mut self,
-        mut from: Transform,
+        mut from: Drawn,
         position: eq_client_core::WorldPosition,
         facing: Option<f32>,
         pose: Option<pose::Path>,
@@ -952,10 +950,9 @@ impl Controls {
         let rotation = Quat::from_rotation_y(eq_client_core::render_heading(
             facing.unwrap_or(position.heading),
         ));
-        let to = Transform::from_translation(Vec3::from_array(eq_client_core::render_position(
-            position,
-        )))
-        .with_rotation(rotation);
+        let to =
+            Drawn::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
+                .with_rotation(rotation);
         let span = self.sample.sent_span;
         // Measured from the facing the last sample asked for, which the
         // model shows once that sample has played: a turn key's sample can
@@ -1846,7 +1843,7 @@ impl Controls {
         &mut self,
         carriers: &eq_client_core::movement::Carriers,
         advanced_in_boat: bool,
-        transform: &mut Transform,
+        transform: &mut Drawn,
     ) {
         if let Some(frame) = self.carrier.visual_boat {
             if let Some(report) = carriers
@@ -2610,7 +2607,7 @@ pub(super) struct InputReads<'a> {
     question: bool,
     /// The player's body and where it is drawn. None unless exactly one
     /// player is spawned.
-    spawned: Option<(PlayerBody, Transform)>,
+    spawned: Option<(PlayerBody, Drawn)>,
     /// The camera. None unless exactly one is spawned.
     viewing: Option<Viewing>,
     client: InstalledClient,
@@ -2662,7 +2659,7 @@ impl<'a> InputReads<'a> {
                 .players
                 .single()
                 .ok()
-                .map(|(body, drawn)| (*body, *drawn)),
+                .map(|(body, drawn)| (*body, drawn_of(drawn))),
             viewing: params.cameras.single().ok().map(Viewing::of),
             client: params.settings.0.installed_client,
             resources: params.hud.as_deref().and_then(|hud| hud.resource_estimate),
@@ -3442,7 +3439,7 @@ fn safe_fall(world: &ClientWorld) -> u32 {
 /// play it covers, and whether its facing shows at once.
 #[derive(Clone, Debug)]
 struct Segment {
-    to: Transform,
+    to: Drawn,
     span: f32,
     snap: bool,
     follow_heading: bool,
@@ -3453,8 +3450,8 @@ struct Segment {
 /// submission may play before its worker result, never beyond its exact
 /// collision-checked endpoint; acceptance does not queue it again.
 struct VisualMotion {
-    from: Transform,
-    to: Transform,
+    from: Drawn,
+    to: Drawn,
     elapsed: f32,
     duration: f32,
     follow_heading: bool,
@@ -3468,12 +3465,11 @@ struct VisualMotion {
 
 impl VisualMotion {
     fn at(position: eq_client_core::WorldPosition) -> Self {
-        let transform = Transform::from_translation(Vec3::from_array(
-            eq_client_core::render_position(position),
-        ))
-        .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
-            position.heading,
-        )));
+        let transform =
+            Drawn::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
+                .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
+                    position.heading,
+                )));
         Self::start(
             transform,
             Segment {
@@ -3487,7 +3483,7 @@ impl VisualMotion {
     }
 
     /// Plays `segment` from where the model is shown now.
-    fn start(from: Transform, segment: Segment) -> Self {
+    fn start(from: Drawn, segment: Segment) -> Self {
         Self {
             from: if segment.snap {
                 from.with_rotation(segment.to.rotation)
@@ -3516,25 +3512,25 @@ impl VisualMotion {
 
     /// Re-expresses the whole accepted queue when entering or leaving a
     /// carrier frame, preserving its timing and accepted endpoints.
-    fn map(&mut self, mut map: impl FnMut(Transform) -> Transform) {
+    fn map(&mut self, mut map: impl FnMut(Drawn) -> Drawn) {
         self.from = map(self.from);
         self.to = map(self.to);
         if let Some(path) = self.pose.as_mut() {
-            path.map_positions(|point| map(Transform::from_translation(point)).translation);
+            path.map_positions(|point| map(Drawn::from_translation(point)).translation);
         }
         for segment in &mut self.queue {
             segment.to = map(segment.to);
             if let Some(path) = segment.pose.as_mut() {
-                path.map_positions(|point| map(Transform::from_translation(point)).translation);
+                path.map_positions(|point| map(Drawn::from_translation(point)).translation);
             }
         }
         if let Some(playhead) = self.translation.as_mut() {
-            playhead.map(|point| map(Transform::from_translation(point)).translation);
+            playhead.map(|point| map(Drawn::from_translation(point)).translation);
         }
     }
 
     fn release_translation(&mut self, released: bool) {
-        let flat = |from: Transform, to: Transform| {
+        let flat = |from: Drawn, to: Drawn| {
             (from.translation.y - to.translation.y).abs() < 0.000_1
                 && (from.rotation * Vec3::Z).distance_squared(to.rotation * Vec3::Z) < 1e-8
         };
@@ -3560,7 +3556,7 @@ impl VisualMotion {
     }
 
     /// Where the newest accepted sample ends.
-    fn last(&self) -> Transform {
+    fn last(&self) -> Drawn {
         self.queue.back().map_or(self.to, |segment| segment.to)
     }
 
@@ -3590,7 +3586,7 @@ impl VisualMotion {
 
     /// Plays on `seconds`, moving to the next accepted sample as each ends,
     /// with the time left over carried into it.
-    fn advance(&mut self, seconds: f32, transform: &mut Transform) {
+    fn advance(&mut self, seconds: f32, transform: &mut Drawn) {
         self.elapsed += seconds.max(0.0);
         while self.elapsed >= self.duration
             && let Some(next) = self.queue.pop_front()
@@ -3661,10 +3657,12 @@ pub(super) fn interpolate(
     {
         return;
     }
-    let Ok((entity, mut transform)) = players.single_mut() else {
+    let Ok((entity, mut placed)) = players.single_mut() else {
         *displayed_mouse = None;
         return;
     };
+    // The model is worked on as a plain value and written back once, below.
+    let mut transform = drawn_of(&placed);
     let had_preview = displayed_mouse.take() == Some(entity);
     controls.apply_translation_restore(&mut transform);
     let pace = controls
@@ -3692,7 +3690,7 @@ pub(super) fn interpolate(
             Quat::from_rotation_y(eq_client_core::render_heading(player.position.heading));
         transform.rotation = rotation;
         let visual_rotation = controls.carrier.visual_boat.map_or(rotation, |frame| {
-            boats::to_local(frame.pose, Transform::default().with_rotation(rotation)).rotation
+            boats::to_local(frame.pose, Drawn::default().with_rotation(rotation)).rotation
         });
         if let Some(visual) = controls.display.visual.as_mut() {
             visual.face(visual_rotation);
@@ -3714,12 +3712,31 @@ pub(super) fn interpolate(
             "Shown pace"
         );
     }
+    *placed = transform_of(transform);
     for (mut camera, free) in &mut cameras {
         camera.focus = transform.translation;
         let follow = key_follow.unwrap_or(follow_heading || preview.is_some() || had_preview);
         if follow && !free && !controls.melee_camera_locked(online.world()) {
-            crate::camera::start_behind(&mut camera, &transform);
+            crate::camera::start_behind(&mut camera, &placed);
         }
+    }
+}
+
+/// The engine's transform of the player as the plain value movement keeps.
+pub(crate) const fn drawn_of(transform: &Transform) -> Drawn {
+    Drawn {
+        translation: transform.translation,
+        rotation: transform.rotation,
+        scale: transform.scale,
+    }
+}
+
+/// The plain value movement keeps as the engine's transform of the player.
+pub(crate) const fn transform_of(drawn: Drawn) -> Transform {
+    Transform {
+        translation: drawn.translation,
+        rotation: drawn.rotation,
+        scale: drawn.scale,
     }
 }
 

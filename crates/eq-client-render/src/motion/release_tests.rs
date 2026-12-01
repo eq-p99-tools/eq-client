@@ -618,9 +618,9 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
         // clock is ready again. Model an interruption already observed by Input.
         let mut controls = app.world_mut().resource_mut::<Controls>();
         let mut visual = VisualMotion::start(
-            Transform::from_translation(original).with_rotation(rotation),
+            crate::motion::Drawn::from_translation(original).with_rotation(rotation),
             Segment {
-                to: Transform::from_translation(observed).with_rotation(rotation),
+                to: crate::motion::Drawn::from_translation(observed).with_rotation(rotation),
                 span: 0.25,
                 snap: false,
                 follow_heading: false,

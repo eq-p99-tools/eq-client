@@ -44,7 +44,7 @@ fn render_app(path: Path, endpoint: Vec3, span: f32) -> (App, Entity) {
     controls.preview_sample(
         Some(11),
         Instant::now(),
-        Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         crate::world_position(endpoint.to_array(), 0.0),
     );
     let mut app = App::new();
@@ -121,7 +121,7 @@ fn observed_jump_positions_reach_the_measured_apex_without_a_longer_geometric_fl
                     controls.display.sample_pose = Some(path);
                     controls.sample.sent_span = span;
                     controls.display_sample(
-                        Transform::IDENTITY,
+                        crate::motion::Drawn::IDENTITY,
                         crate::world_position(to.to_array(), 0.0),
                     );
                 }
@@ -346,11 +346,11 @@ fn own_jump_queued_paths_land_and_reset_without_replaying_the_rise() {
         controls.display.sample_pose = Some(path);
         controls.sample.sent_span = 0.1;
         controls.display_sample(
-            Transform::IDENTITY,
+            crate::motion::Drawn::IDENTITY,
             crate::world_position(feet.to_array(), 0.0),
         );
     }
-    let mut shown = Transform::IDENTITY;
+    let mut shown = crate::motion::Drawn::IDENTITY;
     let visual = controls.display.visual.as_mut().unwrap();
     visual.advance(0.033, &mut shown);
     let early = visual.pose.as_ref().unwrap().at(visual.elapsed).unwrap();
@@ -388,7 +388,7 @@ fn own_jump_snapshots_clear_on_paused_prediction_and_flight() {
         ..default()
     };
     controls.display_sample(
-        Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         crate::world_position([1.0, 1.0, 0.0], 0.0),
     );
     controls.display.sample_pose = Some(path.clone());
@@ -435,7 +435,7 @@ fn own_jump_retry_does_not_inherit_an_old_refusal_in_its_display() {
     controls.preview_sample(
         Some(11),
         Instant::now(),
-        Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         crate::world_position([1.0, 1.0, 0.0], 0.0),
     );
     assert!(controls.display.visual.as_ref().unwrap().pose.is_some());
@@ -560,7 +560,7 @@ fn release_frame(app: &mut App) {
 }
 
 fn resume_translation(app: &mut App, root: Entity) {
-    let from = *app.world().get::<Transform>(root).unwrap();
+    let from = crate::motion::drawn_of(app.world().get::<Transform>(root).unwrap());
     let mut controls = app.world_mut().resource_mut::<Controls>();
     controls.sample.sent_span = 0.1;
     controls

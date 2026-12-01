@@ -84,11 +84,12 @@ fn carrier_pace_uses_world_endpoints_after_local_playback_and_carry() {
     player.position = from;
     crate::online::testing::admit(&mut state, 11, player);
     crate::online::testing::news(&mut state, [spawned, WorldEvent::Carriers(reports)]);
-    let drawn =
-        Transform::from_translation(Vec3::from_array(eq_client_core::render_position(from)))
-            .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
-                from.heading,
-            )));
+    let drawn = crate::motion::Drawn::from_translation(Vec3::from_array(
+        eq_client_core::render_position(from),
+    ))
+    .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
+        from.heading,
+    )));
     let mut controls = Controls {
         carrier: CarrierControls {
             boat: Some(boats::Riding {
@@ -115,7 +116,10 @@ fn carrier_pace_uses_world_endpoints_after_local_playback_and_carry() {
         .edit_schedule(Update, |schedule| {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
-    let player = app.world_mut().spawn((crate::Player, drawn)).id();
+    let player = app
+        .world_mut()
+        .spawn((crate::Player, crate::motion::transform_of(drawn)))
+        .id();
     let changed_pose = WorldPosition {
         x: pose.x + 1.0,
         heading: pose.heading + 1.0,

@@ -4,9 +4,9 @@
 use super::enter::Entered;
 use super::ready::Ready;
 use super::{
-    Act, ActSet, Capability, Crouch, Duration, InputReads, InputWrites, Instant, Keyboard,
-    MotionInput, Notice, TOO_TIRED_TO_JUMP, Transform, Vec3, arc, boats, debug, frame,
-    jump_too_soon, key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
+    Act, ActSet, Capability, Crouch, Drawn, Duration, InputReads, InputWrites, Instant, Keyboard,
+    MotionInput, Notice, TOO_TIRED_TO_JUMP, Vec3, arc, boats, debug, frame, jump_too_soon,
+    key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
 };
 
 /// What a frame knows once its keys are read and its facing is turned.
@@ -109,7 +109,7 @@ struct Turning<'a> {
     now: Instant,
     cap: f32,
     player: &'a eq_client_core::PlayerState,
-    drawn: &'a Transform,
+    drawn: &'a Drawn,
 }
 
 /// Takes a jump the keys ask for, where the frame may jump, and hands a
