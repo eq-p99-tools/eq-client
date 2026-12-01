@@ -324,6 +324,15 @@ impl ChatHistory {
     }
 }
 
+/// Whether a typed command word runs the command `name` by the official
+/// parser's prefix rule, given the shortest form that reaches it first.
+pub fn abbreviates(typed: &str, name: &str, shortest: usize) -> bool {
+    typed.len() >= shortest
+        && name
+            .get(..typed.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(typed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

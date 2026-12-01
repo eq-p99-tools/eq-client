@@ -53,8 +53,8 @@ impl SkillsList {
     }
 }
 
-/// Values servers use to mark a skill as reset rather than learned.
-pub(crate) const RESET: u32 = 254;
+#[cfg(test)]
+use eq_client_core::skills::RESET;
 
 /// Rows established by the known class/profile inputs. A row dependent on
 /// an unknown look-ahead bound stays withheld until that fact is supplied.

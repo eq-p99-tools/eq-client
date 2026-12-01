@@ -41,14 +41,7 @@ pub(crate) enum Command {
     WhoFriends,
 }
 
-/// Whether a typed command word runs the command `name` by the official
-/// parser's prefix rule, given the shortest form that reaches it first.
-pub(crate) fn abbreviates(typed: &str, name: &str, shortest: usize) -> bool {
-    typed.len() >= shortest
-        && name
-            .get(..typed.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(typed))
-}
+pub(crate) use eq_client_core::chat::abbreviates;
 
 impl Command {
     /// The contacts command a typed line is; None for any other line.

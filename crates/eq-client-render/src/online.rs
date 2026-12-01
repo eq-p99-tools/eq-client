@@ -4,6 +4,7 @@
 mod damage_trace;
 mod movement_reports;
 
+pub(super) use super::motion::{PlacementSource, ServerPlacement};
 use super::{ViewerSettings, hud};
 use bevy::prelude::*;
 use eq_client_core::PostureCommand;
@@ -61,21 +62,6 @@ pub(super) struct OnlineState {
     /// they are leaving.
     held: Vec<WorldUpdate>,
     movement_reports: movement_reports::Reports,
-}
-
-/// Last server-sourced placement for the current admission, not a move receipt.
-#[derive(Clone, Copy, PartialEq)]
-pub(super) struct ServerPlacement {
-    pub admission_id: u64,
-    pub position: eq_client_core::WorldPosition,
-    pub source: PlacementSource,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PlacementSource {
-    Admission,
-    PositionUpdate,
-    SameZoneRelocation,
 }
 
 impl OnlineState {
