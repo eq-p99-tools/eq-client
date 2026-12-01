@@ -54,6 +54,7 @@ mod surface_tests;
 mod translation;
 #[cfg(test)]
 mod turn_tests;
+mod wet;
 
 struct SurfaceRollback {
     wet: eq_client_core::movement::water::WetVelocity,
@@ -2361,6 +2362,16 @@ pub(super) struct InputReads<'w, 's> {
     spells: Option<Res<'w, crate::spellbook::SpellNames>>,
 }
 
+/// What the phases of the input system that ran first found, for the ones
+/// after them.
+#[derive(Clone, Copy)]
+struct Before<'a> {
+    entered: &'a enter::Entered,
+    settled: &'a ready::Ready,
+    placed: &'a place::Placed<'a>,
+    aimed: &'a aim::Aim,
+}
+
 /// What the input system changes: the movement state, the chat it tells the
 /// player through, the outbox it sends through, and its own two memories.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -2428,14 +2439,13 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         return;
     };
     let aimed = aim::aim(&reads, &mut writes, &settled, &steered, &placed, elapsed);
-    let lead::Led {
-        steering,
-        melee_step,
-        follow_step,
-        follow_heading,
-        intent,
-        heading_update,
-    } = lead::lead(
+    let before = Before {
+        entered: &entered,
+        settled: &settled,
+        placed: &placed,
+        aimed: &aimed,
+    };
+    let led = lead::lead(
         &reads,
         &mut writes,
         &entered,
@@ -2444,6 +2454,29 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         &placed,
         &aimed,
     );
+    let wet::Swum {
+        rollback:
+            SurfaceRollback {
+                wet: surface_before_wet,
+                airborne: surface_before_airborne,
+                hop: surface_before_hop,
+                hop_applied: _,
+                water_jump: surface_before_water_jump,
+            },
+        mut surface_plan,
+        wet_travel,
+        swim_capture,
+        native_wet_input,
+        moved,
+    } = wet::wet(&reads, &mut writes, &before, &led, surface_input);
+    let lead::Led {
+        steering,
+        melee_step,
+        follow_step: _,
+        follow_heading,
+        intent: _,
+        heading_update,
+    } = led;
     let aim::Aim {
         current_heading,
         since_sent,
@@ -2455,7 +2488,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         heading_update: _,
         steered_heading,
         shown,
-        sampled,
+        sampled: _,
         intent: _,
     } = aimed;
     let place::Placed {
@@ -2497,7 +2530,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         detached: _,
         session_id,
         flying,
-        stunned,
         ..
     } = entered;
     let InputReads {
@@ -2516,7 +2548,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         settings: _,
         messages,
         hud,
-        look,
+        look: _,
         aim: _,
         spells,
     } = &reads;
@@ -2527,8 +2559,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         told_wait: _,
         input_trace: _,
     } = &mut writes;
-    let scripted = keys.scripted();
-    let map = &*keys.map;
     let world = placed_world.as_ref().unwrap_or(base);
     let melee_orbit = steering
         .as_ref()
@@ -2537,317 +2567,10 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         mode,
         mut speed,
         mut direction,
-        mut turn,
-        mut preserve_facing,
+        turn,
+        preserve_facing,
         diagonal,
-    } = intent;
-    #[cfg(test)]
-    {
-        controls.test.sampling.motion_intent =
-            Some((mode, direction, speed, turn, preserve_facing));
-    }
-    let surface_before_wet = controls.water.wet;
-    let surface_before_airborne = controls.vertical.airborne.clone();
-    let surface_before_hop = controls.water.surface_hop;
-    let surface_before_hop_applied = controls.water.surface_hop_applied;
-    let surface_before_water_jump = controls.water.water_jump;
-    let mut surface_plan = None;
-    let surface_eligible = frame::surface_eligible(frame::SurfaceFacts {
-        water: water_enabled,
-        focused,
-        standing,
-        input: surface_input,
-        stunned,
-        placement_blocked,
-        flying,
-        travelling: matches!(
-            mode,
-            MovementMode::Forward
-                | MovementMode::Backward
-                | MovementMode::Walk
-                | MovementMode::Strafe(_)
-        ) && direction != Vec3::ZERO,
-        following: follow_step.is_some() || controls.following.is_some(),
-        script_routing: keys.script_routing(),
-        jumping: controls.vertical.jump.is_some(),
-        crouching: controls.vertical.crouch.is_some(),
-        boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
-        riding: controls.carrier.riding.is_some(),
-        shoreline: controls.water.shoreline.active(),
-        water_jump_recent: controls
-            .water
-            .water_jump
-            .is_some_and(|at| now.saturating_duration_since(at) < WATER_JUMP),
-        hop_recent: controls
-            .water
-            .surface_hop_applied
-            .is_some_and(|at| now.saturating_duration_since(at) < SURFACE_HOP_INTERVAL),
-        normal_speed: controls.choices.movement_options.run_speed_multiplier
-            == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
-        walks_on_water: options.options.qol.on(Fix::JesusMode)
-            && online.world().can(Capability::GameplayDepartures),
-    });
-    #[cfg(test)]
-    let surface_eligible = surface_eligible && !controls.test.suppress_surface;
-    if surface_eligible && let Some(swim) = controls.granted.swim {
-        let radians = eq_client_core::render_heading(current_heading);
-        let ahead = Vec3::new(radians.sin(), 0., radians.cos());
-        let pitch = stroke_pitch(
-            direction,
-            mode,
-            (map, &sampled, scripted),
-            (camera, look.as_deref()),
-            controls.choices.autorun,
-        )
-        .map_or(0., |(pitch, _)| pitch);
-        if swimming && pitch > 0. && surface_hop_ground(world, feet, body.feet_offset, ahead) {
-            controls
-                .water
-                .surface
-                .declined(eq_client_core::movement::SurfaceDecline::Contact);
-        } else {
-            let rate = wet_stroke_rate(
-                swim,
-                mode,
-                speed,
-                controls.choices.walking,
-                controls.granted.strafe_speed,
-            );
-            let flat = Vec2::new(direction.x, direction.z).normalize_or_zero() * rate;
-            let seed = controls.water.wet;
-            let mut ordinary_seed = seed;
-            ordinary_seed.clamp(swim.caps());
-            // Take the actual snapshot as is. If ordinary ownership still
-            // owes its next-stroke clamp, let that unchanged path do it.
-            let set = swim.set_for(world.wet_kind(feet, body.height));
-            let trial = if controls.water.surface.prior().is_none() && ordinary_seed != seed {
-                Err(eq_client_core::movement::SurfaceDecline::Context)
-            } else {
-                eq_client_core::movement::SurfaceClock::plan(
-                    controls.water.surface.prior(),
-                    world,
-                    feet,
-                    seed,
-                    eq_client_core::movement::SurfaceStroke {
-                        set,
-                        input: eq_client_core::movement::water::WetInput {
-                            horizontal: [flat.x, flat.y],
-                            vertical: rate * pitch.sin(),
-                            jump: false,
-                        },
-                        seconds: span,
-                        height: body.height,
-                    },
-                )
-            };
-            match trial {
-                Ok(plan) => {
-                    if plan.active {
-                        controls.water.surface_rollback = Some(SurfaceRollback {
-                            wet: surface_before_wet,
-                            airborne: surface_before_airborne.clone(),
-                            hop: surface_before_hop,
-                            hop_applied: controls.water.surface_hop_applied,
-                            water_jump: surface_before_water_jump,
-                        });
-                    }
-                    surface_plan = Some(plan);
-                }
-                Err(reason) => {
-                    if reason == eq_client_core::movement::SurfaceDecline::Context {
-                        let change = controls.water.surface.prior().map_or(
-                            Some("the ordinary velocity still owes its water clamp"),
-                            |prior| prior.context_change(world, feet, body.height, set),
-                        );
-                        debug!(
-                            target: "eq_client_render::motion::swim",
-                            ?change,
-                            "Surface clock declined a stroke for its context"
-                        );
-                    }
-                    controls.water.surface.declined(reason);
-                }
-            }
-        }
-    } else {
-        controls.water.surface.pause();
-    }
-    // The program's wet step for this sample, where the grant reads the
-    // generation's water: the travel it gives, before collision.
-    let mut wet_travel = None;
-    let mut swim_capture = None;
-    let mut native_wet_input = None;
-    if swimming && let Some(swim) = controls.granted.swim {
-        // Residual water travel has no facing input of its own. Keep the
-        // turn keys' facing when no horizontal stroke was requested.
-        preserve_facing |= Vec2::new(direction.x, direction.z) == Vec2::ZERO;
-        let caps = swim.caps();
-        // The water leaves a strafe as on land, so its input keeps the
-        // walking and ducking shares the grant gave the strafe (R28, R33).
-        let input = wet_stroke_rate(
-            swim,
-            mode,
-            speed,
-            controls.choices.walking,
-            controls.granted.strafe_speed,
-        );
-        let mut horizontal = Vec3::ZERO;
-        let mut vertical = 0.0;
-        let mut jump = false;
-        if controls.choices.stun_active || !(focused || follow_step.is_some()) {
-            turn = 0.0;
-            controls.water.water_jump = None;
-        } else {
-            horizontal = Vec3::new(direction.x, 0.0, direction.z).normalize_or_zero() * input;
-            if focused {
-                if let Some((pitch, _)) = stroke_pitch(
-                    direction,
-                    mode,
-                    (map, &sampled, scripted),
-                    (camera, look.as_deref()),
-                    controls.choices.autorun,
-                ) {
-                    vertical = input * pitch.sin();
-                }
-                // A jump in water pushes up for half a second (read R39 B),
-                // before the frame's step (read R41 b).
-                let jumping = map.holding(&sampled, scripted).held(Act::Jump);
-                jump = controls.water_jump(jumping, now);
-            }
-        }
-        controls.water.wet.clamp(caps);
-        // A swimmer stroking with the look up hops toward dry ground just
-        // ahead, at most once in 1500 ms: the jump strength times 3 added
-        // to the rise and half a unit a tick along the heading, before the
-        // frame's step (0x4a1d74 to 0x48a793, read R33b 3). The test runs
-        // on the stroke's pitch; the program reads its input record's
-        // pitch (+0x2c), taken as the same (inferred, checklist 6.483c).
-        if vertical > 0.0 && controls.water.surface_hop.is_none_or(|ready| now >= ready) {
-            controls.water.surface_hop = Some(now + SURFACE_HOP_INTERVAL);
-            let heading = eq_client_core::render_heading(current_heading);
-            let facing = Vec3::new(heading.sin(), 0.0, heading.cos());
-            if surface_hop_ground(world, feet, body.feet_offset, facing) {
-                controls.water.surface_hop_applied = Some(now);
-                let ([x, z], y) = controls.water.wet.units_per_second();
-                let push = facing * SURFACE_HOP_PUSH / PROGRAM_TICK_SECONDS;
-                let lift = SURFACE_HOP_RISE * controls.granted.jump_factor / PROGRAM_TICK_SECONDS;
-                controls.water.wet =
-                    eq_client_core::movement::water::WetVelocity::from_units_per_second(
-                        [x + push.x, z + push.z],
-                        y + lift,
-                    );
-            }
-        }
-        let input = eq_client_core::movement::water::WetInput {
-            horizontal: [horizontal.x, horizontal.z],
-            vertical,
-            jump,
-        };
-        native_wet_input = Some(input);
-        // Observe resolved input before the integrator replaces direction
-        // with residual travel. Special impulses/entry/surface keep the old path.
-        let ordinary = follow_step.is_none()
-            && !controls.choices.stun_active
-            && controls.water.surface_hop_applied == surface_before_hop_applied
-            && controls.granted.straddle.is_none()
-            && !controls.choices.movement_options.fly;
-        swim_capture = controls.water.swim_owner.begin(
-            session_id,
-            accepted.position,
-            ordinary
-                .then(|| owned_swim::observed(mode, horizontal, shown))
-                .flatten(),
-        );
-        // The program steps the wet set only while the origin is in the
-        // water and the dry one from the next frame (read R33): the sample
-        // ends at the frame whose travel takes the origin out, and the fall
-        // that follows carries the velocity it left with.
-        // Each frame takes the set of the liquid at the origin, so a body
-        // crossing from one kind into another changes set on the next whole
-        // frame with its velocity kept (read R49-26).
-        let mut travel = Vec3::ZERO;
-        let mut left = span;
-        while left > 0.0 {
-            let piece = left.min(eq_client_core::movement::water::WET_FRAME_SECONDS);
-            let kind = world.wet_kind(feet + travel, body.height);
-            let set = swim.set_for(kind);
-            if let Some(capture) = swim_capture.as_mut() {
-                capture.applied(kind, piece);
-            }
-            controls
-                .water
-                .swim_owner
-                .invalidate_reset("wet_model_advanced");
-            controls.water.floor_swim.invalidate_reset();
-            let (across, up) = controls.water.wet.advance(set, input, piece);
-            travel += Vec3::new(across[0], up, across[1]);
-            left -= piece;
-            if !world.origin_in_liquid(feet + travel, body.height) {
-                break;
-            }
-        }
-        if let Some(step) = follow_step {
-            // Stop within one frame of reach, as on land.
-            let reach = step.beyond + caps.horizontal / 60.0;
-            let flat = Vec3::new(travel.x, 0.0, travel.z);
-            if flat.length() > reach {
-                travel = flat.normalize_or_zero() * reach + Vec3::Y * travel.y;
-            }
-        }
-        direction = Vec3::new(travel.x, 0.0, travel.z).normalize_or_zero();
-        speed = caps.horizontal;
-        wet_travel = Some(travel);
-    } else if swimming {
-        // Titanium backs up in water only by the buffs' modifier (0x4a2bd8;
-        // read R13 b), so not at all without one; the grant carries it. A
-        // ducking player backs up on the land rule there (R23), which their
-        // grant carries too.
-        speed = swim_speed(
-            controls
-                .granted
-                .swim_backward_speed
-                .filter(|_| mode == MovementMode::Backward)
-                .or(controls.granted.speed)
-                .unwrap_or(0.0),
-        );
-        // Focus gates manual strokes; following supplies its own horizontal
-        // input, as it does on land. A stun still stops every water stroke.
-        if controls.choices.stun_active || !(focused || follow_step.is_some()) {
-            direction = Vec3::ZERO;
-            turn = 0.0;
-        } else if focused {
-            direction = swim_stroke(
-                direction,
-                mode,
-                (map, &sampled, scripted),
-                (camera, look.as_deref()),
-                controls.choices.autorun,
-            )
-            .0;
-            // A jump in water is an up stroke (read R39 B), held within the
-            // same three-axis budget as every stroke.
-            let jumping = map.holding(&sampled, scripted).held(Act::Jump);
-            if controls.water_jump(jumping, now) {
-                direction = (direction + Vec3::Y).normalize_or_zero();
-            }
-        }
-    } else {
-        controls.water.water_jump = None;
-    }
-    if let Some(step) = follow_step.filter(|_| wet_travel.is_none() && melee_orbit.is_none()) {
-        // Stop within one frame of reach at the selected movement rate.
-        // Water selects its ordinary swim rate above, so it shares this
-        // limit rather than replacing an already limited land speed.
-        let margin = if melee_step.is_some() {
-            0.
-        } else {
-            speed / 60.0
-        };
-        speed = speed.min((step.beyond + margin) / span.max(f32::EPSILON));
-    }
-    if melee_step.is_some() {
-        speed = speed.min(controls.granted.speed.unwrap_or(0.0).max(0.0));
-    }
+    } = moved;
     // A ducking body, or one with its origin in liquid, is swept at its
     // origin (L = 0, 0x489a32), so only the floor sweep's climb holds; else
     // the walk climbs edges (6.482).
