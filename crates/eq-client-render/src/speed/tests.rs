@@ -2393,3 +2393,69 @@ fn a_buff_held_twice_leaves_the_second_strength_out_and_the_report_inexact() {
         once
     );
 }
+
+/// Ignore Roots leaves a root out of the movement inputs where the session
+/// offers gameplay departures, and nothing else: a snare in the same spell
+/// still slows the player.
+#[test]
+fn ignore_roots_leaves_the_root_out_and_keeps_the_snare() {
+    use eq_client_core::qol::Fix;
+    let mut state = online();
+    ready(&mut state);
+    assert!(
+        state
+            .world()
+            .can(eq_client_core::Capability::GameplayDepartures)
+    );
+    let mut fields = vec!["0"; 183];
+    fields[0] = "42";
+    fields[1] = "Synthetic snaring root";
+    fields[20] = "-30";
+    fields[70] = "100";
+    fields[71] = "100";
+    fields[86..98].fill("254");
+    fields[86] = "3";
+    fields[87] = "99";
+    let names = crate::spellbook::SpellNames::parse(&fields.join("^"));
+    testing::news(
+        &mut state,
+        [WorldEvent::SpellEffect(eq_client_core::SpellEffect {
+            spell_id: 42,
+            caster_level: 20,
+            effect_flag: 4,
+            instrument_modifier: 10,
+            target_id: 7,
+            caster_id: 7,
+            spell_level: 1,
+            push: None,
+        })],
+    );
+    assert!(rooted(state.world(), &names, false));
+    assert!(!rooted(state.world(), &names, true));
+    assert!(matches!(
+        inputs(state.world(), &names, true),
+        SpeedInputState::Ready(SpeedInputs { rate: -30, .. })
+    ));
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let mut app = crate::testing::app();
+    app.insert_resource(state)
+        .insert_resource(names)
+        .insert_resource(Outbox::new(Some(tx)))
+        .add_systems(Update, report);
+    app.update();
+    assert_eq!(ready_report(&rx.try_recv().unwrap()).3.rate, -1000);
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .set(Fix::IgnoreRoots, true);
+    app.update();
+    assert_eq!(ready_report(&rx.try_recv().unwrap()).3.rate, -30);
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .set(Fix::IgnoreRoots, false);
+    app.update();
+    assert_eq!(ready_report(&rx.try_recv().unwrap()).3.rate, -1000);
+}

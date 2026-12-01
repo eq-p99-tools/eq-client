@@ -329,7 +329,7 @@ on, as before. Only `EQ_FRAME_LOG` enables frame diagnostic logging.
 These choices take effect in the current session. Controls are unavailable where
 their required session feature is absent. Walk While Winded, Move While
 Feigned, Stand When Hit (when turned off), Memorize Without Sitting, Run a Little
-Faster, Fly and Jesus Mode depart from the official client's behaviour, so they are offered only where the server type lists gameplay
+Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
 departures; where it does not, they are greyed out and the session keeps the
 official client's movement and memorization whatever the saved settings say.
 Every checked server type lists them while they are under test (2026-11-06). Automatic looting requires supported
@@ -351,6 +351,7 @@ The **Dangerous** section sits below the ordinary settings and includes the
 | Gills for Days | `gills_for_days` | Off | Disables the local air calculation and hides Air Remaining on Titanium sessions that offer gameplay departures |
 | Fly | `fly` | Off | Bounded flight through Jump and Duck. Collides with solid geometry and passes through mapped water and lava. Turning it off restores gravity. |
 | Jesus Mode | `jesus_mode` | Off | Stand and move on mapped water or lava reached from above, using ordinary ground speed and collision |
+| Ignore Roots | `ignore_roots` | Off | Keep moving while rooted, at the speed your other effects give you: the movement inputs leave the root out, a snare still slows you and Run a Little Faster's cap still holds, and you can jump and keep following. The server still roots you and may notice |
 | Exit at Once | `exit_at_once` | Off | Requests logout without automatic sitting or camp preparation; waits for the server outcome |
 | Zone Anywhere | `zone_anywhere` | Off | Crosses any zone line whatever level the zone asks for. That the official client turns players away below a zone's level is inferred; this client blocks no crossing today, so the setting changes nothing yet |
 | Run a Little Faster | `run_boost` | 1.00x | Slider from 1.00x to 1.40x in 0.01x steps. Scales calibrated forward running and the forward component of diagonals |

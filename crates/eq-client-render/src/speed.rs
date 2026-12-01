@@ -12,7 +12,35 @@ use eq_client_core::{ClientCommand, GameDialect, world::ClientWorld};
 use eq_client_core::{
     EqMacFatigueInputs, SpeedInputState, SpeedInputUnavailable as Missing, SpeedInputs,
 };
-use eq_client_core::{movement::MotionCommand, stamp::Stamp};
+use eq_client_core::{movement::MotionCommand, qol::Fix, stamp::Stamp};
+
+/// The spell effect that roots its target.
+const ROOT: u32 = 99;
+
+/// Whether the movement inputs leave a root out: the player's Ignore Roots
+/// setting ([`Fix::IgnoreRoots`]), where the session offers gameplay
+/// departures. A snare and every other term stay as they are.
+pub(crate) fn ignores_roots(qol: &eq_client_core::qol::Settings, world: &ClientWorld) -> bool {
+    qol.on(Fix::IgnoreRoots) && world.can(eq_client_core::Capability::GameplayDepartures)
+}
+
+/// The effects the movement inputs read for a spell: all of them, or all
+/// but a root's where the player ignores roots ([`ignores_roots`]).
+fn mechanics(
+    spells: &crate::spellbook::SpellNames,
+    ignore_roots: bool,
+) -> impl Fn(u32) -> Option<Vec<Effect>> + Copy + '_ {
+    move |id| {
+        spells.mechanics(id).map(|mechanics| {
+            mechanics
+                .effects
+                .iter()
+                .filter(|effect| !(ignore_roots && effect.id == ROOT))
+                .copied()
+                .collect()
+        })
+    }
+}
 
 /// Evaluated direct spell contributions, before combining active effects.
 #[derive(Clone, Copy, Default)]
@@ -56,7 +84,7 @@ fn project(effects: &[Effect], level: u16, instrument: u32, dialect: GameDialect
     let mut exact = true;
     for effect in effects {
         match effect.id {
-            99 => modifiers.rooted = true,
+            ROOT => modifiers.rooted = true,
             3 | 4 | 7 | 159 => {
                 let Some(value) = evaluate(effect, level, instrument, dialect) else {
                     exact = false;
@@ -422,8 +450,9 @@ fn known_slowing(world: &ClientWorld, effects: impl Fn(u32) -> Option<Vec<Effect
 pub(crate) fn inputs(
     world: &ClientWorld,
     spells: &crate::spellbook::SpellNames,
+    ignore_roots: bool,
 ) -> SpeedInputState {
-    match calculate(world, |id| spells.mechanics(id).map(|m| m.effects.to_vec())) {
+    match calculate(world, mechanics(spells, ignore_roots)) {
         Ok(Projected {
             inputs,
             exact: true,
@@ -534,12 +563,18 @@ struct Reported {
 }
 
 /// Whether the player is rooted, as far as the client can prove: the exact
-/// inputs say so, or a root among the effects it can evaluate.
-pub(crate) fn rooted(world: &ClientWorld, spells: &crate::spellbook::SpellNames) -> bool {
-    match inputs(world, spells) {
+/// inputs say so, or a root among the effects it can evaluate. Never while
+/// the player ignores roots ([`ignores_roots`]).
+pub(crate) fn rooted(
+    world: &ClientWorld,
+    spells: &crate::spellbook::SpellNames,
+    ignore_roots: bool,
+) -> bool {
+    match inputs(world, spells, ignore_roots) {
         SpeedInputState::Ready(inputs) => inputs.rate <= -1000,
-        _ => known_slowing(world, |id| spells.mechanics(id).map(|m| m.effects.to_vec()))
-            .is_some_and(|rate| rate <= -1000),
+        _ => {
+            known_slowing(world, mechanics(spells, ignore_roots)).is_some_and(|rate| rate <= -1000)
+        }
     }
 }
 
@@ -702,6 +737,7 @@ pub(crate) fn report(
     online: Res<OnlineState>,
     outbox: Res<Outbox>,
     spells: Res<crate::spellbook::SpellNames>,
+    options: Res<crate::options::OptionsState>,
     mut notices: ResMut<crate::notices::Lines>,
     mut reports: Local<Reports>,
 ) {
@@ -723,7 +759,7 @@ pub(crate) fn report(
         .map(|(_, inputs)| inputs);
     let Reported { state, remember } = reported(
         world,
-        |id| spells.mechanics(id).map(|m| m.effects.to_vec()),
+        mechanics(&spells, ignores_roots(&options.options.qol, world)),
         last,
     );
     if let Some(inputs) = remember {
