@@ -37,6 +37,7 @@ mod key_turn_tests;
 mod melee;
 mod owned_swim;
 mod pad;
+mod place;
 mod placement;
 pub(super) mod pose;
 mod shoreline;
@@ -2406,10 +2407,6 @@ pub(super) fn stop_autorun_after_failed_script(
     clippy::too_many_arguments,
     clippy::too_many_lines
 )]
-#[expect(
-    clippy::match_same_arms,
-    reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
-)]
 pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let Some(entered) = enter::enter(&reads, &mut writes) else {
         return;
@@ -2423,6 +2420,28 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         return;
     };
     let Some(elapsed) = gate::gate(&reads, &mut writes, &entered, &settled) else {
+        return;
+    };
+    let Some(place::Placed {
+        body,
+        drawn,
+        camera,
+        accepted,
+        base,
+        world: placed_world,
+        placement_blocked,
+        carry:
+            place::Carry {
+                carried: _,
+                boat,
+                linked,
+                carried_position,
+                origin,
+                feet,
+                ride,
+            },
+    }) = place::place(&reads, &mut writes, &entered, &settled)
+    else {
         return;
     };
     let steer::Steered {
@@ -2448,7 +2467,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         mouse_aim,
         now,
         water_enabled,
-        own_world,
         swimming,
         ..
     } = settled;
@@ -2465,14 +2483,14 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         time: _,
         navigation: _,
         online,
-        collision,
+        collision: _,
         options,
         movement_sync: _,
         lifts,
         combat,
         asked,
         players,
-        cameras,
+        cameras: _,
         settings: _,
         messages,
         hud,
@@ -2488,125 +2506,8 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         input_trace: _,
     } = &mut writes;
     let scripted = keys.scripted();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
     let map = &*keys.map;
-    let (Ok((body, drawn)), Ok((camera, _)), Some(world), Some(accepted)) = (
-        players.single(),
-        cameras.single(),
-        moving_world,
-        online.world().player(),
-    ) else {
-        if trace_melee {
-            melee::held("body_or_collision_unavailable");
-        }
-        controls.sample.held = Some(Held::NoBody);
-        return;
-    };
-    // Only the shape changes while ducked. Keep the existing liquid probes,
-    // feet offset and body component unchanged, including the standing shape.
-    let ducked_world = (posture == Some(eq_client_core::PostureState::Ducking)).then(|| {
-        world
-            .clone()
-            .with_collision_height(crate::posture::movement_height(
-                client,
-                online.world(),
-                body,
-                posture,
-            ))
-    });
-    let world = ducked_world.as_ref().unwrap_or(world);
-    let placement_blocked = match client {
-        InstalledClient::Titanium => true,
-        // Titanium's, inferred for RoF2 (6.489).
-        InstalledClient::Rof2 => true,
-        InstalledClient::EqMac => false,
-    } && !flying
-        && controls.vertical.airborne.is_some()
-        && controls.sample.placement.holds(
-            online.server_placement(),
-            accepted.position,
-            world,
-            body,
-            chat,
-            now,
-        );
-    if placement_blocked && controls.granted.speed.is_none() {
-        // A fall grant still needs the geometry guard. Readiness reports
-        // the withdrawn movement grant before the placement hold.
-        controls.vertical.jump = None;
-        controls.sample.held = Some(Held::Withdrawn);
-        return;
-    }
-    let carried = frame::follows_carriers(placement_blocked, flying, swimming);
-    let boat = if carried {
-        controls
-            .carrier
-            .boat
-            .and_then(|riding| riding.carried(online.world().carriers(), now))
-    } else {
-        None
-    };
-    if boat.is_none() {
-        controls.carrier.boat = None;
-    }
-    let linked = boat.map(|riding| riding.sample.spawn_id);
-    let carried_position = boat.map_or(accepted.position, |riding| riding.position);
-    let origin = Vec3::from_array(eq_client_core::render_position(carried_position));
-    let feet = origin - Vec3::Y * body.feet_offset;
-    // The lift the last sample stood on has carried the feet by its own rise
-    // since, however long the frame took, as the program's floor sweep
-    // stands its rider on it each frame; one that sank leaves them to fall
-    // at once (read R1).
-    let ride = if carried {
-        ride(
-            lifts.as_deref(),
-            online.world().doors(),
-            controls.carrier.riding.map(|(door, at, _)| (door, at)),
-            now,
-        )
-    } else {
-        Ride::default()
-    };
-    let (origin, feet) = (origin + Vec3::Y * ride.rise, feet + Vec3::Y * ride.rise);
-    let surface_world = if frame::walks_on_liquid(
-        carried,
-        options.options.qol.on(Fix::JesusMode),
-        online.world().can(Capability::GameplayDepartures),
-    ) {
-        world.with_liquid_support(feet, body.height)
-    } else {
-        None
-    };
-    let world = surface_world.as_ref().unwrap_or(world);
-    // A door that moved into the body, such as a lift landing around a
-    // player beside it, does not hold them in (recording checklist 6.439).
-    let released_world = if frame::releases_doors(placement_blocked, flying) {
-        world.releasing_overlapped_doors(feet, body.height)
-    } else {
-        None
-    };
-    let world = released_world.as_ref().unwrap_or(world);
-    if !placement_blocked && let Some(player) = online.world().player() {
-        let position = player.position;
-        let boundary = online
-            .regions
-            .zone_line_at(eq_client_core::render_position(position));
-        if let Some(destination) = controls.sample.boundary.observe(boundary) {
-            if let Err(reason) = outbox.post(online.world(), |stamp| {
-                ClientCommand::Zoning(stamp.on(ZoningCommand::CrossLine {
-                    destination,
-                    position,
-                }))
-            }) {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-            } else {
-                controls.wait_for(session_id, now, PendingKind::Crossing);
-                controls.sample.held = Some(Held::Gate);
-            }
-            return;
-        }
-    }
+    let world = placed_world.as_ref().unwrap_or(base);
     let current_heading = carried_position.heading;
     let wet = controls.water.wet;
     controls
