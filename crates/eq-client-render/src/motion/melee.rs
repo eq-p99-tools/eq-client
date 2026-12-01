@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod control;
 mod orbit;
+pub(super) use control::Steering;
 pub(super) use orbit::Input as OrbitInput;
 
 pub(super) fn side(

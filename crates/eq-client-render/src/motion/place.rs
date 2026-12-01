@@ -27,6 +27,13 @@ pub(super) struct Placed<'a> {
     pub carry: Carry,
 }
 
+impl Placed<'_> {
+    /// The world the sample meets.
+    pub(super) fn world(&self) -> &CollisionWorld {
+        self.world.as_ref().unwrap_or(self.base)
+    }
+}
+
 /// Where the carriers left the player since the last sample.
 #[derive(Clone, Copy)]
 pub(super) struct Carry {
