@@ -10,8 +10,10 @@ mod carrier_floor_tests;
 mod carrier_walls;
 #[cfg(test)]
 mod chase_turn_tests;
+mod enter;
 #[cfg(test)]
 mod latency_tests;
+mod ready;
 #[cfg(test)]
 mod release_animation_tests;
 #[cfg(test)]
@@ -2325,23 +2327,45 @@ fn wet_stroke_rate(
     }
 }
 
-/// The mouse's look and aim, and the spell names a root is read by.
-type Pointing<'w> = (
-    Option<Res<'w, MouseLook>>,
-    Option<Res<'w, MouseAim>>,
-    Option<Res<'w, crate::spellbook::SpellNames>>,
-);
+/// What the input system only reads. Its phases share one borrow of it, and
+/// what a phase works out may borrow from it for the rest of the frame.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct InputReads<'w, 's> {
+    keys: crate::keys::Keys<'w, 's>,
+    time: Option<Res<'w, Time>>,
+    navigation: Res<'w, super::navigation::NavigationKeys>,
+    online: Res<'w, online::OnlineState>,
+    collision: Res<'w, Collision>,
+    options: Res<'w, crate::options::OptionsState>,
+    /// The movement sync choice.
+    movement_sync: Option<Res<'w, crate::options::MovementSync>>,
+    /// The lifts a rider can be carried by.
+    lifts: Option<Res<'w, crate::doors::LiftReach>>,
+    combat: Option<Res<'w, crate::combat::CombatState>>,
+    asked: Option<Res<'w, crate::confirm::Asked>>,
+    players: Query<'w, 's, (&'static PlayerBody, &'static Transform), With<Player>>,
+    cameras: Query<'w, 's, (&'static OrbitCamera, Has<crate::camera::FreeCamera>)>,
+    settings: Res<'w, crate::ViewerSettings>,
+    messages: Res<'w, crate::hud::messages::Messages>,
+    hud: Option<Res<'w, crate::hud::HudState>>,
+    /// The mouse's look and aim.
+    look: Option<Res<'w, MouseLook>>,
+    aim: Option<Res<'w, MouseAim>>,
+    /// The spell names a root is read by.
+    spells: Option<Res<'w, crate::spellbook::SpellNames>>,
+}
 
-/// The input system's optional settings: the movement sync choice, the
-/// session last told to wait, and the lifts a rider can be carried by.
-type InputExtras<'w, 's> = (
-    Option<Res<'w, crate::options::MovementSync>>,
-    Local<'s, Option<u64>>,
-    Option<Res<'w, crate::doors::LiftReach>>,
-    Option<Res<'w, crate::combat::CombatState>>,
-    Option<Res<'w, crate::confirm::Asked>>,
-    Local<'s, melee::InputTrace>,
-);
+/// What the input system changes: the movement state, the chat it tells the
+/// player through, the outbox it sends through, and its own two memories.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct InputWrites<'w, 's> {
+    outbox: ResMut<'w, crate::outbox::Outbox>,
+    controls: ResMut<'w, Controls>,
+    chat: ResMut<'w, crate::chat::ChatState>,
+    /// The session last told to wait for its movement settings.
+    told_wait: Local<'s, Option<u64>>,
+    input_trace: Local<'s, melee::InputTrace>,
+}
 
 /// A script run that fails can no longer steer, so the autorun latch goes
 /// with the keys it held, and the character stops rather than running on
@@ -2383,416 +2407,69 @@ pub(super) fn stop_autorun_after_failed_script(
     clippy::match_same_arms,
     reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
 )]
-pub(super) fn input(
-    keys: crate::keys::Keys,
-    time: Option<Res<Time>>,
-    navigation: Res<super::navigation::NavigationKeys>,
-    online: Res<online::OnlineState>,
-    collision: Res<Collision>,
-    outbox: ResMut<crate::outbox::Outbox>,
-    options: Res<crate::options::OptionsState>,
-    (movement_sync, mut told_wait, lifts, combat, asked, mut input_trace): InputExtras,
-    mut controls: ResMut<Controls>,
-    players: Query<(&PlayerBody, &Transform), With<Player>>,
-    cameras: Query<(&OrbitCamera, Has<crate::camera::FreeCamera>)>,
-    (settings, messages, mut chat, hud): (
-        Res<crate::ViewerSettings>,
-        Res<crate::hud::messages::Messages>,
-        ResMut<crate::chat::ChatState>,
-        Option<Res<crate::hud::HudState>>,
-    ),
-    (look, aim, spells): Pointing,
-) {
-    let trace_melee = options.options.qol.on(Fix::MeleePositioning);
-    controls.melee.begin_frame();
-    let (sequence, elapsed, gap) = input_trace.entered(controls.now());
-    trace!(target: "eq_client_render::motion::melee", input_sequence = sequence,
-        input_elapsed_seconds = elapsed, input_gap_seconds = ?gap,
-        option_enabled = trace_melee,
-        attack_requested = combat
-            .as_deref()
-            .is_some_and(|combat| combat.requested_in(online.world().session_id())),
-        input_owned = keys.focused(), pending_sample = controls.sample.pending.is_some(),
-        ground_active = controls.ground.active(), script_active = keys.script_active(),
-        "Melee positioning input entry");
-    let client = settings.0.installed_client;
-    // The program's speed-modifier routine ends following once a root
-    // stops the player (R6, 0x411076); a server's move does not.
-    if let Some(following) = controls.following.as_ref()
-        && spells.as_deref().is_some_and(|spells| {
-            crate::speed::rooted(
-                online.world(),
-                spells,
-                crate::speed::ignores_roots(&options.options.qol, online.world()),
-            )
-        })
-    {
-        chat.history.push(crate::chat::system_line(follow::ended(
-            follow::End::Stopped,
-            following.name(),
-            &messages,
-        )));
-        controls.following = None;
-    }
-    if chat.follow_asked.take().is_some() {
-        let can_move = controls.granted.speed.is_some_and(|speed| speed > 0.0);
-        match follow::start(online.world(), can_move, &messages) {
-            Ok(following) => {
-                follow::started(&following, &messages, &mut chat);
-                controls.choices.autorun = false;
-                controls.following = Some(following);
-            }
-            Err(Some(said)) => chat.history.push(crate::chat::system_line(said)),
-            Err(None) => (),
-        }
-    }
-    if controls
-        .following
-        .as_ref()
-        .is_some_and(|following| !following.here(online.world()))
-    {
-        controls.following = None;
-    }
-    match frame::entry(frame::EntryFacts::of(
-        online.world(),
-        online.enabled,
-        controls.pad.is_some(),
-    )) {
-        // HP control skips the whole movement/report pass (0x4ac9xx), even
-        // swimming, turning or passive reports; stun/feign departures do not
-        // bypass it. Keep the received calibration for ordinary wake recovery.
-        frame::Entry::Unconscious => {
-            controls.following = None;
-            controls.reset(None);
-            if let Some(grant) = online.world().motion() {
-                controls.grant(grant, online.world().generation().root());
-            }
-            controls.sample.held = Some(Held::Gate);
-            return;
-        }
-        // An arrival aboard holds the player until the session places them
-        // (read R36 §3): no frames run in the program meanwhile.
-        frame::Entry::Withdrawn => {
-            if trace_melee {
-                melee::held("world_or_arrival_unavailable");
-            }
-            controls.following = None;
-            *told_wait = None;
-            controls.reset(None);
-            controls.sample.held = Some(Held::Withdrawn);
-            return;
-        }
-        // The pad floor step precedes ordinary input/cadence gates and uses
-        // the unmodified collision world, even with no voluntary input.
-        frame::Entry::Pad => {
-            if trace_melee {
-                melee::held("pad_motion");
-            }
-            if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
-                controls.prepare_pad(world, body.feet_offset);
-                controls.submit_pad(&outbox, online.world());
-            }
-            if let Some(notice) = controls.take_pad_notice() {
-                chat.history.push(crate::chat::system_line(notice));
-            }
-            controls.sample.held = Some(Held::Waiting);
-            return;
-        }
-        frame::Entry::Open => (),
-    }
-    if let Some(fall) = controls.pad_landing.take()
-        && let (Some(world), Ok((body, _)), Some(player)) = (
-            collision.0.as_ref(),
-            players.single(),
-            online.world().player(),
-        )
-    {
-        let feet = Vec3::from_array(eq_client_core::render_position(player.position))
-            - Vec3::Y * body.feet_offset;
-        controls.vertical.unreported = observe_landing(
-            fall,
-            client,
-            world,
-            feet,
-            online.world(),
-            &outbox,
-            &options.options.qol,
-            &messages,
-            &mut chat,
-        );
-    }
-    let detached = cameras.single().is_ok_and(|(_, free)| free);
-    let session_id = online.world().session_id();
-    controls.sample.pending = controls
-        .sample
-        .pending
-        .filter(|pending| Some(pending.session_id) == session_id);
-    let wanted = eq_client_core::movement::offered_options(&options.options.qol, online.world());
-    let Some(movement) = movement_sync
-        .as_ref()
-        .map_or(Some(wanted), |sync| sync.usable(session_id, wanted))
-    else {
-        if trace_melee {
-            melee::held("movement_policy_pending");
-        }
-        // Say why once for this wait, including when the queue keeps retrying.
-        if *told_wait != session_id {
-            chat.history.push(crate::chat::system_line(
-                "Movement paused while your movement settings are applied.",
-            ));
-            *told_wait = session_id;
-        }
-        controls.pause_prediction();
-        controls.turn.mouse_heading = None;
-        controls.sample.held = Some(Held::Gate);
+pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
+    let Some(entered) = enter::enter(&reads, &mut writes) else {
         return;
     };
-    *told_wait = None;
-    controls.choose_movement(movement);
-    let flying = controls.choices.movement_options.fly;
-    let stunned = controls.observe_stun(online.world());
-    if detached {
-        controls.choices.autorun = false;
-        controls.sample.taps = TapBuffer::default();
-        controls.vertical.jump = None;
-        controls.turn.facing = None;
-    }
-    if controls.granted.speed.is_none() && controls.vertical.airborne.is_none() {
-        if trace_melee {
-            melee::held("movement_grant_unavailable");
-        }
-        controls.turn.restore_key_facing |= controls.turn.key_facing.take().is_some();
-        controls.turn.mouse_heading = None;
-        controls.sample.held = Some(Held::Withdrawn);
-        return;
-    }
-    let native_focused = keys.focused();
-    let frame::Keys {
+    let Some(ready::Ready {
+        native_focused,
         focused,
-        melee: melee_available,
-    } = frame::keys(frame::KeysFacts {
-        native: native_focused,
-        script_walk: keys.script_walk_available(),
-        automatic: keys.automatic_input_available(),
-        detached,
-        stunned,
-        granted: controls.granted.speed.is_some(),
-    });
-    let melee_requested = trace_melee
-        && combat
-            .as_deref()
-            .is_some_and(|combat| combat.requested_in(session_id));
-    let melee_enabled = melee_requested
-        && [
-            Capability::GameplayDepartures,
-            Capability::Moving,
-            Capability::Combat,
-        ]
-        .into_iter()
-        .all(|capability| online.world().can(capability));
-    // Where the program holds a lying player still (read R19 c), the keys
-    // neither move nor turn them, nor jump; mouse look turns them in the
-    // chase views only.
-    let posture_facts = frame::PostureFacts::of(
-        online.world(),
-        controls.choices.posture,
-        controls.choices.posture_changes,
-    );
-    let posture = posture_facts.posture;
-    let frame::Posture {
+        melee_available,
+        melee_enabled,
+        posture,
         standing,
         lying,
-        ducked: moves_ducked,
-        changed: posture_changed,
-        may_latch,
-    } = frame::posture(posture_facts);
-    let first_person = cameras
-        .single()
-        .is_ok_and(|(camera, _)| camera.is_first_person());
-    if lying {
-        controls.turn.facing = None;
-    }
-    let scripted = keys.scripted();
-    let offered_facing = keys.scripted_facing();
-    let offered_guidance = focused.then(|| keys.scripted_guidance()).flatten();
-    // Following owns the heading, so a mouse turn meanwhile is not kept for
-    // the sample after it ends.
-    let steering = frame::steering(frame::SteeringFacts {
-        focused,
-        lying,
-        first_person,
-        script_faces: offered_facing.is_some(),
-        script_guides: offered_guidance.is_some(),
-        script_turns: scripted.contains(&Act::TurnLeft) || scripted.contains(&Act::TurnRight),
-        look_held: look.as_ref().is_some_and(|look| look.held),
-        following: controls.following.is_some(),
-        aim_interrupted: aim.as_ref().is_some_and(|aim| aim.interrupted),
-    });
-    let scripted_facing = offered_facing.filter(|_| steering.script_facing);
-    let script_guidance = offered_guidance.filter(|_| steering.script_guidance);
-    let mouse_allowed = steering.mouse;
-    let heading_snapshots = online.world().generation().supports_heading_snapshots();
-    let mouse_aim = aim
-        .as_ref()
-        .and_then(|aim| aim.horizontal)
-        .filter(|_| mouse_allowed);
-    controls.turn.mouse_heading = frame::mouse_heading(frame::MouseHeadingFacts {
-        snapshots: heading_snapshots,
-        allowed: mouse_allowed,
-        aim: aim.as_ref().and_then(|aim| aim.heading),
-        kept: controls.turn.mouse_heading,
-        player: online
-            .world()
-            .player()
-            .map(|player| player.position.heading),
-    });
-    controls.turn.mouse_turn = frame::mouse_turn(
-        controls.turn.mouse_turn,
-        mouse_aim.filter(|_| !heading_snapshots),
-        MOUSE_WIRE_RATE * MAX_CYCLE,
-    );
-    if focused && keys.pressed(Act::Walk) && controls.granted.walk_speed.is_some() {
-        controls.choices.walking = !controls.choices.walking;
-    }
-    // Every change of the player's posture, theirs or the server's, turns
-    // autorun off (read R19, 0x483556). Autorun pressed while sitting never
-    // stands them (read R19c): the latch is dropped the same frame, so
-    // nothing runs then or after they stand. A lying player's latch may stay
-    // set and moves nothing while they lie (read R19 c); the stand clears it.
-    // Titanium moves a ducking player ducked (read R23): its can-move test
-    // passes them and its autorun key is gated only on can-act (reads R19 c,
-    // R19c), so autorun pressed while ducked runs them ducked, and the duck
-    // itself, a posture change, still ends it. Mac also moves ducked
-    // (0x53f337, read 2026-11-24); neither generation stands here.
-    // A lone standing the session reports at zone entry is the posture the
-    // player enters with, not a change (read R24): the world counts only a
-    // known posture changing, or a first one other than standing. Where the
-    // program's entry stand changes the posture, the session reports the
-    // posture before it and then the stand, so the count moves even when
-    // both land between two frames, and autorun ends as the program's latch
-    // clear does (R19).
-    // A zone change resets the controls, and autorun with them
-    // ([`Controls::reset`]): every admission and every zoning goes through
-    // the online reset. Titanium's zone setup clears the latch on every
-    // zone-in, whatever the posture (read R26), which that reset matches.
-    // The Mac-era program is unread, and the same reset applies there as
-    // before. Whether a movement key still held sets its bit again after the
-    // clear is unread; held keys go on as before (inferred, 6.460). A known
-    // posture becoming unknown also counts as a change here.
-    controls.choices.posture_changes = posture_facts.changes;
-    controls.choices.posture = posture;
-    controls.choices.autorun = frame::autorun(
-        controls.choices.autorun,
-        frame::AutorunFacts {
-            focused,
-            toggled: keys.pressed(Act::Autorun),
-            stepped: keys.pressed(Act::Forward) || keys.pressed(Act::Back),
-            posture_changed,
-            may_latch,
-        },
-    );
-    let now = controls.now();
-    controls.restore_surface_trial();
-    controls.settle(now);
-    controls.melee.observe(
-        online.world(),
-        trace_melee,
-        combat
-            .as_deref()
-            .filter(|combat| combat.requested_in(session_id))
-            .map(crate::combat::CombatState::positioning_intent),
+        moves_ducked,
+        scripted_facing,
+        script_guidance,
+        heading_snapshots,
+        mouse_aim,
         now,
-    );
-    let locked_camera = controls.melee.camera_locked(online.world(), now);
-    if locked_camera && !look.as_ref().is_some_and(|look| look.held && look.left) {
-        controls.turn.mouse_heading = None;
-        controls.turn.mouse_turn = 0.;
-    }
-    let frame::Water {
-        enabled: water_enabled,
-        keeps_shoreline,
-    } = frame::water(frame::WaterFacts {
-        read: match client {
-            InstalledClient::Titanium => true,
-            // RoF2's water is not read yet.
-            InstalledClient::EqMac | InstalledClient::Rof2 => false,
-        },
+        locked_camera,
+        water_enabled,
+        own_world,
+        swimming,
+    }) = ready::ready(&reads, &mut writes, &entered)
+    else {
+        return;
+    };
+    let enter::Entered {
+        trace_melee,
+        client,
+        detached,
+        session_id,
         flying,
-        offered: online.world().can(Capability::Swimming),
-        focused,
-        stunned: controls.choices.stun_active,
-    });
-    if !keeps_shoreline {
-        controls.water.shoreline.reset();
-    }
-    // The player's own moves meet lava as the Titanium program's do and
-    // swim it (R49-26; Adam's "always enter lava, as original"): held keys,
-    // a script's held keys and strokes, autorun, and the falls they make.
-    // Following and a script's route keep this client's guard against it,
-    // a labelled safety, not the program's rule (review K1).
-    // A body already in lava keeps swimming it whatever moves it, so a
-    // follow or route started there carries it out instead of dropping it
-    // through the lava onto its floor; the guard only keeps them from going
-    // in (review L2). The view shares the world's geometry and obstacles,
-    // so taking it costs a few reference counts (review L1).
-    let in_lava = collision
-        .0
-        .as_ref()
-        .zip(online.world().player())
-        .is_some_and(|(world, player)| {
-            // The origin, where the program reads deep liquid (R40).
-            let origin = Vec3::from_array(eq_client_core::render_position(player.position));
-            world.liquid_at(origin) == Some(eq_client_core::movement::Liquid::Lava)
-        });
-    let own_world = frame::own_moves(in_lava, controls.following.is_some(), keys.script_routing())
-        .then(|| collision.0.as_ref().and_then(CollisionWorld::own_moves))
-        .flatten();
+        stunned,
+    } = entered;
+    let InputReads {
+        keys,
+        time,
+        navigation,
+        online,
+        collision,
+        options,
+        movement_sync: _,
+        lifts,
+        combat,
+        asked,
+        players,
+        cameras,
+        settings: _,
+        messages,
+        hud,
+        look,
+        aim,
+        spells,
+    } = reads;
+    let InputWrites {
+        outbox,
+        mut controls,
+        mut chat,
+        told_wait: _,
+        input_trace: _,
+    } = writes;
+    let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    let swimming = water_enabled
-        && moving_world
-            .zip(players.single().ok())
-            .zip(online.world().player())
-            .is_some_and(|((world, (body, _)), player)| {
-                let origin = Vec3::from_array(eq_client_core::render_position(player.position));
-                world.in_swimmable_water(origin - Vec3::Y * body.feet_offset, body.height)
-            });
-    if controls
-        .vertical
-        .headroom
-        .observe(online.world(), online.placement_revision(), swimming)
-    {
-        controls.vertical.headroom_retry = false;
-        controls.vertical.headroom_refused = false;
-    }
-    if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
-        match controls.vertical.headroom.drive(
-            client,
-            online.world(),
-            world,
-            body,
-            crate::posture::on_mount(online.world(), spells.as_deref()),
-            &outbox,
-            now,
-            None,
-            None,
-        ) {
-            Ok(true) => {
-                controls.sample.held = Some(Held::Waiting);
-                return;
-            }
-            Err(reason) => {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-                return;
-            }
-            Ok(false) => {
-                controls.vertical.headroom_retry &=
-                    controls.vertical.headroom.recovering(online.world());
-            }
-        }
-    } else {
-        controls.vertical.headroom.clear();
-    }
     let shoreline_active = controls.water.shoreline.active();
     if swimming || shoreline_active {
         controls.vertical.jump = None;
