@@ -470,7 +470,7 @@ fn the_root_and_nuke_example_ends_cleanly_when_its_target_dies_mid_loop() {
         .and_then(|section| section.split("```").next())
         .unwrap();
     // The loop's test reads the kind twice. The first pass sees an NPC on
-    // the move with both gems lit; on the second it is still an NPC, but
+    // the move with both gems lit and casts the root; on the second it is still an NPC, but
     // its motion and place are already unknown, as when it dies between
     // two lines; the third finds its corpse.
     let reads = std::cell::Cell::new(0);
@@ -481,18 +481,44 @@ fn the_root_and_nuke_example_ends_cleanly_when_its_target_dies_mid_loop() {
         }
         Field::TargetMoving if reads.get() <= 2 => Value::Bool(true),
         Field::GemReady(_) => Value::Bool(reads.get() <= 2),
+        Field::Casting => Value::Bool(false),
         _ => Value::Unknown,
     };
     assert_eq!(
         steps_reading(source, &read).unwrap(),
         [
-            Step::ForgetText,
             Step::Slash("/cast 1".into()),
-            Step::WaitText(
-                "'s feet adhere to the ground".into(),
-                Duration::from_secs(8)
-            ),
+            Step::Wait(Duration::from_millis(500)),
             Step::Wait(Duration::from_millis(250)),
         ]
+    );
+}
+
+#[test]
+fn the_root_and_nuke_example_gives_up_on_a_root_that_never_holds() {
+    let examples = include_str!("../../../../../docs/scripts/examples.md").replace("\r\n", "\n");
+    let source = examples
+        .split("## Root, keep away and nuke")
+        .nth(1)
+        .and_then(|section| section.split("```eqscript\n").nth(1))
+        .and_then(|section| section.split("```").next())
+        .unwrap();
+    // A target that keeps moving, out of reach, with the root always lit.
+    let read = |field: Field| match field {
+        Field::TargetKind => Value::Text("npc".into()),
+        Field::TargetMoving | Field::GemReady(_) => Value::Bool(true),
+        Field::TargetDistance => Value::Int(150),
+        Field::Casting => Value::Bool(false),
+        _ => Value::Unknown,
+    };
+    let steps = steps_reading(source, &read).unwrap();
+    let casts = steps
+        .iter()
+        .filter(|step| **step == Step::Slash("/cast 1".into()))
+        .count();
+    assert_eq!(casts, 5);
+    assert_eq!(
+        steps.last(),
+        Some(&Step::Report("the root did not hold".into()))
     );
 }
