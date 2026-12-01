@@ -60,7 +60,7 @@ Each field below reads only what one of the client's windows or typed commands a
 Three more read what the player can see happening, though no window prints it as a number:
 
 - `target.distance` is how far the target is from the player, in the units `/loc` uses, to the nearest whole unit: the straight line, height included, from where the player stands to the target's last reported place.
-- `target.moving` is whether the server last reported the target on the move. A rooted, mezzed or standing target reports none, so a loop can tell a root has held without remembering earlier places.
+- `target.moving` is whether the server last reported the target on the move, walking or running as its model shows it. A rooted, mezzed or standing target reports neither, so a loop can tell a root has held without remembering earlier places.
 - `chat.last` is the newest line the chat window's All tab shows, `""` before any. It is kept private as `chat.last_tell` is.
 
 `seen_text("words")` is whether a chat line holding the words, ignoring case, has arrived since the run started or since its last `forget_text()`. It looks at every line the All tab keeps, including what the player says and the system's own lines such as a spell landing or wearing off. The words must be written out, not built from variables, and the line's text never leaves the player's screen. `wait_text("words", milliseconds)` waits until `seen_text` of the same words would be true, or the time runs out; test `seen_text` afterwards to know which ended it.

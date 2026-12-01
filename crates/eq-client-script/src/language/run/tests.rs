@@ -457,3 +457,41 @@ if line != "":
         ]
     );
 }
+
+#[test]
+fn the_root_and_nuke_example_ends_cleanly_when_its_target_dies_mid_loop() {
+    // The documented example, from its section in examples.md.
+    let examples = include_str!("../../../../../docs/scripts/examples.md");
+    let source = examples
+        .split("## Root, keep away and nuke")
+        .nth(1)
+        .and_then(|section| section.split("```eqscript\n").nth(1))
+        .and_then(|section| section.split("```").next())
+        .unwrap();
+    // The loop's test reads the kind twice. The first pass sees an NPC on
+    // the move with both gems lit; on the second it is still an NPC, but
+    // its motion and place are already unknown, as when it dies between
+    // two lines; the third finds its corpse.
+    let reads = std::cell::Cell::new(0);
+    let read = |field: Field| match field {
+        Field::TargetKind => {
+            reads.set(reads.get() + 1);
+            Value::Text(if reads.get() <= 4 { "npc" } else { "corpse" }.into())
+        }
+        Field::TargetMoving if reads.get() <= 2 => Value::Bool(true),
+        Field::GemReady(_) => Value::Bool(reads.get() <= 2),
+        _ => Value::Unknown,
+    };
+    assert_eq!(
+        steps_reading(source, &read).unwrap(),
+        [
+            Step::ForgetText,
+            Step::Slash("/cast 1".into()),
+            Step::WaitText(
+                "'s feet adhere to the ground".into(),
+                Duration::from_secs(8)
+            ),
+            Step::Wait(Duration::from_millis(250)),
+        ]
+    );
+}
