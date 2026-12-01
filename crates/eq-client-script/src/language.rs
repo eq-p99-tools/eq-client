@@ -6,7 +6,7 @@ mod run;
 
 pub(crate) use compile::Builder;
 pub use compile::Code;
-pub use observe::{Coin, Field, Observe, TimePart};
+pub use observe::{BAG_CELLS, Coin, Field, Observe, PACKS, Place, TimePart};
 pub use run::{Run, Tick};
 
 use std::{fmt, ops::Range, sync::Arc};
@@ -83,9 +83,30 @@ pub fn field(name: &str) -> bool {
     observe::Field::parse(name).is_some()
 }
 
+/// A reading an expression calls with place numbers, such as `is_bag`.
+pub fn reading(name: &str) -> bool {
+    observe::Query::parse(name).is_some()
+}
+
 /// Words a variable cannot be named, besides keywords and command names.
 pub(crate) const RESERVED: &[&str] = &[
-    "limit", "int", "bool", "text", "True", "False", "known", "stale", "range", "and", "or", "not",
+    "limit",
+    "int",
+    "bool",
+    "text",
+    "True",
+    "False",
+    "known",
+    "stale",
+    "range",
+    "and",
+    "or",
+    "not",
+    "item_name",
+    "item_count",
+    "is_bag",
+    "bag_size",
+    "bag_open",
 ];
 
 /// What a statement line is, from its first word. One classifier serves the

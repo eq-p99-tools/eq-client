@@ -63,6 +63,14 @@ impl Code {
 }
 
 impl Code {
+    /// How many actions have expression arguments, put together when they run.
+    pub(crate) fn composed(&self) -> usize {
+        self.ops
+            .iter()
+            .filter(|located| matches!(located.op, Op::Compose { .. }))
+            .count()
+    }
+
     /// How many variable slots the script uses.
     #[cfg(test)]
     pub(crate) fn variable_count(&self) -> usize {
@@ -89,6 +97,12 @@ pub(super) struct Located {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Op {
     Action(usize),
+    /// An action whose arguments include expressions: its words are
+    /// put together, and checked, when it runs.
+    Compose {
+        command: String,
+        arguments: Vec<Argument>,
+    },
     /// A declaration: the first value of this slot.
     Store(usize, Expr),
     /// An assignment to a declared slot, whose declaration must have run.
@@ -124,6 +138,15 @@ pub(super) enum Op {
         explicit: bool,
     },
     Jump(usize),
+}
+
+/// One argument of an action that is put together when it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Argument {
+    /// Written as a literal.
+    Word(String),
+    /// An int expression, written as its decimal number.
+    Number(Expr),
 }
 
 enum Block {
@@ -183,11 +206,20 @@ struct Open {
 }
 
 /// An action call's command and argument words, ready for the word grammar.
+/// A call with an expression among its arguments is compiled as an op of
+/// its own instead, and comes back as none.
 pub(crate) struct Call<'a> {
     pub(crate) command: &'a str,
     pub(crate) words: Vec<String>,
     /// The bytes inside the parentheses.
     pub(crate) arguments: Range<usize>,
+}
+
+/// An action argument as written: a literal's words, or an expression's
+/// bytes in the call.
+enum Written {
+    Word(String),
+    Expression(Range<usize>),
 }
 
 /// A function as the pre-pass reads its header.
@@ -287,8 +319,23 @@ impl Builder {
         match shape(code) {
             Shape::Blank => Ok(None),
             Shape::Action(command, call) => {
-                let (words, arguments) =
+                let (written, arguments) =
                     arguments(command, call).map_err(|fault| fault.within(raw, call))?;
+                if written
+                    .iter()
+                    .any(|argument| matches!(argument, Written::Expression(_)))
+                {
+                    self.compose(command, call, written, line)
+                        .map_err(|fault| fault.within(raw, call))?;
+                    return Ok(None);
+                }
+                let words = written
+                    .into_iter()
+                    .map(|argument| match argument {
+                        Written::Word(word) => word,
+                        Written::Expression(_) => unreachable!("checked above"),
+                    })
+                    .collect();
                 let arguments =
                     offset(raw, call) + arguments.start..offset(raw, call) + arguments.end;
                 Ok(Some(Call {
@@ -733,6 +780,51 @@ impl Builder {
 
     pub(crate) fn action(&mut self, index: usize, line: usize) {
         self.push(line, Op::Action(index));
+    }
+
+    /// An action with an int expression among its arguments; spans are in
+    /// `call`. Its words are checked when it runs, as they are only known then.
+    fn compose(
+        &mut self,
+        command: &str,
+        call: &str,
+        written: Vec<Written>,
+        line: usize,
+    ) -> Result<(), Fault> {
+        let mut arguments = Vec::with_capacity(written.len());
+        for argument in written {
+            arguments.push(match argument {
+                Written::Word(word) => Argument::Word(word),
+                Written::Expression(span) => {
+                    if command == "screenshot" {
+                        return Err(Fault::at("a screenshot path is quoted text", span));
+                    }
+                    let source = &call[span.clone()];
+                    let expr = expression::parse(source, |name| self.lookup(name))
+                        .map_err(|fault| fault.within(call, source))?;
+                    if expr.kind != Kind::Int {
+                        return Err(Fault::at(
+                            format!(
+                                "an action argument is quoted text, a number or an int \
+                                 expression; this is {}",
+                                expr.kind
+                            ),
+                            span,
+                        ));
+                    }
+                    Argument::Number(expr)
+                }
+            });
+        }
+        self.used = true;
+        self.push(
+            line,
+            Op::Compose {
+                command: command.to_owned(),
+                arguments,
+            },
+        );
+        Ok(())
     }
 
     /// Close every open block, as the end of the source or of a function
@@ -1212,8 +1304,9 @@ impl Builder {
 }
 
 /// The words of an action call, from its opening parenthesis; spans in `call`.
-/// Each argument is one literal: a number as written, or quoted text.
-fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), Fault> {
+/// Each argument is a literal, a number as written or quoted text, or an
+/// int expression, such as `261 + i`, that the call puts together when it runs.
+fn arguments(command: &str, call: &str) -> Result<(Vec<Written>, Range<usize>), Fault> {
     let free = crate::FREE_TEXT.contains(&command);
     let inner_end = call.rfind(')').ok_or_else(|| {
         Fault::at(
@@ -1230,7 +1323,7 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), F
         ));
     }
     let inside = 1..inner_end;
-    let mut words = Vec::new();
+    let mut written = Vec::new();
     let mut rest = &call[1..inner_end];
     let mut expect_argument = false;
     loop {
@@ -1245,7 +1338,7 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), F
             }
             break;
         };
-        let (word, width) = if matches!(first, '"' | '\'') {
+        let (argument, width) = if matches!(first, '"' | '\'') {
             let (text, width) = expression::text_literal(&rest[1..], first, usize::MAX)
                 .map_err(|(message, end)| Fault::at(message, start..start + 1 + end))?;
             if text.chars().any(char::is_control) {
@@ -1257,36 +1350,37 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), F
             // A canonical skill name can contain spaces (such as 1H Blunt).
             // Only this target's second argument takes that literal as a name.
             let skill_name = command == "click"
-                && words.len() == 1
-                && words
-                    .first()
-                    .is_some_and(|word: &String| word == "training_skill");
+                && written.len() == 1
+                && matches!(written.first(), Some(Written::Word(word)) if word == "training_skill");
             if !free && !skill_name && (text.is_empty() || text.chars().any(char::is_whitespace)) {
                 return Err(Fault::at(
                     format!("each argument of {command} is one word; split it into arguments"),
                     start..start + 1 + width,
                 ));
             }
-            (text, 1 + width)
+            (Written::Word(text), 1 + width)
         } else {
-            let width = rest
-                .find(|ch: char| ch == ',' || ch.is_whitespace())
-                .unwrap_or(rest.len());
-            let token = &rest[..width];
+            let width = unquoted(rest);
+            let token = rest[..width].trim_end();
             let drop_choice =
                 command == "with_drops" && matches!(token, "True" | "False" | "true" | "false");
-            if !number(token) && !drop_choice {
+            if number(token) || drop_choice {
+                (Written::Word(token.to_owned()), width)
+            } else if free {
                 return Err(Fault::at(
-                    "action arguments are literals: quote text, such as \"I\"",
-                    start..start + width,
+                    format!("{command} takes quoted text, such as \"done\""),
+                    start..start + token.len(),
                 ));
+            } else {
+                (Written::Expression(start..start + token.len()), width)
             }
-            (token.to_owned(), width)
         };
-        if free {
-            words.extend(word.split_whitespace().map(str::to_owned));
-        } else {
-            words.push(word);
+        match argument {
+            Written::Word(word) if free => written.extend(
+                word.split_whitespace()
+                    .map(|word| Written::Word(word.to_owned())),
+            ),
+            argument => written.push(argument),
         }
         rest = rest[width..].trim_start();
         expect_argument = false;
@@ -1301,7 +1395,36 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<String>, Range<usize>), F
             ));
         }
     }
-    Ok((words, inside))
+    Ok((written, inside))
+}
+
+/// The bytes of an unquoted argument: up to the next comma outside quotes
+/// and parentheses, or the end.
+fn unquoted(rest: &str) -> usize {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (index, ch) in rest.char_indices() {
+        if let Some(mark) = quote {
+            if std::mem::take(&mut escaped) {
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == mark {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return index,
+            _ => (),
+        }
+    }
+    rest.len()
 }
 
 /// A function call's arguments, from its opening parenthesis at `open` in

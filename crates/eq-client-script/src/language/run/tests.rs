@@ -313,3 +313,107 @@ fn a_longer_length_keeps_the_action_pace() {
         assert!(!run.paced(start + ACTION_INTERVAL));
     }
 }
+
+/// Runs a program to its end with these field values: its steps, in order.
+fn steps_reading(source: &str, read: &impl Fn(Field) -> Value) -> Result<Vec<Step>, String> {
+    let program = Program::parse(source, Path::new(".")).unwrap();
+    let (_, actions, code) = program.into_parts();
+    let mut run = Run::new(code.expect("a structured program"), actions);
+    let mut status = RunStatus {
+        flow: Some(FlowStatus::default()),
+        ..RunStatus::default()
+    };
+    let mut steps = Vec::new();
+    let mut now = Duration::ZERO;
+    while !run.done() {
+        now += Duration::from_secs(1);
+        if let Tick::Action(queued) = run.execute(read, &mut status, now)? {
+            steps.push(queued.step);
+        }
+    }
+    Ok(steps)
+}
+
+fn steps(source: &str) -> Result<Vec<Step>, String> {
+    steps_reading(source, &|_| Value::Unknown)
+}
+
+#[test]
+fn action_arguments_can_be_int_expressions_put_together_when_they_run() {
+    use crate::ClickTarget;
+    let slots = |steps: Vec<Step>| {
+        steps
+            .into_iter()
+            .map(|step| match step {
+                Step::Click(ClickTarget::Slot(slot)) => slot,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    // One gem from bag 1 cell 5 into each of bag 2's cells 1 to 3.
+    let source = "for i in range(3):\n    click(\"bag\", 2, i + 1)\n";
+    assert_eq!(slots(steps(source).unwrap()), [261, 262, 263]);
+    let source = "first: int = 251\nclick(\"slot\", first + 4)\nclick(\"pack\", 8)\n";
+    assert_eq!(slots(steps(source).unwrap()), [255, 29]);
+    // A function's parameter, and a modified click.
+    let source = "def take(cell: int):\n    click_with(\"ctrl\", \"bag\", 1, cell)\ntake(5)\n";
+    assert!(matches!(
+        &steps(source).unwrap()[..],
+        [Step::ClickWith {
+            target: ClickTarget::Slot(255),
+            right: false,
+            ..
+        }]
+    ));
+    // Checked when it runs: a number out of range stops the run on its line.
+    let error = steps("n: int = 11\nclick(\"bag\", 1, n)\n").unwrap_err();
+    assert_eq!(
+        error,
+        "click(bag, 1, 11): a bag cell number runs from 1 to 10"
+    );
+    // A value the client doesn't show yet is no number.
+    let error = steps("click(\"bag\", 1, player.level)\n").unwrap_err();
+    assert_eq!(error, "an argument of click is unknown");
+    // A composed action counts as an action: paced, and under the cap.
+    let source = "for _ in range(3):\n    wait(1 + 1)\n";
+    assert_eq!(steps(source).unwrap().len(), 3);
+}
+
+#[test]
+fn inventory_readings_take_place_numbers_from_expressions() {
+    use crate::language::Place;
+    let read = |field: Field| match field {
+        Field::ItemCount(Place {
+            pack: 0,
+            cell: Some(4),
+        }) => Value::Int(20),
+        Field::ItemName(Place {
+            pack: 0,
+            cell: Some(4),
+        }) => Value::Text("Bloodstone".into()),
+        Field::ItemName(_) => Value::Text("".into()),
+        Field::IsBag(pack) => Value::Bool(pack < 2),
+        Field::BagSize(pack) if pack < 2 => Value::Int(8),
+        Field::BagOpen(_) => Value::Bool(true),
+        Field::ItemCount(_) | Field::BagSize(_) | Field::CursorCount => Value::Int(0),
+        _ => Value::Unknown,
+    };
+    // Fill each empty cell of bag 2 with one gem from bag 1 cell 5.
+    let source = r#"
+if is_bag(2) and bag_open(1) and bag_open(2) and cursor.count == 0:
+    for i in range(bag_size(2)):
+        if item_count(2, i + 1) == 0 and item_name(1, 5) == "Bloodstone":
+            click_with("ctrl", "bag", 1, 5)
+            click("bag", 2, i + 1)
+if not is_bag(3) and item_name(3) == "" and item_count(3) == 0:
+    report("pack 3 is empty")
+"#;
+    let steps = steps_reading(source, &read).unwrap();
+    assert_eq!(steps.len(), 17);
+    assert_eq!(steps.last(), Some(&Step::Report("pack 3 is empty".into())));
+    // A number out of range is a run error; an unknown one reads unknown.
+    let error = steps_reading("n: int = 0\nif is_bag(n):\n    pass\n", &read).unwrap_err();
+    assert_eq!(error, "a pack number runs from 1 to 8");
+    let source = "if not known(item_count(1, player.level)):\n    report(\"unknown\")\n";
+    assert_eq!(reports(source).unwrap(), ["unknown"]);
+}
