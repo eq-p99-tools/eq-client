@@ -11,6 +11,7 @@ use super::{
     clippy::struct_excessive_bools,
     reason = "each is one independent fact of the frame"
 )]
+#[derive(Clone, Copy)]
 pub(super) struct Entered {
     /// The melee positioning option is on, so its trace lines are written.
     pub trace_melee: bool,
