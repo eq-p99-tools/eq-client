@@ -539,3 +539,109 @@ fn a_rider_is_carried_with_its_boat_between_reports() {
         "{left:?} then {still:?}"
     );
 }
+
+/// A standing jump as a second client saw it on the local server on 12-01
+/// (reported 3.2 over the floor rising 26.2 a second, 0.3 s later 4.3 over
+/// it falling 14.1 a second, and on the floor 0.82 s after that), drawn at
+/// 60 frames a second for a spawn in this fly mode: how far over the floor
+/// its soles are drawn each frame.
+fn watched_jump(fly_mode: eq_client_core::outfit::FlyMode) -> Vec<f32> {
+    use eq_client_core::{WorldEvent, WorldPosition};
+    use std::time::Duration;
+    let corner = |x: f32, z: f32| [x, 0.0, z];
+    let floor = eq_client_core::movement::CollisionWorld::new([
+        [
+            corner(-50.0, -50.0),
+            corner(50.0, 50.0),
+            corner(50.0, -50.0),
+        ],
+        [
+            corner(-50.0, -50.0),
+            corner(-50.0, 50.0),
+            corner(50.0, 50.0),
+        ],
+    ])
+    .unwrap();
+    let mut jumper = testing::pet(5, 0);
+    jumper.pet_owner = None;
+    jumper.kind = SpawnKind::Player;
+    jumper.race = 1;
+    jumper.size = 6.0;
+    jumper.appearance.fly_mode = fly_mode;
+    let feet = eq_client_core::drawn_feet_offset(jumper.size * 0.2);
+    jumper.position.z = feet;
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::spawns(&mut online, vec![jumper]);
+    let mut app = App::new();
+    app.insert_resource(online)
+        .insert_resource(super::super::Collision(Some(floor)))
+        .insert_resource(crate::ViewerSettings(crate::ViewerConfig::default()))
+        .init_resource::<Time>()
+        .add_systems(Update, interpolate);
+    let entity = app
+        .world_mut()
+        .spawn((RemoteEntity::new(5, Some(feet), 6.0), Transform::default()))
+        .id();
+    let mut reports = [
+        (30_u16, 3.2_f32, 26.2_f32),
+        (48, 4.3, -14.1),
+        (97, 0.0, 0.0),
+    ]
+    .into_iter()
+    .peekable();
+    let mut heights = Vec::new();
+    for frame in 0..120_u16 {
+        if let Some((_, height, speed)) = reports.next_if(|report| report.0 == frame) {
+            testing::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Position {
+                    spawn_id: 5,
+                    position: WorldPosition {
+                        z: feet + height,
+                        ..WorldPosition::default()
+                    },
+                    velocity: [0.0, 0.0, speed],
+                    forward: 0.0,
+                }],
+            );
+        }
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(1.0 / 60.0));
+        app.update();
+        heights.push(app.world().get::<Transform>(entity).unwrap().translation.y - feet);
+    }
+    heights
+}
+
+#[test]
+fn another_players_jump_is_drawn_up_and_down_between_its_reports() {
+    use eq_client_core::outfit::FlyMode;
+    let heights = watched_jump(FlyMode::Off);
+    assert!(heights[..30].iter().all(|height| height.abs() < 1e-3));
+    // After the first report in the air it goes on up and over, and is
+    // not back on the floor when the second comes.
+    let up = &heights[36..48];
+    let top = up.iter().copied().fold(0.0_f32, f32::max);
+    assert!(top > 4.5 && top < 6.5, "{up:?}");
+    assert!(up.iter().all(|height| *height > 3.0), "{up:?}");
+    // After the second it comes down onto the floor and stands there, so
+    // the report from the floor has nothing to move.
+    let down = &heights[54..];
+    assert!(
+        down.windows(2).all(|pair| pair[1] <= pair[0] + 1e-4),
+        "{down:?}"
+    );
+    assert!(
+        heights[66..].iter().all(|height| height.abs() < 1e-3),
+        "{down:?}"
+    );
+    // One the server keeps out of gravity is drawn as before: it hangs
+    // where the second report put it until the next.
+    let hung = watched_jump(FlyMode::Levitating);
+    assert!(
+        hung[60..97].iter().all(|height| (height - 4.3).abs() < 0.3),
+        "{hung:?}"
+    );
+}

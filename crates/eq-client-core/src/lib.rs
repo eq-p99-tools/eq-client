@@ -411,7 +411,8 @@ pub struct DrawnSoles {
 /// ledge under gravity, a little behind the floor going down, and with no
 /// floor under it falls until the next report, or until it passes under the
 /// zone and is put back on its top surface ([`UnderworldReturn`]). Read for Titanium (Decompile
-/// R-z, 11-01: the gravity path 0x4850a0, the landing check 0x48b6c5 and
+/// R-z, 11-01, and the 12-01 read: the gravity in the motion step 0x4bfe0f,
+/// which R-z took for 0x4850a0, the spawn's constructor; the landing check 0x48b6c5 and
 /// the floor finder 0x48a0fc, which takes a face at any angle) and in part
 /// for `EQMac` (0x50ba07, 0x4b3a84, 0x4b479e). The reach up is read too:
 /// both programs sweep for the floor from the spawn's origin, its stand
@@ -429,10 +430,11 @@ pub struct DrawnSoles {
 /// program falls from a reported height. One reported further off the floor
 /// keeps its carried height (`soles`), as a flyer does, until a floor comes
 /// within that reach. The program leaves a levitating or flying spawn out of
-/// gravity by its movement mode, which this client doesn't read: until it
-/// does (checklist 6.337), this is the only way a flyer and a spawn reported
-/// in mid-air are told apart, and inferred, the stand height's reach down
-/// included. A P99 player running downhill is reported up to 1.4 over our
+/// gravity by its movement mode, which this client reads only for a
+/// report's own vertical speed ([`reported_soles`]): for a spawn reported
+/// with none, this is still the only way a flyer and a spawn reported in
+/// mid-air are told apart (checklist 6.337), and inferred, the stand
+/// height's reach down included. A P99 player running downhill is reported up to 1.4 over our
 /// floor at a 0.625 × size feet offset (pair 967 of the 11-01 sitting).
 #[must_use]
 pub fn carried_soles(
@@ -457,7 +459,33 @@ pub fn carried_soles(
             0.0
         };
         let speed = (speed - fall.gravity * steps) * fall.kept;
-        let below = (-speed * steps).max(0.0);
+        if speed > 0.0 {
+            // On its way up it leaves the floor under it. A ceiling over
+            // its origin stops it, a hair short, and leaves its speed for
+            // gravity to take; a floor that comes over its soles, under
+            // its origin, it lands on.
+            const HAIR: f32 = 0.001;
+            let origin = glam::Vec3::new(soles.x, height + stand, soles.z);
+            let rise = speed * steps;
+            let rise = world
+                .ray_distance(origin, glam::Vec3::Y, rise + HAIR)
+                .map_or(rise, |room| (room - HAIR).clamp(0.0, rise));
+            let height = height + rise;
+            let from = glam::Vec3::new(soles.x, height, soles.z);
+            return match world.nearest_ground(from, reach, 0.0) {
+                Some(floor) if floor > height && floor < height + stand => DrawnSoles {
+                    height: floor,
+                    spot,
+                    fall: Some(0.0),
+                },
+                _ => DrawnSoles {
+                    height,
+                    spot,
+                    fall: Some(speed),
+                },
+            };
+        }
+        let below = -speed * steps;
         let from = glam::Vec3::new(soles.x, height, soles.z);
         if let Some(floor) = world.nearest_ground(from, reach, below) {
             return DrawnSoles {
@@ -480,18 +508,77 @@ pub fn carried_soles(
             fall: Some(speed),
         };
     }
+    reported_soles(world, soles, stand, 0.0)
+}
+
+/// Where a remote model's soles are drawn as a report puts them, or while no
+/// floor has come within its stand height since ([`carried_soles`], which
+/// carries them on from here). `rise` is the vertical speed the report gave
+/// the spawn, in units a 50 ms step, upward positive: 0 for one the server
+/// keeps out of gravity (any fly mode but off) or reported with none.
+///
+/// A report sets a spawn's speed outright, its vertical speed too (TAKP
+/// read R1 (b); Titanium: the decoder 0x465304 writes the same field the
+/// motion step 0x4bfe0f takes gravity from, read 12-01). That step runs
+/// once a frame for every spawn with gravity on, which is every spawn in
+/// move mode 0: its vertical speed loses the zone's gravity × the frame's
+/// 50 ms spans, keeps 0.99 of itself once a call, and moves the height by
+/// itself × the spans; the landing check 0x48b6c5 stops it and stands it
+/// on the floor only when its feet are under the floor, so one on a floor
+/// with a speed upward leaves it. So a spawn reported in the air with a
+/// vertical speed of its own, as a jumping player is, goes on from the
+/// reported height at that speed: up, over and down onto the floor,
+/// however far under it the floor is ([`carried_soles`] carries it, with
+/// `fall.gravity` and `fall.kept`). Without it a jumper is drawn falling
+/// from rest at each report, or hanging at the report's height when the
+/// floor is more than its stand height under it.
+///
+/// The program's collision sweep (0x48acef) stops a spawn's rise at a
+/// ceiling and leaves its speed for gravity; [`carried_soles`] casts a ray
+/// up from its origin for that, so a head can still enter a ceiling by its
+/// height over the origin. Left out: the program stops the speed of a
+/// spawn held in place for three calls, and of a player's spawn in
+/// animation 0x19 or 0x25 with a speed between 0 and 1. Ours: one reported
+/// under the floor within its stand height is stood on the floor at once,
+/// as before, and keeps a speed upward, where the program would stop it if
+/// its first move left its feet under the floor; our floor is not the
+/// program's to the hair.
+///
+/// One whose origin is in water or lava keeps the rule it had, since the
+/// program's water takes most of a vertical speed each call (0.2 or 0.15
+/// kept) and this client carries no remote spawn through a liquid yet.
+#[must_use]
+pub fn reported_soles(
+    world: &movement::CollisionWorld,
+    soles: glam::Vec3,
+    stand: f32,
+    rise: f32,
+) -> DrawnSoles {
+    let reach = stand;
+    let spot = glam::Vec2::new(soles.x, soles.z);
+    // Exactly zero is what a report with no vertical motion sends.
+    #[allow(clippy::float_cmp)]
+    let rising =
+        rise.is_finite() && rise != 0.0 && world.liquid_at(soles + glam::Vec3::Y * stand).is_none();
+    let rise = if rising { rise } else { 0.0 };
     match world.ground(soles, reach, reach) {
-        // A floor above the soles, or at them, it stands on at once.
+        // A floor above the soles, or at them, it stands on at once, and
+        // leaves if it is on its way up.
         Some(floor) if floor >= soles.y => DrawnSoles {
             height: floor,
             spot,
-            fall: Some(0.0),
+            fall: Some(rise.max(0.0)),
         },
-        // One under them it falls onto from there.
+        // One under them it falls onto from there, or rises from there.
         Some(_) => DrawnSoles {
             height: soles.y,
             spot,
-            fall: Some(0.0),
+            fall: Some(rise),
+        },
+        None if rising => DrawnSoles {
+            height: soles.y,
+            spot,
+            fall: Some(rise),
         },
         None => DrawnSoles {
             height: soles.y,

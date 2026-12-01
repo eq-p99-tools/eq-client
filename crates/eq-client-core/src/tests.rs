@@ -319,6 +319,186 @@ fn a_carried_flyer_stays_at_its_reported_height() {
     );
 }
 
+/// A jumper's soles over a flat floor at height 0, drawn at 60 frames a
+/// second from reports of (frame, height over the floor, vertical speed in
+/// units a second), for `frames`: the height drawn each frame, and at each
+/// report how far the report moved it from where it was drawn.
+fn jumper(reports: &[(u16, f32, f32)], frames: u16) -> (Vec<f32>, Vec<f32>) {
+    let world = ramp(0.0);
+    let stand = 3.75;
+    let mut drawn: Option<super::DrawnSoles> = None;
+    let mut reports = reports.iter().copied().peekable();
+    let (mut heights, mut moved) = (Vec::new(), Vec::new());
+    for frame in 0..frames {
+        let next = if let Some((_, height, speed)) = reports.next_if(|report| report.0 == frame) {
+            moved.push(height - drawn.map_or(height, |drawn| drawn.height));
+            super::reported_soles(&world, glam::Vec3::Y * height, stand, speed * 0.05)
+        } else {
+            let soles = glam::Vec3::Y * drawn.unwrap().height;
+            super::carried_soles(&world, drawn, soles, stand, FALL, 1.0 / 3.0)
+        };
+        heights.push(next.height);
+        drawn = Some(next);
+    }
+    (heights, moved)
+}
+
+#[test]
+fn a_jumper_reported_in_the_air_goes_up_and_comes_down_between_its_reports() {
+    // A standing jump as a second client saw it on the local server on
+    // 12-01: on the floor, then 3.2 over it rising 26.2 a second, 0.3 s
+    // (18 frames) later 4.3 over it falling 14.1 a second, and on the
+    // floor again 0.82 s after that. Drawn from rest at each report it
+    // fell to the floor after the first, was put back 4.45 up by the
+    // second and hung there until the third put it down.
+    let reports = [
+        (0, 0.0, 0.0),
+        (30, 3.2, 26.2),
+        (48, 4.3, -14.1),
+        (97, 0.0, 0.0),
+    ];
+    let (heights, moved) = jumper(&reports, 120);
+    // After the first report in the air it goes on up, over the top and
+    // down, and is never back on the floor before the second.
+    let rising = &heights[30..48];
+    let top = rising.iter().copied().fold(0.0_f32, f32::max);
+    assert!(top > 4.5 && top < 6.5, "{rising:?}");
+    assert!(rising.iter().all(|height| *height > 3.0), "{rising:?}");
+    // So the second report moves it about a unit, where it moved it 4.45.
+    assert!(moved[2].abs() < 1.5, "{moved:?}");
+    // From there it falls at the speed reported, onto the floor, where
+    // the last report finds it.
+    let falling = &heights[48..97];
+    assert!(
+        falling.windows(2).all(|pair| pair[1] <= pair[0]),
+        "{falling:?}"
+    );
+    let landed = falling
+        .iter()
+        .position(|height| height.abs() < 1e-3)
+        .unwrap();
+    assert!(landed > 6 && landed < 15, "{landed}: {falling:?}");
+    assert!(moved[3].abs() < 1e-3, "{moved:?}");
+    assert!(heights[97..].iter().all(|height| height.abs() < 1e-3));
+}
+
+#[test]
+fn a_spawn_reported_leaving_the_floor_leaves_it() {
+    // Reported on the floor at the player's own launch speed, 2.2275 a
+    // step, and not again: it goes up about a jump's height and comes back
+    // down in about a jump's time.
+    let (heights, _) = jumper(&[(0, 0.0, 2.2275 * 20.0)], 60);
+    let top = heights.iter().copied().fold(0.0_f32, f32::max);
+    assert!(top > 5.0 && top < 6.5, "{top}: {heights:?}");
+    let down = 1 + heights[1..]
+        .iter()
+        .position(|height| height.abs() < 1e-3)
+        .unwrap();
+    assert!(down > 28 && down < 38, "{down}: {heights:?}");
+    assert!(heights[down..].iter().all(|height| height.abs() < 1e-3));
+    // One reported a little under the floor stands on it, and leaves from
+    // there if it is going up.
+    let world = ramp(0.0);
+    let under = glam::Vec3::Y * -0.5;
+    let up = super::reported_soles(&world, under, 3.75, 1.0);
+    assert_eq!((up.height, up.fall), (0.0, Some(1.0)));
+    let down = super::reported_soles(&world, under, 3.75, -1.0);
+    assert_eq!((down.height, down.fall), (0.0, Some(0.0)));
+}
+
+#[test]
+fn a_jumper_under_a_floor_above_is_stopped_by_it_and_comes_back_down() {
+    // A floor at 0 and a second one 8 over it, as thin as a face. A
+    // jumper reported 3.2 up rising 26.2 a second would rise to 5.2: its
+    // origin, 3.75 over its soles, is stopped under the upper floor, and
+    // it is not stood on that floor as one whose soles came under a step
+    // would be.
+    let level = |y: f32| {
+        [
+            [[-50.0, y, -50.0], [50.0, y, 50.0], [50.0, y, -50.0]],
+            [[-50.0, y, -50.0], [-50.0, y, 50.0], [50.0, y, 50.0]],
+        ]
+    };
+    let world =
+        crate::movement::CollisionWorld::new(level(0.0).into_iter().chain(level(8.0))).unwrap();
+    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 3.2, 3.75, 26.2 * 0.05);
+    let mut top = drawn.height;
+    for _ in 0..60 {
+        let soles = glam::Vec3::Y * drawn.height;
+        drawn = super::carried_soles(&world, Some(drawn), soles, 3.75, FALL, 1.0 / 3.0);
+        top = top.max(drawn.height);
+    }
+    assert!(top > 4.2 && top < 4.25, "{top}");
+    assert!(
+        drawn.height.abs() < 1e-3 && drawn.fall == Some(0.0),
+        "{drawn:?}"
+    );
+}
+
+#[test]
+fn a_runner_reported_climbing_with_its_slope_keeps_to_the_floor() {
+    // A runner going up a ramp at 30 a second, reported every 0.3 s on
+    // the floor with the ramp's own rise as its vertical speed: it is
+    // drawn on the ramp, not hopping at each report.
+    for grade in [0.1_f32, 0.45, 1.0] {
+        let world = ramp(grade);
+        let mut drawn: Option<super::DrawnSoles> = None;
+        for frame in 0..180_u16 {
+            let x = f32::from(frame) * 0.5;
+            let floor = grade * x;
+            let soles = |height: f32| {
+                glam::Vec3::from_array(super::render_position(super::WorldPosition {
+                    x,
+                    y: 0.0,
+                    z: height,
+                    heading: 0.0,
+                }))
+            };
+            let next = if frame % 18 == 0 {
+                super::reported_soles(&world, soles(floor), 3.75, grade * 30.0 * 0.05)
+            } else {
+                let at = soles(drawn.unwrap().height);
+                super::carried_soles(&world, drawn, at, 3.75, FALL, 1.0 / 3.0)
+            };
+            assert!(
+                (next.height - floor).abs() < 0.01,
+                "grade {grade}, frame {frame}: {next:?} over {floor}"
+            );
+            drawn = Some(next);
+        }
+    }
+}
+
+struct Sea;
+impl crate::movement::Liquids for Sea {
+    fn liquid_at(&self, point: glam::Vec3) -> Option<crate::movement::Liquid> {
+        (point.y < 20.0).then_some(crate::movement::Liquid::Water)
+    }
+    fn passes_through(&self, _: glam::Vec3, _: glam::Vec3, _: crate::movement::Liquid) -> bool {
+        false
+    }
+    fn within(&self, _: glam::Vec3, _: glam::Vec3) -> Option<Box<dyn crate::movement::Liquids>> {
+        Some(Box::new(Self))
+    }
+}
+
+#[test]
+fn a_swimmer_reported_going_up_is_not_thrown_as_a_jumper_is() {
+    // Gravity does not take a swimmer, so one reported in water with a
+    // vertical speed keeps the rule it had: in mid-water it stays at its
+    // carried height.
+    let world = ramp(0.0).with_liquids(Sea);
+    let soles = glam::Vec3::Y * 9.0;
+    let wet = super::reported_soles(&world, soles, 3.75, 1.3);
+    assert_eq!((wet.height, wet.fall), (9.0, None));
+    // Over the water the same report is a jumper's.
+    let dry = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, 1.3);
+    assert_eq!((dry.height, dry.fall), (30.0, Some(1.3)));
+    // And one reported with no vertical speed hangs there as before.
+    let still = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, 0.0);
+    assert_eq!((still.height, still.fall), (30.0, None));
+}
+
 /// Spawn 119 of the 11-01 local `EQEmu` look, carried from a report
 /// along its heading at its walk for one of its two long gaps, at 60
 /// frames a second, over the floor Live's floor run found under its
