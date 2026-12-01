@@ -7,7 +7,12 @@
 //! Each decision takes plain facts and
 //! returns a verdict, so the renderer's input system gathers the facts and
 //! applies the result, and the rules are tested here without a renderer.
-use crate::{PostureState, movement::LiquidContact, world::ClientWorld};
+use crate::{
+    PostureState,
+    movement::{AirborneController, CollisionWorld, LiquidContact, VerticalPhysics},
+    world::ClientWorld,
+};
+use glam::Vec3;
 
 /// Whether a movement frame runs, decided before any key is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1747,6 +1752,176 @@ pub const fn combines_diagonal(facts: DiagonalFacts) -> bool {
         && !facts.key_facing_behind
         && !facts.mouse_yaw
         && facts.supported
+}
+
+/// Whether feet at rest are in the air: no floor under them within the
+/// generation's ground tolerance, so they fall. The programs' on-ground test
+/// takes feet up to 0.5 + 0.001 over a floor as on it (R-s: Titanium
+/// 0x48a2f4, Mac-era 0x50ba07); past it a body at rest falls, as a rider
+/// a `#goto` left 1.9 over a ship's deck does (6.648). A client with no
+/// read physics keeps the grounded step's 2.
+#[must_use]
+pub fn unsupported(world: &CollisionWorld, feet: Vec3, tolerance: f32) -> bool {
+    world.support(feet).is_none() && world.ground(feet, 0.01, tolerance).is_none()
+}
+
+/// What [`airborne`] decides from, apart from the body and the world.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AirborneFacts {
+    /// The server holds the player in place.
+    pub placement_blocked: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The lift under the feet sinks away from them.
+    pub sinking: bool,
+}
+
+/// Whether the body is in the air this frame, so that the frame runs with
+/// no key held: a jump or fall keeps going after the keys are released, and
+/// a player who may fall starts to where no ground is under them, as the
+/// server can leave them after a move it makes. A body that does not fall
+/// here (no controller) is never in the air. The world is asked only for a
+/// body at rest on a lift that holds: one already rising or falling, or on
+/// a lift that sinks, is in the air whatever is under it.
+#[must_use]
+pub fn airborne(
+    facts: AirborneFacts,
+    body: Option<&AirborneController>,
+    world: &CollisionWorld,
+    feet: Vec3,
+    tolerance: f32,
+) -> bool {
+    !facts.placement_blocked
+        && !facts.flying
+        && !facts.swimming
+        && body.is_some_and(|body| {
+            body.velocity() != 0.0 || facts.sinking || unsupported(world, feet, tolerance)
+        })
+}
+
+/// What [`launches`] decides from, apart from the body and the world.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaunchFacts {
+    /// A jump is asked for this sample.
+    pub jump: bool,
+    /// The server holds the player in place.
+    pub placement_blocked: bool,
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The shoreline plans this sample.
+    pub shoreline: bool,
+}
+
+/// Whether this sample's jump takes off: one asked for, by a body that falls
+/// here and is free to move itself, from a floor it can launch from. Only
+/// such a launch may try to stand a ducked player. The floor is asked for
+/// last, and only for a jump nothing else rules out.
+#[must_use]
+pub fn launches(
+    facts: LaunchFacts,
+    body: Option<&AirborneController>,
+    world: &CollisionWorld,
+    feet: Vec3,
+    (physics, height): (VerticalPhysics, f32),
+) -> bool {
+    facts.jump
+        && !facts.placement_blocked
+        && !facts.flying
+        && !facts.swimming
+        && !facts.shoreline
+        && body.is_some_and(|body| body.can_launch(world, feet, physics, height))
+}
+
+/// What [`arms_auto_duck`] decides from.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoDuckFacts {
+    /// The player lets the client duck for them.
+    pub allowed: bool,
+    /// The sample's endpoint was refused for want of headroom.
+    pub refused: bool,
+    /// The sample launched a jump.
+    pub jumped: bool,
+    /// The sample moves the body along the ground.
+    pub moves: bool,
+    /// The installed client tries the step ducked before it ducks.
+    pub tests_step: bool,
+    /// The player is ducking already.
+    pub ducking: bool,
+}
+
+/// Whether a sample refused for headroom starts the automatic duck. A jump,
+/// a sample that moves nowhere, a client that does not try the step first
+/// and a player ducking already go straight on. Otherwise the same step is
+/// tried ducked (`duck_step_passes`), so a pointless duck at a wall arms
+/// nothing. That trial is run only when everything else leaves it to decide.
+#[must_use]
+pub fn arms_auto_duck(facts: AutoDuckFacts, duck_step_passes: impl FnOnce() -> bool) -> bool {
+    facts.allowed
+        && facts.refused
+        && (facts.jumped
+            || !facts.moves
+            || !facts.tests_step
+            || facts.ducking
+            || duck_step_passes())
+}
+
+/// What [`script_drop_refusal`] decides from, apart from the body.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the frame"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptDropFacts {
+    /// The player flies.
+    pub flying: bool,
+    /// The player swims.
+    pub swimming: bool,
+    /// The server holds the player in place.
+    pub placement_blocked: bool,
+    /// The sample moves the body along the ground.
+    pub moves: bool,
+    /// The installed physics steer a body in the air.
+    pub steers_in_air: bool,
+}
+
+/// Why a running script's step is refused for the drop it would take, or
+/// None where it goes ahead. Only a step that moves a body the script can
+/// still steer is forecast: one on the ground, or in the air where the
+/// physics steer there. `policy` is the script's own, whether it allows a
+/// costly drop, and None when no script moves the player; `forecast` takes
+/// it and is run only for such a step.
+#[must_use]
+pub fn script_drop_refusal<Reason>(
+    facts: ScriptDropFacts,
+    body: Option<&AirborneController>,
+    policy: Option<bool>,
+    forecast: impl FnOnce(bool) -> Result<(), Reason>,
+) -> Option<Reason> {
+    if facts.flying
+        || facts.swimming
+        || facts.placement_blocked
+        || !facts.moves
+        || !body.is_none_or(|body| body.peak().is_none() || facts.steers_in_air)
+    {
+        return None;
+    }
+    forecast(policy?).err()
 }
 
 #[cfg(test)]

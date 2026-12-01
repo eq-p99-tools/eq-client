@@ -2471,3 +2471,349 @@ fn a_diagonal_combines_on_settled_ground_standing_or_ducked_where_ducked_move() 
         assert!(!combines_diagonal(facts), "{facts:?}");
     }
 }
+
+/// A flat floor at height `y`, forty units on a side.
+fn floor(y: f32) -> CollisionWorld {
+    CollisionWorld::new([
+        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
+        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
+    ])
+    .unwrap()
+}
+
+/// A body that has just left the floor of `world` in a jump.
+fn rising(world: &CollisionWorld) -> AirborneController {
+    let mut body = AirborneController::default();
+    body.step(
+        world,
+        Vec3::ZERO,
+        crate::movement::PROVISIONAL_PHYSICS,
+        crate::movement::MotionStep {
+            horizontal: Vec3::ZERO,
+            jump: true,
+            seconds: 0.05,
+            height: 6.0,
+        },
+    );
+    assert!(body.velocity() > 0.0 && body.peak().is_some());
+    body
+}
+
+const A_FALLING_BODY: AirborneFacts = AirborneFacts {
+    placement_blocked: false,
+    flying: false,
+    swimming: false,
+    sinking: false,
+};
+
+#[test]
+fn feet_past_the_ground_tolerance_over_a_floor_are_unsupported() {
+    let world = floor(0.0);
+    assert!(!unsupported(&world, Vec3::ZERO, 0.501));
+    assert!(!unsupported(&world, Vec3::new(0.0, 0.4, 0.0), 0.501));
+    assert!(unsupported(&world, Vec3::new(0.0, 1.9, 0.0), 0.501));
+    // The tolerance is the caller's: the same feet stand under a wider one.
+    assert!(!unsupported(&world, Vec3::new(0.0, 1.9, 0.0), 2.0));
+}
+
+#[test]
+fn a_body_at_rest_is_in_the_air_only_where_nothing_holds_it() {
+    let world = floor(0.0);
+    let resting = AirborneController::default();
+    let high = Vec3::new(0.0, 5.0, 0.0);
+    assert!(!airborne(
+        A_FALLING_BODY,
+        Some(&resting),
+        &world,
+        Vec3::ZERO,
+        0.501
+    ));
+    assert!(airborne(
+        A_FALLING_BODY,
+        Some(&resting),
+        &world,
+        high,
+        0.501
+    ));
+    // A body that does not fall here is never in the air.
+    assert!(!airborne(A_FALLING_BODY, None, &world, high, 0.501));
+}
+
+#[test]
+fn a_moving_body_or_a_sinking_lift_is_in_the_air_over_any_floor() {
+    let world = floor(0.0);
+    let resting = AirborneController::default();
+    assert!(airborne(
+        A_FALLING_BODY,
+        Some(&rising(&world)),
+        &world,
+        Vec3::ZERO,
+        0.501
+    ));
+    assert!(airborne(
+        AirborneFacts {
+            sinking: true,
+            ..A_FALLING_BODY
+        },
+        Some(&resting),
+        &world,
+        Vec3::ZERO,
+        0.501
+    ));
+}
+
+#[test]
+fn a_held_flying_or_swimming_body_is_not_in_the_air() {
+    let world = floor(0.0);
+    let body = rising(&world);
+    let high = Vec3::new(0.0, 5.0, 0.0);
+    for facts in [
+        AirborneFacts {
+            placement_blocked: true,
+            sinking: true,
+            ..A_FALLING_BODY
+        },
+        AirborneFacts {
+            flying: true,
+            sinking: true,
+            ..A_FALLING_BODY
+        },
+        AirborneFacts {
+            swimming: true,
+            sinking: true,
+            ..A_FALLING_BODY
+        },
+    ] {
+        assert!(
+            !airborne(facts, Some(&body), &world, high, 0.501),
+            "{facts:?}"
+        );
+    }
+}
+
+const A_JUMP: LaunchFacts = LaunchFacts {
+    jump: true,
+    placement_blocked: false,
+    flying: false,
+    swimming: false,
+    shoreline: false,
+};
+
+/// The physics and body height the launch tests jump with.
+const JUMPER: (VerticalPhysics, f32) = (crate::movement::PROVISIONAL_PHYSICS, 6.0);
+
+#[test]
+fn a_jump_takes_off_from_a_floor_under_a_body_free_to_move() {
+    let world = floor(0.0);
+    let resting = AirborneController::default();
+    assert!(launches(A_JUMP, Some(&resting), &world, Vec3::ZERO, JUMPER));
+    for facts in [
+        LaunchFacts {
+            jump: false,
+            ..A_JUMP
+        },
+        LaunchFacts {
+            placement_blocked: true,
+            ..A_JUMP
+        },
+        LaunchFacts {
+            flying: true,
+            ..A_JUMP
+        },
+        LaunchFacts {
+            swimming: true,
+            ..A_JUMP
+        },
+        LaunchFacts {
+            shoreline: true,
+            ..A_JUMP
+        },
+    ] {
+        assert!(
+            !launches(facts, Some(&resting), &world, Vec3::ZERO, JUMPER),
+            "{facts:?}"
+        );
+    }
+}
+
+#[test]
+fn no_jump_takes_off_in_the_air_or_from_a_body_that_does_not_fall() {
+    let world = floor(0.0);
+    let resting = AirborneController::default();
+    let high = Vec3::new(0.0, 5.0, 0.0);
+    assert!(!launches(A_JUMP, Some(&resting), &world, high, JUMPER));
+    assert!(!launches(
+        A_JUMP,
+        Some(&rising(&world)),
+        &world,
+        Vec3::ZERO,
+        JUMPER
+    ));
+    assert!(!launches(A_JUMP, None, &world, Vec3::ZERO, JUMPER));
+}
+
+/// A refused walking step by a standing player whose client tries the step
+/// ducked first: the one case the trial decides.
+const AT_A_LOW_BEAM: AutoDuckFacts = AutoDuckFacts {
+    allowed: true,
+    refused: true,
+    jumped: false,
+    moves: true,
+    tests_step: true,
+    ducking: false,
+};
+
+#[test]
+fn the_ducked_trial_decides_a_refused_walking_step() {
+    assert!(arms_auto_duck(AT_A_LOW_BEAM, || true));
+    assert!(!arms_auto_duck(AT_A_LOW_BEAM, || false));
+}
+
+#[test]
+fn the_duck_arms_without_the_trial_where_no_step_is_tried() {
+    for facts in [
+        AutoDuckFacts {
+            jumped: true,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            moves: false,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            tests_step: false,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            ducking: true,
+            ..AT_A_LOW_BEAM
+        },
+    ] {
+        assert!(
+            arms_auto_duck(facts, || unreachable!("the trial is not run")),
+            "{facts:?}"
+        );
+    }
+}
+
+#[test]
+fn nothing_arms_the_duck_when_it_is_off_or_the_step_was_not_refused() {
+    for facts in [
+        AutoDuckFacts {
+            allowed: false,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            refused: false,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            allowed: false,
+            jumped: true,
+            ..AT_A_LOW_BEAM
+        },
+        AutoDuckFacts {
+            refused: false,
+            ducking: true,
+            ..AT_A_LOW_BEAM
+        },
+    ] {
+        assert!(
+            !arms_auto_duck(facts, || unreachable!("the trial is not run")),
+            "{facts:?}"
+        );
+    }
+}
+
+const A_SCRIPTS_STEP: ScriptDropFacts = ScriptDropFacts {
+    flying: false,
+    swimming: false,
+    placement_blocked: false,
+    moves: true,
+    steers_in_air: false,
+};
+
+#[test]
+fn a_scripts_step_on_the_ground_is_refused_for_the_reason_the_forecast_gives() {
+    let resting = AirborneController::default();
+    for body in [None, Some(&resting)] {
+        assert_eq!(
+            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_| Err("a long fall")),
+            Some("a long fall")
+        );
+        assert_eq!(
+            script_drop_refusal(A_SCRIPTS_STEP, body, Some(false), |_| Ok::<(), &str>(())),
+            None
+        );
+    }
+}
+
+#[test]
+fn the_forecast_is_given_the_scripts_own_policy() {
+    for policy in [false, true] {
+        let mut given = None;
+        let refusal = script_drop_refusal(A_SCRIPTS_STEP, None, Some(policy), |allowed| {
+            given = Some(allowed);
+            Ok::<(), &str>(())
+        });
+        assert_eq!((refusal, given), (None, Some(policy)));
+    }
+}
+
+#[test]
+fn no_drop_is_forecast_where_no_script_steers_a_step_along_the_ground() {
+    let never = |_| -> Result<(), &str> { unreachable!("the forecast is not run") };
+    for facts in [
+        ScriptDropFacts {
+            flying: true,
+            ..A_SCRIPTS_STEP
+        },
+        ScriptDropFacts {
+            swimming: true,
+            ..A_SCRIPTS_STEP
+        },
+        ScriptDropFacts {
+            placement_blocked: true,
+            ..A_SCRIPTS_STEP
+        },
+        ScriptDropFacts {
+            moves: false,
+            ..A_SCRIPTS_STEP
+        },
+    ] {
+        assert_eq!(
+            script_drop_refusal(facts, None, Some(false), never),
+            None,
+            "{facts:?}"
+        );
+    }
+    // No script moves the player.
+    assert_eq!(script_drop_refusal(A_SCRIPTS_STEP, None, None, never), None);
+}
+
+#[test]
+fn a_body_in_the_air_is_forecast_only_where_the_physics_steer_there() {
+    let world = floor(0.0);
+    let body = rising(&world);
+    assert_eq!(
+        script_drop_refusal(
+            A_SCRIPTS_STEP,
+            Some(&body),
+            Some(false),
+            |_| -> Result<(), &str> { unreachable!("the forecast is not run") }
+        ),
+        None
+    );
+    assert_eq!(
+        script_drop_refusal(
+            ScriptDropFacts {
+                steers_in_air: true,
+                ..A_SCRIPTS_STEP
+            },
+            Some(&body),
+            Some(false),
+            |_| Err("a long fall")
+        ),
+        Some("a long fall")
+    );
+}
