@@ -1,33 +1,51 @@
 //! Bounded local requests. Receipts describe the executor, never server acceptance.
 use serde_json::Value;
 
-use super::super::ExpectedWorld;
 use super::runbook::{Definition, ResultUpdate};
+use crate::ExpectedWorld;
 
-pub(super) const VERSION: u64 = 1;
-pub(super) const MAX_REQUEST_BYTES: usize = 256 * 1024;
-pub(super) const MAX_MESSAGE_BYTES: usize = 1024;
+/// The protocol version every request and status names.
+pub const VERSION: u64 = 1;
+/// The largest request file taken.
+pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
+/// The longest diagnostic a status carries.
+pub const MAX_MESSAGE_BYTES: usize = 1024;
 
+/// One request: who it is for, its number and what it asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Envelope {
+pub struct Envelope {
+    /// The client instance it is for, as that client's status publishes it.
     pub instance: String,
+    /// The request's own number, never zero.
     pub id: u64,
+    /// What it asks.
     pub operation: Operation,
+    /// The world a started run must stay in, when the caller names one.
     pub expected_world: Option<ExpectedWorld>,
 }
 
+/// What a request asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Operation {
+pub enum Operation {
+    /// Run this source text.
     Start(String),
+    /// Stop the run this request started.
     Stop(u64),
+    /// Only publish status.
     Status,
+    /// Start a checklist.
     RunbookStart(Definition),
+    /// Report on one checklist item.
     RunbookResult(ResultUpdate),
+    /// Write the checklist this request started to its export file.
     RunbookExport(u64),
 }
 
 /// Only these fixed fields may enter the local execution boundary.
-pub(super) fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
+///
+/// # Errors
+/// What the request breaks, as its receipt says it.
+pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err("Request exceeds the 256 KiB limit");
     }
@@ -148,7 +166,8 @@ fn expected_world(value: &Value) -> Result<ExpectedWorld, &'static str> {
 }
 
 /// Truncate diagnostics at a UTF-8 boundary; source text is never a status field.
-pub(super) fn message(text: &str) -> String {
+#[must_use]
+pub fn message(text: &str) -> String {
     let mut end = text.len().min(MAX_MESSAGE_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;

@@ -15,6 +15,7 @@ bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"] }
 bevy_input = { version = "0.19.1", default-features = false, features = ["std", "keyboard", "smol_str"] }
 bevy_math = { version = "0.19.1", default-features = false, features = ["std"] }
 eq-client-core.workspace = true
+serde_json.workspace = true
 
 [features]
 # Counters and constructors the renderer's tests use.

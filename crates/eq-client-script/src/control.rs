@@ -1,0 +1,7 @@
+//! The local control exchange's parts that need no client: the bounded
+//! request protocol, the fixed files it is exchanged through, and the
+//! checklist a harness reports. The receiver that drives the executor from
+//! them is the renderer's.
+pub mod files;
+pub mod protocol;
+pub mod runbook;

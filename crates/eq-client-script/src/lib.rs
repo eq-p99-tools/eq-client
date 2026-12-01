@@ -11,6 +11,7 @@
 //! depends on `eq-client-core` and three small pieces of Bevy (keys, a
 //! vector and the resource and component derives) only. What clicks, types
 //! and walks is the renderer's executor.
+pub mod control;
 pub mod execution;
 pub mod language;
 pub mod length;
