@@ -361,7 +361,7 @@ fn ground(
         collision,
         spawned,
         viewing,
-        spells,
+        mounted,
         ..
     } = reads;
     let InputWrites {
@@ -414,13 +414,7 @@ fn ground(
                 physics,
                 eligible,
                 mouse_heading,
-                headroom: ground::Headroom::new(
-                    client,
-                    online.world(),
-                    body,
-                    crate::posture::on_mount(online.world(), spells.as_deref()),
-                    raised,
-                ),
+                headroom: ground::Headroom::new(client, online.world(), body, *mounted, raised),
             },
             intent,
         ) {

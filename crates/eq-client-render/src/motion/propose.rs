@@ -158,7 +158,7 @@ fn duck(
         online,
         auto_duck,
         auto_stand,
-        spells,
+        mounted,
         ..
     } = reads;
     let tests_duck_step = match client {
@@ -184,7 +184,7 @@ fn duck(
                 delta,
                 span,
                 previous_airborne.as_ref(),
-                crate::posture::on_mount(online.world(), spells.as_deref()),
+                *mounted,
             )
         },
     ) {

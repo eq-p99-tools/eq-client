@@ -224,7 +224,7 @@ fn build(reads: &InputReads, controls: &mut Controls, found: &Found, proposed: &
     };
     // The sample names the lift that carried the origin, or the one under
     // the landing; only the one under the landing carries the next pass.
-    let (support, under) = request_support(ride, world, lifts.as_deref(), landing);
+    let (support, under) = request_support(ride, world, *lifts, landing);
     let sample_state = frame::SampleStateFacts {
         placement_blocked,
         flying,
@@ -446,7 +446,9 @@ fn stand(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sen
     } = *found.before.placed;
     let Aim { span, .. } = *found.before.aimed;
     let world = found.launched.world(found.before.placed);
-    let InputReads { online, spells, .. } = reads;
+    let InputReads {
+        online, mounted, ..
+    } = reads;
     let InputWrites {
         outbox, controls, ..
     } = writes;
@@ -474,7 +476,7 @@ fn stand(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sen
         online.world(),
         world,
         body,
-        crate::posture::on_mount(online.world(), spells.as_deref()),
+        *mounted,
         *outbox,
         now,
         Some(position),

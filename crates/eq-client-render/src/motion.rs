@@ -1009,7 +1009,7 @@ impl Controls {
         scripted: ActSet,
         focused: bool,
         (yaw, heading): (f32, f32),
-        look: Option<&MouseLook>,
+        look: Option<&Look>,
     ) -> MotionInput {
         let focused = focused && !self.choices.stunned;
         let looking = look.filter(|look| focused && look.held);
@@ -2255,7 +2255,7 @@ fn swim_stroke(
     direction: Vec3,
     mode: MovementMode,
     keys: (&Keyboard, ActSet),
-    view: (Viewing, Option<&MouseLook>),
+    view: (Viewing, Option<&Look>),
     autorun: bool,
 ) -> (Vec3, bool) {
     match stroke_pitch(direction, mode, keys, view, autorun) {
@@ -2276,7 +2276,7 @@ fn stroke_pitch(
     direction: Vec3,
     mode: MovementMode,
     (keys, scripted): (&Keyboard, ActSet),
-    (camera, look): (Viewing, Option<&MouseLook>),
+    (camera, look): (Viewing, Option<&Look>),
     autorun: bool,
 ) -> Option<(f32, bool)> {
     let keys = keys.sampled();
@@ -2388,6 +2388,54 @@ impl<'a> Online<'a> {
         self.placement_revision
     }
 }
+
+/// What a frame sees of the mouse look: a right press over the world keeps
+/// the look until release, and left presses during it belong to movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Look {
+    /// The right button is held from a press over the world.
+    pub held: bool,
+    /// The left button is held from a press that belonged to this look.
+    pub left: bool,
+}
+
+impl Look {
+    const fn of(look: MouseLook) -> Self {
+        Self {
+            held: look.held,
+            left: look.left,
+        }
+    }
+}
+
+/// What a frame sees of the mouse's aim.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pointer {
+    /// Horizontal input owned by an attached online look this frame.
+    pub horizontal: Option<f32>,
+    /// A captured press starts this frame's look from the existing view.
+    pub acquired: bool,
+    /// Completed facing along the camera's horizontal sightline on
+    /// acquisition or drag.
+    pub heading: Option<f32>,
+    /// Focus, admission or exclusive input ownership changed.
+    pub interrupted: bool,
+}
+
+impl Pointer {
+    const fn of(aim: &MouseAim) -> Self {
+        Self {
+            horizontal: aim.horizontal,
+            acquired: aim.acquired,
+            heading: aim.heading,
+            interrupted: aim.interrupted,
+        }
+    }
+}
+
+/// The lifts a rider can be carried by: each one's centre and how far from
+/// it the program carries its riders ([`crate::doors::LiftReach`]).
+type LiftReach = std::collections::BTreeMap<u8, (Vec3, f32)>;
 
 /// What a frame sees of the keys: the movement keys through the key table,
 /// whether the game has the keyboard, and what a running script holds.
@@ -2538,6 +2586,7 @@ pub(super) struct Attack {
 /// from the engine once before the first phase. Its phases share one borrow
 /// of it, and what a phase works out may borrow from it for the rest of
 /// the frame.
+#[allow(clippy::struct_excessive_bools)] // Each is its own fact of the frame.
 pub(super) struct InputReads<'a> {
     keys: KeyFacts,
     /// The frame's length by the engine's clock. None where no clock runs.
@@ -2550,9 +2599,11 @@ pub(super) struct InputReads<'a> {
     auto_duck: bool,
     auto_stand: bool,
     /// The movement sync choice.
-    movement_sync: Option<&'a crate::options::MovementSync>,
+    /// The movement options the session has agreed, None while they are
+    /// still being applied.
+    movement: Option<eq_client_core::movement::MovementOptions>,
     /// The lifts a rider can be carried by.
-    lifts: Option<&'a crate::doors::LiftReach>,
+    lifts: Option<&'a LiftReach>,
     /// Auto attack. None where the engine keeps no combat state.
     attack: Option<Attack>,
     /// A question waits for its answer, or an answer waits to be taken.
@@ -2566,27 +2617,39 @@ pub(super) struct InputReads<'a> {
     /// The HUD's estimate of mana and endurance, where it has one.
     resources: Option<(u32, u32)>,
     /// The mouse's look and aim.
-    look: Option<MouseLook>,
-    aim: Option<MouseAim>,
+    look: Option<Look>,
+    aim: Option<Pointer>,
     /// The spell names a root is read by.
-    spells: Option<&'a crate::spellbook::SpellNames>,
+    /// A summon-mount buff is on the player.
+    mounted: bool,
+    /// A root holds the player. Worked out only while following, which is
+    /// all that asks.
+    rooted: bool,
 }
 
 impl<'a> InputReads<'a> {
     /// Reads the frame from the engine.
-    fn of(params: &'a InputParams) -> Self {
+    fn of(params: &'a InputParams, following: bool) -> Self {
         let online = Online::of(&params.online);
         let session = online.world().session_id();
+        let qol = &params.options.options.qol;
+        let spells = params.spells.as_deref();
         Self {
             keys: key_facts(&params.keys, &params.navigation),
             delta: params.time.as_deref().map(Time::delta),
             online,
             collision: params.collision.0.as_ref(),
-            qol: &params.options.options.qol,
+            qol,
             auto_duck: params.options.options.allow_auto_duck,
             auto_stand: params.options.options.allow_auto_stand,
-            movement_sync: params.movement_sync.as_deref(),
-            lifts: params.lifts.as_deref(),
+            movement: {
+                let wanted = eq_client_core::movement::offered_options(qol, online.world());
+                params
+                    .movement_sync
+                    .as_deref()
+                    .map_or(Some(wanted), |sync| sync.usable(session, wanted))
+            },
+            lifts: params.lifts.as_deref().map(|lifts| &lifts.0),
             attack: params.combat.as_deref().map(|combat| Attack {
                 requested: combat.requested_in(session),
                 intent: combat.positioning_intent(),
@@ -2603,9 +2666,17 @@ impl<'a> InputReads<'a> {
             viewing: params.cameras.single().ok().map(Viewing::of),
             client: params.settings.0.installed_client,
             resources: params.hud.as_deref().and_then(|hud| hud.resource_estimate),
-            look: params.look.as_deref().copied(),
-            aim: params.aim.as_deref().copied(),
-            spells: params.spells.as_deref(),
+            look: params.look.as_deref().copied().map(Look::of),
+            aim: params.aim.as_deref().map(Pointer::of),
+            mounted: crate::posture::on_mount(online.world(), spells),
+            rooted: following
+                && spells.is_some_and(|spells| {
+                    crate::speed::rooted(
+                        online.world(),
+                        spells,
+                        crate::speed::ignores_roots(qol, online.world()),
+                    )
+                }),
         }
     }
 }
@@ -2684,7 +2755,7 @@ pub(super) fn stop_autorun_after_failed_script(
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn input(params: InputParams, mut changes: InputChanges) {
-    let reads = InputReads::of(&params);
+    let reads = InputReads::of(&params, changes.controls.following.is_some());
     let chat = &mut *changes.chat;
     let mut writes = InputWrites {
         outbox: &*changes.outbox,
@@ -2773,13 +2844,13 @@ struct Ride {
 /// resets their floor, and their own downward floor sweep stands them on it
 /// (read R1d, 0x4368b3 and 0x48a0fc).
 fn ride(
-    reach: Option<&crate::doors::LiftReach>,
+    reach: Option<&LiftReach>,
     doors: &eq_client_core::doors::DoorTable,
     riding: Option<(u8, Instant)>,
     now: Instant,
 ) -> Ride {
     let Some((door, since)) =
-        riding.filter(|(door, _)| reach.is_some_and(|reach| reach.0.contains_key(door)))
+        riding.filter(|(door, _)| reach.is_some_and(|reach| reach.contains_key(door)))
     else {
         return Ride::default();
     };
@@ -2807,7 +2878,7 @@ fn ride(
 fn request_support(
     ride: Ride,
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: Option<&crate::doors::LiftReach>,
+    lifts: Option<&LiftReach>,
     landing: Vec3,
 ) -> (Option<u8>, Option<u8>) {
     let under = lifts.and_then(|lifts| lift_support(world, lifts, landing));
@@ -2818,11 +2889,11 @@ fn request_support(
 /// its reach ([`crate::doors::LiftReach`]).
 fn lift_support(
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: &crate::doors::LiftReach,
+    lifts: &LiftReach,
     feet: Vec3,
 ) -> Option<u8> {
     let door = world.ground_door(feet, 0.05, 0.05)?;
-    let (center, reach) = lifts.0.get(&door)?;
+    let (center, reach) = lifts.get(&door)?;
     (center.distance(feet) <= *reach).then_some(door)
 }
 
@@ -2831,12 +2902,12 @@ fn lift_support(
 /// on the risen floor with nothing tested above them (read R1d).
 fn lift_under(
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: &crate::doors::LiftReach,
+    lifts: &LiftReach,
     feet: Vec3,
 ) -> Option<(u8, Vec3)> {
     let rise = eq_client_core::movement::MAX_GROUNDED_STEP;
     let door = world.ground_door(feet, rise, 0.05)?;
-    let (center, reach) = lifts.0.get(&door)?;
+    let (center, reach) = lifts.get(&door)?;
     if center.distance(feet) > *reach {
         return None;
     }

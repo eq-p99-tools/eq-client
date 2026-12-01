@@ -464,7 +464,9 @@ fn probe(
         ..
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
-    let InputReads { online, spells, .. } = reads;
+    let InputReads {
+        online, mounted, ..
+    } = reads;
     // Body/floor resolution precedes the strict candidate room test. The
     // swimmer exemption is retained from the old draft pending H1's full
     // Kedge entry/retreat check; it is not a native water rule. Fly and a
@@ -482,7 +484,7 @@ fn probe(
                 (
                     posture == Some(eq_client_core::PostureState::Ducking)
                         && jump_posture != JumpPosture::StandIfDucked,
-                    crate::posture::on_mount(online.world(), spells.as_deref()),
+                    *mounted,
                 ),
                 {
                     let stand = crate::posture::stand_height(client, online.world(), body);

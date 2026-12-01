@@ -101,12 +101,7 @@ fn trace_entry(reads: &InputReads, writes: &mut InputWrites) -> bool {
 /// Ends following where a root stops the player, starts it where `/follow`
 /// asked, and drops a followed member who is no longer here.
 fn keep_following(reads: &InputReads, writes: &mut InputWrites) {
-    let InputReads {
-        online,
-        qol,
-        spells,
-        ..
-    } = reads;
+    let InputReads { online, rooted, .. } = reads;
     let InputWrites {
         controls,
         said,
@@ -116,13 +111,7 @@ fn keep_following(reads: &InputReads, writes: &mut InputWrites) {
     // The program's speed-modifier routine ends following once a root
     // stops the player (R6, 0x411076); a server's move does not.
     if let Some(following) = controls.following.as_ref()
-        && spells.as_deref().is_some_and(|spells| {
-            crate::speed::rooted(
-                online.world(),
-                spells,
-                crate::speed::ignores_roots(qol, online.world()),
-            )
-        })
+        && *rooted
     {
         said.push(follow::ended(follow::End::Stopped, following.name()));
         controls.following = None;
@@ -256,23 +245,14 @@ fn settle_movement(
     trace_melee: bool,
     session_id: Option<u64>,
 ) -> Option<()> {
-    let InputReads {
-        online,
-        qol,
-        movement_sync,
-        ..
-    } = reads;
+    let InputReads { movement, .. } = reads;
     let InputWrites {
         told_wait,
         controls,
         said,
         ..
     } = writes;
-    let wanted = eq_client_core::movement::offered_options(qol, online.world());
-    let Some(movement) = movement_sync
-        .as_ref()
-        .map_or(Some(wanted), |sync| sync.usable(session_id, wanted))
-    else {
+    let Some(movement) = *movement else {
         if trace_melee {
             melee::held("movement_policy_pending");
         }

@@ -225,7 +225,7 @@ fn carry(
     // at once (read R1).
     let ride = if carried {
         ride(
-            lifts.as_deref(),
+            *lifts,
             online.world().doors(),
             controls.carrier.riding.map(|(door, at, _)| (door, at)),
             now,

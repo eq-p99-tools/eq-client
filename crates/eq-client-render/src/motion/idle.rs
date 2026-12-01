@@ -235,7 +235,9 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
     let world = before.placed.world();
-    let InputReads { online, spells, .. } = reads;
+    let InputReads {
+        online, mounted, ..
+    } = reads;
     let InputWrites {
         outbox, controls, ..
     } = writes;
@@ -248,7 +250,7 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
             online.world(),
             world,
             body,
-            crate::posture::on_mount(online.world(), spells.as_deref()),
+            *mounted,
             *outbox,
             now,
             Some(origin),
@@ -386,11 +388,10 @@ fn lift(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Option
     if !placement_blocked
         && !flying
         && !swimming
-        && let Some((door, raised)) = ride.carried.map(|door| (door, feet)).or_else(|| {
-            lifts
-                .as_deref()
-                .and_then(|lifts| lift_under(world, lifts, feet))
-        })
+        && let Some((door, raised)) = ride
+            .carried
+            .map(|door| (door, feet))
+            .or_else(|| lifts.and_then(|lifts| lift_under(world, lifts, feet)))
     {
         let position = world_position(
             (raised + Vec3::Y * body.feet_offset).to_array(),

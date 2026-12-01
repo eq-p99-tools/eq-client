@@ -47,7 +47,7 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // higher, well past any step the sweep would take.
     let since = start + Duration::from_secs(1);
     let now = since + Duration::from_millis(600);
-    let carried = super::ride(Some(&reach), &doors, Some((4, since)), now);
+    let carried = super::ride(Some(&reach.0), &doors, Some((4, since)), now);
     assert_eq!(carried.carried, Some(4));
     assert!((carried.rise - 5.4).abs() < 0.01, "{carried:?}");
     assert!(!carried.sinking);
@@ -55,11 +55,11 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // sample still names the lift that raised it, but the lift no
     // longer carries the next pass.
     let off = Vec3::new(30.0, 14.4, -1.0);
-    assert_eq!(super::lift_support(&world, &reach, off), None);
-    let (named, under) = super::request_support(carried, &world, Some(&reach), off);
+    assert_eq!(super::lift_support(&world, &reach.0, off), None);
+    let (named, under) = super::request_support(carried, &world, Some(&reach.0), off);
     assert_eq!((named, under), (Some(4), None));
     assert_eq!(
-        super::request_support(super::Ride::default(), &world, Some(&reach), off),
+        super::request_support(super::Ride::default(), &world, Some(&reach.0), off),
         (None, None)
     );
     // So the next pass, with the lift still rising, neither raises the
@@ -67,28 +67,28 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // standing on the platform beside it is not falling.
     let next = now + Duration::from_millis(500);
     let riding = under.map(|door| (door, now));
-    let stepped_off = super::ride(Some(&reach), &doors, riding, next);
+    let stepped_off = super::ride(Some(&reach.0), &doors, riding, next);
     assert_eq!(stepped_off, super::Ride::default());
     assert_eq!(
-        super::request_support(stepped_off, &world, Some(&reach), off),
+        super::request_support(stepped_off, &world, Some(&reach.0), off),
         (None, None)
     );
     let down = start + Duration::from_secs(31);
-    assert!(!super::ride(Some(&reach), &doors, riding, down).sinking);
+    assert!(!super::ride(Some(&reach.0), &doors, riding, down).sinking);
     // Nothing rides a door that is not a listed lift, or nothing named.
     let unlisted = crate::doors::LiftReach::default();
     assert_eq!(
-        super::ride(Some(&unlisted), &doors, Some((4, since)), now),
+        super::ride(Some(&unlisted.0), &doors, Some((4, since)), now),
         super::Ride::default()
     );
     assert_eq!(
-        super::ride(Some(&reach), &doors, None, now),
+        super::ride(Some(&reach.0), &doors, None, now),
         super::Ride::default()
     );
     // On its way back down (from 30 s), the rider falls at once.
     let down = start + Duration::from_secs(31);
     let sinking = super::ride(
-        Some(&reach),
+        Some(&reach.0),
         &doors,
         Some((4, down)),
         down + Duration::from_millis(100),
@@ -121,19 +121,19 @@ fn a_still_rider_stands_on_a_risen_lift_only_inside_its_reach() {
     lifts.0.insert(4, (Vec3::ZERO, 310.0));
     // Off the decks' diagonal seam.
     let feet = Vec3::new(2.0, 0.3, -1.0);
-    let (door, raised) = super::lift_under(&world, &lifts, feet).unwrap();
+    let (door, raised) = super::lift_under(&world, &lifts.0, feet).unwrap();
     assert_eq!(door, 4);
     assert!(raised.distance(Vec3::new(feet.x, 0.5, feet.z)) < 0.001);
-    assert_eq!(super::lift_support(&world, &lifts, raised), Some(4));
+    assert_eq!(super::lift_support(&world, &lifts.0, raised), Some(4));
     // Standing level with the floor already, nothing new is sent.
-    assert!(super::lift_under(&world, &lifts, raised).is_none());
+    assert!(super::lift_under(&world, &lifts.0, raised).is_none());
     // Past the door's reach it carries no one.
     lifts.0.insert(4, (Vec3::new(400.0, 0.0, 0.0), 310.0));
-    assert!(super::lift_under(&world, &lifts, feet).is_none());
-    assert_eq!(super::lift_support(&world, &lifts, raised), None);
+    assert!(super::lift_under(&world, &lifts.0, feet).is_none());
+    assert_eq!(super::lift_support(&world, &lifts.0, raised), None);
     // A door that is not a listed lift carries no one either.
     lifts.0.clear();
-    assert!(super::lift_under(&world, &lifts, feet).is_none());
+    assert!(super::lift_under(&world, &lifts.0, feet).is_none());
     // A surface inside the body's height does not keep it off the
     // floor: the program tests nothing above the rider (read R1d).
     lifts.0.insert(4, (Vec3::ZERO, 310.0));
@@ -150,7 +150,7 @@ fn a_still_rider_stands_on_a_risen_lift_only_inside_its_reach() {
             .clearance(Vec3::new(2.0, 0.5, -1.0), 6.0, 0.0)
             .is_some_and(|c| c <= 0.0)
     );
-    let (door, raised) = super::lift_under(&capped, &lifts, feet).unwrap();
+    let (door, raised) = super::lift_under(&capped, &lifts.0, feet).unwrap();
     assert_eq!(door, 4);
     assert!((raised.y - 0.5).abs() < 0.001, "{raised:?}");
 }
@@ -206,24 +206,24 @@ fn a_rider_is_carried_up_through_an_overhead_surface_and_sinks_with_the_lift() {
     // 72 and the body's top under the surface; the lift arrives at 10 s.
     let since = start + Duration::from_secs(8);
     let top = start + Duration::from_secs(11);
-    let ride = super::ride(Some(&reach), &doors, Some((4, since)), top);
+    let ride = super::ride(Some(&reach.0), &doors, Some((4, since)), top);
     assert_eq!(ride.carried, Some(4));
     assert!((ride.rise - 18.0).abs() < 0.01, "{ride:?}");
     let feet = Vec3::new(2.0, 72.0 + ride.rise, -1.0);
     world.set_door_obstacles_with(vec![(4, deck(90.0), solid)]);
     // Stood on the lift's floor at rest, with the surface in the body.
     assert!(world.clearance(feet, 6.0, 0.0).is_some_and(|c| c <= 0.0));
-    assert_eq!(super::lift_support(&world, &reach, feet), Some(4));
+    assert_eq!(super::lift_support(&world, &reach.0, feet), Some(4));
     assert!(!frame::unsupported(&world, feet, 0.501));
     // When it returns the rider falls with it, past nothing of the
     // zone's, onto its floor below.
     let down = start + Duration::from_secs(31);
-    let sinking = super::ride(Some(&reach), &doors, Some((4, top)), down);
+    let sinking = super::ride(Some(&reach.0), &doors, Some((4, top)), down);
     assert!(sinking.sinking);
     world.set_door_obstacles_with(vec![(4, deck(80.0), solid)]);
     assert!(frame::unsupported(&world, feet, 0.501));
     let landing = Vec3::new(feet.x, 80.0, feet.z);
-    assert_eq!(super::lift_support(&world, &reach, landing), Some(4));
+    assert_eq!(super::lift_support(&world, &reach.0, landing), Some(4));
 }
 
 #[test]
@@ -2348,7 +2348,7 @@ impl Controls {
             crate::keys::movement::commands(scripted),
             focused,
             headings,
-            look,
+            look.copied().map(Look::of).as_ref(),
         )
     }
 }

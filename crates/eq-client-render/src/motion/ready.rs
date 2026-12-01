@@ -444,7 +444,7 @@ fn headroom(
         online,
         collision,
         spawned,
-        spells,
+        mounted,
         ..
     } = reads;
     let InputWrites {
@@ -464,7 +464,7 @@ fn headroom(
             online.world(),
             world,
             body,
-            crate::posture::on_mount(online.world(), spells.as_deref()),
+            *mounted,
             *outbox,
             now,
             None,
