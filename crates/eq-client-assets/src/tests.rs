@@ -9,14 +9,17 @@ use super::{
 
 #[test]
 fn unparseable_world_files_are_errors_not_crashes() {
-    assert!(matches!(
-        super::parse_wld(b"not a world file", "broken.wld"),
-        Err(LoadError::ParseWorld(_))
-    ));
+    let Err(LoadError::ParseWorld(message)) = super::parse_wld(b"not a world file", "broken.wld")
+    else {
+        panic!("expected the file to be refused");
+    };
+    // The file's name, then the reader's own reason.
+    let reason = message.strip_prefix("broken.wld could not be parsed: ");
+    assert!(reason.is_some_and(|reason| !reason.is_empty()), "{message}");
 }
 
 /// A world file whose one mesh claims more faces for its material than it
-/// has, which libeq's model view stops on with a panic.
+/// has, which libeq's model view refuses.
 fn world_the_reader_stops_on() -> Vec<u8> {
     use crate::test_world::{Coordinates, OLD_FORMAT, WorldFile, material, palette, triangle};
     let mut world = WorldFile::new(OLD_FORMAT);
@@ -49,20 +52,50 @@ fn a_zone_the_reader_stops_on_is_an_error_not_a_panic() {
     .unwrap();
     let result = load_zone(&install, "broken");
     std::fs::remove_dir_all(&install).unwrap();
-    let Err(LoadError::Unreadable { zone, message }) = result else {
-        panic!("expected the zone to be unreadable");
+    let Err(LoadError::ParseWorld(message)) = result else {
+        panic!("expected the zone's world file to be refused");
     };
-    assert_eq!(zone, "broken");
-    assert_ne!(message, "");
+    assert_eq!(message, "Primitive fragments out of range");
 }
 
 /// A zone in the new WLD format, with an object file holding an
 /// unlisted user-defined material and vertex animations of both
 /// alignments.
 fn write_new_format_zone(install: &Path) {
+    let [zone, placements, objects] = new_format_zone();
+    write_zone(install, "newzone", zone, placements, objects);
+}
+
+/// Writes a zone's two archives from its three world files.
+fn write_zone(install: &Path, name: &str, zone: Vec<u8>, placements: Vec<u8>, objects: Vec<u8>) {
+    write_zone_archive(install, name, zone, placements);
+    write_objects_archive(install, name, objects);
+}
+
+/// Writes a zone's own archive: its world file and its placements.
+fn write_zone_archive(install: &Path, name: &str, zone: Vec<u8>, placements: Vec<u8>) {
+    crate::test_world::write_archive(
+        install,
+        &format!("{name}.s3d"),
+        &[(&format!("{name}.wld"), zone), ("objects.wld", placements)],
+    );
+}
+
+/// Writes the archive of a zone's objects.
+fn write_objects_archive(install: &Path, name: &str, objects: Vec<u8>) {
+    crate::test_world::write_archive(
+        install,
+        &format!("{name}_obj.s3d"),
+        &[(&format!("{name}_obj.wld"), objects)],
+    );
+}
+
+/// The world files of the new-format zone: the zone's own, its placements
+/// and its objects.
+fn new_format_zone() -> [Vec<u8>; 3] {
     use crate::test_world::{
         Coordinates, NEW_FORMAT, OLD_FORMAT, WorldFile, material, palette, triangle,
-        vertex_animation, write_archive,
+        vertex_animation,
     };
     let words =
         |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|word| word.to_le_bytes()).collect() };
@@ -124,19 +157,116 @@ fn write_new_format_zone(install: &Path) {
     objects.fragment(0x37, vertex_animation(a1, 1));
     objects.fragment(0x37, vertex_animation(a2, 2));
 
-    write_archive(
-        install,
-        "newzone.s3d",
-        &[
-            ("newzone.wld", zone.bytes()),
-            ("objects.wld", placements.bytes()),
-        ],
+    [zone.bytes(), placements.bytes(), objects.bytes()]
+}
+
+/// Which changes [`changed_world_files_are_read_or_refused`] makes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Changes {
+    /// Every eighth cut, every byte with all its bits set, and the lowest
+    /// bit of every fourth byte turned (the low byte of a count or a
+    /// reference, which then names its neighbour).
+    Sample,
+    /// Every cut and every value of every byte.
+    Every,
+}
+
+/// Reads three small zones, and the actors of the one that has them, with
+/// one of their world files cut short or with one byte changed, and fails if
+/// a read panics. Nothing guards these reads, so a world file the reader
+/// cannot follow has to come back as an error or as a zone.
+fn changed_world_files_are_read_or_refused(sweep: Changes, label: &str) {
+    let install = std::env::temp_dir().join(format!("eq-zone-{label}-{}", std::process::id()));
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::write(install.join("z_chr.txt"), "2\nTREE,z_obj\nFLAME,z_obj\n").unwrap();
+    let (mut loaded, mut refused) = (0_u32, 0_u32);
+    for (whole, actors) in [
+        (new_format_zone(), false),
+        (lit_zone(), false),
+        (hierarchical_zone(0x4003, true), true),
+    ] {
+        let [zone, placements, objects] = whole.clone();
+        write_zone(&install, "z", zone, placements, objects);
+        for file in 0..3 {
+            let length = whole[file].len();
+            let step = if sweep == Changes::Every { 1 } else { 8 };
+            let cuts = (0..length)
+                .step_by(step)
+                .map(|cut| whole[file][..cut].to_vec());
+            let changed = (0..length).flat_map(|at| {
+                let was = whole[file][at];
+                let values: Vec<u8> = match sweep {
+                    Changes::Every => (0..=u8::MAX).collect(),
+                    Changes::Sample if at % 4 == 0 => vec![u8::MAX, was ^ 1],
+                    Changes::Sample => vec![u8::MAX],
+                };
+                let original = &whole[file];
+                values
+                    .into_iter()
+                    .filter(move |value| *value != was)
+                    .map(move |value| {
+                        let mut bytes = original.clone();
+                        bytes[at] = value;
+                        bytes
+                    })
+            });
+            for bytes in cuts.chain(changed) {
+                // Only the archive that holds the changed file is written again.
+                match file {
+                    0 => write_zone_archive(&install, "z", bytes.clone(), whole[1].clone()),
+                    1 => write_zone_archive(&install, "z", whole[0].clone(), bytes.clone()),
+                    _ => write_objects_archive(&install, "z", bytes.clone()),
+                }
+                // The objects' file is the one the actors are read from.
+                let actors = actors && file == 2;
+                let read = std::panic::catch_unwind(|| {
+                    if sweep == Changes::Every {
+                        let _ = load_zone_collision(&install, "z");
+                        let _ = crate::load_zone_regions(&install, "z");
+                    }
+                    if actors {
+                        for tag in ["TREE", "FLAME"] {
+                            let _ = crate::actors::load_installed_actor(&install, "z", tag);
+                        }
+                    }
+                    load_zone(&install, "z").is_ok()
+                });
+                let Ok(read) = read else {
+                    std::fs::remove_dir_all(&install).unwrap();
+                    let at = bytes
+                        .iter()
+                        .zip(&whole[file])
+                        .position(|(now, was)| now != was);
+                    panic!(
+                        "a read panicked on world file {file} of {length} bytes, now {} bytes, \
+                         first changed at {at:?}",
+                        bytes.len()
+                    );
+                };
+                loaded += u32::from(read);
+                refused += u32::from(!read);
+            }
+            let [zone, placements, objects] = whole.clone();
+            write_zone(&install, "z", zone, placements, objects);
+        }
+    }
+    std::fs::remove_dir_all(&install).unwrap();
+    // Both happen: a change the reader can follow, and one it refuses.
+    assert!(
+        loaded > 0 && refused > 0,
+        "{loaded} loaded, {refused} refused"
     );
-    write_archive(
-        install,
-        "newzone_obj.s3d",
-        &[("newzone_obj.wld", objects.bytes())],
-    );
+}
+
+#[test]
+fn a_cut_or_changed_world_file_is_read_or_refused_never_a_panic() {
+    changed_world_files_are_read_or_refused(Changes::Sample, "changed-sample");
+}
+
+#[test]
+#[ignore = "every value of every byte takes minutes; run it when the zone or actor read changes"]
+fn no_value_of_any_byte_of_a_world_file_panics_a_read() {
+    changed_world_files_are_read_or_refused(Changes::Every, "changed-every");
 }
 
 #[test]
@@ -168,9 +298,15 @@ fn a_new_format_zone_with_its_objects_loads_whole() {
 /// A zone whose terrain carries baked vertex light, and whose object
 /// placements carry a fitting colour track, a short one, and none.
 fn write_lit_zone(install: &Path) {
+    let [zone, placements, objects] = lit_zone();
+    write_zone(install, "litzone", zone, placements, objects);
+}
+
+/// The world files of the lit zone: the zone's own, its placements and its
+/// objects.
+fn lit_zone() -> [Vec<u8>; 3] {
     use crate::test_world::{
         Coordinates, OLD_FORMAT, WorldFile, coloured_triangle, material, palette, triangle,
-        write_archive,
     };
     let words =
         |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|word| word.to_le_bytes()).collect() };
@@ -248,19 +384,7 @@ fn write_lit_zone(install: &Path) {
         ]),
     );
 
-    write_archive(
-        install,
-        "litzone.s3d",
-        &[
-            ("litzone.wld", zone.bytes()),
-            ("objects.wld", placements.bytes()),
-        ],
-    );
-    write_archive(
-        install,
-        "litzone_obj.s3d",
-        &[("litzone_obj.wld", objects.bytes())],
-    );
+    [zone.bytes(), placements.bytes(), objects.bytes()]
 }
 
 #[test]
@@ -301,11 +425,18 @@ fn baked_vertex_light_loads_for_terrain_and_fitting_placements() {
 /// two-bone skeleton (a rigid mesh on the second bone and a skin over
 /// both), and a flame whose one bone carries no mesh; placements name
 /// each, and one names nothing.
-#[allow(clippy::too_many_lines)]
 fn write_hierarchical_zone(install: &Path, rigid_mesh_flags: u32, populated_flame: bool) {
+    let [zone, placements, objects] = hierarchical_zone(rigid_mesh_flags, populated_flame);
+    write_zone(install, "hzone", zone, placements, objects);
+}
+
+/// The world files of that zone: the zone's own, its placements and its
+/// objects.
+#[allow(clippy::too_many_lines)]
+fn hierarchical_zone(rigid_mesh_flags: u32, populated_flame: bool) -> [Vec<u8>; 3] {
     use crate::test_world::{
         Coordinates, OLD_FORMAT, WorldFile, flagged_triangle, material, material_with_flags, mesh,
-        palette, palette_of, skinned_triangle, triangle, write_archive,
+        palette, palette_of, skinned_triangle, triangle,
     };
     let words =
         |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|word| word.to_le_bytes()).collect() };
@@ -546,19 +677,7 @@ fn write_hierarchical_zone(install: &Path, rigid_mesh_flags: u32, populated_flam
     );
     actor(&mut objects, "STUMP_ACTORDEF", stump_sprite);
 
-    write_archive(
-        install,
-        "hzone.s3d",
-        &[
-            ("hzone.wld", zone.bytes()),
-            ("objects.wld", placements.bytes()),
-        ],
-    );
-    write_archive(
-        install,
-        "hzone_obj.s3d",
-        &[("hzone_obj.wld", objects.bytes())],
-    );
+    [zone.bytes(), placements.bytes(), objects.bytes()]
 }
 
 fn load_hierarchical_zone(label: &str) -> ZoneAsset {

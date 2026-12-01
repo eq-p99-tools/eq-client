@@ -1,6 +1,6 @@
 //! Model actors in character archives, including ships and launches.
 use super::{
-    LoadError, ObjectMeshes, Textures, ZoneModel, ZoneTexture, actor_mesh, guarded, mesh_collision,
+    LoadError, ObjectMeshes, Textures, ZoneModel, ZoneTexture, actor_mesh, mesh_collision,
     parse_wld, posed_hierarchy, realize_object, stage_mesh, zone_name,
 };
 use libeq::pfs::PfsReader;
@@ -38,9 +38,7 @@ pub fn load_installed_actor(
         .chain(crate::archives::global_characters());
     let mut last = None;
     for stem in archives {
-        match guarded(&stem, || {
-            read_actor(&crate::archives::path(directory, &stem), &stem, tag)
-        }) {
+        match read_actor(&crate::archives::path(directory, &stem), &stem, tag) {
             Ok(actor) => return Ok(actor),
             Err(error) => last = Some(error),
         }
@@ -58,25 +56,26 @@ fn read_actor(path: &Path, stem: &str, tag: &str) -> Result<ActorAsset, LoadErro
     let bytes = archive
         .get(&name)?
         .ok_or_else(|| LoadError::MissingWorld(name.clone()))?;
-    let (doc, world) = parse_wld(&bytes, &name)?;
+    let world = parse_wld(&bytes, &name)?;
+    let doc = world.doc();
     let actor_name = format!("{tag}_ACTORDEF");
     let actors = doc.fragment_iter::<libeq::wld::parser::ActorDef>();
-    let geometry = actors.zip(world.models()).find_map(|(actor, model)| {
-        let name = model.name()?;
-        if !name.eq_ignore_ascii_case(&actor_name) {
-            return None;
-        }
-        let mesh = model.mesh()?;
-        let raw = actor_mesh(&doc, actor);
-        Some((
-            stage_mesh(&mesh, &[], raw.map(|raw| (&doc, raw))),
-            mesh_collision(&mesh),
-        ))
+    let geometry = actors.zip(world.models()).find(|(_, model)| {
+        model
+            .name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(&actor_name))
+            && model.mesh().is_some()
     });
-    let (staged, collision) = if let Some(geometry) = geometry {
-        geometry
+    let (staged, collision) = if let Some((actor, model)) = &geometry
+        && let Some(mesh) = model.mesh()
+    {
+        let raw = actor_mesh(doc, actor);
+        (
+            stage_mesh(&mesh, &[], raw.map(|raw| (doc, raw)))?,
+            mesh_collision(&mesh),
+        )
     } else {
-        let meshes = ObjectMeshes::new(&doc, &world);
+        let meshes = ObjectMeshes::new(&world);
         let actor = doc
             .fragment_iter::<libeq::wld::parser::ActorDef>()
             .find(|actor| {
@@ -84,7 +83,7 @@ fn read_actor(path: &Path, stem: &str, tag: &str) -> Result<ActorAsset, LoadErro
                     .is_some_and(|name| name.eq_ignore_ascii_case(&actor_name))
             })
             .ok_or_else(|| LoadError::ParseWorld(format!("actor {tag} is unavailable")))?;
-        let mut posed = posed_hierarchy(&doc, &meshes, actor)
+        let mut posed = posed_hierarchy(doc, &meshes, actor)?
             .filter(|posed| posed.skins_skipped == 0)
             .ok_or_else(|| {
                 LoadError::ParseWorld(format!("actor {tag} has no complete readable pose"))
@@ -97,7 +96,7 @@ fn read_actor(path: &Path, stem: &str, tag: &str) -> Result<ActorAsset, LoadErro
     };
     let mut textures = Vec::new();
     let realized = realize_object(
-        &doc,
+        doc,
         staged,
         Textures::Realize,
         &mut archive,
