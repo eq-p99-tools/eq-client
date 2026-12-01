@@ -1302,10 +1302,14 @@ pub struct PreviewFacts {
     /// The frame's move is forward, backward, a walk, a strafe or a
     /// grounded diagonal.
     pub grounded: bool,
+    /// The frame's move is a fall: the body comes down through the air.
+    pub falling: bool,
 }
 
 /// Whether the sent sample is drawn at once: an ordinary move on the
-/// ground, with no transport, water or held placement in it.
+/// ground or a fall, with no transport, water or held placement in it. A
+/// jump's rise is a move on the ground here and its way down a fall, so
+/// the whole arc is drawn on one clock.
 #[must_use]
 pub const fn previews(facts: PreviewFacts) -> bool {
     !facts.sample.state.placement_blocked
@@ -1317,7 +1321,7 @@ pub const fn previews(facts: PreviewFacts) -> bool {
         && !facts.sample.lift
         && !facts.boating
         && !facts.riding
-        && facts.grounded
+        && (facts.grounded || facts.falling)
 }
 
 /// Whether the sent sample is an ordinary ground step of the player's own,
