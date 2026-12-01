@@ -979,12 +979,22 @@ impl Controls {
             follow_heading: self.turn.sent_yaw != SentYaw::Ordinary,
             pose,
         };
+        let restored = self.display.restored_translation.is_some();
         match self
             .display
             .visual
             .as_mut()
             .filter(|visual| !visual.finished())
         {
+            Some(visual) if visual.played() => {
+                // Only step heights are still being drawn: the model is
+                // shown under or over the endpoint it has played to, which
+                // is where this sample starts.
+                if !restored {
+                    from.translation = visual.to.translation;
+                }
+                *visual = visual.restart(from, segment);
+            }
             Some(visual) => {
                 // A new way shows at once, though the samples before it are
                 // still playing their positions.
@@ -3053,6 +3063,13 @@ fn fall_step_observed(
                     || world.support(position).is_none()
                     || world.support(next).is_none(),
             );
+            if let Some(height) = trial.step_rise() {
+                poses.rise(
+                    (elapsed - step.seconds, elapsed),
+                    trial.since_step(),
+                    height,
+                );
+            }
             #[cfg(test)]
             poses.test_steps.push((position, next));
             let horizontal = Vec2::new(next.x - position.x, next.z - position.z)
@@ -3461,6 +3478,10 @@ struct VisualMotion {
     /// Only translation may drain faster after a qualified release. The
     /// ordinary fields above remain the rotation/input timeline.
     translation: Option<translation::Playhead>,
+    /// The physics steps whose height is still being drawn, on the playing
+    /// sample's clock: each is drawn over the step's length after it
+    /// happened, which can end after its sample has played.
+    settling: Vec<pose::Rise>,
 }
 
 impl VisualMotion {
@@ -3484,6 +3505,10 @@ impl VisualMotion {
 
     /// Plays `segment` from where the model is shown now.
     fn start(from: Drawn, segment: Segment) -> Self {
+        let settling = segment.pose.as_ref().map_or_else(Vec::new, |path| {
+            path.rises(from.translation, segment.to.translation)
+                .to_vec()
+        });
         Self {
             from: if segment.snap {
                 from.with_rotation(segment.to.rotation)
@@ -3497,7 +3522,20 @@ impl VisualMotion {
             pose: segment.pose,
             queue: std::collections::VecDeque::new(),
             translation: None,
+            settling,
         }
+    }
+
+    /// Plays `segment` from the endpoint everything accepted has played to,
+    /// as a sample starts when nothing is shown, while the step rises still
+    /// being drawn play on with it.
+    fn restart(&self, from: Drawn, segment: Segment) -> Self {
+        let mut next = Self::start(from, segment);
+        next.settling.splice(
+            0..0,
+            self.settling.iter().map(|rise| rise.earlier(self.elapsed)),
+        );
+        next
     }
 
     /// Faces the model `rotation` from now on, through every sample still
@@ -3547,7 +3585,7 @@ impl VisualMotion {
                 same
             });
         let released = released && compatible;
-        if released && self.translation.is_none() && !self.finished() {
+        if released && self.translation.is_none() && !self.played() {
             self.translation = Some(translation::Playhead::from_visual(self));
         }
         if let Some(playhead) = self.translation.as_mut() {
@@ -3560,14 +3598,20 @@ impl VisualMotion {
         self.queue.back().map_or(self.to, |segment| segment.to)
     }
 
-    /// Whether everything accepted has played.
-    fn finished(&self) -> bool {
+    /// Whether everything accepted has played to its endpoint.
+    fn played(&self) -> bool {
         self.queue.is_empty()
             && self.elapsed >= self.duration
             && self
                 .translation
                 .as_ref()
                 .is_none_or(translation::Playhead::finished)
+    }
+
+    /// Whether everything accepted has played and the model stands on the
+    /// endpoint: no step's height is still being drawn.
+    fn finished(&self) -> bool {
+        self.played() && self.settling.is_empty()
     }
 
     fn drawn_pose(&self) -> Option<pose::Snapshot> {
@@ -3592,6 +3636,9 @@ impl VisualMotion {
             && let Some(next) = self.queue.pop_front()
         {
             self.elapsed -= self.duration;
+            for rise in &mut self.settling {
+                *rise = rise.earlier(self.duration);
+            }
             let mut from = self.to;
             if next.snap {
                 from.rotation = next.to.rotation;
@@ -3601,6 +3648,10 @@ impl VisualMotion {
             self.duration = next.span;
             self.follow_heading = next.follow_heading;
             self.pose = next.pose;
+            if let Some(path) = self.pose.as_ref() {
+                self.settling
+                    .extend_from_slice(path.rises(self.from.translation, self.to.translation));
+            }
         }
         let fraction = (self.elapsed / self.duration.max(0.01)).clamp(0.0, 1.0);
         transform.translation = self
@@ -3614,6 +3665,15 @@ impl VisualMotion {
         if let Some(playhead) = self.translation.as_mut() {
             transform.translation = playhead.advance(seconds);
         }
+        // The physics move the height once a step. Each step's height is
+        // drawn over the step's length after it, so the arc has no flat
+        // piece where a sample's piece held no step.
+        transform.translation.y += self
+            .settling
+            .iter()
+            .map(|rise| rise.lag(self.elapsed))
+            .sum::<f32>();
+        self.settling.retain(|rise| !rise.drawn(self.elapsed));
     }
 }
 
