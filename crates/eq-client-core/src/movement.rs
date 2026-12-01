@@ -15,6 +15,7 @@ mod headroom;
 pub use headroom::{HeadroomBounds, HeadroomHit, HeadroomProbe};
 mod instances;
 mod jesus_mode;
+pub mod keys;
 pub use instances::CollisionInstance;
 use instances::Surface;
 mod liquids;

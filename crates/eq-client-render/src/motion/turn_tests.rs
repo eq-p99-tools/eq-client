@@ -1,5 +1,6 @@
 //! Native keyboard/mouse and production Receive/Input/Present regressions.
 use super::*;
+use crate::keys::Act;
 use eq_client_assets::regions::{RegionKind, ZoneRegions};
 use eq_client_core::stamp::Stamped;
 use eq_client_core::{movement::MotionAnswer, stamp::Admitted};

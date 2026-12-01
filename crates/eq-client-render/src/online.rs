@@ -767,8 +767,11 @@ impl Panels<'_> {
             if moved.refused.is_none()
                 && let Some(transform) = drawn
             {
-                self.motion
-                    .display_carrier_sample(transform, moved.position, carriers);
+                self.motion.display_carrier_sample(
+                    crate::motion::drawn_of(&transform),
+                    moved.position,
+                    carriers,
+                );
             }
             return;
         }
@@ -793,8 +796,11 @@ impl Panels<'_> {
             self.motion.sample.refused.clone_from(&moved.refused);
         }
         if !previewed && let Some(transform) = drawn {
-            self.motion
-                .display_carrier_sample(transform, moved.position, carriers);
+            self.motion.display_carrier_sample(
+                crate::motion::drawn_of(&transform),
+                moved.position,
+                carriers,
+            );
         }
     }
 

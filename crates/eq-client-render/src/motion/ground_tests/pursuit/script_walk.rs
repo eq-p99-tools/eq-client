@@ -1,5 +1,6 @@
 //! Script acts keep calibrated movement while a text field owns native keys.
 use super::*;
+use crate::keys::Act;
 
 #[test]
 fn script_walk_6721_text_fields_keep_forward_proposals_without_reading_their_keys() {

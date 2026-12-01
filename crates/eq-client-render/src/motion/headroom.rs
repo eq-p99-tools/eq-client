@@ -166,7 +166,7 @@ impl State {
         collision: &CollisionWorld,
         body: &PlayerBody,
         mounted: bool,
-        outbox: &crate::outbox::Outbox,
+        outbox: &dyn crate::outbox::Sender,
         now: Instant,
         candidate: Option<Vec3>,
         standing_path: Option<StandingPath>,

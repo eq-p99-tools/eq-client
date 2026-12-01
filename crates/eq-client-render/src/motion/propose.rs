@@ -78,11 +78,7 @@ pub(super) fn propose(
     let position = if placement_blocked {
         origin
     } else {
-        stop_at_zone_line(
-            &online.regions,
-            origin,
-            landing + Vec3::Y * body.feet_offset,
-        )
+        stop_at_zone_line(online.regions, origin, landing + Vec3::Y * body.feet_offset)
     };
     if let Some(plan) = shore.as_mut()
         && position.distance_squared(landing + Vec3::Y * body.feet_offset) > 1e-8
@@ -160,8 +156,9 @@ fn duck(
     let world = launched.world(before.placed);
     let InputReads {
         online,
-        options,
-        spells,
+        auto_duck,
+        auto_stand,
+        mounted,
         ..
     } = reads;
     let tests_duck_step = match client {
@@ -170,7 +167,7 @@ fn duck(
     };
     if frame::arms_auto_duck(
         frame::AutoDuckFacts {
-            allowed: options.options.allow_auto_duck,
+            allowed: *auto_duck,
             refused: refused.is_some(),
             jumped,
             moves: Vec3::new(delta.x, 0.0, delta.z) != Vec3::ZERO,
@@ -187,7 +184,7 @@ fn duck(
                 delta,
                 span,
                 previous_airborne.as_ref(),
-                crate::posture::on_mount(online.world(), spells.as_deref()),
+                *mounted,
             )
         },
     ) {
@@ -200,7 +197,7 @@ fn duck(
             client,
             online.world(),
             effective_posture,
-            options.options.allow_auto_stand,
+            *auto_stand,
             now,
         );
         if controls.vertical.headroom_retry {
@@ -342,7 +339,7 @@ fn crossing(
     if melee_step.is_some()
         && let Some(reason) = melee::transition_reason(
             world,
-            &online.regions,
+            online.regions,
             origin,
             position,
             body.height,

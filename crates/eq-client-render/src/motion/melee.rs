@@ -11,12 +11,11 @@ pub(super) use control::Steering;
 pub(super) use orbit::Input as OrbitInput;
 
 pub(super) fn side(
-    map: &crate::keys::KeyMap,
-    keys: &ButtonInput<KeyCode>,
-    scripted: &[crate::keys::Act],
+    keys: &eq_client_core::movement::keys::Keyboard,
+    scripted: eq_client_core::movement::keys::ActSet,
 ) -> f32 {
-    use crate::keys::Act;
-    let held = map.holding(keys, scripted);
+    use eq_client_core::movement::keys::Act;
+    let held = keys.holding(scripted);
     let left = [Act::StrafeLeft, Act::CameraLeft, Act::TurnLeft]
         .into_iter()
         .any(|act| held.held(act));
@@ -27,12 +26,11 @@ pub(super) fn side(
 }
 
 pub(super) fn breaks(
-    map: &crate::keys::KeyMap,
-    keys: &ButtonInput<KeyCode>,
-    scripted: &[crate::keys::Act],
+    keys: &eq_client_core::movement::keys::Keyboard,
+    scripted: eq_client_core::movement::keys::ActSet,
 ) -> bool {
-    use crate::keys::Act;
-    let held = map.holding(keys, scripted);
+    use eq_client_core::movement::keys::Act;
+    let held = keys.holding(scripted);
     [
         Act::Forward,
         Act::Back,

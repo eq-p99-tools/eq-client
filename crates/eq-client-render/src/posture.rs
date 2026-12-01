@@ -8,7 +8,10 @@ use eq_client_core::{Posture, PostureState, world::ClientWorld};
 /// a tested stand while ducked, then launch even if it fails (read 2026-11-24).
 /// The worker executes this answer without making a geometry decision of its
 /// own. Passive motion and ordinary ducked moves never call this function.
-pub(super) fn jump_posture(world: &ClientWorld, outbox: &Outbox) -> eq_client_core::JumpPosture {
+pub(super) fn jump_posture(
+    world: &ClientWorld,
+    outbox: &dyn crate::outbox::Sender,
+) -> eq_client_core::JumpPosture {
     let ducked = world
         .player()
         .is_some_and(|player| world.posture(player.spawn_id) == Some(PostureState::Ducking));

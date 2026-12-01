@@ -183,7 +183,7 @@ impl MouseLook {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone, Copy)]
 pub(crate) struct MouseAim {
     /// Horizontal input owned by an attached online look this frame.
     pub(crate) horizontal: Option<f32>,

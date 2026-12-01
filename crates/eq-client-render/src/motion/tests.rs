@@ -1,3 +1,4 @@
+use crate::keys::Act;
 use eq_client_core::control::ControlAnswer;
 use eq_client_core::money::CoinAnswer;
 use eq_client_core::movement::MotionAnswer;
@@ -46,7 +47,7 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // higher, well past any step the sweep would take.
     let since = start + Duration::from_secs(1);
     let now = since + Duration::from_millis(600);
-    let carried = super::ride(Some(&reach), &doors, Some((4, since)), now);
+    let carried = super::ride(Some(&reach.0), &doors, Some((4, since)), now);
     assert_eq!(carried.carried, Some(4));
     assert!((carried.rise - 5.4).abs() < 0.01, "{carried:?}");
     assert!(!carried.sinking);
@@ -54,11 +55,11 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // sample still names the lift that raised it, but the lift no
     // longer carries the next pass.
     let off = Vec3::new(30.0, 14.4, -1.0);
-    assert_eq!(super::lift_support(&world, &reach, off), None);
-    let (named, under) = super::request_support(carried, &world, Some(&reach), off);
+    assert_eq!(super::lift_support(&world, &reach.0, off), None);
+    let (named, under) = super::request_support(carried, &world, Some(&reach.0), off);
     assert_eq!((named, under), (Some(4), None));
     assert_eq!(
-        super::request_support(super::Ride::default(), &world, Some(&reach), off),
+        super::request_support(super::Ride::default(), &world, Some(&reach.0), off),
         (None, None)
     );
     // So the next pass, with the lift still rising, neither raises the
@@ -66,28 +67,28 @@ fn a_ride_carries_the_feet_by_the_lifts_own_rise_across_any_frame_gap() {
     // standing on the platform beside it is not falling.
     let next = now + Duration::from_millis(500);
     let riding = under.map(|door| (door, now));
-    let stepped_off = super::ride(Some(&reach), &doors, riding, next);
+    let stepped_off = super::ride(Some(&reach.0), &doors, riding, next);
     assert_eq!(stepped_off, super::Ride::default());
     assert_eq!(
-        super::request_support(stepped_off, &world, Some(&reach), off),
+        super::request_support(stepped_off, &world, Some(&reach.0), off),
         (None, None)
     );
     let down = start + Duration::from_secs(31);
-    assert!(!super::ride(Some(&reach), &doors, riding, down).sinking);
+    assert!(!super::ride(Some(&reach.0), &doors, riding, down).sinking);
     // Nothing rides a door that is not a listed lift, or nothing named.
     let unlisted = crate::doors::LiftReach::default();
     assert_eq!(
-        super::ride(Some(&unlisted), &doors, Some((4, since)), now),
+        super::ride(Some(&unlisted.0), &doors, Some((4, since)), now),
         super::Ride::default()
     );
     assert_eq!(
-        super::ride(Some(&reach), &doors, None, now),
+        super::ride(Some(&reach.0), &doors, None, now),
         super::Ride::default()
     );
     // On its way back down (from 30 s), the rider falls at once.
     let down = start + Duration::from_secs(31);
     let sinking = super::ride(
-        Some(&reach),
+        Some(&reach.0),
         &doors,
         Some((4, down)),
         down + Duration::from_millis(100),
@@ -120,19 +121,19 @@ fn a_still_rider_stands_on_a_risen_lift_only_inside_its_reach() {
     lifts.0.insert(4, (Vec3::ZERO, 310.0));
     // Off the decks' diagonal seam.
     let feet = Vec3::new(2.0, 0.3, -1.0);
-    let (door, raised) = super::lift_under(&world, &lifts, feet).unwrap();
+    let (door, raised) = super::lift_under(&world, &lifts.0, feet).unwrap();
     assert_eq!(door, 4);
     assert!(raised.distance(Vec3::new(feet.x, 0.5, feet.z)) < 0.001);
-    assert_eq!(super::lift_support(&world, &lifts, raised), Some(4));
+    assert_eq!(super::lift_support(&world, &lifts.0, raised), Some(4));
     // Standing level with the floor already, nothing new is sent.
-    assert!(super::lift_under(&world, &lifts, raised).is_none());
+    assert!(super::lift_under(&world, &lifts.0, raised).is_none());
     // Past the door's reach it carries no one.
     lifts.0.insert(4, (Vec3::new(400.0, 0.0, 0.0), 310.0));
-    assert!(super::lift_under(&world, &lifts, feet).is_none());
-    assert_eq!(super::lift_support(&world, &lifts, raised), None);
+    assert!(super::lift_under(&world, &lifts.0, feet).is_none());
+    assert_eq!(super::lift_support(&world, &lifts.0, raised), None);
     // A door that is not a listed lift carries no one either.
     lifts.0.clear();
-    assert!(super::lift_under(&world, &lifts, feet).is_none());
+    assert!(super::lift_under(&world, &lifts.0, feet).is_none());
     // A surface inside the body's height does not keep it off the
     // floor: the program tests nothing above the rider (read R1d).
     lifts.0.insert(4, (Vec3::ZERO, 310.0));
@@ -149,7 +150,7 @@ fn a_still_rider_stands_on_a_risen_lift_only_inside_its_reach() {
             .clearance(Vec3::new(2.0, 0.5, -1.0), 6.0, 0.0)
             .is_some_and(|c| c <= 0.0)
     );
-    let (door, raised) = super::lift_under(&capped, &lifts, feet).unwrap();
+    let (door, raised) = super::lift_under(&capped, &lifts.0, feet).unwrap();
     assert_eq!(door, 4);
     assert!((raised.y - 0.5).abs() < 0.001, "{raised:?}");
 }
@@ -205,24 +206,24 @@ fn a_rider_is_carried_up_through_an_overhead_surface_and_sinks_with_the_lift() {
     // 72 and the body's top under the surface; the lift arrives at 10 s.
     let since = start + Duration::from_secs(8);
     let top = start + Duration::from_secs(11);
-    let ride = super::ride(Some(&reach), &doors, Some((4, since)), top);
+    let ride = super::ride(Some(&reach.0), &doors, Some((4, since)), top);
     assert_eq!(ride.carried, Some(4));
     assert!((ride.rise - 18.0).abs() < 0.01, "{ride:?}");
     let feet = Vec3::new(2.0, 72.0 + ride.rise, -1.0);
     world.set_door_obstacles_with(vec![(4, deck(90.0), solid)]);
     // Stood on the lift's floor at rest, with the surface in the body.
     assert!(world.clearance(feet, 6.0, 0.0).is_some_and(|c| c <= 0.0));
-    assert_eq!(super::lift_support(&world, &reach, feet), Some(4));
+    assert_eq!(super::lift_support(&world, &reach.0, feet), Some(4));
     assert!(!frame::unsupported(&world, feet, 0.501));
     // When it returns the rider falls with it, past nothing of the
     // zone's, onto its floor below.
     let down = start + Duration::from_secs(31);
-    let sinking = super::ride(Some(&reach), &doors, Some((4, top)), down);
+    let sinking = super::ride(Some(&reach.0), &doors, Some((4, top)), down);
     assert!(sinking.sinking);
     world.set_door_obstacles_with(vec![(4, deck(80.0), solid)]);
     assert!(frame::unsupported(&world, feet, 0.501));
     let landing = Vec3::new(feet.x, 80.0, feet.z);
-    assert_eq!(super::lift_support(&world, &reach, landing), Some(4));
+    assert_eq!(super::lift_support(&world, &reach.0, landing), Some(4));
 }
 
 #[test]
@@ -485,8 +486,9 @@ fn the_run_multiplier_only_changes_granted_forward_speed() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
-    let intent =
-        |controls: &Controls, act| controls.intent(&keys, &map, &[act], true, (0.0, 0.0), None);
+    let intent = |controls: &Controls, act| {
+        controls.intent_from(&keys, &map, &[act], true, (0.0, 0.0), None)
+    };
     for (percent, speed) in [(100, 6.0), (110, 6.6), (120, 7.2), (140, 8.4)] {
         controls.choices.movement_options.run_speed_multiplier =
             RunSpeedMultiplier::from_percent(percent).unwrap();
@@ -516,7 +518,7 @@ fn a_strafe_takes_the_walking_rate_with_walking_selected() {
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
     let strafe = |controls: &Controls| {
-        let intent = controls.intent(&keys, &map, &[Act::StrafeLeft], true, (0.0, 0.0), None);
+        let intent = controls.intent_from(&keys, &map, &[Act::StrafeLeft], true, (0.0, 0.0), None);
         (intent.speed, intent.mode)
     };
     // The sample names the pace it takes, so the session bounds it by
@@ -647,7 +649,7 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
-    let intent = controls.intent(
+    let intent = controls.intent_from(
         &keys,
         &map,
         &[Act::Forward, Act::Jump],
@@ -657,7 +659,7 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     );
     assert!((intent.direction.length() - 1.0).abs() < 0.001);
     assert!(intent.direction.y > 0.7);
-    let opposite = controls.intent(
+    let opposite = controls.intent_from(
         &keys,
         &map,
         &[Act::Jump, Act::Duck],
@@ -667,9 +669,9 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     );
     assert!(opposite.direction.length() < f32::EPSILON);
     controls.choices.movement_options.run_speed_multiplier = RunSpeedMultiplier::MAX;
-    let up = controls.intent(&keys, &map, &[Act::Jump], true, (0.0, 128.0), None);
+    let up = controls.intent_from(&keys, &map, &[Act::Jump], true, (0.0, 128.0), None);
     assert!((up.direction.y * up.speed - 6.0).abs() < 0.001);
-    let boosted = controls.intent(
+    let boosted = controls.intent_from(
         &keys,
         &map,
         &[Act::Forward, Act::Jump],
@@ -701,7 +703,7 @@ fn flight_combines_forward_and_either_strafe_without_turning_the_body() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     for (act, side) in [(Act::StrafeLeft, 1.0), (Act::StrafeRight, -1.0)] {
-        let input = controls.intent(
+        let input = controls.intent_from(
             &ButtonInput::default(),
             &map,
             &[Act::Forward, act],
@@ -977,7 +979,7 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
         controls.vertical.jump = Some(Instant::now());
         controls.vertical.crouch = Some(Crouch::Until(Instant::now()));
         controls.turn.facing = Some(256.0);
-        controls.sample.taps.0.push((KeyCode::KeyW, Instant::now()));
+        controls.sample.taps.0.push((FORWARD_KEY, Instant::now()));
     }
     let update = |app: &mut App, revision, state| {
         let mut online = app.world_mut().resource_mut::<online::OnlineState>();
@@ -1131,16 +1133,16 @@ const HUMAN: super::PlayerBody = super::PlayerBody {
 #[test]
 fn visual_motion_interpolates_without_extrapolation_and_preserves_scale() {
     let mut visual = super::VisualMotion::start(
-        bevy::prelude::Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         super::Segment {
-            to: bevy::prelude::Transform::from_xyz(10.0, 0.0, 0.0),
+            to: crate::motion::Drawn::from_xyz(10.0, 0.0, 0.0),
             span: 0.1,
             snap: false,
             follow_heading: false,
             pose: None,
         },
     );
-    let mut transform = bevy::prelude::Transform::from_scale(bevy::prelude::Vec3::splat(2.0));
+    let mut transform = crate::motion::Drawn::from_scale(bevy::prelude::Vec3::splat(2.0));
     visual.advance(0.05, &mut transform);
     assert!((transform.translation.x - 5.0).abs() < 0.001);
     visual.advance(1.0, &mut transform);
@@ -1150,7 +1152,7 @@ fn visual_motion_interpolates_without_extrapolation_and_preserves_scale() {
 
 #[test]
 fn each_sample_plays_over_the_span_it_covers_in_turn() {
-    use bevy::prelude::{Transform, Vec3};
+    use bevy::prelude::Vec3;
     let mut controls = super::Controls {
         sample: super::SampleControls {
             sent_span: super::MAX_CYCLE,
@@ -1159,18 +1161,18 @@ fn each_sample_plays_over_the_span_it_covers_in_turn() {
         ..super::Controls::default()
     };
     controls.display_sample(
-        Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
     // The next is accepted while the first still plays: it waits.
     controls.sample.sent_span = 0.1;
     controls.display_sample(
-        Transform::from_xyz(4.0, 0.0, 0.0),
+        crate::motion::Drawn::from_xyz(4.0, 0.0, 0.0),
         eq_client_core::world_position([14.0, 0.0, 0.0], 0.0),
     );
     let visual = controls.display.visual.as_mut().unwrap();
     assert!((visual.duration - super::MAX_CYCLE).abs() < f32::EPSILON);
-    let mut shown = Transform::IDENTITY;
+    let mut shown = crate::motion::Drawn::IDENTITY;
     visual.advance(0.2, &mut shown);
     assert!((shown.translation - Vec3::new(8.0, 0.0, 0.0)).length() < 0.001);
     // Past the first's end, the time left over plays the second.
@@ -1228,7 +1230,6 @@ fn held_run(
 
 #[test]
 fn the_shown_pace_holds_steady_through_jittered_round_trips() {
-    use bevy::prelude::Transform;
     use std::cell::RefCell;
     // Round trips of none to two frames, as the session's answers come.
     let trips = [1, 0, 2, 1, 1, 0, 2, 2, 0, 1];
@@ -1259,7 +1260,7 @@ fn the_shown_pace_holds_steady_through_jittered_round_trips() {
     assert!(swing(&before) > 0.1, "{}", swing(&before));
     // Played back over the time each covers, the pace stays the run's.
     let controls = RefCell::new(super::Controls::default());
-    let shown = RefCell::new(Transform::IDENTITY);
+    let shown = RefCell::new(crate::motion::Drawn::IDENTITY);
     let after = held_run(
         4.0,
         &trips,
@@ -2229,7 +2230,7 @@ fn a_titanium_jump_rises_at_its_own_speed_within_the_guards_allowance() {
 fn motion_reset_discards_pending_visual_transition() {
     let mut controls = super::Controls::default();
     controls.display_sample(
-        bevy::prelude::Transform::IDENTITY,
+        crate::motion::Drawn::IDENTITY,
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
     assert!(controls.display.visual.is_some());
@@ -2239,9 +2240,9 @@ fn motion_reset_discards_pending_visual_transition() {
 
 #[test]
 fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
-    use bevy::prelude::{Quat, Transform};
+    use bevy::prelude::Quat;
     let facing = |heading| Quat::from_rotation_y(eq_client_core::render_heading(heading));
-    let start = Transform::from_rotation(facing(0.0));
+    let start = crate::motion::Drawn::from_rotation(facing(0.0));
     // In a tenth of a second the turn keys turn 24 heading units. A
     // quarter turn shows at once, and the position still eases.
     let mut controls = super::Controls::default();
@@ -2282,48 +2283,74 @@ fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
 }
 #[test]
 fn throttled_taps_survive_until_one_sample_but_not_focus_loss_or_expiry() {
+    const MOVING: ActSet = eq_client_core::movement::keys::Act::MOVING;
     let start = Instant::now();
     let mut keys = ButtonInput::default();
     let mut taps = TapBuffer::default();
+    let map = KeyMap::default();
+    let board = |keys: &ButtonInput<KeyCode>| crate::keys::movement::keyboard(&map, keys);
+    let down = |keys: Keyboard| keys.holding(ActSet::NONE).requested();
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         true,
         start + Duration::from_millis(100),
     );
-    assert!(taps.take(&keys).pressed(KeyCode::ArrowDown));
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(down(taps.take(&board(&keys))));
+    assert!(!down(taps.take(&board(&keys))));
 
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         false,
         start + Duration::from_millis(1),
     );
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(!down(taps.take(&board(&keys))));
 
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         true,
         start + Duration::from_millis(250),
     );
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(!down(taps.take(&board(&keys))));
 }
 
 use super::*;
+
+impl Controls {
+    /// The intent these engine keys give through this key table, read the
+    /// way the input system reads them at the start of a frame.
+    fn intent_from(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        map: &KeyMap,
+        scripted: &[crate::keys::Act],
+        focused: bool,
+        headings: (f32, f32),
+        look: Option<&MouseLook>,
+    ) -> MotionInput {
+        self.intent(
+            &crate::keys::movement::keyboard(map, keys),
+            crate::keys::movement::commands(scripted),
+            focused,
+            headings,
+            look.copied().map(Look::of).as_ref(),
+        )
+    }
+}
 
 #[test]
 #[allow(clippy::float_cmp, reason = "The constants are copied, not computed")]
@@ -3172,7 +3199,7 @@ fn autorun_runs_forward_with_no_key_held_until_back_is() {
     let mut keys = ButtonInput::default();
     // On, with nothing held, and with the keyboard elsewhere.
     for focused in [true, false] {
-        let intent = controls.intent(&keys, &map, &[], focused, (0.0, 0.0), None);
+        let intent = controls.intent_from(&keys, &map, &[], focused, (0.0, 0.0), None);
         assert_eq!(intent.mode, MovementMode::Forward);
         // Along the player's heading.
         let radians = eq_client_core::render_heading(0.0);
@@ -3185,11 +3212,11 @@ fn autorun_runs_forward_with_no_key_held_until_back_is() {
     }
     // Turning keeps it running.
     keys.press(KeyCode::ArrowLeft);
-    let intent = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let intent = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(intent.direction != Vec3::ZERO && intent.turn != 0.0);
     // Back wins while held.
     keys.press(KeyCode::ArrowDown);
-    let intent = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let intent = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert_eq!(intent.mode, MovementMode::Backward);
 }
 
@@ -3209,20 +3236,20 @@ fn between_frame_taps_move_once_without_sticking_or_ignoring_focus() {
     assert!(!keys.pressed(KeyCode::ArrowUp));
     assert_ne!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], false, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], false, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
     keys.clear();
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
@@ -3230,7 +3257,7 @@ fn between_frame_taps_move_once_without_sticking_or_ignoring_focus() {
     keys.release(KeyCode::ArrowDown);
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .mode,
         MovementMode::Backward
     );
@@ -4018,18 +4045,19 @@ fn a_held_placement_rechecks_for_a_new_landing_surface() {
     // Seed the hold using the production check with a due timestamp so
     // the next input frame can retry without a sleep in the fixture.
     let held_at = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
-    world.resource_scope(|world, mut chat: Mut<crate::chat::ChatState>| {
+    {
+        let mut said = Vec::new();
         let collision = world.resource::<Collision>().0.as_ref().unwrap();
-        assert!(check.holds(server, placed, collision, &body, &mut chat, held_at));
+        assert!(check.holds(server, placed, collision, &body, &mut said, held_at));
         assert!(check.holds(
             server,
             placed,
             collision,
             &body,
-            &mut chat,
+            &mut said,
             held_at + Duration::from_millis(500),
         ));
-    });
+    }
     world.resource_mut::<Controls>().sample.placement = check;
     world
         .resource_mut::<Collision>()
@@ -4447,7 +4475,7 @@ pub(super) fn accept_now(app: &mut App, request: &Stamped<MovementRequest>) {
     );
     let world = app.world_mut();
     let mut players = world.query_filtered::<&Transform, With<Player>>();
-    let drawn = *players.single(world).unwrap();
+    let drawn = crate::motion::drawn_of(players.single(world).unwrap());
     let mut controls = app.world_mut().resource_mut::<Controls>();
     let previewed = controls.reconcile_preview(
         Some(request.stamp.session_id),
@@ -6103,12 +6131,12 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
         keys.press(KeyCode::ArrowRight);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], true, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], true, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
         controls.granted.strafe_speed = Some(3.0);
-        let right = controls.intent(&keys, &map, &[], true, (0.0, heading), None);
+        let right = controls.intent_from(&keys, &map, &[], true, (0.0, heading), None);
         assert_eq!(right.mode, MovementMode::Strafe(Pace::Run));
         assert!(right.preserve_facing);
         assert_eq!(right.speed, 3.0);
@@ -6116,18 +6144,18 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
         assert!(right.direction.dot(facing.cross(Vec3::Y)) > 0.999);
         keys.reset_all();
         keys.press(KeyCode::ArrowLeft);
-        let left = controls.intent(&keys, &map, &[], true, (0.0, heading), None);
+        let left = controls.intent_from(&keys, &map, &[], true, (0.0, heading), None);
         assert!((left.direction + right.direction).length() < 0.0001);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], false, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], false, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
         keys.press(KeyCode::ArrowRight);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], true, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], true, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
@@ -6150,7 +6178,7 @@ fn a_scripts_held_command_moves_whatever_keys_the_table_gives_it() {
     assert_eq!(titanium.keys(Act::CameraForward).count(), 0);
     let held = |scripted: &[Act], focused, heading| {
         controls
-            .intent(&keys, &titanium, scripted, focused, (0.0, heading), None)
+            .intent_from(&keys, &titanium, scripted, focused, (0.0, heading), None)
             .direction
     };
     assert!((held(&[Act::CameraForward], true, 0.0).length() - 1.0).abs() < 1e-4);
@@ -6551,8 +6579,8 @@ fn a_root_keeps_autorun_on_titanium_and_it_runs_again_on_the_fade() {
         },
         display: DisplayControls {
             visual: Some(VisualMotion {
-                from: Transform::IDENTITY,
-                to: Transform::from_xyz(1.0, 0.0, 0.0),
+                from: crate::motion::Drawn::IDENTITY,
+                to: crate::motion::Drawn::from_xyz(1.0, 0.0, 0.0),
                 elapsed: 0.0,
                 duration: 0.1,
                 follow_heading: false,
@@ -7162,7 +7190,7 @@ fn accept(app: &mut App, request: &Stamped<MovementRequest>) -> Instant {
     );
     let world = app.world_mut();
     let mut players = world.query_filtered::<&Transform, With<Player>>();
-    let drawn = *players.single(world).unwrap();
+    let drawn = crate::motion::drawn_of(players.single(world).unwrap());
     let mut controls = app.world_mut().resource_mut::<Controls>();
     let previewed = controls.reconcile_preview(
         Some(request.stamp.session_id),
@@ -7344,7 +7372,7 @@ fn remapped_turn_keys_respect_strafe_grants_focus_and_semantic_actions() {
     };
     let intent =
         |controls: &Controls, keys: &ButtonInput<KeyCode>, scripted: &[Act], focused, look| {
-            controls.intent(keys, &map, scripted, focused, (0.0, 0.0), Some(look))
+            controls.intent_from(keys, &map, scripted, focused, (0.0, 0.0), Some(look))
         };
 
     let no_grant = intent(&controls, &keys, &[], true, &looking);
@@ -7591,13 +7619,13 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     keys.press(KeyCode::KeyW);
     keys.press(KeyCode::KeyQ);
     keys.press(KeyCode::KeyE);
-    let only_forward = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let only_forward = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(only_forward.diagonal.is_none());
     assert_eq!(only_forward.mode, MovementMode::Forward);
     keys.clear();
     keys.release(KeyCode::KeyQ);
     keys.press(KeyCode::KeyS);
-    let only_side = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let only_side = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(only_side.diagonal.is_none());
     assert_eq!(only_side.mode, MovementMode::Strafe(Pace::Run));
 
@@ -7606,7 +7634,7 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     controls.choices.autorun = true;
     controls.choices.movement_options.run_speed_multiplier =
         RunSpeedMultiplier::from_percent(120).unwrap();
-    let autorun = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let autorun = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     let diagonal = autorun.diagonal.expect("forward and lateral movement");
     assert!((diagonal.longitudinal - 7.2).abs() < 0.001);
     assert!((diagonal.lateral - 3.0).abs() < 0.001);
@@ -7616,11 +7644,11 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
         left: true,
     };
     let yaw = eq_client_core::render_heading(0.0) + std::f32::consts::PI;
-    let mouse_forward = controls.intent(&keys, &map, &[], true, (yaw, 0.0), Some(&both));
+    let mouse_forward = controls.intent_from(&keys, &map, &[], true, (yaw, 0.0), Some(&both));
     assert!(mouse_forward.diagonal.is_some());
-    let mismatched = controls.intent(&keys, &map, &[], true, (0.0, 0.0), Some(&both));
+    let mismatched = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), Some(&both));
     assert!(mismatched.diagonal.is_none());
-    let turn = controls.intent(
+    let turn = controls.intent_from(
         &keys,
         &map,
         &[Act::TurnLeft, Act::Forward],
@@ -7630,7 +7658,7 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     );
     assert!(turn.diagonal.is_none());
     controls.granted.diagonal_rates = DiagonalRates::default();
-    let ungranted = controls.intent(&keys, &map, &[Act::Forward], true, (yaw, 0.0), None);
+    let ungranted = controls.intent_from(&keys, &map, &[Act::Forward], true, (yaw, 0.0), None);
     assert!(ungranted.diagonal.is_none());
     assert_eq!(ungranted.mode, MovementMode::Forward);
 }
@@ -10596,7 +10624,7 @@ fn a_summon_keeps_autorun_and_held_intent_through_the_sessions_events() {
         controls.sample.moving = true;
         controls.vertical.crouch = Some(Crouch::Over);
         controls.vertical.jump = Some(now);
-        controls.sample.taps.0.push((KeyCode::KeyW, now));
+        controls.sample.taps.0.push((FORWARD_KEY, now));
         controls.turn.turn_held = Some((true, now));
     }
     let landing = world_position([40.0, 3.0, 0.0], 0.0);

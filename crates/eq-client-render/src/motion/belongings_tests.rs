@@ -55,7 +55,7 @@ fn a_meal_or_coins_arriving_keep_autorun_and_a_jump_going() {
         controls.vertical.crouch = Some(Crouch::Over);
         controls.vertical.jump = Some(now);
         controls.vertical.airborne = Some(AirborneController::default());
-        controls.sample.taps.0.push((KeyCode::KeyW, now));
+        controls.sample.taps.0.push((super::FORWARD_KEY, now));
     }
     let airborne = |controls: &Controls| {
         controls

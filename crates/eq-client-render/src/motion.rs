@@ -5,6 +5,8 @@ mod belongings_tests;
 #[cfg(test)]
 mod boat_pace_tests;
 mod boats;
+mod drawn;
+pub(crate) use drawn::Drawn;
 #[cfg(test)]
 mod carrier_floor_tests;
 #[cfg(test)]
@@ -74,12 +76,12 @@ struct WaterEntryRollback {
     wet: eq_client_core::movement::water::WetVelocity,
 }
 
+#[cfg(test)]
+use super::keys::KeyMap;
 use super::{
     Collision, OrbitCamera, Player, PlayerBody,
     camera::{MouseAim, MouseLook},
-    camera_relative_direction,
-    keys::{Act, KeyMap},
-    online,
+    camera_relative_direction, online,
 };
 use bevy::prelude::*;
 use eq_client_assets::{
@@ -89,8 +91,10 @@ use eq_client_assets::{
 };
 use eq_client_core::PostureCommand;
 use eq_client_core::ZoningCommand;
+use eq_client_core::chat::Notice;
 use eq_client_core::hazards::HazardCommand;
 use eq_client_core::movement::MotionCommand;
+use eq_client_core::movement::keys::{Act, ActSet, Keyboard};
 use eq_client_core::{
     Capability, ClientCommand, DiagonalAlong, DiagonalRates, GroundedDiagonal, HeadingUpdate,
     JumpPosture, MovementMode, MovementRequest, Pace, Posture, StepCommand, StrafeSide, Support,
@@ -660,7 +664,7 @@ impl Controls {
         }
     }
 
-    fn yield_key_facing(&mut self, drawn: Transform) {
+    fn yield_key_facing(&mut self, drawn: Drawn) {
         if self.turn.key_facing.take().is_some() {
             // A new orientation owner starts from the actual drawn yaw;
             // old keyboard samples must not resume their heading playback.
@@ -682,7 +686,7 @@ impl Controls {
         &mut self,
         session_id: Option<u64>,
         created: Instant,
-        from: Transform,
+        from: Drawn,
         position: eq_client_core::WorldPosition,
     ) {
         #[cfg(test)]
@@ -769,7 +773,7 @@ impl Controls {
                     eq_client_core::movement::carrier_local(riding.pose, riding.position),
                 ))
             } else {
-                boats::to_local(frame.pose, Transform::from_translation(position)).translation
+                boats::to_local(frame.pose, Drawn::from_translation(position)).translation
             }
         })
     }
@@ -790,17 +794,13 @@ impl Controls {
         }
     }
 
-    fn apply_translation_restore(&mut self, transform: &mut Transform) {
+    fn apply_translation_restore(&mut self, transform: &mut Drawn) {
         if let Some(position) = self.display.restored_translation.take() {
             transform.translation = position;
         }
     }
 
-    fn present_key_facing(
-        &mut self,
-        world: &ClientWorld,
-        transform: &mut Transform,
-    ) -> Option<bool> {
+    fn present_key_facing(&mut self, world: &ClientWorld, transform: &mut Drawn) -> Option<bool> {
         let now = self.now();
         let carrier = self.carrier.visual_boat;
         let keyboard = self.turn.key_facing.as_mut().map(|facing| {
@@ -835,7 +835,7 @@ impl Controls {
         keyboard.map(|(_, follow)| follow)
     }
 
-    fn advance_display(&mut self, seconds: f32, transform: &mut Transform) -> bool {
+    fn advance_display(&mut self, seconds: f32, transform: &mut Drawn) -> bool {
         let Some(visual) = self.display.visual.as_mut() else {
             return false;
         };
@@ -863,7 +863,7 @@ impl Controls {
     /// still be turning toward. A facing change beyond what the turn keys
     /// turn in the sample's span is the player facing a new way at once, so
     /// it shows at once while the positions still play.
-    pub fn display_sample(&mut self, from: Transform, position: eq_client_core::WorldPosition) {
+    pub fn display_sample(&mut self, from: Drawn, position: eq_client_core::WorldPosition) {
         let pose = self
             .display
             .sample_pose
@@ -876,7 +876,7 @@ impl Controls {
     /// when drawing. Pending and refused endpoints never enter this queue.
     pub(super) fn display_carrier_sample(
         &mut self,
-        from: Transform,
+        from: Drawn,
         position: eq_client_core::WorldPosition,
         carriers: &eq_client_core::movement::Carriers,
     ) {
@@ -907,7 +907,7 @@ impl Controls {
                 .carrier
                 .visual_boat
                 .map_or(carried.pose, |frame| frame.pose);
-            let from = Transform {
+            let from = Drawn {
                 // The drawn root still belongs to the last displayed frame.
                 // Converting its position with the newer sample's pose invents
                 // deck travel whenever an idle display queue is restarted.
@@ -932,7 +932,7 @@ impl Controls {
 
     fn display_in_frame(
         &mut self,
-        mut from: Transform,
+        mut from: Drawn,
         position: eq_client_core::WorldPosition,
         facing: Option<f32>,
         pose: Option<pose::Path>,
@@ -950,10 +950,9 @@ impl Controls {
         let rotation = Quat::from_rotation_y(eq_client_core::render_heading(
             facing.unwrap_or(position.heading),
         ));
-        let to = Transform::from_translation(Vec3::from_array(eq_client_core::render_position(
-            position,
-        )))
-        .with_rotation(rotation);
+        let to =
+            Drawn::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
+                .with_rotation(rotation);
         let span = self.sample.sent_span;
         // Measured from the facing the last sample asked for, which the
         // model shows once that sample has played: a turn key's sample can
@@ -1003,23 +1002,21 @@ impl Controls {
     /// Selects a granted locomotion mode without modifying its timing budget.
     fn intent(
         &self,
-        keys: &ButtonInput<KeyCode>,
-        map: &KeyMap,
-        scripted: &[Act],
+        keys: &Keyboard,
+        scripted: ActSet,
         focused: bool,
         (yaw, heading): (f32, f32),
-        look: Option<&MouseLook>,
+        look: Option<&Look>,
     ) -> MotionInput {
         let focused = focused && !self.choices.stunned;
         let looking = look.filter(|look| focused && look.held);
         let looking_ahead = looking.is_some_and(|look| look.left);
         // A complete tap can arrive between render frames. Preserve its press edge
-        // for this one sample without mutating Bevy's shared held-key state.
-        let keys = sample_keys(keys, map);
-        let held = map.holding(&keys, scripted);
+        // for this one sample without mutating the frame's held-key state.
+        let keys = keys.sampled();
+        let held = keys.holding(scripted);
         let turn = if focused {
-            let turning =
-                |act| scripted.contains(&act) || (looking.is_none() && map.held(&keys, act));
+            let turning = |act| scripted.contains(act) || (looking.is_none() && keys.held(act));
             f32::from(turning(Act::TurnLeft)) - f32::from(turning(Act::TurnRight))
         } else {
             0.0
@@ -1043,8 +1040,7 @@ impl Controls {
         }
         // Only physical turn bindings change meaning while looking.
         let sideways = |replace_turn| {
-            let strafing =
-                |strafe, turn| held.held(strafe) || (replace_turn && map.held(&keys, turn));
+            let strafing = |strafe, turn| held.held(strafe) || (replace_turn && keys.held(turn));
             f32::from(strafing(Act::StrafeRight, Act::TurnRight))
                 - f32::from(strafing(Act::StrafeLeft, Act::TurnLeft))
         };
@@ -1847,7 +1843,7 @@ impl Controls {
         &mut self,
         carriers: &eq_client_core::movement::Carriers,
         advanced_in_boat: bool,
-        transform: &mut Transform,
+        transform: &mut Drawn,
     ) {
         if let Some(frame) = self.carrier.visual_boat {
             if let Some(report) = carriers
@@ -2169,37 +2165,34 @@ pub(crate) fn ramped_turn(from: f32, to: f32, cap: f32) -> f32 {
     (turned(to) - turned(from)).max(0.0)
 }
 
+/// A tapped key bound only to moving forward, as the tap buffer keeps it.
+#[cfg(test)]
+const FORWARD_KEY: ActSet = ActSet::of(&[Act::Forward]);
+
 /// Where the wire has no heading snapshot intent, keep mouse turning inside
 /// the existing rate representation.
 const MOUSE_WIRE_RATE: f32 = 511.0;
 
 /// Holds short press edges across the send throttle, never across focus loss or expiry.
+/// A tapped key is kept by the commands it is bound to.
 #[derive(Default)]
-struct TapBuffer(Vec<(KeyCode, Instant)>);
+struct TapBuffer(Vec<(ActSet, Instant)>);
 
 impl TapBuffer {
-    fn observe(
-        &mut self,
-        keys: &ButtonInput<KeyCode>,
-        movement: &[KeyCode],
-        focused: bool,
-        now: Instant,
-    ) {
+    fn observe(&mut self, keys: &Keyboard, movement: ActSet, focused: bool, now: Instant) {
         if !focused {
             self.0.clear();
             return;
         }
         self.0
             .retain(|(_, time)| now.saturating_duration_since(*time) < Duration::from_millis(250));
-        for &key in movement {
-            if keys.just_pressed(key) {
-                self.0.retain(|(pending, _)| *pending != key);
-                self.0.push((key, now));
-            }
+        for key in keys.fresh(movement) {
+            self.0.retain(|(pending, _)| *pending != key);
+            self.0.push((key, now));
         }
     }
 
-    fn sample(&self, keys: &ButtonInput<KeyCode>) -> ButtonInput<KeyCode> {
+    fn sample(&self, keys: &Keyboard) -> Keyboard {
         let mut sampled = keys.clone();
         for &(key, _) in &self.0 {
             sampled.press(key);
@@ -2207,22 +2200,11 @@ impl TapBuffer {
         sampled
     }
 
-    fn take(&mut self, keys: &ButtonInput<KeyCode>) -> ButtonInput<KeyCode> {
+    fn take(&mut self, keys: &Keyboard) -> Keyboard {
         let sampled = self.sample(keys);
         self.0.clear();
         sampled
     }
-}
-
-/// Includes fresh tap edges without modifying the shared keyboard state.
-fn sample_keys(keys: &ButtonInput<KeyCode>, map: &KeyMap) -> ButtonInput<KeyCode> {
-    let mut sampled = keys.clone();
-    for key in map.movement_keys() {
-        if keys.just_pressed(key) {
-            sampled.press(key);
-        }
-    }
-    sampled
 }
 
 /// How long a jump in water strokes up (0x4acbac, read R39 B).
@@ -2269,8 +2251,8 @@ fn surface_hop_ground(
 fn swim_stroke(
     direction: Vec3,
     mode: MovementMode,
-    keys: (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
-    view: (&OrbitCamera, Option<&MouseLook>),
+    keys: (&Keyboard, ActSet),
+    view: (Viewing, Option<&Look>),
     autorun: bool,
 ) -> (Vec3, bool) {
     match stroke_pitch(direction, mode, keys, view, autorun) {
@@ -2290,12 +2272,12 @@ fn swim_stroke(
 fn stroke_pitch(
     direction: Vec3,
     mode: MovementMode,
-    (map, keys, scripted): (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
-    (camera, look): (&OrbitCamera, Option<&MouseLook>),
+    (keys, scripted): (&Keyboard, ActSet),
+    (camera, look): (Viewing, Option<&Look>),
     autorun: bool,
 ) -> Option<(f32, bool)> {
-    let keys = sample_keys(keys, map);
-    let held = map.holding(&keys, scripted);
+    let keys = keys.sampled();
+    let held = keys.holding(scripted);
     let camera_forward = held.held(Act::CameraForward);
     let camera_back = held.held(Act::CameraBack);
     let longitudinal = mode == MovementMode::Backward
@@ -2339,10 +2321,10 @@ fn wet_stroke_rate(
     }
 }
 
-/// What the input system only reads. Its phases share one borrow of it, and
-/// what a phase works out may borrow from it for the rest of the frame.
+/// What the engine lends the input system for a frame. The system reads it
+/// once into [`InputReads`] before its first phase, and no phase sees it.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct InputReads<'w, 's> {
+pub(super) struct InputParams<'w, 's> {
     keys: crate::keys::Keys<'w, 's>,
     time: Option<Res<'w, Time>>,
     navigation: Res<'w, super::navigation::NavigationKeys>,
@@ -2367,6 +2349,335 @@ pub(super) struct InputReads<'w, 's> {
     spells: Option<Res<'w, crate::spellbook::SpellNames>>,
 }
 
+/// The session's side of a frame: the world as it stands, and what the
+/// zone's files and the server's last placement say beside it.
+#[derive(Clone, Copy)]
+pub(super) struct Online<'a> {
+    world: &'a ClientWorld,
+    /// The current zone's regions, from its assets.
+    pub regions: &'a eq_client_assets::regions::ZoneRegions,
+    pub enabled: bool,
+    server_placement: Option<online::ServerPlacement>,
+    placement_revision: u64,
+}
+
+impl<'a> Online<'a> {
+    fn of(online: &'a online::OnlineState) -> Self {
+        Self {
+            world: online.world(),
+            regions: &online.regions,
+            enabled: online.enabled,
+            server_placement: online.server_placement(),
+            placement_revision: online.placement_revision(),
+        }
+    }
+
+    pub(super) const fn world(&self) -> &'a ClientWorld {
+        self.world
+    }
+
+    /// The server's last placement for this admission, while connected.
+    pub(super) const fn server_placement(&self) -> Option<online::ServerPlacement> {
+        self.server_placement
+    }
+
+    pub(super) const fn placement_revision(&self) -> u64 {
+        self.placement_revision
+    }
+}
+
+/// What a frame sees of the mouse look: a right press over the world keeps
+/// the look until release, and left presses during it belong to movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Look {
+    /// The right button is held from a press over the world.
+    pub held: bool,
+    /// The left button is held from a press that belonged to this look.
+    pub left: bool,
+}
+
+impl Look {
+    const fn of(look: MouseLook) -> Self {
+        Self {
+            held: look.held,
+            left: look.left,
+        }
+    }
+}
+
+/// What a frame sees of the mouse's aim.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pointer {
+    /// Horizontal input owned by an attached online look this frame.
+    pub horizontal: Option<f32>,
+    /// A captured press starts this frame's look from the existing view.
+    pub acquired: bool,
+    /// Completed facing along the camera's horizontal sightline on
+    /// acquisition or drag.
+    pub heading: Option<f32>,
+    /// Focus, admission or exclusive input ownership changed.
+    pub interrupted: bool,
+}
+
+impl Pointer {
+    const fn of(aim: &MouseAim) -> Self {
+        Self {
+            horizontal: aim.horizontal,
+            acquired: aim.acquired,
+            heading: aim.heading,
+            interrupted: aim.interrupted,
+        }
+    }
+}
+
+/// The lifts a rider can be carried by: each one's centre and how far from
+/// it the program carries its riders ([`crate::doors::LiftReach`]).
+type LiftReach = std::collections::BTreeMap<u8, (Vec3, f32)>;
+
+/// What a frame sees of the keys: the movement keys through the key table,
+/// whether the game has the keyboard, and what a running script holds.
+#[allow(clippy::struct_excessive_bools)] // Each is its own question of the keys.
+pub(super) struct KeyFacts {
+    /// The movement keys, with the held arrows and their taps merged in.
+    pub board: Keyboard,
+    scripted: ActSet,
+    pressed: ActSet,
+    focused: bool,
+    automatic: bool,
+    script_walk: bool,
+    script_routing: bool,
+    script_active: bool,
+    script_orbit_keys: bool,
+    scripted_facing: Option<f32>,
+    scripted_guidance: Option<(f32, std::sync::Arc<()>)>,
+    script_drop_policy: Option<(std::sync::Arc<()>, bool)>,
+}
+
+impl KeyFacts {
+    /// Whether the game has the keyboard.
+    pub(super) const fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Text entry still owns input when automatic positioning runs unfocused.
+    pub(super) const fn automatic_input_available(&self) -> bool {
+        self.automatic
+    }
+
+    /// A routed walk keeps its own acts while a text field owns native keys.
+    pub(super) const fn script_walk_available(&self) -> bool {
+        self.script_walk
+    }
+
+    /// The movement acts a running script holds itself.
+    pub(super) const fn scripted(&self) -> ActSet {
+        self.scripted
+    }
+
+    /// Whether a running script's `walk` steers by a route this client
+    /// chose, whose moves keep the routes' guards.
+    pub(super) const fn script_routing(&self) -> bool {
+        self.script_routing
+    }
+
+    pub(super) fn script_drop_policy(&self) -> Option<(&std::sync::Arc<()>, bool)> {
+        self.script_drop_policy
+            .as_ref()
+            .map(|(run, allowed)| (run, *allowed))
+    }
+
+    /// A queued or paused run keeps its input sequence ahead of automatic
+    /// melee positioning, even on frames when it holds no movement key.
+    pub(super) const fn script_active(&self) -> bool {
+        self.script_active
+    }
+
+    pub(super) const fn script_orbit_keys(&self) -> bool {
+        self.script_orbit_keys
+    }
+
+    /// The heading a running script's `face` step turns the player to.
+    pub(super) const fn scripted_facing(&self) -> Option<f32> {
+        self.scripted_facing
+    }
+
+    /// Desired guidance is distinct from a mouse/camera orientation write.
+    pub(super) fn scripted_guidance(&self) -> Option<(f32, std::sync::Arc<()>)> {
+        self.scripted_guidance.clone()
+    }
+
+    /// A fresh press of the action, while the game has the keyboard.
+    pub(super) const fn pressed(&self, act: Act) -> bool {
+        self.pressed.contains(act)
+    }
+}
+
+/// Reads the keys for a frame.
+fn key_facts(keys: &crate::keys::Keys, navigation: &super::navigation::NavigationKeys) -> KeyFacts {
+    use crate::keys::movement;
+    let mut pressed = ActSet::NONE;
+    for act in Act::ALL {
+        if keys.pressed(movement::act(act)) {
+            pressed.insert(act);
+        }
+    }
+    KeyFacts {
+        board: movement::keyboard(&keys.map, &navigation.sample(&keys.input)),
+        scripted: movement::commands(keys.scripted()),
+        pressed,
+        focused: keys.focused(),
+        automatic: keys.automatic_input_available(),
+        script_walk: keys.script_walk_available(),
+        script_routing: keys.script_routing(),
+        script_active: keys.script_active(),
+        script_orbit_keys: keys.script_orbit_keys(),
+        scripted_facing: keys.scripted_facing(),
+        scripted_guidance: keys.scripted_guidance(),
+        script_drop_policy: keys
+            .script_drop_policy()
+            .map(|(run, allowed)| (run.clone(), allowed)),
+    }
+}
+
+/// What a frame sees of the camera.
+#[derive(Clone, Copy)]
+pub(super) struct Viewing {
+    /// The orbit's yaw.
+    pub yaw: f32,
+    /// The character's look pitch in radians, upward positive.
+    look: f32,
+    first_person: bool,
+    /// The camera flies free of the player.
+    pub detached: bool,
+}
+
+impl Viewing {
+    fn of((camera, detached): (&OrbitCamera, bool)) -> Self {
+        Self {
+            yaw: camera.yaw,
+            look: camera.look_pitch(),
+            first_person: camera.is_first_person(),
+            detached,
+        }
+    }
+
+    pub(super) const fn look_pitch(&self) -> f32 {
+        self.look
+    }
+
+    pub(super) const fn is_first_person(&self) -> bool {
+        self.first_person
+    }
+}
+
+/// What a frame sees of auto attack.
+#[derive(Clone, Copy)]
+pub(super) struct Attack {
+    /// Attack was asked for in this admission.
+    pub requested: bool,
+    /// The count melee positioning tells one request from the next by.
+    pub intent: u64,
+}
+
+/// What the input system only reads: plain values and references, read
+/// from the engine once before the first phase. Its phases share one borrow
+/// of it, and what a phase works out may borrow from it for the rest of
+/// the frame.
+#[allow(clippy::struct_excessive_bools)] // Each is its own fact of the frame.
+pub(super) struct InputReads<'a> {
+    keys: KeyFacts,
+    /// The frame's length by the engine's clock. None where no clock runs.
+    delta: Option<Duration>,
+    online: Online<'a>,
+    collision: Option<&'a CollisionWorld>,
+    /// The fixes and conveniences chosen.
+    qol: &'a Settings,
+    /// Allow Auto-Duck and Allow Auto-Stand.
+    auto_duck: bool,
+    auto_stand: bool,
+    /// The movement sync choice.
+    /// The movement options the session has agreed, None while they are
+    /// still being applied.
+    movement: Option<eq_client_core::movement::MovementOptions>,
+    /// The lifts a rider can be carried by.
+    lifts: Option<&'a LiftReach>,
+    /// Auto attack. None where the engine keeps no combat state.
+    attack: Option<Attack>,
+    /// A question waits for its answer, or an answer waits to be taken.
+    question: bool,
+    /// The player's body and where it is drawn. None unless exactly one
+    /// player is spawned.
+    spawned: Option<(PlayerBody, Drawn)>,
+    /// The camera. None unless exactly one is spawned.
+    viewing: Option<Viewing>,
+    client: InstalledClient,
+    /// The HUD's estimate of mana and endurance, where it has one.
+    resources: Option<(u32, u32)>,
+    /// The mouse's look and aim.
+    look: Option<Look>,
+    aim: Option<Pointer>,
+    /// The spell names a root is read by.
+    /// A summon-mount buff is on the player.
+    mounted: bool,
+    /// A root holds the player. Worked out only while following, which is
+    /// all that asks.
+    rooted: bool,
+}
+
+impl<'a> InputReads<'a> {
+    /// Reads the frame from the engine.
+    fn of(params: &'a InputParams, following: bool) -> Self {
+        let online = Online::of(&params.online);
+        let session = online.world().session_id();
+        let qol = &params.options.options.qol;
+        let spells = params.spells.as_deref();
+        Self {
+            keys: key_facts(&params.keys, &params.navigation),
+            delta: params.time.as_deref().map(Time::delta),
+            online,
+            collision: params.collision.0.as_ref(),
+            qol,
+            auto_duck: params.options.options.allow_auto_duck,
+            auto_stand: params.options.options.allow_auto_stand,
+            movement: {
+                let wanted = eq_client_core::movement::offered_options(qol, online.world());
+                params
+                    .movement_sync
+                    .as_deref()
+                    .map_or(Some(wanted), |sync| sync.usable(session, wanted))
+            },
+            lifts: params.lifts.as_deref().map(|lifts| &lifts.0),
+            attack: params.combat.as_deref().map(|combat| Attack {
+                requested: combat.requested_in(session),
+                intent: combat.positioning_intent(),
+            }),
+            question: params
+                .asked
+                .as_deref()
+                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            spawned: params
+                .players
+                .single()
+                .ok()
+                .map(|(body, drawn)| (*body, drawn_of(drawn))),
+            viewing: params.cameras.single().ok().map(Viewing::of),
+            client: params.settings.0.installed_client,
+            resources: params.hud.as_deref().and_then(|hud| hud.resource_estimate),
+            look: params.look.as_deref().copied().map(Look::of),
+            aim: params.aim.as_deref().map(Pointer::of),
+            mounted: crate::posture::on_mount(online.world(), spells),
+            rooted: following
+                && spells.is_some_and(|spells| {
+                    crate::speed::rooted(
+                        online.world(),
+                        spells,
+                        crate::speed::ignores_roots(qol, online.world()),
+                    )
+                }),
+        }
+    }
+}
+
 /// What the phases of the input system that ran first found, for the ones
 /// after them.
 #[derive(Clone, Copy)]
@@ -2378,16 +2689,34 @@ struct Before<'a> {
     aimed: &'a aim::Aim,
 }
 
-/// What the input system changes: the movement state, the chat it tells the
-/// player through, the outbox it sends through, and its own two memories.
+/// What the engine lends the input system to change: the movement state,
+/// the chat it tells the player through, the outbox it sends through, and
+/// its own two memories. The system hands them to its phases as
+/// [`InputWrites`], and no phase sees this.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct InputWrites<'w, 's> {
+pub(super) struct InputChanges<'w, 's> {
     outbox: ResMut<'w, crate::outbox::Outbox>,
     controls: ResMut<'w, Controls>,
     chat: ResMut<'w, crate::chat::ChatState>,
     /// The session last told to wait for its movement settings.
     told_wait: Local<'s, Option<u64>>,
     input_trace: Local<'s, melee::InputTrace>,
+}
+
+/// What a frame of the input system changes: the movement state, the lines
+/// it says, the outbox it sends through, and its own memories.
+pub(super) struct InputWrites<'a> {
+    /// A send leaves at once and answers at once.
+    outbox: &'a dyn crate::outbox::Sender,
+    controls: &'a mut Controls,
+    /// The lines the frame says in the chat, in the order it says them. The
+    /// system writes them to the chat after the last phase.
+    said: Vec<Notice>,
+    /// A `/follow` the chat took, until the frame answers it.
+    follow_asked: &'a mut Option<FollowAsked>,
+    /// The session last told to wait for its movement settings.
+    told_wait: &'a mut Option<u64>,
+    input_trace: &'a mut melee::InputTrace,
 }
 
 /// A script run that fails can no longer steer, so the autorun latch goes
@@ -2422,25 +2751,45 @@ pub(super) fn stop_autorun_after_failed_script(
 
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
-pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
-    let Some(entered) = enter::enter(&reads, &mut writes) else {
+pub(super) fn input(params: InputParams, mut changes: InputChanges) {
+    let reads = InputReads::of(&params, changes.controls.following.is_some());
+    let chat = &mut *changes.chat;
+    let mut writes = InputWrites {
+        outbox: &*changes.outbox,
+        controls: &mut changes.controls,
+        said: Vec::new(),
+        follow_asked: &mut chat.follow_asked,
+        told_wait: &mut changes.told_wait,
+        input_trace: &mut changes.input_trace,
+    };
+    phases(&reads, &mut writes);
+    for notice in writes.said {
+        if let Some(said) = params.messages.notice(notice) {
+            chat.history.push(crate::chat::system_line(said));
+        }
+    }
+}
+
+/// One frame of the input system: its fourteen phases in order. A phase
+/// that answers None ends the frame.
+fn phases(reads: &InputReads, writes: &mut InputWrites) {
+    let Some(entered) = enter::enter(reads, writes) else {
         return;
     };
-    let Some(settled) = ready::ready(&reads, &mut writes, &entered) else {
+    let Some(settled) = ready::ready(reads, writes, &entered) else {
         return;
     };
-    let steered = steer::steer(&reads, &mut writes, &entered, &settled);
-    let Some(surface_input) = frames::frames(&reads, &mut writes, &entered, &settled, &steered)
-    else {
+    let steered = steer::steer(reads, writes, &entered, &settled);
+    let Some(surface_input) = frames::frames(reads, writes, &entered, &settled, &steered) else {
         return;
     };
-    let Some(elapsed) = gate::gate(&reads, &mut writes, &entered, &settled) else {
+    let Some(elapsed) = gate::gate(reads, writes, &entered, &settled) else {
         return;
     };
-    let Some(placed) = place::place(&reads, &mut writes, &entered, &settled) else {
+    let Some(placed) = place::place(reads, writes, &entered, &settled) else {
         return;
     };
-    let aimed = aim::aim(&reads, &mut writes, &settled, &steered, &placed, elapsed);
+    let aimed = aim::aim(reads, writes, &settled, &steered, &placed, elapsed);
     let before = Before {
         entered: &entered,
         settled: &settled,
@@ -2448,25 +2797,17 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         placed: &placed,
         aimed: &aimed,
     };
-    let led = lead::lead(
-        &reads,
-        &mut writes,
-        &entered,
-        &settled,
-        &steered,
-        &placed,
-        &aimed,
-    );
-    let mut swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
-    let Some(moving) = idle::idle(&reads, &mut writes, &before, &led, &swum) else {
+    let led = lead::lead(reads, writes, &entered, &settled, &steered, &placed, &aimed);
+    let mut swum = wet::wet(reads, writes, &before, &led, surface_input);
+    let Some(moving) = idle::idle(reads, writes, &before, &led, &swum) else {
         return;
     };
-    let Some(mut launched) = launch::launch(&reads, &mut writes, &before, &swum, moving) else {
+    let Some(mut launched) = launch::launch(reads, writes, &before, &swum, moving) else {
         return;
     };
     let Some(landed) = land::land(
-        &reads,
-        &mut writes,
+        reads,
+        writes,
         &before,
         &led,
         &mut swum,
@@ -2475,20 +2816,11 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     ) else {
         return;
     };
-    let Some(proposed) =
-        propose::propose(&reads, &mut writes, &before, &led, &swum, &launched, landed)
+    let Some(proposed) = propose::propose(reads, writes, &before, &led, &swum, &launched, landed)
     else {
         return;
     };
-    send::send(
-        &reads,
-        &mut writes,
-        &before,
-        &led,
-        &mut swum,
-        &launched,
-        proposed,
-    );
+    send::send(reads, writes, &before, &led, &mut swum, &launched, proposed);
 }
 
 /// How the lift the last sample stood on moved the feet since that sample.
@@ -2509,13 +2841,13 @@ struct Ride {
 /// resets their floor, and their own downward floor sweep stands them on it
 /// (read R1d, 0x4368b3 and 0x48a0fc).
 fn ride(
-    reach: Option<&crate::doors::LiftReach>,
+    reach: Option<&LiftReach>,
     doors: &eq_client_core::doors::DoorTable,
     riding: Option<(u8, Instant)>,
     now: Instant,
 ) -> Ride {
     let Some((door, since)) =
-        riding.filter(|(door, _)| reach.is_some_and(|reach| reach.0.contains_key(door)))
+        riding.filter(|(door, _)| reach.is_some_and(|reach| reach.contains_key(door)))
     else {
         return Ride::default();
     };
@@ -2543,7 +2875,7 @@ fn ride(
 fn request_support(
     ride: Ride,
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: Option<&crate::doors::LiftReach>,
+    lifts: Option<&LiftReach>,
     landing: Vec3,
 ) -> (Option<u8>, Option<u8>) {
     let under = lifts.and_then(|lifts| lift_support(world, lifts, landing));
@@ -2554,11 +2886,11 @@ fn request_support(
 /// its reach ([`crate::doors::LiftReach`]).
 fn lift_support(
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: &crate::doors::LiftReach,
+    lifts: &LiftReach,
     feet: Vec3,
 ) -> Option<u8> {
     let door = world.ground_door(feet, 0.05, 0.05)?;
-    let (center, reach) = lifts.0.get(&door)?;
+    let (center, reach) = lifts.get(&door)?;
     (center.distance(feet) <= *reach).then_some(door)
 }
 
@@ -2567,12 +2899,12 @@ fn lift_support(
 /// on the risen floor with nothing tested above them (read R1d).
 fn lift_under(
     world: &eq_client_core::movement::CollisionWorld,
-    lifts: &crate::doors::LiftReach,
+    lifts: &LiftReach,
     feet: Vec3,
 ) -> Option<(u8, Vec3)> {
     let rise = eq_client_core::movement::MAX_GROUNDED_STEP;
     let door = world.ground_door(feet, rise, 0.05)?;
-    let (center, reach) = lifts.0.get(&door)?;
+    let (center, reach) = lifts.get(&door)?;
     if center.distance(feet) > *reach {
         return None;
     }
@@ -2889,7 +3221,7 @@ pub(super) fn raised_walk(
 
 /// Asks the session to change the player's stance.
 fn post_posture(
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     world: &ClientWorld,
     posture: Posture,
 ) -> Result<(), crate::outbox::Refusal> {
@@ -2956,10 +3288,9 @@ fn observe_landing(
     collision: &CollisionWorld,
     feet: Vec3,
     world: &ClientWorld,
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     qol: &Settings,
-    messages: &crate::hud::messages::Messages,
-    chat: &mut crate::chat::ChatState,
+    said: &mut Vec<Notice>,
 ) -> Option<FallCost> {
     let reports_damage =
         qol.on(Fix::TakeEnvironmentalDamage) && world.can(Capability::EnvironmentalDamage);
@@ -2967,14 +3298,14 @@ fn observe_landing(
         debug!(fall_distance = fall.fall_distance, impact_speed = fall.impact_speed,
             carried_weight = ?world.fall_weight(), damage = cost.damage, safe_fall = cost.safe_fall, "Landing");
         if reports_damage {
-            say_fall(client, cost, world, messages, chat);
+            say_fall(client, cost, world, said);
         }
         report_fall(outbox, world, qol, cost)
     } else {
         if reports_damage {
-            chat.history.push(crate::chat::system_line(
-                "Fall damage could not be reported because carried weight is unknown.",
-            ));
+            said.push(
+                "Fall damage could not be reported because carried weight is unknown.".into(),
+            );
         }
         None
     }
@@ -3037,27 +3368,24 @@ pub(super) fn landing_cost(
 /// Says in the chat what a landing that hurt did, in the installed client's
 /// lines where its program's are read: the damage, then, on a fall the
 /// player lives through, the second line.
-fn say_fall(
-    client: InstalledClient,
-    cost: FallCost,
-    world: &ClientWorld,
-    messages: &crate::hud::messages::Messages,
-    chat: &mut crate::chat::ChatState,
-) {
+fn say_fall(client: InstalledClient, cost: FallCost, world: &ClientWorld, said: &mut Vec<Notice>) {
     let Some(falls) = client.falls().filter(|_| cost.damage > 0) else {
         return;
     };
     if let Some(line) = falls.damage_line {
-        chat.history.push(crate::chat::system_line(
-            messages.said(line, &[cost.damage.to_string()]),
-        ));
+        said.push(Notice::Line {
+            id: line,
+            arguments: vec![cost.damage.to_string()],
+        });
     }
     let survived = world
         .hit_points()
         .is_some_and(|(current, _)| i64::from(current) - i64::from(cost.damage) > -10);
     if let Some(line) = falls.survived_line.filter(|_| survived) {
-        chat.history
-            .push(crate::chat::system_line(messages.said(line, &[])));
+        said.push(Notice::Line {
+            id: line,
+            arguments: Vec::new(),
+        });
     }
 }
 
@@ -3068,7 +3396,7 @@ fn say_fall(
 /// the cost back when the session's queue has no room for it, to tell again
 /// before the next sample.
 fn report_fall(
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     world: &ClientWorld,
     qol: &Settings,
     cost: FallCost,
@@ -3111,7 +3439,7 @@ fn safe_fall(world: &ClientWorld) -> u32 {
 /// play it covers, and whether its facing shows at once.
 #[derive(Clone, Debug)]
 struct Segment {
-    to: Transform,
+    to: Drawn,
     span: f32,
     snap: bool,
     follow_heading: bool,
@@ -3122,8 +3450,8 @@ struct Segment {
 /// submission may play before its worker result, never beyond its exact
 /// collision-checked endpoint; acceptance does not queue it again.
 struct VisualMotion {
-    from: Transform,
-    to: Transform,
+    from: Drawn,
+    to: Drawn,
     elapsed: f32,
     duration: f32,
     follow_heading: bool,
@@ -3137,12 +3465,11 @@ struct VisualMotion {
 
 impl VisualMotion {
     fn at(position: eq_client_core::WorldPosition) -> Self {
-        let transform = Transform::from_translation(Vec3::from_array(
-            eq_client_core::render_position(position),
-        ))
-        .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
-            position.heading,
-        )));
+        let transform =
+            Drawn::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
+                .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
+                    position.heading,
+                )));
         Self::start(
             transform,
             Segment {
@@ -3156,7 +3483,7 @@ impl VisualMotion {
     }
 
     /// Plays `segment` from where the model is shown now.
-    fn start(from: Transform, segment: Segment) -> Self {
+    fn start(from: Drawn, segment: Segment) -> Self {
         Self {
             from: if segment.snap {
                 from.with_rotation(segment.to.rotation)
@@ -3185,25 +3512,25 @@ impl VisualMotion {
 
     /// Re-expresses the whole accepted queue when entering or leaving a
     /// carrier frame, preserving its timing and accepted endpoints.
-    fn map(&mut self, mut map: impl FnMut(Transform) -> Transform) {
+    fn map(&mut self, mut map: impl FnMut(Drawn) -> Drawn) {
         self.from = map(self.from);
         self.to = map(self.to);
         if let Some(path) = self.pose.as_mut() {
-            path.map_positions(|point| map(Transform::from_translation(point)).translation);
+            path.map_positions(|point| map(Drawn::from_translation(point)).translation);
         }
         for segment in &mut self.queue {
             segment.to = map(segment.to);
             if let Some(path) = segment.pose.as_mut() {
-                path.map_positions(|point| map(Transform::from_translation(point)).translation);
+                path.map_positions(|point| map(Drawn::from_translation(point)).translation);
             }
         }
         if let Some(playhead) = self.translation.as_mut() {
-            playhead.map(|point| map(Transform::from_translation(point)).translation);
+            playhead.map(|point| map(Drawn::from_translation(point)).translation);
         }
     }
 
     fn release_translation(&mut self, released: bool) {
-        let flat = |from: Transform, to: Transform| {
+        let flat = |from: Drawn, to: Drawn| {
             (from.translation.y - to.translation.y).abs() < 0.000_1
                 && (from.rotation * Vec3::Z).distance_squared(to.rotation * Vec3::Z) < 1e-8
         };
@@ -3229,7 +3556,7 @@ impl VisualMotion {
     }
 
     /// Where the newest accepted sample ends.
-    fn last(&self) -> Transform {
+    fn last(&self) -> Drawn {
         self.queue.back().map_or(self.to, |segment| segment.to)
     }
 
@@ -3259,7 +3586,7 @@ impl VisualMotion {
 
     /// Plays on `seconds`, moving to the next accepted sample as each ends,
     /// with the time left over carried into it.
-    fn advance(&mut self, seconds: f32, transform: &mut Transform) {
+    fn advance(&mut self, seconds: f32, transform: &mut Drawn) {
         self.elapsed += seconds.max(0.0);
         while self.elapsed >= self.duration
             && let Some(next) = self.queue.pop_front()
@@ -3330,10 +3657,12 @@ pub(super) fn interpolate(
     {
         return;
     }
-    let Ok((entity, mut transform)) = players.single_mut() else {
+    let Ok((entity, mut placed)) = players.single_mut() else {
         *displayed_mouse = None;
         return;
     };
+    // The model is worked on as a plain value and written back once, below.
+    let mut transform = drawn_of(&placed);
     let had_preview = displayed_mouse.take() == Some(entity);
     controls.apply_translation_restore(&mut transform);
     let pace = controls
@@ -3361,7 +3690,7 @@ pub(super) fn interpolate(
             Quat::from_rotation_y(eq_client_core::render_heading(player.position.heading));
         transform.rotation = rotation;
         let visual_rotation = controls.carrier.visual_boat.map_or(rotation, |frame| {
-            boats::to_local(frame.pose, Transform::default().with_rotation(rotation)).rotation
+            boats::to_local(frame.pose, Drawn::default().with_rotation(rotation)).rotation
         });
         if let Some(visual) = controls.display.visual.as_mut() {
             visual.face(visual_rotation);
@@ -3383,12 +3712,31 @@ pub(super) fn interpolate(
             "Shown pace"
         );
     }
+    *placed = transform_of(transform);
     for (mut camera, free) in &mut cameras {
         camera.focus = transform.translation;
         let follow = key_follow.unwrap_or(follow_heading || preview.is_some() || had_preview);
         if follow && !free && !controls.melee_camera_locked(online.world()) {
-            crate::camera::start_behind(&mut camera, &transform);
+            crate::camera::start_behind(&mut camera, &placed);
         }
+    }
+}
+
+/// The engine's transform of the player as the plain value movement keeps.
+pub(crate) const fn drawn_of(transform: &Transform) -> Drawn {
+    Drawn {
+        translation: transform.translation,
+        rotation: transform.rotation,
+        scale: transform.scale,
+    }
+}
+
+/// The plain value movement keeps as the engine's transform of the player.
+pub(crate) const fn transform_of(drawn: Drawn) -> Transform {
+    Transform {
+        translation: drawn.translation,
+        rotation: drawn.rotation,
+        scale: drawn.scale,
     }
 }
 
@@ -3469,7 +3817,7 @@ struct DiagonalIntent {
 /// the camera-relative forward key does (Adam's observation of the official
 /// client; inferred, recording checklist 6.341).
 fn movement_input(
-    held: crate::keys::Holding,
+    held: eq_client_core::movement::keys::Holding,
     (focused, looking_ahead, autorun): (bool, bool, bool),
     camera_yaw: f32,
     current_heading: f32,

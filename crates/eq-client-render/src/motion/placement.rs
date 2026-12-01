@@ -1,5 +1,5 @@
 //! A local safety hold for a received placement with no supported path down.
-use crate::{PlayerBody, chat, online::ServerPlacement};
+use crate::{PlayerBody, online::ServerPlacement};
 use bevy::prelude::*;
 use eq_client_core::{
     WorldPosition,
@@ -43,7 +43,7 @@ impl Check {
         position: WorldPosition,
         collision: &CollisionWorld,
         body: &PlayerBody,
-        chat: &mut chat::ChatState,
+        said: &mut Vec<eq_client_core::chat::Notice>,
         now: Instant,
     ) -> bool {
         let Some(server) = server.filter(|entry| same_xyz(entry.position, position)) else {
@@ -79,9 +79,7 @@ impl Check {
                 installed_floor_z = floor,
                 "Movement held below the installed floor"
             );
-            chat.history.push(chat::system_line(
-                "The server placed you below the installed floor. Travel is paused.",
-            ));
+            said.push("The server placed you below the installed floor. Travel is paused.".into());
         }
         let assessment = if floor.is_some() {
             Assessment::Held {

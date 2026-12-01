@@ -38,7 +38,7 @@ fn ferry(walking: bool) -> Ferry {
     session::admit(&mut online, 11, player);
     session::news(&mut online, [event, WorldEvent::Carriers(updates)]);
     let drawn =
-        Transform::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
+        Drawn::from_translation(Vec3::from_array(eq_client_core::render_position(position)))
             .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
                 position.heading,
             )));
@@ -73,7 +73,9 @@ fn ferry(walking: bool) -> Ferry {
     let asset = eq_client_assets::characters::CharacterAsset::testing_animations(&["L01", "L02"]);
     let prepared = crate::character::testing::prepared_from(app.world_mut(), asset);
     let root = crate::character::testing::drawn(app.world_mut(), &prepared);
-    app.world_mut().entity_mut(root).insert((Player, drawn));
+    app.world_mut()
+        .entity_mut(root)
+        .insert((Player, crate::motion::transform_of(drawn)));
     let mut result = Ferry {
         app,
         root,
@@ -152,7 +154,7 @@ fn sample(ferry: &mut Ferry, index: u16, floor: bool, baseline: bool) {
             },
         ],
     );
-    let from = *ferry.app.world().get::<Transform>(ferry.root).unwrap();
+    let from = crate::motion::drawn_of(ferry.app.world().get::<Transform>(ferry.root).unwrap());
     {
         let mut controls = ferry.app.world_mut().resource_mut::<Controls>();
         controls.carrier.boat = Some(boats::Riding {

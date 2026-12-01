@@ -373,7 +373,7 @@ fn surface(
         plan.active
             && (shore.is_some()
                 || stop_at_zone_line(
-                    &online.regions,
+                    online.regions,
                     origin,
                     plan.feet + Vec3::Y * body.feet_offset,
                 ) != plan.feet + Vec3::Y * body.feet_offset)
@@ -464,7 +464,9 @@ fn probe(
         ..
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
-    let InputReads { online, spells, .. } = reads;
+    let InputReads {
+        online, mounted, ..
+    } = reads;
     // Body/floor resolution precedes the strict candidate room test. The
     // swimmer exemption is retained from the old draft pending H1's full
     // Kedge entry/retreat check; it is not a native water rule. Fly and a
@@ -482,7 +484,7 @@ fn probe(
                 (
                     posture == Some(eq_client_core::PostureState::Ducking)
                         && jump_posture != JumpPosture::StandIfDucked,
-                    crate::posture::on_mount(online.world(), spells.as_deref()),
+                    *mounted,
                 ),
                 {
                     let stand = crate::posture::stand_height(client, online.world(), body);
@@ -547,7 +549,9 @@ fn jump(
     let Launched { jump_posture, .. } = *launched;
     let previous_airborne = &launched.previous_airborne;
     let Ready { now, .. } = *before.settled;
-    let InputReads { online, hud, .. } = reads;
+    let InputReads {
+        online, resources, ..
+    } = reads;
     let InputWrites {
         outbox, controls, ..
     } = writes;
@@ -570,10 +574,8 @@ fn jump(
         controls.vertical.last_jump = Some(now);
         // The program takes the jump's endurance off at take-off; the
         // server's next report replaces it.
-        controls.vertical.endurance_spent = hud
-            .as_ref()
-            .and_then(|hud| hud.resource_estimate)
-            .map(|(_, endurance)| jump_endurance(endurance));
+        controls.vertical.endurance_spent =
+            resources.map(|(_, endurance)| jump_endurance(endurance));
     }
     Some(())
 }

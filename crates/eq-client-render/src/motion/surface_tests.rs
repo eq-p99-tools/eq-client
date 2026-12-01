@@ -1,5 +1,6 @@
 //! Deterministic normal-input/local-result surface regression fixtures.
 use super::*;
+use crate::keys::Act;
 use eq_client_core::movement::{Liquid, Liquids, SurfaceRegion};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::{MotionSession, SpeedState, titanium_speeds};

@@ -30,15 +30,15 @@ pub(super) struct Entered {
 /// with `Controls::sample.held` saying why.
 pub(super) fn enter(reads: &InputReads, writes: &mut InputWrites) -> Option<Entered> {
     let trace_melee = trace_entry(reads, writes);
-    let client = reads.settings.0.installed_client;
+    let client = reads.client;
     keep_following(reads, writes);
     admit(reads, writes, trace_melee)?;
     land_from_pad(reads, writes, client);
     let InputReads {
-        online, cameras, ..
+        online, viewing, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let detached = cameras.single().is_ok_and(|(_, free)| free);
+    let detached = viewing.is_some_and(|viewing| viewing.detached);
     let session_id = online.world().session_id();
     controls.sample.pending = controls
         .sample
@@ -78,26 +78,20 @@ pub(super) fn enter(reads: &InputReads, writes: &mut InputWrites) -> Option<Ente
 /// Returns whether the option is on.
 fn trace_entry(reads: &InputReads, writes: &mut InputWrites) -> bool {
     let InputReads {
-        keys,
-        online,
-        options,
-        combat,
-        ..
+        keys, qol, attack, ..
     } = reads;
     let InputWrites {
         input_trace,
         controls,
         ..
     } = writes;
-    let trace_melee = options.options.qol.on(Fix::MeleePositioning);
+    let trace_melee = qol.on(Fix::MeleePositioning);
     controls.melee.begin_frame();
     let (sequence, elapsed, gap) = input_trace.entered(controls.now());
     trace!(target: "eq_client_render::motion::melee", input_sequence = sequence,
         input_elapsed_seconds = elapsed, input_gap_seconds = ?gap,
         option_enabled = trace_melee,
-        attack_requested = combat
-            .as_deref()
-            .is_some_and(|combat| combat.requested_in(online.world().session_id())),
+        attack_requested = attack.is_some_and(|attack| attack.requested),
         input_owned = keys.focused(), pending_sample = controls.sample.pending.is_some(),
         ground_active = controls.ground.active(), script_active = keys.script_active(),
         "Melee positioning input entry");
@@ -107,41 +101,30 @@ fn trace_entry(reads: &InputReads, writes: &mut InputWrites) -> bool {
 /// Ends following where a root stops the player, starts it where `/follow`
 /// asked, and drops a followed member who is no longer here.
 fn keep_following(reads: &InputReads, writes: &mut InputWrites) {
-    let InputReads {
-        online,
-        options,
-        messages,
-        spells,
+    let InputReads { online, rooted, .. } = reads;
+    let InputWrites {
+        controls,
+        said,
+        follow_asked,
         ..
-    } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    } = writes;
     // The program's speed-modifier routine ends following once a root
     // stops the player (R6, 0x411076); a server's move does not.
     if let Some(following) = controls.following.as_ref()
-        && spells.as_deref().is_some_and(|spells| {
-            crate::speed::rooted(
-                online.world(),
-                spells,
-                crate::speed::ignores_roots(&options.options.qol, online.world()),
-            )
-        })
+        && *rooted
     {
-        chat.history.push(crate::chat::system_line(follow::ended(
-            follow::End::Stopped,
-            following.name(),
-            messages,
-        )));
+        said.push(follow::ended(follow::End::Stopped, following.name()));
         controls.following = None;
     }
-    if chat.follow_asked.take().is_some() {
+    if follow_asked.take().is_some() {
         let can_move = controls.granted.speed.is_some_and(|speed| speed > 0.0);
-        match follow::start(online.world(), can_move, messages) {
+        match follow::start(online.world(), can_move) {
             Ok(following) => {
-                follow::started(&following, messages, chat);
+                follow::started(&following, said);
                 controls.choices.autorun = false;
                 controls.following = Some(following);
             }
-            Err(Some(said)) => chat.history.push(crate::chat::system_line(said)),
+            Err(Some(notice)) => said.push(notice),
             Err(None) => (),
         }
     }
@@ -161,14 +144,14 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
     let InputReads {
         online,
         collision,
-        players,
+        spawned,
         ..
     } = reads;
     let InputWrites {
         outbox,
         told_wait,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     match frame::entry(frame::EntryFacts::of(
@@ -206,12 +189,12 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
             if trace_melee {
                 melee::held("pad_motion");
             }
-            if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
+            if let (Some(world), Some((body, _))) = (*collision, spawned.as_ref()) {
                 controls.prepare_pad(world, body.feet_offset);
-                controls.submit_pad(outbox, online.world());
+                controls.submit_pad(*outbox, online.world());
             }
             if let Some(notice) = controls.take_pad_notice() {
-                chat.history.push(crate::chat::system_line(notice));
+                said.push(notice.into());
             }
             controls.sample.held = Some(Held::Waiting);
             None
@@ -225,23 +208,19 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
     let InputReads {
         online,
         collision,
-        options,
-        players,
-        messages,
+        qol,
+        spawned,
         ..
     } = reads;
     let InputWrites {
         outbox,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     if let Some(fall) = controls.pad_landing.take()
-        && let (Some(world), Ok((body, _)), Some(player)) = (
-            collision.0.as_ref(),
-            players.single(),
-            online.world().player(),
-        )
+        && let (Some(world), Some((body, _)), Some(player)) =
+            (*collision, spawned.as_ref(), online.world().player())
     {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;
@@ -251,10 +230,9 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
             world,
             feet,
             online.world(),
-            outbox,
-            &options.options.qol,
-            messages,
-            chat,
+            *outbox,
+            qol,
+            said,
         );
     }
 }
@@ -267,31 +245,20 @@ fn settle_movement(
     trace_melee: bool,
     session_id: Option<u64>,
 ) -> Option<()> {
-    let InputReads {
-        online,
-        options,
-        movement_sync,
-        ..
-    } = reads;
+    let InputReads { movement, .. } = reads;
     let InputWrites {
         told_wait,
         controls,
-        chat,
+        said,
         ..
     } = writes;
-    let wanted = eq_client_core::movement::offered_options(&options.options.qol, online.world());
-    let Some(movement) = movement_sync
-        .as_ref()
-        .map_or(Some(wanted), |sync| sync.usable(session_id, wanted))
-    else {
+    let Some(movement) = *movement else {
         if trace_melee {
             melee::held("movement_policy_pending");
         }
         // Say why once for this wait, including when the queue keeps retrying.
         if **told_wait != session_id {
-            chat.history.push(crate::chat::system_line(
-                "Movement paused while your movement settings are applied.",
-            ));
+            said.push("Movement paused while your movement settings are applied.".into());
             **told_wait = session_id;
         }
         controls.pause_prediction();

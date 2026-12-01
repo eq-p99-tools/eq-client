@@ -24,9 +24,7 @@ pub(super) fn gate(
         ..
     } = *entered;
     let Ready { now, .. } = *settled;
-    let InputReads {
-        online, options, ..
-    } = reads;
+    let InputReads { online, qol, .. } = reads;
     let InputWrites {
         outbox, controls, ..
     } = writes;
@@ -51,8 +49,7 @@ pub(super) fn gate(
     // A landing's damage goes before the next sample; a queue with no room
     // for it has none for the sample either.
     if let Some(cost) = controls.vertical.unreported.take() {
-        controls.vertical.unreported =
-            report_fall(outbox, online.world(), &options.options.qol, cost);
+        controls.vertical.unreported = report_fall(*outbox, online.world(), qol, cost);
         if controls.vertical.unreported.is_some() {
             if trace_melee {
                 melee::held("fall_report_pending");

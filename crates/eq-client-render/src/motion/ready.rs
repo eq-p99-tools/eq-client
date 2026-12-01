@@ -145,14 +145,13 @@ fn hold(reads: &InputReads, writes: &mut InputWrites, entered: &Entered) -> Hold
     let Entered {
         trace_melee,
         detached,
-        session_id,
         stunned,
         ..
     } = *entered;
     let InputReads {
         keys,
         online,
-        combat,
+        attack,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
@@ -168,10 +167,7 @@ fn hold(reads: &InputReads, writes: &mut InputWrites, entered: &Entered) -> Hold
         stunned,
         granted: controls.granted.speed.is_some(),
     });
-    let melee_requested = trace_melee
-        && combat
-            .as_deref()
-            .is_some_and(|combat| combat.requested_in(session_id));
+    let melee_requested = trace_melee && attack.is_some_and(|attack| attack.requested);
     let melee_enabled = melee_requested
         && [
             Capability::GameplayDepartures,
@@ -194,7 +190,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
     let InputReads {
         keys,
         online,
-        cameras,
+        viewing,
         look,
         aim,
         ..
@@ -216,9 +212,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
         changed: posture_changed,
         may_latch,
     } = frame::posture(posture_facts);
-    let first_person = cameras
-        .single()
-        .is_ok_and(|(camera, _)| camera.is_first_person());
+    let first_person = viewing.is_some_and(|camera| camera.is_first_person());
     if lying {
         controls.turn.facing = None;
     }
@@ -233,7 +227,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
         first_person,
         script_faces: offered_facing.is_some(),
         script_guides: offered_guidance.is_some(),
-        script_turns: scripted.contains(&Act::TurnLeft) || scripted.contains(&Act::TurnRight),
+        script_turns: scripted.contains(Act::TurnLeft) || scripted.contains(Act::TurnRight),
         look_held: look.as_ref().is_some_and(|look| look.held),
         following: controls.following.is_some(),
         aim_interrupted: aim.as_ref().is_some_and(|aim| aim.interrupted),
@@ -344,14 +338,10 @@ fn latch(reads: &InputReads, writes: &mut InputWrites, focused: bool, stance: &S
 /// Settles what the last sample left, and lets melee positioning observe
 /// the fight. Returns the frame's time and whether melee locks the camera.
 fn settle(reads: &InputReads, writes: &mut InputWrites, entered: &Entered) -> (Instant, bool) {
-    let Entered {
-        trace_melee,
-        session_id,
-        ..
-    } = *entered;
+    let Entered { trace_melee, .. } = *entered;
     let InputReads {
         online,
-        combat,
+        attack,
         look,
         ..
     } = reads;
@@ -362,10 +352,9 @@ fn settle(reads: &InputReads, writes: &mut InputWrites, entered: &Entered) -> (I
     controls.melee.observe(
         online.world(),
         trace_melee,
-        combat
-            .as_deref()
-            .filter(|combat| combat.requested_in(session_id))
-            .map(crate::combat::CombatState::positioning_intent),
+        attack
+            .filter(|attack| attack.requested)
+            .map(|attack| attack.intent),
         now,
     );
     let locked_camera = controls.melee.camera_locked(online.world(), now);
@@ -384,7 +373,7 @@ fn water(reads: &InputReads, writes: &mut InputWrites, entered: &Entered, focuse
         keys,
         online,
         collision,
-        players,
+        spawned,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
@@ -416,8 +405,6 @@ fn water(reads: &InputReads, writes: &mut InputWrites, entered: &Entered, focuse
     // in (review L2). The view shares the world's geometry and obstacles,
     // so taking it costs a few reference counts (review L1).
     let in_lava = collision
-        .0
-        .as_ref()
         .zip(online.world().player())
         .is_some_and(|(world, player)| {
             // The origin, where the program reads deep liquid (R40).
@@ -425,12 +412,12 @@ fn water(reads: &InputReads, writes: &mut InputWrites, entered: &Entered, focuse
             world.liquid_at(origin) == Some(eq_client_core::movement::Liquid::Lava)
         });
     let own_world = frame::own_moves(in_lava, controls.following.is_some(), keys.script_routing())
-        .then(|| collision.0.as_ref().and_then(CollisionWorld::own_moves))
+        .then(|| collision.and_then(CollisionWorld::own_moves))
         .flatten();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
+    let moving_world = own_world.as_ref().or(*collision);
     let swimming = water_enabled
         && moving_world
-            .zip(players.single().ok())
+            .zip(spawned.as_ref())
             .zip(online.world().player())
             .is_some_and(|((world, (body, _)), player)| {
                 let origin = Vec3::from_array(eq_client_core::render_position(player.position));
@@ -456,8 +443,8 @@ fn headroom(
     let InputReads {
         online,
         collision,
-        players,
-        spells,
+        spawned,
+        mounted,
         ..
     } = reads;
     let InputWrites {
@@ -471,14 +458,14 @@ fn headroom(
         controls.vertical.headroom_retry = false;
         controls.vertical.headroom_refused = false;
     }
-    if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
+    if let (Some(world), Some((body, _))) = (*collision, spawned.as_ref()) {
         match controls.vertical.headroom.drive(
             client,
             online.world(),
             world,
             body,
-            crate::posture::on_mount(online.world(), spells.as_deref()),
-            outbox,
+            *mounted,
+            *outbox,
             now,
             None,
             None,

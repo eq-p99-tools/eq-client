@@ -4,16 +4,16 @@
 use super::enter::Entered;
 use super::ready::Ready;
 use super::{
-    Capability, ClientCommand, CollisionWorld, Fix, Held, InputReads, InputWrites, InstalledClient,
-    OrbitCamera, PendingKind, PlayerBody, Ride, Transform, Vec3, ZoningCommand, boats, frame,
+    Capability, ClientCommand, CollisionWorld, Drawn, Fix, Held, InputReads, InputWrites,
+    InstalledClient, PendingKind, PlayerBody, Ride, Vec3, Viewing, ZoningCommand, boats, frame,
     melee, ride,
 };
 
 /// What a sample starts from.
 pub(super) struct Placed<'a> {
     pub body: &'a PlayerBody,
-    pub drawn: &'a Transform,
-    pub camera: &'a OrbitCamera,
+    pub drawn: &'a Drawn,
+    pub camera: Viewing,
     /// The player as the session last accepted them.
     pub accepted: &'a eq_client_core::PlayerState,
     /// The frame's collision world: the player's own, else the zone's.
@@ -74,16 +74,16 @@ pub(super) fn place<'a>(
     let InputReads {
         online,
         collision,
-        options,
-        players,
-        cameras,
+        qol,
+        spawned,
+        viewing,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    let (Ok((body, drawn)), Ok((camera, _)), Some(base), Some(accepted)) = (
-        players.single(),
-        cameras.single(),
+    let moving_world = own_world.as_ref().or(*collision);
+    let (Some((body, drawn)), Some(camera), Some(base), Some(accepted)) = (
+        spawned.as_ref(),
+        *viewing,
         moving_world,
         online.world().player(),
     ) else {
@@ -126,7 +126,7 @@ pub(super) fn place<'a>(
     let Carry { carried, feet, .. } = carry;
     let surface_world = if frame::walks_on_liquid(
         carried,
-        options.options.qol.on(Fix::JesusMode),
+        qol.on(Fix::JesusMode),
         online.world().can(Capability::GameplayDepartures),
     ) {
         world.with_liquid_support(feet, body.height)
@@ -171,7 +171,7 @@ fn held_in_place(
     let Entered { client, flying, .. } = *entered;
     let Ready { now, .. } = *settled;
     let InputReads { online, .. } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    let InputWrites { controls, said, .. } = writes;
     (match client {
         InstalledClient::Titanium => true,
         // Titanium's, inferred for RoF2 (6.489).
@@ -184,7 +184,7 @@ fn held_in_place(
             accepted.position,
             world,
             body,
-            chat,
+            said,
             now,
         )
 }
@@ -225,7 +225,7 @@ fn carry(
     // at once (read R1).
     let ride = if carried {
         ride(
-            lifts.as_deref(),
+            *lifts,
             online.world().doors(),
             controls.carrier.riding.map(|(door, at, _)| (door, at)),
             now,

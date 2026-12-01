@@ -120,6 +120,25 @@ impl Messages {
             .map_or_else(|| Said::own(fallback), Said::official)
     }
 
+    /// What a notice says, in the installed client's words where it has
+    /// them; None for a notice that says nothing without them.
+    pub(crate) fn notice(&self, notice: eq_client_core::chat::Notice) -> Option<Said> {
+        use eq_client_core::chat::Notice;
+        match notice {
+            Notice::Own(text) => Some(Said::own(text)),
+            Notice::Line { id, arguments } => Some(self.said(id, &arguments)),
+            Notice::LineOr {
+                id,
+                arguments,
+                fallback,
+            } => self
+                .formatted(id, &arguments)
+                .map(Said::official)
+                .or_else(|| fallback.map(Said::own)),
+            Notice::TextOr { id, fallback } => Some(self.said_text(id, &fallback)),
+        }
+    }
+
     /// The official words for a string with what it names, or the fallback
     /// when the installation lacks the string.
     pub(crate) fn official(&self, id: u32, arguments: &[String], fallback: &str) -> String {
@@ -139,6 +158,46 @@ impl Messages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_says_what_the_table_calls_said() {
+        use eq_client_core::chat::Notice;
+        let table = Messages::parse("EQST0002\n0 2\n1 %1 fell\n2 plain\n");
+        let name = vec!["Ada".to_owned()];
+        for id in [1, 2, 9] {
+            assert_eq!(
+                table.notice(Notice::Line {
+                    id,
+                    arguments: name.clone()
+                }),
+                Some(table.said(id, &name))
+            );
+            assert_eq!(
+                table.notice(Notice::LineOr {
+                    id,
+                    arguments: name.clone(),
+                    fallback: Some("own".into())
+                }),
+                Some(table.said_or(id, &name, "own"))
+            );
+            assert_eq!(
+                table.notice(Notice::LineOr {
+                    id,
+                    arguments: name.clone(),
+                    fallback: None
+                }),
+                table.formatted(id, &name).map(Said::official)
+            );
+            assert_eq!(
+                table.notice(Notice::TextOr {
+                    id,
+                    fallback: "own".into()
+                }),
+                Some(table.said_text(id, "own"))
+            );
+        }
+        assert_eq!(table.notice("own".into()), Some(Said::own("own")));
+    }
 
     fn linked_argument(label: &str, id: u32) -> eq_client_core::chat::RichText {
         eq_client_core::chat::Message {

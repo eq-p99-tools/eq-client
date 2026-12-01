@@ -1,4 +1,5 @@
 //! The rider's floor-sweep link to a received carrier.
+use super::Drawn;
 use bevy::prelude::*;
 use eq_client_core::movement::{
     CARRIER_REACH, CarrierSample, Carriers, carrier_local, carrier_world,
@@ -44,24 +45,24 @@ pub(super) struct DisplayFrame {
     pub pose: WorldPosition,
 }
 
-fn position(transform: Transform) -> WorldPosition {
+fn position(transform: Drawn) -> WorldPosition {
     let forward = transform.rotation * Vec3::Z;
     let heading = eq_client_core::world_heading(forward.x.atan2(forward.z));
     eq_client_core::world_position(transform.translation.to_array(), heading)
 }
 
-pub(super) fn to_local(pose: WorldPosition, transform: Transform) -> Transform {
+pub(super) fn to_local(pose: WorldPosition, transform: Drawn) -> Drawn {
     let local = carrier_local(pose, position(transform));
-    Transform {
+    Drawn {
         translation: Vec3::from_array(eq_client_core::render_position(local)),
         rotation: Quat::from_rotation_y(eq_client_core::render_heading(local.heading)),
         ..transform
     }
 }
 
-pub(super) fn to_world(pose: WorldPosition, transform: Transform) -> Transform {
+pub(super) fn to_world(pose: WorldPosition, transform: Drawn) -> Drawn {
     let world = carrier_world(pose, position(transform));
-    Transform {
+    Drawn {
         translation: Vec3::from_array(eq_client_core::render_position(world)),
         rotation: Quat::from_rotation_y(eq_client_core::render_heading(world.heading)),
         ..transform

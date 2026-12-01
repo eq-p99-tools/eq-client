@@ -5,8 +5,7 @@ use super::place::{Carry, Placed};
 use super::ready::Ready;
 use super::steer::Steered;
 use super::{
-    ButtonInput, Duration, HeadingUpdate, InputReads, InputWrites, KeyCode, MOUSE_WIRE_RATE,
-    MotionInput, arc,
+    Duration, HeadingUpdate, InputReads, InputWrites, Keyboard, MOUSE_WIRE_RATE, MotionInput, arc,
 };
 
 /// What a sample is asked for before following or melee positioning
@@ -34,7 +33,7 @@ pub(super) struct Aim {
     /// The heading the player is shown at.
     pub shown: f32,
     /// The keys with the taps since the last sample, taken.
-    pub sampled: ButtonInput<KeyCode>,
+    pub sampled: Keyboard,
     pub intent: MotionInput,
 }
 
@@ -68,16 +67,14 @@ pub(super) fn aim(
     let Steered { keyboard, .. } = steered;
     let InputReads { keys, look, .. } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let sampled = controls.sample.taps.take(keyboard);
     let intent = controls.intent(
         &sampled,
-        map,
         scripted,
         focused && !orbit_input_paused,
         (yaw, shown),
-        look.as_deref(),
+        look.as_ref(),
     );
     Aim {
         current_heading,

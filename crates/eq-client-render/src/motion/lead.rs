@@ -100,14 +100,8 @@ fn follow(
     let Placed { body, accepted, .. } = *placed;
     let Aim { span, .. } = *aimed;
     let Aim { sampled, .. } = aimed;
-    let InputReads {
-        keys,
-        online,
-        messages,
-        ..
-    } = reads;
-    let InputWrites { controls, chat, .. } = writes;
-    let map = &*keys.map;
+    let InputReads { keys, online, .. } = reads;
+    let InputWrites { controls, said, .. } = writes;
     let scripted = keys.scripted();
     // Following turns and goes by itself until a movement key moves the
     // player; it then ends, and the keys move them this sample. A stun
@@ -115,7 +109,7 @@ fn follow(
     let follow_turn = frame::follow_turn(
         controls.following.is_some(),
         stunned,
-        focused && follow::moves(map, sampled, scripted),
+        focused && follow::moves(sampled, scripted),
     );
     let follow_step = if follow_turn == frame::FollowTurn::Idle {
         None
@@ -169,11 +163,7 @@ fn follow(
             }
             Err(end) => {
                 if let Some(following) = controls.following.take() {
-                    chat.history.push(crate::chat::system_line(follow::ended(
-                        end,
-                        following.name(),
-                        messages,
-                    )));
+                    said.push(follow::ended(end, following.name()));
                 }
                 // The program's end leaves the player running.
                 controls.choices.walking = false;
@@ -202,7 +192,6 @@ fn melee(
     let Entered {
         trace_melee,
         detached,
-        session_id,
         flying,
         stunned,
         ..
@@ -230,13 +219,12 @@ fn melee(
     let InputReads {
         keys,
         online,
-        combat,
-        asked,
+        attack,
+        question,
         look,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     match frame::melee_steering(frame::MeleeSteeringFacts {
         on: melee_enabled && controls.melee.active(),
@@ -250,9 +238,7 @@ fn melee(
             swimming,
             camping: online.world().camp().is_some(),
             casting: online.world().casting().holds_actions(),
-            asked: asked
-                .as_deref()
-                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            asked: *question,
             jumping: controls.vertical.jump.is_some(),
             crouching: controls.vertical.crouch.is_some(),
             riding: controls.carrier.riding.is_some(),
@@ -269,7 +255,7 @@ fn melee(
         frame::MeleeSteering::Off => {
             if trace_melee {
                 trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
-                attack_requested = combat.as_deref().is_some_and(|combat| combat.requested_in(session_id)),
+                attack_requested = attack.is_some_and(|attack| attack.requested),
                 moving = online.world().can(Capability::Moving), combat = online.world().can(Capability::Combat),
                 departures = online.world().can(Capability::GameplayDepartures), "Melee positioning held");
             }
@@ -278,11 +264,11 @@ fn melee(
         frame::MeleeSteering::Yields => {
             trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
             manual, focused, input_owned = keys.focused(), detached, stunned, following = controls.following.is_some(),
-            movement = follow::moves(map, sampled, scripted), autorun = controls.choices.autorun,
+            movement = follow::moves(sampled, scripted), autorun = controls.choices.autorun,
             rmb = look.as_ref().is_some_and(|look| look.held), mouse_snapshot = mouse_snapshot.is_some(),
             mouse_yaw = active_mouse_yaw, released_turn = controls.turn.released_turn,
             scripted_facing = scripted_facing.is_some(), script = keys.script_active(), walk_toggle = keys.pressed(Act::Walk),
-            stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| map.holding(sampled, scripted).held(act)),
+            stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| sampled.holding(scripted).held(act)),
             "Melee positioning held");
             controls.melee.yield_input(now);
             None
@@ -309,12 +295,14 @@ fn held(
     let Placed {
         placement_blocked, ..
     } = *placed;
-    let InputReads { online, asked, .. } = reads;
+    let InputReads {
+        online, question, ..
+    } = reads;
     let InputWrites { controls, .. } = writes;
     trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
     standing, stunned, flying, swimming, placement_blocked, refused = controls.sample.refused.is_some(),
     camp = online.world().camp().is_some(), casting = online.world().casting().holds_actions(),
-    question = asked.as_deref().is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+    question = *question,
     rider = controls.carrier.riding.is_some(), boat = controls.carrier.boat.is_some(), display_boat = controls.carrier.visual_boat.is_some(),
     jump = controls.vertical.jump.is_some(), crouch = controls.vertical.crouch.is_some(),
     airborne_velocity = ?controls.vertical.airborne.as_ref().map(AirborneController::velocity),
@@ -344,7 +332,6 @@ fn steers(
     let world = placed.world();
     let InputReads { keys, online, .. } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let body = melee::Body {
         position: accepted.position,
@@ -387,7 +374,7 @@ fn steers(
                 Act::CameraRight,
             ]
             .into_iter()
-            .any(|act| map.holding(ownership_keys, scripted).held(act))
+            .any(|act| ownership_keys.holding(scripted).held(act))
             {
                 TURN_RATE.min(cap * TURN_STEP) * span
             } else {
@@ -410,7 +397,7 @@ fn steers(
     controls.melee.steer(
         online.world(),
         world,
-        &online.regions,
+        online.regions,
         &body,
         melee::OrbitInput {
             turn_budget: Some(
@@ -442,7 +429,7 @@ fn apply(
     let Ready {
         heading_snapshots, ..
     } = *settled;
-    let InputReads { players, .. } = reads;
+    let InputReads { spawned, .. } = reads;
     let InputWrites { controls, .. } = writes;
     let melee_orbit = steering
         .as_ref()
@@ -499,7 +486,7 @@ fn apply(
             .key_facing
             .as_ref()
             .is_some_and(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-        && let Ok((_, drawn)) = players.single()
+        && let Some((_, drawn)) = spawned.as_ref()
     {
         controls.yield_key_facing(*drawn);
     }
@@ -523,7 +510,7 @@ fn hold(
 ) -> MotionInput {
     let Ready { lying, .. } = *settled;
     let InputReads {
-        online, options, ..
+        online, auto_stand, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
     if placement_blocked {
@@ -535,7 +522,7 @@ fn hold(
     }
     // A sitting player stands to move only where Allow Auto-Stand is on; off,
     // the program does not move them (0x4a1d74), so they stay put.
-    if !options.options.allow_auto_stand
+    if !*auto_stand
         && online
             .world()
             .player()

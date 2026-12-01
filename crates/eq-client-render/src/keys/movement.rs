@@ -1,6 +1,59 @@
 //! Shared character movement input; camera and UI actions do not take a walk.
 use super::{Act, KeyMap};
 use bevy::prelude::*;
+use eq_client_core::movement::keys::{Act as Command, ActSet, Key, Keyboard};
+
+/// The key table's action for a movement command.
+pub(crate) const fn act(command: Command) -> Act {
+    match command {
+        Command::Forward => Act::Forward,
+        Command::Back => Act::Back,
+        Command::StrafeLeft => Act::StrafeLeft,
+        Command::StrafeRight => Act::StrafeRight,
+        Command::CameraForward => Act::CameraForward,
+        Command::CameraBack => Act::CameraBack,
+        Command::CameraLeft => Act::CameraLeft,
+        Command::CameraRight => Act::CameraRight,
+        Command::TurnLeft => Act::TurnLeft,
+        Command::TurnRight => Act::TurnRight,
+        Command::Jump => Act::Jump,
+        Command::Duck => Act::Duck,
+        Command::Walk => Act::Walk,
+        Command::Autorun => Act::Autorun,
+    }
+}
+
+/// The movement commands among these actions.
+pub(crate) fn commands(acts: &[Act]) -> ActSet {
+    let mut commands = ActSet::NONE;
+    for command in Command::ALL {
+        if acts.contains(&act(command)) {
+            commands.insert(command);
+        }
+    }
+    commands
+}
+
+/// These keys as movement reads them: every key the table binds to a
+/// movement command, whatever its modifiers, with the commands it is bound
+/// to and whether it is down or freshly pressed.
+pub(crate) fn keyboard(map: &KeyMap, keys: &ButtonInput<KeyCode>) -> Keyboard {
+    let mut bound: Vec<(KeyCode, ActSet)> = Vec::new();
+    for command in Command::ALL {
+        for key in map.keys(act(command)) {
+            if let Some((_, acts)) = bound.iter_mut().find(|(known, _)| *known == key) {
+                acts.insert(command);
+            } else {
+                bound.push((key, ActSet::of(&[command])));
+            }
+        }
+    }
+    Keyboard::new(bound.into_iter().map(|(key, acts)| Key {
+        acts,
+        pressed: keys.pressed(key),
+        fresh: keys.just_pressed(key),
+    }))
+}
 
 /// Callers supply native keys only after text ownership, or explicit script acts.
 /// Steering means an acquired character look, not a camera-only drag or UI click.
@@ -10,25 +63,7 @@ pub(crate) fn requested(
     scripted: &[Act],
     steering: bool,
 ) -> bool {
-    steering
-        || [
-            Act::Forward,
-            Act::Back,
-            Act::StrafeLeft,
-            Act::StrafeRight,
-            Act::CameraForward,
-            Act::CameraBack,
-            Act::CameraLeft,
-            Act::CameraRight,
-            Act::TurnLeft,
-            Act::TurnRight,
-            Act::Jump,
-            Act::Duck,
-            Act::Walk,
-            Act::Autorun,
-        ]
-        .into_iter()
-        .any(|act| map.holding(keys, scripted).held(act))
+    steering || keyboard(map, keys).holding(commands(scripted)).requested()
 }
 
 #[cfg(test)]
@@ -88,5 +123,42 @@ mod tests {
             keys.press(KeyCode::F12);
             assert!(!requested(&map, &keys, &[], false), "{act:?}");
         }
+    }
+
+    #[test]
+    fn the_plain_keyboard_holds_what_the_key_table_holds() {
+        let map = crate::keys::testing::map(&[
+            (Act::Forward, super::super::Chord::key(KeyCode::KeyW)),
+            (Act::Back, super::super::Chord::key(KeyCode::KeyS)),
+            (Act::Jump, super::super::Chord::key(KeyCode::Space)),
+            (Act::Attack, super::super::Chord::key(KeyCode::KeyQ)),
+        ]);
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyW);
+        keys.press(KeyCode::KeyQ);
+        keys.press(KeyCode::Space);
+        keys.release(KeyCode::Space);
+        let plain = keyboard(&map, &keys);
+        for command in Command::ALL {
+            assert_eq!(
+                plain.held(command),
+                map.held(&keys, act(command)),
+                "{command:?}"
+            );
+        }
+        assert!(plain.tapped(ActSet::of(&[Command::Jump])));
+        assert!(!plain.tapped(Command::MOVING));
+        assert_eq!(
+            plain.fresh(Command::MOVING).collect::<Vec<_>>(),
+            [ActSet::of(&[Command::Forward])]
+        );
+        keys.clear();
+        let mut cleared = plain.clone();
+        cleared.clear();
+        assert_eq!(cleared, keyboard(&map, &keys));
+        assert_eq!(
+            commands(&[Act::Forward, Act::Attack, Act::TurnLeft]),
+            ActSet::of(&[Command::Forward, Command::TurnLeft])
+        );
     }
 }
