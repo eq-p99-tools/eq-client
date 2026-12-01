@@ -268,7 +268,13 @@ pub(super) fn state(
         movement_weight_conservative = online.world().worker_inventory().carried_weight_is_conservative(),
         worker_inventory_revision = online.world().worker_inventory().revision(),
         equipment_inputs = ?equipment_inputs(online, online.world().worker_inventory()),
-        movement_inputs = ?spells.map(|spells| crate::speed::inputs(online.world(), spells)),
+        movement_inputs = ?spells.map(|spells| crate::speed::inputs(
+            online.world(),
+            spells,
+            observed.9.as_ref().is_some_and(|state| {
+                crate::speed::ignores_roots(&state.options.qol, online.world())
+            }),
+        )),
         cursor_queued = online.world().inventory().queued().count(),
         exchange = ?online.world().exchange(),
         abilities = ?online.world().abilities(),

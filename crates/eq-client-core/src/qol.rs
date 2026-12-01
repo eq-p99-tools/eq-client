@@ -142,6 +142,11 @@ pub enum Fix {
     Fly,
     /// Lets ordinary ground movement stand on mapped water and lava.
     JesusMode,
+    /// Moves on while a root holds the player: the movement inputs leave
+    /// the root out, so the player keeps the speed their other effects give,
+    /// a snare included, and the Run a Little Faster cap still holds. The
+    /// server still roots the player and may notice. Adam's choice (11-30).
+    IgnoreRoots,
     /// Requests logout without sitting or camp preparation, then waits for its outcome.
     ExitAtOnce,
     /// Lets the player cross any zone line regardless of the level that
@@ -203,7 +208,7 @@ pub enum Fix {
 impl Fix {
     /// Every fix: the settings in the order the quality-of-life page lists
     /// them, then the fixes that are always on.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::SkipModifiedFood,
         Self::HiddenWindows,
         Self::AskBeforeDeletingSpells,
@@ -230,6 +235,7 @@ impl Fix {
         Self::GillsForDays,
         Self::Fly,
         Self::JesusMode,
+        Self::IgnoreRoots,
         Self::ExitAtOnce,
         Self::ZoneAnywhere,
         Self::DuelAnswerCard,
@@ -279,6 +285,7 @@ impl Fix {
             Self::AnswerListPolls => "answer_list_polls",
             Self::Fly => "fly",
             Self::JesusMode => "jesus_mode",
+            Self::IgnoreRoots => "ignore_roots",
             Self::ExitAtOnce => "exit_at_once",
             Self::ZoneAnywhere => "zone_anywhere",
             Self::DuelAnswerCard => "duel_answer_card",
@@ -332,6 +339,7 @@ impl Fix {
             Self::AnswerListPolls => "Answer List Presence Polls",
             Self::Fly => "Fly",
             Self::JesusMode => "Jesus Mode",
+            Self::IgnoreRoots => "Ignore Roots",
             Self::ExitAtOnce => "Exit at Once",
             Self::ZoneAnywhere => "Zone Anywhere",
             Self::DuelAnswerCard => "Duel Answer Card",
@@ -434,6 +442,9 @@ impl Fix {
             Self::JesusMode => {
                 "Walk on mapped water and lava at your ordinary ground speed. Reach the surface from shore or above."
             }
+            Self::IgnoreRoots => {
+                "Keep moving while rooted, at the speed your other effects give you; a snare still slows you. The server still roots you and may notice."
+            }
             Self::ExitAtOnce => {
                 "Request logout without automatic sitting or the camp countdown. Wait for the server response before leaving the session."
             }
@@ -492,6 +503,7 @@ impl Fix {
             | Self::MeleePositioning
             | Self::Fly
             | Self::JesusMode
+            | Self::IgnoreRoots
             | Self::GillsForDays
             | Self::ExitAtOnce
             | Self::ZoneAnywhere => Kind::Acts,
@@ -545,6 +557,7 @@ impl Fix {
             | Self::StandWhenHit
             | Self::Fly
             | Self::JesusMode
+            | Self::IgnoreRoots
             | Self::GillsForDays
             | Self::MemorizeWhileStanding
             | Self::ZoneAnywhere
@@ -623,6 +636,7 @@ impl Fix {
             | Self::GillsForDays
             | Self::Fly
             | Self::JesusMode
+            | Self::IgnoreRoots
             | Self::ExitAtOnce
             | Self::ZoneAnywhere
             // The program's centre ray unless the player asks (6.609).
@@ -663,6 +677,7 @@ impl Fix {
                 | Self::GillsForDays
                 | Self::Fly
                 | Self::JesusMode
+                | Self::IgnoreRoots
                 | Self::ExitAtOnce
                 | Self::ZoneAnywhere
         )
@@ -787,6 +802,7 @@ mod tests {
                 Fix::GillsForDays,
                 Fix::Fly,
                 Fix::JesusMode,
+                Fix::IgnoreRoots,
                 Fix::ExitAtOnce,
                 Fix::ZoneAnywhere,
                 Fix::DuelAnswerCard,
@@ -818,6 +834,7 @@ mod tests {
             Fix::GillsForDays,
             Fix::Fly,
             Fix::JesusMode,
+            Fix::IgnoreRoots,
             Fix::ExitAtOnce,
             Fix::ZoneAnywhere,
             Fix::UsePicksNearest,
@@ -826,6 +843,10 @@ mod tests {
             assert!(!settings.on(fix), "{fix:?}");
         }
         assert_eq!(Fix::JesusMode.needs(), Some(Capability::GameplayDepartures));
+        assert_eq!(
+            Fix::IgnoreRoots.needs(),
+            Some(Capability::GameplayDepartures)
+        );
         // Skipping the air counter withholds drowning reports a session that
         // takes them expects, so it is a departure like the others.
         assert_eq!(
@@ -866,6 +887,7 @@ mod tests {
                 Fix::GillsForDays,
                 Fix::Fly,
                 Fix::JesusMode,
+                Fix::IgnoreRoots,
                 Fix::ExitAtOnce,
                 Fix::ZoneAnywhere
             ]
