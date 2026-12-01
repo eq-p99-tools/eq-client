@@ -145,7 +145,7 @@ fn crouch(
     // the forward input only (inferred, recording checklist 6.417).
     let jump = match client.standing_jump_crouch().filter(|_| !crouched) {
         Some(_) if jump && mode == MovementMode::Backward => {
-            debug!("Jump cancelled: backing up");
+            debug!(target: "eq_client_render::motion::launch", "Jump cancelled: backing up");
             false
         }
         Some(crouch) if jump && direction == Vec3::ZERO && !airborne => {

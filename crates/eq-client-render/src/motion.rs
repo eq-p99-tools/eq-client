@@ -3102,7 +3102,7 @@ fn observe_landing(
     let reports_damage =
         qol.on(Fix::TakeEnvironmentalDamage) && world.can(Capability::EnvironmentalDamage);
     if let Some(cost) = landing_cost(client, collision, feet, fall, world) {
-        debug!(fall_distance = fall.fall_distance, impact_speed = fall.impact_speed,
+        debug!(target: "eq_client_render::motion", fall_distance = fall.fall_distance, impact_speed = fall.impact_speed,
             carried_weight = ?world.fall_weight(), damage = cost.damage, safe_fall = cost.safe_fall, "Landing");
         if reports_damage {
             say_fall(client, cost, world, said);
@@ -3222,7 +3222,7 @@ fn report_fall(
             })),
         );
     debug!(
-        damage = cost.damage,
+        target: "eq_client_render::motion", damage = cost.damage,
         safe_fall = cost.safe_fall,
         told,
         "Fall damage"
@@ -3482,7 +3482,7 @@ fn stop_at_zone_line(
 /// recording the character's world coordinates.
 fn trace_proposal(mode: MovementMode, requested: Vec3, resolved: Vec3, heading: f32, facing: f32) {
     debug!(
-        ?mode,
+        target: "eq_client_render::motion", ?mode,
         requested_distance = requested.length(),
         resolved_distance = resolved.length(),
         heading,
@@ -3502,12 +3502,14 @@ fn trace_contact(
     resolved: Vec3,
     height: f32,
 ) {
-    if !bevy::log::tracing::enabled!(bevy::log::Level::DEBUG) || !short(requested, resolved) {
+    if !bevy::log::tracing::enabled!(target: "eq_client_render::motion", bevy::log::Level::DEBUG)
+        || !short(requested, resolved)
+    {
         return;
     }
     let contact = world.first_contact(feet, requested, height);
     debug!(
-        obstacle = ?contact.map(|contact| contact.obstacle),
+        target: "eq_client_render::motion", obstacle = ?contact.map(|contact| contact.obstacle),
         normal = ?contact.map(|contact| contact.normal.to_array()),
         reached = contact.map(|contact| contact.time_of_impact),
         "Movement contact"

@@ -258,7 +258,7 @@ impl Control {
         })?;
         if self.ordinary {
             bevy::prelude::debug!(
-                session_id = session,
+                target: "eq_client_render::motion::ground", session_id = session,
                 created = ?frame.at,
                 position = ?frame.position,
                 support = ?frame.support,
@@ -705,7 +705,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         }
         if ordinary && !controls.ground.ordinary {
             bevy::prelude::debug!(
-                seconds = seconds.as_secs_f32(),
+                target: "eq_client_render::motion::ground", seconds = seconds.as_secs_f32(),
                 velocity = ?trial.velocity(),
                 "Static-ground scope handed its unconsumed frame to ordinary carrier physics"
             );

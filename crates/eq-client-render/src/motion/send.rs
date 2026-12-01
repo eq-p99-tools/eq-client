@@ -499,7 +499,7 @@ fn stand(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sen
         }),
     ) {
         // Keep the submitted move and retry posture on a later candidate.
-        debug!(?reason, "Automatic return could not be queued");
+        debug!(target: "eq_client_render::motion::send", ?reason, "Automatic return could not be queued");
     }
 }
 

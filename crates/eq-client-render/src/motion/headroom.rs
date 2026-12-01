@@ -468,10 +468,11 @@ pub(super) fn refused_probe(
         rule.margin,
         (samples, step_fraction),
     );
-    if bevy::log::tracing::enabled!(bevy::log::Level::TRACE) {
+    if bevy::log::tracing::enabled!(target: "eq_client_render::motion::headroom", bevy::log::Level::TRACE)
+    {
         let bounds = world.probe_headroom(candidate + offset, probe);
         bevy::log::trace!(
-            ?client, ducking, mounted, ?feet, ?candidate,
+            target: "eq_client_render::motion::headroom", ?client, ducking, mounted, ?feet, ?candidate,
             probe_from = ?(feet + offset), probe_to = ?(candidate + offset),
             floor = ?bounds.floor, ceiling = ?bounds.ceiling,
             need, margin = rule.margin, stand, lift, seconds, samples, step_fraction, ?probe,

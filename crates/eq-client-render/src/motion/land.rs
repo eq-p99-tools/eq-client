@@ -508,7 +508,7 @@ fn probe(
     controls.vertical.headroom_refused = refused.is_some();
     controls.vertical.headroom_retry = false;
     let landing = if let Some(refused) = refused {
-        trace!(?client, ?posture, session = ?session_id, floor = ?refused.floor,
+        trace!(target: "eq_client_render::motion::land", ?client, ?posture, session = ?session_id, floor = ?refused.floor,
             ceiling = ?refused.ceiling, stand = refused.stand, room = refused.room,
             origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
         controls.vertical.airborne.clone_from(previous_airborne);

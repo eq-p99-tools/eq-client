@@ -180,7 +180,9 @@ fn jump(
         ),
     }) {
         frame::Jump::None => {}
-        frame::Jump::TooSoon => debug!("Jump refused: too soon after the last"),
+        frame::Jump::TooSoon => {
+            debug!(target: "eq_client_render::motion::steer", "Jump refused: too soon after the last")
+        }
         frame::Jump::TooTired => said.push(Notice::TextOr {
             id: TOO_TIRED_TO_JUMP,
             fallback: "You are too tired to jump.".into(),

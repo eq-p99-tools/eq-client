@@ -88,7 +88,7 @@ impl Check {
         .filter(|_| !collision.liquid_below(feet));
         if let Some(floor) = floor.filter(|_| previous.is_none()) {
             warn!(
-                admission = server.admission_id,
+                target: "eq_client_render::motion::placement", admission = server.admission_id,
                 source = ?server.source,
                 received = ?server.position,
                 installed_floor_z = floor,
