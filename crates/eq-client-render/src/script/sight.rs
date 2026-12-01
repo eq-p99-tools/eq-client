@@ -410,11 +410,13 @@ fn target(field: Field, world: &ClientWorld) -> Value {
             let distance = (to.x - from.x).hypot(to.y - from.y).hypot(to.z - from.z);
             Value::Int(distance.round() as i64)
         }),
-        // Whether the server last reported it on the move; a rooted or
-        // standing target reports none.
+        // Whether the server last reported it on the move, as its walk or
+        // run shows it: forward input, or a velocity. Newer `EQEmu` servers
+        // send no velocity and move their spawns on the input alone. A
+        // rooted or standing target reports neither.
         Field::TargetMoving => {
             let [x, y, z] = spawn.state.velocity;
-            Value::Bool(x.hypot(y).hypot(z) > MOVING)
+            Value::Bool(spawn.state.forward != 0.0 || x.hypot(y).hypot(z) > MOVING)
         }
         _ => Value::Text(eq_client_core::entities::display_name(&spawn.state.name).into()),
     }

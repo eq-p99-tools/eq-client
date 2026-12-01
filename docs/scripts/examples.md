@@ -91,15 +91,21 @@ else:
 
 ## Root, keep away and nuke
 
-Gem 1 holds a root and gem 2 a nuke; target the NPC first. A target that still moves isn't rooted, so the loop roots it again, waiting for the line the server prints when the root lands. Use the words your own chat window shows for it. It backs off when the target is close, and nukes when gem 2 lights. Look behind you first: backing up doesn't search for a route.
+Gem 1 holds a root and gem 2 a nuke; target the NPC first. A target that still moves isn't rooted, so the loop roots it again and waits for the line the server prints when the root lands on it. Root prints `<name>'s feet adhere to the ground.` for the target and `Your feet adhere to the ground.` for you, so the words start at `'s` to skip your own; use the words your chat window shows. It backs off when the target is close, and nukes when gem 2 lights.
+
+The target can die or leave between any two lines, so each reading is guarded with `known()` before it is compared. Backing up is slower than a running NPC and doesn't search for a route: root first, and look behind you.
 
 ```eqscript
+moving: bool = False
+near: bool = False
 while known(target.kind) and target.kind == "npc":
-    if target.moving and gem1.ready:
+    moving = known(target.moving) and target.moving
+    near = known(target.distance) and target.distance < 40
+    if moving and gem1.ready:
         forget_text()
         slash("cast 1")
-        wait_text("adhere to the ground", 8000)
-    elif target.distance < 40:
+        wait_text("'s feet adhere to the ground", 8000)
+    elif near:
         keep_away(60, 3000)
     elif gem2.ready:
         slash("cast 2")

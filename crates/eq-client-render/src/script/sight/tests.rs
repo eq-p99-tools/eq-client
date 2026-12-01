@@ -629,6 +629,25 @@ fn target_distance_and_motion_read_its_last_reported_place() {
     );
     assert_eq!(read(&online, "target.distance"), Value::Int(50));
     assert_eq!(read(&online, "target.moving"), Value::Bool(true));
+    // A server that sends no velocity moves its spawns on their forward
+    // input alone; with neither, the target stands still.
+    let still = |online: &mut OnlineState, forward: f32| {
+        let mut position = online.world().spawn(TARGET).unwrap().state.position;
+        position.x += 1.0;
+        session::news(
+            online,
+            [WorldEvent::Position {
+                spawn_id: TARGET,
+                position,
+                velocity: [0.0; 3],
+                forward,
+            }],
+        );
+    };
+    still(&mut online, 0.5);
+    assert_eq!(read(&online, "target.moving"), Value::Bool(true));
+    still(&mut online, 0.0);
+    assert_eq!(read(&online, "target.moving"), Value::Bool(false));
 }
 
 #[test]
