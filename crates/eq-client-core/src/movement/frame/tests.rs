@@ -1505,6 +1505,7 @@ const A_GROUND_STEP: PreviewFacts = PreviewFacts {
     boating: false,
     riding: false,
     grounded: true,
+    falling: false,
 };
 
 #[test]
@@ -1871,6 +1872,25 @@ fn only_an_ordinary_ground_move_is_drawn_before_its_answer() {
     ] {
         assert!(!previews(facts), "{facts:?}");
     }
+    // A fall is drawn at once like the rise before it, and is held back by
+    // the same transport as a move on the ground.
+    let a_fall = PreviewFacts {
+        grounded: false,
+        falling: true,
+        ..A_GROUND_STEP
+    };
+    assert!(previews(a_fall));
+    assert!(!previews(PreviewFacts {
+        riding: true,
+        ..a_fall
+    }));
+    assert!(!previews(PreviewFacts {
+        sample: SampleFacts {
+            state: ON_THE_SURFACE,
+            ..A_DRY_STEP
+        },
+        ..a_fall
+    }));
     // A shoreline's plan alone does not refuse it: its mode does.
     assert!(previews(PreviewFacts {
         sample: SampleFacts {

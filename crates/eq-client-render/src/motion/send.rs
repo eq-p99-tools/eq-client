@@ -769,21 +769,25 @@ fn preview(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Se
     // First-frame feedback uses the same resolved endpoint as the queued
     // request. Keep special transport/support frames on their existing
     // accepted-only path; none of their custody or physics is predicted here.
+    let grounded = matches!(
+        mode,
+        MovementMode::Forward
+            | MovementMode::Backward
+            | MovementMode::Walk
+            | MovementMode::Strafe(_)
+            | MovementMode::GroundedDiagonal(_)
+    );
     let preview_eligible = frame::previews(frame::PreviewFacts {
         sample,
         boating: controls.carrier.visual_boat.is_some() || controls.carrier.boat.is_some(),
         riding: controls.carrier.riding.is_some(),
-        grounded: matches!(
-            mode,
-            MovementMode::Forward
-                | MovementMode::Backward
-                | MovementMode::Walk
-                | MovementMode::Strafe(_)
-                | MovementMode::GroundedDiagonal(_)
-        ),
+        grounded,
+        // A fall waits for no answer either, so a jump's way down is drawn
+        // on the same clock as its rise.
+        falling: mode == MovementMode::Fall,
     });
     controls.sample.release_sample = frame::own_ground_step(
-        preview_eligible,
+        preview_eligible && grounded,
         follow_heading.is_some(),
         keys.script_routing(),
     );

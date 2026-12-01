@@ -193,6 +193,9 @@ pub struct AirborneController {
     drift: Vec3,
     /// Seconds since the last step, under one step.
     clock: f32,
+    /// How far the step the last call completed moved the feet up, in world
+    /// units; None when that call completed no step.
+    rise: Option<f32>,
     peak: Option<f32>,
     landing: Option<Landing>,
 }
@@ -249,6 +252,22 @@ impl AirborneController {
     #[must_use]
     pub const fn velocity(&self) -> f32 {
         self.velocity
+    }
+
+    /// Seconds since the last whole step's vertical move, under one step.
+    #[must_use]
+    pub const fn since_step(&self) -> f32 {
+        self.clock
+    }
+
+    /// How far the step the last call completed moved the feet up, in world
+    /// units, after the call's move across: the rise or fall the step took in
+    /// one piece, [`Self::since_step`] seconds before the call's end. None
+    /// when the call completed no step. For drawing only: the feet returned
+    /// already hold it.
+    #[must_use]
+    pub const fn step_rise(&self) -> Option<f32> {
+        self.rise
     }
 
     /// The highest the feet have been since they left the ground; None
@@ -374,6 +393,7 @@ impl AirborneController {
         input: MotionStep,
         liquids: LiquidGuard,
     ) -> Vec3 {
+        self.rise = None;
         if !valid_step(feet, physics, &input) {
             return feet;
         }
@@ -461,6 +481,30 @@ impl AirborneController {
         if !stepped {
             return position;
         }
+        let end = self.vertical(
+            world,
+            position,
+            physics,
+            &input,
+            liquids,
+            (on_ground, alighting),
+        );
+        self.rise = Some(end.y - position.y);
+        end
+    }
+
+    /// A whole step's vertical move from `position`, where the call's move
+    /// across left the feet: gravity and the air's share for a body off the
+    /// ground, then the fall or rise swept against floors and ceilings.
+    fn vertical(
+        &mut self,
+        world: &CollisionWorld,
+        position: Vec3,
+        physics: VerticalPhysics,
+        input: &MotionStep,
+        liquids: LiquidGuard,
+        (on_ground, alighting): (bool, bool),
+    ) -> Vec3 {
         let mut moved = self.velocity;
         if !on_ground || input.jump {
             let (velocity, travel) = frames(self.velocity, physics);

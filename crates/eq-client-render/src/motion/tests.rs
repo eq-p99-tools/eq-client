@@ -6587,6 +6587,7 @@ fn a_root_keeps_autorun_on_titanium_and_it_runs_again_on_the_fade() {
                 pose: None,
                 queue: std::collections::VecDeque::new(),
                 translation: None,
+                settling: Vec::new(),
             }),
             ..Default::default()
         },

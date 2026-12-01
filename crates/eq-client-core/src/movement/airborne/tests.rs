@@ -959,3 +959,40 @@ fn a_run_down_a_55_degree_face_lands_each_hop_at_the_read_steps_speed() {
         assert!((read - ours).abs() < 0.01, "{read} against {ours}");
     }
 }
+
+#[test]
+fn a_call_reports_the_height_of_the_step_it_completed() {
+    let world = CollisionWorld::new(floor(0.0)).unwrap();
+    let mut state = AirborneController::default();
+    let (mut feet, mut reported, mut across_only) = (Vec3::ZERO, 0.0, 0);
+    // Calls shorter than a step, as a running sample's pieces are.
+    for call in 0..30 {
+        let before = feet;
+        feet = state.step(
+            &world,
+            feet,
+            TICK,
+            MotionStep {
+                horizontal: Vec3::ZERO,
+                jump: call == 0,
+                seconds: 0.039,
+                height: 6.0,
+            },
+        );
+        if let Some(rise) = state.step_rise() {
+            assert!((feet.y - before.y - rise).abs() < 1e-6);
+            assert!(state.since_step() < 0.039, "the step fell inside this call");
+            reported += rise;
+        } else {
+            assert_eq!(
+                feet.y.to_bits(),
+                before.y.to_bits(),
+                "a call that completes no step moves only across"
+            );
+            across_only += 1;
+        }
+    }
+    assert!(across_only > 3, "{across_only}");
+    assert!(state.velocity().abs() < f32::EPSILON, "the jump has landed");
+    assert!((feet.y - reported).abs() < 1e-4);
+}
