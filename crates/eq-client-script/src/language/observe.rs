@@ -25,6 +25,21 @@ const FIRST_BAG_CELL_SLOT: i32 = 251;
 pub trait Observe {
     /// The field as the player sees it now.
     fn read(&self, field: Field) -> Value;
+
+    /// `seen_text("...")`: whether a chat line holding this text, in any
+    /// case, arrived after the run's text mark; unknown where the host keeps
+    /// no chat.
+    fn seen_text(&self, text: &str) -> Value {
+        let _ = text;
+        Value::Unknown
+    }
+}
+
+/// Any reader of fields alone, such as a test's closure, sees no chat.
+impl<F: Fn(Field) -> Value> Observe for F {
+    fn read(&self, field: Field) -> Value {
+        self(field)
+    }
 }
 
 /// A client field an expression can read, by the name a script writes.
@@ -87,6 +102,12 @@ pub enum Field {
     TargetCon,
     /// `target.kind`: player, npc or corpse.
     TargetKind,
+    /// `target.distance`: how far the target is from the player, in the
+    /// same units as `/loc`, to the nearest whole number.
+    TargetDistance,
+    /// `target.moving`: whether the target was moving at its last reported
+    /// position.
+    TargetMoving,
     // The pet as the pet window shows it.
     /// `pet.present`.
     PetPresent,
@@ -121,6 +142,9 @@ pub enum Field {
     LastTell,
     /// `chat.last_tell_from`: who sent it.
     LastTellFrom,
+    /// `chat.last`: the last line the chat window's All tab shows, on any
+    /// channel. Never logged or reported, as the tell fields aren't.
+    LastLine,
     // A Filters page row as the Options window shows it (6.494, K3).
     /// `filter.ooc` and the rest: a Filters page row's mode.
     Filter(eq_client_core::filters::FilterCategory),
@@ -318,6 +342,8 @@ impl Field {
             "target.hp_percent" => Some(Self::TargetHpPercent),
             "target.con" => Some(Self::TargetCon),
             "target.kind" => Some(Self::TargetKind),
+            "target.distance" => Some(Self::TargetDistance),
+            "target.moving" => Some(Self::TargetMoving),
             "pet.present" => Some(Self::PetPresent),
             "pet.name" => Some(Self::PetName),
             "pet.hp_percent" => Some(Self::PetHpPercent),
@@ -331,6 +357,7 @@ impl Field {
             "buffs.count" => Some(Self::BuffCount),
             "chat.last_tell" => Some(Self::LastTell),
             "chat.last_tell_from" => Some(Self::LastTellFrom),
+            "chat.last" => Some(Self::LastLine),
             "inventory.open" => Some(Self::InventoryOpen),
             "cursor.name" => Some(Self::CursorName),
             "cursor.count" => Some(Self::CursorCount),
@@ -365,7 +392,7 @@ impl Field {
     /// gap record carries it.
     #[cfg(test)]
     pub(super) const fn private(self) -> bool {
-        matches!(self, Self::LastTell | Self::LastTellFrom)
+        matches!(self, Self::LastTell | Self::LastTellFrom | Self::LastLine)
     }
 
     /// `gem1.spell` to `gem8.ready`, numbered as the gem bar's keys are.
@@ -397,6 +424,7 @@ impl Field {
             | Self::GemReady(_)
             | Self::GroupPresent
             | Self::InventoryOpen
+            | Self::TargetMoving
             | Self::IsBag(_)
             | Self::BagOpen(_) => Kind::Bool,
             Self::MeleeState
@@ -414,6 +442,7 @@ impl Field {
             | Self::BuffSpell(_)
             | Self::LastTell
             | Self::LastTellFrom
+            | Self::LastLine
             | Self::Filter(_)
             | Self::CursorName
             | Self::ItemName(_) => Kind::Text,
@@ -436,6 +465,7 @@ impl Field {
             | Self::GroupHpPercent(_)
             | Self::BuffCount
             | Self::CursorCount
+            | Self::TargetDistance
             | Self::ItemCount(_)
             | Self::BagSize(_) => Kind::Int,
         }
@@ -468,10 +498,9 @@ mod tests {
 
     #[test]
     fn only_what_a_window_or_typed_command_shows_is_a_field() {
-        // No distance, weight, target level or heading (O-a); places are
+        // No weight, target level or heading (O-a); places are
         // numbered from 1 with no leading zero and end where the windows do.
         for name in [
-            "target.distance",
             "player.weight",
             "target.level",
             "player.heading",
@@ -516,8 +545,9 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tell_fields_are_private() {
+    fn only_the_chat_text_fields_are_private() {
         assert!(Field::LastTell.private() && Field::LastTellFrom.private());
+        assert!(Field::LastLine.private());
         assert!(!Field::GroupName(0).private());
     }
 }

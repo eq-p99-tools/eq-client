@@ -57,7 +57,15 @@ Each field below reads only what one of the client's windows or typed commands a
 
   They read a closed bag's cells too, which no window shows until the bag opens; clicks still need it open. They are unknown before the server sends the inventory and stale while it owes a correction. A number out of range stops the run.
 
-Nothing on screen gives a target's distance, the player's carried weight or heading, or the target's level, so no field reads them.
+Three more read what the player can see happening, though no window prints it as a number:
+
+- `target.distance` is how far the target is from the player, in the units `/loc` uses, to the nearest whole unit: the straight line, height included, from where the player stands to the target's last reported place.
+- `target.moving` is whether the server last reported the target on the move. A rooted, mezzed or standing target reports none, so a loop can tell a root has held without remembering earlier places.
+- `chat.last` is the newest line the chat window's All tab shows, `""` before any. It is kept private as `chat.last_tell` is.
+
+`seen_text("words")` is whether a chat line holding the words, ignoring case, has arrived since the run started or since its last `forget_text()`. It looks at every line the All tab keeps, including what the player says and the system's own lines such as a spell landing or wearing off. The words must be written out, not built from variables, and the line's text never leaves the player's screen. `wait_text("words", milliseconds)` waits until `seen_text` of the same words would be true, or the time runs out; test `seen_text` afterwards to know which ended it.
+
+Nothing on screen gives the player's carried weight or heading, or the target's level, so no field reads them.
 
 An observation can be `unknown` before a usable value arrives, or `stale` when the client can identify that its retained context no longer applies, such as a stale target or a retained admission during a transfer. Both stay distinct from `False`, zero and an empty string. `known(value)` is true for a usable value. `stale(value)` is true for a stale value. Ordinary operators preserve an unavailable operand when they read it. A condition that remains unavailable stops the run at that source line.
 

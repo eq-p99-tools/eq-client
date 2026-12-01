@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::{
     Code, Value,
     compile::{Argument, MAX_ITERATIONS, Op, Variable},
-    observe::{Field, Observe},
+    observe::Observe,
 };
 use crate::{Instruction, QueuedStep, RunStatus, parse::MAX_STEPS};
 
@@ -182,7 +182,7 @@ impl Run {
         progress: &mut RunStatus,
         now: Duration,
     ) -> Result<Tick, String> {
-        self.execute(&|field| sight.read(field), progress, now)
+        self.execute(sight, progress, now)
     }
 
     /// A run error inside a function names the function and its call.
@@ -200,7 +200,7 @@ impl Run {
     fn evaluate(
         &self,
         expression: &super::expression::Expr,
-        read: &impl Fn(Field) -> Value,
+        read: &impl Observe,
     ) -> Result<Value, String> {
         expression.evaluate(&self.values, read).map_err(|message| {
             if message != super::expression::UNSET {
@@ -229,7 +229,7 @@ impl Run {
     )]
     fn execute(
         &mut self,
-        read: &impl Fn(Field) -> Value,
+        read: &impl Observe,
         progress: &mut RunStatus,
         now: Duration,
     ) -> Result<Tick, String> {
@@ -245,7 +245,7 @@ impl Run {
     #[allow(clippy::too_many_lines, reason = "one arm per op")]
     fn step(
         &mut self,
-        read: &impl Fn(Field) -> Value,
+        read: &impl Observe,
         progress: &mut RunStatus,
         now: Duration,
     ) -> Result<Tick, String> {

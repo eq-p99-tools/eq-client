@@ -133,6 +133,9 @@ pub struct Script {
     paused: bool,
     /// Newest chat line already included in a report.
     chat_seen: u64,
+    /// Newest chat line `seen_text` and `wait_text` look past: set when the
+    /// run first drives, and moved up by `forget_text` and `wait_text`.
+    text_mark: Option<u64>,
     /// Most recent same-zone movement receipt before the run or already consumed.
     relocation_seen: Option<(u64, u64)>,
     /// Script file still being appended to, with the bytes already read.
@@ -301,6 +304,7 @@ impl Script {
             session: RunSession::BeforeAdmission,
             paused: false,
             chat_seen: 0,
+            text_mark: None,
             relocation_seen: None,
             follow: None,
             local: false,
@@ -1466,6 +1470,8 @@ pub(super) fn drive(
     // Plain borrows of the fields, so a walk can hold its route and note
     // where it heads at once.
     let script = &mut *script;
+    // Lines from before the run are never news to it.
+    script.text_mark.get_or_insert(chat.history.revision());
     if let Some(gesture) = &mut script.world_gesture {
         gesture.clear_frame();
     }
@@ -1883,6 +1889,18 @@ pub(super) fn drive(
             Step::Approach(range, duration) => {
                 let distance = guide_target(script, &online, &players);
                 distance.is_none_or(|distance| distance <= *range) || elapsed >= *duration
+            }
+            // Backs away facing the target until it is the range away; a
+            // target gone ends the step as an approach's does.
+            Step::KeepAway(range, duration) => {
+                let distance = guide_target(script, &online, &players);
+                distance.is_none_or(|distance| distance >= *range) || elapsed >= *duration
+            }
+            // Waits until `seen_text` of it would be true; the mark stays,
+            // so the script can ask which ended the wait.
+            Step::WaitText(text, limit) => {
+                sight::seen_since(&chat, script.text_mark.unwrap_or_default(), text)
+                    || elapsed >= *limit
             }
             Step::Chase(range, limit) => match chase(
                 online.world(),
@@ -2672,6 +2690,7 @@ pub(super) fn drive(
         clock: client.clock(),
         now: real.now(),
         chat: Some(&chat),
+        text_mark: script.text_mark.unwrap_or_default(),
         filters: observed
             .9
             .as_deref()
@@ -3257,6 +3276,13 @@ pub(super) fn drive(
             }
             script.acts = vec![Act::Forward];
         }
+        Step::KeepAway(..) => {
+            if guide_target(script, &online, &players).is_none() {
+                script.stop(&mut keys, &mut mouse, "keep_away needs a visible target");
+                return;
+            }
+            script.acts = vec![Act::Back];
+        }
         Step::Chase(..) => {
             script.chase_needs_route = false;
             script.chase_edges = chase_route::Edges::Grounded;
@@ -3335,7 +3361,13 @@ pub(super) fn drive(
             }
         }
         Step::WaitDead(_) => script.awaited = online.world().target().selected,
-        Step::WaitServers
+        // Forgets what came before: only a line from now on is news.
+        Step::ForgetText => {
+            script.text_mark = Some(chat.history.revision());
+            return;
+        }
+        Step::WaitText(..)
+        | Step::WaitServers
         | Step::WaitSelect
         | Step::WaitOnline
         | Step::WaitZone(_)

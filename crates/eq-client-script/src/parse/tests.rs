@@ -1416,3 +1416,32 @@ fn parses_the_quantity_windows_slider_and_number_box() {
         assert!(parse(bad, base).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn chat_waits_and_keeping_away_take_their_words_and_limits() {
+    use super::{Step, parse_words};
+    assert_eq!(
+        parse_words("wait_text", &["adhere to the ground", "8000"]),
+        Ok(Step::WaitText(
+            "adhere to the ground".into(),
+            Duration::from_secs(8)
+        ))
+    );
+    assert_eq!(parse_words("forget_text", &[]), Ok(Step::ForgetText));
+    assert_eq!(
+        parse_words("keep_away", &["60", "3000"]),
+        Ok(Step::KeepAway(60.0, Duration::from_secs(3)))
+    );
+    let long = "x".repeat(121);
+    for (command, words) in [
+        ("wait_text", vec!["", "1000"]),
+        ("wait_text", vec![long.as_str(), "1000"]),
+        ("wait_text", vec!["worn off"]),
+        ("forget_text", vec!["now"]),
+        ("keep_away", vec!["0", "1000"]),
+        ("keep_away", vec!["500", "1000"]),
+        ("keep_away", vec!["60"]),
+    ] {
+        assert!(parse_words(command, &words).is_err(), "{command} {words:?}");
+    }
+}

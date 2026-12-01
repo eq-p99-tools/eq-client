@@ -85,7 +85,7 @@ pub fn field(name: &str) -> bool {
 
 /// A reading an expression calls with place numbers, such as `is_bag`.
 pub fn reading(name: &str) -> bool {
-    observe::Query::parse(name).is_some()
+    observe::Query::parse(name).is_some() || name == "seen_text"
 }
 
 /// Words a variable cannot be named, besides keywords and command names.
@@ -107,6 +107,7 @@ pub(crate) const RESERVED: &[&str] = &[
     "is_bag",
     "bag_size",
     "bag_open",
+    "seen_text",
 ];
 
 /// What a statement line is, from its first word. One classifier serves the

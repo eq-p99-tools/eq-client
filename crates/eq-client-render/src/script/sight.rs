@@ -13,6 +13,8 @@ pub(in crate::script) struct Sight<'a> {
     pub now: std::time::Instant,
     /// The chat window's history, for the tells it shows.
     pub chat: Option<&'a crate::chat::ChatState>,
+    /// Newest chat line `seen_text` looks past.
+    pub text_mark: u64,
     /// The Options window's Filters page, for the mode each row shows.
     pub filters: Option<&'a eq_client_core::chat_filters::ChatFilters>,
     /// Local controller status from its last input frame, never server outcomes.
@@ -22,6 +24,12 @@ pub(in crate::script) struct Sight<'a> {
 }
 
 impl Observe for Sight<'_> {
+    fn seen_text(&self, text: &str) -> Value {
+        self.chat.map_or(Value::Unknown, |chat| {
+            Value::Bool(seen_since(chat, self.text_mark, text))
+        })
+    }
+
     fn read(&self, field: Field) -> Value {
         let sight = self;
         let world = sight.world;
@@ -77,7 +85,9 @@ impl Observe for Sight<'_> {
             | Field::TargetName
             | Field::TargetHpPercent
             | Field::TargetCon
-            | Field::TargetKind => target(field, world),
+            | Field::TargetKind
+            | Field::TargetDistance
+            | Field::TargetMoving => target(field, world),
             Field::PetPresent | Field::PetName | Field::PetHpPercent => pet(field, world),
             Field::HpPercent
             | Field::Posture
@@ -96,6 +106,7 @@ impl Observe for Sight<'_> {
             | Field::GroupHpPercent(_) => group(field, world),
             Field::BuffCount | Field::BuffSpell(_) => buff_of(field, sight),
             Field::LastTell | Field::LastTellFrom => tell(field, sight),
+            Field::LastLine => last_line(sight),
             Field::Filter(category) => filter_mode(category, sight),
             Field::InventoryOpen
             | Field::CursorName
@@ -267,6 +278,31 @@ fn tell(field: Field, sight: &Sight) -> Value {
     }
 }
 
+/// Whether a chat line newer than the mark holds the text, ignoring case:
+/// any line the chat window's All tab keeps, what the player says included.
+pub(in crate::script) fn seen_since(chat: &crate::chat::ChatState, mark: u64, text: &str) -> bool {
+    let text = text.to_lowercase();
+    chat.history
+        .arrivals(eq_client_core::chat::ChatTab::All)
+        .iter()
+        .rev()
+        .take_while(|arrival| arrival.id > mark)
+        .any(|arrival| arrival.line.message.text.to_lowercase().contains(&text))
+}
+
+/// The newest line the chat window's All tab shows; empty before any.
+fn last_line(sight: &Sight) -> Value {
+    sight.chat.map_or(Value::Unknown, |chat| {
+        let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+        Value::Text(
+            lines
+                .last()
+                .map_or("", |(_, line)| line.message.text.as_str())
+                .into(),
+        )
+    })
+}
+
 /// The player's own fields, as the HUD and windows show them.
 fn player(field: Field, world: &ClientWorld) -> Value {
     use eq_client_core::money::CoinPlace;
@@ -331,6 +367,9 @@ fn pet(field: Field, world: &ClientWorld) -> Value {
     }
 }
 
+/// Slowest reported speed, in units per second, a target counts as moving at.
+const MOVING: f32 = 0.1;
+
 fn target(field: Field, world: &ClientWorld) -> Value {
     if world.target_stale() {
         return Value::Stale;
@@ -359,6 +398,23 @@ fn target(field: Field, world: &ClientWorld) -> Value {
             .map_or(Value::Unknown, |word| Value::Text(word.into())),
         Field::TargetKind => {
             kind_word(spawn.state.kind).map_or(Value::Unknown, |word| Value::Text(word.into()))
+        }
+        // As far as `/loc` and the target's last reported place tell it,
+        // to the nearest whole unit.
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a zone's distances are far inside i64"
+        )]
+        Field::TargetDistance => world.player().map_or(Value::Unknown, |player| {
+            let (from, to) = (player.position, spawn.state.position);
+            let distance = (to.x - from.x).hypot(to.y - from.y).hypot(to.z - from.z);
+            Value::Int(distance.round() as i64)
+        }),
+        // Whether the server last reported it on the move; a rooted or
+        // standing target reports none.
+        Field::TargetMoving => {
+            let [x, y, z] = spawn.state.velocity;
+            Value::Bool(x.hypot(y).hypot(z) > MOVING)
         }
         _ => Value::Text(eq_client_core::entities::display_name(&spawn.state.name).into()),
     }
