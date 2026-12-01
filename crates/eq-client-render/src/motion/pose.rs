@@ -11,6 +11,51 @@ pub(crate) struct Snapshot {
     pub vertical: f32,
 }
 
+/// The height one physics step moved the feet by, inside a sample. The
+/// physics move the height once a step, wherever the step falls among the
+/// pieces a sample is walked in, so a piece with no step in it would be
+/// drawn flat and the next one steep. The step's height is drawn over the
+/// step's length after it happened instead: display only, behind the
+/// simulation and never ahead of a collision-checked point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rise {
+    /// When the piece that holds the step began and ended, in seconds on
+    /// the sample's clock: the recorded positions spread the height over it.
+    piece: (f32, f32),
+    /// When the step happened.
+    at: f32,
+    height: f32,
+}
+
+impl Rise {
+    /// What drawing adds to the recorded height at `seconds`: nothing before
+    /// the piece, the step's height taken back out of the piece, and put in
+    /// again over the step's length from when it happened.
+    pub(super) fn lag(self, seconds: f32) -> f32 {
+        let (from, until) = self.piece;
+        let recorded = ((seconds - from) / (until - from).max(f32::EPSILON)).clamp(0.0, 1.0);
+        let drawn = ((seconds - self.at) / STEP).clamp(0.0, 1.0);
+        self.height * (drawn - recorded)
+    }
+
+    /// Whether all of the height is drawn at `seconds`.
+    pub(super) fn drawn(self, seconds: f32) -> bool {
+        seconds >= self.at + STEP
+    }
+
+    /// The same rise on a clock that started `seconds` later.
+    pub(super) fn earlier(self, seconds: f32) -> Self {
+        Self {
+            piece: (self.piece.0 - seconds, self.piece.1 - seconds),
+            at: self.at - seconds,
+            ..self
+        }
+    }
+}
+
+/// The length the height of one physics step is drawn over: the step's own.
+const STEP: f32 = eq_client_core::movement::PROGRAM_STEP_SECONDS;
+
 /// The velocity history of one collision-checked sample. Interpolating its
 /// snapshots preserves a short rising pose even when the sample's endpoint
 /// has already passed it. No animation event or minimum hold is introduced.
@@ -19,6 +64,7 @@ pub(super) struct Path {
     velocities: Vec<(f32, Snapshot)>,
     positions: Vec<(f32, Vec3)>,
     physical_arc: bool,
+    rises: Vec<Rise>,
     #[cfg(test)]
     pub(super) test_steps: Vec<(Vec3, Vec3)>,
 }
@@ -56,6 +102,29 @@ impl Path {
         self.physical_arc |= airborne;
     }
 
+    /// Notes that the piece from `piece.0` to `piece.1` holds a physics
+    /// step that moved the feet `height` up, `since` seconds before the
+    /// piece ended.
+    pub(super) fn rise(&mut self, piece: (f32, f32), since: f32, height: f32) {
+        if height != 0.0 {
+            self.rises.push(Rise {
+                piece,
+                at: (piece.1 - since).clamp(piece.0, piece.1),
+                height,
+            });
+        }
+    }
+
+    /// The step rises to draw with this path, where its positions play
+    /// between `from` and `to`; none where they do not.
+    pub(super) fn rises(&self, from: Vec3, to: Vec3) -> &[Rise] {
+        if self.plays(from, to) {
+            &self.rises
+        } else {
+            &[]
+        }
+    }
+
     /// Convert measured feet to the actor origin once, keeping the exact
     /// accepted endpoints. A clipped zone-line endpoint drops this path.
     pub(super) fn origins(&mut self, offset: f32, from: Vec3, to: Vec3, span: f32) {
@@ -81,14 +150,20 @@ impl Path {
 
     pub(super) fn clear_positions(&mut self) {
         self.positions.clear();
+        self.rises.clear();
         self.physical_arc = false;
     }
 
+    /// Whether the positions play between `from` and `to`: they hold an
+    /// arc and still start and end exactly there.
+    fn plays(&self, from: Vec3, to: Vec3) -> bool {
+        self.has_positions()
+            && self.positions.first().is_some_and(|first| first.1 == from)
+            && self.positions.last().is_some_and(|last| last.1 == to)
+    }
+
     pub(super) fn position_at(&self, seconds: f32, from: Vec3, to: Vec3) -> Option<Vec3> {
-        if !self.has_positions()
-            || self.positions.first()?.1 != from
-            || self.positions.last()?.1 != to
-        {
+        if !self.plays(from, to) {
             return None;
         }
         for pair in self.positions.windows(2) {

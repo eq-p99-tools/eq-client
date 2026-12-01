@@ -97,6 +97,7 @@ fn jump_segments(cadence: &[f32]) -> (Vec<(Path, Vec3, f32)>, f32) {
 
 #[test]
 fn observed_jump_positions_reach_the_measured_apex_without_a_longer_geometric_flight() {
+    let mut drawn = std::collections::BTreeMap::new();
     for cadence in [
         vec![0.1, 0.138, 0.138, 0.138, 0.138],
         vec![0.05],
@@ -148,11 +149,20 @@ fn observed_jump_positions_reach_the_measured_apex_without_a_longer_geometric_fl
                 measurements[1].1 >= measurements[0].1,
                 "no earlier geometric takeoff"
             );
+            // Each physics step's height is drawn over the step after it,
+            // so the landing is drawn up to one step after the endpoint
+            // chord's, and the flight is never longer.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // A few frames.
+            let step_frames = (f64::from(fps) * 0.05).ceil() as u32;
             assert!(
-                measurements[1].2 <= measurements[0].2,
-                "no later geometric landing"
+                measurements[1].2 <= measurements[0].2 + step_frames,
+                "no landing later than a physics step"
             );
             assert!(measurements[1].2 - measurements[1].1 <= measurements[0].2 - measurements[0].1);
+            // The arc is drawn at the physics' own times, whatever the
+            // length of the samples that carried it.
+            let flight = (measurements[1].1, measurements[1].2);
+            assert_eq!(*drawn.entry(fps).or_insert(flight), flight, "{cadence:?}");
             if cadence.len() > 1 {
                 assert!(
                     measurements[1].0 > measurements[0].0 + 0.1,
@@ -165,6 +175,213 @@ fn observed_jump_positions_reach_the_measured_apex_without_a_longer_geometric_fl
             );
         }
     }
+}
+
+/// A jump taken while running, in samples `span` long: each sample's path,
+/// endpoint and span, and the highest the feet came. The physics' step
+/// clock stands `off_step` seconds into a step when the jump starts, as it
+/// runs on the ground too.
+fn running_jump(span: f32, off_step: f32) -> (Vec<(Path, Vec3, f32)>, f32) {
+    let world = floor();
+    let physics = physics(InstalledClient::Titanium, None);
+    let mut controller = AirborneController::default();
+    if off_step > 0.0 {
+        // Only the clock is wanted: the jump starts where the model stands.
+        let _ = fall_step_with_water(
+            &mut controller,
+            &world,
+            physics,
+            None,
+            Vec3::ZERO,
+            Vec3::ZERO,
+            off_step,
+            6.0,
+            false,
+            false,
+        );
+    }
+    let mut feet = Vec3::ZERO;
+    let mut peak = 0.0_f32;
+    let mut samples = Vec::new();
+    for sample in 0..10 {
+        let mut path = Path::default();
+        let next = fall_step_observed(
+            &mut controller,
+            &world,
+            physics,
+            None,
+            feet,
+            Vec3::X * 30.0 * span,
+            span,
+            6.0,
+            sample == 0,
+            false,
+            Some(&mut path),
+        );
+        peak = path.positions.iter().map(|(_, p)| p.y).fold(peak, f32::max);
+        path.origins(0.0, feet, next, span);
+        let _ = controller.take_jump();
+        let _ = controller.take_landing();
+        samples.push((path, next, span));
+        feet = next;
+    }
+    (samples, peak)
+}
+
+#[test]
+fn a_running_jump_is_drawn_without_flat_frames_between_physics_steps() {
+    // The cadence of the live trace: a sample every seven frames at 60 a
+    // second, walked in three pieces of 39 ms against 50 ms physics steps,
+    // so some pieces hold no step. Those were drawn flat for two or three
+    // frames, and the piece after them steep.
+    for off_step in [0.0, 0.011, 0.024, 0.037] {
+        let (mut samples, physical_peak) = running_jump(7.0 / 60.0, off_step);
+        let end = samples.last().unwrap().1;
+        assert!(
+            end.y.abs() < f32::EPSILON,
+            "the jump lands in these samples"
+        );
+        let (first, to, span) = samples.remove(0);
+        let (mut app, root) = render_app(first, to, span);
+        for (path, to, span) in samples {
+            let mut controls = app.world_mut().resource_mut::<Controls>();
+            controls.display.sample_pose = Some(path);
+            controls.sample.sent_span = span;
+            controls.display_sample(
+                crate::motion::Drawn::IDENTITY,
+                crate::world_position(to.to_array(), 0.0),
+            );
+        }
+        let mut heights = vec![0.0_f32];
+        for _ in 0..120 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_secs_f64(1.0 / 60.0));
+            app.update();
+            heights.push(app.world().get::<Transform>(root).unwrap().translation.y);
+        }
+        let off = heights.iter().position(|y| *y > 1e-6).unwrap();
+        let down = off + heights[off..].iter().position(|y| *y <= 1e-6).unwrap();
+        let climbs: Vec<f32> = heights[off - 1..down]
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        assert!(climbs.len() > 30, "{off_step}: {climbs:?}");
+        assert!(
+            climbs.iter().all(|climb| *climb != 0.0),
+            "{off_step}: a frame in the air repeats the height before it: {climbs:?}"
+        );
+        // A step changes the climb by gravity's share of a frame, about
+        // 0.13 here. A flat piece beside a steep one changes it by far more.
+        let inside = &climbs[1..climbs.len() - 3];
+        assert!(
+            inside
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).abs() < 0.2),
+            "{off_step}: the climb jumps between frames: {climbs:?}"
+        );
+        let peak = heights.iter().copied().fold(0.0_f32, f32::max);
+        assert!(
+            peak <= physical_peak + 1e-4 && peak > physical_peak - 0.1,
+            "{off_step}: {peak} against {physical_peak}"
+        );
+        // Every step's height is drawn within a step of its sample's end.
+        assert_eq!(app.world().get::<Transform>(root).unwrap().translation, end);
+        assert!(app.world().resource::<Controls>().display.visual.is_none());
+    }
+}
+
+#[test]
+fn a_running_jump_fed_sample_by_sample_is_drawn_without_flat_frames() {
+    // As it runs live: a sample arrives every seven frames. One a little
+    // shorter than seven frames has played when the next arrives, while a
+    // step's height is still being drawn, and the next starts from its
+    // endpoint. One a little longer is still playing, and the next waits
+    // its turn.
+    for (span, restarts) in [(0.1166_f32, true), (0.1168, false)] {
+        let (samples, physical_peak) = running_jump(span, 0.024);
+        let end = samples.last().unwrap().1;
+        let mut samples = samples.into_iter();
+        let mut controls = Controls::default();
+        let mut shown = crate::motion::Drawn::IDENTITY;
+        let mut places = vec![shown.translation];
+        let mut restarted = false;
+        for frame in 0..120 {
+            if frame % 7 == 0
+                && let Some((path, to, span)) = samples.next()
+            {
+                restarted |= controls
+                    .display
+                    .visual
+                    .as_ref()
+                    .is_some_and(|visual| visual.played() && !visual.finished());
+                controls.display.sample_pose = Some(path);
+                controls.sample.sent_span = span;
+                controls.display_sample(shown, crate::world_position(to.to_array(), 0.0));
+            }
+            controls.advance_display(1.0 / 60.0, &mut shown);
+            places.push(shown.translation);
+        }
+        assert_eq!(restarted, restarts, "{span}");
+        let off = places.iter().position(|place| place.y > 1e-6).unwrap();
+        let down = off
+            + places[off..]
+                .iter()
+                .position(|place| place.y <= 1e-6)
+                .unwrap();
+        let climbs: Vec<f32> = places[off - 1..down]
+            .windows(2)
+            .map(|pair| pair[1].y - pair[0].y)
+            .collect();
+        assert!(climbs.len() > 30, "{span}: {climbs:?}");
+        assert!(
+            climbs.iter().all(|climb| *climb != 0.0),
+            "{span}: a frame in the air repeats the height before it: {climbs:?}"
+        );
+        let inside = &climbs[1..climbs.len() - 3];
+        assert!(
+            inside
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).abs() < 0.2),
+            "{span}: the climb jumps between frames: {climbs:?}"
+        );
+        // The body moves on across in every frame of the jump too: a
+        // sample that starts from the endpoint loses no time.
+        assert!(
+            places[..down].windows(2).all(|pair| pair[1].x > pair[0].x),
+            "{span}: {places:?}"
+        );
+        let peak = places.iter().map(|place| place.y).fold(0.0_f32, f32::max);
+        assert!(
+            peak <= physical_peak + 1e-4 && peak > physical_peak - 0.1,
+            "{span}: {peak} against {physical_peak}"
+        );
+        assert_eq!(shown.translation, end);
+        assert!(controls.display.visual.is_none());
+    }
+}
+
+#[test]
+fn clearing_the_poses_drops_the_step_heights_still_being_drawn() {
+    let (mut samples, _) = running_jump(7.0 / 60.0, 0.024);
+    let (path, to, span) = samples.remove(0);
+    let mut controls = Controls::default();
+    let mut shown = crate::motion::Drawn::IDENTITY;
+    controls.display.sample_pose = Some(path);
+    controls.sample.sent_span = span;
+    controls.display_sample(shown, crate::world_position(to.to_array(), 0.0));
+    controls.advance_display(span * 0.5, &mut shown);
+    controls.clear_poses();
+    // With its path gone the sample is drawn straight to its endpoint,
+    // with nothing taken out of that line.
+    controls.advance_display(span * 0.25, &mut shown);
+    assert!(
+        (shown.translation.y - to.y * 0.75).abs() < 1e-4,
+        "{shown:?}"
+    );
+    controls.advance_display(span, &mut shown);
+    assert_eq!(shown.translation, to);
+    assert!(controls.display.visual.is_none());
 }
 
 #[test]
