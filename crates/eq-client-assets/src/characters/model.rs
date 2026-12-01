@@ -471,7 +471,13 @@ impl CharacterAsset {
     }
 
     /// How long a clip takes to play once, such as `C05`: its longest
-    /// track's frames times their interval. None where the model lacks it.
+    /// track's length. A track the program loops gets a key that wraps to
+    /// its first frame, so it is as long as its frames times their
+    /// interval; one it plays once (the two jumps, the crouch and four of
+    /// the `P` clips, picked by name) ends on its last frame, one interval
+    /// sooner (EQGraphicsDX9.dll 0x10037cc0, which keeps the largest last
+    /// key time of the bones as the animation's period).
+    /// None where the model lacks the clip.
     #[must_use]
     #[allow(
         clippy::cast_precision_loss,
@@ -481,11 +487,15 @@ impl CharacterAsset {
         if let Some(rig) = &self.eqg {
             return rig.length(animation);
         }
+        let once = plays_once(animation);
         self.clips
             .get(animation)?
             .iter()
             .flatten()
-            .map(|track| track.frames.len() as f32 * track.interval)
+            .map(|track| {
+                let keys = track.frames.len().saturating_sub(usize::from(once));
+                keys as f32 * track.interval
+            })
             .reduce(f32::max)
     }
 
@@ -1045,6 +1055,18 @@ fn gather_clips(
         place_track(clips, bone_names.len(), code, index, inherited, track);
     }
     borrowed
+}
+
+/// Whether the program plays a clip once and not as a loop. It goes by the
+/// name alone: an `L` clip whose third character is 3, 4 or 8 (the two
+/// jumps and the crouch), or a `P` clip whose third is 2 to 5
+/// (EQGraphicsDX9.dll 0x10037cc0). Every other clip loops.
+fn plays_once(code: &str) -> bool {
+    let code = code.as_bytes();
+    matches!(
+        (code.first(), code.get(2)),
+        (Some(b'L'), Some(b'3' | b'4' | b'8')) | (Some(b'P'), Some(b'2'..=b'5'))
+    )
 }
 
 /// Puts one bone's track in its clip. An inherited track only fills a slot

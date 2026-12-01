@@ -4,3 +4,6 @@
   one. The original keeps a playing jump clip until it finishes and starts
   what the picker asks for after it, and does not start the clip again for
   a second jump inside it.
+- The clips the original plays once (the two jumps, the crouch, sitting
+  down, kneeling) end on their last frame, as the original's do. They ran
+  one frame interval longer, 0.1 s for most models.

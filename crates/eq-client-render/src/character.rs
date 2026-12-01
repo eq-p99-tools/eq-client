@@ -1417,7 +1417,11 @@ pub(super) fn own_air_clip(
 /// which plays nothing itself (0x48b6c5). Asked for the jump clip it is
 /// already playing, it only updates it, so a second jump inside the first
 /// one's clip does not start it again. So `current`, `elapsed` seconds in,
-/// stays in place of `selected` while it is such a clip with time left.
+/// stays in place of `selected` while it is such a clip with time left:
+/// the track ends its clip's period after it started, at the pickers'
+/// speed of 1 for both jumps, and the period of a clip played once runs to
+/// its last frame (EQGraphicsDX9.dll 0x10037cc0), which is the length the
+/// model gives here.
 /// A posture, a gesture, a swim or a death takes over at once, as before;
 /// whether the program makes those wait too is unread. The fall clip is
 /// swapped at once as before: the program holds it too, but when a looping

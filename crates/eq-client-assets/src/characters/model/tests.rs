@@ -139,6 +139,10 @@ fn a_clip_lasts_as_long_as_its_longest_track() {
         base_pose: vec![still; 3],
         clips: HashMap::from([
             ("C05".into(), vec![track(4, 0.1), None, track(10, 0.08)]),
+            ("L03".into(), vec![track(4, 0.1), None, track(11, 0.1)]),
+            ("L04".into(), vec![track(14, 0.1), None, None]),
+            ("L05".into(), vec![track(14, 0.1), None, None]),
+            ("P02".into(), vec![track(1, 0.1), None, None]),
             ("P01".into(), vec![None, None, None]),
         ]),
         skins: Vec::new(),
@@ -148,6 +152,32 @@ fn a_clip_lasts_as_long_as_its_longest_track() {
         eqg: None,
     };
     assert!((asset.clip_seconds("C05").unwrap() - 0.8).abs() < 0.0001);
+    // The clips the program plays once end on their last frame, one
+    // interval sooner than a loop of as many frames.
+    assert!((asset.clip_seconds("L03").unwrap() - 1.0).abs() < 0.0001);
+    assert!((asset.clip_seconds("L04").unwrap() - 1.3).abs() < 0.0001);
+    assert!((asset.clip_seconds("L05").unwrap() - 1.4).abs() < 0.0001);
+    assert!(asset.clip_seconds("P02").unwrap().abs() < 0.0001);
+    for (code, once) in [
+        ("L03", true),
+        ("L04", true),
+        ("L08", true),
+        ("P02", true),
+        ("P03", true),
+        ("P04", true),
+        ("P05", true),
+        ("L01", false),
+        ("L02", false),
+        ("L05", false),
+        ("L09", false),
+        ("P01", false),
+        ("P06", false),
+        ("C03", false),
+        ("D05", false),
+        ("", false),
+    ] {
+        assert_eq!(plays_once(code), once, "{code}");
+    }
     // A clip with no tracks, or none at all, has no length.
     assert_eq!(asset.clip_seconds("P01"), None);
     assert_eq!(asset.clip_seconds("C08"), None);
