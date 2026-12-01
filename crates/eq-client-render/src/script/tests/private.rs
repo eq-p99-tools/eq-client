@@ -1,5 +1,5 @@
 //! Tells a script reads stay on the player's screen (rule O-b): a run that
-//! reads `chat.last_tell` and `chat.last_tell_from` writes neither to a
+//! reads `chat.last_tell`, `chat.last_tell_from` or `chat.last` writes none to a
 //! log, a `report()` line, the run's events (which the control status and
 //! Runbook export carry) or anything else it records.
 
@@ -93,7 +93,7 @@ fn a_run_reading_tells_logs_and_reports_neither() {
             source: Source::Server,
         });
     let source = format!(
-        "said: text = chat.last_tell\nfrom: text = chat.last_tell_from\nif said == \"{WORDS}\" and from == \"{SENDER}\":\n    report(\"heard\")\n"
+        "said: text = chat.last_tell\nfrom: text = chat.last_tell_from\nlast: text = chat.last\nif said == \"{WORDS}\" and from == \"{SENDER}\" and last == said:\n    report(\"heard\")\n"
     );
     let program = Program::parse(&source, Path::new(".")).unwrap();
     app.insert_resource(Script::from_program(program));

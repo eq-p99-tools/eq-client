@@ -1352,7 +1352,13 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<Written>, Range<usize>), 
             let skill_name = command == "click"
                 && written.len() == 1
                 && matches!(written.first(), Some(Written::Word(word)) if word == "training_skill");
-            if !free && !skill_name && (text.is_empty() || text.chars().any(char::is_whitespace)) {
+            // Chat text to wait for is a phrase, such as "adheres to the ground".
+            let phrase = command == "wait_text" && written.is_empty();
+            if !free
+                && !skill_name
+                && !phrase
+                && (text.is_empty() || text.chars().any(char::is_whitespace))
+            {
                 return Err(Fault::at(
                     format!("each argument of {command} is one word; split it into arguments"),
                     start..start + 1 + width,

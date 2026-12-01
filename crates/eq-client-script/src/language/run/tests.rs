@@ -1,7 +1,7 @@
 use std::{fmt::Write as _, path::Path, time::Duration};
 
 use super::*;
-use crate::{Program, Step, execution::FlowStatus};
+use crate::{Program, Step, execution::FlowStatus, language::Field};
 
 /// Runs a program offline to its end: its reports, in order.
 fn reports(source: &str) -> Result<Vec<String>, String> {
@@ -315,7 +315,7 @@ fn a_longer_length_keeps_the_action_pace() {
 }
 
 /// Runs a program to its end with these field values: its steps, in order.
-fn steps_reading(source: &str, read: &impl Fn(Field) -> Value) -> Result<Vec<Step>, String> {
+fn steps_reading(source: &str, read: &impl crate::language::Observe) -> Result<Vec<Step>, String> {
     let program = Program::parse(source, Path::new(".")).unwrap();
     let (_, actions, code) = program.into_parts();
     let mut run = Run::new(code.expect("a structured program"), actions);
@@ -416,4 +416,44 @@ if not is_bag(3) and item_name(3) == "" and item_count(3) == 0:
     assert_eq!(error, "a pack number runs from 1 to 8");
     let source = "if not known(item_count(1, player.level)):\n    report(\"unknown\")\n";
     assert_eq!(reports(source).unwrap(), ["unknown"]);
+}
+
+#[test]
+fn a_combat_loop_reads_distance_motion_and_chat_lines() {
+    use crate::language::Observe;
+    struct Fight;
+    impl Observe for Fight {
+        fn read(&self, field: Field) -> Value {
+            match field {
+                Field::TargetMoving => Value::Bool(true),
+                Field::TargetDistance => Value::Int(30),
+                Field::LastLine => Value::Text("You begin casting Root.".into()),
+                _ => Value::Unknown,
+            }
+        }
+        fn seen_text(&self, text: &str) -> Value {
+            Value::Bool(text == "adhere to the ground")
+        }
+    }
+    let source = r#"
+if target.moving and target.distance < 40:
+    forget_text()
+    wait_text("adhere to the ground", 8000)
+    keep_away(60, 3000)
+if seen_text("adhere to the ground") and not seen_text("resisted"):
+    report("rooted")
+line: text = chat.last
+if line != "":
+    report("chat has a line")
+"#;
+    assert_eq!(
+        steps_reading(source, &Fight).unwrap(),
+        [
+            Step::ForgetText,
+            Step::WaitText("adhere to the ground".into(), Duration::from_secs(8)),
+            Step::KeepAway(60.0, Duration::from_secs(3)),
+            Step::Report("rooted".into()),
+            Step::Report("chat has a line".into()),
+        ]
+    );
 }

@@ -5095,3 +5095,53 @@ fn a_run_counts_actions_with_expression_arguments_among_its_action_lines() {
     .unwrap();
     assert_eq!(Script::from_program(program).status().progress(), (0, 2));
 }
+
+#[test]
+fn wait_text_waits_for_a_line_after_the_run_starts_and_forget_text_drops_it() {
+    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+    let line = |text: &str| ChatLine {
+        channel: ChannelName::Say,
+        message_type: None,
+        tongue: None,
+        sender: None,
+        target: None,
+        message: Message {
+            message: None,
+            message_hex: None,
+            text: text.into(),
+            item_links: Vec::new(),
+        },
+        source: Source::Server,
+    };
+    let mut app = structured_preview(
+        "before: bool = seen_text(\"worn off\")\nwait_text(\"worn off\", 5000)\nafter: bool = seen_text(\"WORN OFF\")\nforget_text()\ngone: bool = seen_text(\"worn off\")\n",
+    );
+    // A line from before the run is never news to it.
+    app.world_mut()
+        .resource_mut::<crate::chat::ChatState>()
+        .history
+        .push(line("Your Root spell has worn off."));
+    for ms in (0..200).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    let status = app.world().resource::<RunStatus>();
+    assert_ne!(status.phase(), Phase::Completed);
+    app.world_mut()
+        .resource_mut::<crate::chat::ChatState>()
+        .history
+        .push(line("Your Root spell has worn off."));
+    for ms in (200..400).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    let status = app.world().resource::<RunStatus>();
+    assert_eq!(status.phase(), Phase::Completed, "{:?}", status.events());
+    let flow = status.flow().unwrap();
+    assert_eq!(
+        flow.variables(),
+        [
+            "before: bool = false",
+            "after: bool = true",
+            "gone: bool = false"
+        ]
+    );
+}

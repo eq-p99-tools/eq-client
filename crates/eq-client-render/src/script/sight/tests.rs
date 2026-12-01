@@ -27,6 +27,7 @@ fn p99_script_gem_readiness_matches_the_inclusive_early_start_boundary() {
             now: at + Duration::from_millis(millis),
             motion: None,
             chat: None,
+            text_mark: 0,
             filters: None,
             shown: None,
         };
@@ -59,6 +60,7 @@ fn read_with(
             clock,
             now: std::time::Instant::now(),
             chat: None,
+            text_mark: 0,
             filters: None,
             shown: None,
         },
@@ -75,6 +77,7 @@ fn read_chat(online: &OnlineState, name: &str, chat: &crate::chat::ChatState) ->
             clock: TITANIUM,
             now: std::time::Instant::now(),
             chat: Some(chat),
+            text_mark: 0,
             filters: None,
             shown: None,
         },
@@ -97,6 +100,7 @@ fn melee_queries_are_typed_local_state_and_do_not_invent_an_admission_or_target(
         clock: TITANIUM,
         now: std::time::Instant::now(),
         chat: None,
+        text_mark: 0,
         filters: None,
         shown: None,
     };
@@ -134,6 +138,7 @@ fn filter_fields_read_what_the_filters_page_shows() {
                 clock: TITANIUM,
                 now: std::time::Instant::now(),
                 chat: None,
+                text_mark: 0,
                 filters,
                 shown: None,
             },
@@ -523,6 +528,7 @@ fn inventory_fields_read_the_inventory_and_bag_windows() {
             clock: TITANIUM,
             now: std::time::Instant::now(),
             chat: None,
+            text_mark: 0,
             filters: None,
             shown: Some(shown),
         }
@@ -591,4 +597,80 @@ fn inventory_fields_read_the_inventory_and_bag_windows() {
     session::inventory(&mut online, InventoryUpdate::Snapshot(without_cursor));
     assert_eq!(sight(&online, &shown, Field::CursorCount), Value::Int(0));
     assert_eq!(sight(&online, &shown, Field::CursorName), text(""));
+}
+
+#[test]
+fn target_distance_and_motion_read_its_last_reported_place() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut spawn = session::pet(TARGET, 99);
+    spawn.kind = SpawnKind::Npc;
+    spawn.pet_owner = None;
+    // 30 north, 40 east and 0 up from the player at the origin: 50 away.
+    spawn.position.x = 30.0;
+    spawn.position.y = 40.0;
+    spawn.velocity = [0.0, 2.5, 0.0];
+    session::spawn_entry(&mut online, TARGET, spawn);
+    assert_eq!(read(&online, "target.distance"), Value::Unknown);
+    assert_eq!(read(&online, "target.moving"), Value::Unknown);
+    session::news(
+        &mut online,
+        [WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(TARGET),
+                    available: true,
+                },
+            },
+        })],
+    );
+    assert_eq!(read(&online, "target.distance"), Value::Int(50));
+    assert_eq!(read(&online, "target.moving"), Value::Bool(true));
+}
+
+#[test]
+fn chat_lines_count_for_seen_text_only_past_the_mark() {
+    use eq_client_core::chat::ChannelName;
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut chat = crate::chat::ChatState::default();
+    assert_eq!(read_chat(&online, "chat.last", &chat), text(""));
+    let mut line = tell("", "A gnoll's feet adhere to the ground.");
+    line.channel = ChannelName::Say;
+    line.sender = None;
+    chat.history.push(line.clone());
+    let mark = chat.history.revision();
+    line.message.text = "Your Root spell has worn off.".into();
+    chat.history.push(line);
+    assert_eq!(
+        read_chat(&online, "chat.last", &chat),
+        text("Your Root spell has worn off.")
+    );
+    let seen = |mark: u64, words: &str| {
+        Sight {
+            motion: None,
+            world: online.world(),
+            spells: None,
+            clock: TITANIUM,
+            now: std::time::Instant::now(),
+            chat: Some(&chat),
+            text_mark: mark,
+            filters: None,
+            shown: None,
+        }
+        .seen_text(words)
+    };
+    // Case is ignored; a line at or before the mark is old news.
+    assert_eq!(seen(0, "ADHERE to the ground"), Value::Bool(true));
+    assert_eq!(seen(mark, "adhere to the ground"), Value::Bool(false));
+    assert_eq!(seen(mark, "worn off"), Value::Bool(true));
+    assert!(super::seen_since(&chat, mark, "worn off"));
+    assert!(!super::seen_since(
+        &chat,
+        chat.history.revision(),
+        "worn off"
+    ));
 }
