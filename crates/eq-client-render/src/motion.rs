@@ -164,6 +164,17 @@ impl Default for GrantedControls {
     }
 }
 
+impl GrantedControls {
+    /// The strafe speed at `pace`: walking has its own where the session
+    /// grants one, and strafes at the running speed otherwise.
+    fn strafe(&self, pace: Pace) -> Option<f32> {
+        self.strafe_speed.map(|rate| match pace {
+            Pace::Walk => self.strafe_walk_speed.unwrap_or(rate),
+            Pace::Run => rate,
+        })
+    }
+}
+
 /// What the player has chosen and may do: the pace, autorun, the posture
 /// last seen, a stun, and the movement options.
 #[derive(Default)]
@@ -189,6 +200,13 @@ pub(super) struct ChoiceControls {
     stun_active: bool,
     /// Explicit departures; the session checks the same choices independently.
     movement_options: eq_client_core::movement::MovementOptions,
+}
+
+impl ChoiceControls {
+    /// The pace selected.
+    const fn pace(&self) -> Pace {
+        if self.walking { Pace::Walk } else { Pace::Run }
+    }
 }
 
 /// The turn in hand: where the player faces, what the keys and the mouse
@@ -1039,13 +1057,7 @@ impl Controls {
         if focused && sideways != 0.0 {
             let radians = eq_client_core::render_heading(heading);
             let right = Vec3::new(radians.sin(), 0.0, radians.cos()).cross(Vec3::Y) * sideways;
-            let strafe = self.granted.strafe_speed.map(|rate| {
-                if self.choices.walking {
-                    self.granted.strafe_walk_speed.unwrap_or(rate)
-                } else {
-                    rate
-                }
-            });
+            let strafe = self.granted.strafe(self.choices.pace());
             if self.choices.movement_options.fly
                 && intent.direction != Vec3::ZERO
                 && (longitudinal_key || looking_ahead || self.choices.autorun)
@@ -1060,11 +1072,7 @@ impl Controls {
             } else if !longitudinal_key {
                 intent.preserve_facing = true;
                 if let Some(rate) = strafe {
-                    intent.mode = MovementMode::Strafe(if self.choices.walking {
-                        Pace::Walk
-                    } else {
-                        Pace::Run
-                    });
+                    intent.mode = MovementMode::Strafe(self.choices.pace());
                     intent.speed = rate;
                     intent.direction = right;
                 } else {

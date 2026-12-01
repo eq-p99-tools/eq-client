@@ -3646,6 +3646,13 @@ pub(crate) fn fixture() -> (App, mpsc::Receiver<ClientCommand>) {
     let floor = CollisionWorld::new(flat_surface(0.0)).unwrap();
     let mut keys = ButtonInput::<KeyCode>::default();
     keys.press(KeyCode::KeyW);
+    let mut controls = Controls::default();
+    controls.granted.speed = Some(6.0);
+    controls.sample.last_accepted = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+    // The session has heard this body's Titanium walk climb a step, so the
+    // samples are the only commands these tests see
+    // ([`the_session_hears_the_bodys_climb_at_each_admission_and_change`]).
+    controls.vertical.climb_sent = Some((11, fixture_climb()));
     app.insert_resource(state)
         .init_resource::<crate::chat::ChatState>()
         .init_resource::<crate::hud::messages::Messages>()
@@ -3655,24 +3662,7 @@ pub(crate) fn fixture() -> (App, mpsc::Receiver<ClientCommand>) {
         .insert_resource(Collision(Some(floor)))
         .insert_resource(crate::outbox::Outbox::new(Some(sender)))
         .insert_resource(keys)
-        .insert_resource(Controls {
-            granted: GrantedControls {
-                speed: Some(6.0),
-                ..Default::default()
-            },
-            sample: SampleControls {
-                last_accepted: Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
-                ..Default::default()
-            },
-            vertical: VerticalControls {
-                // The session has heard this body's Titanium walk climb
-                // a step, so the samples are the only commands these tests
-                // see ([`the_session_hears_the_bodys_climb_at_each_admission_and_change`]).
-                climb_sent: Some((11, fixture_climb())),
-                ..Default::default()
-            },
-            ..Controls::default()
-        });
+        .insert_resource(controls);
     app.world_mut().spawn((
         Player,
         Transform::from_xyz(0.0, 3.0, 0.0),
@@ -7720,6 +7710,12 @@ fn mouse_look_app() -> (App, mpsc::Receiver<ClientCommand>, Entity, Entity) {
     (app, receiver, camera, player)
 }
 
+/// Sets the time the session last accepted a sample to `ago` before now.
+fn accepted(app: &mut App, ago: Duration) {
+    let mut controls = app.world_mut().resource_mut::<Controls>();
+    controls.sample.last_accepted = Instant::now().checked_sub(ago).unwrap();
+}
+
 fn mouse_drag(app: &mut App, x: f32, y: f32) {
     app.world_mut()
         .write_message(bevy::input::mouse::MouseMotion {
@@ -8886,31 +8882,19 @@ fn settled_mouse_yaw_and_physical_diagonal_share_the_first_movement_snapshot() {
         native_movement_key(&mut app, KeyCode::KeyW, true);
         native_movement_key(&mut app, key, true);
         for pixels in [2.0, 3.0, 4.0] {
-            app.world_mut()
-                .resource_mut::<Controls>()
-                .sample
-                .last_accepted = Instant::now();
+            accepted(&mut app, Duration::ZERO);
             mouse_drag(&mut app, pixels, 0.0);
             app.update();
             assert!(receiver.try_recv().is_err());
         }
-        let pending = app
-            .world()
-            .resource::<Controls>()
-            .turn
-            .mouse_heading
-            .unwrap();
+        let controls = app.world().resource::<Controls>();
+        let pending = controls.turn.mouse_heading.unwrap();
         assert!(arc(0.0, pending) < -1.0);
         assert_attached_heading(&app, camera, player, pending);
 
         // RMB is still held, but this frame has zero yaw. The chord and
         // the pending facing use one sample and one displacement budget.
-        app.world_mut()
-            .resource_mut::<Controls>()
-            .sample
-            .last_accepted = Instant::now()
-            .checked_sub(Duration::from_millis(100))
-            .unwrap();
+        accepted(&mut app, Duration::from_millis(100));
         app.update();
         assert_eq!(app.world().resource::<MouseAim>().horizontal, Some(0.0));
         let ClientCommand::Step(Stamped {

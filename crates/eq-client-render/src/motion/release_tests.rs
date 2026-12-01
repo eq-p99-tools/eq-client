@@ -713,7 +713,7 @@ fn release_catchup_requires_owned_ground_input_without_a_lift_or_jump() {
                     .focused = false;
             }
             "lift" => {
-                app.world_mut().resource_mut::<Controls>().carrier.riding = Some((1, base, 3.0))
+                app.world_mut().resource_mut::<Controls>().carrier.riding = Some((1, base, 3.0));
             }
             "jump" => app.world_mut().resource_mut::<Controls>().vertical.jump = Some(base),
             "airborne" => {
