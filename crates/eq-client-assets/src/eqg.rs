@@ -25,7 +25,7 @@ use libeq_eqg::zone;
 
 use crate::{
     LoadError, MaterialMode, ObjectMaterial, TerrainMaterial, ZoneAsset, ZoneModel, ZoneObject,
-    ZonePrimitive, ZoneTexture, guarded, load_texture_as_stored, zone_name,
+    ZonePrimitive, ZoneTexture, load_texture_as_stored, zone_name,
 };
 
 /// A triangle the zone's solids leave out: walked and seen through
@@ -50,6 +50,28 @@ const STRING_PROPERTY: u32 = 2;
 pub fn load_eqg_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let short_name = zone_name(short_name)?;
     guarded(short_name, || read(eq_directory, short_name))
+}
+
+/// Runs an EQG zone's read through its reader, a crate of another project
+/// that panics on some data it cannot read, and turns such a panic into
+/// [`LoadError::Unreadable`] carrying its message, so a zone the reader stops
+/// on is a zone that can't be loaded, said as such, rather than a panic in
+/// the loading task. The WLD reader needs no such guard: it returns errors.
+fn guarded<T>(
+    zone: &str,
+    read: impl FnOnce() -> Result<T, LoadError> + std::panic::UnwindSafe,
+) -> Result<T, LoadError> {
+    std::panic::catch_unwind(read).unwrap_or_else(|panic| {
+        let message = panic
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_owned())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "no message".to_owned());
+        Err(LoadError::Unreadable {
+            zone: zone.to_owned(),
+            message,
+        })
+    })
 }
 
 fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {

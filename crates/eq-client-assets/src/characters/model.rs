@@ -796,15 +796,19 @@ pub(super) fn load_with_source(
     source: Option<&str>,
 ) -> Result<CharacterAsset, LoadError> {
     let (mut archive, bytes) = open_world(path)?;
-    let doc = WldDoc::parse(&bytes)
-        .map_err(|errors| invalid(&format!("WLD ({} parse errors)", errors.len())))?;
+    // One parse: the model view holds the document it reads.
+    let world = libeq::wld::Wld::from(
+        WldDoc::parse(&bytes)
+            .map_err(|errors| invalid(&format!("WLD ({} parse errors)", errors.len())))?,
+    );
+    let doc = world.doc();
     let name = model.to_ascii_uppercase();
     let identifier = format!("{name}_HS_DEF");
     let skeleton = doc
         .fragment_iter::<HierarchicalSpriteDef>()
         .find(|s| doc.get_string(s.name_reference) == Some(identifier.as_str()))
         .ok_or_else(|| invalid(&format!("unknown model {name}")))?;
-    let bones = Skeleton::read(&doc, skeleton)?;
+    let bones = Skeleton::read(doc, skeleton)?;
     let base_pose = bones
         .rest
         .iter()
@@ -822,7 +826,7 @@ pub(super) fn load_with_source(
         .collect::<Result<Vec<_>, _>>()?;
     let parents = bones.parents;
     let mut clips = HashMap::new();
-    let borrowed = gather_clips(&doc, &name, &bone_names, source, true, &mut clips);
+    let borrowed = gather_clips(doc, &name, &bone_names, source, true, &mut clips);
     // A donor kept in another archive (the dwarf's movements in global_chr for
     // a zone's Coldain) lends its tracks from there.
     if let Some(source) = source
@@ -837,7 +841,6 @@ pub(super) fn load_with_source(
             }
         }
     }
-    let world = libeq::wld::load(&bytes).map_err(|error| invalid(&error.to_string()))?;
     let catalog = world
         .materials()
         .filter_map(|material| {
@@ -859,7 +862,7 @@ pub(super) fn load_with_source(
     // them, which share its bones.
     let mut sprites = Vec::new();
     for reference in skeleton.dm_sprites.as_deref().unwrap_or_default() {
-        let sprite: &DmSprite = resolve(&doc, *reference)?;
+        let sprite: &DmSprite = resolve(doc, *reference)?;
         let raw: &DmSpriteDef2 = doc
             .get(&sprite.reference)
             .ok_or_else(|| invalid("legacy skin is not yet renderable"))?;
@@ -894,7 +897,7 @@ pub(super) fn load_with_source(
             return Err(invalid("skin bone assignments"));
         }
         let piece = Piece::of(&name, mesh_name);
-        for staged in stage_mesh(&mesh, &[], None) {
+        for staged in stage_mesh(&mesh, &[], None)? {
             let material = staged.material.clone();
             // Bone-local, in the renderer's frame, where the joints act.
             skins.push(Skin {
