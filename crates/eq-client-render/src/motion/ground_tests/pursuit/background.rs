@@ -55,7 +55,7 @@ fn pursuit_6716_background_moving_target_catches_inside_nominal_server_reach() {
             }
         }
         let controls = scene.app.world().resource::<Controls>();
-        assert!(controls.test_melee.decisions > 0 && controls.test_melee.proposals > 0);
+        assert!(controls.test.melee.decisions > 0 && controls.test.melee.proposals > 0);
         assert!(scene.owner.position().y > 250. && minimum < 10.);
         assert_eq!(scene.refusals, 0);
         // Scene commits proposals through two independent, calibrated
@@ -116,7 +116,8 @@ fn pursuit_6716_focus_loss_releases_native_holds_and_reclaim_needs_a_new_press()
         .app
         .world()
         .resource::<Controls>()
-        .test_melee
+        .test
+        .melee
         .proposals;
     for _ in 0..30 {
         scene.step(true);
@@ -126,7 +127,8 @@ fn pursuit_6716_focus_loss_releases_native_holds_and_reclaim_needs_a_new_press()
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals,
         before
     );

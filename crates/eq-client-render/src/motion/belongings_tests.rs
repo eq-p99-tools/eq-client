@@ -49,16 +49,17 @@ fn a_meal_or_coins_arriving_keep_autorun_and_a_jump_going() {
     let now = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        assert_eq!(controls.speed, Some(30.0));
-        controls.autorun = true;
-        controls.moving = true;
-        controls.crouch = Some(Crouch::Over);
-        controls.jump = Some(now);
-        controls.airborne = Some(AirborneController::default());
-        controls.taps.0.push((KeyCode::KeyW, now));
+        assert_eq!(controls.granted.speed, Some(30.0));
+        controls.choices.autorun = true;
+        controls.sample.moving = true;
+        controls.vertical.crouch = Some(Crouch::Over);
+        controls.vertical.jump = Some(now);
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.sample.taps.0.push((KeyCode::KeyW, now));
     }
     let airborne = |controls: &Controls| {
         controls
+            .vertical
             .airborne
             .as_ref()
             .map(|jump| (jump.velocity(), jump.peak()))
@@ -101,16 +102,16 @@ fn a_meal_or_coins_arriving_keep_autorun_and_a_jump_going() {
             sender.send(WorldUpdate::Game(event)).unwrap();
             app.update();
             let controls = app.world().resource::<Controls>();
-            assert!(controls.autorun, "{revision}");
-            assert!(controls.moving, "{revision}");
-            assert_eq!(controls.crouch, Some(Crouch::Over), "{revision}");
-            assert_eq!(controls.jump, Some(now), "{revision}");
+            assert!(controls.choices.autorun, "{revision}");
+            assert!(controls.sample.moving, "{revision}");
+            assert_eq!(controls.vertical.crouch, Some(Crouch::Over), "{revision}");
+            assert_eq!(controls.vertical.jump, Some(now), "{revision}");
             assert_eq!(airborne(controls), under_way, "{revision}");
-            assert_eq!(controls.taps.0.len(), 1, "{revision}");
+            assert_eq!(controls.sample.taps.0.len(), 1, "{revision}");
         }
         // The answer's slower speed is in force.
         assert_eq!(
-            app.world().resource::<Controls>().speed,
+            app.world().resource::<Controls>().granted.speed,
             Some(27.0),
             "{revision}"
         );

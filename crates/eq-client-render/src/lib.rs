@@ -1552,14 +1552,14 @@ fn movement_help(
     map: &keys::KeyMap,
 ) -> String {
     use keys::Act;
-    let moving = !online.enabled || motion.speed.is_some();
+    let moving = !online.enabled || motion.granted.speed.is_some();
     let mode = if !online.enabled {
         "Offline"
-    } else if motion.speed.is_none() {
+    } else if motion.granted.speed.is_none() {
         // Zoning, dead or rooted: the session grants movement again once
         // it is over.
         "Movement paused"
-    } else if motion.walking {
+    } else if motion.choices.walking {
         "Walking"
     } else {
         "Running"
@@ -1568,8 +1568,15 @@ fn movement_help(
     if moving {
         acts.push((Act::Jump, "jump"));
     }
-    if online.enabled && motion.walk_speed.is_some() {
-        acts.push((Act::Walk, if motion.walking { "run" } else { "walk" }));
+    if online.enabled && motion.granted.walk_speed.is_some() {
+        acts.push((
+            Act::Walk,
+            if motion.choices.walking {
+                "run"
+            } else {
+                "walk"
+            },
+        ));
     }
     let keys = map.help(&acts);
     [mode, &keys, "Right-drag: orbit", "Wheel: zoom"]

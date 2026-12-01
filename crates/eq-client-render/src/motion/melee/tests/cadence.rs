@@ -15,7 +15,7 @@ fn receive_clock(mut controls: ResMut<motion::Controls>, mut received: ResMut<Re
     if let Some(at) = received.0.take() {
         // Receive normally uses Instant::now. Align only its test observation
         // timestamp with this fixture's injected request/frame clock.
-        controls.last_accepted = at;
+        controls.sample.last_accepted = at;
     }
 }
 
@@ -67,12 +67,12 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
     let start = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<motion::Controls>();
-        controls.test_now = Some(start);
-        controls.sampling.span = None;
-        controls.last_accepted = start;
-        controls.last_sent = None;
-        controls.speed = Some(RUN);
-        controls.walk_speed = Some(WALK);
+        controls.test.now = Some(start);
+        controls.test.sampling.span = None;
+        controls.sample.last_accepted = start;
+        controls.sample.last_sent = None;
+        controls.granted.speed = Some(RUN);
+        controls.granted.walk_speed = Some(WALK);
     }
     {
         let world = app.world_mut();
@@ -165,7 +165,7 @@ fn ten_seconds(assisted: bool, delays: &[u64]) -> Measurement {
         }))
         .unwrap();
         app.world_mut().resource_mut::<Time>().advance_by(step);
-        app.world_mut().resource_mut::<motion::Controls>().test_now = Some(now);
+        app.world_mut().resource_mut::<motion::Controls>().test.now = Some(now);
         app.world_mut()
             .resource_mut::<crate::outbox::Outbox>()
             .set_test_time(now);
@@ -264,6 +264,7 @@ fn melee_walk_selection_cannot_exceed_the_ordinary_run_grant() {
         .set(Fix::MeleePositioning, true);
     app.world_mut()
         .resource_mut::<motion::Controls>()
+        .granted
         .walk_speed = Some(12.);
     let attack = app
         .world_mut()

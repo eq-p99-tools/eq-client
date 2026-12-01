@@ -790,7 +790,7 @@ impl Panels<'_> {
             self.motion
                 .resolve_carrier(moved.created, moved.refused.is_some());
             self.motion.resolve_water_entry(moved.refused.is_some());
-            self.motion.refused.clone_from(&moved.refused);
+            self.motion.sample.refused.clone_from(&moved.refused);
         }
         if !previewed && let Some(transform) = drawn {
             self.motion
@@ -1170,7 +1170,7 @@ pub(super) fn receive(
                 if let Some(sets) = panels.spell_sets.as_mut() {
                     sets.interrupt("The server moved the character.");
                 }
-                panels.motion.server_chase_placed |=
+                panels.motion.display.server_chase_placed |=
                     scene.place_server(&mut commands, super::zone::placement(position));
             }
             if (changes.entered || changes.placed.is_some())

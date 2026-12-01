@@ -170,6 +170,7 @@ fn assert_camera_only(scene: &mut Scene, before: View, yaw: f32) {
             .app
             .world()
             .resource::<Controls>()
+            .turn
             .mouse_heading
             .is_none()
     );

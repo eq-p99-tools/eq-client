@@ -33,7 +33,7 @@ fn model(app: &mut App) -> Entity {
 
 fn tick(app: &mut App, base: Instant, frame: usize) {
     let now = base + Duration::from_micros(u64::try_from(frame).unwrap() * 16_667);
-    app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+    app.world_mut().resource_mut::<Controls>().test.now = Some(now);
     app.world_mut()
         .resource_mut::<crate::outbox::Outbox>()
         .set_test_time(now);
@@ -60,13 +60,13 @@ fn answer(news: &mpsc::Sender<eq_client_core::WorldUpdate>, request: &Stamped<Mo
 fn exhausted_cursor_stands(mut controls: ResMut<Controls>) {
     // Negative control: the returned #716 treated every exhausted cursor as
     // released, even though W remained held and the next sample was pending.
-    if controls.visual.as_ref().is_some_and(|visual| {
+    if controls.display.visual.as_ref().is_some_and(|visual| {
         visual
             .translation
             .as_ref()
             .is_some_and(translation::Playhead::finished)
     }) {
-        controls.drawn_pose = Some(pose::Snapshot::default());
+        controls.display.drawn_pose = Some(pose::Snapshot::default());
     }
 }
 
@@ -82,6 +82,7 @@ struct Replay {
 fn observe(app: &App, root: Entity, awaiting_sample: bool, result: &mut Replay) {
     let controls = app.world().resource::<Controls>();
     if let Some(playhead) = controls
+        .display
         .visual
         .as_ref()
         .and_then(|visual| visual.translation.as_ref())
@@ -111,9 +112,9 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
     let root = model(&mut app);
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.walking = walking;
-        controls.walk_speed = Some(4.0);
-        controls.airborne = Some(AirborneController::default());
+        controls.choices.walking = walking;
+        controls.granted.walk_speed = Some(4.0);
+        controls.vertical.airborne = Some(AirborneController::default());
     }
     if baseline {
         app.add_systems(
@@ -144,8 +145,9 @@ fn replay(walking: bool, delay: usize, baseline: bool, base: Instant) -> Replay 
             // the retained playhead after re-press under the normal schedule.
             {
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                controls.moving = true;
-                controls.last_sent = Some(base.checked_sub(Duration::from_millis(250)).unwrap());
+                controls.sample.moving = true;
+                controls.sample.last_sent =
+                    Some(base.checked_sub(Duration::from_millis(250)).unwrap());
             }
             key(&mut app, KeyCode::KeyW, true);
         }

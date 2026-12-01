@@ -378,7 +378,7 @@ fn movement_choice(app: &mut App, fix: Fix, on: bool) {
     controls.choose_movement(options);
     // These motion fixtures start after the policy's new local gate. Its
     // first-frame hold is exercised separately below.
-    controls.last_accepted = Instant::now()
+    controls.sample.last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
 }
@@ -426,16 +426,18 @@ fn held_movement_and_prediction_continue_through_run_speed_changes() {
         assert_eq!(options.run_speed_multiplier.percent(), percent);
         (request_id, options)
     };
-    let check_speed =
-        |app: &App, from: &Stamped<MovementRequest>, to: &Stamped<MovementRequest>, speed: f32| {
-            let controls = app.world().resource::<Controls>();
-            assert!(controls.visual.is_some());
-            assert!(
-                (from.command.position.x - to.command.position.x - speed * controls.sent_span)
-                    .abs()
-                    < 0.001
-            );
-        };
+    let check_speed = |app: &App,
+                       from: &Stamped<MovementRequest>,
+                       to: &Stamped<MovementRequest>,
+                       speed: f32| {
+        let controls = app.world().resource::<Controls>();
+        assert!(controls.display.visual.is_some());
+        assert!(
+            (from.command.position.x - to.command.position.x - speed * controls.sample.sent_span)
+                .abs()
+                < 0.001
+        );
+    };
     let first = move_sample();
     accept(&mut app, &first);
     let (request_id, options) = change_speed(&mut app, 140);
@@ -454,7 +456,10 @@ fn held_movement_and_prediction_continue_through_run_speed_changes() {
     );
     app.update();
     assert!(receiver.try_recv().is_err());
-    assert_eq!(app.world().resource::<Controls>().held, Some(Held::Waiting));
+    assert_eq!(
+        app.world().resource::<Controls>().sample.held,
+        Some(Held::Waiting)
+    );
     accept(&mut app, &pending);
     app.update();
     let boosted = move_sample();
@@ -469,10 +474,13 @@ fn held_movement_and_prediction_continue_through_run_speed_changes() {
 #[test]
 fn the_run_multiplier_only_changes_granted_forward_speed() {
     let mut controls = Controls {
-        speed: Some(6.0),
-        backward_speed: Some(2.0),
-        walk_speed: Some(1.5),
-        strafe_speed: Some(3.0),
+        granted: GrantedControls {
+            speed: Some(6.0),
+            backward_speed: Some(2.0),
+            walk_speed: Some(1.5),
+            strafe_speed: Some(3.0),
+            ..Default::default()
+        },
         ..Controls::default()
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
@@ -480,13 +488,13 @@ fn the_run_multiplier_only_changes_granted_forward_speed() {
     let intent =
         |controls: &Controls, act| controls.intent(&keys, &map, &[act], true, (0.0, 0.0), None);
     for (percent, speed) in [(100, 6.0), (110, 6.6), (120, 7.2), (140, 8.4)] {
-        controls.movement_options.run_speed_multiplier =
+        controls.choices.movement_options.run_speed_multiplier =
             RunSpeedMultiplier::from_percent(percent).unwrap();
-        controls.walking = false;
+        controls.choices.walking = false;
         assert!((intent(&controls, Act::Forward).speed - speed).abs() < 0.001);
         assert!((intent(&controls, Act::Back).speed - 2.0).abs() < 0.001);
         assert!((intent(&controls, Act::StrafeLeft).speed - 3.0).abs() < 0.001);
-        controls.walking = true;
+        controls.choices.walking = true;
         assert!((intent(&controls, Act::Forward).speed - 1.5).abs() < 0.001);
     }
 }
@@ -496,10 +504,13 @@ fn a_strafe_takes_the_walking_rate_with_walking_selected() {
     // Titanium strafes on the selected base speed (the R5 audit's S1):
     // the grant's strafe rate running, its walking rate walking.
     let mut controls = Controls {
-        speed: Some(6.0),
-        walk_speed: Some(4.0),
-        strafe_speed: Some(6.0),
-        strafe_walk_speed: Some(4.0),
+        granted: GrantedControls {
+            speed: Some(6.0),
+            walk_speed: Some(4.0),
+            strafe_speed: Some(6.0),
+            strafe_walk_speed: Some(4.0),
+            ..Default::default()
+        },
         ..Controls::default()
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
@@ -513,13 +524,13 @@ fn a_strafe_takes_the_walking_rate_with_walking_selected() {
     let (speed, mode) = strafe(&controls);
     assert!((speed - 6.0).abs() < 0.001);
     assert_eq!(mode, MovementMode::Strafe(Pace::Run));
-    controls.walking = true;
+    controls.choices.walking = true;
     let (speed, mode) = strafe(&controls);
     assert!((speed - 4.0).abs() < 0.001);
     assert_eq!(mode, MovementMode::Strafe(Pace::Walk));
     // Without a walking rate, one rate for both; still a walking strafe,
     // which the session then bounds by that one rate.
-    controls.strafe_walk_speed = None;
+    controls.granted.strafe_walk_speed = None;
     let (speed, mode) = strafe(&controls);
     assert!((speed - 6.0).abs() < 0.001);
     assert_eq!(mode, MovementMode::Strafe(Pace::Walk));
@@ -529,7 +540,8 @@ fn a_strafe_takes_the_walking_rate_with_walking_selected() {
 fn winded_opt_in_moves_during_stun_without_releasing_the_stun_or_jumping() {
     let (mut app, receiver) = app();
     movement_choice(&mut app, Fix::WalkWhileWinded, true);
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Space);
@@ -585,7 +597,7 @@ fn unconscious_hp_holds_voluntary_motion_even_with_movement_departures() {
         ] {
             movement_choice(&mut app, fix, true);
         }
-        app.world_mut().resource_mut::<Controls>().autorun = true;
+        app.world_mut().resource_mut::<Controls>().choices.autorun = true;
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
@@ -610,9 +622,9 @@ fn unconscious_hp_holds_voluntary_motion_even_with_movement_departures() {
         } else {
             assert!(commands.is_empty(), "unconscious HP {hp}: {commands:?}");
             let controls = app.world().resource::<Controls>();
-            assert!(!controls.autorun);
-            assert!(controls.jump.is_none());
-            assert!(controls.facing.is_none());
+            assert!(!controls.choices.autorun);
+            assert!(controls.vertical.jump.is_none());
+            assert!(controls.turn.facing.is_none());
         }
     }
 }
@@ -620,9 +632,15 @@ fn unconscious_hp_holds_voluntary_motion_even_with_movement_departures() {
 #[test]
 fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     let mut controls = Controls {
-        speed: Some(6.0),
-        movement_options: eq_client_core::movement::MovementOptions {
-            fly: true,
+        granted: GrantedControls {
+            speed: Some(6.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            movement_options: eq_client_core::movement::MovementOptions {
+                fly: true,
+                ..Default::default()
+            },
             ..Default::default()
         },
         ..Controls::default()
@@ -648,7 +666,7 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
         None,
     );
     assert!(opposite.direction.length() < f32::EPSILON);
-    controls.movement_options.run_speed_multiplier = RunSpeedMultiplier::MAX;
+    controls.choices.movement_options.run_speed_multiplier = RunSpeedMultiplier::MAX;
     let up = controls.intent(&keys, &map, &[Act::Jump], true, (0.0, 128.0), None);
     assert!((up.direction.y * up.speed - 6.0).abs() < 0.001);
     let boosted = controls.intent(
@@ -667,10 +685,16 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
 #[test]
 fn flight_combines_forward_and_either_strafe_without_turning_the_body() {
     let controls = Controls {
-        speed: Some(6.0),
-        strafe_speed: Some(3.0),
-        movement_options: eq_client_core::movement::MovementOptions {
-            fly: true,
+        granted: GrantedControls {
+            speed: Some(6.0),
+            strafe_speed: Some(3.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            movement_options: eq_client_core::movement::MovementOptions {
+                fly: true,
+                ..Default::default()
+            },
             ..Default::default()
         },
         ..Controls::default()
@@ -708,7 +732,10 @@ fn flight_sends_both_held_axes_and_drops_the_released_axis() {
     ] {
         crate::keys::testing::bind(&mut app, act, crate::keys::Chord::key(key));
     }
-    app.world_mut().resource_mut::<Controls>().diagonal_rates = DiagonalRates {
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .granted
+        .diagonal_rates = DiagonalRates {
         run: Some(3.0),
         walk: Some(1.5),
     };
@@ -760,7 +787,8 @@ fn flight_ascends_hovers_and_descends_without_jump_notices_then_resumes_gravity(
         player.position = world_position([0.0, 13.0, 0.0], 128.0);
         crate::online::testing::admit(&mut online, 11, player);
     }
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
@@ -933,7 +961,7 @@ fn every_movement_opt_in_keeps_unknown_disconnected_and_dead_gates() {
         }
         app.update();
         assert!(receiver.try_recv().is_err(), "state {state}");
-        assert!(app.world().resource::<Controls>().speed.is_none());
+        assert!(app.world().resource::<Controls>().granted.speed.is_none());
     }
 }
 
@@ -945,11 +973,11 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
         .reset_all();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.autorun = true;
-        controls.jump = Some(Instant::now());
-        controls.crouch = Some(Crouch::Until(Instant::now()));
-        controls.facing = Some(256.0);
-        controls.taps.0.push((KeyCode::KeyW, Instant::now()));
+        controls.choices.autorun = true;
+        controls.vertical.jump = Some(Instant::now());
+        controls.vertical.crouch = Some(Crouch::Until(Instant::now()));
+        controls.turn.facing = Some(256.0);
+        controls.sample.taps.0.push((KeyCode::KeyW, Instant::now()));
     }
     let update = |app: &mut App, revision, state| {
         let mut online = app.world_mut().resource_mut::<online::OnlineState>();
@@ -965,9 +993,13 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
     app.update();
     assert!(receiver.try_recv().is_err());
     let controls = app.world().resource::<Controls>();
-    assert!(controls.speed.is_some());
-    assert!(controls.autorun && controls.jump.is_none() && controls.crouch.is_none());
-    assert!(controls.taps.0.is_empty() && controls.facing.is_none());
+    assert!(controls.granted.speed.is_some());
+    assert!(
+        controls.choices.autorun
+            && controls.vertical.jump.is_none()
+            && controls.vertical.crouch.is_none()
+    );
+    assert!(controls.sample.taps.0.is_empty() && controls.turn.facing.is_none());
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
@@ -982,14 +1014,14 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
     };
     let resumed = stamp.on(resumed);
     assert!(resumed.command.position.x.hypot(resumed.command.position.y) <= 0.601);
-    assert!(app.world().resource::<Controls>().autorun);
+    assert!(app.world().resource::<Controls>().choices.autorun);
     accept(&mut app, &resumed);
     // A whole stun can pass between render frames. Its revision still
     // withdraws intent accumulated before the session's interruption.
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.jump = Some(Instant::now());
-        controls.last_accepted = Instant::now()
+        controls.vertical.jump = Some(Instant::now());
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(150))
             .unwrap();
     }
@@ -997,7 +1029,7 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
     update(&mut app, 4, eq_client_core::control::StunState::Clear);
     app.update();
     let controls = app.world().resource::<Controls>();
-    assert!(controls.autorun && controls.jump.is_none());
+    assert!(controls.choices.autorun && controls.vertical.jump.is_none());
     assert!(!receiver.try_iter().any(|command| matches!(
         command,
         ClientCommand::Posture(Stamped {
@@ -1057,9 +1089,9 @@ fn stun_keeps_passive_falling_and_blocks_held_horizontal_input() {
     }
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.airborne = Some(AirborneController::default());
-        controls.autorun = true;
-        controls.last_accepted = Instant::now()
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.choices.autorun = true;
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(150))
             .unwrap();
     }
@@ -1120,7 +1152,10 @@ fn visual_motion_interpolates_without_extrapolation_and_preserves_scale() {
 fn each_sample_plays_over_the_span_it_covers_in_turn() {
     use bevy::prelude::{Transform, Vec3};
     let mut controls = super::Controls {
-        sent_span: super::MAX_CYCLE,
+        sample: super::SampleControls {
+            sent_span: super::MAX_CYCLE,
+            ..Default::default()
+        },
         ..super::Controls::default()
     };
     controls.display_sample(
@@ -1128,12 +1163,12 @@ fn each_sample_plays_over_the_span_it_covers_in_turn() {
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
     // The next is accepted while the first still plays: it waits.
-    controls.sent_span = 0.1;
+    controls.sample.sent_span = 0.1;
     controls.display_sample(
         Transform::from_xyz(4.0, 0.0, 0.0),
         eq_client_core::world_position([14.0, 0.0, 0.0], 0.0),
     );
-    let visual = controls.visual.as_mut().unwrap();
+    let visual = controls.display.visual.as_mut().unwrap();
     assert!((visual.duration - super::MAX_CYCLE).abs() < f32::EPSILON);
     let mut shown = Transform::IDENTITY;
     visual.advance(0.2, &mut shown);
@@ -1230,17 +1265,17 @@ fn the_shown_pace_holds_steady_through_jittered_round_trips() {
         &trips,
         |end, span, _| {
             let mut controls = controls.borrow_mut();
-            controls.sent_span = span;
+            controls.sample.sent_span = span;
             let from = *shown.borrow();
             controls.display_sample(from, eq_client_core::world_position([end, 0.0, 0.0], 0.0));
         },
         |seconds| {
             let mut controls = controls.borrow_mut();
             let mut shown = shown.borrow_mut();
-            if let Some(visual) = controls.visual.as_mut() {
+            if let Some(visual) = controls.display.visual.as_mut() {
                 visual.advance(seconds, &mut shown);
                 if visual.finished() {
-                    controls.visual = None;
+                    controls.display.visual = None;
                 }
             }
             shown.translation.x
@@ -1416,7 +1451,7 @@ fn a_jump_sample_carries_its_take_off_speed() {
     let earlier = Instant::now()
         .checked_sub(Duration::from_millis(1))
         .unwrap();
-    app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(earlier));
+    app.world_mut().resource_mut::<Controls>().vertical.crouch = Some(Crouch::Until(earlier));
     app.update();
     let moves: Vec<Stamped<MovementRequest>> = receiver
         .try_iter()
@@ -1431,6 +1466,7 @@ fn a_jump_sample_carries_its_take_off_speed() {
     let velocity = app
         .world()
         .resource::<Controls>()
+        .vertical
         .airborne
         .as_ref()
         .unwrap()
@@ -2196,9 +2232,9 @@ fn motion_reset_discards_pending_visual_transition() {
         bevy::prelude::Transform::IDENTITY,
         eq_client_core::world_position([10.0, 0.0, 0.0], 0.0),
     );
-    assert!(controls.visual.is_some());
+    assert!(controls.display.visual.is_some());
     controls.reset(None);
-    assert!(controls.visual.is_none());
+    assert!(controls.display.visual.is_none());
 }
 
 #[test]
@@ -2213,7 +2249,7 @@ fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
         start,
         eq_client_core::world_position([10.0, 0.0, 0.0], 128.0),
     );
-    let visual = controls.visual.as_mut().unwrap();
+    let visual = controls.display.visual.as_mut().unwrap();
     let mut shown = start;
     visual.advance(0.0, &mut shown);
     assert!(shown.rotation.angle_between(facing(128.0)) < 0.001);
@@ -2227,7 +2263,7 @@ fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
         start,
         eq_client_core::world_position([10.0, 0.0, 0.0], 500.0),
     );
-    let visual = controls.visual.as_mut().unwrap();
+    let visual = controls.display.visual.as_mut().unwrap();
     let mut shown = start;
     visual.advance(0.05, &mut shown);
     assert!(shown.rotation.angle_between(facing(506.0)) < 0.001);
@@ -2239,7 +2275,7 @@ fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
         shown,
         eq_client_core::world_position([10.0, 0.0, 0.0], 480.0),
     );
-    let visual = controls.visual.as_mut().unwrap();
+    let visual = controls.display.visual.as_mut().unwrap();
     let mut next = shown;
     visual.advance(0.0, &mut next);
     assert!(next.rotation.angle_between(facing(506.0)) < 0.001);
@@ -2420,11 +2456,17 @@ fn a_released_turn_keeps_only_the_unsampled_part_and_focus_loss_discards_it() {
     let start = Instant::now();
     for left in [false, true] {
         let mut controls = Controls {
-            turn_held: Some((left, start)),
-            last_sent: Some(start + Duration::from_millis(30)),
-            // An answer older than the in-flight sample cannot replay
-            // the turn that sample already consumed.
-            last_accepted: start,
+            turn: TurnControls {
+                turn_held: Some((left, start)),
+                ..Default::default()
+            },
+            sample: SampleControls {
+                last_sent: Some(start + Duration::from_millis(30)),
+                // An answer older than the in-flight sample cannot replay
+                // the turn that sample already consumed.
+                last_accepted: start,
+                ..Default::default()
+            },
             ..Controls::default()
         };
         let released = start + Duration::from_millis(80);
@@ -2432,12 +2474,12 @@ fn a_released_turn_keeps_only_the_unsampled_part_and_focus_loss_discards_it() {
         let held = 0.08 + 1.0 / TURN_STEPS_PER_SECOND;
         let sign = if left { 1.0 } else { -1.0 };
         let expected = sign * ramped_turn(held - 0.05, held, 12.0);
-        assert!((controls.released_turn - expected).abs() < 1e-4);
-        assert!(controls.turn_held.is_none());
+        assert!((controls.turn.released_turn - expected).abs() < 1e-4);
+        assert!(controls.turn.turn_held.is_none());
         controls.observe_turn(0.0, released + Duration::from_millis(10), 12.0, true);
-        assert!((controls.released_turn - expected).abs() < 1e-4);
+        assert!((controls.turn.released_turn - expected).abs() < 1e-4);
         controls.observe_turn(0.0, released, 12.0, false);
-        assert_eq!(controls.released_turn.to_bits(), 0.0_f32.to_bits());
+        assert_eq!(controls.turn.released_turn.to_bits(), 0.0_f32.to_bits());
     }
 }
 
@@ -2460,18 +2502,20 @@ fn a_turn_released_while_the_sample_gate_is_closed_goes_with_the_next_sample() {
     let now = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.last_accepted = now;
-        controls.last_sent = now.checked_sub(Duration::from_millis(40));
-        controls.turn_held = Some((true, now.checked_sub(Duration::from_millis(40)).unwrap()));
+        controls.sample.last_accepted = now;
+        controls.sample.last_sent = now.checked_sub(Duration::from_millis(40));
+        controls.turn.turn_held = Some((true, now.checked_sub(Duration::from_millis(40)).unwrap()));
     }
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
     app.update();
     assert!(receiver.try_recv().is_err());
-    assert!(app.world().resource::<Controls>().released_turn > 0.0);
-    app.world_mut().resource_mut::<Controls>().last_accepted =
-        now.checked_sub(Duration::from_millis(100)).unwrap();
+    assert!(app.world().resource::<Controls>().turn.released_turn > 0.0);
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
     app.update();
     let ClientCommand::Step(Stamped {
         stamp,
@@ -2496,7 +2540,11 @@ fn a_turn_released_while_the_sample_gate_is_closed_goes_with_the_next_sample() {
         first.command.position.y.to_bits()
     );
     assert_eq!(
-        app.world().resource::<Controls>().released_turn.to_bits(),
+        app.world()
+            .resource::<Controls>()
+            .turn
+            .released_turn
+            .to_bits(),
         0.0_f32.to_bits()
     );
     accept(&mut app, &released);
@@ -2532,7 +2580,7 @@ fn a_tired_jump_says_so_and_does_not_crouch() {
     });
     app.update();
     assert_eq!(stances_and_jump(&receiver), (Vec::new(), false));
-    assert_eq!(app.world().resource::<Controls>().crouch, None);
+    assert_eq!(app.world().resource::<Controls>().vertical.crouch, None);
     let said = app
         .world()
         .resource::<crate::chat::ChatState>()
@@ -2563,7 +2611,7 @@ fn a_jump_takes_a_tenth_of_the_maximum_endurance_at_most_50_at_take_off() {
     let earlier = Instant::now()
         .checked_sub(Duration::from_millis(1))
         .unwrap();
-    app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(earlier));
+    app.world_mut().resource_mut::<Controls>().vertical.crouch = Some(Crouch::Until(earlier));
     app.update();
     assert_eq!(
         stances_and_jump(&receiver),
@@ -2610,7 +2658,7 @@ fn a_crouched_jump_launches_ducked_after_a_silently_refused_stand() {
             posture: eq_client_core::PostureState::Ducking,
         }],
     );
-    app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(
+    app.world_mut().resource_mut::<Controls>().vertical.crouch = Some(Crouch::Until(
         Instant::now()
             .checked_sub(Duration::from_millis(1))
             .unwrap(),
@@ -2643,7 +2691,7 @@ fn a_crouched_jump_launches_ducked_after_a_silently_refused_stand() {
         )),
         "{sent:?}"
     );
-    assert!(app.world().resource::<Controls>().jump.is_none());
+    assert!(app.world().resource::<Controls>().vertical.jump.is_none());
     assert_eq!(
         app.world()
             .resource::<online::OnlineState>()
@@ -2733,7 +2781,8 @@ pub(super) fn standing_jump(client: InstalledClient) -> (App, mpsc::Receiver<Cli
         .resource_mut::<crate::ViewerSettings>()
         .0
         .installed_client = client;
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     let mut state = app.world_mut().resource_mut::<online::OnlineState>();
     let player = state.world().player().unwrap().clone();
     crate::online::testing::news(
@@ -2812,7 +2861,10 @@ fn a_seated_or_kneeling_player_does_not_jump_or_stand() {
                 "{client:?} {posture:?}: {sent:?}"
             );
             let controls = app.world().resource::<Controls>();
-            assert_eq!((controls.crouch, controls.jump), (None, None));
+            assert_eq!(
+                (controls.vertical.crouch, controls.vertical.jump),
+                (None, None)
+            );
         }
     }
 }
@@ -2831,7 +2883,7 @@ fn a_jump_with_a_feign_held_keeps_the_crouch_wait_and_sends_no_posture() {
         let before = Instant::now();
         app.update();
         assert_eq!(stances_and_jump(&receiver), (Vec::new(), false));
-        let Some(Crouch::Until(due)) = app.world().resource::<Controls>().crouch else {
+        let Some(Crouch::Until(due)) = app.world().resource::<Controls>().vertical.crouch else {
             panic!("{client:?}: the crouch waits");
         };
         let wait = client.standing_jump_crouch().unwrap();
@@ -2843,7 +2895,7 @@ fn a_jump_with_a_feign_held_keeps_the_crouch_wait_and_sends_no_posture() {
         let earlier = Instant::now()
             .checked_sub(Duration::from_millis(1))
             .unwrap();
-        app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(earlier));
+        app.world_mut().resource_mut::<Controls>().vertical.crouch = Some(Crouch::Until(earlier));
         app.update();
         assert_eq!(stances_and_jump(&receiver), (Vec::new(), true));
     }
@@ -2874,7 +2926,7 @@ fn a_feigned_player_who_lies_does_not_jump() {
     app.update();
     app.update();
     assert_eq!(stances_and_jump(&receiver), (Vec::new(), false));
-    assert_eq!(app.world().resource::<Controls>().crouch, None);
+    assert_eq!(app.world().resource::<Controls>().vertical.crouch, None);
 }
 
 #[test]
@@ -2890,12 +2942,12 @@ fn a_mac_era_jump_from_standing_still_crouches_once_then_goes() {
     let earlier = Instant::now()
         .checked_sub(Duration::from_millis(1))
         .unwrap();
-    app.world_mut().resource_mut::<Controls>().crouch = Some(Crouch::Until(earlier));
+    app.world_mut().resource_mut::<Controls>().vertical.crouch = Some(Crouch::Until(earlier));
     app.update();
     assert_eq!(stances_and_jump(&receiver), (vec![Posture::Standing], true));
     let controls = app.world().resource::<Controls>();
-    assert!(controls.airborne.as_ref().unwrap().velocity() > 0.0);
-    assert_eq!(controls.crouch, None);
+    assert!(controls.vertical.airborne.as_ref().unwrap().velocity() > 0.0);
+    assert_eq!(controls.vertical.crouch, None);
 }
 
 #[test]
@@ -2905,7 +2957,7 @@ fn a_titanium_jump_from_standing_still_crouches_first_too() {
     app.update();
     assert_eq!(stances_and_jump(&receiver), (vec![Posture::Ducking], false));
     assert!(matches!(
-        app.world().resource::<Controls>().crouch,
+        app.world().resource::<Controls>().vertical.crouch,
         Some(Crouch::Until(_))
     ));
 }
@@ -2921,8 +2973,11 @@ fn a_jump_from_standing_still_drops_when_the_windup_duck_cannot_be_posted() {
         app.update();
         assert_eq!(stances_and_jump(&receiver), (Vec::new(), false));
         let controls = app.world().resource::<Controls>();
-        assert_eq!((controls.crouch, controls.jump), (None, None));
-        assert_eq!(controls.held, Some(Held::Refused));
+        assert_eq!(
+            (controls.vertical.crouch, controls.vertical.jump),
+            (None, None)
+        );
+        assert_eq!(controls.sample.held, Some(Held::Refused));
         // Releasing Jump and making the queue available cannot revive
         // the dropped request on a later frame.
         app.world_mut()
@@ -2933,7 +2988,10 @@ fn a_jump_from_standing_still_drops_when_the_windup_duck_cannot_be_posted() {
         app.update();
         assert_eq!(stances_and_jump(&receiver), (Vec::new(), false));
         let controls = app.world().resource::<Controls>();
-        assert_eq!((controls.crouch, controls.jump), (None, None));
+        assert_eq!(
+            (controls.vertical.crouch, controls.vertical.jump),
+            (None, None)
+        );
     }
 }
 
@@ -3072,22 +3130,25 @@ fn a_failed_script_run_stops_autorun_and_a_stopped_or_completed_one_does_not() {
         let mut app = App::new();
         app.init_resource::<Controls>()
             .add_systems(Update, stop_autorun_after_failed_script);
-        app.world_mut().resource_mut::<Controls>().autorun = true;
+        app.world_mut().resource_mut::<Controls>().choices.autorun = true;
         app.update();
-        assert!(app.world().resource::<Controls>().autorun, "no run yet");
+        assert!(
+            app.world().resource::<Controls>().choices.autorun,
+            "no run yet"
+        );
         app.insert_resource(RunStatus::ended(phase));
         app.update();
         assert_eq!(
-            app.world().resource::<Controls>().autorun,
+            app.world().resource::<Controls>().choices.autorun,
             runs_on,
             "{phase:?}"
         );
         // The player latches it again after the run: the old outcome
         // no longer takes it off.
-        app.world_mut().resource_mut::<Controls>().autorun = true;
+        app.world_mut().resource_mut::<Controls>().choices.autorun = true;
         app.update();
         assert!(
-            app.world().resource::<Controls>().autorun,
+            app.world().resource::<Controls>().choices.autorun,
             "{phase:?} later"
         );
     }
@@ -3096,9 +3157,15 @@ fn a_failed_script_run_stops_autorun_and_a_stopped_or_completed_one_does_not() {
 #[test]
 fn autorun_runs_forward_with_no_key_held_until_back_is() {
     let controls = Controls {
-        speed: Some(30.0),
-        backward_speed: Some(12.0),
-        autorun: true,
+        granted: GrantedControls {
+            speed: Some(30.0),
+            backward_speed: Some(12.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            autorun: true,
+            ..Default::default()
+        },
         ..default()
     };
     let map = KeyMap::for_client(eq_client_assets::ui::InstalledClient::Titanium);
@@ -3129,8 +3196,11 @@ fn autorun_runs_forward_with_no_key_held_until_back_is() {
 #[test]
 fn between_frame_taps_move_once_without_sticking_or_ignoring_focus() {
     let controls = Controls {
-        speed: Some(30.0),
-        backward_speed: Some(12.0),
+        granted: GrantedControls {
+            speed: Some(30.0),
+            backward_speed: Some(12.0),
+            ..Default::default()
+        },
         ..default()
     };
     let mut keys = ButtonInput::default();
@@ -3202,16 +3272,16 @@ fn landing_on_a_boundary_does_not_trigger_it_again() {
     let mut controls = Controls::default();
     let source = Some(ZoneLine::Reference(7));
     let destination = Some(ZoneLine::Reference(8));
-    assert!(controls.boundary.observe(None).is_none());
-    assert!(controls.boundary.observe(source).is_some());
+    assert!(controls.sample.boundary.observe(None).is_none());
+    assert!(controls.sample.boundary.observe(source).is_some());
 
     controls.wait_for(Some(5), Instant::now(), PendingKind::Move);
     controls.same_zone_landed();
-    assert!(controls.pending.is_none());
-    assert!(controls.boundary.observe(destination).is_none());
-    assert!(controls.boundary.observe(destination).is_none());
-    assert!(controls.boundary.observe(None).is_none());
-    assert!(controls.boundary.observe(destination).is_some());
+    assert!(controls.sample.pending.is_none());
+    assert!(controls.sample.boundary.observe(destination).is_none());
+    assert!(controls.sample.boundary.observe(destination).is_none());
+    assert!(controls.sample.boundary.observe(None).is_none());
+    assert!(controls.sample.boundary.observe(destination).is_some());
 }
 
 #[test]
@@ -3229,31 +3299,45 @@ fn local_pad_reset_keeps_momentum_and_input_but_releases_old_support() {
             velocity,
         );
         let mut controls = Controls {
-            airborne: Some(body),
-            wet,
-            autorun: true,
-            riding: Some((80, now, 38.0)),
+            vertical: VerticalControls {
+                airborne: Some(body),
+                ..Default::default()
+            },
+            water: WaterControls {
+                wet,
+                ..Default::default()
+            },
+            choices: ChoiceControls {
+                autorun: true,
+                ..Default::default()
+            },
+            carrier: CarrierControls {
+                riding: Some((80, now, 38.0)),
+                ..Default::default()
+            },
             ..Controls::default()
         };
-        assert!(controls.boundary.observe(None).is_none());
+        assert!(controls.sample.boundary.observe(None).is_none());
         assert!(
             controls
+                .sample
                 .boundary
                 .observe(Some(ZoneLine::Reference(7)))
                 .is_some()
         );
         controls.wait_for(Some(5), now, PendingKind::Crossing);
         controls.local_pad_landed();
-        let body = controls.airborne.as_ref().unwrap();
+        let body = controls.vertical.airborne.as_ref().unwrap();
         assert_eq!(body.velocity(), velocity);
         assert_eq!(body.drift(), Vec3::new(3.0, 0.0, 4.0));
         assert_eq!(body.peak(), Some(70.0));
-        assert_eq!(controls.wet, wet);
-        assert!(controls.autorun);
-        assert!(controls.pending.is_none());
-        assert!(controls.riding.is_none());
+        assert_eq!(controls.water.wet, wet);
+        assert!(controls.choices.autorun);
+        assert!(controls.sample.pending.is_none());
+        assert!(controls.carrier.riding.is_none());
         assert!(
             controls
+                .sample
                 .boundary
                 .observe(Some(ZoneLine::Reference(8)))
                 .is_none()
@@ -3278,6 +3362,7 @@ pub(crate) fn age_pending(app: &mut App) -> Instant {
     let created = Instant::now().checked_sub(MOVE_RESULT_WAIT).unwrap();
     app.world_mut()
         .resource_mut::<Controls>()
+        .sample
         .pending
         .as_mut()
         .unwrap()
@@ -3353,7 +3438,7 @@ fn scripted_drop_app(
         .resource_mut::<crate::ViewerSettings>()
         .0
         .installed_client = InstalledClient::Titanium;
-    world.resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    world.resource_mut::<Controls>().vertical.airborne = Some(AirborneController::default());
     world
         .insert_resource(crate::script::Script::new(Vec::new()).drop_guard_for_test(allowed, walk));
     (app, receiver, start)
@@ -3395,7 +3480,15 @@ fn assert_scripted_drop_sample(allowed: bool, enabled: bool) {
                     "refused input stepped off the edge: {request:?}"
                 );
             }
-            assert!(controls.airborne.as_ref().unwrap().peak().is_none());
+            assert!(
+                controls
+                    .vertical
+                    .airborne
+                    .as_ref()
+                    .unwrap()
+                    .peak()
+                    .is_none()
+            );
         }
     }
 }
@@ -3422,6 +3515,7 @@ fn an_actual_script_drop_refusal_names_the_current_run() {
     let report = app
         .world()
         .resource::<Controls>()
+        .sample
         .script_drop_refused
         .clone()
         .unwrap();
@@ -3562,12 +3656,21 @@ pub(crate) fn fixture() -> (App, mpsc::Receiver<ClientCommand>) {
         .insert_resource(crate::outbox::Outbox::new(Some(sender)))
         .insert_resource(keys)
         .insert_resource(Controls {
-            speed: Some(6.0),
-            last_accepted: Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
-            // The session has heard this body's Titanium walk climb
-            // a step, so the samples are the only commands these tests
-            // see ([`the_session_hears_the_bodys_climb_at_each_admission_and_change`]).
-            climb_sent: Some((11, fixture_climb())),
+            granted: GrantedControls {
+                speed: Some(6.0),
+                ..Default::default()
+            },
+            sample: SampleControls {
+                last_accepted: Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
+                ..Default::default()
+            },
+            vertical: VerticalControls {
+                // The session has heard this body's Titanium walk climb
+                // a step, so the samples are the only commands these tests
+                // see ([`the_session_hears_the_bodys_climb_at_each_admission_and_change`]).
+                climb_sent: Some((11, fixture_climb())),
+                ..Default::default()
+            },
             ..Controls::default()
         });
     app.world_mut().spawn((
@@ -3612,7 +3715,8 @@ fn look_up(app: &mut App, pitch: f32) {
 
 fn stationary_airborne_app() -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = app();
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
@@ -3741,7 +3845,7 @@ fn an_unsupported_server_placement_holds_fall_until_a_fresh_correction() {
     );
     app.update();
     assert_eq!(
-        app.world().resource::<Controls>().held,
+        app.world().resource::<Controls>().sample.held,
         Some(Held::PlacementBlocked)
     );
     assert!(receiver.try_recv().is_err());
@@ -3758,7 +3862,7 @@ fn an_unsupported_server_placement_holds_fall_until_a_fresh_correction() {
     assert_eq!(online.server_placement().unwrap().position, below);
     assert_eq!(online.world().player().unwrap().position, below);
     assert_eq!(
-        app.world().resource::<Controls>().held,
+        app.world().resource::<Controls>().sample.held,
         Some(Held::PlacementBlocked)
     );
     assert!(receiver.try_recv().is_err());
@@ -3770,7 +3874,10 @@ fn an_unsupported_server_placement_holds_fall_until_a_fresh_correction() {
         &mut app.world_mut().resource_mut::<online::OnlineState>(),
         above,
     );
-    app.world_mut().resource_mut::<Controls>().climb_sent = Some((
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .vertical
+        .climb_sent = Some((
         12,
         eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
             race: 1,
@@ -3878,7 +3985,10 @@ fn a_held_placement_turns_at_the_received_xyz_without_repeating_its_warning() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().mouse_heading = Some(256.0);
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .turn
+        .mouse_heading = Some(256.0);
     app.update();
     let ClientCommand::Step(Stamped {
         command: StepCommand::Move(turn),
@@ -3930,7 +4040,7 @@ fn a_held_placement_rechecks_for_a_new_landing_surface() {
             held_at + Duration::from_millis(500),
         ));
     });
-    world.resource_mut::<Controls>().placement = check;
+    world.resource_mut::<Controls>().sample.placement = check;
     world
         .resource_mut::<Collision>()
         .0
@@ -3964,12 +4074,12 @@ fn a_withdrawn_movement_grant_takes_precedence_over_a_placement_hold() {
     );
     app.update();
     assert_eq!(
-        app.world().resource::<Controls>().held,
+        app.world().resource::<Controls>().sample.held,
         Some(Held::PlacementBlocked)
     );
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        let last_accepted = controls.last_accepted;
+        let last_accepted = controls.sample.last_accepted;
         controls.grant(
             eq_client_core::world::MotionGrant {
                 swim: None,
@@ -3985,11 +4095,11 @@ fn a_withdrawn_movement_grant_takes_precedence_over_a_placement_hold() {
             },
             eq_client_core::GameDialect::Titanium.root(),
         );
-        controls.last_accepted = last_accepted;
+        controls.sample.last_accepted = last_accepted;
     }
     app.update();
     assert_eq!(
-        app.world().resource::<Controls>().held,
+        app.world().resource::<Controls>().sample.held,
         Some(Held::Withdrawn)
     );
     assert!(receiver.try_recv().is_err());
@@ -4224,10 +4334,10 @@ fn move_from_with_surface(
         camera.yaw = crate::camera::behind(eq_client_core::render_heading(heading));
         camera.look = pitch;
         let mut controls = world.resource_mut::<Controls>();
-        controls.speed = Some(grant.units_per_second);
-        controls.swim = swim;
-        controls.suppress_surface = !continuation;
-        controls.airborne = Some(AirborneController::default());
+        controls.granted.speed = Some(grant.units_per_second);
+        controls.granted.swim = swim;
+        controls.test.suppress_surface = !continuation;
+        controls.vertical.airborne = Some(AirborneController::default());
         let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
         keys.reset_all();
         if matches!(mover, Mover::Key) {
@@ -4327,7 +4437,13 @@ fn move_from_with_surface(
 }
 
 pub(super) fn accept_now(app: &mut App, request: &Stamped<MovementRequest>) {
-    let created = app.world().resource::<Controls>().pending.unwrap().created;
+    let created = app
+        .world()
+        .resource::<Controls>()
+        .sample
+        .pending
+        .unwrap()
+        .created;
     crate::online::testing::news(
         &mut app.world_mut().resource_mut::<online::OnlineState>(),
         [eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -4980,7 +5096,7 @@ fn water_follow_crosses_from_land_and_keeps_swimming_while_unfocused() {
         );
         if request.command.mode == MovementMode::Swim {
             wet_samples += 1;
-            let span = app.world().resource::<Controls>().sent_span;
+            let span = app.world().resource::<Controls>().sample.sent_span;
             assert!(
                 (moved.x - swim_speed(6.0) * span).abs() < 0.001,
                 "{moved:?}"
@@ -5056,7 +5172,7 @@ fn level_swimming_and_follow_reenter_water_after_a_surface_exit() {
             match request.command.mode {
                 MovementMode::Swim => {
                     assert!(delta.x > 0.0 && delta.y.abs() < 1e-6, "{delta:?}");
-                    let span = app.world().resource::<Controls>().sent_span;
+                    let span = app.world().resource::<Controls>().sample.sent_span;
                     assert!(delta.length() <= swim_speed(6.0) * span + 0.001);
                     if !world.in_swimmable_water(feet, 6.0) {
                         exits += 1;
@@ -5188,7 +5304,7 @@ fn water_follow_yields_to_manual_input_and_stops_when_the_target_leaves() {
             let from = Vec3::from_array(eq_client_core::render_position(first.command.position));
             let to = Vec3::from_array(eq_client_core::render_position(next.position));
             let moved = to - from;
-            let span = app.world().resource::<Controls>().sent_span;
+            let span = app.world().resource::<Controls>().sample.sent_span;
             assert_eq!(next.mode, MovementMode::Swim);
             assert!(
                 (moved.x + swim_speed(6.0) * span).abs() < 0.001,
@@ -5212,7 +5328,7 @@ fn water_follow_pauses_for_stun_and_resumes_without_a_jump() {
         (1, eq_client_core::control::StunState::Stunned),
         (2, eq_client_core::control::StunState::Clear),
     ] {
-        app.world_mut().resource_mut::<Controls>().jump = Some(Instant::now());
+        app.world_mut().resource_mut::<Controls>().vertical.jump = Some(Instant::now());
         online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::ControlAnswer(Admitted {
@@ -5263,7 +5379,10 @@ fn water_follow_does_not_resume_on_a_reused_spawn_in_a_new_admission() {
         online::testing::admit(&mut online, 12, player);
         online::testing::spawn_entry(&mut online, 5, friend);
     }
-    app.world_mut().resource_mut::<Controls>().climb_sent = Some((
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .vertical
+        .climb_sent = Some((
         12,
         eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
             race: 1,
@@ -5355,7 +5474,10 @@ fn fly_switch_ascends_from_unsupported_surface_water_after_worker_acceptance() {
     );
     app.update();
     assert!(receiver.try_iter().all(only_settings));
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
 
@@ -5440,7 +5562,7 @@ fn a_water_correction_uses_the_swim_grant_and_a_dry_correction_leaves_it() {
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.reset(Some(6.0));
-        controls.last_accepted = Instant::now()
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
     }
@@ -5475,7 +5597,7 @@ fn one_stroke(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) -> (f32, 
     assert_eq!(swim.mode, MovementMode::Swim);
     let moved = Vec3::from_array(eq_client_core::render_position(swim.position))
         - Vec3::from_array(eq_client_core::render_position(placed));
-    let span = app.world().resource::<Controls>().sent_span;
+    let span = app.world().resource::<Controls>().sample.sent_span;
     (moved.length(), moved.y, span)
 }
 
@@ -5523,7 +5645,7 @@ fn the_wet_step_keeps_full_forward_travel_and_adds_the_pitchs_climb() {
         -std::f32::consts::FRAC_PI_4,
     ] {
         let (mut app, receiver) = app();
-        app.world_mut().resource_mut::<Controls>().swim = Some(WET_SWIMMER);
+        app.world_mut().resource_mut::<Controls>().granted.swim = Some(WET_SWIMMER);
         look_up(&mut app, pitch);
         app.insert_resource(Collision(Some(liquid_pool(Liquid::Water))));
         let placed = world_position([0.0, -4.0, 0.0], 0.0);
@@ -5542,7 +5664,7 @@ fn the_wet_step_keeps_full_forward_travel_and_adds_the_pitchs_climb() {
         assert_eq!(swim.mode, MovementMode::Swim);
         let moved = Vec3::from_array(eq_client_core::render_position(swim.position))
             - Vec3::from_array(eq_client_core::render_position(placed));
-        let span = app.world().resource::<Controls>().sent_span;
+        let span = app.world().resource::<Controls>().sample.sent_span;
         let ([x, z], y) = wet_expected(
             eq_client_core::movement::water::WetInput {
                 horizontal: [0.0, WET_SWIMMER.forward],
@@ -5565,7 +5687,7 @@ fn the_wet_step_keeps_full_forward_travel_and_adds_the_pitchs_climb() {
 #[test]
 fn an_idle_swimmer_sinks_with_no_input() {
     let (mut app, receiver) = app();
-    app.world_mut().resource_mut::<Controls>().swim = Some(WET_SWIMMER);
+    app.world_mut().resource_mut::<Controls>().granted.swim = Some(WET_SWIMMER);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
@@ -5586,7 +5708,7 @@ fn an_idle_swimmer_sinks_with_no_input() {
     assert_eq!(sink.mode, MovementMode::Swim);
     let moved = Vec3::from_array(eq_client_core::render_position(sink.position))
         - Vec3::from_array(eq_client_core::render_position(placed));
-    let span = app.world().resource::<Controls>().sent_span;
+    let span = app.world().resource::<Controls>().sample.sent_span;
     let (_, y) = wet_expected(eq_client_core::movement::water::WetInput::default(), span);
     assert!(y < 0.0 && (moved.y - y).abs() < 1e-4, "{} vs {y}", moved.y);
     assert!(Vec2::new(moved.x, moved.z).length() < 1e-5);
@@ -5616,11 +5738,11 @@ fn wet_drift_sample(
     );
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.swim = Some(WET_SWIMMER);
-        controls.autorun = autorun;
-        controls.wet =
+        controls.granted.swim = Some(WET_SWIMMER);
+        controls.choices.autorun = autorun;
+        controls.water.wet =
             eq_client_core::movement::water::WetVelocity::from_units_per_second([0.0, 6.0], 0.0);
-        controls.last_accepted = Instant::now()
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
     }
@@ -5643,7 +5765,7 @@ fn wet_drift_sample(
         panic!("expected movement");
     };
     assert!(receiver.try_recv().is_err());
-    let span = app.world().resource::<Controls>().sent_span;
+    let span = app.world().resource::<Controls>().sample.sent_span;
     (sample, span)
 }
 
@@ -5699,7 +5821,7 @@ fn a_swimmer_rising_out_of_the_water_hands_its_velocity_to_a_fall() {
     // program's next frame finds the origin dry, and the next step is
     // an ordinary fall that carries the wet velocity (read R33).
     let (mut app, receiver) = app();
-    app.world_mut().resource_mut::<Controls>().swim = Some(WET_SWIMMER);
+    app.world_mut().resource_mut::<Controls>().granted.swim = Some(WET_SWIMMER);
     look_up(&mut app, std::f32::consts::FRAC_PI_2);
     app.insert_resource(Collision(Some(liquid_pool(Liquid::Water))));
     let placed = world_position([0.0, -2.0, 0.0], 0.0);
@@ -5709,10 +5831,10 @@ fn a_swimmer_rising_out_of_the_water_hands_its_velocity_to_a_fall() {
     );
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.airborne = Some(AirborneController::default());
-        controls.wet =
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.water.wet =
             eq_client_core::movement::water::WetVelocity::from_units_per_second([0.0, 0.0], 30.0);
-        controls.last_accepted = Instant::now()
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
     }
@@ -5734,13 +5856,14 @@ fn a_swimmer_rising_out_of_the_water_hands_its_velocity_to_a_fall() {
     );
     let controls = app.world().resource::<Controls>();
     let carried = controls
+        .vertical
         .airborne
         .as_ref()
         .map(AirborneController::velocity)
         .unwrap();
     assert!(carried > 30.0, "{carried}");
     assert_eq!(
-        controls.wet.units_per_second(),
+        controls.water.wet.units_per_second(),
         ([0.0, 0.0], 0.0),
         "the wet velocity moved to the fall"
     );
@@ -5792,11 +5915,11 @@ fn jesus_mode_uses_ground_motion_and_respects_corrections_and_admission() {
     let arm = |app: &mut App, session| {
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.reset(Some(6.0));
-        controls.airborne = Some(AirborneController::default());
-        controls.last_accepted = Instant::now()
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
-        controls.climb_sent = Some((
+        controls.vertical.climb_sent = Some((
             session,
             eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
                 race: 1,
@@ -5872,7 +5995,8 @@ fn jesus_mode_moves_over_lava_with_an_ordinary_sample() {
     app.insert_resource(Collision(Some(liquid_pool(
         eq_client_core::movement::Liquid::Lava,
     ))));
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     movement_choice(&mut app, Fix::JesusMode, true);
     app.update();
     let ClientCommand::Step(Stamped {
@@ -5936,8 +6060,8 @@ fn jesus_mode_is_inert_where_the_session_withholds_gameplay_departures() {
         // The session has heard this body's climb for the new admission,
         // as the fixture arranges for session 11.
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.airborne = Some(AirborneController::default());
-        controls.climb_sent = Some((
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.vertical.climb_sent = Some((
             12,
             eq_client_assets::falls::TITANIUM.walk_climb(eq_client_assets::falls::EdgeBody {
                 race: 1,
@@ -5979,7 +6103,10 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
         let radians = eq_client_core::render_heading(heading);
         let facing = Vec3::new(radians.sin(), 0.0, radians.cos());
         let mut controls = Controls {
-            speed: Some(6.0),
+            granted: GrantedControls {
+                speed: Some(6.0),
+                ..Default::default()
+            },
             ..default()
         };
         let mut keys = ButtonInput::default();
@@ -5990,7 +6117,7 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
                 .direction,
             Vec3::ZERO
         );
-        controls.strafe_speed = Some(3.0);
+        controls.granted.strafe_speed = Some(3.0);
         let right = controls.intent(&keys, &map, &[], true, (0.0, heading), None);
         assert_eq!(right.mode, MovementMode::Strafe(Pace::Run));
         assert!(right.preserve_facing);
@@ -6020,7 +6147,10 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
 #[test]
 fn a_scripts_held_command_moves_whatever_keys_the_table_gives_it() {
     let controls = Controls {
-        speed: Some(6.0),
+        granted: GrantedControls {
+            speed: Some(6.0),
+            ..Default::default()
+        },
         ..Controls::default()
     };
     let keys = ButtonInput::<KeyCode>::default();
@@ -6046,7 +6176,10 @@ fn a_scripts_held_command_moves_whatever_keys_the_table_gives_it() {
 #[test]
 fn walk_toggle_uses_its_grant_and_is_ignored_while_typing() {
     let (mut app, receiver) = app();
-    app.world_mut().resource_mut::<Controls>().walk_speed = Some(2.0);
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .granted
+        .walk_speed = Some(2.0);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::ControlLeft);
@@ -6070,8 +6203,8 @@ fn walk_toggle_uses_its_grant_and_is_ignored_while_typing() {
     // grant walks again.
     let mut controls = app.world_mut().resource_mut::<Controls>();
     controls.reset(None);
-    assert!(controls.walking);
-    assert!(controls.walk_speed.is_none());
+    assert!(controls.choices.walking);
+    assert!(controls.granted.walk_speed.is_none());
     controls.grant(
         eq_client_core::world::MotionGrant {
             swim: None,
@@ -6087,7 +6220,7 @@ fn walk_toggle_uses_its_grant_and_is_ignored_while_typing() {
         },
         eq_client_core::GameDialect::Titanium.root(),
     );
-    controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    controls.sample.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .clear();
@@ -6101,7 +6234,10 @@ fn walk_toggle_uses_its_grant_and_is_ignored_while_typing() {
     };
     assert_eq!(request.mode, MovementMode::Walk);
     let (mut app, _) = self::app();
-    app.world_mut().resource_mut::<Controls>().walk_speed = Some(2.0);
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .granted
+        .walk_speed = Some(2.0);
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
         .composing = true;
@@ -6112,7 +6248,7 @@ fn walk_toggle_uses_its_grant_and_is_ignored_while_typing() {
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyR);
     app.update();
-    assert!(!app.world().resource::<Controls>().walking);
+    assert!(!app.world().resource::<Controls>().choices.walking);
 }
 
 #[test]
@@ -6123,7 +6259,10 @@ fn backing_up_preserves_facing_and_requires_its_own_grant() {
     keys.press(KeyCode::ArrowDown);
     app.update();
     assert!(receiver.try_recv().is_err());
-    app.world_mut().resource_mut::<Controls>().backward_speed = Some(2.0);
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .granted
+        .backward_speed = Some(2.0);
     app.update();
     let ClientCommand::Step(Stamped {
         command: StepCommand::Move(request),
@@ -6137,7 +6276,13 @@ fn backing_up_preserves_facing_and_requires_its_own_grant() {
     assert!((request.position.y + 0.2).abs() < 0.001);
     assert!(request.position.x.abs() < 0.001);
     app.world_mut().resource_mut::<Controls>().reset(None);
-    assert!(app.world().resource::<Controls>().backward_speed.is_none());
+    assert!(
+        app.world()
+            .resource::<Controls>()
+            .granted
+            .backward_speed
+            .is_none()
+    );
 }
 
 #[test]
@@ -6214,8 +6359,8 @@ fn attempt_sends(
         crate::keys::Chord::key(KeyCode::KeyL),
     );
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.strafe_speed = Some(4.0);
-    controls.backward_speed = Some(2.0);
+    controls.granted.strafe_speed = Some(4.0);
+    controls.granted.backward_speed = Some(2.0);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
@@ -6274,7 +6419,7 @@ fn titanium_holds_a_lying_player_still_against_every_key_and_script() {
 fn rooted_attempt_sends(attempt: Attempt) -> (Vec<ClientCommand>, eq_client_core::WorldPosition) {
     let (mut app, receiver) = standing_jump(InstalledClient::Titanium);
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.speed = Some(30.0);
+    controls.granted.speed = Some(30.0);
     controls.grant(
         eq_client_core::world::MotionGrant {
             swim: None,
@@ -6393,60 +6538,86 @@ fn a_root_keeps_autorun_on_titanium_and_it_runs_again_on_the_fade() {
     };
     let now = Instant::now();
     let mut controls = Controls {
-        speed: Some(30.0),
-        autorun: true,
-        moving: true,
-        crouch: Some(Crouch::Over),
-        pending: Some(Pending {
-            session_id: 11,
-            created: now,
-            kind: PendingKind::Move,
-        }),
-        visual: Some(VisualMotion {
-            from: Transform::IDENTITY,
-            to: Transform::from_xyz(1.0, 0.0, 0.0),
-            elapsed: 0.0,
-            duration: 0.1,
-            follow_heading: false,
-            pose: None,
-            queue: std::collections::VecDeque::new(),
-            translation: None,
-        }),
+        granted: GrantedControls {
+            speed: Some(30.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            autorun: true,
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            pending: Some(Pending {
+                session_id: 11,
+                created: now,
+                kind: PendingKind::Move,
+            }),
+            ..Default::default()
+        },
+        vertical: VerticalControls {
+            crouch: Some(Crouch::Over),
+            ..Default::default()
+        },
+        display: DisplayControls {
+            visual: Some(VisualMotion {
+                from: Transform::IDENTITY,
+                to: Transform::from_xyz(1.0, 0.0, 0.0),
+                elapsed: 0.0,
+                duration: 0.1,
+                follow_heading: false,
+                pose: None,
+                queue: std::collections::VecDeque::new(),
+                translation: None,
+            }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     controls.grant(grant(0.0), GameDialect::Titanium.root());
-    assert!(controls.autorun);
-    assert_eq!(controls.speed, Some(0.0));
-    assert_eq!(controls.crouch, Some(Crouch::Over), "held intent stays");
+    assert!(controls.choices.autorun);
+    assert_eq!(controls.granted.speed, Some(0.0));
+    assert_eq!(
+        controls.vertical.crouch,
+        Some(Crouch::Over),
+        "held intent stays"
+    );
     // The sample under way still plays to where it was sent (run
     // 2026-11-11 finding 3: the withdrawal left the model one sample
     // behind the position sent).
-    assert!(controls.pending.is_some());
+    assert!(controls.sample.pending.is_some());
     assert!(
         controls
+            .display
             .visual
             .as_ref()
             .is_some_and(|visual| (visual.to.translation.x - 1.0).abs() < f32::EPSILON)
     );
     controls.grant(grant(30.0), GameDialect::Titanium.root());
-    assert!(controls.autorun, "the fade runs again with no key");
+    assert!(controls.choices.autorun, "the fade runs again with no key");
     assert_eq!(
-        controls.speed,
+        controls.granted.speed,
         Some(0.0),
         "the sample under way stays rooted"
     );
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(30.0), "the next sample runs");
-    assert!(controls.autorun);
+    assert_eq!(controls.granted.speed, Some(30.0), "the next sample runs");
+    assert!(controls.choices.autorun);
     let mut mac = Controls {
-        speed: Some(30.0),
-        autorun: true,
+        granted: GrantedControls {
+            speed: Some(30.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            autorun: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     mac.grant(grant(0.0), GameDialect::EqMac.root());
-    assert!(!mac.autorun);
+    assert!(!mac.choices.autorun);
     mac.grant(grant(30.0), GameDialect::EqMac.root());
-    assert!(!mac.autorun);
+    assert!(!mac.choices.autorun);
 }
 
 #[test]
@@ -6481,14 +6652,23 @@ fn a_lying_player_turns_by_mouse_in_a_chase_view_only() {
                 .look_first_person_for_test();
         }
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now();
         mouse_drag(&mut app, 80.0, 0.0);
         app.update();
         let shown = app.world().get::<Transform>(player).unwrap().rotation;
         let turned = shown.angle_between(turned_to(0.0)) > 0.1;
         assert_eq!(turned, !first_person, "first person {first_person}");
         if first_person {
-            assert!(app.world().resource::<Controls>().mouse_heading.is_none());
+            assert!(
+                app.world()
+                    .resource::<Controls>()
+                    .turn
+                    .mouse_heading
+                    .is_none()
+            );
             assert!(receiver.try_recv().is_err());
         }
     }
@@ -6509,7 +6689,7 @@ fn autorun_pressed_while_sitting_neither_stands_nor_runs_them() {
         .press(KeyCode::NumLock);
     app.update();
     assert!(receiver.try_recv().is_err(), "the press sends nothing");
-    assert!(!app.world().resource::<Controls>().autorun);
+    assert!(!app.world().resource::<Controls>().choices.autorun);
     let posture = {
         let world = app.world().resource::<online::OnlineState>().world();
         world.posture(world.player().unwrap().spawn_id)
@@ -6523,7 +6703,7 @@ fn autorun_pressed_while_sitting_neither_stands_nor_runs_them() {
     app.update();
     app.update();
     assert!(receiver.try_recv().is_err(), "nothing runs after the stand");
-    assert!(!app.world().resource::<Controls>().autorun);
+    assert!(!app.world().resource::<Controls>().choices.autorun);
 }
 
 #[test]
@@ -6549,7 +6729,7 @@ fn autorun_pressed_while_ducked_runs_them_ducked_on_both_generations() {
             .press(KeyCode::NumLock);
         app.update();
         assert_eq!(
-            app.world().resource::<Controls>().autorun,
+            app.world().resource::<Controls>().choices.autorun,
             runs,
             "{generation:?}"
         );
@@ -6582,12 +6762,12 @@ fn autorun_pressed_while_ducked_runs_them_ducked_on_both_generations() {
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
         app.update();
-        assert!(app.world().resource::<Controls>().autorun);
+        assert!(app.world().resource::<Controls>().choices.autorun);
         // The stand a ducked jump sends first is a posture change, so it
         // ends autorun (R19).
         report_posture(&mut app, PostureState::Standing);
         app.update();
-        assert!(!app.world().resource::<Controls>().autorun);
+        assert!(!app.world().resource::<Controls>().choices.autorun);
     }
 }
 
@@ -6605,7 +6785,7 @@ fn any_posture_change_ends_autorun() {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
-        app.world_mut().resource_mut::<Controls>().autorun = true;
+        app.world_mut().resource_mut::<Controls>().choices.autorun = true;
         app.update();
         let ClientCommand::Step(Stamped {
             stamp,
@@ -6619,7 +6799,7 @@ fn any_posture_change_ends_autorun() {
         report_posture(&mut app, posture);
         app.update();
         assert!(
-            !app.world().resource::<Controls>().autorun,
+            !app.world().resource::<Controls>().choices.autorun,
             "{posture:?} left autorun on"
         );
     }
@@ -6632,7 +6812,7 @@ fn the_standing_reported_at_zone_entry_is_no_posture_change() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().autorun = true;
+    app.world_mut().resource_mut::<Controls>().choices.autorun = true;
     app.update();
     let ClientCommand::Step(Stamped {
         stamp,
@@ -6643,11 +6823,11 @@ fn the_standing_reported_at_zone_entry_is_no_posture_change() {
     };
     let running = stamp.on(running);
     accept(&mut app, &running);
-    assert_eq!(app.world().resource::<Controls>().posture, None);
+    assert_eq!(app.world().resource::<Controls>().choices.posture, None);
     // The session's report of the player standing at entry (R24).
     report_posture(&mut app, PostureState::Standing);
     app.update();
-    assert!(app.world().resource::<Controls>().autorun);
+    assert!(app.world().resource::<Controls>().choices.autorun);
     let sent: Vec<_> = receiver.try_iter().collect();
     assert!(
         sent.iter().all(|command| matches!(
@@ -6662,7 +6842,7 @@ fn the_standing_reported_at_zone_entry_is_no_posture_change() {
     // A change from that known standing still ends it (R19).
     report_posture(&mut app, PostureState::Sitting);
     app.update();
-    assert!(!app.world().resource::<Controls>().autorun);
+    assert!(!app.world().resource::<Controls>().choices.autorun);
 }
 
 #[test]
@@ -6672,7 +6852,7 @@ fn an_entry_stand_that_changed_the_posture_ends_autorun() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().autorun = true;
+    app.world_mut().resource_mut::<Controls>().choices.autorun = true;
     app.update();
     let ClientCommand::Step(Stamped {
         stamp,
@@ -6683,13 +6863,13 @@ fn an_entry_stand_that_changed_the_posture_ends_autorun() {
     };
     let running = stamp.on(running);
     accept(&mut app, &running);
-    assert_eq!(app.world().resource::<Controls>().posture, None);
+    assert_eq!(app.world().resource::<Controls>().choices.posture, None);
     // The record seated the player; the program's stand at entry
     // changes that (R24), and the session reports both.
     report_posture(&mut app, PostureState::Sitting);
     report_posture(&mut app, PostureState::Standing);
     app.update();
-    assert!(!app.world().resource::<Controls>().autorun);
+    assert!(!app.world().resource::<Controls>().choices.autorun);
 }
 
 #[test]
@@ -6707,7 +6887,7 @@ fn a_latch_set_while_lying_moves_nothing_and_ends_with_the_stand() {
         .press(KeyCode::NumLock);
     app.update();
     // Read R19 c: the latch may be set, and moves nothing.
-    assert!(app.world().resource::<Controls>().autorun);
+    assert!(app.world().resource::<Controls>().choices.autorun);
     assert!(receiver.try_recv().is_err());
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -6717,7 +6897,7 @@ fn a_latch_set_while_lying_moves_nothing_and_ends_with_the_stand() {
     report_posture(&mut app, PostureState::Standing);
     app.update();
     app.update();
-    assert!(!app.world().resource::<Controls>().autorun);
+    assert!(!app.world().resource::<Controls>().choices.autorun);
     assert!(receiver.try_recv().is_err(), "nothing runs after the stand");
 }
 
@@ -6744,7 +6924,10 @@ fn a_ducked_strafe_is_halved_once() {
             Act::StrafeRight,
             crate::keys::Chord::key(KeyCode::KeyL),
         );
-        app.world_mut().resource_mut::<Controls>().strafe_speed = Some(4.0);
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .granted
+            .strafe_speed = Some(4.0);
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
             [eq_client_core::WorldEvent::Posture {
@@ -6791,9 +6974,9 @@ fn a_ducked_strafe_takes_the_granted_rate_running_and_walking() {
         );
         {
             let mut controls = app.world_mut().resource_mut::<Controls>();
-            controls.strafe_speed = Some(4.0);
-            controls.strafe_walk_speed = Some(2.0);
-            controls.walking = walking;
+            controls.granted.strafe_speed = Some(4.0);
+            controls.granted.strafe_walk_speed = Some(2.0);
+            controls.choices.walking = walking;
         }
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<online::OnlineState>(),
@@ -6912,7 +7095,10 @@ fn departure_motion_waits_for_matching_local_policy_application() {
     app.update();
     assert_eq!(wait_count(&app), 1);
     assert!(!receiver.try_iter().any(|command| is_move(&command)));
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
     app.update();
@@ -6966,7 +7152,13 @@ fn turned_to(heading: f32) -> Quat {
 fn accept(app: &mut App, request: &Stamped<MovementRequest>) -> Instant {
     // Some guard fixtures replace the request's time with a simulated
     // clock. The host still waits on the stamp that it put in the queue.
-    let created = app.world().resource::<Controls>().pending.unwrap().created;
+    let created = app
+        .world()
+        .resource::<Controls>()
+        .sample
+        .pending
+        .unwrap()
+        .created;
     crate::online::testing::news(
         &mut app.world_mut().resource_mut::<online::OnlineState>(),
         [eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -6992,10 +7184,10 @@ fn accept(app: &mut App, request: &Stamped<MovementRequest>) -> Instant {
     if !previewed {
         controls.display_sample(drawn, request.command.position);
     }
-    controls.last_accepted = Instant::now()
+    controls.sample.last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
-    controls.last_accepted
+    controls.sample.last_accepted
 }
 
 #[test]
@@ -7033,7 +7225,13 @@ fn camera_relative_keys_show_their_way_at_once_while_the_heading_sent_turns() {
         let moved = Vec3::new(request.command.position.x, request.command.position.y, 0.0);
         assert!(moved.length() > 0.1, "{key:?} did not move");
         accept(&mut app, &request);
-        let visual = app.world().resource::<Controls>().visual.as_ref().unwrap();
+        let visual = app
+            .world()
+            .resource::<Controls>()
+            .display
+            .visual
+            .as_ref()
+            .unwrap();
         assert!(
             visual.from.rotation.angle_between(turned_to(way)) < 0.001,
             "{key:?} showed {}",
@@ -7057,7 +7255,10 @@ fn physical_turn_keys_strafe_only_while_the_world_owns_mouse_look() {
             app.init_resource::<crate::items::ItemState>()
                 .init_resource::<crate::inventory::InventoryState>();
             crate::keys::testing::bind(&mut app, act, crate::keys::Chord::key(key));
-            app.world_mut().resource_mut::<Controls>().strafe_speed = Some(3.0);
+            app.world_mut()
+                .resource_mut::<Controls>()
+                .granted
+                .strafe_speed = Some(3.0);
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .reset_all();
@@ -7145,7 +7346,10 @@ fn remapped_turn_keys_respect_strafe_grants_focus_and_semantic_actions() {
         left: true,
     };
     let mut controls = Controls {
-        speed: Some(6.0),
+        granted: GrantedControls {
+            speed: Some(6.0),
+            ..Default::default()
+        },
         ..default()
     };
     let intent =
@@ -7156,15 +7360,15 @@ fn remapped_turn_keys_respect_strafe_grants_focus_and_semantic_actions() {
     let no_grant = intent(&controls, &keys, &[], true, &looking);
     assert_eq!(no_grant.direction, Vec3::ZERO);
     assert!(no_grant.turn.abs() < f32::EPSILON);
-    controls.strafe_speed = Some(3.0);
+    controls.granted.strafe_speed = Some(3.0);
     let unfocused = intent(&controls, &keys, &[], false, &looking);
     assert_eq!(unfocused.direction, Vec3::ZERO);
     assert!(unfocused.turn.abs() < f32::EPSILON);
-    controls.stunned = true;
+    controls.choices.stunned = true;
     let stunned = intent(&controls, &keys, &[], true, &looking);
     assert_eq!(stunned.direction, Vec3::ZERO);
     assert!(stunned.turn.abs() < f32::EPSILON);
-    controls.stunned = false;
+    controls.choices.stunned = false;
 
     let forward = intent(&controls, &keys, &[], true, &both);
     assert_eq!(forward.mode, MovementMode::Forward);
@@ -7233,15 +7437,15 @@ fn grounded_mouse_look_diagonals_keep_both_components_and_release_independently(
                 left: false,
             });
             let mut controls = app.world_mut().resource_mut::<Controls>();
-            controls.backward_speed = Some(2.0);
-            controls.walk_speed = Some(4.0);
+            controls.granted.backward_speed = Some(2.0);
+            controls.granted.walk_speed = Some(4.0);
             // A combined movement has its own lateral allowance.
-            controls.strafe_speed = Some(5.0);
-            controls.diagonal_rates = DiagonalRates {
+            controls.granted.strafe_speed = Some(5.0);
+            controls.granted.diagonal_rates = DiagonalRates {
                 run: Some(3.0),
                 walk: Some(1.5),
             };
-            controls.walking = walking;
+            controls.choices.walking = walking;
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.reset_all();
             keyboard.press(key);
@@ -7327,8 +7531,8 @@ fn a_diagonal_trial_that_leaves_support_uses_the_ordinary_ledge_path() {
         })],
     );
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.airborne = Some(AirborneController::default());
-    controls.diagonal_rates = DiagonalRates {
+    controls.vertical.airborne = Some(AirborneController::default());
+    controls.granted.diagonal_rates = DiagonalRates {
         run: Some(3.0),
         walk: None,
     };
@@ -7381,12 +7585,15 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
         (Act::StrafeRight, crate::keys::Chord::key(KeyCode::KeyE)),
     ]);
     let mut controls = Controls {
-        speed: Some(6.0),
-        backward_speed: Some(2.0),
-        strafe_speed: Some(5.0),
-        diagonal_rates: DiagonalRates {
-            run: Some(3.0),
-            walk: None,
+        granted: GrantedControls {
+            speed: Some(6.0),
+            backward_speed: Some(2.0),
+            strafe_speed: Some(5.0),
+            diagonal_rates: DiagonalRates {
+                run: Some(3.0),
+                walk: None,
+            },
+            ..Default::default()
         },
         ..default()
     };
@@ -7406,13 +7613,14 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
 
     keys.reset_all();
     keys.press(KeyCode::KeyE);
-    controls.autorun = true;
-    controls.movement_options.run_speed_multiplier = RunSpeedMultiplier::from_percent(120).unwrap();
+    controls.choices.autorun = true;
+    controls.choices.movement_options.run_speed_multiplier =
+        RunSpeedMultiplier::from_percent(120).unwrap();
     let autorun = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
     let diagonal = autorun.diagonal.expect("forward and lateral movement");
     assert!((diagonal.longitudinal - 7.2).abs() < 0.001);
     assert!((diagonal.lateral - 3.0).abs() < 0.001);
-    controls.autorun = false;
+    controls.choices.autorun = false;
     let both = MouseLook {
         held: true,
         left: true,
@@ -7431,7 +7639,7 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
         None,
     );
     assert!(turn.diagonal.is_none());
-    controls.diagonal_rates = DiagonalRates::default();
+    controls.granted.diagonal_rates = DiagonalRates::default();
     let ungranted = controls.intent(&keys, &map, &[Act::Forward], true, (yaw, 0.0), None);
     assert!(ungranted.diagonal.is_none());
     assert_eq!(ungranted.mode, MovementMode::Forward);
@@ -7560,7 +7768,10 @@ fn right_press_faces_the_existing_view_without_drag_or_camera_snap() {
         let forward = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let heading = eq_client_core::world_heading(forward.x.atan2(forward.z));
         assert!((turned_to(0.0) * Vec3::Z).distance(forward) > 0.5);
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now();
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
         for _ in 0..3 {
             app.update();
@@ -7585,7 +7796,10 @@ fn right_press_faces_the_existing_view_without_drag_or_camera_snap() {
         }
         // One absolute turn waits for the normal opportunity. Acceptance
         // and subsequent zero-delta held frames retain the same view.
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         app.update();
@@ -7633,7 +7847,10 @@ fn right_press_applies_same_frame_drag_once_from_the_existing_camera() {
         .turn_per_pixel(crate::camera::screen_width(None));
     let expected = Quat::from_rotation_y(yaw - 73.0 * turn) * Vec3::NEG_Z;
     let heading = eq_client_core::world_heading(expected.x.atan2(expected.z));
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now();
     crate::camera::testing::button(&mut app, MouseButton::Right, true);
     mouse_drag(&mut app, 73.0, 0.0);
     app.update();
@@ -7641,7 +7858,10 @@ fn right_press_applies_same_frame_drag_once_from_the_existing_camera() {
     app.update();
     assert_attached_heading(&app, camera, player, heading);
     assert!(receiver.try_recv().is_err());
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
     app.update();
@@ -7688,7 +7908,9 @@ fn right_press_with_held_w_moves_along_the_existing_camera_and_repress_recapture
     let delta = Vec3::from_array(eq_client_core::render_position(request.command.position))
         - Vec3::new(0.0, 3.0, 0.0);
     assert!(delta.normalize().abs_diff_eq(forward, 0.001));
-    assert!((delta.length() - 6.0 * app.world().resource::<Controls>().sent_span).abs() < 0.001);
+    assert!(
+        (delta.length() - 6.0 * app.world().resource::<Controls>().sample.sent_span).abs() < 0.001
+    );
     assert_attached_heading(&app, camera, player, request.command.position.heading);
     accept(&mut app, &request);
     native_movement_key(&mut app, KeyCode::KeyW, false);
@@ -7711,7 +7933,10 @@ fn right_press_with_held_w_moves_along_the_existing_camera_and_repress_recapture
     app.world_mut().get_mut::<OrbitCamera>(camera).unwrap().yaw = 2.4;
     app.update();
     let before = app.world().get::<Transform>(camera).unwrap().rotation;
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now();
     crate::camera::testing::button(&mut app, MouseButton::Right, true);
     app.update();
     let forward = Quat::from_rotation_y(2.4) * Vec3::NEG_Z;
@@ -7750,7 +7975,13 @@ fn idle_right_press_over_ui_or_without_focus_owns_no_facing() {
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
         app.update();
         assert!(app.world().resource::<MouseAim>().heading.is_none());
-        assert!(app.world().resource::<Controls>().mouse_heading.is_none());
+        assert!(
+            app.world()
+                .resource::<Controls>()
+                .turn
+                .mouse_heading
+                .is_none()
+        );
         assert!(
             app.world()
                 .get::<Transform>(player)
@@ -7860,7 +8091,10 @@ fn attached_mouse_half_turn_is_immediate_and_uses_the_normal_send_opportunity() 
             .resource::<crate::options::OptionsState>()
             .options
             .turn_per_pixel(crate::camera::screen_width(None));
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now();
     mouse_drag(&mut app, pixels, 0.0);
     app.update();
     assert!(receiver.try_recv().is_err());
@@ -7873,7 +8107,10 @@ fn attached_mouse_half_turn_is_immediate_and_uses_the_normal_send_opportunity() 
     // Releasing after applying the turn leaves that completed orientation
     // available for the next sample without another mouse event.
     crate::camera::testing::button(&mut app, MouseButton::Right, false);
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
     app.update();
@@ -7988,7 +8225,7 @@ fn a_rapid_mouse_reversal_during_forward_ignores_older_playback_yaw() {
             .normalize()
             .abs_diff_eq(turned_to(256.0) * Vec3::Z, 0.001)
     );
-    let span = app.world().resource::<Controls>().sent_span;
+    let span = app.world().resource::<Controls>().sample.sent_span;
     assert!((displacement.length() - 6.0 * span).abs() < 0.001);
 }
 
@@ -7997,7 +8234,10 @@ fn blur_and_authoritative_placement_drop_unsent_mouse_heading() {
     for corrected in [false, true] {
         let (mut app, receiver, camera, player) = mouse_look_app();
         crate::camera::testing::button(&mut app, MouseButton::Right, true);
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now();
         mouse_drag(&mut app, 80.0, 0.0);
         app.update();
         assert!(receiver.try_recv().is_err());
@@ -8024,7 +8264,7 @@ fn blur_and_authoritative_placement_drop_unsent_mouse_heading() {
         assert!(receiver.try_recv().is_err());
         assert_attached_heading(&app, camera, player, expected);
         if corrected {
-            app.world_mut().resource_mut::<Controls>().speed = Some(6.0);
+            app.world_mut().resource_mut::<Controls>().granted.speed = Some(6.0);
             app.update();
             assert!(
                 receiver.try_recv().is_err(),
@@ -8118,8 +8358,8 @@ fn keyboard_mouse_look_app() -> (App, mpsc::Receiver<ClientCommand>, Entity, Ent
         crate::keys::testing::bind(&mut app, act, crate::keys::Chord::key(key));
     }
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.diagonal_rates.run = Some(3.0);
-    controls.strafe_speed = Some(4.0);
+    controls.granted.diagonal_rates.run = Some(3.0);
+    controls.granted.strafe_speed = Some(4.0);
     (app, receiver, camera, player)
 }
 
@@ -8169,7 +8409,7 @@ fn assert_diagonal_step(
     let facing = turned_to(request.command.position.heading) * Vec3::Z;
     let delta = Vec3::from_array(eq_client_core::render_position(request.command.position))
         - Vec3::from_array(eq_client_core::render_position(from));
-    let span = app.world().resource::<Controls>().sent_span;
+    let span = app.world().resource::<Controls>().sample.sent_span;
     let sign = if side == StrafeSide::Left { -1.0 } else { 1.0 };
     assert!((delta.dot(facing) - 6.0 * span).abs() < 0.001);
     assert!((delta.dot(facing.cross(Vec3::Y)) - sign * 3.0 * span).abs() < 0.001);
@@ -8260,9 +8500,9 @@ fn carried_diagonal_app() -> (
         .unwrap(),
     )));
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.boat = Some(riding);
-    controls.last_sent = Some(start);
-    controls.last_accepted = start;
+    controls.carrier.boat = Some(riding);
+    controls.sample.last_sent = Some(start);
+    controls.sample.last_accepted = start;
     let carried = eq_client_core::movement::carrier_world(pose, origin);
     (app, receiver, carried)
 }
@@ -8270,7 +8510,7 @@ fn carried_diagonal_app() -> (
 #[test]
 fn a_diagonal_walk_off_a_fast_boat_keeps_both_components_and_clears_on_acceptance() {
     let (mut app, receiver, carried) = carried_diagonal_app();
-    let prior = app.world().resource::<Controls>().boat.unwrap();
+    let prior = app.world().resource::<Controls>().carrier.boat.unwrap();
     crate::camera::testing::button(&mut app, MouseButton::Right, true);
     native_movement_key(&mut app, KeyCode::KeyW, true);
     native_movement_key(&mut app, KeyCode::KeyD, true);
@@ -8290,6 +8530,7 @@ fn a_diagonal_walk_off_a_fast_boat_keeps_both_components_and_clears_on_acceptanc
     assert!(
         app.world()
             .resource::<Controls>()
+            .carrier
             .boat_pending
             .unwrap()
             .1
@@ -8301,10 +8542,18 @@ fn a_diagonal_walk_off_a_fast_boat_keeps_both_components_and_clears_on_acceptanc
         "synthetic refusal",
     );
     assert_eq!(
-        app.world().resource::<Controls>().boat.unwrap().position,
+        app.world()
+            .resource::<Controls>()
+            .carrier
+            .boat
+            .unwrap()
+            .position,
         prior.position
     );
-    app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(100))
         .unwrap();
     app.update();
@@ -8321,7 +8570,7 @@ fn a_diagonal_walk_off_a_fast_boat_keeps_both_components_and_clears_on_acceptanc
     app.world_mut()
         .resource_mut::<Controls>()
         .resolve_carrier(retry.stamp.created, false);
-    assert!(app.world().resource::<Controls>().boat.is_none());
+    assert!(app.world().resource::<Controls>().carrier.boat.is_none());
     app.update();
     let ClientCommand::Step(Stamped {
         stamp,
@@ -8451,16 +8700,16 @@ fn a_jump_on_a_moving_boat_stays_linked_and_gains_only_the_boats_motion() {
     let local = carrier_local(WorldPosition::default(), origin);
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.boat = Some(boats::Riding {
+        controls.carrier.boat = Some(boats::Riding {
             sample: carriers.latest(8).unwrap().sample(),
             pose: WorldPosition::default(),
             position: origin,
         });
-        controls.last_sent = Some(start);
-        controls.last_accepted = start;
+        controls.sample.last_sent = Some(start);
+        controls.sample.last_accepted = start;
         // The standing jump's crouch is over, so it goes at once.
-        controls.jump = Some(Instant::now());
-        controls.crouch = Some(Crouch::Over);
+        controls.vertical.jump = Some(Instant::now());
+        controls.vertical.crouch = Some(Crouch::Over);
     }
     let mut pose = WorldPosition::default();
     let mut previous = origin;
@@ -8500,7 +8749,7 @@ fn a_jump_on_a_moving_boat_stays_linked_and_gains_only_the_boats_motion() {
             "step {step}"
         );
         // Still linked for the next pass, in the air over the deck.
-        let pending = app.world().resource::<Controls>().boat_pending;
+        let pending = app.world().resource::<Controls>().carrier.boat_pending;
         assert!(
             pending.is_some_and(|(_, riding)| riding.is_some()),
             "step {step}: the jump unlinked"
@@ -8509,7 +8758,10 @@ fn a_jump_on_a_moving_boat_stays_linked_and_gains_only_the_boats_motion() {
         app.world_mut()
             .resource_mut::<Controls>()
             .resolve_carrier(request.stamp.created, false);
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         previous = request.command.position;
@@ -8634,18 +8886,29 @@ fn settled_mouse_yaw_and_physical_diagonal_share_the_first_movement_snapshot() {
         native_movement_key(&mut app, KeyCode::KeyW, true);
         native_movement_key(&mut app, key, true);
         for pixels in [2.0, 3.0, 4.0] {
-            app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now();
+            app.world_mut()
+                .resource_mut::<Controls>()
+                .sample
+                .last_accepted = Instant::now();
             mouse_drag(&mut app, pixels, 0.0);
             app.update();
             assert!(receiver.try_recv().is_err());
         }
-        let pending = app.world().resource::<Controls>().mouse_heading.unwrap();
+        let pending = app
+            .world()
+            .resource::<Controls>()
+            .turn
+            .mouse_heading
+            .unwrap();
         assert!(arc(0.0, pending) < -1.0);
         assert_attached_heading(&app, camera, player, pending);
 
         // RMB is still held, but this frame has zero yaw. The chord and
         // the pending facing use one sample and one displacement budget.
-        app.world_mut().resource_mut::<Controls>().last_accepted = Instant::now()
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         app.update();
@@ -8732,8 +8995,8 @@ fn settled_mouse_yaw_and_physical_diagonal_share_the_first_movement_snapshot() {
 fn fresh_mouse_yaw_suppresses_new_strafe_only_for_its_frame() {
     let (mut app, receiver, _, _) = mouse_look_app();
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.diagonal_rates.run = Some(3.0);
-    controls.strafe_speed = Some(3.0);
+    controls.granted.diagonal_rates.run = Some(3.0);
+    controls.granted.strafe_speed = Some(3.0);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyE);
@@ -8818,11 +9081,17 @@ fn released_mid_turn_the_heading_sent_reaches_the_facing_then_stops() {
         assert!((request.command.position.y - pressed.command.position.y).abs() < 0.0001);
         heading = request.command.position.heading;
         accept(&mut app, &request);
-        let visual = app.world().resource::<Controls>().visual.as_ref().unwrap();
+        let visual = app
+            .world()
+            .resource::<Controls>()
+            .display
+            .visual
+            .as_ref()
+            .unwrap();
         assert!(visual.to.rotation.angle_between(turned_to(256.0)) < 0.001);
     }
     assert!(arc(heading, 256.0).abs() < 0.01, "stopped at {heading}");
-    assert!(app.world().resource::<Controls>().facing.is_none());
+    assert!(app.world().resource::<Controls>().turn.facing.is_none());
     // The 232 units left take at most ten samples, then one says it stopped.
     assert!(samples <= 11, "{samples} samples");
 }
@@ -8868,10 +9137,11 @@ fn a_new_way_mid_move_shows_at_once_while_the_heading_sent_keeps_its_rate() {
     let controls = app.world().resource::<Controls>();
     assert!(
         controls
+            .turn
             .facing
             .is_some_and(|facing| arc(facing, 128.0).abs() < 0.001)
     );
-    let visual = controls.visual.as_ref().unwrap();
+    let visual = controls.display.visual.as_ref().unwrap();
     assert!(visual.from.rotation.angle_between(turned_to(128.0)) < 0.001);
 }
 
@@ -8903,7 +9173,7 @@ fn eq_networks_movement_session_admits_every_sample() {
         )
         .unwrap();
     let mut clock = start;
-    let mut waited = app.world().resource::<Controls>().last_accepted;
+    let mut waited = app.world().resource::<Controls>().sample.last_accepted;
     // W; half a turn to S; E and the forward arrow while the heading sent
     // still turns; D and A; then released until it reaches the facing.
     let keys = [KeyCode::KeyW; 3]
@@ -8939,7 +9209,7 @@ fn eq_networks_movement_session_admits_every_sample() {
     }
     let heading = session.position().heading;
     assert!(arc(heading, 0.0).abs() < 0.01, "stopped at {heading}");
-    assert!(app.world().resource::<Controls>().facing.is_none());
+    assert!(app.world().resource::<Controls>().turn.facing.is_none());
 }
 
 #[test]
@@ -8968,13 +9238,13 @@ fn stalled_frames_are_capped_and_only_one_proposal_can_be_in_flight() {
     assert!(receiver.try_recv().is_err());
     let aged = age_pending(&mut app);
     app.update();
-    assert!(app.world().resource::<Controls>().speed.is_some());
-    assert!(app.world().resource::<Controls>().pending.is_some());
+    assert!(app.world().resource::<Controls>().granted.speed.is_some());
+    assert!(app.world().resource::<Controls>().sample.pending.is_some());
     assert!(receiver.try_recv().is_err());
     // A late answer releases only the proposal; the grant was never lost.
     let mut controls = app.world_mut().resource_mut::<Controls>();
     assert!(controls.moved(Some(request.stamp.session_id), aged));
-    controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+    controls.sample.last_accepted = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
     app.update();
     let ClientCommand::Step(Stamped {
         command: StepCommand::Move(resumed),
@@ -9022,7 +9292,7 @@ fn a_held_key_covers_the_grant_with_each_round_trip_included() {
         last_x = request.command.position.x;
         accept(&mut app, &request);
         set_at = Instant::now();
-        app.world_mut().resource_mut::<Controls>().last_sent = set_at.checked_sub(cycle);
+        app.world_mut().resource_mut::<Controls>().sample.last_sent = set_at.checked_sub(cycle);
     }
     let granted = 6.0 * held;
     assert!(
@@ -9043,7 +9313,8 @@ fn a_player_left_in_the_air_falls_with_no_key_held() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     let mut state = app.world_mut().resource_mut::<online::OnlineState>();
     let mut player = state.world().player().unwrap().clone();
     player.position = world_position([0.0, 53.0, 0.0], 0.0);
@@ -9081,8 +9352,8 @@ fn withdrawn_player_input_clears_taps_and_autorun_but_keeps_falling() {
     player.position = world_position([0.0, 53.0, 0.0], 0.0);
     crate::online::testing::admit(&mut state, 11, player);
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.autorun = true;
-    controls.jump = Some(Instant::now());
+    controls.choices.autorun = true;
+    controls.vertical.jump = Some(Instant::now());
     controls.grant(
         eq_client_core::world::MotionGrant {
             swim: None,
@@ -9098,8 +9369,8 @@ fn withdrawn_player_input_clears_taps_and_autorun_but_keeps_falling() {
         },
         eq_client_core::GameDialect::Titanium.root(),
     );
-    assert!(!controls.autorun && controls.jump.is_none());
-    controls.last_accepted = Instant::now()
+    assert!(!controls.choices.autorun && controls.vertical.jump.is_none());
+    controls.sample.last_accepted = Instant::now()
         .checked_sub(Duration::from_millis(150))
         .unwrap();
     app.update();
@@ -9126,8 +9397,14 @@ fn withdrawn_player_input_clears_taps_and_autorun_but_keeps_falling() {
 #[test]
 fn positive_recalibration_keeps_autorun_but_a_real_withdrawal_clears_it() {
     let mut controls = Controls {
-        speed: Some(10.0),
-        autorun: true,
+        granted: GrantedControls {
+            speed: Some(10.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            autorun: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let grant = |speed| eq_client_core::world::MotionGrant {
@@ -9146,24 +9423,24 @@ fn positive_recalibration_keeps_autorun_but_a_real_withdrawal_clears_it() {
         grant(Some(9.0)),
         eq_client_core::GameDialect::Titanium.root(),
     );
-    assert!(controls.autorun);
-    assert_eq!(controls.speed, Some(9.0));
+    assert!(controls.choices.autorun);
+    assert_eq!(controls.granted.speed, Some(9.0));
     controls.grant(grant(None), eq_client_core::GameDialect::Titanium.root());
-    assert!(!controls.autorun);
+    assert!(!controls.choices.autorun);
     controls.grant(
         grant(Some(10.0)),
         eq_client_core::GameDialect::Titanium.root(),
     );
     assert!(
-        !controls.autorun,
+        !controls.choices.autorun,
         "a regrant cannot revive withdrawn intent"
     );
-    controls.autorun = true;
+    controls.choices.autorun = true;
     controls.grant(
         grant(Some(f32::NAN)),
         eq_client_core::GameDialect::Titanium.root(),
     );
-    assert!(!controls.autorun);
+    assert!(!controls.choices.autorun);
 }
 
 /// A speed change for a player who already moves replaces only the
@@ -9174,13 +9451,25 @@ fn positive_recalibration_keeps_autorun_but_a_real_withdrawal_clears_it() {
 fn a_speed_change_only_replaces_the_speeds_and_a_server_move_keeps_them() {
     let now = Instant::now();
     let mut controls = Controls {
-        speed: Some(10.0),
-        walk_speed: Some(4.0),
-        autorun: true,
-        moving: true,
-        jump: Some(now),
-        crouch: Some(Crouch::Over),
-        airborne: Some(AirborneController::default()),
+        granted: GrantedControls {
+            speed: Some(10.0),
+            walk_speed: Some(4.0),
+            ..Default::default()
+        },
+        choices: ChoiceControls {
+            autorun: true,
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            ..Default::default()
+        },
+        vertical: VerticalControls {
+            jump: Some(now),
+            crouch: Some(Crouch::Over),
+            airborne: Some(AirborneController::default()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let grant = |speed, walk| eq_client_core::world::MotionGrant {
@@ -9201,41 +9490,45 @@ fn a_speed_change_only_replaces_the_speeds_and_a_server_move_keeps_them() {
     );
     // The sample under way keeps the lower speeds; the raise applies
     // from the next span.
-    assert_eq!(controls.speed, Some(10.0));
-    assert_eq!(controls.walk_speed, Some(4.0));
-    assert!((controls.jump_factor - 0.5).abs() < f32::EPSILON);
-    assert!(controls.autorun);
-    assert!(controls.moving);
-    assert_eq!(controls.jump, Some(now));
-    assert_eq!(controls.crouch, Some(Crouch::Over));
-    assert!(controls.airborne.is_some());
+    assert_eq!(controls.granted.speed, Some(10.0));
+    assert_eq!(controls.granted.walk_speed, Some(4.0));
+    assert!((controls.granted.jump_factor - 0.5).abs() < f32::EPSILON);
+    assert!(controls.choices.autorun);
+    assert!(controls.sample.moving);
+    assert_eq!(controls.vertical.jump, Some(now));
+    assert_eq!(controls.vertical.crouch, Some(Crouch::Over));
+    assert!(controls.vertical.airborne.is_some());
     // A server's move starts prediction afresh with the speeds kept,
     // and autorun, the jump request and the crouch go on (read R18).
     // The raise still applies from the next span.
     controls.rebase();
-    assert_eq!(controls.speed, Some(10.0));
-    assert!(!controls.moving);
+    assert_eq!(controls.granted.speed, Some(10.0));
+    assert!(!controls.sample.moving);
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(13.0));
-    assert_eq!(controls.walk_speed, Some(5.0));
-    assert!(controls.autorun);
-    assert_eq!(controls.jump, Some(now));
-    assert_eq!(controls.crouch, Some(Crouch::Over));
-    assert!(controls.airborne.is_some());
+    assert_eq!(controls.granted.speed, Some(13.0));
+    assert_eq!(controls.granted.walk_speed, Some(5.0));
+    assert!(controls.choices.autorun);
+    assert_eq!(controls.vertical.jump, Some(now));
+    assert_eq!(controls.vertical.crouch, Some(Crouch::Over));
+    assert!(controls.vertical.airborne.is_some());
     // The session's grant again at once lands in place.
     controls.grant(
         grant(Some(13.0), Some(5.0)),
         eq_client_core::GameDialect::Titanium.root(),
     );
-    assert!(controls.autorun);
+    assert!(controls.choices.autorun);
 }
 
 /// A sample goes out at the latest grant's stamp, so the next span
 /// starts there even when the clock gives both events the same tick.
 fn sent_after(controls: &mut Controls) {
-    let sent = controls.straddle.expect("a grant awaits the next span").0;
-    controls.last_sent = Some(sent);
-    controls.last_accepted = sent;
+    let sent = controls
+        .granted
+        .straddle
+        .expect("a grant awaits the next span")
+        .0;
+    controls.sample.last_sent = Some(sent);
+    controls.sample.last_accepted = sent;
     controls.settle(sent + Duration::from_millis(100));
 }
 
@@ -9259,18 +9552,32 @@ fn a_grant_at_the_sample_start_applies_without_a_float_boundary_round_trip() {
     let titanium = eq_client_core::GameDialect::Titanium.root();
     for moving in [false, true] {
         let mut controls = Controls {
-            speed: Some(20.0),
-            moving,
+            granted: GrantedControls {
+                speed: Some(20.0),
+                ..Default::default()
+            },
+            sample: SampleControls {
+                moving,
+                ..Default::default()
+            },
             ..Default::default()
         };
         controls.grant(speeds_grant(30.0, None), titanium);
-        assert_eq!(controls.speed, Some(20.0), "the raise initially waits");
+        assert_eq!(
+            controls.granted.speed,
+            Some(20.0),
+            "the raise initially waits"
+        );
         // Consecutive Instant::now() calls may return the same tick.
         // 100 ms through f32 becomes 100,000,001 ns, which used to
         // reconstruct a start one nanosecond before the grant.
         sent_after(&mut controls);
-        assert_eq!(controls.speed, Some(30.0), "the span starts at the grant");
-        assert!(controls.straddle.is_none());
+        assert_eq!(
+            controls.granted.speed,
+            Some(30.0),
+            "the span starts at the grant"
+        );
+        assert!(controls.granted.straddle.is_none());
     }
 }
 
@@ -9278,26 +9585,40 @@ fn a_grant_at_the_sample_start_applies_without_a_float_boundary_round_trip() {
 fn a_grant_inside_the_sample_waits_even_when_the_float_span_rounds_down() {
     let titanium = eq_client_core::GameDialect::Titanium.root();
     let mut controls = Controls {
-        speed: Some(20.0),
-        moving: true,
+        granted: GrantedControls {
+            speed: Some(20.0),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     controls.grant(speeds_grant(30.0, None), titanium);
-    let arrived = controls.straddle.unwrap().0;
+    let arrived = controls.granted.straddle.unwrap().0;
     let sent = arrived.checked_sub(Duration::from_nanos(1)).unwrap();
-    controls.last_sent = Some(sent);
-    controls.last_accepted = sent;
+    controls.sample.last_sent = Some(sent);
+    controls.sample.last_accepted = sent;
     // 130 ms through f32 becomes 129,999,995 ns: reconstructing the
     // boundary from that would skip the grant's first nanosecond.
     let next = sent + Duration::from_millis(130);
     controls.settle(next);
-    assert_eq!(controls.speed, Some(20.0), "the span straddles the grant");
-    assert!(controls.straddle.is_some());
-    controls.last_sent = Some(next);
-    controls.last_accepted = next;
+    assert_eq!(
+        controls.granted.speed,
+        Some(20.0),
+        "the span straddles the grant"
+    );
+    assert!(controls.granted.straddle.is_some());
+    controls.sample.last_sent = Some(next);
+    controls.sample.last_accepted = next;
     controls.settle(next + Duration::from_millis(100));
-    assert_eq!(controls.speed, Some(30.0), "the next span uses the raise");
-    assert!(controls.straddle.is_none());
+    assert_eq!(
+        controls.granted.speed,
+        Some(30.0),
+        "the next span uses the raise"
+    );
+    assert!(controls.granted.straddle.is_none());
 }
 
 #[test]
@@ -9311,21 +9632,34 @@ fn a_grant_arrives_and_settles_on_the_controllers_own_clock() {
         .checked_sub(Duration::from_secs(10))
         .expect("a clock ten seconds in");
     let mut controls = Controls {
-        speed: Some(20.0),
-        moving: true,
-        test_now: Some(behind),
-        last_accepted: behind,
-        last_sent: Some(behind),
+        granted: GrantedControls {
+            speed: Some(20.0),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            last_accepted: behind,
+            last_sent: Some(behind),
+            ..Default::default()
+        },
+        test: TestControls {
+            now: Some(behind),
+            ..Default::default()
+        },
         ..Default::default()
     };
     controls.grant(speeds_grant(30.0, None), titanium);
-    assert_eq!(controls.straddle.unwrap().0, behind);
+    assert_eq!(controls.granted.straddle.unwrap().0, behind);
     let next = behind + Duration::from_millis(250);
-    controls.last_sent = Some(next);
-    controls.last_accepted = next;
+    controls.sample.last_sent = Some(next);
+    controls.sample.last_accepted = next;
     controls.settle(next + Duration::from_millis(100));
-    assert_eq!(controls.speed, Some(30.0), "the next span uses the raise");
-    assert!(controls.straddle.is_none());
+    assert_eq!(
+        controls.granted.speed,
+        Some(30.0),
+        "the next span uses the raise"
+    );
+    assert!(controls.granted.straddle.is_none());
 }
 
 #[test]
@@ -9336,23 +9670,37 @@ fn a_grant_settles_when_the_capped_window_no_longer_straddles_it() {
         (true, Duration::from_millis(250)),
     ] {
         let mut controls = Controls {
-            speed: Some(20.0),
-            moving,
+            granted: GrantedControls {
+                speed: Some(20.0),
+                ..Default::default()
+            },
+            sample: SampleControls {
+                moving,
+                ..Default::default()
+            },
             ..Default::default()
         };
         controls.grant(speeds_grant(30.0, None), titanium);
-        let arrived = controls.straddle.unwrap().0;
-        controls.last_accepted = arrived.checked_sub(Duration::from_millis(1)).unwrap();
-        controls.last_sent = arrived.checked_sub(Duration::from_millis(2));
+        let arrived = controls.granted.straddle.unwrap().0;
+        controls.sample.last_accepted = arrived.checked_sub(Duration::from_millis(1)).unwrap();
+        controls.sample.last_sent = arrived.checked_sub(Duration::from_millis(2));
         controls.settle(
             (arrived + limit)
                 .checked_sub(Duration::from_nanos(1))
                 .unwrap(),
         );
-        assert_eq!(controls.speed, Some(20.0), "the window still straddles");
+        assert_eq!(
+            controls.granted.speed,
+            Some(20.0),
+            "the window still straddles"
+        );
         controls.settle(arrived + limit);
-        assert_eq!(controls.speed, Some(30.0), "the window starts at the grant");
-        assert!(controls.straddle.is_none());
+        assert_eq!(
+            controls.granted.speed,
+            Some(30.0),
+            "the window starts at the grant"
+        );
+        assert!(controls.granted.straddle.is_none());
     }
 }
 
@@ -9365,23 +9713,29 @@ fn a_raise_mid_sample_waits_for_the_next_span_and_a_lowering_applies_at_once() {
     let titanium = eq_client_core::GameDialect::Titanium.root();
     let start = Instant::now();
     let mut controls = Controls {
-        speed: Some(19.41),
-        moving: true,
-        last_sent: Some(start),
-        last_accepted: start,
+        granted: GrantedControls {
+            speed: Some(19.41),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            last_sent: Some(start),
+            last_accepted: start,
+            ..Default::default()
+        },
         ..Default::default()
     };
     controls.grant(speeds_grant(29.87, None), titanium);
     // Still inside the span that began before the grant arrived.
     controls.settle(Instant::now() + Duration::from_millis(50));
-    assert_eq!(controls.speed, Some(19.41));
+    assert_eq!(controls.granted.speed, Some(19.41));
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(29.87));
+    assert_eq!(controls.granted.speed, Some(29.87));
     // A lowering counts at once over the whole sample.
     controls.grant(speeds_grant(19.41, None), titanium);
-    assert_eq!(controls.speed, Some(19.41));
+    assert_eq!(controls.granted.speed, Some(19.41));
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(19.41));
+    assert_eq!(controls.granted.speed, Some(19.41));
 }
 
 /// Reviewer 11-11: per speed, not per grant. A grant that raises one
@@ -9391,28 +9745,40 @@ fn a_raise_mid_sample_waits_for_the_next_span_and_a_lowering_applies_at_once() {
 fn a_mixed_grant_takes_the_lower_of_each_speed_for_the_straddling_sample() {
     let titanium = eq_client_core::GameDialect::Titanium.root();
     let mut controls = Controls {
-        speed: Some(20.0),
-        backward_speed: Some(12.0),
-        walk_speed: Some(6.0),
-        moving: true,
-        last_sent: Some(Instant::now()),
+        granted: GrantedControls {
+            speed: Some(20.0),
+            backward_speed: Some(12.0),
+            walk_speed: Some(6.0),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            last_sent: Some(Instant::now()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut grant = speeds_grant(30.0, Some(8.0));
     grant.strafe_units_per_second = Some(9.0);
     controls.grant(grant, titanium);
-    assert_eq!(controls.speed, Some(20.0), "the raise waits");
+    assert_eq!(controls.granted.speed, Some(20.0), "the raise waits");
     assert_eq!(
-        controls.backward_speed,
+        controls.granted.backward_speed,
         Some(8.0),
         "the lowering counts now"
     );
-    assert_eq!(controls.walk_speed, None, "the new grant has no walk");
-    assert_eq!(controls.strafe_speed, None, "the earlier one had no strafe");
+    assert_eq!(
+        controls.granted.walk_speed, None,
+        "the new grant has no walk"
+    );
+    assert_eq!(
+        controls.granted.strafe_speed, None,
+        "the earlier one had no strafe"
+    );
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(30.0));
-    assert_eq!(controls.backward_speed, Some(8.0));
-    assert_eq!(controls.strafe_speed, Some(9.0));
+    assert_eq!(controls.granted.speed, Some(30.0));
+    assert_eq!(controls.granted.backward_speed, Some(8.0));
+    assert_eq!(controls.granted.strafe_speed, Some(9.0));
     let lower = lower_speeds(
         eq_client_core::world::MotionGrant {
             strafe_walk_units_per_second: None,
@@ -9444,22 +9810,32 @@ fn a_mixed_grant_takes_the_lower_of_each_speed_for_the_straddling_sample() {
 fn two_raises_inside_one_span_keep_the_speed_the_span_started_under() {
     let titanium = eq_client_core::GameDialect::Titanium.root();
     let mut controls = Controls {
-        speed: Some(19.41),
-        moving: true,
-        last_sent: Some(Instant::now()),
+        granted: GrantedControls {
+            speed: Some(19.41),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            last_sent: Some(Instant::now()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     controls.grant(speeds_grant(29.87, None), titanium);
     controls.grant(speeds_grant(25.0, None), titanium);
-    assert_eq!(controls.speed, Some(19.41));
+    assert_eq!(controls.granted.speed, Some(19.41));
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(25.0), "the latest grant applies whole");
+    assert_eq!(
+        controls.granted.speed,
+        Some(25.0),
+        "the latest grant applies whole"
+    );
     // Raise then lower below the start inside one span.
     controls.grant(speeds_grant(40.0, None), titanium);
     controls.grant(speeds_grant(10.0, None), titanium);
-    assert_eq!(controls.speed, Some(10.0));
+    assert_eq!(controls.granted.speed, Some(10.0));
     sent_after(&mut controls);
-    assert_eq!(controls.speed, Some(10.0));
+    assert_eq!(controls.granted.speed, Some(10.0));
 }
 
 /// The straddling sample and the one after, at the client's speeds and
@@ -9486,10 +9862,16 @@ fn the_session_admits_the_straddling_sample_and_the_one_after() {
     let mut session = MotionSession::new(11, 7, origin, start).unwrap();
     session.calibrate(calibration(19.41), start).unwrap();
     let mut controls = Controls {
-        speed: Some(19.41),
-        moving: true,
-        last_sent: Some(start),
-        last_accepted: start,
+        granted: GrantedControls {
+            speed: Some(19.41),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            moving: true,
+            last_sent: Some(start),
+            last_accepted: start,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let at = |millis| start + Duration::from_millis(millis);
@@ -9517,16 +9899,16 @@ fn the_session_admits_the_straddling_sample_and_the_one_after() {
     assert!((span - 0.2).abs() < 1e-4);
     // Asking the new speed over the whole span is what was refused.
     assert!(!sends(&mut session, 29.87 * span, at(200)));
-    let first = controls.speed.unwrap() * span;
+    let first = controls.granted.speed.unwrap() * span;
     assert!(
         sends(&mut session, first, at(200)),
         "the straddling sample at the lower speed"
     );
-    controls.last_sent = Some(at(200));
-    controls.last_accepted = at(200);
+    controls.sample.last_sent = Some(at(200));
+    controls.sample.last_accepted = at(200);
     controls.settle(at(400));
-    assert_eq!(controls.speed, Some(29.87));
-    let second = first + controls.speed.unwrap() * controls.next_span(at(400));
+    assert_eq!(controls.granted.speed, Some(29.87));
+    let second = first + controls.granted.speed.unwrap() * controls.next_span(at(400));
     assert!(
         sends(&mut session, second, at(400)),
         "the next sample at the new speed"
@@ -9540,8 +9922,8 @@ fn the_session_hears_the_bodys_climb_at_each_admission_and_change() {
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.airborne = Some(AirborneController::default());
-    controls.climb_sent = None;
+    controls.vertical.airborne = Some(AirborneController::default());
+    controls.vertical.climb_sent = None;
     app.update();
     // A stamp's time is the moment of the report, so the admission and
     // the reach are compared.
@@ -9579,7 +9961,8 @@ fn a_player_on_the_floor_with_no_key_held_sends_nothing() {
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
     app.update();
     assert!(receiver.try_recv().is_err());
 }
@@ -9599,11 +9982,13 @@ fn a_full_queue_preserves_the_grant_and_retries_after_drain() {
         .unwrap();
     app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
     app.update();
-    assert!(app.world().resource::<Controls>().speed.is_some());
-    assert!(app.world().resource::<Controls>().pending.is_none());
+    assert!(app.world().resource::<Controls>().granted.speed.is_some());
+    assert!(app.world().resource::<Controls>().sample.pending.is_none());
     receiver.try_recv().unwrap();
-    app.world_mut().resource_mut::<Controls>().last_accepted =
-        Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .sample
+        .last_accepted = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
     app.update();
     let ClientCommand::Step(Stamped {
         command: StepCommand::Move(request),
@@ -9613,23 +9998,26 @@ fn a_full_queue_preserves_the_grant_and_retries_after_drain() {
         panic!("expected retry")
     };
     assert!((request.position.x + 0.6).abs() < 0.0001);
-    assert!(app.world().resource::<Controls>().pending.is_some());
+    assert!(app.world().resource::<Controls>().sample.pending.is_some());
 }
 
 #[test]
 fn a_late_result_does_not_restore_withdrawn_movement() {
     let mut controls = Controls {
-        speed: Some(6.0),
+        granted: GrantedControls {
+            speed: Some(6.0),
+            ..Default::default()
+        },
         ..default()
     };
     let created = Instant::now();
     controls.wait_for(Some(11), created, PendingKind::Move);
     controls.reset(None);
-    assert!(controls.pending.is_some());
+    assert!(controls.sample.pending.is_some());
     assert!(controls.moved(Some(11), created));
-    assert!(controls.speed.is_none());
+    assert!(controls.granted.speed.is_none());
     controls.send_failed(crate::outbox::Refusal::Ended);
-    assert!(controls.speed.is_none());
+    assert!(controls.granted.speed.is_none());
 }
 
 #[test]
@@ -9663,7 +10051,7 @@ fn disabled_disconnected_and_dead_states_cannot_produce_movement() {
         false,
     );
     app.update();
-    assert!(app.world().resource::<Controls>().speed.is_none());
+    assert!(app.world().resource::<Controls>().granted.speed.is_none());
     assert!(receiver.try_recv().is_err());
     let mut state = app.world_mut().resource_mut::<online::OnlineState>();
     crate::online::testing::connect(&mut state, true);
@@ -9679,14 +10067,14 @@ fn disabled_disconnected_and_dead_states_cannot_produce_movement() {
     );
     app.world_mut().resource_mut::<Controls>().reset(Some(6.0));
     app.update();
-    assert!(app.world().resource::<Controls>().speed.is_none());
+    assert!(app.world().resource::<Controls>().granted.speed.is_none());
     assert!(receiver.try_recv().is_err());
 }
 
 #[test]
 fn loss_of_focus_sends_stop_without_displacing_the_character() {
     let (mut app, receiver) = app();
-    app.world_mut().resource_mut::<Controls>().moving = true;
+    app.world_mut().resource_mut::<Controls>().sample.moving = true;
     let world = app.world_mut();
     let mut windows = world.query::<&mut Window>();
     windows.single_mut(world).unwrap().focused = false;
@@ -9716,11 +10104,11 @@ fn free_camera_stops_autorun_and_sends_no_character_input() {
     });
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.strafe_speed = Some(3.0);
-        controls.autorun = true;
-        controls.moving = true;
-        controls.jump = Some(Instant::now());
-        controls.facing = Some(128.0);
+        controls.granted.strafe_speed = Some(3.0);
+        controls.choices.autorun = true;
+        controls.sample.moving = true;
+        controls.vertical.jump = Some(Instant::now());
+        controls.turn.facing = Some(128.0);
     }
     {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -9755,8 +10143,8 @@ fn free_camera_stops_autorun_and_sends_no_character_input() {
     );
     assert!(stop.command.position.heading.abs() < 1e-5);
     assert!(receiver.try_recv().is_err());
-    assert!(!app.world().resource::<Controls>().autorun);
-    assert!(app.world().resource::<Controls>().jump.is_none());
+    assert!(!app.world().resource::<Controls>().choices.autorun);
+    assert!(app.world().resource::<Controls>().vertical.jump.is_none());
     accept(&mut app, &stop);
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
@@ -9822,7 +10210,7 @@ fn landing(
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .reset_all();
-    app.world_mut().resource_mut::<Controls>().airborne = Some(airborne);
+    app.world_mut().resource_mut::<Controls>().vertical.airborne = Some(airborne);
     let mut state = app.world_mut().resource_mut::<online::OnlineState>();
     let mut player = state.world().player().unwrap().clone();
     player.position = world_position([0.0, feet.y + 3.0, 0.0], 0.0);
@@ -9909,7 +10297,7 @@ fn a_landing_reports_its_damage_after_the_sample_that_lands() {
         // The landing is reported once; the next sample only stops.
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.finish();
-        controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        controls.sample.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
         app.update();
         assert!(matches!(
             receiver.try_recv(),
@@ -9985,7 +10373,7 @@ fn landing_during_a_projected_drop_uses_its_retained_weight_bound() {
         );
         // Age the new sample window past its pacing gate and let the
         // real update reannounce the climb before the landing sample.
-        controls.last_accepted = Instant::now()
+        controls.sample.last_accepted = Instant::now()
             .checked_sub(Duration::from_millis(100))
             .unwrap();
         let (sender, receiver) = mpsc::sync_channel(3);
@@ -10150,7 +10538,10 @@ fn speed_recalibration_preserves_the_jump_at_rise_and_apex() {
         let peak = airborne.peak();
         assert!(peak.is_some());
         let mut controls = Controls {
-            airborne: Some(airborne.clone()),
+            vertical: VerticalControls {
+                airborne: Some(airborne.clone()),
+                ..Default::default()
+            },
             ..Controls::default()
         };
         controls.grant(
@@ -10168,7 +10559,7 @@ fn speed_recalibration_preserves_the_jump_at_rise_and_apex() {
             },
             eq_client_core::GameDialect::Titanium.root(),
         );
-        let preserved = controls.airborne.unwrap();
+        let preserved = controls.vertical.airborne.unwrap();
         assert!((preserved.velocity() - velocity).abs() < f32::EPSILON);
         assert_eq!(preserved.peak(), peak);
         assert_eq!(preserved.drift(), Vec3::ZERO);
@@ -10216,13 +10607,13 @@ fn a_summon_keeps_autorun_and_held_intent_through_the_sessions_events() {
     let now = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        assert_eq!(controls.speed, Some(30.0));
-        controls.autorun = true;
-        controls.moving = true;
-        controls.crouch = Some(Crouch::Over);
-        controls.jump = Some(now);
-        controls.taps.0.push((KeyCode::KeyW, now));
-        controls.turn_held = Some((true, now));
+        assert_eq!(controls.granted.speed, Some(30.0));
+        controls.choices.autorun = true;
+        controls.sample.moving = true;
+        controls.vertical.crouch = Some(Crouch::Over);
+        controls.vertical.jump = Some(now);
+        controls.sample.taps.0.push((KeyCode::KeyW, now));
+        controls.turn.turn_held = Some((true, now));
     }
     let landing = world_position([40.0, 3.0, 0.0], 0.0);
     for event in [
@@ -10241,15 +10632,15 @@ fn a_summon_keeps_autorun_and_held_intent_through_the_sessions_events() {
         app.update();
     }
     let controls = app.world().resource::<Controls>();
-    assert!(controls.autorun);
-    assert_eq!(controls.speed, Some(30.0));
-    assert_eq!(controls.crouch, Some(Crouch::Over));
-    assert_eq!(controls.jump, Some(now));
-    assert_eq!(controls.taps.0.len(), 1);
-    assert_eq!(controls.turn_held, Some((true, now)));
+    assert!(controls.choices.autorun);
+    assert_eq!(controls.granted.speed, Some(30.0));
+    assert_eq!(controls.vertical.crouch, Some(Crouch::Over));
+    assert_eq!(controls.vertical.jump, Some(now));
+    assert_eq!(controls.sample.taps.0.len(), 1);
+    assert_eq!(controls.turn.turn_held, Some((true, now)));
     // Prediction starts afresh at the landing.
-    assert!(!controls.moving);
-    assert!(controls.pending.is_none());
+    assert!(!controls.sample.moving);
+    assert!(controls.sample.pending.is_none());
     assert_eq!(
         app.world()
             .resource::<online::OnlineState>()
@@ -10310,8 +10701,8 @@ fn received_placement_and_death_clear_the_preserved_descent_and_cost() {
             safe_fall: true,
         };
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.airborne = Some(airborne);
-        controls.unreported = Some(cost);
+        controls.vertical.airborne = Some(airborne);
+        controls.vertical.unreported = Some(cost);
         sender
             .send(WorldUpdate::Game(WorldEvent::MotionAnswer(Admitted {
                 session_id: 11,
@@ -10331,9 +10722,9 @@ fn received_placement_and_death_clear_the_preserved_descent_and_cost() {
             .unwrap();
         app.update();
         let controls = app.world().resource::<Controls>();
-        let fall = controls.airborne.as_ref().unwrap();
+        let fall = controls.vertical.airborne.as_ref().unwrap();
         assert!(fall.velocity() < 0.0 && fall.peak() == peak);
-        assert_eq!(controls.unreported, Some(cost));
+        assert_eq!(controls.vertical.unreported, Some(cost));
 
         let placed = matches!(update, WorldEvent::Position { .. });
         sender.send(WorldUpdate::Game(update)).unwrap();
@@ -10342,12 +10733,12 @@ fn received_placement_and_death_clear_the_preserved_descent_and_cost() {
         // A server's move keeps falls with no momentum carried; death
         // ends them.
         if placed {
-            let fall = controls.airborne.as_ref().unwrap();
+            let fall = controls.vertical.airborne.as_ref().unwrap();
             assert!(fall.velocity().abs() < f32::EPSILON && fall.peak().is_none());
         } else {
-            assert!(controls.airborne.is_none());
+            assert!(controls.vertical.airborne.is_none());
         }
-        assert!(controls.unreported.is_none());
+        assert!(controls.vertical.unreported.is_none());
     }
 }
 
@@ -10356,7 +10747,7 @@ fn a_landings_damage_the_full_queue_refused_goes_before_the_next_sample() {
     let ready = |app: &mut App| {
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.finish();
-        controls.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        controls.sample.last_accepted = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
     };
     let (mut app, _) = landing(None, eq_client_core::Capability::ALL.to_vec());
     let (sender, full) = mpsc::sync_channel(1);
@@ -10367,7 +10758,7 @@ fn a_landings_damage_the_full_queue_refused_goes_before_the_next_sample() {
     ready(&mut app);
     app.update();
     assert_eq!(
-        app.world().resource::<Controls>().unreported,
+        app.world().resource::<Controls>().vertical.unreported,
         Some(FallCost {
             damage: 89,
             safe_fall: false
@@ -10408,7 +10799,7 @@ fn a_landings_damage_the_full_queue_refused_goes_before_the_next_sample() {
         }))
     ));
     assert!(receiver.try_recv().is_err());
-    assert_eq!(app.world().resource::<Controls>().unreported, None);
+    assert_eq!(app.world().resource::<Controls>().vertical.unreported, None);
 }
 
 #[test]
@@ -10478,9 +10869,9 @@ fn pad_first_step_precedes_input_gate_and_retries_the_same_probe() {
         let mut controls = app.world_mut().resource_mut::<Controls>();
         let mut airborne = AirborneController::default();
         airborne.carry_from_water(-12.0, Vec3::new(3.0, 0.0, 4.0), 70.0);
-        controls.airborne = Some(airborne);
+        controls.vertical.airborne = Some(airborne);
         controls.begin_pad(crossing);
-        controls.last_accepted = Instant::now();
+        controls.sample.last_accepted = Instant::now();
     }
     // A full queue leaves both authoritative origin and momentum alone.
     app.update();
@@ -10496,6 +10887,7 @@ fn pad_first_step_precedes_input_gate_and_retries_the_same_probe() {
     assert!(
         (app.world()
             .resource::<Controls>()
+            .vertical
             .airborne
             .as_ref()
             .unwrap()
@@ -10564,7 +10956,7 @@ fn pad_first_step_precedes_input_gate_and_retries_the_same_probe() {
     assert!(controls.pad.is_some());
     controls.complete_pad(completed);
     assert!(controls.pad.is_none());
-    let airborne = controls.airborne.as_ref().unwrap();
+    let airborne = controls.vertical.airborne.as_ref().unwrap();
     assert!(airborne.velocity().abs() < f32::EPSILON);
     assert_eq!(airborne.drift(), Vec3::new(3.0, 0.0, 4.0));
     assert!(controls.pad_landing.is_some());
@@ -10595,15 +10987,22 @@ fn pad_closed_outbox_reports_reentry_and_stops_automatic_motion() {
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
         controls.begin_pad(crossing);
-        controls.autorun = true;
+        controls.choices.autorun = true;
     }
     app.insert_resource(Collision(Some(
         CollisionWorld::new(flat_surface(0.0)).unwrap(),
     )));
     app.update();
     let controls = app.world().resource::<Controls>();
-    assert!(!controls.autorun);
-    assert!(controls.refused.as_ref().unwrap().contains("Use /quit"));
+    assert!(!controls.choices.autorun);
+    assert!(
+        controls
+            .sample
+            .refused
+            .as_ref()
+            .unwrap()
+            .contains("Use /quit")
+    );
     assert!(
         controls.pad.is_some(),
         "failed submission released raw placement"
@@ -10612,14 +11011,17 @@ fn pad_closed_outbox_reports_reentry_and_stops_automatic_motion() {
     let mut controls = app.world_mut().resource_mut::<Controls>();
     controls.reset(None);
     assert!(controls.pad.is_none());
-    assert!(controls.refused.is_none());
+    assert!(controls.sample.refused.is_none());
 }
 
 #[test]
 fn pad_trial_is_discarded_by_correction_and_reset() {
     for reset in [false, true] {
         let mut controls = Controls {
-            airborne: Some(AirborneController::default()),
+            vertical: VerticalControls {
+                airborne: Some(AirborneController::default()),
+                ..Default::default()
+            },
             ..Controls::default()
         };
         let crossing = eq_client_core::LocalPadCrossing {

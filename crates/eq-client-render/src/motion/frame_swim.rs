@@ -209,7 +209,7 @@ pub(super) fn supports(controls: &Controls, intent: &MotionInput, facing: f32, p
     {
         return false;
     }
-    let Some(swim) = controls.swim else {
+    let Some(swim) = controls.granted.swim else {
         return false;
     };
     let Some(native) = native_input(
@@ -217,8 +217,8 @@ pub(super) fn supports(controls: &Controls, intent: &MotionInput, facing: f32, p
         heading,
         pitch,
         swim,
-        controls.strafe_speed,
-        controls.strafe_walk_speed,
+        controls.granted.strafe_speed,
+        controls.granted.strafe_walk_speed,
     ) else {
         return false;
     };
@@ -250,12 +250,16 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         body_pitch,
     } = context;
     let session = online.world().session_id();
-    let mut owner = std::mem::take(&mut controls.floor_swim);
+    let mut owner = std::mem::take(&mut controls.water.floor_swim);
     let handled = (|| {
         let observed = owned_swim::observed(intent.mode, intent.direction, facing);
-        let rates = controls
-            .swim
-            .map(|swim| (swim, controls.strafe_speed, controls.strafe_walk_speed));
+        let rates = controls.granted.swim.map(|swim| {
+            (
+                swim,
+                controls.granted.strafe_speed,
+                controls.granted.strafe_walk_speed,
+            )
+        });
         let compatible = eligible
             && !delta.is_zero()
             && !owner.invalidated
@@ -272,11 +276,10 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                 return true;
             }
             if owner.active() {
-                controls.wet = owner
-                    .accepted
-                    .as_ref()
-                    .map_or(controls.wet, |f| f.motion.velocity().quarter_turn(true));
-                controls.swim_owner.withdraw();
+                controls.water.wet = owner.accepted.as_ref().map_or(controls.water.wet, |f| {
+                    f.motion.velocity().quarter_turn(true)
+                });
+                controls.water.swim_owner.withdraw();
                 owner.retire();
             }
             return false;
@@ -296,8 +299,8 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         if owner.current.is_none() {
             if !basis.is_reset()
                 || owner.reset != Some((admission, at))
-                || controls.wet != WetVelocity::default()
-                || controls.pending.is_some()
+                || controls.water.wet != WetVelocity::default()
+                || controls.sample.pending.is_some()
             {
                 return false;
             }
@@ -334,7 +337,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             // schedules publication and is not a new accepted-state stamp.
             owner.last_observed = Some(now);
             owner.epoch = Some(now);
-            controls.swim_owner.withdraw();
+            controls.water.swim_owner.withdraw();
             return true;
         }
         let (input, heading) = observed.expect("checked input");
@@ -374,10 +377,9 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                         owner.invalidated = true;
                         return true;
                     }
-                    controls.wet = owner
-                        .accepted
-                        .as_ref()
-                        .map_or(controls.wet, |f| f.motion.velocity().quarter_turn(true));
+                    controls.water.wet = owner.accepted.as_ref().map_or(controls.water.wet, |f| {
+                        f.motion.velocity().quarter_turn(true)
+                    });
                     owner.retire();
                     return false;
                 }
@@ -390,10 +392,9 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                     owner.invalidated = true;
                     return true;
                 }
-                controls.wet = owner
-                    .accepted
-                    .as_ref()
-                    .map_or(controls.wet, |f| f.motion.velocity().quarter_turn(true));
+                controls.water.wet = owner.accepted.as_ref().map_or(controls.water.wet, |f| {
+                    f.motion.velocity().quarter_turn(true)
+                });
                 owner.retire();
                 return false;
             }
@@ -432,8 +433,9 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             || owner.awaiting_basis
             || now.saturating_duration_since(
                 controls
+                    .sample
                     .last_accepted
-                    .max(owner.epoch.unwrap_or(controls.last_accepted)),
+                    .max(owner.epoch.unwrap_or(controls.sample.last_accepted)),
             ) < START_CYCLE_DURATION
             || owner.frames.is_empty()
         {
@@ -522,14 +524,14 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             controls.send_failed(reason);
             return true;
         }
-        controls.sample_pose = Some(poses);
-        controls.sent_yaw = if controls.mouse_heading.is_some() {
+        controls.display.sample_pose = Some(poses);
+        controls.turn.sent_yaw = if controls.turn.mouse_heading.is_some() {
             super::SentYaw::MouseSnapshot
         } else {
             super::SentYaw::KeyboardRate
         };
-        controls.last_sent = Some(frame.at);
-        controls.sent_span = until.as_secs_f32();
+        controls.sample.last_sent = Some(frame.at);
+        controls.sample.sent_span = until.as_secs_f32();
         owner.pending = Some(Pending {
             request,
             count: owner.frames.len(),
@@ -540,7 +542,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         });
         true
     })();
-    controls.floor_swim = owner;
+    controls.water.floor_swim = owner;
     handled
 }
 

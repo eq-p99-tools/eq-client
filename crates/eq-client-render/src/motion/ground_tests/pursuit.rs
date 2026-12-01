@@ -93,15 +93,15 @@ fn pursuit_with_speed(known: bool, bridge: bool, speed: f32) -> Scene {
 fn observe(scene: &mut Scene, frames: usize) -> (u64, u64, f32) {
     let start = scene.owner.position();
     let before = scene.app.world().resource::<Controls>();
-    let counts = (before.test_melee.decisions, before.test_melee.proposals);
+    let counts = (before.test.melee.decisions, before.test.melee.proposals);
     for _ in 0..frames {
         scene.step(false);
     }
     let controls = scene.app.world().resource::<Controls>();
     let end = scene.owner.position();
     let result = (
-        controls.test_melee.decisions - counts.0,
-        controls.test_melee.proposals - counts.1,
+        controls.test.melee.decisions - counts.0,
+        controls.test.melee.proposals - counts.1,
         (end.x - start.x).hypot(end.y - start.y),
     );
     println!(
@@ -198,7 +198,8 @@ fn pursuit_6716_manual_movement_yields_and_focus_loss_keeps_pursuing() {
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals;
         for _ in 0..60 {
             scene.step(true);
@@ -208,7 +209,8 @@ fn pursuit_6716_manual_movement_yields_and_focus_loss_keeps_pursuing() {
                 .app
                 .world()
                 .resource::<Controls>()
-                .test_melee
+                .test
+                .melee
                 .proposals,
             before
         );
@@ -266,7 +268,8 @@ fn pursuit_6716_manual_native_ground_keeps_its_owner_until_release() {
         .app
         .world()
         .resource::<Controls>()
-        .test_melee
+        .test
+        .melee
         .proposals;
     for _ in 0..60 {
         scene.step(true);
@@ -277,7 +280,8 @@ fn pursuit_6716_manual_native_ground_keeps_its_owner_until_release() {
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals,
         before
     );

@@ -134,10 +134,10 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
         let now = Instant::now();
         {
             let mut controls = app.world_mut().resource_mut::<motion::Controls>();
-            controls.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
-            controls.last_sent = None;
-            controls.test_now = Some(now);
-            controls.sampling.span = Some(0.1);
+            controls.sample.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
+            controls.sample.last_sent = None;
+            controls.test.now = Some(now);
+            controls.test.sampling.span = Some(0.1);
         }
         app.world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -173,7 +173,7 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
                 ),
             ))
             .unwrap();
-            app.world_mut().resource_mut::<motion::Controls>().test_now =
+            app.world_mut().resource_mut::<motion::Controls>().test.now =
                 Some(now + Duration::from_millis(200));
             app.world_mut()
                 .resource_mut::<crate::outbox::Outbox>()
@@ -181,7 +181,7 @@ fn melee_zone_guard_preserves_manual_entry_and_ordinary_crossing() {
             app.update();
             // Receive stamps the local result at this frame. Ordinary input
             // waits another100ms before observing a fresh crossing sample.
-            app.world_mut().resource_mut::<motion::Controls>().test_now =
+            app.world_mut().resource_mut::<motion::Controls>().test.now =
                 Some(now + Duration::from_millis(300));
             app.world_mut()
                 .resource_mut::<crate::outbox::Outbox>()

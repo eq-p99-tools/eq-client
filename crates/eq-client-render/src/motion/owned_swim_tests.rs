@@ -43,7 +43,7 @@ fn frame_for(f: &mut Native, owner: &mut MotionSession, step: Duration) -> Vec<C
     // fixture explicitly selects the new complete-frame path.
     f.now += step;
     f.app.world_mut().resource_mut::<Time>().advance_by(step);
-    f.app.world_mut().resource_mut::<Controls>().test_now = Some(f.now);
+    f.app.world_mut().resource_mut::<Controls>().test.now = Some(f.now);
     f.app
         .world_mut()
         .resource_mut::<crate::outbox::Outbox>()
@@ -209,6 +209,7 @@ fn release_and_correct(physical: bool) {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = !physical;
     let mut owner = owner(&f);
     anchor(&f, &owner);
@@ -513,7 +514,7 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
     };
     let request = stamp.on(request);
     let rest = eq_client_core::movement::water::WetVelocity::default();
-    assert_ne!(f.app.world().resource::<Controls>().wet, rest);
+    assert_ne!(f.app.world().resource::<Controls>().water.wet, rest);
     news(
         &f,
         eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -525,7 +526,7 @@ fn discarded_owned_request_restores_native_trial_without_a_position_publication(
         }),
     );
     assert_eq!(frame(&mut f, &mut owner).len(), 0);
-    assert_eq!(f.app.world().resource::<Controls>().wet, rest);
+    assert_eq!(f.app.world().resource::<Controls>().water.wet, rest);
     assert_eq!(
         f.app
             .world()

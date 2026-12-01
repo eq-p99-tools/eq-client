@@ -1222,7 +1222,7 @@ fn native_ground_known_dry_headroom_refusal_reaches_the_ordinary_posture_control
     scene.step(true);
     let controls = scene.app.world().resource::<Controls>();
     assert!(
-        controls.headroom_refused,
+        controls.vertical.headroom_refused,
         "known-dry native eligibility must not bypass the merged headroom refusal; active={}",
         controls.ground.active()
     );
@@ -1277,7 +1277,7 @@ fn native_ground_hands_a_blocked_candidate_back_before_drawing_it() {
             ),
             "a refused candidate must never become the current drawn frame"
         );
-        if world.resource::<Controls>().headroom_refused {
+        if world.resource::<Controls>().vertical.headroom_refused {
             handed_back = true;
             break;
         }
@@ -1355,7 +1355,7 @@ impl Scene {
         fixture: Option<CarrierFixture>,
     ) -> Self {
         let (mut app, commands, news) = latency_tests::timing_app();
-        app.world_mut().resource_mut::<Controls>().speed = Some(speed);
+        app.world_mut().resource_mut::<Controls>().granted.speed = Some(speed);
         let diagonal = if lateral {
             DiagonalRates {
                 run: Some(3.),
@@ -1366,8 +1366,8 @@ impl Scene {
         };
         {
             let mut controls = app.world_mut().resource_mut::<Controls>();
-            controls.strafe_speed = lateral.then_some(3.);
-            controls.diagonal_rates = diagonal;
+            controls.granted.strafe_speed = lateral.then_some(3.);
+            controls.granted.diagonal_rates = diagonal;
         }
         // Physical Forward deliberately differs from the fixture's camera-W.
         crate::keys::testing::bind(
@@ -1401,8 +1401,9 @@ impl Scene {
             let changes = reports.observe(&spawned, eq_client_core::GameDialect::Titanium, start);
             {
                 let world = app.world_mut();
-                world.resource_mut::<Controls>().suppress_ground = !fixture.native;
-                world.resource_mut::<Controls>().airborne = Some(AirborneController::default());
+                world.resource_mut::<Controls>().test.suppress_ground = !fixture.native;
+                world.resource_mut::<Controls>().vertical.airborne =
+                    Some(AirborneController::default());
                 {
                     let mut online = world.resource_mut::<online::OnlineState>();
                     crate::online::testing::place(&mut online, fixture.origin);
@@ -1421,7 +1422,10 @@ impl Scene {
         } else {
             app.insert_resource(Collision(Some(collision)));
         }
-        app.world_mut().resource_mut::<Controls>().last_accepted = start;
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .sample
+            .last_accepted = start;
         let origin = app
             .world()
             .resource::<online::OnlineState>()
@@ -1484,7 +1488,10 @@ impl Scene {
         let mut independent_owner = make_owner();
         owner.set_climb(climb);
         independent_owner.set_climb(climb);
-        app.world_mut().resource_mut::<Controls>().climb_sent = Some((11, climb));
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .vertical
+            .climb_sent = Some((11, climb));
         let mut scene = Self {
             app,
             commands,
@@ -1729,7 +1736,7 @@ impl Scene {
         if held != was_held {
             latency_tests::key(&mut self.app, KeyCode::ArrowUp, held);
         }
-        self.app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+        self.app.world_mut().resource_mut::<Controls>().test.now = Some(now);
         self.app
             .world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -1806,7 +1813,7 @@ impl Scene {
             "PHASE327-SESSION {} {:?}",
             serde_json::json!({
                 "frame": self.frame, "stage": stage, "origin": self.origin,
-                "native": !self.app.world().resource::<Controls>().suppress_ground,
+                "native": !self.app.world().resource::<Controls>().test.suppress_ground,
                 "delay": self.delay, "packet_count": self.submissions.len(),
                 "accepted_created_ns": self.last_admission.created.saturating_duration_since(self.base).as_nanos(),
                 "base": format!("{:?}", self.base),
@@ -1997,9 +2004,9 @@ fn native_ground_paused_translation_keeps_the_independent_mouse_heading_preview(
     let before = latency_tests::shown(&mut scene.app).0;
     {
         let mut controls = scene.app.world_mut().resource_mut::<Controls>();
-        controls.walking = true;
-        controls.walk_speed = Some(3.);
-        controls.mouse_heading = Some(37.125);
+        controls.choices.walking = true;
+        controls.granted.walk_speed = Some(3.);
+        controls.turn.mouse_heading = Some(37.125);
     }
     let row = scene.step(true);
     assert_eq!(
@@ -2158,7 +2165,15 @@ fn native_ground_a_full_command_queue_restores_the_genuinely_accepted_pose() {
             .current
             .is_none()
     );
-    assert!(scene.app.world().resource::<Controls>().preview.is_none());
+    assert!(
+        scene
+            .app
+            .world()
+            .resource::<Controls>()
+            .display
+            .preview
+            .is_none()
+    );
 }
 
 #[test]
@@ -2170,6 +2185,7 @@ fn native_ground_guard_and_pre_admission_refusals_restore_observed_state() {
             .app
             .world_mut()
             .resource_mut::<Controls>()
+            .turn
             .mouse_heading = Some(37.125);
         scene.step(true);
         if early {
@@ -2195,9 +2211,17 @@ fn native_ground_guard_and_pre_admission_refusals_restore_observed_state() {
                 .current
                 .is_none()
         );
-        assert!(scene.app.world().resource::<Controls>().refused.is_some());
+        assert!(
+            scene
+                .app
+                .world()
+                .resource::<Controls>()
+                .sample
+                .refused
+                .is_some()
+        );
         assert_eq!(
-            scene.app.world().resource::<Controls>().mouse_heading,
+            scene.app.world().resource::<Controls>().turn.mouse_heading,
             Some(37.125)
         );
         if !early {

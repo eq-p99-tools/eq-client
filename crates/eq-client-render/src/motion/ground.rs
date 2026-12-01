@@ -422,13 +422,13 @@ pub(super) fn present(
     if let Ok((entity, mut transform)) = players.single_mut() {
         controls.apply_translation_restore(&mut transform);
         *transform = frame.drawn;
-        let preview = controls.mouse_heading;
+        let preview = controls.turn.mouse_heading;
         if let Some(heading) = preview {
             transform.rotation = Quat::from_rotation_y(eq_client_core::render_heading(heading));
         }
         let key_follow = controls.present_key_facing(world, &mut transform);
         *displayed_mouse = preview.map(|_| entity);
-        controls.drawn_pose = Some(frame.pose);
+        controls.display.drawn_pose = Some(frame.pose);
         for (mut camera, free) in cameras {
             camera.focus = transform.translation;
             // A retained ground follow flag shares the legacy presenter's
@@ -471,26 +471,27 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     }
     match controls.ground.report(online.world(), outbox, now) {
         Ok(Some(created)) => {
-            controls.last_sent = Some(created);
-            controls.refused = None;
+            controls.sample.last_sent = Some(created);
+            controls.sample.refused = None;
         }
         Ok(None) => (),
         Err(reason) => {
             controls.send_failed(reason);
-            controls.held = Some(Held::Refused);
+            controls.sample.held = Some(Held::Refused);
             return true;
         }
     }
     let eligible = eligible && intent.mode == MovementMode::Forward && intent.diagonal.is_none();
     if controls.ground.current.is_none() {
         if !eligible
-            || controls.moving
-            || controls.pending.is_some()
+            || controls.sample.moving
+            || controls.sample.pending.is_some()
             || controls
+                .display
                 .visual
                 .as_ref()
                 .is_some_and(|visual| !visual.finished())
-            || controls.preview.is_some()
+            || controls.display.preview.is_some()
         {
             return false;
         }
@@ -505,7 +506,10 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         if !headroom.allows(client, world, body, (feet, feet), (0., false)) {
             return false;
         }
-        let shown = controls.restored_translation.unwrap_or(drawn.translation);
+        let shown = controls
+            .display
+            .restored_translation
+            .unwrap_or(drawn.translation);
         if shown.distance_squared(origin) > 0.000_001 {
             return false;
         }
@@ -530,7 +534,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             body.feet_offset,
             (
                 player.position.heading,
-                controls.facing.unwrap_or(player.position.heading),
+                controls.turn.facing.unwrap_or(player.position.heading),
             ),
             false,
             HeadingUpdate::Rate,
@@ -544,17 +548,17 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     // grant on unsupported geometry must not manufacture a setup command.
     if eligible
         && let Some(session) = online.world().session_id()
-        && controls.climb_sent != Some((session, physics.reach()))
+        && controls.vertical.climb_sent != Some((session, physics.reach()))
     {
         let per_step = physics.reach();
         if let Err(reason) = outbox.post(online.world(), |stamp| {
             ClientCommand::Motion(stamp.on(MotionCommand::ClimbReach { per_step }))
         }) {
             controls.send_failed(reason);
-            controls.held = Some(Held::Refused);
+            controls.sample.held = Some(Held::Refused);
             return true;
         }
-        controls.climb_sent = Some((session, per_step));
+        controls.vertical.climb_sent = Some((session, per_step));
     }
     let current = controls.ground.current.expect("active ground frame");
     let eligible = eligible
@@ -572,6 +576,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     let forward = intent.mode == MovementMode::Forward && intent.direction != Vec3::ZERO;
     let mut facing = current.facing;
     if let Some(owned) = controls
+        .turn
         .key_facing
         .as_ref()
         .filter(|_| mouse_heading.is_none())
@@ -581,7 +586,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         facing = mouse;
     } else if intent.preserve_facing || !forward {
         let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
-        let held = controls.turn_held.map_or(0., |(_, since)| {
+        let held = controls.turn.turn_held.map_or(0., |(_, since)| {
             now.saturating_duration_since(since).as_secs_f32() + 1. / TURN_STEPS_PER_SECOND
         });
         facing = (facing + intent.turn * ramped_turn(held - seconds.as_secs_f32(), held, cap))
@@ -728,7 +733,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             });
         if let Err(reason) = legal {
             controls.send_failed(reason);
-            controls.held = Some(Held::Refused);
+            controls.sample.held = Some(Held::Refused);
             return true;
         }
         if ordinary && !controls.ground.ordinary {
@@ -740,15 +745,15 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         }
         controls.ground.current = Some(frame);
         controls.ground.ordinary = ordinary;
-        controls.moving = forward || trial.velocity() != Vec3::ZERO;
-        controls.visual = None;
-        controls.preview = None;
-        controls.sample_pose = None;
-        controls.facing = (arc(heading, facing) != 0.).then_some(facing);
-        controls.released_turn = 0.;
-        controls.taps = TapBuffer::default();
-        controls.surface.pause();
-        controls.held = None;
+        controls.sample.moving = forward || trial.velocity() != Vec3::ZERO;
+        controls.display.visual = None;
+        controls.display.preview = None;
+        controls.display.sample_pose = None;
+        controls.turn.facing = (arc(heading, facing) != 0.).then_some(facing);
+        controls.turn.released_turn = 0.;
+        controls.sample.taps = TapBuffer::default();
+        controls.water.surface.pause();
+        controls.sample.held = None;
         return true;
     }
     if controls.ground.handback_ready(now) {
@@ -756,13 +761,13 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         let carrier = controls.ground.carrier();
         controls.ground.handback();
         if carrier.is_some() {
-            controls.boat = carrier;
+            controls.carrier.boat = carrier;
         }
         if let Some(admitted) = admitted {
             // This is an actual admitted creation time, never a fabricated
             // interval and never the time a delayed receipt arrived.
-            controls.last_accepted = admitted;
-            controls.last_sent = Some(admitted);
+            controls.sample.last_accepted = admitted;
+            controls.sample.last_sent = Some(admitted);
         }
         // No frozen interval becomes a catch-up sample. The existing cold
         // span is bounded by time since every queued native observation.
@@ -785,7 +790,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         frame.support = current.support;
         frame
     });
-    controls.held = Some(Held::Waiting);
+    controls.sample.held = Some(Held::Waiting);
     true
 }
 

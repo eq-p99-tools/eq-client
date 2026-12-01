@@ -30,7 +30,7 @@ struct Replay {
 }
 
 fn clock(app: &mut App, now: Instant) {
-    app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+    app.world_mut().resource_mut::<Controls>().test.now = Some(now);
     app.world_mut()
         .resource_mut::<crate::outbox::Outbox>()
         .set_test_time(now);
@@ -131,8 +131,8 @@ fn replay(input: Input, reply_delay: usize, base: Instant, catchup: bool) -> Rep
     let (mut app, requests, news) = timing_app();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.suppress_release_catchup = !catchup;
-        controls.backward_speed = Some(4.0);
+        controls.test.suppress_release_catchup = !catchup;
+        controls.granted.backward_speed = Some(4.0);
     }
     crate::keys::testing::bind(
         &mut app,
@@ -416,6 +416,7 @@ fn accepted_release_rollback_restores_translation_without_changing_the_rotation_
             let (mut app, requests, news) = timing_app();
             app.world_mut()
                 .resource_mut::<Controls>()
+                .test
                 .suppress_release_catchup = !enabled;
             let mut request = None;
             for frame in 0..=3 {
@@ -454,7 +455,7 @@ fn accepted_release_rollback_restores_translation_without_changing_the_rotation_
                 }
             }
             assert!(
-                app.world().resource::<Controls>().preview.is_none(),
+                app.world().resource::<Controls>().display.preview.is_none(),
                 "worker acceptance was not received"
             );
             assert_eq!(
@@ -505,6 +506,7 @@ fn a_timed_out_release_restores_authority_and_a_late_answer_is_not_replayed() {
         let (mut app, requests, news) = timing_app();
         app.world_mut()
             .resource_mut::<Controls>()
+            .test
             .suppress_release_catchup = !enabled;
         tick(&mut app, base, 0);
         let original = shown(&mut app).0;
@@ -626,10 +628,10 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
         );
         visual.elapsed = 0.05;
         visual.release_translation(true);
-        controls.visual = Some(visual);
-        controls.release_sample = true;
-        controls.restore_translation = true;
-        controls.last_accepted = base;
+        controls.display.visual = Some(visual);
+        controls.sample.release_sample = true;
+        controls.display.restore_translation = true;
+        controls.sample.last_accepted = base;
     }
     key(&mut app, KeyCode::KeyW, true);
     tick(&mut app, base, 12);
@@ -710,12 +712,14 @@ fn release_catchup_requires_owned_ground_input_without_a_lift_or_jump() {
                     .unwrap()
                     .focused = false;
             }
-            "lift" => app.world_mut().resource_mut::<Controls>().riding = Some((1, base, 3.0)),
-            "jump" => app.world_mut().resource_mut::<Controls>().jump = Some(base),
+            "lift" => {
+                app.world_mut().resource_mut::<Controls>().carrier.riding = Some((1, base, 3.0))
+            }
+            "jump" => app.world_mut().resource_mut::<Controls>().vertical.jump = Some(base),
             "airborne" => {
                 let mut airborne = AirborneController::default();
                 airborne.carry_from_water(1.0, Vec3::X, 0.0);
-                app.world_mut().resource_mut::<Controls>().airborne = Some(airborne);
+                app.world_mut().resource_mut::<Controls>().vertical.airborne = Some(airborne);
             }
             "no_body" => {
                 let world = app.world_mut();
@@ -763,6 +767,7 @@ fn release_playhead_timing_probe() {
                 let (mut app, requests, news) = timing_app();
                 app.world_mut()
                     .resource_mut::<Controls>()
+                    .test
                     .suppress_release_catchup = !enabled;
                 app.world_mut()
                     .resource_mut::<Time>()

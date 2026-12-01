@@ -121,9 +121,9 @@ pub(crate) struct CarrierFloor {
     )>,
 }
 
-#[derive(Resource)]
-#[allow(clippy::struct_excessive_bools)] // Independent movement states.
-pub(super) struct Controls {
+/// What the session grants: the speeds and rates, and a grant still
+/// coming into force.
+pub(super) struct GrantedControls {
     pub speed: Option<f32>,
     pub backward_speed: Option<f32>,
     pub walk_speed: Option<f32>,
@@ -145,6 +145,30 @@ pub(super) struct Controls {
     /// speeds above are still the lower of each across it (`grant`); it
     /// applies whole from the first span that starts after it arrived.
     straddle: Option<(Instant, eq_client_core::world::MotionGrant)>,
+}
+
+impl Default for GrantedControls {
+    fn default() -> Self {
+        Self {
+            speed: None,
+            backward_speed: None,
+            walk_speed: None,
+            strafe_speed: None,
+            strafe_walk_speed: None,
+            swim_backward_speed: None,
+            swim: None,
+            diagonal_rates: DiagonalRates::default(),
+            jump_factor: 1.0,
+            straddle: None,
+        }
+    }
+}
+
+/// What the player has chosen and may do: the pace, autorun, the posture
+/// last seen, a stun, and the movement options.
+#[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // Independent movement states.
+pub(super) struct ChoiceControls {
     pub walking: bool,
     /// Running forward by itself: on and off by the autorun key; a forward
     /// or back key or a posture change turns it off, while turning,
@@ -157,83 +181,45 @@ pub(super) struct Controls {
     posture: Option<eq_client_core::PostureState>,
     /// The world's count of the player's posture changes as last seen.
     posture_changes: u32,
-    pending: Option<Pending>,
-    pad: Option<pad::PendingPad>,
-    pad_landing: Option<Landing>,
-    pub last_accepted: Instant,
-    moving: bool,
-    /// Seconds of play the latest sample sent covers: the model shows it
-    /// over that long once the session accepts it.
-    sent_span: f32,
-    /// The lift the last sample sent stood on, that sample's stamp and the
-    /// height it put the model at: the next pass carries the feet by the
-    /// lift's own rise since then, and the model is drawn on the floor.
-    riding: Option<(u8, Instant, f32)>,
-    boat: Option<boats::Riding>,
-    /// A queued endpoint never becomes the next physics/display basis until
-    /// its exact movement result accepts it.
-    boat_pending: Option<(Instant, Option<boats::Riding>)>,
-    /// The last actual controller floor query, distinct from the accepted link.
-    carrier_floor: Option<CarrierFloor>,
-    visual_boat: Option<boats::DisplayFrame>,
+    /// Admission and revision last used to withdraw voluntary input.
+    stun_revision: Option<(u64, u64)>,
+    /// Emission permission, separate from actual held-key/autorun intent.
+    stunned: bool,
+    /// The actual stun also blocks jump and flight's voluntary height changes.
+    stun_active: bool,
+    /// Explicit departures; the session checks the same choices independently.
+    movement_options: eq_client_core::movement::MovementOptions,
+}
+
+/// The turn in hand: where the player faces, what the keys and the mouse
+/// have turned since the last sample, and how the last yaw sent was chosen.
+#[derive(Default)]
+pub(super) struct TurnControls {
     /// Actual frame-observed keyboard facing, independent of queued translation.
     key_facing: Option<key_turn::Facing>,
     restore_key_facing: bool,
-    #[cfg(test)]
-    suppress_key_facing: bool,
     sent_yaw: SentYaw,
-    boundary: BoundaryTracker,
-    placement: placement::Check,
-    taps: TapBuffer,
-    visual: Option<VisualMotion>,
-    /// Display-only history waiting for this sample's presentation segment.
-    sample_pose: Option<pose::Path>,
-    drawn_pose: Option<pose::Snapshot>,
-    /// A submitted, collision-checked dry-ground endpoint may be shown before
-    /// its local worker result. It never changes the observed world position.
-    preview: Option<Preview>,
-    /// A withdrawn preview must return to the current observed placement.
-    restore_preview: bool,
-    /// A transported server chase frame retires the previous mouse-display basis.
-    pub(super) server_chase_placed: bool,
-    /// Accepted catch-up restores translation alone on interruption. Rotation
-    /// keeps the existing playback and authority rules.
-    restore_translation: bool,
-    /// World-space placement prepared before input, applied when a root exists.
-    restored_translation: Option<Vec3>,
-    /// The latest submitted sample is an ordinary own ground step. Display
-    /// catch-up never grants movement or changes the sample's timing.
-    release_sample: bool,
-    /// Private timing probes compare the unchanged accepted-only path in the
-    /// same binary. This switch is absent from production builds.
-    #[cfg(test)]
-    suppress_submitted_preview: bool,
-    #[cfg(test)]
-    suppress_ground: bool,
-    #[cfg(test)]
-    test_melee: MeleeObservations,
-    #[cfg(test)]
-    sampling: TestSampling,
-    /// Deterministic elapsed time for command-equivalence fixtures only.
-    #[cfg(test)]
-    suppress_release_catchup: bool,
-    #[cfg(test)]
-    suppress_surface: bool,
-    /// Deterministic frame clock for the command-parity fixture only.
-    #[cfg(test)]
-    test_now: Option<Instant>,
+    /// Where the player faces while the heading sent still turns toward it;
+    /// None once the two match.
+    facing: Option<f32>,
+    /// Owned horizontal mouse input waiting for a movement sample, in heading units.
+    mouse_turn: f32,
+    /// Whether a turn key turns left (else right) and when it was first
+    /// held, which the turn ramp counts from; None while neither or both
+    /// are held.
+    turn_held: Option<(bool, Instant)>,
+    /// Turn completed between samples, retained after the key is released.
+    released_turn: f32,
+    /// Latest immediately displayed Titanium mouse heading awaiting a sample.
+    mouse_heading: Option<f32>,
+}
+
+/// Jumping, falling and headroom.
+#[derive(Default)]
+pub(super) struct VerticalControls {
     /// Vertical momentum, present only when the session accepts falls; without it,
     /// stepping off a ledge stops at the edge.
     pub airborne: Option<eq_client_core::movement::AirborneController>,
-    /// Both sides of the conversion, until the proposed entry is accepted.
-    water_entry_rollback: Option<WaterEntryRollback>,
-    shoreline: shoreline::Control,
-    surface: surface::Control,
-    surface_rollback: Option<SurfaceRollback>,
-    /// Why the movement guard refused the latest sample, until one is sent.
-    pub refused: Option<String>,
-    /// A script-owned proposal refused before it could step off an unsafe edge.
-    pub(crate) script_drop_refused: Option<(std::sync::Arc<()>, Instant, &'static str)>,
     /// When a jump was pressed since the last sample; only where falls are simulated.
     pub jump: Option<Instant>,
     /// When the latest jump started; it outlasts a reset, so a new
@@ -258,37 +244,21 @@ pub(super) struct Controls {
     /// The cost of a landing the session's queue had no room to tell; it
     /// goes before the next sample.
     unreported: Option<FallCost>,
-    /// Where the player faces while the heading sent still turns toward it;
-    /// None once the two match.
-    facing: Option<f32>,
-    /// Owned horizontal mouse input waiting for a movement sample, in heading units.
-    mouse_turn: f32,
-    /// Whether a turn key turns left (else right) and when it was first
-    /// held, which the turn ramp counts from; None while neither or both
-    /// are held.
-    turn_held: Option<(bool, Instant)>,
-    /// Turn completed between samples, retained after the key is released.
-    released_turn: f32,
-    /// Latest immediately displayed Titanium mouse heading awaiting a sample.
-    mouse_heading: Option<f32>,
-    /// What the samples sent lately asked of the controller and moved.
-    pub recent: RecentMotion,
-    /// The latest sample's request stamp, and when the session last answered
-    /// one; both outlast a reset, so a walk that stops can say how long ago.
-    pub last_sent: Option<Instant>,
-    pub last_answer: Option<Instant>,
-    /// Why the latest frame sent no sample; None when it sent one.
-    pub held: Option<Held>,
     /// The admission and the climb a step last told to the session
     /// (`ClimbReach`), so it goes again at each admission and whenever the
     /// body's climb changes.
     climb_sent: Option<(u64, f32)>,
-    /// Admission and revision last used to withdraw voluntary input.
-    stun_revision: Option<(u64, u64)>,
-    /// Emission permission, separate from actual held-key/autorun intent.
-    stunned: bool,
-    /// The actual stun also blocks jump and flight's voluntary height changes.
-    stun_active: bool,
+}
+
+/// The water: the surface, the shoreline, the wet body and the swim
+/// frames.
+#[derive(Default)]
+pub(super) struct WaterControls {
+    /// Both sides of the conversion, until the proposed entry is accepted.
+    water_entry_rollback: Option<WaterEntryRollback>,
+    shoreline: shoreline::Control,
+    surface: surface::Control,
+    surface_rollback: Option<SurfaceRollback>,
     /// When the last jump in water began its up stroke (read R39 B).
     water_jump: Option<Instant>,
     /// When the next surface hop may come (actor +0x6c, read R33b 3).
@@ -301,15 +271,152 @@ pub(super) struct Controls {
     /// Matched worker state and the actual physical call ledger.
     swim_owner: owned_swim::Owner,
     floor_swim: frame_swim::Control,
-    #[cfg(test)]
+}
+
+/// The lift or boat under the player.
+#[derive(Default)]
+pub(super) struct CarrierControls {
+    /// The lift the last sample sent stood on, that sample's stamp and the
+    /// height it put the model at: the next pass carries the feet by the
+    /// lift's own rise since then, and the model is drawn on the floor.
+    riding: Option<(u8, Instant, f32)>,
+    boat: Option<boats::Riding>,
+    /// A queued endpoint never becomes the next physics/display basis until
+    /// its exact movement result accepts it.
+    boat_pending: Option<(Instant, Option<boats::Riding>)>,
+    /// The last actual controller floor query, distinct from the accepted link.
+    carrier_floor: Option<CarrierFloor>,
+    visual_boat: Option<boats::DisplayFrame>,
+}
+
+/// The samples sent: the one that waits for its answer, when one was last
+/// sent and accepted, and why the latest frame sent none.
+pub(super) struct SampleControls {
+    pending: Option<Pending>,
+    pub last_accepted: Instant,
+    moving: bool,
+    /// Seconds of play the latest sample sent covers: the model shows it
+    /// over that long once the session accepts it.
+    sent_span: f32,
+    boundary: BoundaryTracker,
+    placement: placement::Check,
+    taps: TapBuffer,
+    /// The latest submitted sample is an ordinary own ground step. Display
+    /// catch-up never grants movement or changes the sample's timing.
+    release_sample: bool,
+    /// Why the movement guard refused the latest sample, until one is sent.
+    pub refused: Option<String>,
+    /// A script-owned proposal refused before it could step off an unsafe edge.
+    pub(crate) script_drop_refused: Option<(std::sync::Arc<()>, Instant, &'static str)>,
+    /// What the samples sent lately asked of the controller and moved.
+    pub recent: RecentMotion,
+    /// The latest sample's request stamp, and when the session last answered
+    /// one; both outlast a reset, so a walk that stops can say how long ago.
+    pub last_sent: Option<Instant>,
+    pub last_answer: Option<Instant>,
+    /// Why the latest frame sent no sample; None when it sent one.
+    pub held: Option<Held>,
+}
+
+impl Default for SampleControls {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            last_accepted: Instant::now(),
+            moving: false,
+            sent_span: 0.1,
+            boundary: BoundaryTracker::default(),
+            placement: placement::Check::default(),
+            taps: TapBuffer::default(),
+            release_sample: false,
+            refused: None,
+            script_drop_refused: None,
+            recent: RecentMotion::default(),
+            last_sent: None,
+            last_answer: None,
+            held: None,
+        }
+    }
+}
+
+/// What is drawn between samples: the playback, the poses, the preview,
+/// and what a withdrawn one restores.
+#[derive(Default)]
+pub(super) struct DisplayControls {
+    visual: Option<VisualMotion>,
+    /// Display-only history waiting for this sample's presentation segment.
+    sample_pose: Option<pose::Path>,
+    drawn_pose: Option<pose::Snapshot>,
+    /// A submitted, collision-checked dry-ground endpoint may be shown before
+    /// its local worker result. It never changes the observed world position.
+    preview: Option<Preview>,
+    /// A withdrawn preview must return to the current observed placement.
+    restore_preview: bool,
+    /// A transported server chase frame retires the previous mouse-display basis.
+    pub(super) server_chase_placed: bool,
+    /// Accepted catch-up restores translation alone on interruption. Rotation
+    /// keeps the existing playback and authority rules.
+    restore_translation: bool,
+    /// World-space placement prepared before input, applied when a root exists.
+    restored_translation: Option<Vec3>,
+}
+
+/// Switches and clocks that only tests set.
+#[cfg(test)]
+#[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // Independent movement states.
+pub(super) struct TestControls {
+    suppress_key_facing: bool,
+    /// Private timing probes compare the unchanged accepted-only path in the
+    /// same binary. This switch is absent from production builds.
+    suppress_submitted_preview: bool,
+    suppress_ground: bool,
+    melee: MeleeObservations,
+    sampling: TestSampling,
+    /// Deterministic elapsed time for command-equivalence fixtures only.
+    suppress_release_catchup: bool,
+    suppress_surface: bool,
+    /// Deterministic frame clock for the command-parity fixture only.
+    now: Option<Instant>,
     suppress_floor_swim: bool,
-    /// Explicit departures; the session checks the same choices independently.
-    movement_options: eq_client_core::movement::MovementOptions,
+}
+
+/// The movement system's state between frames, in groups by what each part
+/// serves.
+#[derive(Resource, Default)]
+pub(super) struct Controls {
+    /// What the session grants: the speeds and rates, and a grant still
+    /// coming into force.
+    pub granted: GrantedControls,
+    /// What the player has chosen and may do: the pace, autorun, the posture
+    /// last seen, a stun, and the movement options.
+    pub choices: ChoiceControls,
+    /// The turn in hand: where the player faces, what the keys and the mouse
+    /// have turned since the last sample, and how the last yaw sent was chosen.
+    turn: TurnControls,
+    /// Jumping, falling and headroom.
+    pub vertical: VerticalControls,
+    /// The water: the surface, the shoreline, the wet body and the swim
+    /// frames.
+    water: WaterControls,
+    /// The lift or boat under the player.
+    carrier: CarrierControls,
+    /// The samples sent: the one that waits for its answer, when one was last
+    /// sent and accepted, and why the latest frame sent none.
+    pub sample: SampleControls,
+    /// What is drawn between samples: the playback, the poses, the preview,
+    /// and what a withdrawn one restores.
+    pub(super) display: DisplayControls,
+    pad: Option<pad::PendingPad>,
+    pad_landing: Option<Landing>,
     /// The group member the player follows on foot (`/follow`).
     following: Option<follow::Following>,
     /// Opt-in melee positioning; every reset discards its target and approach.
     melee: melee::Assist,
     ground: ground::Control,
+    /// Switches and clocks that only tests set.
+    #[cfg(test)]
+    test: TestControls,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -370,109 +477,6 @@ pub(super) enum Held {
     PlacementBlocked,
     /// The session's queue refused the sample.
     Refused,
-}
-impl Default for Controls {
-    fn default() -> Self {
-        Self {
-            speed: None,
-            backward_speed: None,
-            walk_speed: None,
-            strafe_speed: None,
-            strafe_walk_speed: None,
-            swim_backward_speed: None,
-            swim: None,
-            diagonal_rates: DiagonalRates::default(),
-            jump_factor: 1.0,
-            straddle: None,
-            walking: false,
-            autorun: false,
-            posture: None,
-            posture_changes: 0,
-            pending: None,
-            pad: None,
-            pad_landing: None,
-            last_accepted: Instant::now(),
-            moving: false,
-            sent_span: 0.1,
-            riding: None,
-            boat: None,
-            boat_pending: None,
-            carrier_floor: None,
-            visual_boat: None,
-            key_facing: None,
-            restore_key_facing: false,
-            #[cfg(test)]
-            suppress_key_facing: false,
-            sent_yaw: SentYaw::Ordinary,
-            boundary: BoundaryTracker::default(),
-            placement: placement::Check::default(),
-            taps: TapBuffer::default(),
-            visual: None,
-            sample_pose: None,
-            drawn_pose: None,
-            preview: None,
-            restore_preview: false,
-            server_chase_placed: false,
-            restore_translation: false,
-            restored_translation: None,
-            release_sample: false,
-            #[cfg(test)]
-            suppress_submitted_preview: false,
-            #[cfg(test)]
-            suppress_ground: false,
-            #[cfg(test)]
-            test_melee: MeleeObservations::default(),
-            #[cfg(test)]
-            sampling: TestSampling::default(),
-            #[cfg(test)]
-            suppress_release_catchup: false,
-            #[cfg(test)]
-            suppress_surface: false,
-            #[cfg(test)]
-            test_now: None,
-            airborne: None,
-            water_entry_rollback: None,
-            shoreline: shoreline::Control::default(),
-            surface: surface::Control::default(),
-            surface_rollback: None,
-            refused: None,
-            script_drop_refused: None,
-            jump: None,
-            last_jump: None,
-            endurance_spent: None,
-            crouch: None,
-            quiet_crouch: false,
-            headroom: headroom::State::default(),
-            headroom_refused: false,
-            headroom_retry: false,
-            unreported: None,
-            facing: None,
-            mouse_turn: 0.0,
-            turn_held: None,
-            released_turn: 0.0,
-            mouse_heading: None,
-            recent: RecentMotion::default(),
-            last_sent: None,
-            last_answer: None,
-            held: None,
-            climb_sent: None,
-            stun_revision: None,
-            stunned: false,
-            stun_active: false,
-            water_jump: None,
-            surface_hop: None,
-            surface_hop_applied: None,
-            wet: eq_client_core::movement::water::WetVelocity::default(),
-            swim_owner: owned_swim::Owner::default(),
-            floor_swim: frame_swim::Control::default(),
-            #[cfg(test)]
-            suppress_floor_swim: false,
-            movement_options: eq_client_core::movement::MovementOptions::default(),
-            following: None,
-            melee: melee::Assist::default(),
-            ground: ground::Control::default(),
-        }
-    }
 }
 
 /// The level displacement each sample sent over the last second asked of the
@@ -557,14 +561,14 @@ impl Controls {
     fn melee_input(&self, side: f32) -> melee::OrbitInput {
         melee::OrbitInput {
             side,
-            strafe: if self.walking {
-                self.strafe_walk_speed.or(self.strafe_speed)
+            strafe: if self.choices.walking {
+                self.granted.strafe_walk_speed.or(self.granted.strafe_speed)
             } else {
-                self.strafe_speed
+                self.granted.strafe_speed
             }
             .unwrap_or(0.)
-            .min(self.speed.unwrap_or(0.).max(0.)),
-            walking: self.walking,
+            .min(self.granted.speed.unwrap_or(0.).max(0.)),
+            walking: self.choices.walking,
             ..Default::default()
         }
     }
@@ -603,36 +607,37 @@ impl Controls {
     )]
     fn now(&self) -> Instant {
         #[cfg(test)]
-        if let Some(now) = self.test_now {
+        if let Some(now) = self.test.now {
             return now;
         }
         Instant::now()
     }
 
     fn has_translation_playhead(&self) -> bool {
-        self.visual
+        self.display
+            .visual
             .as_ref()
             .is_some_and(|visual| visual.translation.is_some())
     }
 
     fn refuse_key_facing(&mut self) {
-        if self.key_facing.take().is_some() {
-            self.restore_key_facing = true;
-            self.released_turn = 0.;
-            self.facing = None;
+        if self.turn.key_facing.take().is_some() {
+            self.turn.restore_key_facing = true;
+            self.turn.released_turn = 0.;
+            self.turn.facing = None;
         }
     }
 
     fn yield_key_facing(&mut self, drawn: Transform) {
-        if self.key_facing.take().is_some() {
+        if self.turn.key_facing.take().is_some() {
             // A new orientation owner starts from the actual drawn yaw;
             // old keyboard samples must not resume their heading playback.
             // During keyboard ownership the queue is left untouched so
             // translation's existing compatibility checks stay intact.
-            let rotation = self.visual_boat.map_or(drawn.rotation, |frame| {
+            let rotation = self.carrier.visual_boat.map_or(drawn.rotation, |frame| {
                 boats::to_local(frame.pose, drawn).rotation
             });
-            if let Some(visual) = self.visual.as_mut() {
+            if let Some(visual) = self.display.visual.as_mut() {
                 visual.face(rotation);
             }
         }
@@ -649,17 +654,17 @@ impl Controls {
         position: eq_client_core::WorldPosition,
     ) {
         #[cfg(test)]
-        if self.suppress_submitted_preview {
+        if self.test.suppress_submitted_preview {
             return;
         }
         let Some(session_id) = session_id else { return };
         // Only a matching worker result can retire the immediately shown
         // mouse heading. Doing so while queuing a preview restores old yaw.
-        let mouse_heading = self.mouse_heading;
-        let pose = self.sample_pose.take();
-        self.display_in_frame(from, position, self.facing, pose);
-        self.mouse_heading = mouse_heading;
-        self.preview = Some(Preview {
+        let mouse_heading = self.turn.mouse_heading;
+        let pose = self.display.sample_pose.take();
+        self.display_in_frame(from, position, self.turn.facing, pose);
+        self.turn.mouse_heading = mouse_heading;
+        self.display.preview = Some(Preview {
             session_id,
             created,
             position,
@@ -676,7 +681,7 @@ impl Controls {
         position: eq_client_core::WorldPosition,
         refused: bool,
     ) -> bool {
-        let changed = self.preview.is_some_and(|preview| {
+        let changed = self.display.preview.is_some_and(|preview| {
             Some(preview.session_id) == session_id
                 && preview.created == created
                 && preview.position != position
@@ -687,42 +692,44 @@ impl Controls {
             self.refuse_key_facing();
         }
         let Some(preview) = self
+            .display
             .preview
             .filter(|preview| Some(preview.session_id) == session_id && preview.created == created)
         else {
             return false;
         };
-        self.preview = None;
+        self.display.preview = None;
         // A local translation refusal never withdraws the player's mouse
         // orientation. Only its matching accepted heading retires that
         // preview; a genuine server placement still resets the controls.
         if !refused
             && self
+                .turn
                 .mouse_heading
                 .is_some_and(|heading| arc(heading, position.heading) == 0.0)
         {
-            self.mouse_heading = None;
+            self.turn.mouse_heading = None;
         }
         if refused || preview.position != position {
-            self.visual = Some(VisualMotion::at(position));
-            self.drawn_pose = None;
-            self.sample_pose = None;
+            self.display.visual = Some(VisualMotion::at(position));
+            self.display.drawn_pose = None;
+            self.display.sample_pose = None;
         }
         true
     }
 
     fn restore_observed_preview(&mut self, world: &ClientWorld) {
-        if std::mem::take(&mut self.restore_preview) {
-            self.preview = None;
-            self.visual = world
+        if std::mem::take(&mut self.display.restore_preview) {
+            self.display.preview = None;
+            self.display.visual = world
                 .player()
                 .map(|player| VisualMotion::at(player.position));
         }
     }
 
     fn translation_basis(&self, position: Vec3) -> Vec3 {
-        self.visual_boat.map_or(position, |frame| {
-            if let Some(riding) = self.boat.filter(|riding| {
+        self.carrier.visual_boat.map_or(position, |frame| {
+            if let Some(riding) = self.carrier.boat.filter(|riding| {
                 riding.sample.spawn_id == frame.sample.spawn_id
                     && riding.sample.incarnation == frame.sample.incarnation
             }) {
@@ -736,14 +743,14 @@ impl Controls {
     }
 
     fn prepare_translation_restore(&mut self, world: &ClientWorld) {
-        if self.restore_translation
+        if self.display.restore_translation
             && let Some(player) = world.player()
         {
             let position = Vec3::from_array(eq_client_core::render_position(player.position));
             let basis = self.translation_basis(position);
-            self.restore_translation = false;
-            self.restored_translation = Some(position);
-            if let Some(visual) = self.visual.as_mut() {
+            self.display.restore_translation = false;
+            self.display.restored_translation = Some(position);
+            if let Some(visual) = self.display.visual.as_mut() {
                 // Clear the interrupted path before input can append a fresh
                 // legal step. Present must not discard that step a second time.
                 visual.translation = Some(translation::Playhead::at(basis));
@@ -752,7 +759,7 @@ impl Controls {
     }
 
     fn apply_translation_restore(&mut self, transform: &mut Transform) {
-        if let Some(position) = self.restored_translation.take() {
+        if let Some(position) = self.display.restored_translation.take() {
             transform.translation = position;
         }
     }
@@ -763,17 +770,18 @@ impl Controls {
         transform: &mut Transform,
     ) -> Option<bool> {
         let now = self.now();
-        let carrier = self.visual_boat;
-        let keyboard = self.key_facing.as_mut().map(|facing| {
+        let carrier = self.carrier.visual_boat;
+        let keyboard = self.turn.key_facing.as_mut().map(|facing| {
             facing.carry(carrier);
             (facing.heading, facing.follow)
         });
         let heading = if let Some((heading, _)) = keyboard {
-            self.restore_key_facing = false;
+            self.turn.restore_key_facing = false;
             Some(heading)
-        } else if std::mem::take(&mut self.restore_key_facing) {
+        } else if std::mem::take(&mut self.turn.restore_key_facing) {
             world.player().map(|player| {
-                self.boat
+                self.carrier
+                    .boat
                     .and_then(|riding| riding.carried(world.carriers(), now))
                     .map_or(player.position.heading, |riding| riding.position.heading)
             })
@@ -787,7 +795,7 @@ impl Controls {
                 let rotation = carrier.map_or(transform.rotation, |frame| {
                     boats::to_local(frame.pose, *transform).rotation
                 });
-                if let Some(visual) = self.visual.as_mut() {
+                if let Some(visual) = self.display.visual.as_mut() {
                     visual.face(rotation);
                 }
             }
@@ -796,16 +804,16 @@ impl Controls {
     }
 
     fn advance_display(&mut self, seconds: f32, transform: &mut Transform) -> bool {
-        let Some(visual) = self.visual.as_mut() else {
+        let Some(visual) = self.display.visual.as_mut() else {
             return false;
         };
         visual.advance(seconds, transform);
         let follow_heading = visual.follow_heading;
         let pose = visual.drawn_pose();
         if visual.finished() {
-            self.visual = None;
+            self.display.visual = None;
         }
-        self.drawn_pose = pose;
+        self.display.drawn_pose = pose;
         follow_heading
     }
 
@@ -824,8 +832,12 @@ impl Controls {
     /// turn in the sample's span is the player facing a new way at once, so
     /// it shows at once while the positions still play.
     pub fn display_sample(&mut self, from: Transform, position: eq_client_core::WorldPosition) {
-        let pose = self.sample_pose.take().filter(|_| self.refused.is_none());
-        self.display_in_frame(from, position, self.facing, pose);
+        let pose = self
+            .display
+            .sample_pose
+            .take()
+            .filter(|_| self.sample.refused.is_none());
+        self.display_in_frame(from, position, self.turn.facing, pose);
     }
 
     /// Plays accepted rider motion in the boat frame; carry is applied only
@@ -837,29 +849,32 @@ impl Controls {
         carriers: &eq_client_core::movement::Carriers,
     ) {
         let now = self.now();
-        let carried = self.boat.and_then(|riding| {
+        let carried = self.carrier.boat.and_then(|riding| {
             riding
                 .carried(carriers, now)
                 .map(|carried| (riding, carried))
         });
-        if let Some(frame) = self.visual_boat
+        if let Some(frame) = self.carrier.visual_boat
             && carried.is_none_or(|(_, riding)| {
                 riding.sample.spawn_id != frame.sample.spawn_id
                     || riding.sample.incarnation != frame.sample.incarnation
             })
         {
-            if let Some(visual) = self.visual.as_mut() {
+            if let Some(visual) = self.display.visual.as_mut() {
                 visual.map(|transform| boats::to_world(frame.pose, transform));
             }
-            self.visual_boat = None;
+            self.carrier.visual_boat = None;
         }
         if let Some((riding, carried)) = carried {
-            if self.visual_boat.is_none()
-                && let Some(visual) = self.visual.as_mut()
+            if self.carrier.visual_boat.is_none()
+                && let Some(visual) = self.display.visual.as_mut()
             {
                 visual.map(|transform| boats::to_local(carried.pose, transform));
             }
-            let drawn_pose = self.visual_boat.map_or(carried.pose, |frame| frame.pose);
+            let drawn_pose = self
+                .carrier
+                .visual_boat
+                .map_or(carried.pose, |frame| frame.pose);
             let from = Transform {
                 // The drawn root still belongs to the last displayed frame.
                 // Converting its position with the newer sample's pose invents
@@ -870,9 +885,10 @@ impl Controls {
             };
             let local = eq_client_core::movement::carrier_local(riding.pose, position);
             let facing = self
+                .turn
                 .facing
                 .map(|heading| (heading - carried.pose.heading).rem_euclid(512.0));
-            self.visual_boat = Some(boats::DisplayFrame {
+            self.carrier.visual_boat = Some(boats::DisplayFrame {
                 sample: carried.sample,
                 pose: carried.pose,
             });
@@ -889,14 +905,15 @@ impl Controls {
         facing: Option<f32>,
         pose: Option<pose::Path>,
     ) {
-        if let Some(position) = self.restored_translation {
+        if let Some(position) = self.display.restored_translation {
             from.translation = self.translation_basis(position);
         }
         if self
+            .turn
             .mouse_heading
             .is_some_and(|heading| arc(heading, position.heading) == 0.0)
         {
-            self.mouse_heading = None;
+            self.turn.mouse_heading = None;
         }
         let rotation = Quat::from_rotation_y(eq_client_core::render_heading(
             facing.unwrap_or(position.heading),
@@ -905,18 +922,19 @@ impl Controls {
             position,
         )))
         .with_rotation(rotation);
-        let span = self.sent_span;
+        let span = self.sample.sent_span;
         // Measured from the facing the last sample asked for, which the
         // model shows once that sample has played: a turn key's sample can
         // arrive before then.
         let asked = self
+            .display
             .visual
             .as_ref()
             .map_or(from.rotation, |visual| visual.last().rotation);
         let limit = TURN_RATE * span / 512.0 * std::f32::consts::TAU;
         // A turn key turns at most the limit in a span; the 1% margin keeps
         // rounding in the angle between two rotations from making that a snap.
-        let snap = match self.sent_yaw {
+        let snap = match self.turn.sent_yaw {
             SentYaw::Ordinary | SentYaw::KeyboardRate => {
                 asked.angle_between(rotation) > limit * 1.01
             }
@@ -927,10 +945,15 @@ impl Controls {
             to,
             span,
             snap,
-            follow_heading: self.sent_yaw != SentYaw::Ordinary,
+            follow_heading: self.turn.sent_yaw != SentYaw::Ordinary,
             pose,
         };
-        match self.visual.as_mut().filter(|visual| !visual.finished()) {
+        match self
+            .display
+            .visual
+            .as_mut()
+            .filter(|visual| !visual.finished())
+        {
             Some(visual) => {
                 // A new way shows at once, though the samples before it are
                 // still playing their positions.
@@ -942,7 +965,7 @@ impl Controls {
                 }
                 visual.queue.push_back(segment);
             }
-            None => self.visual = Some(VisualMotion::start(from, segment)),
+            None => self.display.visual = Some(VisualMotion::start(from, segment)),
         }
     }
     /// Selects a granted locomotion mode without modifying its timing budget.
@@ -955,7 +978,7 @@ impl Controls {
         (yaw, heading): (f32, f32),
         look: Option<&MouseLook>,
     ) -> MotionInput {
-        let focused = focused && !self.stunned;
+        let focused = focused && !self.choices.stunned;
         let looking = look.filter(|look| focused && look.held);
         let looking_ahead = looking.is_some_and(|look| look.left);
         // A complete tap can arrive between render frames. Preserve its press edge
@@ -971,16 +994,20 @@ impl Controls {
         };
         let mut intent = movement_input(
             held,
-            (focused, looking_ahead, self.autorun && !self.stunned),
+            (
+                focused,
+                looking_ahead,
+                self.choices.autorun && !self.choices.stunned,
+            ),
             yaw,
             heading,
-            self.speed.unwrap_or(0.0),
-            self.backward_speed,
+            self.granted.speed.unwrap_or(0.0),
+            self.granted.backward_speed,
             turn,
         );
-        if self.walking && intent.mode == MovementMode::Forward {
+        if self.choices.walking && intent.mode == MovementMode::Forward {
             intent.mode = MovementMode::Walk;
-            intent.speed = self.walk_speed.unwrap_or(0.0);
+            intent.speed = self.granted.walk_speed.unwrap_or(0.0);
         }
         // Only physical turn bindings change meaning while looking.
         let sideways = |replace_turn| {
@@ -990,18 +1017,19 @@ impl Controls {
                 - f32::from(strafing(Act::StrafeLeft, Act::TurnLeft))
         };
         let diagonal_available =
-            self.diagonal_rates.run.is_some() || self.diagonal_rates.walk.is_some();
+            self.granted.diagonal_rates.run.is_some() || self.granted.diagonal_rates.walk.is_some();
         if diagonal_available
             && focused
             && turn == 0.0
-            && !self.movement_options.fly
-            && !self.stun_active
+            && !self.choices.movement_options.fly
+            && !self.choices.stun_active
         {
             intent.diagonal =
                 self.diagonal(&intent, heading, looking_ahead, sideways(looking.is_some()));
         }
         // Retain the existing cardinal choice as the collision/fall fallback.
-        let sideways = sideways(looking.is_some() && (!looking_ahead || self.movement_options.fly));
+        let sideways =
+            sideways(looking.is_some() && (!looking_ahead || self.choices.movement_options.fly));
         let (ahead, behind) = (held.held(Act::Forward), held.held(Act::Back));
         let longitudinal_key = if diagonal_available {
             ahead != behind
@@ -1011,16 +1039,16 @@ impl Controls {
         if focused && sideways != 0.0 {
             let radians = eq_client_core::render_heading(heading);
             let right = Vec3::new(radians.sin(), 0.0, radians.cos()).cross(Vec3::Y) * sideways;
-            let strafe = self.strafe_speed.map(|rate| {
-                if self.walking {
-                    self.strafe_walk_speed.unwrap_or(rate)
+            let strafe = self.granted.strafe_speed.map(|rate| {
+                if self.choices.walking {
+                    self.granted.strafe_walk_speed.unwrap_or(rate)
                 } else {
                     rate
                 }
             });
-            if self.movement_options.fly
+            if self.choices.movement_options.fly
                 && intent.direction != Vec3::ZERO
-                && (longitudinal_key || looking_ahead || self.autorun)
+                && (longitudinal_key || looking_ahead || self.choices.autorun)
             {
                 if let Some(diagonal) = self.diagonal(&intent, heading, looking_ahead, sideways) {
                     intent.direction = diagonal.velocity / diagonal.longitudinal;
@@ -1032,8 +1060,11 @@ impl Controls {
             } else if !longitudinal_key {
                 intent.preserve_facing = true;
                 if let Some(rate) = strafe {
-                    intent.mode =
-                        MovementMode::Strafe(if self.walking { Pace::Walk } else { Pace::Run });
+                    intent.mode = MovementMode::Strafe(if self.choices.walking {
+                        Pace::Walk
+                    } else {
+                        Pace::Run
+                    });
                     intent.speed = rate;
                     intent.direction = right;
                 } else {
@@ -1043,13 +1074,13 @@ impl Controls {
             }
         }
         let run_factor = if intent.mode == MovementMode::Forward {
-            self.movement_options.run_speed_multiplier.factor()
+            self.choices.movement_options.run_speed_multiplier.factor()
         } else {
             1.0
         };
         intent.speed *= run_factor;
-        if self.movement_options.fly && focused {
-            intent.direction.y = if self.stun_active {
+        if self.choices.movement_options.fly && focused {
+            intent.direction.y = if self.choices.stun_active {
                 0.0
             } else {
                 held.axis(Act::Duck, Act::Jump)
@@ -1084,7 +1115,7 @@ impl Controls {
             MovementMode::Forward => DiagonalAlong::Run,
             MovementMode::Walk => DiagonalAlong::Walk,
             MovementMode::Backward => DiagonalAlong::Backward {
-                walking: self.walking,
+                walking: self.choices.walking,
             },
             _ => return None,
         };
@@ -1094,9 +1125,9 @@ impl Controls {
             StrafeSide::Right
         };
         let request = GroundedDiagonal { along, side };
-        let lateral = self.diagonal_rates.for_mode(request)?;
+        let lateral = self.granted.diagonal_rates.for_mode(request)?;
         let longitudinal = if along == DiagonalAlong::Run {
-            intent.speed * self.movement_options.run_speed_multiplier.factor()
+            intent.speed * self.choices.movement_options.run_speed_multiplier.factor()
         } else {
             intent.speed
         };
@@ -1111,13 +1142,13 @@ impl Controls {
     /// Whether autorun is latched, for tests elsewhere in the crate.
     #[cfg(test)]
     pub(crate) const fn autorun(&self) -> bool {
-        self.autorun
+        self.choices.autorun
     }
 
     /// Latches autorun, for tests elsewhere in the crate.
     #[cfg(test)]
     pub(crate) const fn set_autorun(&mut self, on: bool) {
-        self.autorun = on;
+        self.choices.autorun = on;
     }
 
     /// Starts motion afresh, as an admission, a zone or a server's
@@ -1132,47 +1163,67 @@ impl Controls {
     /// R26; 0x4a861d), and a grant or a server's move that keeps it restores
     /// it around the call.
     pub fn reset(&mut self, speed: Option<f32>) {
-        self.shoreline.reset();
+        self.water.shoreline.reset();
         let mut ground = std::mem::take(&mut self.ground);
         let native = ground.active();
         ground.retire();
-        let restore_preview = self.restore_preview || self.preview.is_some() || native;
-        let restore_translation = self.restore_translation
-            || self.restored_translation.is_some()
+        let restore_preview =
+            self.display.restore_preview || self.display.preview.is_some() || native;
+        let restore_translation = self.display.restore_translation
+            || self.display.restored_translation.is_some()
             || self.has_translation_playhead()
             || native;
         *self = Self {
-            speed,
-            restore_preview,
-            server_chase_placed: self.server_chase_placed,
-            restore_translation,
-            last_sent: self.last_sent,
-            last_answer: self.last_answer,
-            last_jump: self.last_jump,
-            shoreline: std::mem::take(&mut self.shoreline),
-            walking: self.walking,
-            placement: self.placement,
-            stun_revision: self.stun_revision,
+            granted: GrantedControls {
+                speed,
+                ..GrantedControls::default()
+            },
+            display: DisplayControls {
+                restore_preview,
+                server_chase_placed: self.display.server_chase_placed,
+                restore_translation,
+                ..DisplayControls::default()
+            },
+            sample: SampleControls {
+                last_sent: self.sample.last_sent,
+                last_answer: self.sample.last_answer,
+                placement: self.sample.placement,
+                // A grant or correction resets prediction, but the same
+                // worker can still consume a move that was already queued.
+                pending: self
+                    .sample
+                    .pending
+                    .filter(|pending| pending.kind == PendingKind::Move),
+                #[cfg(test)]
+                last_accepted: self.now(),
+                ..SampleControls::default()
+            },
+            vertical: VerticalControls {
+                last_jump: self.vertical.last_jump,
+                ..VerticalControls::default()
+            },
+            water: WaterControls {
+                shoreline: std::mem::take(&mut self.water.shoreline),
+                ..WaterControls::default()
+            },
+            choices: ChoiceControls {
+                walking: self.choices.walking,
+                stun_revision: self.choices.stun_revision,
+                movement_options: self.choices.movement_options,
+                ..ChoiceControls::default()
+            },
             // A correction or a server's move keeps following, which then
             // ends by its own rules; a new admission ends it in `input`.
             following: self.following.take(),
             ground,
-            movement_options: self.movement_options,
-            // A grant or correction resets prediction, but the same worker
-            // can still consume a move that was already queued.
-            pending: self
-                .pending
-                .filter(|pending| pending.kind == PendingKind::Move),
             #[cfg(test)]
-            suppress_release_catchup: self.suppress_release_catchup,
-            #[cfg(test)]
-            suppress_surface: self.suppress_surface,
-            #[cfg(test)]
-            suppress_floor_swim: self.suppress_floor_swim,
-            #[cfg(test)]
-            test_now: self.test_now,
-            #[cfg(test)]
-            last_accepted: self.now(),
+            test: TestControls {
+                suppress_release_catchup: self.test.suppress_release_catchup,
+                suppress_surface: self.test.suppress_surface,
+                suppress_floor_swim: self.test.suppress_floor_swim,
+                now: self.test.now,
+                ..TestControls::default()
+            },
             ..Self::default()
         };
     }
@@ -1182,8 +1233,8 @@ impl Controls {
     /// warp touches no input (read R18, 0x48aaa6).
     pub(super) fn same_zone_landed(&mut self) {
         self.rebase();
-        self.pending = None;
-        self.placement = placement::Check::default();
+        self.sample.pending = None;
+        self.sample.placement = placement::Check::default();
     }
 
     /// A local pad assigns the origin but leaves the actual velocities in
@@ -1192,11 +1243,11 @@ impl Controls {
     /// [R] This move also keeps fall-start (actor +0x4c); landing at
     /// 0x48b6c5 clears it. A below-soles first step keeps the old peak (H2).
     pub(super) fn local_pad_landed(&mut self) {
-        let airborne = self.airborne.take();
-        let wet = self.wet;
+        let airborne = self.vertical.airborne.take();
+        let wet = self.water.wet;
         self.same_zone_landed();
-        self.airborne = airborne;
-        self.wet = wet;
+        self.vertical.airborne = airborne;
+        self.water.wet = wet;
     }
 
     /// A control transition never revokes calibrated speed or existing
@@ -1206,89 +1257,91 @@ impl Controls {
     /// permission is blocked; fresh samples may resume after expiry.
     fn observe_stun(&mut self, world: &ClientWorld) -> bool {
         let revision = world.session_id().zip(world.stun_revision());
-        let changed = revision != self.stun_revision;
-        self.stun_revision = revision;
+        let changed = revision != self.choices.stun_revision;
+        self.choices.stun_revision = revision;
         let stunned = world.is_stunned();
-        self.stun_active = stunned;
-        self.stunned = stunned && !self.movement_options.walk_while_stunned;
+        self.choices.stun_active = stunned;
+        self.choices.stunned = stunned && !self.choices.movement_options.walk_while_stunned;
         if stunned || (changed && revision.is_some()) {
-            self.restore_key_facing |= self.key_facing.take().is_some();
-            self.shoreline.reset();
-            self.taps = TapBuffer::default();
-            self.jump = None;
-            self.crouch = None;
-            self.facing = None;
-            self.mouse_turn = 0.0;
-            self.turn_held = None;
-            self.released_turn = 0.0;
-            self.mouse_heading = None;
+            self.turn.restore_key_facing |= self.turn.key_facing.take().is_some();
+            self.water.shoreline.reset();
+            self.sample.taps = TapBuffer::default();
+            self.vertical.jump = None;
+            self.vertical.crouch = None;
+            self.turn.facing = None;
+            self.turn.mouse_turn = 0.0;
+            self.turn.turn_held = None;
+            self.turn.released_turn = 0.0;
+            self.turn.mouse_heading = None;
         }
         if changed && revision.is_some() {
-            self.moving = false;
-            self.restore_preview |= self.ground.active();
-            self.restore_translation |= self.has_translation_playhead() || self.ground.active();
+            self.sample.moving = false;
+            self.display.restore_preview |= self.ground.active();
+            self.display.restore_translation |=
+                self.has_translation_playhead() || self.ground.active();
             self.ground.retire();
-            self.restore_preview |= self.preview.take().is_some();
+            self.display.restore_preview |= self.display.preview.take().is_some();
         }
-        self.stunned
+        self.choices.stunned
     }
 
     /// A permission change cannot bank displacement or carry a jump/fall into flight.
     fn choose_movement(&mut self, options: eq_client_core::movement::MovementOptions) {
-        let previous = std::mem::replace(&mut self.movement_options, options);
+        let previous = std::mem::replace(&mut self.choices.movement_options, options);
         if previous.same_permissions(options) {
             return;
         }
-        self.restore_key_facing |= self.key_facing.take().is_some();
-        self.restore_preview |= self.ground.active();
-        self.restore_translation |= self.has_translation_playhead() || self.ground.active();
+        self.turn.restore_key_facing |= self.turn.key_facing.take().is_some();
+        self.display.restore_preview |= self.ground.active();
+        self.display.restore_translation |= self.has_translation_playhead() || self.ground.active();
         self.ground.retire();
-        self.restore_preview |= self.preview.take().is_some();
-        self.shoreline.reset();
+        self.display.restore_preview |= self.display.preview.take().is_some();
+        self.water.shoreline.reset();
         if previous.fly != options.fly {
-            self.airborne = self
+            self.vertical.airborne = self
+                .vertical
                 .airborne
                 .as_ref()
                 .map(|_| AirborneController::default());
             self.clear_poses();
         }
-        self.taps = TapBuffer::default();
-        self.jump = None;
-        self.crouch = None;
-        self.facing = None;
-        self.mouse_turn = 0.0;
-        self.turn_held = None;
-        self.released_turn = 0.0;
-        self.mouse_heading = None;
-        self.moving = false;
+        self.sample.taps = TapBuffer::default();
+        self.vertical.jump = None;
+        self.vertical.crouch = None;
+        self.turn.facing = None;
+        self.turn.mouse_turn = 0.0;
+        self.turn.turn_held = None;
+        self.turn.released_turn = 0.0;
+        self.turn.mouse_heading = None;
+        self.sample.moving = false;
         // The session schedules its paced stop when the permission changes.
         // Resume with a fresh local sample window.
-        self.last_accepted = self.now();
+        self.sample.last_accepted = self.now();
     }
 
     /// Stops prediction without revoking the session's calibration. A pending
     /// proposal still owns the movement slot until its result or its admission ends.
     fn pause_prediction(&mut self) {
-        self.restore_key_facing |= self.key_facing.take().is_some();
+        self.turn.restore_key_facing |= self.turn.key_facing.take().is_some();
         self.restore_surface_trial();
-        self.surface.pause();
-        self.restore_preview |= self.ground.active();
-        self.restore_translation |= self.has_translation_playhead() || self.ground.active();
+        self.water.surface.pause();
+        self.display.restore_preview |= self.ground.active();
+        self.display.restore_translation |= self.has_translation_playhead() || self.ground.active();
         self.ground.retire();
-        self.restore_preview |= self.preview.take().is_some();
-        self.shoreline.reset();
-        self.moving = false;
-        self.visual = None;
+        self.display.restore_preview |= self.display.preview.take().is_some();
+        self.water.shoreline.reset();
+        self.sample.moving = false;
+        self.display.visual = None;
         self.clear_poses();
-        self.taps = TapBuffer::default();
-        self.jump = None;
-        self.mouse_turn = 0.0;
-        self.turn_held = None;
-        self.released_turn = 0.0;
-        if self.crouch == Some(Crouch::Over) {
-            self.crouch = None;
+        self.sample.taps = TapBuffer::default();
+        self.vertical.jump = None;
+        self.turn.mouse_turn = 0.0;
+        self.turn.turn_held = None;
+        self.turn.released_turn = 0.0;
+        if self.vertical.crouch == Some(Crouch::Over) {
+            self.vertical.crouch = None;
         }
-        self.last_accepted = self.now();
+        self.sample.last_accepted = self.now();
     }
 
     /// A full queue sent nothing and can be retried with a fresh bounded sample.
@@ -1303,12 +1356,12 @@ impl Controls {
     }
 
     fn restore_surface_trial(&mut self) {
-        if let Some(before) = self.surface_rollback.take() {
-            self.wet = before.wet;
-            self.airborne = before.airborne;
-            self.surface_hop = before.hop;
-            self.surface_hop_applied = before.hop_applied;
-            self.water_jump = before.water_jump;
+        if let Some(before) = self.water.surface_rollback.take() {
+            self.water.wet = before.wet;
+            self.vertical.airborne = before.airborne;
+            self.water.surface_hop = before.hop;
+            self.water.surface_hop_applied = before.hop_applied;
+            self.water.water_jump = before.water_jump;
         }
     }
     /// Continuous motion covers the time since the previous sample went
@@ -1317,14 +1370,14 @@ impl Controls {
     /// becomes a jump.
     fn span(&self, elapsed: Duration) -> f32 {
         #[cfg(test)]
-        if let Some(span) = self.sampling.span {
+        if let Some(span) = self.test.sampling.span {
             return span;
         }
         elapsed.as_secs_f32().min(self.span_limit().as_secs_f32())
     }
 
     fn span_limit(&self) -> Duration {
-        if self.moving && !self.ground.cold_handback {
+        if self.sample.moving && !self.ground.cold_handback {
             MAX_CYCLE_DURATION
         } else {
             START_CYCLE_DURATION
@@ -1346,8 +1399,8 @@ impl Controls {
         root: eq_client_core::RootRules,
     ) {
         if self.ground.active() {
-            self.restore_translation = true;
-            self.restore_preview = true;
+            self.display.restore_translation = true;
+            self.display.restore_preview = true;
             self.ground.retire();
         }
         // Rooted is granted too, at no speed: the program zeroes the speed
@@ -1356,8 +1409,9 @@ impl Controls {
         let granted =
             |speed: Option<f32>| speed.is_some_and(|value| value.is_finite() && value >= 0.0);
         let rooted = |speed: Option<f32>| speed == Some(0.0);
-        if granted(self.speed) && granted(grant.units_per_second) {
+        if granted(self.granted.speed) && granted(grant.units_per_second) {
             let latest = self
+                .granted
                 .straddle
                 .map_or_else(|| self.speeds(), |(_, latest)| latest);
             // Titanium keeps the autorun latch through a root, so the player
@@ -1367,7 +1421,7 @@ impl Controls {
                 && !rooted(latest.units_per_second)
                 && !root.keeps_autorun
             {
-                self.autorun = false;
+                self.choices.autorun = false;
             }
             // The session bounds the sample under way span by span: the
             // earlier speeds up to the change, these after. The client
@@ -1379,44 +1433,47 @@ impl Controls {
             self.set_speeds(lower);
             // On the controller's clock, which a span's start is measured
             // on (`settle`).
-            self.straddle = Some((self.now(), grant));
-            if let (Some(airborne), Some(speed)) = (self.airborne.as_mut(), lower.units_per_second)
+            self.granted.straddle = Some((self.now(), grant));
+            if let (Some(airborne), Some(speed)) =
+                (self.vertical.airborne.as_mut(), lower.units_per_second)
             {
                 airborne.limit_drift(speed);
             }
             if !grant.falls {
-                self.airborne = None;
-            } else if self.airborne.is_none() {
-                self.airborne = Some(AirborneController::default());
+                self.vertical.airborne = None;
+            } else if self.vertical.airborne.is_none() {
+                self.vertical.airborne = Some(AirborneController::default());
             }
             return;
         }
         // A withdrawal or a first grant clears intent, including death and
         // zoning.
-        let autorun = self.autorun
+        let autorun = self.choices.autorun
             && self
+                .granted
                 .speed
                 .is_some_and(|value| value.is_finite() && value > 0.0)
             && grant
                 .units_per_second
                 .is_some_and(|value| value.is_finite() && value > 0.0);
         let in_flight = self
+            .vertical
             .airborne
             .take()
             .filter(|airborne| airborne.peak().is_some());
-        let unreported = self.unreported;
+        let unreported = self.vertical.unreported;
         let pad = self.pad.take();
         let pad_landing = self.pad_landing;
         // Following outlasts a change of speed, and a withdrawal while the
         // session places the player; a root ends it in `input`.
-        let reset = self.swim_owner.untouched_reset(self.wet);
-        let floor_reset = self.floor_swim.untouched_reset(self.wet);
+        let reset = self.water.swim_owner.untouched_reset(self.water.wet);
+        let floor_reset = self.water.floor_swim.untouched_reset(self.water.wet);
         self.reset(grant.units_per_second);
-        self.swim_owner = reset;
-        self.floor_swim = floor_reset;
+        self.water.swim_owner = reset;
+        self.water.floor_swim = floor_reset;
         self.pad = pad;
         self.pad_landing = pad_landing;
-        self.autorun = autorun;
+        self.choices.autorun = autorun;
         self.set_speeds(grant);
         if grant.falls {
             // A speed recalibration may withdraw input anywhere in the jump
@@ -1424,31 +1481,31 @@ impl Controls {
             // release lateral drift. Placement and lifecycle events reset it.
             let mut airborne = in_flight.unwrap_or_default();
             airborne.limit_drift(0.0);
-            self.airborne = Some(airborne);
-            self.unreported = unreported;
+            self.vertical.airborne = Some(airborne);
+            self.vertical.unreported = unreported;
         }
     }
 
     /// The speeds in force, as a grant.
     fn speeds(&self) -> eq_client_core::world::MotionGrant {
         eq_client_core::world::MotionGrant {
-            units_per_second: self.speed,
-            backward_units_per_second: self.backward_speed,
-            walk_units_per_second: self.walk_speed,
-            strafe_units_per_second: self.strafe_speed,
-            strafe_walk_units_per_second: self.strafe_walk_speed,
-            swim_backward_units_per_second: self.swim_backward_speed,
-            swim: self.swim,
-            diagonal: self.diagonal_rates,
-            falls: self.airborne.is_some(),
-            jump_factor: self.jump_factor,
+            units_per_second: self.granted.speed,
+            backward_units_per_second: self.granted.backward_speed,
+            walk_units_per_second: self.granted.walk_speed,
+            strafe_units_per_second: self.granted.strafe_speed,
+            strafe_walk_units_per_second: self.granted.strafe_walk_speed,
+            swim_backward_units_per_second: self.granted.swim_backward_speed,
+            swim: self.granted.swim,
+            diagonal: self.granted.diagonal_rates,
+            falls: self.vertical.airborne.is_some(),
+            jump_factor: self.granted.jump_factor,
         }
     }
 
     /// The elapsed time available to the next sample, ending `now`.
     fn next_elapsed(&self, now: Instant) -> Duration {
-        let elapsed = now.saturating_duration_since(self.last_accepted);
-        self.last_sent.map_or(elapsed, |sent| {
+        let elapsed = now.saturating_duration_since(self.sample.last_accepted);
+        self.sample.last_sent.map_or(elapsed, |sent| {
             now.saturating_duration_since(sent).max(elapsed)
         })
     }
@@ -1461,11 +1518,11 @@ impl Controls {
     /// Keeps the part of a key turn that ended before the next sample.
     fn observe_turn(&mut self, turning: f32, now: Instant, cap: f32, owned: bool) {
         if !owned {
-            self.turn_held = None;
-            self.released_turn = 0.0;
+            self.turn.turn_held = None;
+            self.turn.released_turn = 0.0;
             return;
         }
-        if let Some((left, since)) = self.turn_held {
+        if let Some((left, since)) = self.turn.turn_held {
             if turning != 0.0 && left == (turning > 0.0) {
                 return;
             }
@@ -1474,13 +1531,13 @@ impl Controls {
             let sign = if left { 1.0 } else { -1.0 };
             // The last answer can predate an in-flight request. Count only
             // time after that request, never the turn it already consumed.
-            let span = self.last_sent.map_or_else(
+            let span = self.sample.last_sent.map_or_else(
                 || self.next_span(now),
                 |sent| self.span(now.saturating_duration_since(sent)),
             );
-            self.released_turn += sign * ramped_turn(held - span, held, cap);
+            self.turn.released_turn += sign * ramped_turn(held - span, held, cap);
         }
-        self.turn_held = (turning != 0.0).then_some((turning > 0.0, now));
+        self.turn.turn_held = (turning != 0.0).then_some((turning > 0.0, now));
     }
 
     /// Applies a grant made in place whole once the next sample's span
@@ -1488,7 +1545,7 @@ impl Controls {
     /// the earlier speeds. The span's start only moves later as time goes
     /// on, so settling on a frame that sends nothing is never early.
     fn settle(&mut self, now: Instant) {
-        let Some((arrived, grant)) = self.straddle else {
+        let Some((arrived, grant)) = self.granted.straddle else {
             return;
         };
         // Keep the boundary in clock units: a float round trip can move it
@@ -1497,42 +1554,42 @@ impl Controls {
         let start = now.checked_sub(span);
         if start.is_some_and(|start| start >= arrived) {
             self.set_speeds(grant);
-            self.straddle = None;
+            self.granted.straddle = None;
         }
     }
 
     /// Whether the player moved in the latest pass: the emotes' stand-in
     /// for the program's own spawn speed (+0x48, recording checklist 6.488).
     pub(crate) const fn moving(&self) -> bool {
-        self.moving
+        self.sample.moving
     }
 
     /// How fast the player's water step moves it across, in units a
     /// second, where the water step runs (a grant with swim inputs); none
     /// otherwise.
     pub(crate) fn wet_speed(&self) -> Option<f32> {
-        self.swim.map(|_| {
-            let ([x, z], _) = self.wet.units_per_second();
+        self.granted.swim.map(|_| {
+            let ([x, z], _) = self.water.wet.units_per_second();
             x.hypot(z)
         })
     }
 
     /// The speeds of a grant, and nothing else.
     fn set_speeds(&mut self, grant: eq_client_core::world::MotionGrant) {
-        if self.swim != grant.swim {
+        if self.granted.swim != grant.swim {
             // A queued endpoint still belongs to its ordinary result slot,
             // but old calibration cannot commit a continuation snapshot.
-            self.surface = surface::Control::default();
+            self.water.surface = surface::Control::default();
         }
-        self.speed = grant.units_per_second;
-        self.backward_speed = grant.backward_units_per_second;
-        self.walk_speed = grant.walk_units_per_second;
-        self.strafe_speed = grant.strafe_units_per_second;
-        self.strafe_walk_speed = grant.strafe_walk_units_per_second;
-        self.swim_backward_speed = grant.swim_backward_units_per_second;
-        self.swim = grant.swim;
-        self.diagonal_rates = grant.diagonal;
-        self.jump_factor = if grant.jump_factor.is_finite() {
+        self.granted.speed = grant.units_per_second;
+        self.granted.backward_speed = grant.backward_units_per_second;
+        self.granted.walk_speed = grant.walk_units_per_second;
+        self.granted.strafe_speed = grant.strafe_units_per_second;
+        self.granted.strafe_walk_speed = grant.strafe_walk_units_per_second;
+        self.granted.swim_backward_speed = grant.swim_backward_units_per_second;
+        self.granted.swim = grant.swim;
+        self.granted.diagonal_rates = grant.diagonal;
+        self.granted.jump_factor = if grant.jump_factor.is_finite() {
             grant.jump_factor.clamp(0.0, 1.0)
         } else {
             1.0
@@ -1548,40 +1605,40 @@ impl Controls {
     /// frame (read R18, 0x451aba, 0x48aaa6). Only the heading and vertical
     /// momentum are the server's.
     pub(super) fn rebase(&mut self) {
-        let autorun = self.autorun;
-        let jump = self.jump;
-        let crouch = self.crouch.take();
-        let taps = std::mem::take(&mut self.taps);
-        let turn_held = self.turn_held;
-        let released_turn = self.released_turn;
+        let autorun = self.choices.autorun;
+        let jump = self.vertical.jump;
+        let crouch = self.vertical.crouch.take();
+        let taps = std::mem::take(&mut self.sample.taps);
+        let turn_held = self.turn.turn_held;
+        let released_turn = self.turn.released_turn;
         let speeds = self.speeds();
-        let straddle = self.straddle;
+        let straddle = self.granted.straddle;
         // A same-admission placement resets prediction, not the provenance
         // of an observed automatic Duck. Its destination still decides return.
-        let headroom = std::mem::take(&mut self.headroom);
+        let headroom = std::mem::take(&mut self.vertical.headroom);
         self.reset(None);
-        self.headroom = headroom;
+        self.vertical.headroom = headroom;
         self.set_speeds(speeds);
-        self.straddle = straddle;
+        self.granted.straddle = straddle;
         (
-            self.autorun,
-            self.jump,
-            self.crouch,
-            self.taps,
-            self.turn_held,
+            self.choices.autorun,
+            self.vertical.jump,
+            self.vertical.crouch,
+            self.sample.taps,
+            self.turn.turn_held,
         ) = (autorun, jump, crouch, taps, turn_held);
-        self.released_turn = released_turn;
+        self.turn.released_turn = released_turn;
         // Falls go on from the new place, with no momentum carried.
         if speeds.falls {
-            self.airborne = Some(AirborneController::default());
+            self.vertical.airborne = Some(AirborneController::default());
         }
     }
 
     fn finish(&mut self) {
         let now = self.now();
-        self.pending = None;
-        self.last_accepted = now;
-        self.last_answer = Some(now);
+        self.sample.pending = None;
+        self.sample.last_accepted = now;
+        self.sample.last_answer = Some(now);
     }
 
     pub(super) fn moved(&mut self, session_id: Option<u64>, created: Instant) -> bool {
@@ -1598,8 +1655,8 @@ impl Controls {
         session: u64,
         position: eq_client_core::WorldPosition,
     ) {
-        self.swim_owner.reset_observed(session, position);
-        self.floor_swim.reset(session, position);
+        self.water.swim_owner.reset_observed(session, position);
+        self.water.floor_swim.reset(session, position);
     }
 
     pub(super) fn swim_receipt(
@@ -1609,10 +1666,12 @@ impl Controls {
         created: Option<Instant>,
         basis: Option<eq_client_core::movement::SwimBasis>,
     ) {
-        self.floor_swim
-            .receipt(session, position, created, basis, self.wet);
-        self.swim_owner
-            .receipt(session, position, created, basis, &mut self.wet);
+        self.water
+            .floor_swim
+            .receipt(session, position, created, basis, self.water.wet);
+        self.water
+            .swim_owner
+            .receipt(session, position, created, basis, &mut self.water.wet);
     }
 
     pub(super) fn floor_swim_result(
@@ -1622,28 +1681,30 @@ impl Controls {
         position: eq_client_core::WorldPosition,
         refused: Option<&str>,
     ) -> bool {
-        let Some(wet) = self
-            .floor_swim
-            .resolved(session, created, position, refused.is_some())
+        let Some(wet) =
+            self.water
+                .floor_swim
+                .resolved(session, created, position, refused.is_some())
         else {
             return false;
         };
-        self.wet = wet;
+        self.water.wet = wet;
         let (horizontal, _) = wet.units_per_second();
-        self.moving = horizontal[0].hypot(horizontal[1]) > 0.001;
+        self.sample.moving = horizontal[0].hypot(horizontal[1]) > 0.001;
         if refused.is_some() {
-            self.sample_pose = None;
+            self.display.sample_pose = None;
         } else {
-            self.last_accepted = self.now();
+            self.sample.last_accepted = self.now();
         }
-        self.last_answer = Some(self.now());
-        self.refused = refused.map(str::to_owned);
+        self.sample.last_answer = Some(self.now());
+        self.sample.refused = refused.map(str::to_owned);
         true
     }
 
     pub(super) fn resolve_swim(&mut self, session: Option<u64>, created: Instant, refused: bool) {
-        self.swim_owner
-            .resolved(session, created, refused, &mut self.wet);
+        self.water
+            .swim_owner
+            .resolved(session, created, refused, &mut self.water.wet);
     }
 
     /// Native current-state receipts retire observation identities only.
@@ -1662,25 +1723,26 @@ impl Controls {
         {
             return false;
         }
-        self.last_answer = Some(self.now());
-        self.refused = refused.map(str::to_owned);
+        self.sample.last_answer = Some(self.now());
+        self.sample.refused = refused.map(str::to_owned);
         if refused.is_some() {
             self.refuse_key_facing();
         }
         if refused.is_none()
             && self
+                .turn
                 .mouse_heading
                 .is_some_and(|heading| arc(heading, position.heading) == 0.)
         {
-            self.mouse_heading = None;
+            self.turn.mouse_heading = None;
         }
         if let Some(restore) = self.ground.restore.take() {
-            self.restored_translation =
+            self.display.restored_translation =
                 Some(Vec3::from_array(eq_client_core::render_position(restore)));
-            self.visual = Some(VisualMotion::at(restore));
-            self.preview = None;
+            self.display.visual = Some(VisualMotion::at(restore));
+            self.display.preview = None;
             self.clear_poses();
-            self.moving = false;
+            self.sample.moving = false;
         }
         true
     }
@@ -1697,10 +1759,18 @@ impl Controls {
     /// Settles only the matching proposed carrier link. A rejection retains
     /// the previously accepted frame, which the carrier may still carry.
     pub(super) fn resolve_carrier(&mut self, created: Instant, refused: bool) {
-        if self.boat_pending.is_some_and(|(at, _)| at == created) {
-            let (_, proposed) = self.boat_pending.take().expect("matching carrier proposal");
+        if self
+            .carrier
+            .boat_pending
+            .is_some_and(|(at, _)| at == created)
+        {
+            let (_, proposed) = self
+                .carrier
+                .boat_pending
+                .take()
+                .expect("matching carrier proposal");
             if !refused {
-                self.boat = proposed;
+                self.carrier.boat = proposed;
             }
         }
     }
@@ -1713,20 +1783,22 @@ impl Controls {
         eq_client_core::movement::CarrierSample,
         eq_client_core::WorldPosition,
     )> {
-        self.visual_boat.map(|frame| (frame.sample, frame.pose))
+        self.carrier
+            .visual_boat
+            .map(|frame| (frame.sample, frame.pose))
     }
 
     /// The lift the latest movement sample stood on. Its vertical travel
     /// does not make the drawn player walk across its deck.
     pub(crate) fn drawn_lift(&self) -> Option<u8> {
-        self.riding.map(|(door, _, _)| door)
+        self.carrier.riding.map(|(door, _, _)| door)
     }
 
     pub(crate) fn surface_report(&self) -> serde_json::Value {
-        serde_json::json!({"active":self.surface.active(),"tracked":self.surface.prior().is_some(),
-            "pending_local_result":self.surface.pending(),"last_decline":self.surface.last_decline.map(|r|format!("{r:?}")),
-            "physical_pieces":self.surface.pieces,"numeric_tails":self.surface.tails,"owner_checks":self.surface.checks,
-            "frame":self.surface.prior().and_then(|c|c.velocity().frame_phase()).map(|p|serde_json::json!({"remaining_seconds":p.remaining_seconds,"at_boundary":p.at_boundary}))})
+        serde_json::json!({"active":self.water.surface.active(),"tracked":self.water.surface.prior().is_some(),
+            "pending_local_result":self.water.surface.pending(),"last_decline":self.water.surface.last_decline.map(|r|format!("{r:?}")),
+            "physical_pieces":self.water.surface.pieces,"numeric_tails":self.water.surface.tails,"owner_checks":self.water.surface.checks,
+            "frame":self.water.surface.prior().and_then(|c|c.velocity().frame_phase()).map(|p|serde_json::json!({"remaining_seconds":p.remaining_seconds,"at_boundary":p.at_boundary}))})
     }
 
     /// Whether a jump in water strokes up this frame, given whether the jump
@@ -1738,12 +1810,13 @@ impl Controls {
     /// recording checklist 6.480).
     fn water_jump(&mut self, held: bool, now: Instant) -> bool {
         if self
+            .water
             .water_jump
             .is_some_and(|since| now.saturating_duration_since(since) < WATER_JUMP)
         {
             return true;
         }
-        self.water_jump = held.then_some(now);
+        self.water.water_jump = held.then_some(now);
         held
     }
 
@@ -1754,7 +1827,7 @@ impl Controls {
         advanced_in_boat: bool,
         transform: &mut Transform,
     ) {
-        if let Some(frame) = self.visual_boat {
+        if let Some(frame) = self.carrier.visual_boat {
             if let Some(report) = carriers
                 .latest(frame.sample.spawn_id)
                 .filter(|report| report.sample().incarnation == frame.sample.incarnation)
@@ -1766,18 +1839,18 @@ impl Controls {
                     *transform = boats::to_local(frame.pose, *transform);
                 }
                 *transform = boats::to_world(pose, *transform);
-                self.visual_boat = Some(boats::DisplayFrame {
+                self.carrier.visual_boat = Some(boats::DisplayFrame {
                     sample: report.sample(),
                     pose,
                 });
             } else {
-                if let Some(visual) = self.visual.as_mut() {
+                if let Some(visual) = self.display.visual.as_mut() {
                     visual.map(|transform| boats::to_world(frame.pose, transform));
                 }
                 if advanced_in_boat {
                     *transform = boats::to_world(frame.pose, *transform);
                 }
-                self.visual_boat = None;
+                self.carrier.visual_boat = None;
             }
         }
     }
@@ -1792,13 +1865,13 @@ impl Controls {
     )> {
         self.ground
             .carrier()
-            .or(self.boat)
+            .or(self.carrier.boat)
             .map(|riding| (riding.sample, riding.pose, riding.position))
     }
 
     /// The last floor sweep's own feet, result and time, for diagnostics.
     pub(crate) fn carrier_floor(&self) -> Option<&CarrierFloor> {
-        self.carrier_floor.as_ref()
+        self.carrier.carrier_floor.as_ref()
     }
 
     fn probe_carrier_floor(
@@ -1813,7 +1886,7 @@ impl Controls {
         eq_client_core::WorldPosition,
     )> {
         let support = boats::under(collision, world.carriers(), feet, current, now);
-        self.carrier_floor = world.session_id().map(|admission| CarrierFloor {
+        self.carrier.carrier_floor = world.session_id().map(|admission| CarrierFloor {
             admission,
             queried: now,
             feet,
@@ -1825,6 +1898,7 @@ impl Controls {
 
     pub(super) fn crossing_resolved(&mut self) {
         if self
+            .sample
             .pending
             .is_some_and(|pending| pending.kind == PendingKind::Crossing)
         {
@@ -1836,17 +1910,17 @@ impl Controls {
         if self.is_pending_move(session_id, created) {
             self.resolve_swim(session_id, created, true);
             self.refuse_key_facing();
-            self.surface.refuse(session_id, created);
-            self.restore_preview |= self.preview.take().is_some();
+            self.water.surface.refuse(session_id, created);
+            self.display.restore_preview |= self.display.preview.take().is_some();
             self.resolve_carrier(created, true);
             self.finish();
             self.resolve_water_entry(true);
-            self.refused = Some(reason.to_owned());
+            self.sample.refused = Some(reason.to_owned());
         }
     }
 
     fn is_pending_move(&self, session_id: Option<u64>, created: Instant) -> bool {
-        self.pending.is_some_and(|pending| {
+        self.sample.pending.is_some_and(|pending| {
             pending.kind == PendingKind::Move
                 && Some(pending.session_id) == session_id
                 && pending.created == created
@@ -1855,12 +1929,12 @@ impl Controls {
 
     /// A local result keeps the conversion or restores both preceding owners.
     pub(super) fn resolve_water_entry(&mut self, refused: bool) {
-        self.shoreline.resolved(refused);
-        if let Some(previous) = self.water_entry_rollback.take()
+        self.water.shoreline.resolved(refused);
+        if let Some(previous) = self.water.water_entry_rollback.take()
             && refused
         {
-            self.airborne = previous.airborne;
-            self.wet = previous.wet;
+            self.vertical.airborne = previous.airborne;
+            self.water.wet = previous.wet;
         }
     }
 
@@ -1871,9 +1945,13 @@ impl Controls {
         position: eq_client_core::WorldPosition,
         refused: bool,
     ) {
-        if let Some(transfer) = self.surface.resolved(session, created, position, refused) {
-            self.wet = transfer.velocity;
-            if let Some(air) = self.airborne.as_mut() {
+        if let Some(transfer) = self
+            .water
+            .surface
+            .resolved(session, created, position, refused)
+        {
+            self.water.wet = transfer.velocity;
+            if let Some(air) = self.vertical.airborne.as_mut() {
                 if transfer.medium == eq_client_core::movement::SurfaceRegion::Air {
                     let ([x, z], y) = transfer.velocity.units_per_second();
                     if let Some(peak) = transfer.dry_peak {
@@ -1888,10 +1966,10 @@ impl Controls {
 
     fn wait_for(&mut self, session_id: Option<u64>, created: Instant, kind: PendingKind) {
         if matches!(kind, PendingKind::Move) {
-            self.swim_owner.invalidate_reset("submitted_motion");
-            self.floor_swim.invalidate_reset();
+            self.water.swim_owner.invalidate_reset("submitted_motion");
+            self.water.floor_swim.invalidate_reset();
         }
-        self.pending = session_id.map(|session_id| Pending {
+        self.sample.pending = session_id.map(|session_id| Pending {
             session_id,
             created,
             kind,
@@ -1900,8 +1978,8 @@ impl Controls {
 
     /// Whether a movement or crossing request still owns the slot.
     pub fn waiting(&self) -> bool {
-        self.pending.is_some()
-            || self.floor_swim.pending()
+        self.sample.pending.is_some()
+            || self.water.floor_swim.pending()
             || self.ground.active() && !self.ground.settled()
     }
 
@@ -1910,6 +1988,7 @@ impl Controls {
             return basis;
         }
         match self
+            .sample
             .pending
             .filter(|pending| Some(pending.session_id) == session_id)
         {
@@ -1924,18 +2003,18 @@ impl Controls {
     /// Velocity at the point currently drawn, never the newest simulated
     /// endpoint. A carrier or lift retains its own presentation precedence.
     pub(crate) fn drawn_pose(&self) -> Option<pose::Snapshot> {
-        (!self.movement_options.fly
-            && self.boat.is_none()
-            && self.visual_boat.is_none()
-            && self.riding.is_none())
-        .then_some(self.drawn_pose)
+        (!self.choices.movement_options.fly
+            && self.carrier.boat.is_none()
+            && self.carrier.visual_boat.is_none()
+            && self.carrier.riding.is_none())
+        .then_some(self.display.drawn_pose)
         .flatten()
     }
 
     fn clear_poses(&mut self) {
-        self.sample_pose = None;
-        self.drawn_pose = None;
-        if let Some(visual) = self.visual.as_mut() {
+        self.display.sample_pose = None;
+        self.display.drawn_pose = None;
+        if let Some(visual) = self.display.visual.as_mut() {
             visual.pose = None;
             for segment in &mut visual.queue {
                 segment.pose = None;
@@ -1945,7 +2024,7 @@ impl Controls {
 
     #[cfg(test)]
     pub(crate) fn set_test_pose(&mut self, pose: Option<pose::Snapshot>) {
-        self.drawn_pose = pose;
+        self.display.drawn_pose = pose;
     }
 }
 
@@ -2282,7 +2361,7 @@ pub(super) fn stop_autorun_after_failed_script(
     }
     *seen = Some((status.run().clone(), phase));
     if phase == crate::script::Phase::Failed {
-        controls.autorun = false;
+        controls.choices.autorun = false;
     }
 }
 
@@ -2325,7 +2404,7 @@ pub(super) fn input(
         attack_requested = combat
             .as_deref()
             .is_some_and(|combat| combat.requested_in(online.world().session_id())),
-        input_owned = keys.focused(), pending_sample = controls.pending.is_some(),
+        input_owned = keys.focused(), pending_sample = controls.sample.pending.is_some(),
         ground_active = controls.ground.active(), script_active = keys.script_active(),
         "Melee positioning input entry");
     let client = settings.0.installed_client;
@@ -2348,11 +2427,11 @@ pub(super) fn input(
         controls.following = None;
     }
     if chat.follow_asked.take().is_some() {
-        let can_move = controls.speed.is_some_and(|speed| speed > 0.0);
+        let can_move = controls.granted.speed.is_some_and(|speed| speed > 0.0);
         match follow::start(online.world(), can_move, &messages) {
             Ok(following) => {
                 follow::started(&following, &messages, &mut chat);
-                controls.autorun = false;
+                controls.choices.autorun = false;
                 controls.following = Some(following);
             }
             Err(Some(said)) => chat.history.push(crate::chat::system_line(said)),
@@ -2380,7 +2459,7 @@ pub(super) fn input(
             if let Some(grant) = online.world().motion() {
                 controls.grant(grant, online.world().generation().root());
             }
-            controls.held = Some(Held::Gate);
+            controls.sample.held = Some(Held::Gate);
             return;
         }
         // An arrival aboard holds the player until the session places them
@@ -2392,7 +2471,7 @@ pub(super) fn input(
             controls.following = None;
             *told_wait = None;
             controls.reset(None);
-            controls.held = Some(Held::Withdrawn);
+            controls.sample.held = Some(Held::Withdrawn);
             return;
         }
         // The pad floor step precedes ordinary input/cadence gates and uses
@@ -2408,7 +2487,7 @@ pub(super) fn input(
             if let Some(notice) = controls.take_pad_notice() {
                 chat.history.push(crate::chat::system_line(notice));
             }
-            controls.held = Some(Held::Waiting);
+            controls.sample.held = Some(Held::Waiting);
             return;
         }
         frame::Entry::Open => (),
@@ -2422,7 +2501,7 @@ pub(super) fn input(
     {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;
-        controls.unreported = observe_landing(
+        controls.vertical.unreported = observe_landing(
             fall,
             client,
             world,
@@ -2436,7 +2515,8 @@ pub(super) fn input(
     }
     let detached = cameras.single().is_ok_and(|(_, free)| free);
     let session_id = online.world().session_id();
-    controls.pending = controls
+    controls.sample.pending = controls
+        .sample
         .pending
         .filter(|pending| Some(pending.session_id) == session_id);
     let wanted = eq_client_core::movement::offered_options(&options.options.qol, online.world());
@@ -2455,27 +2535,27 @@ pub(super) fn input(
             *told_wait = session_id;
         }
         controls.pause_prediction();
-        controls.mouse_heading = None;
-        controls.held = Some(Held::Gate);
+        controls.turn.mouse_heading = None;
+        controls.sample.held = Some(Held::Gate);
         return;
     };
     *told_wait = None;
     controls.choose_movement(movement);
-    let flying = controls.movement_options.fly;
+    let flying = controls.choices.movement_options.fly;
     let stunned = controls.observe_stun(online.world());
     if detached {
-        controls.autorun = false;
-        controls.taps = TapBuffer::default();
-        controls.jump = None;
-        controls.facing = None;
+        controls.choices.autorun = false;
+        controls.sample.taps = TapBuffer::default();
+        controls.vertical.jump = None;
+        controls.turn.facing = None;
     }
-    if controls.speed.is_none() && controls.airborne.is_none() {
+    if controls.granted.speed.is_none() && controls.vertical.airborne.is_none() {
         if trace_melee {
             melee::held("movement_grant_unavailable");
         }
-        controls.restore_key_facing |= controls.key_facing.take().is_some();
-        controls.mouse_heading = None;
-        controls.held = Some(Held::Withdrawn);
+        controls.turn.restore_key_facing |= controls.turn.key_facing.take().is_some();
+        controls.turn.mouse_heading = None;
+        controls.sample.held = Some(Held::Withdrawn);
         return;
     }
     let native_focused = keys.focused();
@@ -2488,7 +2568,7 @@ pub(super) fn input(
         automatic: keys.automatic_input_available(),
         detached,
         stunned,
-        granted: controls.speed.is_some(),
+        granted: controls.granted.speed.is_some(),
     });
     let melee_requested = trace_melee
         && combat
@@ -2505,8 +2585,11 @@ pub(super) fn input(
     // Where the program holds a lying player still (read R19 c), the keys
     // neither move nor turn them, nor jump; mouse look turns them in the
     // chase views only.
-    let posture_facts =
-        frame::PostureFacts::of(online.world(), controls.posture, controls.posture_changes);
+    let posture_facts = frame::PostureFacts::of(
+        online.world(),
+        controls.choices.posture,
+        controls.choices.posture_changes,
+    );
     let posture = posture_facts.posture;
     let frame::Posture {
         standing,
@@ -2519,7 +2602,7 @@ pub(super) fn input(
         .single()
         .is_ok_and(|(camera, _)| camera.is_first_person());
     if lying {
-        controls.facing = None;
+        controls.turn.facing = None;
     }
     let scripted = keys.scripted();
     let offered_facing = keys.scripted_facing();
@@ -2545,23 +2628,23 @@ pub(super) fn input(
         .as_ref()
         .and_then(|aim| aim.horizontal)
         .filter(|_| mouse_allowed);
-    controls.mouse_heading = frame::mouse_heading(frame::MouseHeadingFacts {
+    controls.turn.mouse_heading = frame::mouse_heading(frame::MouseHeadingFacts {
         snapshots: heading_snapshots,
         allowed: mouse_allowed,
         aim: aim.as_ref().and_then(|aim| aim.heading),
-        kept: controls.mouse_heading,
+        kept: controls.turn.mouse_heading,
         player: online
             .world()
             .player()
             .map(|player| player.position.heading),
     });
-    controls.mouse_turn = frame::mouse_turn(
-        controls.mouse_turn,
+    controls.turn.mouse_turn = frame::mouse_turn(
+        controls.turn.mouse_turn,
         mouse_aim.filter(|_| !heading_snapshots),
         MOUSE_WIRE_RATE * MAX_CYCLE,
     );
-    if focused && keys.pressed(Act::Walk) && controls.walk_speed.is_some() {
-        controls.walking = !controls.walking;
+    if focused && keys.pressed(Act::Walk) && controls.granted.walk_speed.is_some() {
+        controls.choices.walking = !controls.choices.walking;
     }
     // Every change of the player's posture, theirs or the server's, turns
     // autorun off (read R19, 0x483556). Autorun pressed while sitting never
@@ -2588,10 +2671,10 @@ pub(super) fn input(
     // before. Whether a movement key still held sets its bit again after the
     // clear is unread; held keys go on as before (inferred, 6.460). A known
     // posture becoming unknown also counts as a change here.
-    controls.posture_changes = posture_facts.changes;
-    controls.posture = posture;
-    controls.autorun = frame::autorun(
-        controls.autorun,
+    controls.choices.posture_changes = posture_facts.changes;
+    controls.choices.posture = posture;
+    controls.choices.autorun = frame::autorun(
+        controls.choices.autorun,
         frame::AutorunFacts {
             focused,
             toggled: keys.pressed(Act::Autorun),
@@ -2614,8 +2697,8 @@ pub(super) fn input(
     );
     let locked_camera = controls.melee.camera_locked(online.world(), now);
     if locked_camera && !look.as_ref().is_some_and(|look| look.held && look.left) {
-        controls.mouse_heading = None;
-        controls.mouse_turn = 0.;
+        controls.turn.mouse_heading = None;
+        controls.turn.mouse_turn = 0.;
     }
     let frame::Water {
         enabled: water_enabled,
@@ -2629,10 +2712,10 @@ pub(super) fn input(
         flying,
         offered: online.world().can(Capability::Swimming),
         focused,
-        stunned: controls.stun_active,
+        stunned: controls.choices.stun_active,
     });
     if !keeps_shoreline {
-        controls.shoreline.reset();
+        controls.water.shoreline.reset();
     }
     // The player's own moves meet lava as the Titanium program's do and
     // swim it (R49-26; Adam's "always enter lava, as original"): held keys,
@@ -2666,14 +2749,15 @@ pub(super) fn input(
                 world.in_swimmable_water(origin - Vec3::Y * body.feet_offset, body.height)
             });
     if controls
+        .vertical
         .headroom
         .observe(online.world(), online.placement_revision(), swimming)
     {
-        controls.headroom_retry = false;
-        controls.headroom_refused = false;
+        controls.vertical.headroom_retry = false;
+        controls.vertical.headroom_refused = false;
     }
     if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
-        match controls.headroom.drive(
+        match controls.vertical.headroom.drive(
             client,
             online.world(),
             world,
@@ -2685,25 +2769,26 @@ pub(super) fn input(
             None,
         ) {
             Ok(true) => {
-                controls.held = Some(Held::Waiting);
+                controls.sample.held = Some(Held::Waiting);
                 return;
             }
             Err(reason) => {
                 controls.send_failed(reason);
-                controls.held = Some(Held::Refused);
+                controls.sample.held = Some(Held::Refused);
                 return;
             }
             Ok(false) => {
-                controls.headroom_retry &= controls.headroom.recovering(online.world());
+                controls.vertical.headroom_retry &=
+                    controls.vertical.headroom.recovering(online.world());
             }
         }
     } else {
-        controls.headroom.clear();
+        controls.vertical.headroom.clear();
     }
-    let shoreline_active = controls.shoreline.active();
+    let shoreline_active = controls.water.shoreline.active();
     if swimming || shoreline_active {
-        controls.jump = None;
-        controls.crouch = None;
+        controls.vertical.jump = None;
+        controls.vertical.crouch = None;
     }
     // Held until the next sample; jumps rise and fall like falls, so only
     // where the session takes both, and no sooner after the last than the
@@ -2726,12 +2811,12 @@ pub(super) fn input(
             .generation()
             .jump_gate()
             .only_standing_or_ducking,
-        rooted: controls.speed == Some(0.0),
+        rooted: controls.granted.speed == Some(0.0),
         root_jumps: online.world().generation().root().jumps,
-        airborne: controls.airborne.is_some(),
-        crouching: controls.crouch.is_some(),
+        airborne: controls.vertical.airborne.is_some(),
+        crouching: controls.vertical.crouch.is_some(),
         offered: online.world().can(Capability::Jumping),
-        too_soon: jump_too_soon(client, controls.last_jump, now),
+        too_soon: jump_too_soon(client, controls.vertical.last_jump, now),
         too_tired: too_tired_to_jump(
             online.world().vitals().endurance,
             hud.as_ref()
@@ -2744,18 +2829,18 @@ pub(super) fn input(
         frame::Jump::TooTired => chat.history.push(crate::chat::system_line(
             messages.said_text(TOO_TIRED_TO_JUMP, "You are too tired to jump."),
         )),
-        frame::Jump::Launch => controls.jump = Some(now),
+        frame::Jump::Launch => controls.vertical.jump = Some(now),
     }
     // A completed wind-up hands the jump to the normal launch path. That
     // path makes one tested stand decision; a refused stand does not cancel
     // the jump or cause a second posture attempt.
-    if let Some(Crouch::Until(due)) = controls.crouch.filter(|crouch| match crouch {
+    if let Some(Crouch::Until(due)) = controls.vertical.crouch.filter(|crouch| match crouch {
         Crouch::Until(due) => now >= *due,
         Crouch::Over => false,
     }) {
-        controls.crouch = None;
-        controls.jump = (!detached).then_some(due);
-        controls.crouch = Some(Crouch::Over);
+        controls.vertical.crouch = None;
+        controls.vertical.jump = (!detached).then_some(due);
+        controls.vertical.crouch = Some(Crouch::Over);
     }
     let map = &*keys.map;
     let mut keyboard = navigation.sample(&keys.input);
@@ -2789,18 +2874,19 @@ pub(super) fn input(
         );
     }
     controls
+        .sample
         .taps
         .observe(&keyboard, &movement_keys, focused, now);
     // Decide ownership before native ground can retain an idle frame. Observe
     // buffered taps without consuming them or giving them a physical duration.
-    let ownership_keys = controls.taps.sample(&keyboard);
+    let ownership_keys = controls.sample.taps.sample(&keyboard);
     let orbit_side = if focused {
         melee::side(map, &ownership_keys, scripted)
     } else {
         0.
     };
     let break_lock = frame::breaks_hold(
-        controls.autorun,
+        controls.choices.autorun,
         focused,
         melee::breaks(map, &ownership_keys, scripted)
             || look.as_ref().is_some_and(|look| look.held && look.left),
@@ -2828,14 +2914,14 @@ pub(super) fn input(
         free_camera: !locked_camera,
         look_held,
         aiming: mouse_aim.is_some_and(|yaw| yaw != 0.),
-        mouse_turning: controls.mouse_turn != 0.,
-        heading_off: controls.mouse_heading.is_some_and(|heading| {
+        mouse_turning: controls.turn.mouse_turn != 0.,
+        heading_off: controls.turn.mouse_heading.is_some_and(|heading| {
             online
                 .world()
                 .player()
                 .is_some_and(|player| arc(player.position.heading, heading) != 0.)
         }),
-        released_turn: controls.released_turn != 0.,
+        released_turn: controls.turn.released_turn != 0.,
         walk_pressed: keys.pressed(Act::Walk),
         script_faces: scripted_facing.is_some(),
     });
@@ -2849,7 +2935,7 @@ pub(super) fn input(
         frame::orbit_input_paused(orbit_active, manual, casting_holds || question_open);
     let melee_context = frame::MeleeContextFacts {
         enabled: melee_enabled,
-        rooted: controls.speed == Some(0.),
+        rooted: controls.granted.speed == Some(0.),
         state: frame::MeleeStateFacts {
             standing,
             stunned,
@@ -2858,11 +2944,12 @@ pub(super) fn input(
             camping: online.world().camp().is_some(),
             casting: casting_holds,
             asked: question_open,
-            jumping: controls.jump.is_some(),
-            crouching: controls.crouch.is_some(),
-            riding: controls.riding.is_some(),
-            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            jumping: controls.vertical.jump.is_some(),
+            crouching: controls.vertical.crouch.is_some(),
+            riding: controls.carrier.riding.is_some(),
+            boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
             airborne: controls
+                .vertical
                 .airborne
                 .as_ref()
                 .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
@@ -2913,10 +3000,14 @@ pub(super) fn input(
                 offset: body.feet_offset,
                 seconds: controls.next_span(now),
                 speeds: (
-                    controls.speed.unwrap_or(0.),
-                    controls.walk_speed.or(controls.speed).unwrap_or(0.),
+                    controls.granted.speed.unwrap_or(0.),
+                    controls
+                        .granted
+                        .walk_speed
+                        .or(controls.granted.speed)
+                        .unwrap_or(0.),
                 ),
-                walking: controls.walking,
+                walking: controls.choices.walking,
             };
             let goal = controls.melee.facing_goal(
                 online.world(),
@@ -2940,7 +3031,7 @@ pub(super) fn input(
         eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
     };
     #[cfg(test)]
-    let frame_turns = frame_turns && !controls.suppress_key_facing;
+    let frame_turns = frame_turns && !controls.test.suppress_key_facing;
     let mut guided_script_turn = false;
     if let (true, Some(player), Ok((_, drawn)), Ok((camera, _))) = (
         frame_turns || guidance.is_some(),
@@ -2960,10 +3051,10 @@ pub(super) fn input(
         );
         let owner = frame::TurnOwnerFacts {
             focused,
-            stunned: controls.stun_active,
+            stunned: controls.choices.stun_active,
             placed: moving_world.is_some(),
             following: controls.following.is_some(),
-            mouse_heads: controls.mouse_heading.is_some(),
+            mouse_heads: controls.turn.mouse_heading.is_some(),
         };
         let own = frame::owns_key_turn(frame::KeyTurnFacts {
             owner,
@@ -2973,7 +3064,7 @@ pub(super) fn input(
             free: intent.preserve_facing || intent.direction == Vec3::ZERO,
         });
         if let Some((goal, source)) = guidance.as_ref().filter(|_| frame::follows_guidance(owner)) {
-            let carrier = controls.visual_boat.and_then(|frame| {
+            let carrier = controls.carrier.visual_boat.and_then(|frame| {
                 online
                     .world()
                     .carriers()
@@ -2984,25 +3075,31 @@ pub(super) fn input(
                         pose: report.pose(now),
                     })
             });
-            let restoring = controls.restore_key_facing;
+            let restoring = controls.turn.restore_key_facing;
             if controls
+                .turn
                 .key_facing
                 .as_ref()
                 .is_none_or(|facing| facing.source.as_ref() != Some(source))
             {
                 controls.yield_key_facing(*drawn);
                 let forward = drawn.rotation * Vec3::Z;
-                let heading = if std::mem::take(&mut controls.restore_key_facing) {
+                let heading = if std::mem::take(&mut controls.turn.restore_key_facing) {
                     controls
+                        .carrier
                         .boat
                         .and_then(|riding| riding.carried(online.world().carriers(), now))
                         .map_or(player.position.heading, |riding| riding.position.heading)
                 } else {
                     eq_client_core::world_heading(forward.x.atan2(forward.z))
                 };
-                controls.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
+                controls.turn.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
             }
-            let facing = controls.key_facing.as_mut().expect("guidance facing owner");
+            let facing = controls
+                .turn
+                .key_facing
+                .as_mut()
+                .expect("guidance facing owner");
             facing.source = Some(source.clone());
             facing.carry(carrier);
             facing.guide(
@@ -3016,18 +3113,19 @@ pub(super) fn input(
                 cap,
             );
             guided_script_turn = matches!(source, key_turn::Source::Script(_));
-            controls.facing = None;
-            controls.released_turn = 0.;
+            controls.turn.facing = None;
+            controls.turn.released_turn = 0.;
         } else if own {
             if controls
+                .turn
                 .key_facing
                 .as_ref()
                 .is_some_and(|facing| facing.source.is_some())
             {
                 controls.yield_key_facing(*drawn);
-                controls.released_turn = 0.;
+                controls.turn.released_turn = 0.;
             }
-            let carrier = controls.visual_boat.and_then(|frame| {
+            let carrier = controls.carrier.visual_boat.and_then(|frame| {
                 online
                     .world()
                     .carriers()
@@ -3039,23 +3137,25 @@ pub(super) fn input(
                     })
             });
             let accepted_heading = controls
+                .carrier
                 .boat
                 .and_then(|riding| riding.carried(online.world().carriers(), now))
                 .map_or(player.position.heading, |riding| riding.position.heading);
-            if controls.key_facing.is_none() && intent.turn != 0. {
+            if controls.turn.key_facing.is_none() && intent.turn != 0. {
                 let forward = drawn.rotation * Vec3::Z;
-                let heading = if std::mem::take(&mut controls.restore_key_facing) {
+                let heading = if std::mem::take(&mut controls.turn.restore_key_facing) {
                     accepted_heading
                 } else {
                     eq_client_core::world_heading(forward.x.atan2(forward.z))
                 };
-                controls.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
+                controls.turn.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
             }
             let turn = controls
+                .turn
                 .turn_held
                 .filter(|_| intent.turn != 0.)
                 .map(|(_, since)| (intent.turn, since));
-            let remaining = if let Some(facing) = controls.key_facing.as_mut() {
+            let remaining = if let Some(facing) = controls.turn.key_facing.as_mut() {
                 facing.carry(carrier);
                 facing.observe(
                     now,
@@ -3074,23 +3174,24 @@ pub(super) fn input(
                 None
             };
             if let Some(remaining) = remaining {
-                controls.released_turn = remaining;
+                controls.turn.released_turn = remaining;
             }
         } else {
             controls.yield_key_facing(*drawn);
         }
     }
     if focused
-        && !controls.stun_active
+        && !controls.choices.stun_active
         && (swimming || shoreline_active)
         && let (Some(player), Ok((camera, _))) = (online.world().player(), cameras.single())
     {
         let heading = controls
+            .turn
             .mouse_heading
             .or(scripted_facing)
-            .or(controls.facing)
+            .or(controls.turn.facing)
             .unwrap_or(player.position.heading);
-        let yaw = if controls.mouse_heading.is_some() {
+        let yaw = if controls.turn.mouse_heading.is_some() {
             crate::camera::behind(eq_client_core::render_heading(heading))
         } else {
             camera.yaw
@@ -3108,18 +3209,18 @@ pub(super) fn input(
             intent.mode,
             (map, &keyboard, scripted),
             (camera, look.as_deref()),
-            controls.autorun,
+            controls.choices.autorun,
         );
-        controls.shoreline.observe(now, stroke, forward_up);
+        controls.water.shoreline.observe(now, stroke, forward_up);
     }
     // Read held intent before the pending/sample gates. This only selects a
     // display clock: it does not consume taps, end `moving`, or send a stop.
     controls.prepare_translation_restore(online.world());
     let release_safe = frame::release_safe(frame::ReleaseFacts {
-        drawn: controls.visual.is_some(),
-        own_step: controls.release_sample,
+        drawn: controls.display.visual.is_some(),
+        own_step: controls.sample.release_sample,
         focused,
-        stunned: controls.stun_active,
+        stunned: controls.choices.stun_active,
         standing,
         flying,
         swimming,
@@ -3127,23 +3228,24 @@ pub(super) fn input(
         following: controls.following.is_some(),
         melee_driving: controls.melee.driving(),
         script_routing: keys.script_routing(),
-        riding: controls.riding.is_some(),
-        boating: controls.boat.is_some() || controls.visual_boat.is_some(),
-        jumping: controls.jump.is_some(),
-        crouching: controls.crouch.is_some(),
+        riding: controls.carrier.riding.is_some(),
+        boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
+        jumping: controls.vertical.jump.is_some(),
+        crouching: controls.vertical.crouch.is_some(),
         script_faces: scripted_facing.is_some(),
         mouse_turns: mouse_aim.is_some_and(|yaw| yaw != 0.0),
         aim_acquired: aim.as_ref().is_some_and(|aim| aim.acquired),
         airborne: controls
+            .vertical
             .airborne
             .as_ref()
             .is_some_and(|airborne| airborne.velocity() != 0.0 || airborne.peak().is_some()),
     });
     #[cfg(test)]
-    let release_safe = release_safe && !controls.suppress_release_catchup;
+    let release_safe = release_safe && !controls.test.suppress_release_catchup;
     let released = frame::released(frame::ReleasedFacts {
         safe: release_safe,
-        turning: controls.mouse_turn != 0.0 || controls.released_turn != 0.0,
+        turning: controls.turn.mouse_turn != 0.0 || controls.turn.released_turn != 0.0,
         idle: online
             .world()
             .player()
@@ -3168,12 +3270,12 @@ pub(super) fn input(
                 frame::ordinary_ground(world.liquid_contact(feet, body.height))
             }),
     });
-    if let Some(visual) = controls.visual.as_mut() {
+    if let Some(visual) = controls.display.visual.as_mut() {
         visual.release_translation(released);
     }
     let held_surface = map.holding(&keyboard, scripted);
     let surface_input = frame::surface_input(frame::SurfaceKeysFacts {
-        autorun: controls.autorun,
+        autorun: controls.choices.autorun,
         mouse_run: look.as_ref().is_some_and(|look| look.held && look.left),
         travel: [
             Act::Forward,
@@ -3194,10 +3296,10 @@ pub(super) fn input(
         water: water_enabled,
         focused,
         standing,
-        stunned: controls.stun_active,
+        stunned: controls.choices.stun_active,
         input: surface_input,
     }) {
-        controls.surface.pause();
+        controls.water.surface.pause();
     }
     if let (Some(time), Some(world), Some(player), Ok((body, _)), Ok((camera, _))) = (
         time.as_deref(),
@@ -3209,17 +3311,18 @@ pub(super) fn input(
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;
         if frame::out_of_swim(world.liquid_contact(feet, body.height)) {
-            controls.floor_swim.invalidate_reset();
+            controls.water.floor_swim.invalidate_reset();
         }
         let mut physical = keyboard.clone();
         physical.clear();
         let facing = controls
+            .turn
             .mouse_heading
-            .or(controls.key_facing.as_ref().map(|f| f.heading))
-            .or(controls.facing)
-            .or(controls.floor_swim.heading())
+            .or(controls.turn.key_facing.as_ref().map(|f| f.heading))
+            .or(controls.turn.facing)
+            .or(controls.water.floor_swim.heading())
             .unwrap_or(player.position.heading);
-        let yaw = controls.mouse_heading.map_or(camera.yaw, |heading| {
+        let yaw = controls.turn.mouse_heading.map_or(camera.yaw, |heading| {
             crate::camera::behind(eq_client_core::render_heading(heading))
         });
         let intent = controls.intent(
@@ -3235,11 +3338,11 @@ pub(super) fn input(
             intent.mode,
             (map, &physical, scripted),
             (camera, look.as_deref()),
-            controls.autorun,
+            controls.choices.autorun,
         )
         .map_or(0.0, |(pitch, _)| pitch);
         let held = map.holding(&physical, scripted);
-        let placement_blocked = controls.placement.holds(
+        let placement_blocked = controls.sample.placement.holds(
             online.server_placement(),
             player.position,
             world,
@@ -3252,7 +3355,7 @@ pub(super) fn input(
             .zone_line_at(eq_client_core::render_position(player.position))
             .is_some();
         if swimming && !at_line {
-            controls.boundary.observe(None);
+            controls.sample.boundary.observe(None);
         }
         let between_frame_tap = movement_keys
             .iter()
@@ -3262,8 +3365,8 @@ pub(super) fn input(
         let passive = frame::passive_swim(frame::PassiveSwimFacts {
             detached,
             stunned,
-            granted: controls.speed.is_some(),
-            active: controls.floor_swim.active(),
+            granted: controls.granted.speed.is_some(),
+            active: controls.water.floor_swim.active(),
             idle: intent.direction == Vec3::ZERO && intent.turn == 0.,
         });
         let eligible = frame::swim_frame(frame::SwimFrameFacts {
@@ -3275,19 +3378,20 @@ pub(super) fn input(
             passive,
             tapped_between: between_frame_tap,
             at_line,
-            jumping: controls.jump.is_some(),
-            crouching: controls.crouch.is_some(),
+            jumping: controls.vertical.jump.is_some(),
+            crouching: controls.vertical.crouch.is_some(),
             supported: frame_swim::supports(&controls, &intent, facing, pitch),
             standing,
             swimming,
             flying,
             placement_blocked,
             pad: controls.pad.is_some(),
-            riding: controls.riding.is_some(),
-            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
-            stunned: controls.stun_active,
+            riding: controls.carrier.riding.is_some(),
+            boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
+            stunned: controls.choices.stun_active,
             shoreline: shoreline_active,
             straddling: controls
+                .granted
                 .straddle
                 .is_some_and(|(_, latest)| controls.speeds() != latest),
             following: controls.following.is_some(),
@@ -3295,16 +3399,16 @@ pub(super) fn input(
             // A scripted face uses the achieved, rate-limited heading above.
             // Keep replaying those frames from the established wet state.
             script_faces: scripted_facing.is_some()
-                && !(controls.floor_swim.active() && guided_script_turn),
+                && !(controls.water.floor_swim.active() && guided_script_turn),
             jump_key: held.held(Act::Jump),
             duck_key: held.held(Act::Duck),
-            water_jump: controls.water_jump.is_some(),
-            surface_hop: controls.surface_hop_applied.is_some(),
+            water_jump: controls.water.water_jump.is_some(),
+            surface_hop: controls.water.surface_hop_applied.is_some(),
             ground_frame: controls.ground.current.is_some(),
-            fly_option: controls.movement_options.fly,
+            fly_option: controls.choices.movement_options.fly,
         });
         #[cfg(test)]
-        let eligible = eligible && !controls.suppress_floor_swim;
+        let eligible = eligible && !controls.test.suppress_floor_swim;
         if frame_swim::input(
             &mut controls,
             frame_swim::Context {
@@ -3324,9 +3428,9 @@ pub(super) fn input(
         ) {
             return;
         }
-    } else if controls.floor_swim.active() || controls.floor_swim.pending() {
-        controls.floor_swim.unavailable(now);
-        if controls.floor_swim.pending() {
+    } else if controls.water.floor_swim.active() || controls.water.floor_swim.pending() {
+        controls.water.floor_swim.unavailable(now);
+        if controls.water.floor_swim.pending() {
             return;
         }
     }
@@ -3346,11 +3450,18 @@ pub(super) fn input(
             .current
             .map_or(player.position.heading, |frame| frame.facing);
         let heading = controls
+            .turn
             .mouse_heading
-            .or_else(|| controls.key_facing.as_ref().map(|facing| facing.heading))
-            .or(controls.facing)
+            .or_else(|| {
+                controls
+                    .turn
+                    .key_facing
+                    .as_ref()
+                    .map(|facing| facing.heading)
+            })
+            .or(controls.turn.facing)
             .unwrap_or(heading);
-        let yaw = controls.mouse_heading.map_or(camera.yaw, |heading| {
+        let yaw = controls.turn.mouse_heading.map_or(camera.yaw, |heading| {
             crate::camera::behind(eq_client_core::render_heading(heading))
         });
         let intent = controls.intent(
@@ -3375,34 +3486,35 @@ pub(super) fn input(
             flying,
             swimming,
             shoreline: shoreline_active,
-            stunned: controls.stun_active,
-            straddling: controls.straddle.is_some(),
+            stunned: controls.choices.stun_active,
+            straddling: controls.granted.straddle.is_some(),
             following: controls.following.is_some(),
             script_routing: keys.script_routing(),
             script_keys: !scripted.is_empty(),
             script_faces: scripted_facing.is_some(),
-            unreported: controls.unreported.is_some(),
-            jumping: controls.jump.is_some(),
-            crouching: controls.crouch.is_some(),
+            unreported: controls.vertical.unreported.is_some(),
+            jumping: controls.vertical.jump.is_some(),
+            crouching: controls.vertical.crouch.is_some(),
             pad: controls.pad.is_some(),
-            riding: controls.riding.is_some(),
-            boating: controls.boat.is_some()
-                || controls.boat_pending.is_some()
-                || controls.visual_boat.is_some(),
+            riding: controls.carrier.riding.is_some(),
+            boating: controls.carrier.boat.is_some()
+                || controls.carrier.boat_pending.is_some()
+                || controls.carrier.visual_boat.is_some(),
             airborne: controls
+                .vertical
                 .airborne
                 .as_ref()
                 .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
-            normal_speed: controls.movement_options.run_speed_multiplier
+            normal_speed: controls.choices.movement_options.run_speed_multiplier
                 == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
         });
         #[cfg(test)]
-        let eligible = eligible && !controls.suppress_ground;
+        let eligible = eligible && !controls.test.suppress_ground;
         let first_span = time
             .as_deref()
             .map_or(Duration::ZERO, Time::delta)
-            .min(now.saturating_duration_since(controls.last_accepted));
-        let mouse_heading = controls.mouse_heading;
+            .min(now.saturating_duration_since(controls.sample.last_accepted));
+        let mouse_heading = controls.turn.mouse_heading;
         let feet = controls
             .ground
             .current
@@ -3451,39 +3563,40 @@ pub(super) fn input(
                     "native_ground"
                 });
             }
-            controls.swim_owner.invalidate_reset("ground_owner");
-            controls.floor_swim.invalidate_reset();
+            controls.water.swim_owner.invalidate_reset("ground_owner");
+            controls.water.floor_swim.invalidate_reset();
             return;
         }
     }
-    if controls.pending.is_some() {
+    if controls.sample.pending.is_some() {
         if trace_melee {
             melee::held("pending_sample");
         }
         if controls.liquid_basis(session_id, now) == LiquidBasis::Unconfirmed {
             controls.pause_prediction();
         }
-        controls.held = Some(Held::Waiting);
+        controls.sample.held = Some(Held::Waiting);
         return;
     }
-    let elapsed = now.duration_since(controls.last_accepted);
+    let elapsed = now.duration_since(controls.sample.last_accepted);
     if elapsed < START_CYCLE_DURATION {
         if trace_melee {
             melee::held("sample_gate");
         }
-        controls.held = Some(Held::Gate);
+        controls.sample.held = Some(Held::Gate);
         return;
     }
     // A landing's damage goes before the next sample; a queue with no room
     // for it has none for the sample either.
-    if let Some(cost) = controls.unreported.take() {
-        controls.unreported = report_fall(&outbox, online.world(), &options.options.qol, cost);
-        if controls.unreported.is_some() {
+    if let Some(cost) = controls.vertical.unreported.take() {
+        controls.vertical.unreported =
+            report_fall(&outbox, online.world(), &options.options.qol, cost);
+        if controls.vertical.unreported.is_some() {
             if trace_melee {
                 melee::held("fall_report_pending");
             }
             controls.pause_prediction();
-            controls.held = Some(Held::Gate);
+            controls.sample.held = Some(Held::Gate);
             return;
         }
     }
@@ -3496,7 +3609,7 @@ pub(super) fn input(
         if trace_melee {
             melee::held("body_or_collision_unavailable");
         }
-        controls.held = Some(Held::NoBody);
+        controls.sample.held = Some(Held::NoBody);
         return;
     };
     // Only the shape changes while ducked. Keep the existing liquid probes,
@@ -3518,8 +3631,8 @@ pub(super) fn input(
         InstalledClient::Rof2 => true,
         InstalledClient::EqMac => false,
     } && !flying
-        && controls.airborne.is_some()
-        && controls.placement.holds(
+        && controls.vertical.airborne.is_some()
+        && controls.sample.placement.holds(
             online.server_placement(),
             accepted.position,
             world,
@@ -3527,23 +3640,24 @@ pub(super) fn input(
             &mut chat,
             now,
         );
-    if placement_blocked && controls.speed.is_none() {
+    if placement_blocked && controls.granted.speed.is_none() {
         // A fall grant still needs the geometry guard. Readiness reports
         // the withdrawn movement grant before the placement hold.
-        controls.jump = None;
-        controls.held = Some(Held::Withdrawn);
+        controls.vertical.jump = None;
+        controls.sample.held = Some(Held::Withdrawn);
         return;
     }
     let carried = frame::follows_carriers(placement_blocked, flying, swimming);
     let boat = if carried {
         controls
+            .carrier
             .boat
             .and_then(|riding| riding.carried(online.world().carriers(), now))
     } else {
         None
     };
     if boat.is_none() {
-        controls.boat = None;
+        controls.carrier.boat = None;
     }
     let linked = boat.map(|riding| riding.sample.spawn_id);
     let carried_position = boat.map_or(accepted.position, |riding| riding.position);
@@ -3557,7 +3671,7 @@ pub(super) fn input(
         ride(
             lifts.as_deref(),
             online.world().doors(),
-            controls.riding.map(|(door, at, _)| (door, at)),
+            controls.carrier.riding.map(|(door, at, _)| (door, at)),
             now,
         )
     } else {
@@ -3587,7 +3701,7 @@ pub(super) fn input(
         let boundary = online
             .regions
             .zone_line_at(eq_client_core::render_position(position));
-        if let Some(destination) = controls.boundary.observe(boundary) {
+        if let Some(destination) = controls.sample.boundary.observe(boundary) {
             if let Err(reason) = outbox.post(online.world(), |stamp| {
                 ClientCommand::Zoning(stamp.on(ZoningCommand::CrossLine {
                     destination,
@@ -3595,34 +3709,41 @@ pub(super) fn input(
                 }))
             }) {
                 controls.send_failed(reason);
-                controls.held = Some(Held::Refused);
+                controls.sample.held = Some(Held::Refused);
             } else {
                 controls.wait_for(session_id, now, PendingKind::Crossing);
-                controls.held = Some(Held::Gate);
+                controls.sample.held = Some(Held::Gate);
             }
             return;
         }
     }
     let current_heading = carried_position.heading;
-    let wet = controls.wet;
-    controls.swim_owner.observe_state(accepted.position, wet);
-    controls.swim_owner.physical_frame(swimming);
+    let wet = controls.water.wet;
+    controls
+        .water
+        .swim_owner
+        .observe_state(accepted.position, wet);
+    controls.water.swim_owner.physical_frame(swimming);
     // The clock runs from the previous sample's request stamp (which is
     // never after its answer came), so each sample covers the time since
     // the last one, its round trip included, and never more than the time
     // between the two stamps; a fresh start covers at most a tenth of a
     // second.
-    let since_sent = controls.last_sent.map_or(elapsed, |sent| {
+    let since_sent = controls.sample.last_sent.map_or(elapsed, |sent| {
         now.saturating_duration_since(sent).max(elapsed)
     });
     let span = if swimming {
-        controls.swim_owner.span(now, controls.span(since_sent))
+        controls
+            .water
+            .swim_owner
+            .span(now, controls.span(since_sent))
     } else {
         controls.span(since_sent)
     };
     let mouse_limit = MOUSE_WIRE_RATE * span;
-    let mouse_step = controls.mouse_turn.clamp(-mouse_limit, mouse_limit);
+    let mouse_step = controls.turn.mouse_turn.clamp(-mouse_limit, mouse_limit);
     let mouse_snapshot = controls
+        .turn
         .mouse_heading
         .filter(|heading| arc(current_heading, *heading) != 0.0);
     let mouse_steering = mouse_aim.is_some() || mouse_snapshot.is_some();
@@ -3643,25 +3764,26 @@ pub(super) fn input(
         }
     });
     if mouse_snapshot.is_none() {
-        controls.mouse_heading = None;
+        controls.turn.mouse_heading = None;
     }
     // Guidance already advanced the normal per-frame turn owner. Sampling
     // consumes its achieved facing, never the desired waypoint heading.
     if mouse_steering {
-        controls.facing = None;
+        controls.turn.facing = None;
     }
     let shown = controls
+        .turn
         .key_facing
         .as_ref()
         .map(|facing| facing.heading)
-        .or(controls.facing)
+        .or(controls.turn.facing)
         .unwrap_or(steered_heading);
     let yaw = if mouse_steering {
         crate::camera::behind(eq_client_core::render_heading(steered_heading))
     } else {
         camera.yaw
     };
-    let sampled = controls.taps.take(&keyboard);
+    let sampled = controls.sample.taps.take(&keyboard);
     let mut intent = controls.intent(
         &sampled,
         map,
@@ -3682,8 +3804,12 @@ pub(super) fn input(
         None
     } else {
         let speeds = (
-            controls.speed.unwrap_or(0.0),
-            controls.walk_speed.or(controls.speed).unwrap_or(0.0),
+            controls.granted.speed.unwrap_or(0.0),
+            controls
+                .granted
+                .walk_speed
+                .or(controls.granted.speed)
+                .unwrap_or(0.0),
         );
         let bodies = follow::Bodies {
             own: accepted.position,
@@ -3707,9 +3833,9 @@ pub(super) fn input(
             Ok(step) => {
                 let radians = eq_client_core::render_heading(step.heading);
                 let ahead = Vec3::new(radians.sin(), 0.0, radians.cos());
-                let (mode, speed) = match (step.run, controls.walk_speed) {
+                let (mode, speed) = match (step.run, controls.granted.walk_speed) {
                     (false, Some(walk)) => (MovementMode::Walk, walk),
-                    _ => (MovementMode::Forward, controls.speed.unwrap_or(0.0)),
+                    _ => (MovementMode::Forward, controls.granted.speed.unwrap_or(0.0)),
                 };
                 intent = MotionInput {
                     mode,
@@ -3733,7 +3859,7 @@ pub(super) fn input(
                     )));
                 }
                 // The program's end leaves the player running.
-                controls.walking = false;
+                controls.choices.walking = false;
                 None
             }
         }
@@ -3753,17 +3879,18 @@ pub(super) fn input(
             asked: asked
                 .as_deref()
                 .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
-            jumping: controls.jump.is_some(),
-            crouching: controls.crouch.is_some(),
-            riding: controls.riding.is_some(),
-            boating: controls.boat.is_some() || controls.visual_boat.is_some(),
+            jumping: controls.vertical.jump.is_some(),
+            crouching: controls.vertical.crouch.is_some(),
+            riding: controls.carrier.riding.is_some(),
+            boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
             airborne: controls
+                .vertical
                 .airborne
                 .as_ref()
                 .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
         },
         placement_blocked,
-        refused: controls.refused.is_some(),
+        refused: controls.sample.refused.is_some(),
     }) {
         frame::MeleeSteering::Off => {
             if trace_melee {
@@ -3777,9 +3904,9 @@ pub(super) fn input(
         frame::MeleeSteering::Yields => {
             trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
             manual, focused, input_owned = keys.focused(), detached, stunned, following = controls.following.is_some(),
-            movement = follow::moves(map, &sampled, scripted), autorun = controls.autorun,
+            movement = follow::moves(map, &sampled, scripted), autorun = controls.choices.autorun,
             rmb = look.as_ref().is_some_and(|look| look.held), mouse_snapshot = mouse_snapshot.is_some(),
-            mouse_yaw = active_mouse_yaw, released_turn = controls.released_turn,
+            mouse_yaw = active_mouse_yaw, released_turn = controls.turn.released_turn,
             scripted_facing = scripted_facing.is_some(), script = keys.script_active(), walk_toggle = keys.pressed(Act::Walk),
             stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| map.holding(&sampled, scripted).held(act)),
             "Melee positioning held");
@@ -3788,13 +3915,13 @@ pub(super) fn input(
         }
         frame::MeleeSteering::Held => {
             trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
-            standing, stunned, flying, swimming, placement_blocked, refused = controls.refused.is_some(),
+            standing, stunned, flying, swimming, placement_blocked, refused = controls.sample.refused.is_some(),
             camp = online.world().camp().is_some(), casting = online.world().casting().holds_actions(),
             question = asked.as_deref().is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
-            rider = controls.riding.is_some(), boat = controls.boat.is_some(), display_boat = controls.visual_boat.is_some(),
-            jump = controls.jump.is_some(), crouch = controls.crouch.is_some(),
-            airborne_velocity = ?controls.airborne.as_ref().map(AirborneController::velocity),
-            airborne_peak = ?controls.airborne.as_ref().and_then(AirborneController::peak),
+            rider = controls.carrier.riding.is_some(), boat = controls.carrier.boat.is_some(), display_boat = controls.carrier.visual_boat.is_some(),
+            jump = controls.vertical.jump.is_some(), crouch = controls.vertical.crouch.is_some(),
+            airborne_velocity = ?controls.vertical.airborne.as_ref().map(AirborneController::velocity),
+            airborne_peak = ?controls.vertical.airborne.as_ref().and_then(AirborneController::peak),
             "Melee positioning held");
             controls.melee.suspend("context");
             None
@@ -3806,26 +3933,33 @@ pub(super) fn input(
                 offset: body.feet_offset,
                 seconds: span,
                 speeds: (
-                    controls.speed.unwrap_or(0.),
-                    controls.walk_speed.or(controls.speed).unwrap_or(0.),
+                    controls.granted.speed.unwrap_or(0.),
+                    controls
+                        .granted
+                        .walk_speed
+                        .or(controls.granted.speed)
+                        .unwrap_or(0.),
                 ),
-                walking: controls.walking,
+                walking: controls.choices.walking,
             };
             #[cfg(test)]
             {
-                controls.test_melee.decisions += 1;
+                controls.test.melee.decisions += 1;
             }
             let orbit_input = melee::OrbitInput {
                 observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
                 side: orbit_side,
-                strafe: if controls.walking {
-                    controls.strafe_walk_speed.or(controls.strafe_speed)
+                strafe: if controls.choices.walking {
+                    controls
+                        .granted
+                        .strafe_walk_speed
+                        .or(controls.granted.strafe_speed)
                 } else {
-                    controls.strafe_speed
+                    controls.granted.strafe_speed
                 }
                 .unwrap_or(0.)
-                .min(controls.speed.unwrap_or(0.).max(0.)),
-                walking: controls.walking,
+                .min(controls.granted.speed.unwrap_or(0.).max(0.)),
+                walking: controls.choices.walking,
                 turn_budget: Some(
                     if [
                         Act::StrafeLeft,
@@ -3838,7 +3972,7 @@ pub(super) fn input(
                     {
                         TURN_RATE.min(cap * TURN_STEP) * span
                     } else {
-                        controls.turn_held.map_or(0., |(_, since)| {
+                        controls.turn.turn_held.map_or(0., |(_, since)| {
                             let held = now.saturating_duration_since(since).as_secs_f32()
                                 + 1. / TURN_STEPS_PER_SECOND;
                             ramped_turn(held - span, held, cap).min(TURN_RATE * span)
@@ -3847,6 +3981,7 @@ pub(super) fn input(
                 ),
             };
             let turn_budget = controls
+                .turn
                 .key_facing
                 .as_ref()
                 .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
@@ -3877,21 +4012,22 @@ pub(super) fn input(
     let melee_step = steering.as_ref().map(|steering| steering.follow);
     if let Some(step) = melee_step {
         let achieved = controls
+            .turn
             .key_facing
             .as_ref()
             .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
             .map_or(step.heading, |facing| facing.heading);
         let radians = eq_client_core::render_heading(achieved);
         intent = MotionInput {
-            mode: if !step.run && controls.walk_speed.is_some() {
+            mode: if !step.run && controls.granted.walk_speed.is_some() {
                 MovementMode::Walk
             } else {
                 MovementMode::Forward
             },
             speed: if step.run {
-                controls.speed
+                controls.granted.speed
             } else {
-                controls.walk_speed.or(controls.speed)
+                controls.granted.walk_speed.or(controls.granted.speed)
             }
             .unwrap_or(0.),
             direction: if step.forward {
@@ -3921,6 +4057,7 @@ pub(super) fn input(
     let follow_heading = follow_step.map(|step| step.heading);
     if follow_heading.is_some()
         && !controls
+            .turn
             .key_facing
             .as_ref()
             .is_some_and(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
@@ -3933,7 +4070,7 @@ pub(super) fn input(
         // jumps and gravity cannot start from the suspect received XYZ.
         intent.direction = Vec3::ZERO;
         intent.diagonal = None;
-        controls.jump = None;
+        controls.vertical.jump = None;
     }
     // A sitting player stands to move only where Allow Auto-Stand is on; off,
     // the program does not move them (0x4a1d74), so they stay put.
@@ -3951,7 +4088,7 @@ pub(super) fn input(
         intent.direction = Vec3::ZERO;
         intent.diagonal = None;
         intent.turn = 0.0;
-        controls.jump = None;
+        controls.vertical.jump = None;
     }
     // Ducking halves a strafe (the Titanium speeds read; the R5 audit's S1).
     // Where the generation moves a ducking player ducked, the session's grant
@@ -3980,13 +4117,14 @@ pub(super) fn input(
     } = intent;
     #[cfg(test)]
     {
-        controls.sampling.motion_intent = Some((mode, direction, speed, turn, preserve_facing));
+        controls.test.sampling.motion_intent =
+            Some((mode, direction, speed, turn, preserve_facing));
     }
-    let surface_before_wet = controls.wet;
-    let surface_before_airborne = controls.airborne.clone();
-    let surface_before_hop = controls.surface_hop;
-    let surface_before_hop_applied = controls.surface_hop_applied;
-    let surface_before_water_jump = controls.water_jump;
+    let surface_before_wet = controls.water.wet;
+    let surface_before_airborne = controls.vertical.airborne.clone();
+    let surface_before_hop = controls.water.surface_hop;
+    let surface_before_hop_applied = controls.water.surface_hop_applied;
+    let surface_before_water_jump = controls.water.water_jump;
     let mut surface_plan = None;
     let surface_eligible = frame::surface_eligible(frame::SurfaceFacts {
         water: water_enabled,
@@ -4005,25 +4143,27 @@ pub(super) fn input(
         ) && direction != Vec3::ZERO,
         following: follow_step.is_some() || controls.following.is_some(),
         script_routing: keys.script_routing(),
-        jumping: controls.jump.is_some(),
-        crouching: controls.crouch.is_some(),
-        boating: controls.boat.is_some() || controls.visual_boat.is_some(),
-        riding: controls.riding.is_some(),
-        shoreline: controls.shoreline.active(),
+        jumping: controls.vertical.jump.is_some(),
+        crouching: controls.vertical.crouch.is_some(),
+        boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
+        riding: controls.carrier.riding.is_some(),
+        shoreline: controls.water.shoreline.active(),
         water_jump_recent: controls
+            .water
             .water_jump
             .is_some_and(|at| now.saturating_duration_since(at) < WATER_JUMP),
         hop_recent: controls
+            .water
             .surface_hop_applied
             .is_some_and(|at| now.saturating_duration_since(at) < SURFACE_HOP_INTERVAL),
-        normal_speed: controls.movement_options.run_speed_multiplier
+        normal_speed: controls.choices.movement_options.run_speed_multiplier
             == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
         walks_on_water: options.options.qol.on(Fix::JesusMode)
             && online.world().can(Capability::GameplayDepartures),
     });
     #[cfg(test)]
-    let surface_eligible = surface_eligible && !controls.suppress_surface;
-    if surface_eligible && let Some(swim) = controls.swim {
+    let surface_eligible = surface_eligible && !controls.test.suppress_surface;
+    if surface_eligible && let Some(swim) = controls.granted.swim {
         let radians = eq_client_core::render_heading(current_heading);
         let ahead = Vec3::new(radians.sin(), 0., radians.cos());
         let pitch = stroke_pitch(
@@ -4031,27 +4171,34 @@ pub(super) fn input(
             mode,
             (map, &sampled, scripted),
             (camera, look.as_deref()),
-            controls.autorun,
+            controls.choices.autorun,
         )
         .map_or(0., |(pitch, _)| pitch);
         if swimming && pitch > 0. && surface_hop_ground(world, feet, body.feet_offset, ahead) {
             controls
+                .water
                 .surface
                 .declined(eq_client_core::movement::SurfaceDecline::Contact);
         } else {
-            let rate = wet_stroke_rate(swim, mode, speed, controls.walking, controls.strafe_speed);
+            let rate = wet_stroke_rate(
+                swim,
+                mode,
+                speed,
+                controls.choices.walking,
+                controls.granted.strafe_speed,
+            );
             let flat = Vec2::new(direction.x, direction.z).normalize_or_zero() * rate;
-            let seed = controls.wet;
+            let seed = controls.water.wet;
             let mut ordinary_seed = seed;
             ordinary_seed.clamp(swim.caps());
             // Take the actual snapshot as is. If ordinary ownership still
             // owes its next-stroke clamp, let that unchanged path do it.
             let set = swim.set_for(world.wet_kind(feet, body.height));
-            let trial = if controls.surface.prior().is_none() && ordinary_seed != seed {
+            let trial = if controls.water.surface.prior().is_none() && ordinary_seed != seed {
                 Err(eq_client_core::movement::SurfaceDecline::Context)
             } else {
                 eq_client_core::movement::SurfaceClock::plan(
-                    controls.surface.prior(),
+                    controls.water.surface.prior(),
                     world,
                     feet,
                     seed,
@@ -4070,11 +4217,11 @@ pub(super) fn input(
             match trial {
                 Ok(plan) => {
                     if plan.active {
-                        controls.surface_rollback = Some(SurfaceRollback {
+                        controls.water.surface_rollback = Some(SurfaceRollback {
                             wet: surface_before_wet,
                             airborne: surface_before_airborne.clone(),
                             hop: surface_before_hop,
-                            hop_applied: controls.surface_hop_applied,
+                            hop_applied: controls.water.surface_hop_applied,
                             water_jump: surface_before_water_jump,
                         });
                     }
@@ -4082,7 +4229,7 @@ pub(super) fn input(
                 }
                 Err(reason) => {
                     if reason == eq_client_core::movement::SurfaceDecline::Context {
-                        let change = controls.surface.prior().map_or(
+                        let change = controls.water.surface.prior().map_or(
                             Some("the ordinary velocity still owes its water clamp"),
                             |prior| prior.context_change(world, feet, body.height, set),
                         );
@@ -4092,32 +4239,38 @@ pub(super) fn input(
                             "Surface clock declined a stroke for its context"
                         );
                     }
-                    controls.surface.declined(reason);
+                    controls.water.surface.declined(reason);
                 }
             }
         }
     } else {
-        controls.surface.pause();
+        controls.water.surface.pause();
     }
     // The program's wet step for this sample, where the grant reads the
     // generation's water: the travel it gives, before collision.
     let mut wet_travel = None;
     let mut swim_capture = None;
     let mut native_wet_input = None;
-    if swimming && let Some(swim) = controls.swim {
+    if swimming && let Some(swim) = controls.granted.swim {
         // Residual water travel has no facing input of its own. Keep the
         // turn keys' facing when no horizontal stroke was requested.
         preserve_facing |= Vec2::new(direction.x, direction.z) == Vec2::ZERO;
         let caps = swim.caps();
         // The water leaves a strafe as on land, so its input keeps the
         // walking and ducking shares the grant gave the strafe (R28, R33).
-        let input = wet_stroke_rate(swim, mode, speed, controls.walking, controls.strafe_speed);
+        let input = wet_stroke_rate(
+            swim,
+            mode,
+            speed,
+            controls.choices.walking,
+            controls.granted.strafe_speed,
+        );
         let mut horizontal = Vec3::ZERO;
         let mut vertical = 0.0;
         let mut jump = false;
-        if controls.stun_active || !(focused || follow_step.is_some()) {
+        if controls.choices.stun_active || !(focused || follow_step.is_some()) {
             turn = 0.0;
-            controls.water_jump = None;
+            controls.water.water_jump = None;
         } else {
             horizontal = Vec3::new(direction.x, 0.0, direction.z).normalize_or_zero() * input;
             if focused {
@@ -4126,7 +4279,7 @@ pub(super) fn input(
                     mode,
                     (map, &sampled, scripted),
                     (camera, look.as_deref()),
-                    controls.autorun,
+                    controls.choices.autorun,
                 ) {
                     vertical = input * pitch.sin();
                 }
@@ -4136,26 +4289,27 @@ pub(super) fn input(
                 jump = controls.water_jump(jumping, now);
             }
         }
-        controls.wet.clamp(caps);
+        controls.water.wet.clamp(caps);
         // A swimmer stroking with the look up hops toward dry ground just
         // ahead, at most once in 1500 ms: the jump strength times 3 added
         // to the rise and half a unit a tick along the heading, before the
         // frame's step (0x4a1d74 to 0x48a793, read R33b 3). The test runs
         // on the stroke's pitch; the program reads its input record's
         // pitch (+0x2c), taken as the same (inferred, checklist 6.483c).
-        if vertical > 0.0 && controls.surface_hop.is_none_or(|ready| now >= ready) {
-            controls.surface_hop = Some(now + SURFACE_HOP_INTERVAL);
+        if vertical > 0.0 && controls.water.surface_hop.is_none_or(|ready| now >= ready) {
+            controls.water.surface_hop = Some(now + SURFACE_HOP_INTERVAL);
             let heading = eq_client_core::render_heading(current_heading);
             let facing = Vec3::new(heading.sin(), 0.0, heading.cos());
             if surface_hop_ground(world, feet, body.feet_offset, facing) {
-                controls.surface_hop_applied = Some(now);
-                let ([x, z], y) = controls.wet.units_per_second();
+                controls.water.surface_hop_applied = Some(now);
+                let ([x, z], y) = controls.water.wet.units_per_second();
                 let push = facing * SURFACE_HOP_PUSH / PROGRAM_TICK_SECONDS;
-                let lift = SURFACE_HOP_RISE * controls.jump_factor / PROGRAM_TICK_SECONDS;
-                controls.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
-                    [x + push.x, z + push.z],
-                    y + lift,
-                );
+                let lift = SURFACE_HOP_RISE * controls.granted.jump_factor / PROGRAM_TICK_SECONDS;
+                controls.water.wet =
+                    eq_client_core::movement::water::WetVelocity::from_units_per_second(
+                        [x + push.x, z + push.z],
+                        y + lift,
+                    );
             }
         }
         let input = eq_client_core::movement::water::WetInput {
@@ -4167,11 +4321,11 @@ pub(super) fn input(
         // Observe resolved input before the integrator replaces direction
         // with residual travel. Special impulses/entry/surface keep the old path.
         let ordinary = follow_step.is_none()
-            && !controls.stun_active
-            && controls.surface_hop_applied == surface_before_hop_applied
-            && controls.straddle.is_none()
-            && !controls.movement_options.fly;
-        swim_capture = controls.swim_owner.begin(
+            && !controls.choices.stun_active
+            && controls.water.surface_hop_applied == surface_before_hop_applied
+            && controls.granted.straddle.is_none()
+            && !controls.choices.movement_options.fly;
+        swim_capture = controls.water.swim_owner.begin(
             session_id,
             accepted.position,
             ordinary
@@ -4194,9 +4348,12 @@ pub(super) fn input(
             if let Some(capture) = swim_capture.as_mut() {
                 capture.applied(kind, piece);
             }
-            controls.swim_owner.invalidate_reset("wet_model_advanced");
-            controls.floor_swim.invalidate_reset();
-            let (across, up) = controls.wet.advance(set, input, piece);
+            controls
+                .water
+                .swim_owner
+                .invalidate_reset("wet_model_advanced");
+            controls.water.floor_swim.invalidate_reset();
+            let (across, up) = controls.water.wet.advance(set, input, piece);
             travel += Vec3::new(across[0], up, across[1]);
             left -= piece;
             if !world.origin_in_liquid(feet + travel, body.height) {
@@ -4221,14 +4378,15 @@ pub(super) fn input(
         // grant carries too.
         speed = swim_speed(
             controls
+                .granted
                 .swim_backward_speed
                 .filter(|_| mode == MovementMode::Backward)
-                .or(controls.speed)
+                .or(controls.granted.speed)
                 .unwrap_or(0.0),
         );
         // Focus gates manual strokes; following supplies its own horizontal
         // input, as it does on land. A stun still stops every water stroke.
-        if controls.stun_active || !(focused || follow_step.is_some()) {
+        if controls.choices.stun_active || !(focused || follow_step.is_some()) {
             direction = Vec3::ZERO;
             turn = 0.0;
         } else if focused {
@@ -4237,7 +4395,7 @@ pub(super) fn input(
                 mode,
                 (map, &sampled, scripted),
                 (camera, look.as_deref()),
-                controls.autorun,
+                controls.choices.autorun,
             )
             .0;
             // A jump in water is an up stroke (read R39 B), held within the
@@ -4248,7 +4406,7 @@ pub(super) fn input(
             }
         }
     } else {
-        controls.water_jump = None;
+        controls.water.water_jump = None;
     }
     if let Some(step) = follow_step.filter(|_| wet_travel.is_none() && melee_orbit.is_none()) {
         // Stop within one frame of reach at the selected movement rate.
@@ -4262,7 +4420,7 @@ pub(super) fn input(
         speed = speed.min((step.beyond + margin) / span.max(f32::EPSILON));
     }
     if melee_step.is_some() {
-        speed = speed.min(controls.speed.unwrap_or(0.0).max(0.0));
+        speed = speed.min(controls.granted.speed.unwrap_or(0.0).max(0.0));
     }
     // A ducking body, or one with its origin in liquid, is swept at its
     // origin (L = 0, 0x489a32), so only the floor sweep's climb holds; else
@@ -4280,27 +4438,27 @@ pub(super) fn input(
     // A hurt or burdened player jumps at the share of the speed the session
     // grants, as the program launches its jumps (0x4193c5).
     let physics = VerticalPhysics {
-        jump_speed: physics.jump_speed * controls.jump_factor,
+        jump_speed: physics.jump_speed * controls.granted.jump_factor,
         ..physics
     };
     // The session's guard counts a grounded climb by the body's own reach a
     // step, where the program's is read; it hears it at each admission and
     // whenever it changes, before any sample that climbs by it.
     if !placement_blocked
-        && controls.airborne.is_some()
+        && controls.vertical.airborne.is_some()
         && client.falls().is_some()
         && let Some(session) = online.world().session_id()
-        && controls.climb_sent != Some((session, physics.reach()))
+        && controls.vertical.climb_sent != Some((session, physics.reach()))
     {
         let per_step = physics.reach();
         if let Err(reason) = outbox.post(online.world(), |stamp| {
             ClientCommand::Motion(stamp.on(MotionCommand::ClimbReach { per_step }))
         }) {
             controls.send_failed(reason);
-            controls.held = Some(Held::Refused);
+            controls.sample.held = Some(Held::Refused);
             return;
         }
-        controls.climb_sent = Some((session, per_step));
+        controls.vertical.climb_sent = Some((session, per_step));
     }
     // A jump or fall keeps going after the keys are released, and a player
     // who may fall starts to where no ground is under them, as the server
@@ -4312,7 +4470,7 @@ pub(super) fn input(
             swimming,
             sinking: ride.sinking,
         },
-        controls.airborne.as_ref(),
+        controls.vertical.airborne.as_ref(),
         world,
         feet,
         physics.ground_tolerance,
@@ -4329,16 +4487,16 @@ pub(super) fn input(
     if frame::idles(frame::IdleFacts {
         moves: direction != Vec3::ZERO,
         turns: turn != 0.0,
-        release_turns: controls.released_turn != 0.0,
-        moving: controls.moving,
+        release_turns: controls.turn.released_turn != 0.0,
+        moving: controls.sample.moving,
         airborne,
         drifting,
         shoreline: shoreline_active,
-        jumping: controls.jump.is_some(),
-        facing_pending: controls.facing.is_some(),
+        jumping: controls.vertical.jump.is_some(),
+        facing_pending: controls.turn.facing.is_some(),
         // Reached is the old test as it stood, so a heading that is no
         // number still counts as pending.
-        key_facing_pending: !controls.key_facing.as_ref().is_none_or(|facing| {
+        key_facing_pending: !controls.turn.key_facing.as_ref().is_none_or(|facing| {
             facing.source.is_none() || arc(current_heading, facing.heading).abs() <= f32::EPSILON
         }),
         mouse_turns: mouse_step != 0.0 || mouse_snapshot.is_some(),
@@ -4349,7 +4507,7 @@ pub(super) fn input(
         // call frequency is unread; it is not a reason to remove this host
         // behavior. A move or jump above never takes this idle branch.
         if !placement_blocked && !flying {
-            match controls.headroom.drive(
+            match controls.vertical.headroom.drive(
                 client,
                 online.world(),
                 world,
@@ -4377,12 +4535,12 @@ pub(super) fn input(
                 }),
             ) {
                 Ok(true) => {
-                    controls.held = Some(Held::Waiting);
+                    controls.sample.held = Some(Held::Waiting);
                     return;
                 }
                 Err(reason) => {
                     controls.send_failed(reason);
-                    controls.held = Some(Held::Refused);
+                    controls.sample.held = Some(Held::Refused);
                     return;
                 }
                 Ok(false) => (),
@@ -4411,12 +4569,12 @@ pub(super) fn input(
             });
             if let Err(reason) = sent {
                 controls.send_failed(reason);
-                controls.held = Some(Held::Refused);
+                controls.sample.held = Some(Held::Refused);
                 return;
             }
-            controls.last_sent = Some(now);
-            controls.sent_span = span;
-            controls.boat_pending = Some((
+            controls.sample.last_sent = Some(now);
+            controls.sample.sent_span = span;
+            controls.carrier.boat_pending = Some((
                 now,
                 Some(boats::Riding {
                     sample,
@@ -4424,8 +4582,8 @@ pub(super) fn input(
                     position,
                 }),
             ));
-            controls.riding = None;
-            controls.held = None;
+            controls.carrier.riding = None;
+            controls.sample.held = None;
             controls.wait_for(session_id, now, PendingKind::Move);
             return;
         }
@@ -4456,17 +4614,17 @@ pub(super) fn input(
             });
             if let Err(reason) = sent {
                 controls.send_failed(reason);
-                controls.held = Some(Held::Refused);
+                controls.sample.held = Some(Held::Refused);
                 return;
             }
-            controls.last_sent = Some(created);
-            controls.sent_span = span;
-            controls.riding = Some((door, created, raised.y + body.feet_offset));
-            controls.held = None;
+            controls.sample.last_sent = Some(created);
+            controls.sample.sent_span = span;
+            controls.carrier.riding = Some((door, created, raised.y + body.feet_offset));
+            controls.sample.held = None;
             controls.wait_for(session_id, created, PendingKind::Move);
             return;
         }
-        controls.held = Some(if placement_blocked {
+        controls.sample.held = Some(if placement_blocked {
             Held::PlacementBlocked
         } else {
             Held::NoSpeed
@@ -4474,10 +4632,10 @@ pub(super) fn input(
         return;
     }
     let mut delta = wet_travel.unwrap_or(direction * speed * span);
-    let jump = controls.jump.take().is_some();
-    let crouched = controls.crouch == Some(Crouch::Over);
+    let jump = controls.vertical.jump.take().is_some();
+    let crouched = controls.vertical.crouch == Some(Crouch::Over);
     if crouched {
-        controls.crouch = None;
+        controls.vertical.crouch = None;
     }
     // Where the installed client crouches before a jump from standing still,
     // that jump ducks now and goes once the crouch is over; backing up
@@ -4492,32 +4650,32 @@ pub(super) fn input(
         Some(crouch) if jump && direction == Vec3::ZERO && !airborne => {
             // While a feign is held standing the crouch waits as ever but
             // reports no duck or stand, so the jump keeps the feign (6.600).
-            controls.quiet_crouch = online.world().feign_held();
-            if !controls.quiet_crouch
+            controls.vertical.quiet_crouch = online.world().feign_held();
+            if !controls.vertical.quiet_crouch
                 && let Err(reason) = post_posture(&outbox, online.world(), Posture::Ducking)
             {
                 controls.send_failed(reason);
-                controls.held = Some(Held::Refused);
+                controls.sample.held = Some(Held::Refused);
                 return;
             }
-            controls.crouch = Some(Crouch::Until(now + crouch));
-            controls.held = Some(Held::NoSpeed);
+            controls.vertical.crouch = Some(Crouch::Until(now + crouch));
+            controls.sample.held = Some(Held::NoSpeed);
             return;
         }
         _ => jump,
     };
-    let previous_airborne = controls.airborne.clone();
+    let previous_airborne = controls.vertical.airborne.clone();
     let mut shore = if !placement_blocked
         && water_enabled
         && focused
-        && let Some((grant, sampled)) = controls.speed.zip(controls.last_sent)
+        && let Some((grant, sampled)) = controls.granted.speed.zip(controls.sample.last_sent)
     {
-        let limit = if controls.moving {
+        let limit = if controls.sample.moving {
             Duration::from_secs_f32(MAX_CYCLE)
         } else {
             Duration::from_millis(100)
         };
-        controls.shoreline.plan(
+        controls.water.shoreline.plan(
             shoreline::Body {
                 world,
                 feet,
@@ -4541,7 +4699,7 @@ pub(super) fn input(
             swimming,
             shoreline: shore.is_some(),
         },
-        controls.airborne.as_ref(),
+        controls.vertical.airborne.as_ref(),
         world,
         feet,
         (physics, body.height),
@@ -4593,7 +4751,7 @@ pub(super) fn input(
     );
     let script_drop_blocked = script_drop_refusal.is_some();
     if let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
-        controls.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
+        controls.sample.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
     }
     if script_drop_blocked {
         // Keep the ordinary standing sample/authority path, with no authored
@@ -4621,11 +4779,12 @@ pub(super) fn input(
                 airborne,
                 swimming,
                 shore: shore.is_some(),
-                facing_pending: controls.facing.is_some(),
+                facing_pending: controls.turn.facing.is_some(),
                 // A diagonal's component budgets use the accepted body
                 // heading. Keep the existing cardinal path while that
                 // rate-limited heading catches the stopped keyboard facing.
                 key_facing_behind: controls
+                    .turn
                     .key_facing
                     .as_ref()
                     .is_some_and(|facing| arc(current_heading, facing.heading) != 0.),
@@ -4682,8 +4841,12 @@ pub(super) fn input(
                 }
                 // Airborne combined momentum is outside this grounded
                 // budget. Keep any subsequent Fall inside its normal grant.
-                let fall_speed = controls.speed.unwrap_or(0.0)
-                    * controls.movement_options.run_speed_multiplier.factor();
+                let fall_speed = controls.granted.speed.unwrap_or(0.0)
+                    * controls
+                        .choices
+                        .movement_options
+                        .run_speed_multiplier
+                        .factor();
                 controller.limit_drift(fall_speed);
                 landed
             } else {
@@ -4714,7 +4877,7 @@ pub(super) fn input(
         // A body that couldn't sink keeps its velocity but a fast fall
         // (0x48acef; read R41 c).
         if delta.y < 0.0 {
-            controls.wet.floor_blocked(feet.y - moved.y);
+            controls.water.wet.floor_blocked(feet.y - moved.y);
         }
         (moved, MovementMode::Swim, false)
     } else if swimming {
@@ -4724,11 +4887,11 @@ pub(super) fn input(
             false,
         )
     } else if let Some((landing, trial, request, displacement)) = combined {
-        controls.airborne = trial;
+        controls.vertical.airborne = trial;
         delta = displacement;
         (landing, MovementMode::GroundedDiagonal(request), false)
     } else {
-        match controls.airborne.as_mut() {
+        match controls.vertical.airborne.as_mut() {
             _ if flying => (world.fly_step(feet, delta, body.height), mode, false),
             Some(airborne) => {
                 // Consume only this frame's grounded launch. Its arc may
@@ -4769,9 +4932,10 @@ pub(super) fn input(
                 ) != plan.feet + Vec3::Y * body.feet_offset)
     });
     if surface_clipped {
-        controls.surface_rollback = None;
+        controls.water.surface_rollback = None;
         surface_plan = None;
         controls
+            .water
             .surface
             .declined(eq_client_core::movement::SurfaceDecline::Region);
     }
@@ -4779,13 +4943,16 @@ pub(super) fn input(
     if let Some(plan) = surface_plan.as_ref().filter(|p| p.active) {
         // Both plans were disposable. Keep the ordinary accepted raw state
         // until the exact local result settles this continuation once.
-        controls.wet = surface_before_wet;
-        controls.airborne.clone_from(&surface_before_airborne);
-        controls.surface_hop = surface_before_hop;
-        if let Some(before) = controls.surface_rollback.as_ref() {
-            controls.surface_hop_applied = before.hop_applied;
+        controls.water.wet = surface_before_wet;
+        controls
+            .vertical
+            .airborne
+            .clone_from(&surface_before_airborne);
+        controls.water.surface_hop = surface_before_hop;
+        if let Some(before) = controls.water.surface_rollback.as_ref() {
+            controls.water.surface_hop_applied = before.hop_applied;
         }
-        controls.water_jump = surface_before_water_jump;
+        controls.water.water_jump = surface_before_water_jump;
         landing = plan.feet;
         mode = if plan.wet {
             MovementMode::Swim
@@ -4833,16 +5000,16 @@ pub(super) fn input(
             )
         })
         .flatten();
-    controls.headroom_refused = refused.is_some();
-    controls.headroom_retry = false;
+    controls.vertical.headroom_refused = refused.is_some();
+    controls.vertical.headroom_retry = false;
     let landing = if let Some(refused) = refused {
         trace!(?client, ?posture, session = ?session_id, floor = ?refused.floor,
             ceiling = ?refused.ceiling, stand = refused.stand, room = refused.room,
             origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
-        controls.airborne.clone_from(&previous_airborne);
+        controls.vertical.airborne.clone_from(&previous_airborne);
         // A refused endpoint cannot own an unsubmitted surface frame.
         controls.restore_surface_trial();
-        controls.surface.pause();
+        controls.water.surface.pause();
         surface_plan = None;
         surface_selected = false;
         poses = pose::Path::default();
@@ -4862,16 +5029,16 @@ pub(super) fn input(
             }))
         })
     {
-        controls.airborne = previous_airborne;
+        controls.vertical.airborne = previous_airborne;
         controls.send_failed(reason);
-        controls.held = Some(Held::Refused);
+        controls.sample.held = Some(Held::Refused);
         return;
     }
     if jumped {
-        controls.last_jump = Some(now);
+        controls.vertical.last_jump = Some(now);
         // The program takes the jump's endurance off at take-off; the
         // server's next report replaces it.
-        controls.endurance_spent = hud
+        controls.vertical.endurance_spent = hud
             .as_ref()
             .and_then(|hud| hud.resource_estimate)
             .map(|(_, endurance)| jump_endurance(endurance));
@@ -4908,19 +5075,23 @@ pub(super) fn input(
         } else {
             posture
         };
-        controls.headroom_retry = controls.headroom.refused(
+        controls.vertical.headroom_retry = controls.vertical.headroom.refused(
             client,
             online.world(),
             effective_posture,
             options.options.allow_auto_stand,
             now,
         );
-        if controls.headroom_retry {
+        if controls.vertical.headroom_retry {
             // The current grant is still standing here. Retain its observed
             // rate envelope before Duck replaces it with half-walk rates.
             // This extends posture queries only; the worker remains the sole
             // authority for every subsequent movement speed and sample.
-            let factor = controls.movement_options.run_speed_multiplier.factor();
+            let factor = controls
+                .choices
+                .movement_options
+                .run_speed_multiplier
+                .factor();
             let grant = online.world().motion().unwrap_or_else(|| controls.speeds());
             let rate = [
                 grant.units_per_second.map(|rate| rate * factor),
@@ -4934,7 +5105,7 @@ pub(super) fn input(
             .flatten()
             .filter(|rate| rate.is_finite() && *rate >= 0.0)
             .fold(0.0_f32, f32::max);
-            controls.headroom.remember_standing_rate(rate);
+            controls.vertical.headroom.remember_standing_rate(rate);
         }
     }
     let position = if placement_blocked {
@@ -4965,6 +5136,7 @@ pub(super) fn input(
         // already face beyond it when the held strafe interval was shorter.
         orbit.heading
     } else if let Some(facing) = controls
+        .turn
         .key_facing
         .as_ref()
         .filter(|facing| facing.source.is_some() && !mouse_steering)
@@ -4972,7 +5144,12 @@ pub(super) fn input(
         facing.heading
     } else if let Some(heading) = follow_heading {
         heading
-    } else if let Some(facing) = controls.key_facing.as_ref().filter(|_| !mouse_steering) {
+    } else if let Some(facing) = controls
+        .turn
+        .key_facing
+        .as_ref()
+        .filter(|_| !mouse_steering)
+    {
         facing.heading
     } else if matches!(mode, MovementMode::GroundedDiagonal(_)) {
         diagonal_heading
@@ -4981,15 +5158,16 @@ pub(super) fn input(
     } else if Vec2::new(direction.x, direction.z) == Vec2::ZERO || preserve_facing {
         let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
         // The frame a key goes down already turns at the first step.
-        let held = controls.turn_held.map_or(0.0, |(_, since)| {
+        let held = controls.turn.turn_held.map_or(0.0, |(_, since)| {
             now.saturating_duration_since(since).as_secs_f32() + 1.0 / TURN_STEPS_PER_SECOND
         });
-        (shown + controls.released_turn + turn * ramped_turn(held - span, held, cap))
+        (shown + controls.turn.released_turn + turn * ramped_turn(held - span, held, cap))
             .rem_euclid(512.0)
     } else {
         eq_client_core::world_heading(direction.x.atan2(direction.z))
     };
     let guided = controls
+        .turn
         .key_facing
         .as_ref()
         .is_some_and(|facing| facing.source.is_some());
@@ -5011,19 +5189,19 @@ pub(super) fn input(
     {
         // This disposable assist proposal sent nothing. Keep ordinary manual
         // crossing, boarding and authoritative corrections on their own path.
-        controls.airborne = previous_airborne;
+        controls.vertical.airborne = previous_airborne;
         controls.melee.suspend(reason);
         melee::held(reason);
-        controls.held = Some(Held::NoSpeed);
+        controls.sample.held = Some(Held::NoSpeed);
         return;
     }
     if melee_step.is_some() {
         #[cfg(test)]
         {
-            controls.test_melee.proposals += 1;
+            controls.test.melee.proposals += 1;
         }
         trace!(target: "eq_client_render::motion::melee", sample_seconds = span,
-            elapsed_since_send = since_sent.as_secs_f64(), granted_run_speed = ?controls.speed,
+            elapsed_since_send = since_sent.as_secs_f64(), granted_run_speed = ?controls.granted.speed,
             selected_speed = speed, requested_horizontal = delta.with_y(0.0).length(),
             resolved_horizontal = (position - origin).with_y(0.0).length(), "Melee positioning proposal");
     }
@@ -5061,7 +5239,7 @@ pub(super) fn input(
             .filter(|p| !p.wet)
             .map(|p| p.clock.velocity().units_per_second().1),
         frame::VerticalSpeed::Unsent => None,
-        frame::VerticalSpeed::Own => own_vertical_speed(controls.airborne.as_ref()),
+        frame::VerticalSpeed::Own => own_vertical_speed(controls.vertical.airborne.as_ref()),
     };
     let sample = frame::SampleFacts {
         state: sample_state,
@@ -5129,16 +5307,16 @@ pub(super) fn input(
         }
     });
     if let Err(reason) = sent {
-        controls.airborne = if surface_selected {
+        controls.vertical.airborne = if surface_selected {
             surface_before_airborne.clone()
         } else {
             previous_airborne
         };
         if surface_selected || owned_swim {
-            controls.wet = surface_before_wet;
+            controls.water.wet = surface_before_wet;
         }
         controls.send_failed(reason);
-        controls.held = Some(Held::Refused);
+        controls.sample.held = Some(Held::Refused);
         return;
     }
     if melee_step.is_some() {
@@ -5146,7 +5324,7 @@ pub(super) fn input(
     }
     #[cfg(test)]
     {
-        controls.sampling.proposal_path = Some(if surface_selected {
+        controls.test.sampling.proposal_path = Some(if surface_selected {
             surface_plan.as_ref().expect("selected surface plan").path
         } else if !poses.test_steps.is_empty() {
             poses
@@ -5158,9 +5336,10 @@ pub(super) fn input(
             (landing - feet).as_dvec3().length()
         });
     }
-    controls.surface_rollback = None;
+    controls.water.surface_rollback = None;
     if let Some(request) = owned_request {
         controls
+            .water
             .swim_owner
             .submitted(request, accepted.position, span, surface_before_wet);
     }
@@ -5174,7 +5353,7 @@ pub(super) fn input(
         jumped,
         refused: refused.is_some(),
         ducking: posture == Some(eq_client_core::PostureState::Ducking),
-    }) && let Err(reason) = controls.headroom.drive(
+    }) && let Err(reason) = controls.vertical.headroom.drive(
         client,
         online.world(),
         world,
@@ -5204,9 +5383,9 @@ pub(super) fn input(
         // Keep the submitted move and retry posture on a later candidate.
         debug!(?reason, "Automatic return could not be queued");
     }
-    controls.shoreline.sent(mode, shore, created);
+    controls.water.shoreline.sent(mode, shore, created);
     if entering {
-        controls.water_entry_rollback = Some(WaterEntryRollback {
+        controls.water.water_entry_rollback = Some(WaterEntryRollback {
             airborne: previous_airborne,
             wet: surface_before_wet,
         });
@@ -5215,6 +5394,7 @@ pub(super) fn input(
     // falls, so a wall that stopped the move doesn't stop it (the program
     // keeps it and damps it, read R33). This sample's travel elsewhere.
     let entry_velocity = controls
+        .vertical
         .airborne
         .as_ref()
         .filter(|airborne| airborne.velocity() != 0.0 || airborne.drift() != Vec3::ZERO)
@@ -5223,7 +5403,7 @@ pub(super) fn input(
         sample_state,
         entering,
         matches!(mode, MovementMode::Shoreline(_)),
-    ) && let Some(airborne) = controls.airborne.as_mut()
+    ) && let Some(airborne) = controls.vertical.airborne.as_mut()
     {
         airborne.reset();
     }
@@ -5237,33 +5417,34 @@ pub(super) fn input(
             // checklists 6.483 and 6.483b).
             let moved = (position - origin) / span.max(f32::EPSILON);
             let (across, up) = entry_velocity.unwrap_or((moved, moved.y));
-            controls.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
-                [across.x, across.z],
-                up,
-            );
+            controls.water.wet =
+                eq_client_core::movement::water::WetVelocity::from_units_per_second(
+                    [across.x, across.z],
+                    up,
+                );
         }
         frame::WetCarry::Leaves => {
             // The origin left the water: the program's next step is ordinary
             // falling, carrying the wet velocity on with no input (read R33).
-            let ([x, z], y) = controls.wet.units_per_second();
-            if let Some(airborne) = controls.airborne.as_mut() {
+            let ([x, z], y) = controls.water.wet.units_per_second();
+            if let Some(airborne) = controls.vertical.airborne.as_mut() {
                 airborne.carry_from_water(y, Vec3::new(x, 0.0, z), landing.y);
             }
-            controls.wet = eq_client_core::movement::water::WetVelocity::default();
+            controls.water.wet = eq_client_core::movement::water::WetVelocity::default();
         }
         frame::WetCarry::Keeps => {}
     }
-    controls.recent.record(now, delta, position - origin);
+    controls.sample.recent.record(now, delta, position - origin);
     // The host's movement session budgets each sample from the previous
     // request's stamp to this one's, so the next span runs from the stamp.
-    controls.last_sent = Some(created);
+    controls.sample.last_sent = Some(created);
     if let Some(mut plan) = surface_plan {
         // Passive whole-wet tracking must match the untouched ordinary API
         // state exactly; its command and follow-up remain the old path.
-        if (surface_selected || plan.clock.ordinary_velocity(controls.wet))
+        if (surface_selected || plan.clock.ordinary_velocity(controls.water.wet))
             && let Some(id) = session_id
         {
-            controls.surface.sent(
+            controls.water.surface.sent(
                 id,
                 created,
                 position_sent,
@@ -5277,14 +5458,15 @@ pub(super) fn input(
                 "Surface clock declined: the ordinary wet velocity left its passive track"
             );
             controls
+                .water
                 .surface
                 .declined(eq_client_core::movement::SurfaceDecline::Context);
         }
     }
-    controls.sent_span = span;
-    controls.sample_pose = dry_pose.then_some(poses);
-    controls.riding = under.map(|door| (door, created, position.y));
-    controls.boat_pending = Some((
+    controls.sample.sent_span = span;
+    controls.display.sample_pose = dry_pose.then_some(poses);
+    controls.carrier.riding = under.map(|door| (door, created, position.y));
+    controls.carrier.boat_pending = Some((
         created,
         boat_under.map(|(sample, pose)| boats::Riding {
             sample,
@@ -5292,27 +5474,28 @@ pub(super) fn input(
             position: position_sent,
         }),
     ));
-    debug!(target: "eq_client_render::motion::boats", support = ?boat_sample, linked = ?controls.boat, "Carrier floor sweep");
-    controls.sent_yaw = frame::sent_yaw(frame::SentYawFacts {
+    debug!(target: "eq_client_render::motion::boats", support = ?boat_sample, linked = ?controls.carrier.boat, "Carrier floor sweep");
+    controls.turn.sent_yaw = frame::sent_yaw(frame::SentYawFacts {
         mouse_snapshot: mouse_snapshot.is_some(),
         mouse_aim: mouse_aim.is_some(),
         following: follow_heading.is_some(),
         heading_snapshots,
         diagonal: matches!(mode, MovementMode::GroundedDiagonal(_)),
         in_place: Vec2::new(direction.x, direction.z) == Vec2::ZERO || preserve_facing,
-        turning: turn != 0.0 || controls.released_turn != 0.0,
+        turning: turn != 0.0 || controls.turn.released_turn != 0.0,
     });
-    controls.mouse_turn -= mouse_step;
-    controls.released_turn = 0.0;
-    controls.held = placement_blocked.then_some(Held::PlacementBlocked);
+    controls.turn.mouse_turn -= mouse_step;
+    controls.turn.released_turn = 0.0;
+    controls.sample.held = placement_blocked.then_some(Held::PlacementBlocked);
     // A landing's damage follows the sample that lands.
     if !placement_blocked
         && let Some(fall) = controls
+            .vertical
             .airborne
             .as_mut()
             .and_then(AirborneController::take_landing)
     {
-        controls.unreported = observe_landing(
+        controls.vertical.unreported = observe_landing(
             fall,
             client,
             world,
@@ -5324,21 +5507,21 @@ pub(super) fn input(
             &mut chat,
         );
     }
-    controls.moving = frame::sample_moves(
+    controls.sample.moving = frame::sample_moves(
         position.distance_squared(origin) > 0.000_001,
         mouse_snapshot.is_some(),
         (heading - current_heading).abs() > f32::EPSILON,
     );
     // Until the heading sent reaches the facing, the model shows the facing.
-    controls.facing = (arc(heading, facing).abs() > 0.01).then_some(facing);
+    controls.turn.facing = (arc(heading, facing).abs() > 0.01).then_some(facing);
     controls.wait_for(session_id, created, PendingKind::Move);
     // First-frame feedback uses the same resolved endpoint as the queued
     // request. Keep special transport/support frames on their existing
     // accepted-only path; none of their custody or physics is predicted here.
     let preview_eligible = frame::previews(frame::PreviewFacts {
         sample,
-        boating: controls.visual_boat.is_some() || controls.boat.is_some(),
-        riding: controls.riding.is_some(),
+        boating: controls.carrier.visual_boat.is_some() || controls.carrier.boat.is_some(),
+        riding: controls.carrier.riding.is_some(),
         grounded: matches!(
             mode,
             MovementMode::Forward
@@ -5348,7 +5531,7 @@ pub(super) fn input(
                 | MovementMode::GroundedDiagonal(_)
         ),
     });
-    controls.release_sample = frame::own_ground_step(
+    controls.sample.release_sample = frame::own_ground_step(
         preview_eligible,
         follow_heading.is_some(),
         keys.script_routing(),
@@ -5799,8 +5982,8 @@ pub(super) fn spend_endurance(
     mut controls: ResMut<Controls>,
     mut online: ResMut<online::OnlineState>,
 ) {
-    if let Some(cost) = controls.endurance_spent {
-        controls.endurance_spent = None;
+    if let Some(cost) = controls.vertical.endurance_spent {
+        controls.vertical.endurance_spent = None;
         online.spend_endurance(cost);
     }
 }
@@ -6170,7 +6353,7 @@ pub(super) fn interpolate(
     mut displayed_mouse: Local<Option<Entity>>,
     real: crate::real_clock::RealClock,
 ) {
-    if std::mem::take(&mut controls.server_chase_placed) {
+    if std::mem::take(&mut controls.display.server_chase_placed) {
         *displayed_mouse = None;
     }
     controls.restore_observed_preview(online.world());
@@ -6184,16 +6367,16 @@ pub(super) fn interpolate(
     ) {
         return;
     }
-    let preview = controls.mouse_heading;
-    if controls.visual.is_none()
+    let preview = controls.turn.mouse_heading;
+    if controls.display.visual.is_none()
         && preview.is_none()
         && displayed_mouse.is_none()
-        && controls.riding.is_none()
-        && controls.boat.is_none()
-        && controls.visual_boat.is_none()
-        && controls.restored_translation.is_none()
-        && controls.key_facing.is_none()
-        && !controls.restore_key_facing
+        && controls.carrier.riding.is_none()
+        && controls.carrier.boat.is_none()
+        && controls.carrier.visual_boat.is_none()
+        && controls.display.restored_translation.is_none()
+        && controls.turn.key_facing.is_none()
+        && !controls.turn.restore_key_facing
     {
         return;
     }
@@ -6204,14 +6387,16 @@ pub(super) fn interpolate(
     let had_preview = displayed_mouse.take() == Some(entity);
     controls.apply_translation_restore(&mut transform);
     let pace = controls
+        .display
         .visual
         .as_ref()
         .map(|_| (time.delta_secs(), transform.translation));
-    let advanced_in_boat = controls.visual.is_some() && controls.visual_boat.is_some();
+    let advanced_in_boat =
+        controls.display.visual.is_some() && controls.carrier.visual_boat.is_some();
     let follow_heading = controls.advance_display(time.delta_secs(), &mut transform);
     // A rising lift carries the drawn model on its floor between samples,
     // as the program draws its rider; the samples sent are unchanged.
-    if let Some((door, at, sent)) = controls.riding {
+    if let Some((door, at, sent)) = controls.carrier.riding {
         let floor = sent + online.world().doors().lifts().rise(door, at, real.now());
         transform.translation.y = transform.translation.y.max(floor);
     }
@@ -6225,10 +6410,10 @@ pub(super) fn interpolate(
         let rotation =
             Quat::from_rotation_y(eq_client_core::render_heading(player.position.heading));
         transform.rotation = rotation;
-        let visual_rotation = controls.visual_boat.map_or(rotation, |frame| {
+        let visual_rotation = controls.carrier.visual_boat.map_or(rotation, |frame| {
             boats::to_local(frame.pose, Transform::default().with_rotation(rotation)).rotation
         });
-        if let Some(visual) = controls.visual.as_mut() {
+        if let Some(visual) = controls.display.visual.as_mut() {
             visual.face(visual_rotation);
         }
     }
@@ -6244,7 +6429,7 @@ pub(super) fn interpolate(
             target: "eq_client_render::motion::pace",
             seconds,
             shown_speed = moved.with_y(0.0).length() / seconds,
-            waiting = controls.visual.as_ref().map_or(0, |visual| visual.queue.len()),
+            waiting = controls.display.visual.as_ref().map_or(0, |visual| visual.queue.len()),
             "Shown pace"
         );
     }

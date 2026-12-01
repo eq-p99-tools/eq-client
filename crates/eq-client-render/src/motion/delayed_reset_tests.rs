@@ -102,7 +102,7 @@ fn delayed(admission: bool, delay: usize, unloaded: bool) -> (Native, MotionSess
             "no physical proposal while awaiting the grant"
         );
         assert_eq!(
-            f.app.world().resource::<Controls>().wet,
+            f.app.world().resource::<Controls>().water.wet,
             water::WetVelocity::default()
         );
         assert_eq!(
@@ -252,7 +252,7 @@ fn a_moved_controller_cannot_adopt_a_late_reset_receipt() {
             })
             .expect("ordinary input must actually move before the late receipt");
         assert_ne!(request.position, position);
-        let before = f.app.world().resource::<Controls>().wet;
+        let before = f.app.world().resource::<Controls>().water.wet;
         assert_ne!(before, water::WetVelocity::default());
         receive(
             &mut f,
@@ -267,11 +267,12 @@ fn a_moved_controller_cannot_adopt_a_late_reset_receipt() {
         );
         let mut controls = f.app.world_mut().resource_mut::<Controls>();
         assert_eq!(
-            controls.wet, before,
+            controls.water.wet, before,
             "late receipt must not reset consumed physics"
         );
         assert!(
             controls
+                .water
                 .swim_owner
                 .begin(Some(session), position, Some((SwimInput::Idle, 0.)))
                 .is_none()
@@ -290,6 +291,7 @@ fn even_a_submitted_zero_move_consumes_the_real_reset_witness() {
     controls.swim_receipt(11, position, None, owner.swim_basis());
     assert!(
         controls
+            .water
             .swim_owner
             .begin(Some(11), position, Some((SwimInput::Idle, 0.)))
             .is_none()

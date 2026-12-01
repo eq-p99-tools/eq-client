@@ -154,17 +154,17 @@ impl Native {
             camera.yaw = crate::camera::behind(eq_client_core::render_heading(placement.heading));
             camera.look = pitch;
             let mut controls = world.resource_mut::<Controls>();
-            controls.speed = Some(grant.units_per_second);
-            controls.strafe_speed = grant.strafe.map(|s| s.units_per_second);
-            controls.strafe_walk_speed = grant.strafe.and_then(|s| s.walk_units_per_second);
-            controls.walk_speed = grant.walk.map(|s| s.units_per_second);
-            controls.backward_speed = grant.backward.map(|s| s.units_per_second);
-            controls.diagonal_rates = grant.diagonal;
-            controls.swim = grant.swim;
-            controls.airborne = Some(AirborneController::default());
-            controls.suppress_surface = suppressed;
-            controls.test_now = Some(base);
-            controls.last_accepted = base.checked_sub(Duration::from_millis(100)).unwrap();
+            controls.granted.speed = Some(grant.units_per_second);
+            controls.granted.strafe_speed = grant.strafe.map(|s| s.units_per_second);
+            controls.granted.strafe_walk_speed = grant.strafe.and_then(|s| s.walk_units_per_second);
+            controls.granted.walk_speed = grant.walk.map(|s| s.units_per_second);
+            controls.granted.backward_speed = grant.backward.map(|s| s.units_per_second);
+            controls.granted.diagonal_rates = grant.diagonal;
+            controls.granted.swim = grant.swim;
+            controls.vertical.airborne = Some(AirborneController::default());
+            controls.test.suppress_surface = suppressed;
+            controls.test.now = Some(base);
+            controls.sample.last_accepted = base.checked_sub(Duration::from_millis(100)).unwrap();
         }
         app.add_systems(Update, input);
         let start = base.checked_sub(Duration::from_millis(100)).unwrap();
@@ -186,10 +186,10 @@ impl Native {
         self.time += Duration::from_millis(ms);
         {
             let mut c = self.app.world_mut().resource_mut::<Controls>();
-            c.test_now = Some(self.time);
-            c.sampling.span = Some(Duration::from_millis(ms).as_secs_f32());
-            c.last_accepted = self.time.checked_sub(Duration::from_millis(100)).unwrap();
-            c.last_sent = self.time.checked_sub(Duration::from_millis(ms));
+            c.test.now = Some(self.time);
+            c.test.sampling.span = Some(Duration::from_millis(ms).as_secs_f32());
+            c.sample.last_accepted = self.time.checked_sub(Duration::from_millis(100)).unwrap();
+            c.sample.last_sent = self.time.checked_sub(Duration::from_millis(ms));
         }
         self.app
             .world_mut()
@@ -243,7 +243,7 @@ impl Native {
 #[test]
 fn surface_dispatch_physical_forward_uses_local_result_and_no_submitted_preview() {
     let mut f = Native::new(15_f32.to_radians(), -0.1, false, Instant::now());
-    let initial = f.app.world().resource::<Controls>().wet;
+    let initial = f.app.world().resource::<Controls>().water.wet;
     let before = {
         let world = f.app.world_mut();
         let mut q = world.query_filtered::<&Transform, With<Player>>();
@@ -252,10 +252,10 @@ fn surface_dispatch_physical_forward_uses_local_result_and_no_submitted_preview(
     let (request, _) = f.step(100);
     assert_eq!(request.command.mode, MovementMode::Swim);
     let c = f.app.world().resource::<Controls>();
-    assert!(c.surface.pending());
-    assert!(c.preview.is_none());
-    assert!(!c.release_sample);
-    assert_eq!(c.wet, initial, "proposal must not commit wet state");
+    assert!(c.water.surface.pending());
+    assert!(c.display.preview.is_none());
+    assert!(!c.sample.release_sample);
+    assert_eq!(c.water.wet, initial, "proposal must not commit wet state");
     let after = {
         let world = f.app.world_mut();
         let mut q = world.query_filtered::<&Transform, With<Player>>();
@@ -263,14 +263,14 @@ fn surface_dispatch_physical_forward_uses_local_result_and_no_submitted_preview(
     };
     assert_eq!(before, after);
     f.accept(&request);
-    assert!(f.app.world().resource::<Controls>().surface.active());
-    assert_ne!(f.app.world().resource::<Controls>().wet, initial);
+    assert!(f.app.world().resource::<Controls>().water.surface.active());
+    assert_ne!(f.app.world().resource::<Controls>().water.wet, initial);
     for ms in [117, 167] {
         let (r, _) = f.step(ms);
         f.accept(&r);
     }
     let c = f.app.world().resource::<Controls>();
-    assert_eq!(c.surface.prior().unwrap().updates(), 24);
+    assert_eq!(c.water.surface.prior().unwrap().updates(), 24);
     let p = f
         .app
         .world()
@@ -305,12 +305,12 @@ fn surface_whole_medium_commands_packets_and_phase_followups_keep_ordinary_bits(
                 b.accept(&br);
                 let ac = a.app.world().resource::<Controls>();
                 let bc = b.app.world().resource::<Controls>();
-                assert_eq!(ac.wet, bc.wet);
+                assert_eq!(ac.water.wet, bc.water.wet);
                 assert_eq!(
-                    ac.airborne.as_ref().unwrap().velocity().to_bits(),
-                    bc.airborne.as_ref().unwrap().velocity().to_bits()
+                    ac.vertical.airborne.as_ref().unwrap().velocity().to_bits(),
+                    bc.vertical.airborne.as_ref().unwrap().velocity().to_bits()
                 );
-                assert!(!ac.surface.active());
+                assert!(!ac.water.surface.active());
             }
         }
     }
@@ -319,25 +319,25 @@ fn surface_whole_medium_commands_packets_and_phase_followups_keep_ordinary_bits(
 #[test]
 fn surface_dispatch_busy_rolls_back_and_correction_fences_delayed_result() {
     let mut f = Native::new(15_f32.to_radians(), -0.1, false, Instant::now());
-    let before = f.app.world().resource::<Controls>().wet;
+    let before = f.app.world().resource::<Controls>().water.wet;
     let (sender, _held) = mpsc::sync_channel(0);
     f.app
         .insert_resource(crate::outbox::Outbox::new(Some(sender)));
     f.time += Duration::from_millis(100);
     {
         let mut c = f.app.world_mut().resource_mut::<Controls>();
-        c.test_now = Some(f.time);
-        c.sampling.span = Some(0.1);
-        c.last_accepted = f.time.checked_sub(Duration::from_millis(100)).unwrap();
+        c.test.now = Some(f.time);
+        c.test.sampling.span = Some(0.1);
+        c.sample.last_accepted = f.time.checked_sub(Duration::from_millis(100)).unwrap();
     }
     f.app.update();
     let c = f.app.world().resource::<Controls>();
-    assert_eq!(c.wet, before);
-    assert!(!c.surface.pending());
-    assert!(c.surface.prior().is_none());
+    assert_eq!(c.water.wet, before);
+    assert!(!c.water.surface.pending());
+    assert!(c.water.surface.prior().is_none());
     let mut f = Native::new(15_f32.to_radians(), -0.1, false, Instant::now());
     let (r, _) = f.step(100);
-    assert!(f.app.world().resource::<Controls>().surface.pending());
+    assert!(f.app.world().resource::<Controls>().water.surface.pending());
     f.app.world_mut().resource_mut::<Controls>().rebase();
     f.app
         .world_mut()
@@ -352,6 +352,7 @@ fn surface_dispatch_busy_rolls_back_and_correction_fences_delayed_result() {
         f.app
             .world()
             .resource::<Controls>()
+            .water
             .surface
             .prior()
             .is_none()
@@ -361,22 +362,22 @@ fn surface_dispatch_busy_rolls_back_and_correction_fences_delayed_result() {
 #[test]
 fn surface_recalibration_cannot_commit_a_pre_change_velocity_snapshot() {
     let mut f = Native::new(15_f32.to_radians(), -0.1, false, Instant::now());
-    let before = f.app.world().resource::<Controls>().wet;
+    let before = f.app.world().resource::<Controls>().water.wet;
     let (r, _) = f.step(100);
     let mut c = f.app.world_mut().resource_mut::<Controls>();
-    assert!(c.surface.pending());
+    assert!(c.water.surface.pending());
     let mut grant = c.speeds();
     grant.swim.as_mut().unwrap().strafe *= 0.5;
     c.set_speeds(grant);
-    assert!(!c.surface.pending());
+    assert!(!c.water.surface.pending());
     c.resolve_surface(
         Some(r.stamp.session_id),
         r.stamp.created,
         r.command.position,
         false,
     );
-    assert!(c.surface.prior().is_none());
-    assert_eq!(c.wet, before);
+    assert!(c.water.surface.prior().is_none());
+    assert_eq!(c.water.wet, before);
 }
 
 fn wet_handback_fixture() -> Native {
@@ -420,11 +421,11 @@ fn surface_wet_handback_copies_partial_phase_and_the_next_wet_call_exactly() {
     let mut f = wet_handback_fixture();
     let world = f.app.world().resource::<Collision>().0.as_ref().unwrap();
     let c = f.app.world().resource::<Controls>();
-    let clock = c.surface.prior().expect("owned wet handback");
+    let clock = c.water.surface.prior().expect("owned wet handback");
     assert_eq!(clock.medium(), SurfaceRegion::Water);
     let seed = clock.velocity();
     assert_eq!(
-        c.wet, seed,
+        c.water.wet, seed,
         "H1 transfers the object, not reconstructed units"
     );
     assert!(!seed.frame_phase().unwrap().at_boundary);
@@ -437,7 +438,7 @@ fn surface_wet_handback_copies_partial_phase_and_the_next_wet_call_exactly() {
         .unwrap()
         .position;
     let feet = Vec3::from_array(eq_client_core::render_position(position)) - Vec3::Y * 3.;
-    let swim = c.swim.unwrap();
+    let swim = c.granted.swim.unwrap();
     let yaw = eq_client_core::render_heading(position.heading);
     let flat = Vec2::new(yaw.sin(), yaw.cos()).normalize_or_zero() * swim.forward;
     let input = WetInput {
@@ -466,11 +467,12 @@ fn surface_wet_handback_copies_partial_phase_and_the_next_wet_call_exactly() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_surface = true;
     let (ordinary, _) = f.step(100);
     let c = f.app.world().resource::<Controls>();
     assert_eq!(
-        c.wet, expected,
+        c.water.wet, expected,
         "H1 actual ordinary wet call after handback"
     );
     assert_eq!(
@@ -499,9 +501,9 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
         .unwrap()
         .clone();
     let controls = fixture.app.world().resource::<Controls>();
-    let mut clock = controls.surface.prior().unwrap().clone();
+    let mut clock = controls.water.surface.prior().unwrap().clone();
     let initial_updates = clock.updates();
-    let swim = controls.swim.unwrap();
+    let swim = controls.granted.swim.unwrap();
     let mut position = fixture
         .app
         .world()
@@ -522,10 +524,11 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
         .app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_surface = true;
     let (mut max_phase, mut max_position) = (0_f32, 0_f32);
     for _ in 0..100 {
-        let before = fixture.app.world().resource::<Controls>().wet;
+        let before = fixture.app.world().resource::<Controls>().water.wet;
         let (same_partition, travel) = ordinary_wet_partition(before, swim.set, input, 0.1);
         let old_feet = Vec3::from_array(eq_client_core::render_position(position)) - Vec3::Y * 3.;
         let mut expected = SurfaceClock::plan(
@@ -549,7 +552,7 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
                 position.heading
             )
         );
-        let actual = fixture.app.world().resource::<Controls>().wet;
+        let actual = fixture.app.world().resource::<Controls>().water.wet;
         assert_eq!(actual, same_partition, "H1 same partition stays bit-exact");
         assert_eq!(
             actual.units_per_second(),
@@ -607,21 +610,22 @@ fn surface_takeover_does_not_silently_change_an_unclamped_snapshot() {
     let mut candidate = Native::new(0., -20., false, base);
     let seed = WetVelocity::from_units_per_second([0., 20.], 50.);
     for f in [&mut ordinary, &mut candidate] {
-        f.app.world_mut().resource_mut::<Controls>().wet = seed;
+        f.app.world_mut().resource_mut::<Controls>().water.wet = seed;
     }
     let (a, ap) = ordinary.step(100);
     let (b, bp) = candidate.step(100);
     assert_eq!(a.command.position, b.command.position);
     assert_eq!(ap, bp);
     assert_eq!(
-        ordinary.app.world().resource::<Controls>().wet,
-        candidate.app.world().resource::<Controls>().wet
+        ordinary.app.world().resource::<Controls>().water.wet,
+        candidate.app.world().resource::<Controls>().water.wet
     );
     assert!(
         !candidate
             .app
             .world()
             .resource::<Controls>()
+            .water
             .surface
             .pending()
     );
@@ -655,16 +659,16 @@ fn surface_normal_dispatch_retains_clock_across_pitches_and_cadences() {
                 let (request, _) = f.step(ms);
                 let c = f.app.world().resource::<Controls>();
                 assert!(
-                    c.surface.pending(),
+                    c.water.surface.pending(),
                     "pitch{pitch}, row{i}: {}",
                     c.surface_report()
                 );
-                assert!(c.preview.is_none() && !c.release_sample);
+                assert!(c.display.preview.is_none() && !c.sample.release_sample);
                 f.accept(&request);
                 elapsed += ms;
                 let c = f.app.world().resource::<Controls>();
                 assert_eq!(
-                    c.surface.prior().unwrap().updates(),
+                    c.water.surface.prior().unwrap().updates(),
                     (elapsed * 60).div_ceil(1000)
                 );
             }
@@ -698,17 +702,20 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
                 .unwrap()
                 .position;
             let feet = Vec3::from_array(eq_client_core::render_position(position)) - Vec3::Y * 3.;
-            let clock = c.surface.prior().unwrap();
+            let clock = c.water.surface.prior().unwrap();
             media.insert(format!("{:?}", clock.medium()));
             let raw = clock.velocity();
-            assert_eq!(c.wet, raw, "acceptance transfers velocity without scaling");
+            assert_eq!(
+                c.water.wet, raw,
+                "acceptance transfers velocity without scaling"
+            );
             if clock.medium() == SurfaceRegion::Air {
                 let ([right, forward], up) = raw.units_per_second();
-                let air = c.airborne.as_ref().unwrap();
+                let air = c.vertical.airborne.as_ref().unwrap();
                 assert_eq!(air.velocity().to_bits(), up.to_bits());
                 assert_eq!(air.drift(), Vec3::new(right, 0., forward));
             }
-            let swim = c.swim.unwrap();
+            let swim = c.granted.swim.unwrap();
             let mut direct = Native::at(
                 pitch.to_radians(),
                 position,
@@ -717,8 +724,8 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
             );
             {
                 let mut controls = direct.app.world_mut().resource_mut::<Controls>();
-                controls.wet = raw;
-                let air = controls.airborne.as_mut().unwrap();
+                controls.water.wet = raw;
+                let air = controls.vertical.airborne.as_mut().unwrap();
                 if clock.medium() == SurfaceRegion::Air {
                     let ([right, forward], up) = raw.units_per_second();
                     air.carry_surface_exit(
@@ -756,6 +763,7 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
             f.app
                 .world_mut()
                 .resource_mut::<Controls>()
+                .test
                 .suppress_surface = true;
             let (ordinary, _) = f.step(100);
             let (seeded, _) = direct.step(100);
@@ -765,9 +773,9 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
             );
             let actual_controls = f.app.world().resource::<Controls>();
             let direct_controls = direct.app.world().resource::<Controls>();
-            assert_eq!(actual_controls.wet, direct_controls.wet);
-            let actual_air = actual_controls.airborne.as_ref().unwrap();
-            let direct_air = direct_controls.airborne.as_ref().unwrap();
+            assert_eq!(actual_controls.water.wet, direct_controls.water.wet);
+            let actual_air = actual_controls.vertical.airborne.as_ref().unwrap();
+            let direct_air = direct_controls.vertical.airborne.as_ref().unwrap();
             assert_eq!(
                 actual_air.velocity().to_bits(),
                 direct_air.velocity().to_bits()
@@ -914,12 +922,16 @@ fn surface_dry_local_results_keep_peak_and_handback_keeps_it_on_the_descent() {
         fixture.accept(&request);
     }
     let controls = fixture.app.world().resource::<Controls>();
-    let peak = controls.surface.prior().unwrap().dry_peak().unwrap();
-    assert_eq!(controls.airborne.as_ref().unwrap().peak(), Some(peak));
+    let peak = controls.water.surface.prior().unwrap().dry_peak().unwrap();
+    assert_eq!(
+        controls.vertical.airborne.as_ref().unwrap().peak(),
+        Some(peak)
+    );
     fixture
         .app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_surface = true;
     let (ordinary, _) = fixture.step(100);
     assert_eq!(
@@ -927,6 +939,7 @@ fn surface_dry_local_results_keep_peak_and_handback_keeps_it_on_the_descent() {
             .app
             .world()
             .resource::<Controls>()
+            .vertical
             .airborne
             .as_ref()
             .unwrap()
@@ -939,6 +952,7 @@ fn surface_dry_local_results_keep_peak_and_handback_keeps_it_on_the_descent() {
             .app
             .world()
             .resource::<Controls>()
+            .vertical
             .airborne
             .as_ref()
             .unwrap()
@@ -1008,17 +1022,17 @@ fn surface_h4_redundant_forward_stays_eligible_without_compounding_gain() {
                 let actual_controls = alternating.app.world().resource::<Controls>();
                 let reference_controls = continuous.app.world().resource::<Controls>();
                 assert_eq!(
-                    actual_controls.sampling.motion_intent,
-                    reference_controls.sampling.motion_intent,
+                    actual_controls.test.sampling.motion_intent,
+                    reference_controls.test.sampling.motion_intent,
                     "physical eligibility pulse changed motion intent"
                 );
                 assert_eq!(
                     actual.command.position.heading,
                     reference.command.position.heading
                 );
-                actual_path += actual_controls.sampling.proposal_path.unwrap();
-                reference_path += reference_controls.sampling.proposal_path.unwrap();
-                let active = actual_controls.surface.active();
+                actual_path += actual_controls.test.sampling.proposal_path.unwrap();
+                reference_path += reference_controls.test.sampling.proposal_path.unwrap();
+                let active = actual_controls.water.surface.active();
                 assert!(active, "ordinary redundant forward lost continuation");
                 active_samples += usize::from(active);
                 handbacks += usize::from(previously_active && !active);
@@ -1081,13 +1095,16 @@ fn surface_h4_redundant_forward_stays_eligible_without_compounding_gain() {
 
 fn assert_ordinary_input(action: &str, controls: &Controls) {
     match action {
-        "autorun" => assert!(controls.autorun, "ordinary physical toggle must latch"),
-        "diagonal" => assert!(controls.diagonal_rates.run.is_some()),
+        "autorun" => assert!(
+            controls.choices.autorun,
+            "ordinary physical toggle must latch"
+        ),
+        "diagonal" => assert!(controls.granted.diagonal_rates.run.is_some()),
         "strafe" => assert!(matches!(
-            controls.sampling.motion_intent.unwrap().0,
+            controls.test.sampling.motion_intent.unwrap().0,
             MovementMode::Strafe(_)
         )),
-        "turn" => assert_ne!(controls.sampling.motion_intent.unwrap().3, 0.),
+        "turn" => assert_ne!(controls.test.sampling.motion_intent.unwrap().3, 0.),
         _ => (),
     }
 }
@@ -1114,6 +1131,7 @@ fn surface_ordinary_turn_strafe_pitch_and_autorun_keep_the_clock() {
             .app
             .world()
             .resource::<Controls>()
+            .water
             .surface
             .prior()
             .unwrap()
@@ -1153,7 +1171,7 @@ fn surface_ordinary_turn_strafe_pitch_and_autorun_keep_the_clock() {
                 keys.release(KeyCode::KeyW);
                 keys.press(KeyCode::KeyR);
             }
-            "walk" => f.app.world_mut().resource_mut::<Controls>().walking = true,
+            "walk" => f.app.world_mut().resource_mut::<Controls>().choices.walking = true,
             _ => unreachable!(),
         }
         // Whole physical-frame intervals isolate input eligibility. A
@@ -1162,13 +1180,13 @@ fn surface_ordinary_turn_strafe_pitch_and_autorun_keep_the_clock() {
             let (request, _) = f.step(ms);
             assert_ordinary_input(action, f.app.world().resource::<Controls>());
             assert!(
-                f.app.world().resource::<Controls>().surface.pending(),
+                f.app.world().resource::<Controls>().water.surface.pending(),
                 "{action}: {}",
                 f.app.world().resource::<Controls>().surface_report()
             );
             f.accept(&request);
             assert!(
-                f.app.world().resource::<Controls>().surface.active(),
+                f.app.world().resource::<Controls>().water.surface.active(),
                 "{action}"
             );
         }
@@ -1176,6 +1194,7 @@ fn surface_ordinary_turn_strafe_pitch_and_autorun_keep_the_clock() {
             f.app
                 .world()
                 .resource::<Controls>()
+                .water
                 .surface
                 .prior()
                 .unwrap()
@@ -1206,24 +1225,25 @@ fn surface_short_strafe_partial_keeps_the_ordinary_owner() {
         .app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_surface = true;
     let (attempted, attempted_packet) = continued.step(117);
     let (direct, direct_packet) = ordinary.step(117);
     let controls = continued.app.world().resource::<Controls>();
     assert_ordinary_input("strafe", controls);
     assert_eq!(
-        controls.surface.last_decline,
+        controls.water.surface.last_decline,
         Some(eq_client_core::movement::SurfaceDecline::Shortened)
     );
-    assert!(!controls.surface.pending());
+    assert!(!controls.water.surface.pending());
     assert_eq!(attempted.command.position, direct.command.position);
     assert_eq!(attempted.command.mode, direct.command.mode);
     assert_eq!(attempted_packet, direct_packet);
     continued.accept(&attempted);
     ordinary.accept(&direct);
     assert_eq!(
-        continued.app.world().resource::<Controls>().wet,
-        ordinary.app.world().resource::<Controls>().wet
+        continued.app.world().resource::<Controls>().water.wet,
+        ordinary.app.world().resource::<Controls>().water.wet
     );
 }
 
@@ -1244,26 +1264,28 @@ fn surface_retake_delay_after_one_ineligible_interval_is_reported() {
             f.app
                 .world_mut()
                 .resource_mut::<Controls>()
+                .test
                 .suppress_surface = true;
             let (ordinary, _) = f.step(cadence[0]);
             f.accept(&ordinary);
             f.app
                 .world_mut()
                 .resource_mut::<Controls>()
+                .test
                 .suppress_surface = false;
             let mut elapsed = 0_u64;
             let mut rows = Vec::new();
             let mut retake = None;
             for index in 0..100 {
                 let ms = cadence[index % cadence.len()];
-                let before = f.app.world().resource::<Controls>().wet.frame_phase();
+                let before = f.app.world().resource::<Controls>().water.wet.frame_phase();
                 let (request, _) = f.step(ms);
                 let c = f.app.world().resource::<Controls>();
-                rows.push(json!({"elapsed_ms":elapsed,"span_ms":ms,"phase":format!("{before:?}"),"decline":format!("{:?}",c.surface.last_decline),"position":[request.command.position.x,request.command.position.y,request.command.position.z],"pending":c.surface.pending(),"boundary_delay_seconds":c.surface.boundary_delay}));
-                if c.surface.pending() {
+                rows.push(json!({"elapsed_ms":elapsed,"span_ms":ms,"phase":format!("{before:?}"),"decline":format!("{:?}",c.water.surface.last_decline),"position":[request.command.position.x,request.command.position.y,request.command.position.z],"pending":c.water.surface.pending(),"boundary_delay_seconds":c.water.surface.boundary_delay}));
+                if c.water.surface.pending() {
                     retake = Some(
                         (Duration::from_millis(elapsed).as_secs_f64()
-                            + f64::from(c.surface.boundary_delay))
+                            + f64::from(c.water.surface.boundary_delay))
                             * 1000.,
                     );
                 }
@@ -1304,6 +1326,7 @@ fn surface_retake_uses_first_actual_wet_boundary_inside_the_request() {
         .app
         .world()
         .resource::<Controls>()
+        .water
         .wet
         .frame_phase()
         .unwrap();
@@ -1311,6 +1334,7 @@ fn surface_retake_uses_first_actual_wet_boundary_inside_the_request() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_surface = false;
     let (a, ap) = f.step(100);
     let (b, bp) = ordinary.step(100);
@@ -1320,21 +1344,25 @@ fn surface_retake_uses_first_actual_wet_boundary_inside_the_request() {
     );
     assert_eq!(ap, bp);
     let c = f.app.world().resource::<Controls>();
-    assert!(c.surface.pending(), "first actual wet boundary was missed");
-    assert_eq!(c.surface.boundary_delay, phase.remaining_seconds);
+    assert!(
+        c.water.surface.pending(),
+        "first actual wet boundary was missed"
+    );
+    assert_eq!(c.water.surface.boundary_delay, phase.remaining_seconds);
     f.accept(&a);
     ordinary.accept(&b);
     assert!(
         f.app
             .world()
             .resource::<Controls>()
+            .water
             .surface
             .prior()
             .is_some()
     );
     assert_eq!(
-        f.app.world().resource::<Controls>().wet,
-        ordinary.app.world().resource::<Controls>().wet
+        f.app.world().resource::<Controls>().water.wet,
+        ordinary.app.world().resource::<Controls>().water.wet
     );
 }
 
@@ -1361,7 +1389,7 @@ fn surface_clock_holds_at_a_slight_uptilt_while_a_mob_nearby_moves() {
         let ms = [100_u64, 117, 133, 150][usize::from(i) % 4];
         let (request, _) = f.step(ms);
         let c = f.app.world().resource::<Controls>();
-        assert!(c.surface.pending(), "row {i}: {}", c.surface_report());
+        assert!(c.water.surface.pending(), "row {i}: {}", c.surface_report());
         f.accept(&request);
     }
     // About 7.5 s at the surface: the clock's travel, not the ordinary

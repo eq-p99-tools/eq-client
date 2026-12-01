@@ -385,10 +385,10 @@ fn runtime() -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
     let now = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<motion::Controls>();
-        controls.test_now = Some(now);
-        controls.sampling.span = Some(0.1);
-        controls.walk_speed = Some(3.);
-        controls.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
+        controls.test.now = Some(now);
+        controls.test.sampling.span = Some(0.1);
+        controls.granted.walk_speed = Some(3.);
+        controls.sample.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
     }
     app.world_mut()
         .resource_mut::<crate::outbox::Outbox>()
@@ -503,6 +503,7 @@ fn melee_positioning_replaces_the_released_keyboard_facing_owner() {
     let now = app.world().resource::<motion::Controls>().now();
     app.world_mut()
         .resource_mut::<motion::Controls>()
+        .turn
         .key_facing = Some(motion::key_turn::Facing::new(0., now, None));
     let attack = app
         .world_mut()
@@ -520,6 +521,7 @@ fn melee_positioning_replaces_the_released_keyboard_facing_owner() {
     assert!(
         app.world()
             .resource::<motion::Controls>()
+            .turn
             .key_facing
             .as_ref()
             .is_some_and(|facing| matches!(
@@ -634,16 +636,16 @@ fn melee_received_target_loss_both_deaths_zone_and_off_stop_new_samples() {
         let mut now = Instant::now();
         {
             let mut controls = app.world_mut().resource_mut::<motion::Controls>();
-            controls.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
-            controls.last_sent = None;
-            controls.sampling.span = Some(0.1);
-            controls.walk_speed = Some(3.);
+            controls.sample.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
+            controls.sample.last_sent = None;
+            controls.test.sampling.span = Some(0.1);
+            controls.granted.walk_speed = Some(3.);
         }
         let frame = |app: &mut App, now| {
             app.world_mut()
                 .resource_mut::<Time>()
                 .advance_by(Duration::from_millis(100));
-            app.world_mut().resource_mut::<motion::Controls>().test_now = Some(now);
+            app.world_mut().resource_mut::<motion::Controls>().test.now = Some(now);
             app.world_mut()
                 .resource_mut::<crate::outbox::Outbox>()
                 .set_test_time(now);

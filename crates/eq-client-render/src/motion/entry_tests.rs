@@ -63,6 +63,7 @@ const PRODUCERS: [Producer; 3] = [Producer::Walk, Producer::WalkWithoutFall, Pro
 
 fn airborne(state: &Controls) -> AirState {
     state
+        .vertical
         .airborne
         .as_ref()
         .map(|air| (air.velocity(), air.drift(), air.peak()))
@@ -137,6 +138,7 @@ fn entry(
         f.app
             .world_mut()
             .resource_mut::<Controls>()
+            .vertical
             .airborne
             .as_mut()
             .unwrap()
@@ -146,8 +148,8 @@ fn entry(
     }
     {
         let mut controls = f.app.world_mut().resource_mut::<Controls>();
-        controls.wet = wet;
-        controls.suppress_surface = true;
+        controls.water.wet = wet;
+        controls.test.suppress_surface = true;
     }
     let (request, before_air) = crossing(&mut f, falling, wet);
     (f, request, before_air)
@@ -184,7 +186,7 @@ fn crossing(
                 .in_swimmable_water(feet, body.height);
             if ordinary && wet_endpoint {
                 assert_ne!(
-                    world.resource::<Controls>().wet,
+                    world.resource::<Controls>().water.wet,
                     wet,
                     "the real crossing seeded a trial: {request:?}"
                 );
@@ -221,7 +223,7 @@ fn receive(f: &mut Native, event: eq_client_core::WorldEvent) {
 fn ordinary_entry_acceptance_keeps_the_actual_converted_state() {
     for producer in PRODUCERS {
         let (mut f, request, _) = entry(producer, prior_wet());
-        let converted = f.app.world().resource::<Controls>().wet;
+        let converted = f.app.world().resource::<Controls>().water.wet;
         receive(
             &mut f,
             eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -234,7 +236,7 @@ fn ordinary_entry_acceptance_keeps_the_actual_converted_state() {
             }),
         );
         let controls = f.app.world().resource::<Controls>();
-        assert_eq!(controls.wet, converted);
+        assert_eq!(controls.water.wet, converted);
         assert_eq!(
             f.app
                 .world()
@@ -280,7 +282,7 @@ fn refusals_restore(producer: Producer) {
             };
             receive(&mut f, event);
             let controls = f.app.world().resource::<Controls>();
-            assert_eq!(controls.wet, wet);
+            assert_eq!(controls.water.wet, wet);
             assert_eq!(airborne(controls), before_air);
             assert_eq!(
                 f.app
@@ -312,7 +314,7 @@ fn walk_entry_refusal_and_discard_restore_both_sides_of_the_conversion() {
 fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
     for producer in PRODUCERS {
         let (mut f, request, _) = entry(producer, prior_wet());
-        let trial = f.app.world().resource::<Controls>().wet;
+        let trial = f.app.world().resource::<Controls>().water.wet;
         receive(
             &mut f,
             eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -327,7 +329,7 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
                 },
             }),
         );
-        assert_eq!(f.app.world().resource::<Controls>().wet, trial);
+        assert_eq!(f.app.world().resource::<Controls>().water.wet, trial);
         receive(
             &mut f,
             eq_client_core::WorldEvent::Position {
@@ -348,6 +350,6 @@ fn stale_entry_refusal_cannot_restore_state_across_a_correction() {
             }),
         );
         let controls = f.app.world().resource::<Controls>();
-        assert_eq!(controls.wet, water::WetVelocity::default());
+        assert_eq!(controls.water.wet, water::WetVelocity::default());
     }
 }

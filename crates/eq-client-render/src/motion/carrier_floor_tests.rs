@@ -52,10 +52,14 @@ fn controller_floor_records_the_deep_sweep_at_carried_feet_and_clears_on_reset()
         ],
     );
     let mut controls = Controls {
-        boat: Some(accepted),
+        carrier: CarrierControls {
+            boat: Some(accepted),
+            ..Default::default()
+        },
         ..default()
     };
     let rider = controls
+        .carrier
         .boat
         .unwrap()
         .carried(online.world().carriers(), now)
@@ -92,8 +96,8 @@ fn controller_floor_records_the_deep_sweep_at_carried_feet_and_clears_on_reset()
     assert_eq!(query.current, Some(8));
     assert_eq!(query.support.unwrap().1, pose);
     // Observing support does not settle a proposal or replace the accepted link.
-    assert_eq!(controls.boat.unwrap().pose, accepted.pose);
-    assert!(controls.boat_pending.is_none());
+    assert_eq!(controls.carrier.boat.unwrap().pose, accepted.pose);
+    assert!(controls.carrier.boat_pending.is_none());
     assert!(
         controls
             .probe_carrier_floor(

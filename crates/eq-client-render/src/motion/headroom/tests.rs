@@ -145,10 +145,10 @@ fn headroom_held_input_retries_lintel_and_crosses_only_after_observed_duck() {
                         0.0
                     };
                     let mut controls = world.resource_mut::<Controls>();
-                    controls.sampling.span = Some(span);
-                    controls.speed = Some(60.0);
-                    controls.airborne = Some(AirborneController::default());
-                    controls.climb_sent = None;
+                    controls.test.sampling.span = Some(span);
+                    controls.granted.speed = Some(60.0);
+                    controls.vertical.airborne = Some(AirborneController::default());
+                    controls.vertical.climb_sent = None;
                 }
                 app.world_mut()
                     .resource_mut::<crate::options::OptionsState>()
@@ -186,7 +186,7 @@ fn headroom_held_input_retries_lintel_and_crosses_only_after_observed_duck() {
                 }
                 assert_eq!(crossed, enabled, "direction={direction} span={span}");
                 if !enabled {
-                    assert!(app.world().resource::<Controls>().headroom_refused);
+                    assert!(app.world().resource::<Controls>().vertical.headroom_refused);
                 }
             }
         }
@@ -206,19 +206,19 @@ fn headroom_gallery_held_forward_stays_ducked_after_the_deadline() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
                 true,
                 now,
             );
-            controls.sampling.span = Some(0.05);
-            controls.speed = Some(10.0);
+            controls.test.sampling.span = Some(0.05);
+            controls.granted.speed = Some(10.0);
         });
     posture(&mut app, PostureState::Ducking);
     for millis in [2_001, 2_100, 2_200, 2_500, 3_000] {
-        app.world_mut().resource_mut::<Controls>().test_now =
+        app.world_mut().resource_mut::<Controls>().test.now =
             Some(now + Duration::from_millis(millis));
         app.update();
         assert_eq!(
@@ -340,7 +340,7 @@ fn accepted_commands(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) ->
                 );
                 let mut controls = app.world_mut().resource_mut::<Controls>();
                 assert!(controls.moved(Some(request.stamp.session_id), request.stamp.created));
-                controls.last_accepted = controls
+                controls.sample.last_accepted = controls
                     .now()
                     .checked_sub(Duration::from_millis(100))
                     .unwrap();
@@ -368,7 +368,7 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
                     crate::script::Script::press_keys_for_test(&mut app, &[KeyCode::KeyW]);
                 }
                 app.update();
-                assert!(app.world().resource::<Controls>().headroom_refused);
+                assert!(app.world().resource::<Controls>().vertical.headroom_refused);
                 let first: Vec<_> = receiver.try_iter().collect();
                 assert!(!first.iter().any(|command| matches!(
                     command,
@@ -428,18 +428,18 @@ fn automatic_return_checks_the_next_floor_before_standing_at_the_bank_boundary()
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
                 true,
                 now,
             );
-            controls.test_now = Some(now + Duration::from_millis(2_001));
-            controls.sampling.span = Some(0.05);
-            controls.airborne = Some(AirborneController::default());
-            controls.climb_sent = None;
-            controls.speed = Some(120.0);
+            controls.test.now = Some(now + Duration::from_millis(2_001));
+            controls.test.sampling.span = Some(0.05);
+            controls.vertical.airborne = Some(AirborneController::default());
+            controls.vertical.climb_sent = None;
+            controls.granted.speed = Some(120.0);
         });
     posture(&mut app, PostureState::Ducking);
     app.update();
@@ -462,7 +462,7 @@ fn automatic_return_checks_the_next_floor_before_standing_at_the_bank_boundary()
         ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. }) if request.position.z > 7.7)),
         "{sent:?}"
     );
-    assert!(!app.world().resource::<Controls>().headroom_refused);
+    assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
 }
 
 #[test]
@@ -471,7 +471,7 @@ fn automatic_return_tests_the_manual_origin_bound_at_the_candidate_too() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
@@ -489,6 +489,7 @@ fn automatic_return_tests_the_manual_origin_bound_at_the_candidate_too() {
             .resource_scope(|world, mut controls: Mut<Controls>| {
                 assert_eq!(
                     controls
+                        .vertical
                         .headroom
                         .drive(
                             InstalledClient::Titanium,
@@ -549,9 +550,9 @@ fn headroom_vertical_wall_with_open_sky_never_arms_a_pointless_duck() {
         for frame in 0..100 {
             {
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                controls.test_now = Some(begin + Duration::from_millis(frame * 100));
-                controls.sampling.span = Some(0.1);
-                controls.speed = Some(14.0);
+                controls.test.now = Some(begin + Duration::from_millis(frame * 100));
+                controls.test.sampling.span = Some(0.1);
+                controls.granted.speed = Some(14.0);
             }
             app.update();
             for requested in accepted_commands(&mut app, &receiver) {
@@ -587,14 +588,14 @@ fn automatic_return_checks_the_present_lifted_standing_probe() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
                 true,
                 now.checked_sub(Duration::from_millis(2_001)).unwrap(),
             );
-            controls.test_now = Some(now);
+            controls.test.now = Some(now);
         });
     posture(&mut app, PostureState::Ducking);
     app.update();
@@ -623,16 +624,16 @@ fn automatic_return_checks_the_next_standing_step_along_held_input() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
                 true,
                 now.checked_sub(Duration::from_millis(2_001)).unwrap(),
             );
-            controls.test_now = Some(now);
-            controls.sampling.span = Some(0.1);
-            controls.speed = Some(3.0);
+            controls.test.now = Some(now);
+            controls.test.sampling.span = Some(0.1);
+            controls.granted.speed = Some(3.0);
         });
     posture(&mut app, PostureState::Ducking);
     app.update();
@@ -641,7 +642,7 @@ fn automatic_return_checks_the_next_standing_step_along_held_input() {
         sent.is_empty(),
         "return at the edge must not precede a refused standing step: {sent:?}"
     );
-    assert!(!app.world().resource::<Controls>().headroom_refused);
+    assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
 }
 
 fn slower_duck_return(suppress_rate: bool) -> (App, mpsc::Receiver<ClientCommand>, Instant) {
@@ -649,14 +650,14 @@ fn slower_duck_return(suppress_rate: bool) -> (App, mpsc::Receiver<ClientCommand
     let begin = Instant::now();
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.test_now = Some(begin);
-        controls.sampling.span = Some(0.1);
-        controls.speed = Some(14.0);
-        controls.walk_speed = Some(8.0);
-        controls.backward_speed = Some(8.0);
-        controls.strafe_speed = Some(7.0);
-        controls.strafe_walk_speed = Some(4.0);
-        controls.headroom.suppress_standing_rate = suppress_rate;
+        controls.test.now = Some(begin);
+        controls.test.sampling.span = Some(0.1);
+        controls.granted.speed = Some(14.0);
+        controls.granted.walk_speed = Some(8.0);
+        controls.granted.backward_speed = Some(8.0);
+        controls.granted.strafe_speed = Some(7.0);
+        controls.granted.strafe_walk_speed = Some(4.0);
+        controls.vertical.headroom.suppress_standing_rate = suppress_rate;
     }
     app.update();
     assert_eq!(
@@ -666,6 +667,7 @@ fn slower_duck_return(suppress_rate: bool) -> (App, mpsc::Receiver<ClientCommand
     assert!(
         app.world()
             .resource::<Controls>()
+            .vertical
             .headroom
             .automatic
             .as_ref()
@@ -694,9 +696,9 @@ fn slower_duck_return(suppress_rate: bool) -> (App, mpsc::Receiver<ClientCommand
     );
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.test_now = Some(begin + Duration::from_millis(2_001));
-        controls.speed = Some(3.0);
-        controls.backward_speed = Some(3.0);
+        controls.test.now = Some(begin + Duration::from_millis(2_001));
+        controls.granted.speed = Some(3.0);
+        controls.granted.backward_speed = Some(3.0);
     }
     (app, receiver, begin)
 }
@@ -715,7 +717,7 @@ fn automatic_return_uses_observed_standing_rates_not_the_slower_ducked_grant() {
                 vec![]
             }
         );
-        assert!(!app.world().resource::<Controls>().headroom_refused);
+        assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
         if suppress {
             // Same warmed fixture, only the test-only rate horizon suppressed:
             // returning on the ducked distance immediately refuses the next
@@ -730,11 +732,11 @@ fn automatic_return_uses_observed_standing_rates_not_the_slower_ducked_grant() {
                 .position;
             {
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                controls.test_now = Some(begin + Duration::from_millis(2_101));
-                controls.speed = Some(14.0);
+                controls.test.now = Some(begin + Duration::from_millis(2_101));
+                controls.granted.speed = Some(14.0);
             }
             app.update();
-            assert!(app.world().resource::<Controls>().headroom_refused);
+            assert!(app.world().resource::<Controls>().vertical.headroom_refused);
             let _ = accepted_commands(&mut app, &receiver);
             let after = app
                 .world()
@@ -825,11 +827,11 @@ fn automatic_return_does_not_authorize_a_step_through_a_later_obstruction() {
     app.insert_resource(Collision(Some(room(7.9))));
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.test_now = Some(begin + Duration::from_millis(2_101));
-        controls.speed = Some(14.0);
+        controls.test.now = Some(begin + Duration::from_millis(2_101));
+        controls.granted.speed = Some(14.0);
     }
     app.update();
-    assert!(app.world().resource::<Controls>().headroom_refused);
+    assert!(app.world().resource::<Controls>().vertical.headroom_refused);
     let _ = accepted_commands(&mut app, &receiver);
     let after = app
         .world()
@@ -864,9 +866,9 @@ fn headroom_single_marginal_opening_ducks_and_stands_at_most_once() {
         for frame in 0..(10_000 / millis) {
             {
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                controls.test_now = Some(begin + Duration::from_millis(u64::from(frame * millis)));
-                controls.sampling.span = Some(f32::from(millis) / 1_000.0);
-                controls.speed = Some(6.0);
+                controls.test.now = Some(begin + Duration::from_millis(u64::from(frame * millis)));
+                controls.test.sampling.span = Some(f32::from(millis) / 1_000.0);
+                controls.granted.speed = Some(6.0);
             }
             app.update();
             for requested in accepted_commands(&mut app, &receiver) {
@@ -950,19 +952,20 @@ fn installed_felwithe_side_wall_does_not_cycle_posture() {
             for frame in 0..(10_000 / millis) {
                 {
                     let mut controls = app.world_mut().resource_mut::<Controls>();
-                    controls.test_now =
+                    controls.test.now =
                         Some(begin + Duration::from_millis(u64::from(frame * millis)));
-                    controls.sampling.span = Some(f32::from(millis) / 1_000.0);
-                    controls.speed = Some(speed);
+                    controls.test.sampling.span = Some(f32::from(millis) / 1_000.0);
+                    controls.granted.speed = Some(speed);
                     controls
+                        .vertical
                         .airborne
                         .get_or_insert_with(AirborneController::default);
                 }
                 app.update();
                 {
                     let controls = app.world().resource::<Controls>();
-                    attempted |= controls.pending.is_some();
-                    refused |= controls.headroom_refused;
+                    attempted |= controls.sample.pending.is_some();
+                    refused |= controls.vertical.headroom_refused;
                 }
                 for requested in accepted_commands(&mut app, &receiver) {
                     flips.push(requested);
@@ -994,14 +997,14 @@ fn automatic_return_preserves_the_existing_idle_origin_test() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
                 true,
                 now,
             );
-            controls.test_now = Some(now + Duration::from_millis(2_001));
+            controls.test.now = Some(now + Duration::from_millis(2_001));
         });
     posture(&mut app, PostureState::Ducking);
     app.update();
@@ -1013,7 +1016,7 @@ fn automatic_return_waits_past_two_seconds_and_uses_the_native_return_predicate(
     for client in [InstalledClient::Titanium, InstalledClient::EqMac] {
         let (mut app, receiver) = app(client, 7.9);
         let now = Instant::now();
-        app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+        app.world_mut().resource_mut::<Controls>().test.now = Some(now);
         app.update();
         let _ = accepted_commands(&mut app, &receiver);
         app.update();
@@ -1024,7 +1027,7 @@ fn automatic_return_waits_past_two_seconds_and_uses_the_native_return_predicate(
         posture(&mut app, PostureState::Ducking);
         app.insert_resource(Collision(Some(room(8.1))));
         for millis in [1_999, 2_000] {
-            app.world_mut().resource_mut::<Controls>().test_now =
+            app.world_mut().resource_mut::<Controls>().test.now =
                 Some(now + Duration::from_millis(millis));
             app.update();
             assert_eq!(
@@ -1032,7 +1035,7 @@ fn automatic_return_waits_past_two_seconds_and_uses_the_native_return_predicate(
                 Vec::<Posture>::new()
             );
         }
-        app.world_mut().resource_mut::<Controls>().test_now =
+        app.world_mut().resource_mut::<Controls>().test.now =
             Some(now + Duration::from_millis(2_001));
         app.update();
         if client == InstalledClient::EqMac {
@@ -1060,6 +1063,7 @@ fn automatic_return_waits_past_two_seconds_and_uses_the_native_return_predicate(
         assert!(
             app.world()
                 .resource::<Controls>()
+                .vertical
                 .headroom
                 .automatic
                 .is_none()
@@ -1079,6 +1083,7 @@ fn an_impossible_titanium_duck_clears_the_flag_and_sends_nothing() {
     assert!(
         app.world()
             .resource::<Controls>()
+            .vertical
             .headroom
             .automatic
             .is_none()
@@ -1104,21 +1109,21 @@ fn gallery_jumps_launch_after_windup_even_when_the_optional_stand_is_refused() {
         let now = Instant::now();
         app.world_mut()
             .resource_scope(|world, mut controls: Mut<Controls>| {
-                controls.headroom.refused(
+                controls.vertical.headroom.refused(
                     InstalledClient::Titanium,
                     world.resource::<online::OnlineState>().world(),
                     Some(PostureState::Standing),
                     true,
                     now.checked_sub(Duration::from_millis(2_001)).unwrap(),
                 );
-                controls.test_now = Some(now);
+                controls.test.now = Some(now);
             });
         posture(&mut app, PostureState::Ducking);
         {
             let mut controls = app.world_mut().resource_mut::<Controls>();
-            controls.crouch = Some(crate::motion::Crouch::Until(now));
-            controls.airborne = Some(AirborneController::default());
-            controls.climb_sent = None;
+            controls.vertical.crouch = Some(crate::motion::Crouch::Until(now));
+            controls.vertical.airborne = Some(AirborneController::default());
+            controls.vertical.climb_sent = None;
         }
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -1132,7 +1137,7 @@ fn gallery_jumps_launch_after_windup_even_when_the_optional_stand_is_refused() {
             ClientCommand::Posture(Stamped { command: PostureCommand::Jump { posture, .. }, .. }) if *posture == expected)),
             "floor={floor}, {sent:?}"
         );
-        assert!(!app.world().resource::<Controls>().headroom_refused);
+        assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
     }
 }
 
@@ -1146,10 +1151,10 @@ fn a_jump_without_starting_floor_is_silent_without_a_headroom_refusal() {
     {
         let now = Instant::now();
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.test_now = Some(now);
-        controls.crouch = Some(crate::motion::Crouch::Until(now));
-        controls.airborne = Some(AirborneController::default());
-        controls.climb_sent = None;
+        controls.test.now = Some(now);
+        controls.vertical.crouch = Some(crate::motion::Crouch::Until(now));
+        controls.vertical.airborne = Some(AirborneController::default());
+        controls.vertical.climb_sent = None;
     }
     {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -1168,14 +1173,18 @@ fn a_jump_without_starting_floor_is_silent_without_a_headroom_refusal() {
         )),
         "{sent:?}"
     );
-    assert!(!app.world().resource::<Controls>().headroom_refused);
+    assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
 }
 
 #[test]
 fn a_refused_jump_endpoint_keeps_the_eligible_launch_command() {
     let (mut app, receiver) = app(InstalledClient::Titanium, 7.9);
-    app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
-    app.world_mut().resource_mut::<Controls>().climb_sent = None;
+    app.world_mut().resource_mut::<Controls>().vertical.airborne =
+        Some(AirborneController::default());
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .vertical
+        .climb_sent = None;
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::Space);
@@ -1191,7 +1200,7 @@ fn a_refused_jump_endpoint_keeps_the_eligible_launch_command() {
         )),
         "{sent:?}"
     );
-    assert!(app.world().resource::<Controls>().headroom_refused);
+    assert!(app.world().resource::<Controls>().vertical.headroom_refused);
     assert!(
         sent.iter()
             .any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
@@ -1218,7 +1227,12 @@ fn a_new_admission_or_lost_geometry_cannot_drive_an_old_automatic_cycle() {
         }
         app.update();
         assert_eq!(commands(&receiver), Vec::<Posture>::new());
-        let automatic = &app.world().resource::<Controls>().headroom.automatic;
+        let automatic = &app
+            .world()
+            .resource::<Controls>()
+            .vertical
+            .headroom
+            .automatic;
         if lost_geometry {
             assert!(automatic.is_none());
         } else {
@@ -1249,6 +1263,7 @@ fn an_intervening_posture_does_not_leave_a_stale_wait_or_queue_another_action() 
     assert!(
         app.world()
             .resource::<Controls>()
+            .vertical
             .headroom
             .automatic
             .is_none()
@@ -1282,14 +1297,14 @@ fn a_ducked_refusal_with_the_option_off_arms_only_macs_return() {
         );
         app.world_mut()
             .resource_scope(|world, mut controls: Mut<Controls>| {
-                controls.headroom.refused(
+                controls.vertical.headroom.refused(
                     client,
                     world.resource::<online::OnlineState>().world(),
                     Some(PostureState::Ducking),
                     false,
                     now,
                 );
-                controls.test_now = Some(now + Duration::from_millis(2_001));
+                controls.test.now = Some(now + Duration::from_millis(2_001));
             });
         app.update();
         assert_eq!(
@@ -1313,7 +1328,7 @@ fn a_launch_stand_report_precedes_automatic_duck() {
     let now = Instant::now();
     app.world_mut()
         .resource_scope(|world, mut controls: Mut<Controls>| {
-            controls.headroom.refused(
+            controls.vertical.headroom.refused(
                 InstalledClient::Titanium,
                 world.resource::<online::OnlineState>().world(),
                 Some(PostureState::Standing),
@@ -1365,10 +1380,10 @@ fn the_bank_sill_is_tested_after_stepping_and_restores_the_airborne_snapshot() {
                     .unwrap()
                     .translation = start;
                 let mut controls = world.resource_mut::<Controls>();
-                controls.sampling.span = Some(span);
-                controls.speed = Some(speed);
-                controls.airborne = Some(AirborneController::default());
-                controls.climb_sent = None;
+                controls.test.sampling.span = Some(span);
+                controls.granted.speed = Some(speed);
+                controls.vertical.airborne = Some(AirborneController::default());
+                controls.vertical.climb_sent = None;
             }
             app.update();
             let moved: Vec<_> = receiver
@@ -1386,12 +1401,20 @@ fn the_bank_sill_is_tested_after_stepping_and_restores_the_airborne_snapshot() {
             assert_eq!(moved.len(), 1, "{span} {ceiling}: {moved:?}");
             let controls = app.world().resource::<Controls>();
             if ceiling == 12.0 {
-                assert!(controls.headroom_refused, "{span}: {moved:?}");
+                assert!(controls.vertical.headroom_refused, "{span}: {moved:?}");
                 assert!(moved[0].abs_diff_eq(start, 1e-5), "{moved:?}");
-                assert_eq!(controls.airborne.as_ref().unwrap().velocity(), 0.0);
-                assert!(controls.airborne.as_ref().unwrap().peak().is_none());
+                assert_eq!(controls.vertical.airborne.as_ref().unwrap().velocity(), 0.0);
+                assert!(
+                    controls
+                        .vertical
+                        .airborne
+                        .as_ref()
+                        .unwrap()
+                        .peak()
+                        .is_none()
+                );
             } else {
-                assert!(!controls.headroom_refused);
+                assert!(!controls.vertical.headroom_refused);
                 assert!(
                     moved[0].z > start.z && (moved[0].y - 7.75).abs() < 0.01,
                     "{span}: {moved:?}"
@@ -1495,10 +1518,11 @@ fn underwater_forward_and_retreat_keep_the_existing_kedge_exemption() {
             if request.mode == MovementMode::Swim && request.position.x.abs() > 0.01)),
             "{key:?}: {sent:?}"
         );
-        assert!(!app.world().resource::<Controls>().headroom_refused);
+        assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
         assert!(
             app.world()
                 .resource::<Controls>()
+                .vertical
                 .headroom
                 .automatic
                 .is_none()
@@ -1513,6 +1537,7 @@ fn headroom_pending_duck_is_withdrawn_before_water_input() {
     assert!(
         app.world()
             .resource::<Controls>()
+            .vertical
             .headroom
             .automatic
             .is_some()
@@ -1525,9 +1550,9 @@ fn headroom_pending_duck_is_withdrawn_before_water_input() {
         Vec::<Posture>::new()
     );
     let controls = app.world().resource::<Controls>();
-    assert!(controls.headroom.automatic.is_none());
-    assert!(!controls.headroom_retry);
-    assert!(!controls.headroom_refused);
+    assert!(controls.vertical.headroom.automatic.is_none());
+    assert!(!controls.vertical.headroom_retry);
+    assert!(!controls.vertical.headroom_refused);
 }
 
 #[test]
@@ -1538,6 +1563,7 @@ fn headroom_server_placement_withdraws_unobserved_pending_cycles_even_at_same_xy
         assert!(
             app.world()
                 .resource::<Controls>()
+                .vertical
                 .headroom
                 .automatic
                 .is_some()
@@ -1561,17 +1587,18 @@ fn headroom_server_placement_withdraws_unobserved_pending_cycles_even_at_same_xy
             Vec::<Posture>::new()
         );
         let controls = app.world().resource::<Controls>();
-        assert!(controls.headroom.automatic.is_none());
-        assert!(!controls.headroom_retry);
+        assert!(controls.vertical.headroom.automatic.is_none());
+        assert!(!controls.vertical.headroom_retry);
     }
 }
 
 fn observed_automatic_duck(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>, now: Instant) {
-    app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+    app.world_mut().resource_mut::<Controls>().test.now = Some(now);
     app.update();
     assert!(
         app.world()
             .resource::<Controls>()
+            .vertical
             .headroom
             .automatic
             .is_some()
@@ -1605,7 +1632,7 @@ fn headroom_observed_automatic_duck_survives_placement_and_motion_rebase() {
         app.insert_resource(Collision(Some(room(30.0))));
         app.world_mut().resource_mut::<Controls>().rebase();
         for millis in [500, 1_999, 2_000] {
-            app.world_mut().resource_mut::<Controls>().test_now =
+            app.world_mut().resource_mut::<Controls>().test.now =
                 Some(now + Duration::from_millis(millis));
             app.update();
             assert_eq!(
@@ -1613,7 +1640,7 @@ fn headroom_observed_automatic_duck_survives_placement_and_motion_rebase() {
                 Vec::<Posture>::new()
             );
         }
-        app.world_mut().resource_mut::<Controls>().test_now =
+        app.world_mut().resource_mut::<Controls>().test.now =
             Some(now + Duration::from_millis(2_001));
         app.update();
         assert_eq!(
@@ -1644,7 +1671,7 @@ fn headroom_automatic_duck_in_water_keeps_the_delay_then_returns_idle_or_held() 
         }
         app.insert_resource(Collision(Some(room(30.0).with_liquids(Submerged))));
         for millis in [500, 1_999, 2_000] {
-            app.world_mut().resource_mut::<Controls>().test_now =
+            app.world_mut().resource_mut::<Controls>().test.now =
                 Some(now + Duration::from_millis(millis));
             app.update();
             assert_eq!(
@@ -1652,7 +1679,7 @@ fn headroom_automatic_duck_in_water_keeps_the_delay_then_returns_idle_or_held() 
                 Vec::<Posture>::new()
             );
         }
-        app.world_mut().resource_mut::<Controls>().test_now =
+        app.world_mut().resource_mut::<Controls>().test.now =
             Some(now + Duration::from_millis(2_001));
         app.update();
         assert_eq!(
@@ -1681,7 +1708,7 @@ fn headroom_manual_duck_survives_land_and_water_placement_without_a_return_cycle
             app.insert_resource(Collision(Some(room(30.0).with_liquids(Submerged))));
         }
         app.world_mut().resource_mut::<Controls>().rebase();
-        app.world_mut().resource_mut::<Controls>().test_now =
+        app.world_mut().resource_mut::<Controls>().test.now =
             Some(Instant::now() + Duration::from_secs(5));
         app.update();
         assert_eq!(
@@ -1691,6 +1718,7 @@ fn headroom_manual_duck_survives_land_and_water_placement_without_a_return_cycle
         assert!(
             app.world()
                 .resource::<Controls>()
+                .vertical
                 .headroom
                 .automatic
                 .is_none()
@@ -1726,9 +1754,9 @@ fn headroom_ordinary_ledge_above_a_distant_floor_still_falls() {
         .yaw = std::f32::consts::PI;
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        controls.sampling.span = Some(0.05);
-        controls.speed = Some(60.0);
-        controls.airborne = Some(AirborneController::default());
+        controls.test.sampling.span = Some(0.05);
+        controls.granted.speed = Some(60.0);
+        controls.vertical.airborne = Some(AirborneController::default());
     }
     for _ in 0..8 {
         app.update();
@@ -1736,7 +1764,7 @@ fn headroom_ordinary_ledge_above_a_distant_floor_still_falls() {
             accepted_commands(&mut app, &receiver),
             Vec::<Posture>::new()
         );
-        assert!(!app.world().resource::<Controls>().headroom_refused);
+        assert!(!app.world().resource::<Controls>().vertical.headroom_refused);
     }
     let at = app
         .world()
@@ -1795,8 +1823,8 @@ fn headroom_held_input_at_a_tall_wall_never_arms_duck() {
             .unwrap()
             .yaw = std::f32::consts::PI;
         let mut controls = world.resource_mut::<Controls>();
-        controls.sampling.span = Some(0.05);
-        controls.airborne = Some(AirborneController::default());
+        controls.test.sampling.span = Some(0.05);
+        controls.vertical.airborne = Some(AirborneController::default());
     }
     for _ in 0..6 {
         app.update();
@@ -1805,8 +1833,8 @@ fn headroom_held_input_at_a_tall_wall_never_arms_duck() {
             Vec::<Posture>::new()
         );
         let controls = app.world().resource::<Controls>();
-        assert!(!controls.headroom_refused);
-        assert!(controls.headroom.automatic.is_none());
+        assert!(!controls.vertical.headroom_refused);
+        assert!(controls.vertical.headroom.automatic.is_none());
     }
 }
 

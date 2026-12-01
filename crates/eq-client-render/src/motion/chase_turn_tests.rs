@@ -64,7 +64,7 @@ impl Rig {
                 .single_mut(world)
                 .unwrap()
                 .yaw = crate::camera::behind(eq_client_core::render_heading(heading));
-            world.resource_mut::<Controls>().strafe_speed = Some(4.);
+            world.resource_mut::<Controls>().granted.strafe_speed = Some(4.);
             world
                 .resource_mut::<crate::options::OptionsState>()
                 .options
@@ -93,7 +93,7 @@ impl Rig {
 
     fn tick(&mut self) -> Value {
         let now = self.base + Duration::from_micros(u64::try_from(self.frame).unwrap() * 16_667);
-        self.app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+        self.app.world_mut().resource_mut::<Controls>().test.now = Some(now);
         self.app
             .world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -170,12 +170,12 @@ fn turn_case(heading: f32, code: KeyCode, moving: bool, delay: usize, old_tag: b
         rig.app.add_systems(
             Update,
             (|mut controls: ResMut<Controls>| {
-                controls.sent_yaw = SentYaw::Ordinary;
-                if let Some(facing) = controls.key_facing.as_mut() {
+                controls.turn.sent_yaw = SentYaw::Ordinary;
+                if let Some(facing) = controls.turn.key_facing.as_mut() {
                     facing.follow = false;
                 }
                 // Input may already have created the submitted dry preview.
-                if let Some(visual) = controls.visual.as_mut() {
+                if let Some(visual) = controls.display.visual.as_mut() {
                     visual.follow_heading = false;
                     for segment in &mut visual.queue {
                         segment.follow_heading = false;
