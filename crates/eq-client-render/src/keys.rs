@@ -668,26 +668,6 @@ impl KeyMap {
             scripted,
         }
     }
-
-    /// The keys that move the player, whose short taps are kept until the
-    /// next movement sample.
-    pub(crate) fn movement_keys(&self) -> Vec<KeyCode> {
-        [
-            Act::Forward,
-            Act::Back,
-            Act::StrafeLeft,
-            Act::StrafeRight,
-            Act::CameraForward,
-            Act::CameraBack,
-            Act::CameraLeft,
-            Act::CameraRight,
-            Act::TurnLeft,
-            Act::TurnRight,
-        ]
-        .into_iter()
-        .flat_map(|act| self.keys(act).collect::<Vec<_>>())
-        .collect()
-    }
 }
 
 /// The movement commands held this frame: an act is held when one of its
@@ -705,11 +685,6 @@ impl Holding<'_> {
     /// Whether the act is held, by a key or by a script.
     pub(crate) fn held(&self, act: Act) -> bool {
         self.map.held(self.keys, act) || self.scripted.contains(&act)
-    }
-
-    /// -1, 0 or 1 as the negative or positive act is held, or both or neither.
-    pub(crate) fn axis(&self, negative: Act, positive: Act) -> f32 {
-        f32::from(self.held(positive)) - f32::from(self.held(negative))
     }
 }
 

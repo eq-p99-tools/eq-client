@@ -4,7 +4,7 @@
 use super::enter::Entered;
 use super::ready::Ready;
 use super::{
-    Act, ButtonInput, Capability, Crouch, Duration, InputReads, InputWrites, Instant, KeyCode,
+    Act, ActSet, Capability, Crouch, Duration, InputReads, InputWrites, Instant, Keyboard,
     MotionInput, TOO_TIRED_TO_JUMP, Transform, Vec3, arc, boats, debug, frame, jump_too_soon,
     key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
 };
@@ -18,13 +18,13 @@ pub(super) struct Steered {
     /// The shoreline holds the player this frame.
     pub shoreline_active: bool,
     /// The keys as the frame sampled them, a script's walk included.
-    pub keyboard: ButtonInput<KeyCode>,
+    pub keyboard: Keyboard,
     /// The most steps the turn ramp takes for the player's race.
     pub cap: f32,
     /// The keys that move the player, with jump and duck while flying.
-    pub movement_keys: Vec<KeyCode>,
+    pub movement_keys: ActSet,
     /// The keys with the taps since the last frame, not yet taken.
-    pub ownership_keys: ButtonInput<KeyCode>,
+    pub ownership_keys: Keyboard,
     /// The side the keys ask melee positioning to orbit to.
     pub orbit_side: f32,
     /// The player's own input owns the move.
@@ -81,10 +81,10 @@ pub(super) fn steer(
 
 /// The key sample.
 struct Sampled {
-    keyboard: ButtonInput<KeyCode>,
+    keyboard: Keyboard,
     cap: f32,
-    movement_keys: Vec<KeyCode>,
-    ownership_keys: ButtonInput<KeyCode>,
+    movement_keys: ActSet,
+    ownership_keys: Keyboard,
 }
 
 /// Whose the move is.
@@ -218,16 +218,11 @@ fn sample(
         ..
     } = *settled;
     let InputReads {
-        keys,
-        navigation,
-        online,
-        look,
-        ..
+        keys, online, look, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
     let scripted = keys.scripted();
-    let map = &*keys.map;
-    let mut keyboard = navigation.sample(&keys.input);
+    let mut keyboard = keys.board.clone();
     if !native_focused {
         keyboard.reset_all();
     }
@@ -240,7 +235,7 @@ fn sample(
         look_held: look.is_some_and(|look| look.held),
     });
     let turning = if turn_keys.read {
-        let held = |act| scripted.contains(&act) || map.held(&keyboard, act);
+        let held = |act| scripted.contains(act) || keyboard.held(act);
         f32::from(held(Act::TurnLeft)) - f32::from(held(Act::TurnRight))
     } else {
         0.0
@@ -249,18 +244,14 @@ fn sample(
     controls.observe_turn(turning, now, cap, turn_keys.turns);
     // Poll actual held input before the worker/sample gates. Position remains
     // on its ordinary path; facing consumes only frames with a held turn.
-    let mut movement_keys = map.movement_keys();
+    let mut movement_keys = Act::MOVING;
     if flying {
-        movement_keys.extend(
-            [Act::Jump, Act::Duck]
-                .into_iter()
-                .flat_map(|act| map.keys(act)),
-        );
+        movement_keys = movement_keys.with(ActSet::of(&[Act::Jump, Act::Duck]));
     }
     controls
         .sample
         .taps
-        .observe(&keyboard, &movement_keys, focused, now);
+        .observe(&keyboard, movement_keys, focused, now);
     // Decide ownership before native ground can retain an idle frame. Observe
     // buffered taps without consuming them or giving them a physical duration.
     let ownership_keys = controls.sample.taps.sample(&keyboard);
@@ -278,7 +269,7 @@ fn own(
     reads: &InputReads,
     writes: &mut InputWrites,
     settled: &Ready,
-    ownership_keys: &ButtonInput<KeyCode>,
+    ownership_keys: &Keyboard,
 ) -> Own {
     let Ready {
         focused,
@@ -291,17 +282,16 @@ fn own(
         keys, online, look, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let orbit_side = if focused {
-        melee::side(map, ownership_keys, scripted)
+        melee::side(ownership_keys, scripted)
     } else {
         0.
     };
     let break_lock = frame::breaks_hold(
         controls.choices.autorun,
         focused,
-        melee::breaks(map, ownership_keys, scripted)
+        melee::breaks(ownership_keys, scripted)
             || look.as_ref().is_some_and(|look| look.held && look.left),
     );
     if break_lock {
@@ -315,15 +305,10 @@ fn own(
         script_orbit_keys: keys.script_orbit_keys(),
         orbiting: orbit_active,
         focused,
-        requested: crate::keys::movement::requested(
-            map,
-            ownership_keys,
-            scripted,
-            !locked_camera && look_held,
-        ),
+        requested: (!locked_camera && look_held) || ownership_keys.holding(scripted).requested(),
         stance_key: [Act::Jump, Act::Duck]
             .into_iter()
-            .any(|act| map.holding(ownership_keys, scripted).held(act)),
+            .any(|act| ownership_keys.holding(scripted).held(act)),
         free_camera: !locked_camera,
         look_held,
         aiming: mouse_aim.is_some_and(|yaw| yaw != 0.),
@@ -353,7 +338,7 @@ fn yield_melee(
     entered: &Entered,
     settled: &Ready,
     own: Own,
-    keyboard: &ButtonInput<KeyCode>,
+    keyboard: &Keyboard,
 ) -> Yielded {
     let Own {
         orbit_side,
@@ -379,7 +364,6 @@ fn yield_melee(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let casting_holds = online.world().casting().holds_actions();
     let question_open = *question;
@@ -427,7 +411,7 @@ fn yield_melee(
     let melee_free = melee_turn == frame::MeleeTurn::Free;
     let orbit_eligible = orbit_active && melee_free && controls.melee.ready(now);
     let observed_side = if focused {
-        melee::side(map, keyboard, scripted)
+        melee::side(keyboard, scripted)
     } else {
         0.
     };
@@ -517,7 +501,7 @@ fn face(
     writes: &mut InputWrites,
     settled: &Ready,
     guidance: Option<&(f32, key_turn::Source)>,
-    keyboard: &ButtonInput<KeyCode>,
+    keyboard: &Keyboard,
     cap: f32,
 ) -> bool {
     let Ready {
@@ -539,7 +523,6 @@ fn face(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(*collision);
     let frame_turns = match online.world().generation() {
@@ -559,7 +542,6 @@ fn face(
         physical.clear();
         let intent = controls.intent(
             &physical,
-            map,
             scripted,
             focused,
             (camera.yaw, player.position.heading),
@@ -747,7 +729,7 @@ fn shoreline(
     writes: &mut InputWrites,
     settled: &Ready,
     shoreline_active: bool,
-    keyboard: &ButtonInput<KeyCode>,
+    keyboard: &Keyboard,
 ) {
     let Ready {
         focused,
@@ -764,7 +746,6 @@ fn shoreline(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     if focused
         && !controls.choices.stun_active
@@ -782,18 +763,11 @@ fn shoreline(
         } else {
             camera.yaw
         };
-        let intent = controls.intent(
-            keyboard,
-            map,
-            scripted,
-            focused,
-            (yaw, heading),
-            look.as_ref(),
-        );
+        let intent = controls.intent(keyboard, scripted, focused, (yaw, heading), look.as_ref());
         let (stroke, forward_up) = swim_stroke(
             intent.direction,
             intent.mode,
-            (map, keyboard, scripted),
+            (keyboard, scripted),
             (camera, look.as_ref()),
             controls.choices.autorun,
         );
@@ -809,7 +783,7 @@ fn release(
     entered: &Entered,
     settled: &Ready,
     shoreline_active: bool,
-    keyboard: &ButtonInput<KeyCode>,
+    keyboard: &Keyboard,
 ) {
     let Entered { flying, .. } = *entered;
     let Ready {
@@ -832,7 +806,6 @@ fn release(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(*collision);
     // Read held intent before the pending/sample gates. This only selects a
@@ -875,7 +848,6 @@ fn release(
             .is_some_and(|(player, camera)| {
                 let intent = controls.intent(
                     keyboard,
-                    map,
                     scripted,
                     focused,
                     (camera.yaw, player.position.heading),

@@ -3,6 +3,7 @@ use super::{
     latency_tests::{key, shown, timing_app},
     *,
 };
+use crate::keys::Act;
 use eq_client_core::control::ControlAnswer;
 use eq_client_core::stamp::Stamped;
 use eq_client_core::{movement::MotionAnswer, stamp::Admitted};

@@ -219,7 +219,6 @@ fn plan(
     let Aim { sampled, .. } = before.aimed;
     let world = before.placed.world();
     let InputReads { keys, look, .. } = reads;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let mut surface_plan = None;
     if surface_eligible && let Some(swim) = controls.granted.swim {
@@ -228,7 +227,7 @@ fn plan(
         let pitch = stroke_pitch(
             direction,
             mode,
-            (map, sampled, scripted),
+            (sampled, scripted),
             (camera, look.as_ref()),
             controls.choices.autorun,
         )
@@ -411,7 +410,6 @@ fn native(
     let Aim { sampled, .. } = before.aimed;
     let Led { follow_step, .. } = *led;
     let InputReads { keys, look, .. } = reads;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     // Residual water travel has no facing input of its own. Keep the
     // turn keys' facing when no horizontal stroke was requested.
@@ -438,7 +436,7 @@ fn native(
             if let Some((pitch, _)) = stroke_pitch(
                 direction,
                 mode,
-                (map, sampled, scripted),
+                (sampled, scripted),
                 (camera, look.as_ref()),
                 controls.choices.autorun,
             ) {
@@ -446,7 +444,7 @@ fn native(
             }
             // A jump in water pushes up for half a second (read R39 B),
             // before the frame's step (read R41 b).
-            let jumping = map.holding(sampled, scripted).held(Act::Jump);
+            let jumping = sampled.holding(scripted).held(Act::Jump);
             jump = controls.water_jump(jumping, now);
         }
     }
@@ -599,7 +597,6 @@ fn ordinary(
     let Aim { sampled, .. } = before.aimed;
     let Led { follow_step, .. } = *led;
     let InputReads { keys, look, .. } = reads;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     // Titanium backs up in water only by the buffs' modifier (0x4a2bd8;
     // read R13 b), so not at all without one; the grant carries it. A
@@ -622,14 +619,14 @@ fn ordinary(
         direction = swim_stroke(
             direction,
             mode,
-            (map, sampled, scripted),
+            (sampled, scripted),
             (camera, look.as_ref()),
             controls.choices.autorun,
         )
         .0;
         // A jump in water is an up stroke (read R39 B), held within the
         // same three-axis budget as every stroke.
-        let jumping = map.holding(sampled, scripted).held(Act::Jump);
+        let jumping = sampled.holding(scripted).held(Act::Jump);
         if controls.water_jump(jumping, now) {
             direction = (direction + Vec3::Y).normalize_or_zero();
         }

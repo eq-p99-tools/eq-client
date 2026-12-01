@@ -1,3 +1,4 @@
+use crate::keys::Act;
 use eq_client_core::control::ControlAnswer;
 use eq_client_core::money::CoinAnswer;
 use eq_client_core::movement::MotionAnswer;
@@ -485,8 +486,9 @@ fn the_run_multiplier_only_changes_granted_forward_speed() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
-    let intent =
-        |controls: &Controls, act| controls.intent(&keys, &map, &[act], true, (0.0, 0.0), None);
+    let intent = |controls: &Controls, act| {
+        controls.intent_from(&keys, &map, &[act], true, (0.0, 0.0), None)
+    };
     for (percent, speed) in [(100, 6.0), (110, 6.6), (120, 7.2), (140, 8.4)] {
         controls.choices.movement_options.run_speed_multiplier =
             RunSpeedMultiplier::from_percent(percent).unwrap();
@@ -516,7 +518,7 @@ fn a_strafe_takes_the_walking_rate_with_walking_selected() {
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
     let strafe = |controls: &Controls| {
-        let intent = controls.intent(&keys, &map, &[Act::StrafeLeft], true, (0.0, 0.0), None);
+        let intent = controls.intent_from(&keys, &map, &[Act::StrafeLeft], true, (0.0, 0.0), None);
         (intent.speed, intent.mode)
     };
     // The sample names the pace it takes, so the session bounds it by
@@ -647,7 +649,7 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = ButtonInput::<KeyCode>::default();
-    let intent = controls.intent(
+    let intent = controls.intent_from(
         &keys,
         &map,
         &[Act::Forward, Act::Jump],
@@ -657,7 +659,7 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     );
     assert!((intent.direction.length() - 1.0).abs() < 0.001);
     assert!(intent.direction.y > 0.7);
-    let opposite = controls.intent(
+    let opposite = controls.intent_from(
         &keys,
         &map,
         &[Act::Jump, Act::Duck],
@@ -667,9 +669,9 @@ fn flight_normalizes_diagonals_and_never_boosts_vertical_speed() {
     );
     assert!(opposite.direction.length() < f32::EPSILON);
     controls.choices.movement_options.run_speed_multiplier = RunSpeedMultiplier::MAX;
-    let up = controls.intent(&keys, &map, &[Act::Jump], true, (0.0, 128.0), None);
+    let up = controls.intent_from(&keys, &map, &[Act::Jump], true, (0.0, 128.0), None);
     assert!((up.direction.y * up.speed - 6.0).abs() < 0.001);
-    let boosted = controls.intent(
+    let boosted = controls.intent_from(
         &keys,
         &map,
         &[Act::Forward, Act::Jump],
@@ -701,7 +703,7 @@ fn flight_combines_forward_and_either_strafe_without_turning_the_body() {
     };
     let map = KeyMap::for_client(InstalledClient::Titanium);
     for (act, side) in [(Act::StrafeLeft, 1.0), (Act::StrafeRight, -1.0)] {
-        let input = controls.intent(
+        let input = controls.intent_from(
             &ButtonInput::default(),
             &map,
             &[Act::Forward, act],
@@ -977,7 +979,7 @@ fn stun_pauses_autorun_and_discards_queued_input_without_banking_distance() {
         controls.vertical.jump = Some(Instant::now());
         controls.vertical.crouch = Some(Crouch::Until(Instant::now()));
         controls.turn.facing = Some(256.0);
-        controls.sample.taps.0.push((KeyCode::KeyW, Instant::now()));
+        controls.sample.taps.0.push((FORWARD_KEY, Instant::now()));
     }
     let update = |app: &mut App, revision, state| {
         let mut online = app.world_mut().resource_mut::<online::OnlineState>();
@@ -2282,48 +2284,74 @@ fn a_new_facing_shows_at_once_while_a_key_turn_eases() {
 }
 #[test]
 fn throttled_taps_survive_until_one_sample_but_not_focus_loss_or_expiry() {
+    const MOVING: ActSet = eq_client_core::movement::keys::Act::MOVING;
     let start = Instant::now();
     let mut keys = ButtonInput::default();
     let mut taps = TapBuffer::default();
+    let map = KeyMap::default();
+    let board = |keys: &ButtonInput<KeyCode>| crate::keys::movement::keyboard(&map, keys);
+    let down = |keys: Keyboard| keys.holding(ActSet::NONE).requested();
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         true,
         start + Duration::from_millis(100),
     );
-    assert!(taps.take(&keys).pressed(KeyCode::ArrowDown));
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(down(taps.take(&board(&keys))));
+    assert!(!down(taps.take(&board(&keys))));
 
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         false,
         start + Duration::from_millis(1),
     );
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(!down(taps.take(&board(&keys))));
 
     keys.press(KeyCode::ArrowDown);
     keys.release(KeyCode::ArrowDown);
-    taps.observe(&keys, &KeyMap::default().movement_keys(), true, start);
+    taps.observe(&board(&keys), MOVING, true, start);
     keys.clear();
     taps.observe(
-        &keys,
-        &KeyMap::default().movement_keys(),
+        &board(&keys),
+        MOVING,
         true,
         start + Duration::from_millis(250),
     );
-    assert!(!taps.take(&keys).pressed(KeyCode::ArrowDown));
+    assert!(!down(taps.take(&board(&keys))));
 }
 
 use super::*;
+
+impl Controls {
+    /// The intent these engine keys give through this key table, read the
+    /// way the input system reads them at the start of a frame.
+    fn intent_from(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        map: &KeyMap,
+        scripted: &[crate::keys::Act],
+        focused: bool,
+        headings: (f32, f32),
+        look: Option<&MouseLook>,
+    ) -> MotionInput {
+        self.intent(
+            &crate::keys::movement::keyboard(map, keys),
+            crate::keys::movement::commands(scripted),
+            focused,
+            headings,
+            look,
+        )
+    }
+}
 
 #[test]
 #[allow(clippy::float_cmp, reason = "The constants are copied, not computed")]
@@ -3172,7 +3200,7 @@ fn autorun_runs_forward_with_no_key_held_until_back_is() {
     let mut keys = ButtonInput::default();
     // On, with nothing held, and with the keyboard elsewhere.
     for focused in [true, false] {
-        let intent = controls.intent(&keys, &map, &[], focused, (0.0, 0.0), None);
+        let intent = controls.intent_from(&keys, &map, &[], focused, (0.0, 0.0), None);
         assert_eq!(intent.mode, MovementMode::Forward);
         // Along the player's heading.
         let radians = eq_client_core::render_heading(0.0);
@@ -3185,11 +3213,11 @@ fn autorun_runs_forward_with_no_key_held_until_back_is() {
     }
     // Turning keeps it running.
     keys.press(KeyCode::ArrowLeft);
-    let intent = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let intent = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(intent.direction != Vec3::ZERO && intent.turn != 0.0);
     // Back wins while held.
     keys.press(KeyCode::ArrowDown);
-    let intent = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let intent = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert_eq!(intent.mode, MovementMode::Backward);
 }
 
@@ -3209,20 +3237,20 @@ fn between_frame_taps_move_once_without_sticking_or_ignoring_focus() {
     assert!(!keys.pressed(KeyCode::ArrowUp));
     assert_ne!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], false, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], false, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
     keys.clear();
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .direction,
         Vec3::ZERO
     );
@@ -3230,7 +3258,7 @@ fn between_frame_taps_move_once_without_sticking_or_ignoring_focus() {
     keys.release(KeyCode::ArrowDown);
     assert_eq!(
         controls
-            .intent(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
+            .intent_from(&keys, &KeyMap::default(), &[], true, (0.0, 0.0), None)
             .mode,
         MovementMode::Backward
     );
@@ -6103,12 +6131,12 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
         keys.press(KeyCode::ArrowRight);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], true, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], true, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
         controls.granted.strafe_speed = Some(3.0);
-        let right = controls.intent(&keys, &map, &[], true, (0.0, heading), None);
+        let right = controls.intent_from(&keys, &map, &[], true, (0.0, heading), None);
         assert_eq!(right.mode, MovementMode::Strafe(Pace::Run));
         assert!(right.preserve_facing);
         assert_eq!(right.speed, 3.0);
@@ -6116,18 +6144,18 @@ fn strafing_is_perpendicular_to_facing_and_never_borrows_forward_speed() {
         assert!(right.direction.dot(facing.cross(Vec3::Y)) > 0.999);
         keys.reset_all();
         keys.press(KeyCode::ArrowLeft);
-        let left = controls.intent(&keys, &map, &[], true, (0.0, heading), None);
+        let left = controls.intent_from(&keys, &map, &[], true, (0.0, heading), None);
         assert!((left.direction + right.direction).length() < 0.0001);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], false, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], false, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
         keys.press(KeyCode::ArrowRight);
         assert_eq!(
             controls
-                .intent(&keys, &map, &[], true, (0.0, heading), None)
+                .intent_from(&keys, &map, &[], true, (0.0, heading), None)
                 .direction,
             Vec3::ZERO
         );
@@ -6150,7 +6178,7 @@ fn a_scripts_held_command_moves_whatever_keys_the_table_gives_it() {
     assert_eq!(titanium.keys(Act::CameraForward).count(), 0);
     let held = |scripted: &[Act], focused, heading| {
         controls
-            .intent(&keys, &titanium, scripted, focused, (0.0, heading), None)
+            .intent_from(&keys, &titanium, scripted, focused, (0.0, heading), None)
             .direction
     };
     assert!((held(&[Act::CameraForward], true, 0.0).length() - 1.0).abs() < 1e-4);
@@ -7344,7 +7372,7 @@ fn remapped_turn_keys_respect_strafe_grants_focus_and_semantic_actions() {
     };
     let intent =
         |controls: &Controls, keys: &ButtonInput<KeyCode>, scripted: &[Act], focused, look| {
-            controls.intent(keys, &map, scripted, focused, (0.0, 0.0), Some(look))
+            controls.intent_from(keys, &map, scripted, focused, (0.0, 0.0), Some(look))
         };
 
     let no_grant = intent(&controls, &keys, &[], true, &looking);
@@ -7591,13 +7619,13 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     keys.press(KeyCode::KeyW);
     keys.press(KeyCode::KeyQ);
     keys.press(KeyCode::KeyE);
-    let only_forward = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let only_forward = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(only_forward.diagonal.is_none());
     assert_eq!(only_forward.mode, MovementMode::Forward);
     keys.clear();
     keys.release(KeyCode::KeyQ);
     keys.press(KeyCode::KeyS);
-    let only_side = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let only_side = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     assert!(only_side.diagonal.is_none());
     assert_eq!(only_side.mode, MovementMode::Strafe(Pace::Run));
 
@@ -7606,7 +7634,7 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     controls.choices.autorun = true;
     controls.choices.movement_options.run_speed_multiplier =
         RunSpeedMultiplier::from_percent(120).unwrap();
-    let autorun = controls.intent(&keys, &map, &[], true, (0.0, 0.0), None);
+    let autorun = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), None);
     let diagonal = autorun.diagonal.expect("forward and lateral movement");
     assert!((diagonal.longitudinal - 7.2).abs() < 0.001);
     assert!((diagonal.lateral - 3.0).abs() < 0.001);
@@ -7616,11 +7644,11 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
         left: true,
     };
     let yaw = eq_client_core::render_heading(0.0) + std::f32::consts::PI;
-    let mouse_forward = controls.intent(&keys, &map, &[], true, (yaw, 0.0), Some(&both));
+    let mouse_forward = controls.intent_from(&keys, &map, &[], true, (yaw, 0.0), Some(&both));
     assert!(mouse_forward.diagonal.is_some());
-    let mismatched = controls.intent(&keys, &map, &[], true, (0.0, 0.0), Some(&both));
+    let mismatched = controls.intent_from(&keys, &map, &[], true, (0.0, 0.0), Some(&both));
     assert!(mismatched.diagonal.is_none());
-    let turn = controls.intent(
+    let turn = controls.intent_from(
         &keys,
         &map,
         &[Act::TurnLeft, Act::Forward],
@@ -7630,7 +7658,7 @@ fn diagonal_intent_keeps_axis_cancellation_and_mouse_forward_heading() {
     );
     assert!(turn.diagonal.is_none());
     controls.granted.diagonal_rates = DiagonalRates::default();
-    let ungranted = controls.intent(&keys, &map, &[Act::Forward], true, (yaw, 0.0), None);
+    let ungranted = controls.intent_from(&keys, &map, &[Act::Forward], true, (yaw, 0.0), None);
     assert!(ungranted.diagonal.is_none());
     assert_eq!(ungranted.mode, MovementMode::Forward);
 }
@@ -10596,7 +10624,7 @@ fn a_summon_keeps_autorun_and_held_intent_through_the_sessions_events() {
         controls.sample.moving = true;
         controls.vertical.crouch = Some(Crouch::Over);
         controls.vertical.jump = Some(now);
-        controls.sample.taps.0.push((KeyCode::KeyW, now));
+        controls.sample.taps.0.push((FORWARD_KEY, now));
         controls.turn.turn_held = Some((true, now));
     }
     let landing = world_position([40.0, 3.0, 0.0], 0.0);

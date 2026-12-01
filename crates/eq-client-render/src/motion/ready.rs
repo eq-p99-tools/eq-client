@@ -227,7 +227,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
         first_person,
         script_faces: offered_facing.is_some(),
         script_guides: offered_guidance.is_some(),
-        script_turns: scripted.contains(&Act::TurnLeft) || scripted.contains(&Act::TurnRight),
+        script_turns: scripted.contains(Act::TurnLeft) || scripted.contains(Act::TurnRight),
         look_held: look.as_ref().is_some_and(|look| look.held),
         following: controls.following.is_some(),
         aim_interrupted: aim.as_ref().is_some_and(|aim| aim.interrupted),

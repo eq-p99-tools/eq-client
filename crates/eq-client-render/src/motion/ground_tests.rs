@@ -1,5 +1,6 @@
 //! Actual input/receive/present with the unchanged ordinary session guard.
 use super::*;
+use crate::keys::Act;
 use eq_client_core::movement::{Liquid, Liquids};
 use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};

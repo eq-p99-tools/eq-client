@@ -74,12 +74,12 @@ struct WaterEntryRollback {
     wet: eq_client_core::movement::water::WetVelocity,
 }
 
+#[cfg(test)]
+use super::keys::KeyMap;
 use super::{
     Collision, OrbitCamera, Player, PlayerBody,
     camera::{MouseAim, MouseLook},
-    camera_relative_direction,
-    keys::{Act, KeyMap},
-    online,
+    camera_relative_direction, online,
 };
 use bevy::prelude::*;
 use eq_client_assets::{
@@ -91,6 +91,7 @@ use eq_client_core::PostureCommand;
 use eq_client_core::ZoningCommand;
 use eq_client_core::hazards::HazardCommand;
 use eq_client_core::movement::MotionCommand;
+use eq_client_core::movement::keys::{Act, ActSet, Keyboard};
 use eq_client_core::{
     Capability, ClientCommand, DiagonalAlong, DiagonalRates, GroundedDiagonal, HeadingUpdate,
     JumpPosture, MovementMode, MovementRequest, Pace, Posture, StepCommand, StrafeSide, Support,
@@ -1003,9 +1004,8 @@ impl Controls {
     /// Selects a granted locomotion mode without modifying its timing budget.
     fn intent(
         &self,
-        keys: &ButtonInput<KeyCode>,
-        map: &KeyMap,
-        scripted: &[Act],
+        keys: &Keyboard,
+        scripted: ActSet,
         focused: bool,
         (yaw, heading): (f32, f32),
         look: Option<&MouseLook>,
@@ -1014,12 +1014,11 @@ impl Controls {
         let looking = look.filter(|look| focused && look.held);
         let looking_ahead = looking.is_some_and(|look| look.left);
         // A complete tap can arrive between render frames. Preserve its press edge
-        // for this one sample without mutating Bevy's shared held-key state.
-        let keys = sample_keys(keys, map);
-        let held = map.holding(&keys, scripted);
+        // for this one sample without mutating the frame's held-key state.
+        let keys = keys.sampled();
+        let held = keys.holding(scripted);
         let turn = if focused {
-            let turning =
-                |act| scripted.contains(&act) || (looking.is_none() && map.held(&keys, act));
+            let turning = |act| scripted.contains(act) || (looking.is_none() && keys.held(act));
             f32::from(turning(Act::TurnLeft)) - f32::from(turning(Act::TurnRight))
         } else {
             0.0
@@ -1043,8 +1042,7 @@ impl Controls {
         }
         // Only physical turn bindings change meaning while looking.
         let sideways = |replace_turn| {
-            let strafing =
-                |strafe, turn| held.held(strafe) || (replace_turn && map.held(&keys, turn));
+            let strafing = |strafe, turn| held.held(strafe) || (replace_turn && keys.held(turn));
             f32::from(strafing(Act::StrafeRight, Act::TurnRight))
                 - f32::from(strafing(Act::StrafeLeft, Act::TurnLeft))
         };
@@ -2169,37 +2167,34 @@ pub(crate) fn ramped_turn(from: f32, to: f32, cap: f32) -> f32 {
     (turned(to) - turned(from)).max(0.0)
 }
 
+/// A tapped key bound only to moving forward, as the tap buffer keeps it.
+#[cfg(test)]
+const FORWARD_KEY: ActSet = ActSet::of(&[Act::Forward]);
+
 /// Where the wire has no heading snapshot intent, keep mouse turning inside
 /// the existing rate representation.
 const MOUSE_WIRE_RATE: f32 = 511.0;
 
 /// Holds short press edges across the send throttle, never across focus loss or expiry.
+/// A tapped key is kept by the commands it is bound to.
 #[derive(Default)]
-struct TapBuffer(Vec<(KeyCode, Instant)>);
+struct TapBuffer(Vec<(ActSet, Instant)>);
 
 impl TapBuffer {
-    fn observe(
-        &mut self,
-        keys: &ButtonInput<KeyCode>,
-        movement: &[KeyCode],
-        focused: bool,
-        now: Instant,
-    ) {
+    fn observe(&mut self, keys: &Keyboard, movement: ActSet, focused: bool, now: Instant) {
         if !focused {
             self.0.clear();
             return;
         }
         self.0
             .retain(|(_, time)| now.saturating_duration_since(*time) < Duration::from_millis(250));
-        for &key in movement {
-            if keys.just_pressed(key) {
-                self.0.retain(|(pending, _)| *pending != key);
-                self.0.push((key, now));
-            }
+        for key in keys.fresh(movement) {
+            self.0.retain(|(pending, _)| *pending != key);
+            self.0.push((key, now));
         }
     }
 
-    fn sample(&self, keys: &ButtonInput<KeyCode>) -> ButtonInput<KeyCode> {
+    fn sample(&self, keys: &Keyboard) -> Keyboard {
         let mut sampled = keys.clone();
         for &(key, _) in &self.0 {
             sampled.press(key);
@@ -2207,22 +2202,11 @@ impl TapBuffer {
         sampled
     }
 
-    fn take(&mut self, keys: &ButtonInput<KeyCode>) -> ButtonInput<KeyCode> {
+    fn take(&mut self, keys: &Keyboard) -> Keyboard {
         let sampled = self.sample(keys);
         self.0.clear();
         sampled
     }
-}
-
-/// Includes fresh tap edges without modifying the shared keyboard state.
-fn sample_keys(keys: &ButtonInput<KeyCode>, map: &KeyMap) -> ButtonInput<KeyCode> {
-    let mut sampled = keys.clone();
-    for key in map.movement_keys() {
-        if keys.just_pressed(key) {
-            sampled.press(key);
-        }
-    }
-    sampled
 }
 
 /// How long a jump in water strokes up (0x4acbac, read R39 B).
@@ -2269,7 +2253,7 @@ fn surface_hop_ground(
 fn swim_stroke(
     direction: Vec3,
     mode: MovementMode,
-    keys: (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
+    keys: (&Keyboard, ActSet),
     view: (Viewing, Option<&MouseLook>),
     autorun: bool,
 ) -> (Vec3, bool) {
@@ -2290,12 +2274,12 @@ fn swim_stroke(
 fn stroke_pitch(
     direction: Vec3,
     mode: MovementMode,
-    (map, keys, scripted): (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
+    (keys, scripted): (&Keyboard, ActSet),
     (camera, look): (Viewing, Option<&MouseLook>),
     autorun: bool,
 ) -> Option<(f32, bool)> {
-    let keys = sample_keys(keys, map);
-    let held = map.holding(&keys, scripted);
+    let keys = keys.sampled();
+    let held = keys.holding(scripted);
     let camera_forward = held.held(Act::CameraForward);
     let camera_back = held.held(Act::CameraBack);
     let longitudinal = mode == MovementMode::Backward
@@ -2404,6 +2388,111 @@ impl<'a> Online<'a> {
     }
 }
 
+/// What a frame sees of the keys: the movement keys through the key table,
+/// whether the game has the keyboard, and what a running script holds.
+#[allow(clippy::struct_excessive_bools)] // Each is its own question of the keys.
+pub(super) struct KeyFacts {
+    /// The movement keys, with the held arrows and their taps merged in.
+    pub board: Keyboard,
+    scripted: ActSet,
+    pressed: ActSet,
+    focused: bool,
+    automatic: bool,
+    script_walk: bool,
+    script_routing: bool,
+    script_active: bool,
+    script_orbit_keys: bool,
+    scripted_facing: Option<f32>,
+    scripted_guidance: Option<(f32, std::sync::Arc<()>)>,
+    script_drop_policy: Option<(std::sync::Arc<()>, bool)>,
+}
+
+impl KeyFacts {
+    /// Whether the game has the keyboard.
+    pub(super) const fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Text entry still owns input when automatic positioning runs unfocused.
+    pub(super) const fn automatic_input_available(&self) -> bool {
+        self.automatic
+    }
+
+    /// A routed walk keeps its own acts while a text field owns native keys.
+    pub(super) const fn script_walk_available(&self) -> bool {
+        self.script_walk
+    }
+
+    /// The movement acts a running script holds itself.
+    pub(super) const fn scripted(&self) -> ActSet {
+        self.scripted
+    }
+
+    /// Whether a running script's `walk` steers by a route this client
+    /// chose, whose moves keep the routes' guards.
+    pub(super) const fn script_routing(&self) -> bool {
+        self.script_routing
+    }
+
+    pub(super) fn script_drop_policy(&self) -> Option<(&std::sync::Arc<()>, bool)> {
+        self.script_drop_policy
+            .as_ref()
+            .map(|(run, allowed)| (run, *allowed))
+    }
+
+    /// A queued or paused run keeps its input sequence ahead of automatic
+    /// melee positioning, even on frames when it holds no movement key.
+    pub(super) const fn script_active(&self) -> bool {
+        self.script_active
+    }
+
+    pub(super) const fn script_orbit_keys(&self) -> bool {
+        self.script_orbit_keys
+    }
+
+    /// The heading a running script's `face` step turns the player to.
+    pub(super) const fn scripted_facing(&self) -> Option<f32> {
+        self.scripted_facing
+    }
+
+    /// Desired guidance is distinct from a mouse/camera orientation write.
+    pub(super) fn scripted_guidance(&self) -> Option<(f32, std::sync::Arc<()>)> {
+        self.scripted_guidance.clone()
+    }
+
+    /// A fresh press of the action, while the game has the keyboard.
+    pub(super) const fn pressed(&self, act: Act) -> bool {
+        self.pressed.contains(act)
+    }
+}
+
+/// Reads the keys for a frame.
+fn key_facts(keys: &crate::keys::Keys, navigation: &super::navigation::NavigationKeys) -> KeyFacts {
+    use crate::keys::movement;
+    let mut pressed = ActSet::NONE;
+    for act in Act::ALL {
+        if keys.pressed(movement::act(act)) {
+            pressed.insert(act);
+        }
+    }
+    KeyFacts {
+        board: movement::keyboard(&keys.map, &navigation.sample(&keys.input)),
+        scripted: movement::commands(keys.scripted()),
+        pressed,
+        focused: keys.focused(),
+        automatic: keys.automatic_input_available(),
+        script_walk: keys.script_walk_available(),
+        script_routing: keys.script_routing(),
+        script_active: keys.script_active(),
+        script_orbit_keys: keys.script_orbit_keys(),
+        scripted_facing: keys.scripted_facing(),
+        scripted_guidance: keys.scripted_guidance(),
+        script_drop_policy: keys
+            .script_drop_policy()
+            .map(|(run, allowed)| (run.clone(), allowed)),
+    }
+}
+
 /// What a frame sees of the camera.
 #[derive(Clone, Copy)]
 pub(super) struct Viewing {
@@ -2448,9 +2537,8 @@ pub(super) struct Attack {
 /// from the engine once before the first phase. Its phases share one borrow
 /// of it, and what a phase works out may borrow from it for the rest of
 /// the frame.
-pub(super) struct InputReads<'a, 'w, 's> {
-    keys: &'a crate::keys::Keys<'w, 's>,
-    navigation: &'a super::navigation::NavigationKeys,
+pub(super) struct InputReads<'a> {
+    keys: KeyFacts,
     /// The frame's length by the engine's clock. None where no clock runs.
     delta: Option<Duration>,
     online: Online<'a>,
@@ -2484,14 +2572,13 @@ pub(super) struct InputReads<'a, 'w, 's> {
     spells: Option<&'a crate::spellbook::SpellNames>,
 }
 
-impl<'a, 'w, 's> InputReads<'a, 'w, 's> {
+impl<'a> InputReads<'a> {
     /// Reads the frame from the engine.
-    fn of(params: &'a InputParams<'w, 's>) -> Self {
+    fn of(params: &'a InputParams) -> Self {
         let online = Online::of(&params.online);
         let session = online.world().session_id();
         Self {
-            keys: &params.keys,
-            navigation: &params.navigation,
+            keys: key_facts(&params.keys, &params.navigation),
             delta: params.time.as_deref().map(Time::delta),
             online,
             collision: params.collision.0.as_ref(),
@@ -3627,7 +3714,7 @@ struct DiagonalIntent {
 /// the camera-relative forward key does (Adam's observation of the official
 /// client; inferred, recording checklist 6.341).
 fn movement_input(
-    held: crate::keys::Holding,
+    held: eq_client_core::movement::keys::Holding,
     (focused, looking_ahead, autorun): (bool, bool, bool),
     camera_yaw: f32,
     current_heading: f32,

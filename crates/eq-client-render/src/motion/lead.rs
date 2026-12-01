@@ -107,7 +107,6 @@ fn follow(
         ..
     } = reads;
     let InputWrites { controls, chat, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     // Following turns and goes by itself until a movement key moves the
     // player; it then ends, and the keys move them this sample. A stun
@@ -115,7 +114,7 @@ fn follow(
     let follow_turn = frame::follow_turn(
         controls.following.is_some(),
         stunned,
-        focused && follow::moves(map, sampled, scripted),
+        focused && follow::moves(sampled, scripted),
     );
     let follow_step = if follow_turn == frame::FollowTurn::Idle {
         None
@@ -235,7 +234,6 @@ fn melee(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     match frame::melee_steering(frame::MeleeSteeringFacts {
         on: melee_enabled && controls.melee.active(),
@@ -275,11 +273,11 @@ fn melee(
         frame::MeleeSteering::Yields => {
             trace!(target: "eq_client_render::motion::melee", reason = "input_owner", forward = false,
             manual, focused, input_owned = keys.focused(), detached, stunned, following = controls.following.is_some(),
-            movement = follow::moves(map, sampled, scripted), autorun = controls.choices.autorun,
+            movement = follow::moves(sampled, scripted), autorun = controls.choices.autorun,
             rmb = look.as_ref().is_some_and(|look| look.held), mouse_snapshot = mouse_snapshot.is_some(),
             mouse_yaw = active_mouse_yaw, released_turn = controls.turn.released_turn,
             scripted_facing = scripted_facing.is_some(), script = keys.script_active(), walk_toggle = keys.pressed(Act::Walk),
-            stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| map.holding(sampled, scripted).held(act)),
+            stance_key = [Act::Jump, Act::Duck].into_iter().any(|act| sampled.holding(scripted).held(act)),
             "Melee positioning held");
             controls.melee.yield_input(now);
             None
@@ -343,7 +341,6 @@ fn steers(
     let world = placed.world();
     let InputReads { keys, online, .. } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let body = melee::Body {
         position: accepted.position,
@@ -386,7 +383,7 @@ fn steers(
                 Act::CameraRight,
             ]
             .into_iter()
-            .any(|act| map.holding(ownership_keys, scripted).held(act))
+            .any(|act| ownership_keys.holding(scripted).held(act))
             {
                 TURN_RATE.min(cap * TURN_STEP) * span
             } else {

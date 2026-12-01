@@ -5,9 +5,9 @@ use super::enter::Entered;
 use super::ready::Ready;
 use super::steer::Steered;
 use super::{
-    Act, ButtonInput, Controls, Duration, InputReads, InputWrites, KeyCode, MotionInput, Vec3,
-    Viewing, carrier_walking_world, frame, frame_swim, ground, melee, physics, raised_walk,
-    stroke_pitch, walking,
+    Act, Controls, Duration, InputReads, InputWrites, Keyboard, MotionInput, Vec3, Viewing,
+    carrier_walking_world, frame, frame_swim, ground, melee, physics, raised_walk, stroke_pitch,
+    walking,
 };
 
 /// Runs the completed-frame producers in the order the system always had
@@ -29,7 +29,7 @@ pub(super) fn frames(
 
 /// Where a swim frame's stroke points.
 struct Aimed {
-    physical: ButtonInput<KeyCode>,
+    physical: Keyboard,
     facing: f32,
     intent: MotionInput,
     pitch: f32,
@@ -41,7 +41,7 @@ struct Stroke<'a> {
     intent: MotionInput,
     facing: f32,
     pitch: f32,
-    held: crate::keys::Holding<'a>,
+    held: eq_client_core::movement::keys::Holding<'a>,
     at_line: bool,
     placement_blocked: bool,
 }
@@ -62,9 +62,8 @@ fn surface(
     let Steered { keyboard, .. } = steered;
     let InputReads { keys, look, .. } = reads;
     let InputWrites { controls, .. } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
-    let held_surface = map.holding(keyboard, scripted);
+    let held_surface = keyboard.holding(scripted);
     let surface_input = frame::surface_input(frame::SurfaceKeysFacts {
         autorun: controls.choices.autorun,
         mouse_run: look.as_ref().is_some_and(|look| look.held && look.left),
@@ -121,7 +120,6 @@ fn swim(
         chat,
         ..
     } = writes;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(*collision);
     if let (Some(delta), Some(world), Some(player), Some((body, _)), Some(camera)) = (
@@ -142,7 +140,7 @@ fn swim(
             intent,
             pitch,
         } = swim_aim(reads, controls, settled, steered, player, camera);
-        let held = map.holding(&physical, scripted);
+        let held = physical.holding(scripted);
         let placement_blocked = controls.sample.placement.holds(
             online.server_placement(),
             player.position,
@@ -215,7 +213,6 @@ fn swim_aim(
     let Ready { focused, .. } = *settled;
     let Steered { keyboard, .. } = steered;
     let InputReads { keys, look, .. } = reads;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let mut physical = keyboard.clone();
     physical.clear();
@@ -229,18 +226,11 @@ fn swim_aim(
     let yaw = controls.turn.mouse_heading.map_or(camera.yaw, |heading| {
         crate::camera::behind(eq_client_core::render_heading(heading))
     });
-    let intent = controls.intent(
-        &physical,
-        map,
-        scripted,
-        focused,
-        (yaw, facing),
-        look.as_ref(),
-    );
+    let intent = controls.intent(&physical, scripted, focused, (yaw, facing), look.as_ref());
     let pitch = stroke_pitch(
         intent.direction,
         intent.mode,
-        (map, &physical, scripted),
+        (&physical, scripted),
         (camera, look.as_ref()),
         controls.choices.autorun,
     )
@@ -295,9 +285,7 @@ fn swim_eligible(
         ..
     } = steered;
     let InputReads { keys, online, .. } = reads;
-    let between_frame_tap = movement_keys
-        .iter()
-        .any(|key| keyboard.just_pressed(*key) && !keyboard.pressed(*key));
+    let between_frame_tap = keyboard.tapped(*movement_keys);
     // Losing keyboard ownership stops new input. The established wet
     // controller still observes idle frames and the body's passive sink.
     let passive = frame::passive_swim(frame::PassiveSwimFacts {
@@ -468,7 +456,6 @@ fn ground_intent(
     } = *steered;
     let Steered { keyboard, .. } = steered;
     let InputReads { keys, look, .. } = reads;
-    let map = &*keys.map;
     let scripted = keys.scripted();
     let mut physical = keyboard.clone();
     physical.clear();
@@ -493,7 +480,6 @@ fn ground_intent(
     });
     controls.intent(
         &physical,
-        map,
         scripted,
         focused && !orbit_input_paused,
         (yaw, heading),

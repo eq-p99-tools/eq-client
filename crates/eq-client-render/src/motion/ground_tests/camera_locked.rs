@@ -3,6 +3,7 @@
 //! No renderer, OS input, transport, or gameplay is exercised here.
 use super::*;
 use crate::camera::{self, MouseAim, MouseLook};
+use crate::keys::Act;
 use bevy::{ecs::system::RunSystemOnce, input::mouse::MouseMotion, window::WindowFocused};
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition, qol::Fix};
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};

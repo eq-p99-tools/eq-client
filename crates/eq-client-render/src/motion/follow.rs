@@ -103,12 +103,11 @@ pub(super) enum End {
 
 /// Whether a movement key moves the player, which ends following.
 pub(super) fn moves(
-    map: &crate::keys::KeyMap,
-    keys: &ButtonInput<KeyCode>,
-    scripted: &[crate::keys::Act],
+    keys: &eq_client_core::movement::keys::Keyboard,
+    scripted: eq_client_core::movement::keys::ActSet,
 ) -> bool {
-    use crate::keys::Act;
-    let held = map.holding(keys, scripted);
+    use eq_client_core::movement::keys::Act;
+    let held = keys.holding(scripted);
     [
         Act::Forward,
         Act::Back,
@@ -123,7 +122,7 @@ pub(super) fn moves(
         Act::Autorun,
     ]
     .into_iter()
-    .any(|act| held.held(act) || map.held(keys, act) || scripted.contains(&act))
+    .any(|act| held.held(act) || keys.held(act) || scripted.contains(act))
 }
 
 /// The line that says following ended.

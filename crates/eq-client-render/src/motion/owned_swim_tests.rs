@@ -1,5 +1,6 @@
 //! Controlled input through production Receive/Input/Present; no gameplay.
 use super::*;
+use crate::keys::Act;
 use eq_client_core::{movement::MotionAnswer, stamp::Admitted};
 use eq_client_core::{movement::MotionCommand, stamp::Stamped};
 use eq_network_game::movement::MotionSession;
