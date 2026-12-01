@@ -1,0 +1,503 @@
+use super::{Field, Observe, Sight, Value};
+use crate::online::{OnlineState, testing as session};
+use eq_client_assets::clock::{ClientClock, EQMAC, TITANIUM};
+use eq_client_core::{
+    Coins, SpawnKind, WorldEvent,
+    combat::{ConColor, Consideration},
+    targets::TargetState,
+};
+use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
+
+const PLAYER: u16 = 7;
+const TARGET: u16 = 42;
+
+#[test]
+fn p99_script_gem_readiness_matches_the_inclusive_early_start_boundary() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let at = start + Duration::from_secs(4);
+    let names = crate::hud::p99_tests::names();
+    let mut online = crate::hud::p99_tests::admitted(start, &names);
+    crate::hud::p99_tests::completed(&mut online, at, &names);
+    for (millis, ready) in [(5999, false), (6000, true), (6001, true)] {
+        let sight = Sight {
+            world: online.world(),
+            spells: Some(&names),
+            clock: TITANIUM,
+            now: at + Duration::from_millis(millis),
+            motion: None,
+            chat: None,
+            filters: None,
+        };
+        assert_eq!(see(&sight, "gem1.ready"), Value::Bool(ready));
+        assert_eq!(see(&sight, "gem2.ready"), Value::Bool(true));
+        assert_eq!(see(&sight, "gem3.ready"), Value::Bool(ready));
+    }
+}
+
+/// A field by its name, as the reader gives it.
+fn see(sight: &Sight, name: &str) -> Value {
+    sight.read(Field::parse(name).unwrap_or_else(|| panic!("{name} is a field")))
+}
+
+fn read(online: &OnlineState, name: &str) -> Value {
+    read_with(online, name, None, TITANIUM)
+}
+
+fn read_with(
+    online: &OnlineState,
+    name: &str,
+    spells: Option<&crate::spellbook::SpellNames>,
+    clock: ClientClock,
+) -> Value {
+    see(
+        &Sight {
+            motion: None,
+            world: online.world(),
+            spells,
+            clock,
+            now: std::time::Instant::now(),
+            chat: None,
+            filters: None,
+        },
+        name,
+    )
+}
+
+fn read_chat(online: &OnlineState, name: &str, chat: &crate::chat::ChatState) -> Value {
+    see(
+        &Sight {
+            motion: None,
+            world: online.world(),
+            spells: None,
+            clock: TITANIUM,
+            now: std::time::Instant::now(),
+            chat: Some(chat),
+            filters: None,
+        },
+        name,
+    )
+}
+
+fn text(word: &str) -> Value {
+    Value::Text(word.into())
+}
+
+#[test]
+fn melee_queries_are_typed_local_state_and_do_not_invent_an_admission_or_target() {
+    let online = OnlineState::new(true);
+    let controls = crate::motion::Controls::default();
+    let sight = Sight {
+        motion: Some(&controls),
+        world: online.world(),
+        spells: None,
+        clock: TITANIUM,
+        now: std::time::Instant::now(),
+        chat: None,
+        filters: None,
+    };
+    for (name, expected) in [
+        ("melee.state", text("disabled")),
+        ("melee.reason", text("inactive")),
+        ("melee.facing_owner", text("ordinary")),
+        ("melee.motion_proposed", Value::Bool(false)),
+        ("melee.target_id", Value::Unknown),
+        ("melee.admission_id", Value::Unknown),
+    ] {
+        assert_eq!(see(&sight, name), expected);
+    }
+    let absent = Sight {
+        motion: None,
+        ..sight
+    };
+    assert_eq!(see(&absent, "melee.state"), Value::Unknown);
+}
+
+#[test]
+fn filter_fields_read_what_the_filters_page_shows() {
+    use eq_client_core::filters::{FilterCategory, FilterMode};
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut filters = eq_client_core::chat_filters::ChatFilters::default();
+    filters.set(FilterCategory::Ooc, FilterMode::Hide);
+    filters.set(FilterCategory::BardSongs, FilterMode::GroupOnly);
+    let read = |name: &str, filters| {
+        see(
+            &Sight {
+                motion: None,
+                world: online.world(),
+                spells: None,
+                clock: TITANIUM,
+                now: std::time::Instant::now(),
+                chat: None,
+                filters,
+            },
+            name,
+        )
+    };
+    assert_eq!(read("filter.ooc", Some(&filters)), text("hide"));
+    assert_eq!(read("filter.bard_songs", Some(&filters)), text("group"));
+    assert_eq!(read("filter.shouts", Some(&filters)), text("show"));
+    // The bad-word filter starts on, as the original's does.
+    assert_eq!(read("filter.bad_words", Some(&filters)), text("hide"));
+    assert_eq!(read("filter.ooc", None), Value::Unknown);
+}
+
+#[test]
+fn player_fields_read_what_the_hud_loc_and_purse_show() {
+    let mut online = OnlineState::new(true);
+    // Before admission each is unknown, as the existing fields are.
+    for name in ["player.hp_percent", "player.posture", "player.platinum"] {
+        assert_eq!(read(&online, name), Value::Unknown, "{name}");
+    }
+    let mut player = session::player(PLAYER);
+    player.hp_percent = Some(64);
+    player.position.x = 12.4;
+    player.position.y = -300.6;
+    player.position.z = 3.5;
+    session::admit(&mut online, 1, player);
+    assert_eq!(read(&online, "player.hp_percent"), Value::Int(64));
+    assert_eq!(read(&online, "player.loc_x"), Value::Int(12));
+    assert_eq!(read(&online, "player.loc_y"), Value::Int(-301));
+    assert_eq!(read(&online, "player.loc_z"), Value::Int(4));
+    assert_eq!(read(&online, "player.casting"), Value::Bool(false));
+    assert_eq!(read(&online, "player.stunned"), Value::Bool(false));
+    // No purse or experience reported yet: unknown, never zero.
+    assert_eq!(read(&online, "player.gold"), Value::Unknown);
+    assert_eq!(read(&online, "player.exp_percent"), Value::Unknown);
+    session::news(
+        &mut online,
+        [
+            WorldEvent::Posture {
+                spawn_id: PLAYER,
+                posture: eq_client_core::PostureState::Sitting,
+            },
+            WorldEvent::Coins(Coins {
+                platinum: 3,
+                gold: 2,
+                silver: 1,
+                copper: 9,
+            }),
+            WorldEvent::Experience(165),
+        ],
+    );
+    assert_eq!(read(&online, "player.posture"), text("sitting"));
+    assert_eq!(read(&online, "player.platinum"), Value::Int(3));
+    assert_eq!(read(&online, "player.gold"), Value::Int(2));
+    assert_eq!(read(&online, "player.silver"), Value::Int(1));
+    assert_eq!(read(&online, "player.copper"), Value::Int(9));
+    // 165 of 330 is half the bar.
+    assert_eq!(read(&online, "player.exp_percent"), Value::Int(50));
+}
+
+#[test]
+fn target_fields_read_its_window_and_a_consider() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut spawn = session::pet(TARGET, 99);
+    spawn.kind = SpawnKind::Npc;
+    spawn.pet_owner = None;
+    session::spawn_entry(&mut online, TARGET, spawn);
+    // No target: unknown.
+    assert_eq!(read(&online, "target.hp_percent"), Value::Unknown);
+    // The server's answer to a selection, as the target window takes it.
+    session::news(
+        &mut online,
+        [WorldEvent::TargetAnswer(Admitted {
+            session_id: 1,
+            event: TargetAnswer::Changed {
+                request_id: 0,
+                state: TargetState {
+                    revision: 1,
+                    spawn_id: Some(TARGET),
+                    available: true,
+                },
+            },
+        })],
+    );
+    session::news(
+        &mut online,
+        [WorldEvent::HealthPercent {
+            spawn_id: TARGET,
+            percent: 30,
+        }],
+    );
+    assert_eq!(read(&online, "target.hp_percent"), Value::Int(30));
+    assert_eq!(read(&online, "target.kind"), text("npc"));
+    // Its con is unknown until the player considers it.
+    assert_eq!(read(&online, "target.con"), Value::Unknown);
+    session::news(
+        &mut online,
+        [WorldEvent::Consideration(Consideration {
+            target_id: TARGET,
+            faction: 5,
+            color: ConColor::Red,
+            hit_points: None,
+        })],
+    );
+    assert!(matches!(read(&online, "target.con"), Value::Text(_)));
+}
+
+#[test]
+fn pet_fields_read_the_pet_window() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    assert_eq!(read(&online, "pet.present"), Value::Bool(false));
+    assert_eq!(read(&online, "pet.name"), Value::Unknown);
+    assert_eq!(read(&online, "pet.hp_percent"), Value::Unknown);
+    session::spawn_entry(&mut online, TARGET, session::pet(TARGET, PLAYER));
+    session::news(
+        &mut online,
+        [WorldEvent::HealthPercent {
+            spawn_id: TARGET,
+            percent: 80,
+        }],
+    );
+    assert_eq!(read(&online, "pet.present"), Value::Bool(true));
+    assert!(matches!(read(&online, "pet.name"), Value::Text(_)));
+    assert_eq!(read(&online, "pet.hp_percent"), Value::Int(80));
+}
+
+#[test]
+fn each_field_is_stale_in_a_retained_admission() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    // A dropped connection keeps the admission, so its fields are stale.
+    session::connect(&mut online, false);
+    for name in [
+        "player.hp_percent",
+        "player.posture",
+        "player.casting",
+        "player.loc_x",
+        "player.exp_percent",
+        "player.copper",
+        "target.con",
+        "pet.present",
+        "gem1.spell",
+        "gem1.ready",
+        "time.hour",
+    ] {
+        assert_eq!(read(&online, name), Value::Stale, "{name}");
+    }
+}
+
+#[test]
+fn gem_fields_read_the_gem_bar() {
+    let mut online = OnlineState::new(true);
+    let mut player = session::player(PLAYER);
+    player.memorized_spells[0] = Some(202);
+    session::admit(&mut online, 1, player);
+    let names = crate::spellbook::SpellNames::default();
+    assert_eq!(
+        read_with(&online, "gem1.spell", Some(&names), TITANIUM),
+        text("Spell 202")
+    );
+    // Without the installation's spell names the gem's name is unknown.
+    assert_eq!(read(&online, "gem1.spell"), Value::Unknown);
+    assert_eq!(read(&online, "gem1.ready"), Value::Bool(true));
+    // An empty gem has no spell and is never lit.
+    assert_eq!(read(&online, "gem8.spell"), Value::Unknown);
+    assert_eq!(read(&online, "gem8.ready"), Value::Bool(false));
+}
+
+#[test]
+fn gem_ready_observes_post_memorize_unknown_timing_and_the_same_local_refresh() {
+    struct Catalog;
+    impl eq_client_core::world::SpellCatalog for Catalog {
+        fn timing(&self, _: u32) -> Option<eq_client_core::world::SpellTiming> {
+            Some(eq_client_core::world::SpellTiming {
+                recast_ms: 6000,
+                recovery_ms: 1500,
+            })
+        }
+        fn instant_effect(&self, _: u32) -> bool {
+            false
+        }
+        fn feigns(&self, _: u32) -> bool {
+            false
+        }
+    }
+    let mut online = OnlineState::new(true);
+    let mut player = session::player(PLAYER);
+    player.memorized_spells[0] = Some(202);
+    player.memorized_spells[1] = Some(203);
+    session::admit(&mut online, 1, player);
+    let now = std::time::Instant::now();
+    let confirmation = || {
+        WorldEvent::Spell(eq_client_core::SpellUpdate::Slot {
+            slot: 0,
+            spell_id: 202,
+            mode: 1,
+        })
+    };
+    session::news_at(&mut online, [confirmation()], now);
+    assert_eq!(read(&online, "gem1.ready"), Value::Unknown);
+    online.tick(now, &Catalog);
+    assert_eq!(read(&online, "gem1.ready"), Value::Bool(false));
+    assert_eq!(read(&online, "gem2.ready"), Value::Bool(true));
+    session::news_at(
+        &mut online,
+        [confirmation()],
+        now.checked_sub(std::time::Duration::from_secs(8)).unwrap(),
+    );
+    online.tick(now, &Catalog);
+    assert_eq!(read(&online, "gem1.ready"), Value::Bool(true));
+}
+
+#[test]
+fn time_fields_read_what_time_tells() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    assert_eq!(read(&online, "time.hour"), Value::Unknown);
+    session::news(
+        &mut online,
+        [WorldEvent::TimeOfDay(eq_client_core::clock::GameTime {
+            hour: 12,
+            minute: 30,
+            day: 3,
+            month: 2,
+            year: 3200,
+        })],
+    );
+    // The Mac client names the calendar's hour 12 as 1 PM, Titanium as 12.
+    assert_eq!(read(&online, "time.hour"), Value::Int(12));
+    assert_eq!(read_with(&online, "time.hour", None, EQMAC), Value::Int(13));
+    assert_eq!(read(&online, "time.day"), Value::Int(3));
+    assert_eq!(read(&online, "time.month"), Value::Int(2));
+    assert_eq!(read(&online, "time.year"), Value::Int(3200));
+    // Where `/time` says the time can't be told, a script can't read it.
+    session::news(
+        &mut online,
+        [WorldEvent::Entered {
+            capabilities: eq_client_core::Capability::ALL.to_vec(),
+            choices: Vec::new(),
+            session_id: 1,
+            zone: "potimea".into(),
+            player: Box::new(session::player(PLAYER)),
+            far_clip: None,
+            spell_landing_flag: None,
+            zone_id: 0,
+        }],
+    );
+    assert_eq!(read(&online, "time.hour"), Value::Unknown);
+    assert_eq!(read(&online, "time.minute"), Value::Unknown);
+}
+
+fn tell(sender: &str, text: &str) -> eq_client_core::chat::ChatLine {
+    use eq_client_core::chat::{ChannelName, ChatLine, Message, Source};
+    ChatLine {
+        channel: ChannelName::Tell,
+        message_type: None,
+        tongue: None,
+        sender: Some(sender.into()),
+        target: None,
+        message: Message {
+            message: None,
+            message_hex: None,
+            text: text.into(),
+            item_links: Vec::new(),
+        },
+        source: Source::Server,
+    }
+}
+
+#[test]
+fn group_fields_read_the_group_window() {
+    use eq_client_core::group::GroupUpdate;
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    assert_eq!(read(&online, "group.present"), Value::Bool(false));
+    assert_eq!(read(&online, "group.count"), Value::Int(0));
+    assert_eq!(read(&online, "group.member1.name"), Value::Unknown);
+    let mut friend = session::pet(TARGET, 99);
+    friend.kind = SpawnKind::Player;
+    friend.pet_owner = None;
+    friend.name = "Friend".into();
+    session::spawn_entry(&mut online, TARGET, friend);
+    session::news(
+        &mut online,
+        [
+            WorldEvent::Group(GroupUpdate::Members {
+                leader: "Friend".into(),
+                members: vec!["Friend".into(), "Faraway".into()],
+            }),
+            WorldEvent::HealthPercent {
+                spawn_id: TARGET,
+                percent: 64,
+            },
+        ],
+    );
+    assert_eq!(read(&online, "group.present"), Value::Bool(true));
+    assert_eq!(read(&online, "group.count"), Value::Int(2));
+    assert_eq!(read(&online, "group.member1.name"), text("Friend"));
+    assert_eq!(read(&online, "group.member1.hp_percent"), Value::Int(64));
+    // A member out of view has a name but no health bar.
+    assert_eq!(read(&online, "group.member2.name"), text("Faraway"));
+    assert_eq!(read(&online, "group.member2.hp_percent"), Value::Unknown);
+    assert_eq!(read(&online, "group.member3.name"), Value::Unknown);
+}
+
+#[test]
+fn buff_fields_read_the_effects_window_in_its_order() {
+    use eq_client_core::Buff;
+    let buff = |spell_id| Buff {
+        spell_id,
+        caster_level: 1,
+        effect_type: 2,
+        bard_modifier: 10,
+        duration_ticks: 30,
+        counters: 0,
+        caster_id: u32::from(PLAYER),
+    };
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    // Before the server lists the player's buffs, there is no count.
+    let names = crate::spellbook::SpellNames::default();
+    assert_eq!(read(&online, "buffs.count"), Value::Unknown);
+    session::buffs(
+        &mut online,
+        std::collections::BTreeMap::from([(0, buff(202)), (3, buff(278))]),
+    );
+    assert_eq!(read(&online, "buffs.count"), Value::Int(2));
+    // The window's icons in order: a hole in the slots is not a buff.
+    assert_eq!(
+        read_with(&online, "buff1.spell", Some(&names), TITANIUM),
+        text("Spell 202")
+    );
+    assert_eq!(
+        read_with(&online, "buff2.spell", Some(&names), TITANIUM),
+        text("Spell 278")
+    );
+    assert_eq!(
+        read_with(&online, "buff3.spell", Some(&names), TITANIUM),
+        Value::Unknown
+    );
+    assert_eq!(read(&online, "buff1.spell"), Value::Unknown);
+}
+
+#[test]
+fn tell_fields_read_the_last_tell_the_chat_window_shows() {
+    use eq_client_core::chat::ChannelName;
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 1, session::player(PLAYER));
+    let mut chat = crate::chat::ChatState::default();
+    assert_eq!(read_chat(&online, "chat.last_tell", &chat), Value::Unknown);
+    chat.history.push(tell("Friend", "first words"));
+    chat.history.push(tell("Other", "later words"));
+    // A say is no tell, and the echo of the player's own tell is not one
+    // sent to them.
+    let mut say = tell("Third", "said aloud");
+    say.channel = ChannelName::Say;
+    chat.history.push(say);
+    let mut echo = tell("Third", "sent away");
+    echo.channel = ChannelName::TellEcho;
+    chat.history.push(echo);
+    assert_eq!(
+        read_chat(&online, "chat.last_tell", &chat),
+        text("later words")
+    );
+    assert_eq!(
+        read_chat(&online, "chat.last_tell_from", &chat),
+        text("Other")
+    );
+}

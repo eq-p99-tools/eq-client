@@ -1,0 +1,494 @@
+use super::*;
+
+fn synthetic_buff(spell_id: u32) -> eq_client_core::Buff {
+    eq_client_core::Buff {
+        spell_id,
+        caster_level: 12,
+        effect_type: 2,
+        bard_modifier: 10,
+        duration_ticks: 30,
+        counters: 0,
+        caster_id: 7,
+    }
+}
+
+/// Spell 42, "Constructed buff", a lasting spell with its band's short
+/// flag (field 154) as given.
+fn constructed_buff(beneficial: bool, short: &str) -> SpellNames {
+    let mut fields = vec!["0"; 203];
+    fields[0] = "42";
+    fields[1] = "Constructed buff";
+    fields[83] = if beneficial { "1" } else { "0" };
+    fields[154] = short;
+    // A lasting spell: formula 3, up to 30 ticks.
+    fields[16] = "3";
+    fields[17] = "30";
+    SpellNames::parse(&fields.join("^"))
+}
+
+fn cancellation_fixture(
+    skinned: bool,
+    beneficial: Option<bool>,
+) -> (
+    App,
+    Entity,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+) {
+    let mut app = crate::testing::app();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    let mut online = OnlineState::new(true);
+    crate::online::testing::admit(&mut online, 5, crate::online::testing::player(7));
+    crate::online::testing::buffs(&mut online, BTreeMap::from([(3, synthetic_buff(42))]));
+    let names = beneficial.map_or_else(SpellNames::default, |beneficial| {
+        constructed_buff(beneficial, "0")
+    });
+    app.insert_resource(online)
+        .insert_resource(names)
+        .insert_resource(crate::outbox::Outbox::new(Some(sender)))
+        .add_systems(Update, cancel);
+    let mut button = app
+        .world_mut()
+        .spawn((Node::default(), Button, Interaction::Hovered));
+    if skinned {
+        button.insert(crate::skinned::Shows::Buff(
+            eq_client_core::buffs::EffectWindow::Long,
+            3,
+        ));
+    } else {
+        button.insert(Entry(3));
+    }
+    let button_id = button.id();
+    (app, button_id, receiver)
+}
+
+/// A Titanium table of 25 empty slots.
+fn clear_buffs(app: &mut App) {
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::BuffSnapshot(vec![None; 25])],
+    );
+}
+
+/// Spell 42 taking hold on the player, with this flag, read with the
+/// app's spell data.
+fn lands(app: &mut App, effect_flag: u8) {
+    let names = app.world_mut().remove_resource::<SpellNames>().unwrap();
+    crate::online::testing::news_with(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::SpellEffect(
+            eq_client_core::SpellEffect {
+                target_id: 7,
+                caster_id: 7,
+                caster_level: 12,
+                instrument_modifier: 10,
+                spell_id: 42,
+                spell_level: 12,
+                effect_flag,
+                push: None,
+            },
+        )],
+        &names,
+    );
+    app.insert_resource(names);
+}
+
+#[test]
+fn right_click_a_modelled_landing_cancels_the_record_the_program_holds() {
+    for skinned in [false, true] {
+        let (mut app, button, receiver) = cancellation_fixture(skinned, Some(true));
+        clear_buffs(&mut app);
+        let mut button = app.world_mut().entity_mut(button);
+        if skinned {
+            button.insert(Shows::Buff(eq_client_core::buffs::EffectWindow::Long, 0));
+        } else {
+            button.remove::<Entry>().insert(Unplaced(42));
+        }
+        // A flag with other bits set besides 4 takes hold too.
+        lands(&mut app, 0x14);
+        right_press(&mut app);
+        right_release(&mut app);
+        let eq_client_core::ClientCommand::Buff(Stamped {
+            stamp,
+            command: BuffCommand::Cancel(request),
+        }) = receiver.try_recv().unwrap()
+        else {
+            panic!("wrong command")
+        };
+        assert_eq!(
+            (stamp.session_id, request.slot, request.spell_id),
+            (5, 0, 42)
+        );
+        assert!(matches!(
+            &request.placement,
+            Placement::Modelled(record) if record.spell_id == 42
+        ));
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+fn right_press(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear_just_pressed(MouseButton::Right);
+}
+
+fn right_release(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Right);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+}
+
+#[test]
+fn right_click_submits_the_exact_current_beneficial_slot_in_both_presentations() {
+    for skinned in [false, true] {
+        let (mut app, _, receiver) = cancellation_fixture(skinned, Some(true));
+        right_press(&mut app);
+        assert!(receiver.try_recv().is_err());
+        right_release(&mut app);
+        let eq_client_core::ClientCommand::Buff(Stamped {
+            stamp,
+            command: BuffCommand::Cancel(request),
+        }) = receiver.try_recv().unwrap()
+        else {
+            panic!("wrong command")
+        };
+        assert_eq!(
+            (
+                stamp.session_id,
+                request.revision,
+                request.slot,
+                request.spell_id
+            ),
+            (5, 1, 3, 42)
+        );
+        assert_eq!(request.beneficial, Some(true));
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .buffs()
+                .slots()
+                .unwrap()[&3]
+                .spell_id,
+            42
+        );
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
+fn right_release_cannot_follow_replacement_admission_or_pointer_changes() {
+    for change in 0..4 {
+        let (mut app, button, receiver) = cancellation_fixture(true, Some(true));
+        right_press(&mut app);
+        match change {
+            0 => crate::online::testing::buffs(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                BTreeMap::from([(3, synthetic_buff(43))]),
+            ),
+            1 => crate::online::testing::admit(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                6,
+                crate::online::testing::player(7),
+            ),
+            2 => *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::None,
+            _ => {
+                app.world_mut().insert_resource(SpellNames::default());
+            }
+        }
+        right_release(&mut app);
+        assert!(receiver.try_recv().is_err(), "change {change}");
+    }
+}
+
+#[test]
+fn harmful_unknown_and_protected_buffs_never_submit_a_cancel() {
+    for beneficial in [None, Some(false)] {
+        let (mut app, _, receiver) = cancellation_fixture(true, beneficial);
+        right_press(&mut app);
+        right_release(&mut app);
+        assert!(receiver.try_recv().is_err());
+    }
+    let (mut app, _, receiver) = cancellation_fixture(true, Some(true));
+    let mut fields = vec!["0"; 203];
+    fields[0] = "42";
+    fields[1] = "Constructed blocked buff";
+    fields[83] = "1";
+    fields[86] = "101";
+    app.insert_resource(SpellNames::parse(&fields.join("^")));
+    right_press(&mut app);
+    right_release(&mut app);
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn right_click_an_unslotted_effect_explains_why_without_submitting() {
+    for (skinned, beneficial) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (mut app, button, receiver) = cancellation_fixture(skinned, Some(beneficial));
+        // Nothing holds the spell, and a malformed band flag leaves the
+        // program's slot for its landing unknown.
+        clear_buffs(&mut app);
+        app.insert_resource(constructed_buff(beneficial, "bad"));
+        let mut button = app.world_mut().entity_mut(button);
+        if skinned {
+            // The first empty long-window button shows the received effect,
+            // but this presentation position is not an actual server slot.
+            button.insert(Shows::Buff(eq_client_core::buffs::EffectWindow::Long, 0));
+        } else {
+            button.remove::<Entry>().insert(Unplaced(42));
+        }
+        lands(&mut app, 4);
+        right_press(&mut app);
+        assert_eq!(
+            app.world().resource::<crate::chat::ChatState>().newest(),
+            ""
+        );
+        right_release(&mut app);
+        // A harmful effect could not be cancelled anyway, so its slot is
+        // not offered as the reason.
+        assert_eq!(
+            app.world().resource::<crate::chat::ChatState>().newest(),
+            if beneficial {
+                "Cannot cancel Constructed buff: its current buff slot is unknown."
+            } else {
+                ""
+            }
+        );
+        assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_buff_says_about_how_long_it_has_left() {
+    use std::time::Duration;
+    let about = |seconds| time_left_label(TimeLeft::About(Duration::from_secs(seconds)));
+    assert_eq!(about(42), "About 42s left");
+    assert_eq!(about(270), "About 4m 30s left");
+    assert_eq!(about(4385), "About 1h 13m left");
+    assert_eq!(about(0), "About to fade");
+    assert_eq!(time_left_label(TimeLeft::Lasting), "No time limit");
+    // A buff in a slot counts down from the server's ticks.
+    let names = SpellNames::default();
+    let qol = eq_client_core::qol::Settings::default();
+    let buff = eq_client_core::Buff {
+        spell_id: 42,
+        caster_level: 0,
+        effect_type: 2,
+        bard_modifier: 10,
+        duration_ticks: 10,
+        counters: 0,
+        caster_id: 7,
+    };
+    let left = Some(TimeLeft::About(Duration::from_secs(45)));
+    let text = details(&buff, left, &names, &qol);
+    assert_eq!(text.lines().nth(1), Some("About 45s left"));
+    // An effect without a slot counts down its spell's own duration
+    // from when it landed.
+    let now = Instant::now();
+    let landed = now.checked_sub(Duration::from_secs(20)).unwrap();
+    let ticks = |count| eq_client_assets::spells::BaseDuration::Ticks(count);
+    assert_eq!(
+        base_time_left(ticks(10), landed, now),
+        TimeLeft::About(Duration::from_secs(40))
+    );
+    assert_eq!(
+        base_time_left(eq_client_assets::spells::BaseDuration::Aura, landed, now),
+        TimeLeft::Lasting
+    );
+}
+
+#[test]
+fn bonus_hint_distinguishes_estimates_partial_effects_and_missing_levels() {
+    let mut mechanics = eq_client_assets::spells::Mechanics::from_fields(&vec!["0"; 98]).unwrap();
+    mechanics.effects[0] = eq_client_assets::spells::Effect {
+        id: 9,
+        base: -3,
+        limit: 0,
+        maximum: 0,
+        formula: 100,
+    };
+    mechanics.effects[1] = eq_client_assets::spells::Effect {
+        id: 97,
+        base: 10,
+        limit: 0,
+        maximum: 0,
+        formula: 102,
+    };
+    assert_eq!(
+        resource_hint(Some(&mechanics), Some(2)),
+        "\nBase bonuses (estimate)\nWIS -3\nMax mana +12"
+    );
+    mechanics.effects[2].id = 999;
+    assert!(resource_hint(Some(&mechanics), Some(2)).ends_with("Some effects unavailable"));
+    assert_eq!(
+        resource_hint(Some(&mechanics), Some(0)),
+        "\nBonuses unavailable"
+    );
+    assert_eq!(resource_hint(None, Some(2)), "\nBonuses unavailable");
+    assert_eq!(
+        resource_hint(Some(&mechanics), None),
+        "\nBonuses unavailable"
+    );
+}
+
+#[test]
+fn the_own_list_draws_received_and_modelled_buffs_in_slot_order_then_unslotted_ones() {
+    let mut app = crate::testing::app();
+    app.insert_resource({
+        let mut online = OnlineState::new(true);
+        crate::online::testing::admit(&mut online, 1, crate::online::testing::player(7));
+        online
+    })
+    .add_systems(Update, update);
+    // 42 held in 1; 50 and 51 lasting with their bands; 52 with a
+    // malformed band flag.
+    let line = |id: &str, short: &str| {
+        let mut fields = vec!["0"; 203];
+        fields[0] = id;
+        fields[1] = "Constructed";
+        fields[16] = "3";
+        fields[17] = "30";
+        fields[154] = short;
+        // No effects (254 in each of the twelve), so none could replace
+        // another.
+        fields[86..98].fill("254");
+        fields.join("^")
+    };
+    let names = SpellNames::parse(
+        &[
+            line("42", "0"),
+            line("50", "0"),
+            line("51", "0"),
+            line("52", "bad"),
+        ]
+        .join("\n"),
+    );
+    let mut table = vec![None; 25];
+    table[1] = Some(synthetic_buff(42));
+    let landing = |spell_id| {
+        eq_client_core::WorldEvent::SpellEffect(eq_client_core::SpellEffect {
+            target_id: 7,
+            caster_id: 7,
+            caster_level: 12,
+            instrument_modifier: 10,
+            spell_id,
+            spell_level: 12,
+            effect_flag: 4,
+            push: None,
+        })
+    };
+    crate::online::testing::news_with(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [
+            eq_client_core::WorldEvent::BuffSnapshot(table),
+            landing(50),
+            landing(51),
+            landing(52),
+        ],
+        &names,
+    );
+    app.update();
+    let grid = app
+        .world_mut()
+        .query_filtered::<&ChildOf, With<Entry>>()
+        .single(app.world())
+        .unwrap()
+        .parent();
+    let children: Vec<Entity> = app.world().get::<Children>(grid).unwrap().to_vec();
+    let drawn: Vec<(Option<u32>, Option<u16>, Option<String>)> = children
+        .iter()
+        .map(|child| {
+            let caption = app
+                .world()
+                .get::<Children>(*child)
+                .into_iter()
+                .flatten()
+                .find_map(|part| app.world().get::<Text>(*part).map(|text| text.0.clone()));
+            (
+                app.world().get::<Entry>(*child).map(|entry| entry.0),
+                app.world().get::<Unplaced>(*child).map(|effect| effect.0),
+                caption,
+            )
+        })
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (None, Some(50), Some("1".into())),
+            (Some(1), None, Some("2".into())),
+            (None, Some(51), Some("3".into())),
+            (None, Some(52), None),
+        ]
+    );
+}
+
+#[test]
+fn updates_keep_the_frame_and_remove_faded_icons_and_stale_admissions() {
+    let mut app = crate::testing::app();
+    app.insert_resource({
+        let mut online = OnlineState::new(true);
+        crate::online::testing::admit(&mut online, 1, crate::online::testing::player(7));
+        online
+    })
+    .add_systems(Update, (update, hover).chain());
+    let buff = eq_client_core::Buff {
+        spell_id: 42,
+        caster_level: 1,
+        effect_type: 2,
+        bard_modifier: 10,
+        duration_ticks: 5,
+        counters: 0,
+        caster_id: 7,
+    };
+    crate::online::testing::buffs(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        BTreeMap::from([(3, buff.clone())]),
+    );
+    app.update();
+    let frame = app
+        .world_mut()
+        .query_filtered::<Entity, With<Panel>>()
+        .single(app.world())
+        .unwrap();
+    let entries: Vec<_> = app
+        .world_mut()
+        .query::<&Entry>()
+        .iter(app.world())
+        .map(|entry| entry.0)
+        .collect();
+    assert_eq!(entries, [3]);
+    crate::online::testing::buffs(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        BTreeMap::from([(6, buff)]),
+    );
+    app.update();
+    assert_eq!(
+        app.world_mut()
+            .query_filtered::<Entity, With<Panel>>()
+            .single(app.world())
+            .unwrap(),
+        frame
+    );
+    let entries: Vec<_> = app
+        .world_mut()
+        .query::<&Entry>()
+        .iter(app.world())
+        .map(|entry| entry.0)
+        .collect();
+    assert_eq!(entries, [6]);
+    crate::online::testing::connect(&mut app.world_mut().resource_mut::<OnlineState>(), false);
+    app.update();
+    assert_eq!(
+        app.world_mut().query::<&Entry>().iter(app.world()).count(),
+        0
+    );
+    assert!(app.world().get_entity(frame).is_err());
+}
