@@ -150,10 +150,7 @@ fn eligible(
     } = *before.placed;
     let Led { follow_step, .. } = *led;
     let InputReads {
-        keys,
-        online,
-        options,
-        ..
+        keys, online, qol, ..
     } = reads;
     frame::surface_eligible(frame::SurfaceFacts {
         water: water_enabled,
@@ -187,7 +184,7 @@ fn eligible(
             .is_some_and(|at| now.saturating_duration_since(at) < SURFACE_HOP_INTERVAL),
         normal_speed: controls.choices.movement_options.run_speed_multiplier
             == eq_client_core::movement::RunSpeedMultiplier::NORMAL,
-        walks_on_water: options.options.qol.on(Fix::JesusMode)
+        walks_on_water: qol.on(Fix::JesusMode)
             && online.world().can(Capability::GameplayDepartures),
     })
 }
@@ -232,7 +229,7 @@ fn plan(
             direction,
             mode,
             (map, sampled, scripted),
-            (camera, look.as_deref()),
+            (camera, look.as_ref()),
             controls.choices.autorun,
         )
         .map_or(0., |(pitch, _)| pitch);
@@ -442,7 +439,7 @@ fn native(
                 direction,
                 mode,
                 (map, sampled, scripted),
-                (camera, look.as_deref()),
+                (camera, look.as_ref()),
                 controls.choices.autorun,
             ) {
                 vertical = input * pitch.sin();
@@ -626,7 +623,7 @@ fn ordinary(
             direction,
             mode,
             (map, sampled, scripted),
-            (camera, look.as_deref()),
+            (camera, look.as_ref()),
             controls.choices.autorun,
         )
         .0;

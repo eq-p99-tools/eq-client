@@ -2270,7 +2270,7 @@ fn swim_stroke(
     direction: Vec3,
     mode: MovementMode,
     keys: (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
-    view: (&OrbitCamera, Option<&MouseLook>),
+    view: (Viewing, Option<&MouseLook>),
     autorun: bool,
 ) -> (Vec3, bool) {
     match stroke_pitch(direction, mode, keys, view, autorun) {
@@ -2291,7 +2291,7 @@ fn stroke_pitch(
     direction: Vec3,
     mode: MovementMode,
     (map, keys, scripted): (&KeyMap, &ButtonInput<KeyCode>, &[Act]),
-    (camera, look): (&OrbitCamera, Option<&MouseLook>),
+    (camera, look): (Viewing, Option<&MouseLook>),
     autorun: bool,
 ) -> Option<(f32, bool)> {
     let keys = sample_keys(keys, map);
@@ -2367,34 +2367,119 @@ pub(super) struct InputParams<'w, 's> {
     spells: Option<Res<'w, crate::spellbook::SpellNames>>,
 }
 
-/// What the input system only reads: plain references, read from the
-/// engine once before the first phase. Its phases share one borrow of it,
-/// and what a phase works out may borrow from it for the rest of the frame.
+/// The session's side of a frame: the world as it stands, and what the
+/// zone's files and the server's last placement say beside it.
+#[derive(Clone, Copy)]
+pub(super) struct Online<'a> {
+    world: &'a ClientWorld,
+    /// The current zone's regions, from its assets.
+    pub regions: &'a eq_client_assets::regions::ZoneRegions,
+    pub enabled: bool,
+    server_placement: Option<online::ServerPlacement>,
+    placement_revision: u64,
+}
+
+impl<'a> Online<'a> {
+    fn of(online: &'a online::OnlineState) -> Self {
+        Self {
+            world: online.world(),
+            regions: &online.regions,
+            enabled: online.enabled,
+            server_placement: online.server_placement(),
+            placement_revision: online.placement_revision(),
+        }
+    }
+
+    pub(super) const fn world(&self) -> &'a ClientWorld {
+        self.world
+    }
+
+    /// The server's last placement for this admission, while connected.
+    pub(super) const fn server_placement(&self) -> Option<online::ServerPlacement> {
+        self.server_placement
+    }
+
+    pub(super) const fn placement_revision(&self) -> u64 {
+        self.placement_revision
+    }
+}
+
+/// What a frame sees of the camera.
+#[derive(Clone, Copy)]
+pub(super) struct Viewing {
+    /// The orbit's yaw.
+    pub yaw: f32,
+    /// The character's look pitch in radians, upward positive.
+    look: f32,
+    first_person: bool,
+    /// The camera flies free of the player.
+    pub detached: bool,
+}
+
+impl Viewing {
+    fn of((camera, detached): (&OrbitCamera, bool)) -> Self {
+        Self {
+            yaw: camera.yaw,
+            look: camera.look_pitch(),
+            first_person: camera.is_first_person(),
+            detached,
+        }
+    }
+
+    pub(super) const fn look_pitch(&self) -> f32 {
+        self.look
+    }
+
+    pub(super) const fn is_first_person(&self) -> bool {
+        self.first_person
+    }
+}
+
+/// What a frame sees of auto attack.
+#[derive(Clone, Copy)]
+pub(super) struct Attack {
+    /// Attack was asked for in this admission.
+    pub requested: bool,
+    /// The count melee positioning tells one request from the next by.
+    pub intent: u64,
+}
+
+/// What the input system only reads: plain values and references, read
+/// from the engine once before the first phase. Its phases share one borrow
+/// of it, and what a phase works out may borrow from it for the rest of
+/// the frame.
 pub(super) struct InputReads<'a, 'w, 's> {
     keys: &'a crate::keys::Keys<'w, 's>,
-    time: Option<&'a Time>,
     navigation: &'a super::navigation::NavigationKeys,
-    online: &'a online::OnlineState,
-    collision: &'a Collision,
-    options: &'a crate::options::OptionsState,
+    /// The frame's length by the engine's clock. None where no clock runs.
+    delta: Option<Duration>,
+    online: Online<'a>,
+    collision: Option<&'a CollisionWorld>,
+    /// The fixes and conveniences chosen.
+    qol: &'a Settings,
+    /// Allow Auto-Duck and Allow Auto-Stand.
+    auto_duck: bool,
+    auto_stand: bool,
     /// The movement sync choice.
     movement_sync: Option<&'a crate::options::MovementSync>,
     /// The lifts a rider can be carried by.
     lifts: Option<&'a crate::doors::LiftReach>,
-    combat: Option<&'a crate::combat::CombatState>,
-    asked: Option<&'a crate::confirm::Asked>,
+    /// Auto attack. None where the engine keeps no combat state.
+    attack: Option<Attack>,
+    /// A question waits for its answer, or an answer waits to be taken.
+    question: bool,
     /// The player's body and where it is drawn. None unless exactly one
     /// player is spawned.
-    spawned: Option<(&'a PlayerBody, &'a Transform)>,
-    /// The orbit camera and whether it flies free of the player. None
-    /// unless exactly one camera is spawned.
-    viewing: Option<(&'a OrbitCamera, bool)>,
-    settings: &'a crate::ViewerSettings,
+    spawned: Option<(PlayerBody, Transform)>,
+    /// The camera. None unless exactly one is spawned.
+    viewing: Option<Viewing>,
+    client: InstalledClient,
     messages: &'a crate::hud::messages::Messages,
-    hud: Option<&'a crate::hud::HudState>,
+    /// The HUD's estimate of mana and endurance, where it has one.
+    resources: Option<(u32, u32)>,
     /// The mouse's look and aim.
-    look: Option<&'a MouseLook>,
-    aim: Option<&'a MouseAim>,
+    look: Option<MouseLook>,
+    aim: Option<MouseAim>,
     /// The spell names a root is read by.
     spells: Option<&'a crate::spellbook::SpellNames>,
 }
@@ -2402,24 +2487,38 @@ pub(super) struct InputReads<'a, 'w, 's> {
 impl<'a, 'w, 's> InputReads<'a, 'w, 's> {
     /// Reads the frame from the engine.
     fn of(params: &'a InputParams<'w, 's>) -> Self {
+        let online = Online::of(&params.online);
+        let session = online.world().session_id();
         Self {
             keys: &params.keys,
-            time: params.time.as_deref(),
             navigation: &params.navigation,
-            online: &params.online,
-            collision: &params.collision,
-            options: &params.options,
+            delta: params.time.as_deref().map(Time::delta),
+            online,
+            collision: params.collision.0.as_ref(),
+            qol: &params.options.options.qol,
+            auto_duck: params.options.options.allow_auto_duck,
+            auto_stand: params.options.options.allow_auto_stand,
             movement_sync: params.movement_sync.as_deref(),
             lifts: params.lifts.as_deref(),
-            combat: params.combat.as_deref(),
-            asked: params.asked.as_deref(),
-            spawned: params.players.single().ok(),
-            viewing: params.cameras.single().ok(),
-            settings: &params.settings,
+            attack: params.combat.as_deref().map(|combat| Attack {
+                requested: combat.requested_in(session),
+                intent: combat.positioning_intent(),
+            }),
+            question: params
+                .asked
+                .as_deref()
+                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            spawned: params
+                .players
+                .single()
+                .ok()
+                .map(|(body, drawn)| (*body, *drawn)),
+            viewing: params.cameras.single().ok().map(Viewing::of),
+            client: params.settings.0.installed_client,
             messages: &params.messages,
-            hud: params.hud.as_deref(),
-            look: params.look.as_deref(),
-            aim: params.aim.as_deref(),
+            resources: params.hud.as_deref().and_then(|hud| hud.resource_estimate),
+            look: params.look.as_deref().copied(),
+            aim: params.aim.as_deref().copied(),
             spells: params.spells.as_deref(),
         }
     }

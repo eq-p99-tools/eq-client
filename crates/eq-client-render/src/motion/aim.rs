@@ -77,7 +77,7 @@ pub(super) fn aim(
         scripted,
         focused && !orbit_input_paused,
         (yaw, shown),
-        look.as_deref(),
+        look.as_ref(),
     );
     Aim {
         current_heading,

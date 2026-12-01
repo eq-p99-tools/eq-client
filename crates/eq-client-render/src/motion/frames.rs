@@ -5,9 +5,9 @@ use super::enter::Entered;
 use super::ready::Ready;
 use super::steer::Steered;
 use super::{
-    Act, ButtonInput, Controls, Duration, InputReads, InputWrites, KeyCode, MotionInput,
-    OrbitCamera, Time, Vec3, carrier_walking_world, frame, frame_swim, ground, melee, physics,
-    raised_walk, stroke_pitch, walking,
+    Act, ButtonInput, Controls, Duration, InputReads, InputWrites, KeyCode, MotionInput, Vec3,
+    Viewing, carrier_walking_world, frame, frame_swim, ground, melee, physics, raised_walk,
+    stroke_pitch, walking,
 };
 
 /// Runs the completed-frame producers in the order the system always had
@@ -108,7 +108,7 @@ fn swim(
     let Ready { own_world, .. } = settled;
     let InputReads {
         keys,
-        time,
+        delta,
         online,
         collision,
         spawned,
@@ -123,12 +123,12 @@ fn swim(
     } = writes;
     let map = &*keys.map;
     let scripted = keys.scripted();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    if let (Some(time), Some(world), Some(player), Some((body, _)), Some((camera, _))) = (
-        time.as_deref(),
+    let moving_world = own_world.as_ref().or(*collision);
+    if let (Some(delta), Some(world), Some(player), Some((body, _)), Some(camera)) = (
+        *delta,
         moving_world,
         online.world().player(),
-        *spawned,
+        spawned.as_ref(),
         *viewing,
     ) {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
@@ -179,10 +179,10 @@ fn swim(
             controls,
             frame_swim::Context {
                 world,
-                online,
+                online: *online,
                 outbox,
                 now,
-                delta: time.delta(),
+                delta,
                 height: body.height,
                 offset: body.feet_offset,
                 eligible,
@@ -210,7 +210,7 @@ fn swim_aim(
     settled: &Ready,
     steered: &Steered,
     player: &eq_client_core::PlayerState,
-    camera: &OrbitCamera,
+    camera: Viewing,
 ) -> Aimed {
     let Ready { focused, .. } = *settled;
     let Steered { keyboard, .. } = steered;
@@ -235,13 +235,13 @@ fn swim_aim(
         scripted,
         focused,
         (yaw, facing),
-        look.as_deref(),
+        look.as_ref(),
     );
     let pitch = stroke_pitch(
         intent.direction,
         intent.mode,
         (map, &physical, scripted),
-        (camera, look.as_deref()),
+        (camera, look.as_ref()),
         controls.choices.autorun,
     )
     .map_or(0.0, |(pitch, _)| pitch);
@@ -368,7 +368,7 @@ fn ground(
         ..
     } = *steered;
     let InputReads {
-        time,
+        delta,
         online,
         collision,
         spawned,
@@ -379,20 +379,22 @@ fn ground(
     let InputWrites {
         outbox, controls, ..
     } = writes;
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
+    let moving_world = own_world.as_ref().or(*collision);
     // A completed-frame producer runs before the legacy future-endpoint gates.
     // Its input sample deliberately excludes the tap buffer and press-only
     // edges: no duration is invented for a tap absent from an observed frame.
-    if let (Some((body, drawn)), Some((camera, _)), Some(world), Some(player)) =
-        (*spawned, *viewing, moving_world, online.world().player())
-    {
+    if let (Some((body, drawn)), Some(camera), Some(world), Some(player)) = (
+        spawned.as_ref(),
+        *viewing,
+        moving_world,
+        online.world().player(),
+    ) {
         let intent = ground_intent(reads, controls, settled, steered, player, camera);
         let eligible = ground_eligible(reads, controls, entered, settled, steered);
         #[cfg(test)]
         let eligible = eligible && !controls.test.suppress_ground;
-        let first_span = time
-            .as_deref()
-            .map_or(Duration::ZERO, Time::delta)
+        let first_span = delta
+            .unwrap_or(Duration::ZERO)
             .min(now.saturating_duration_since(controls.sample.last_accepted));
         let mouse_heading = controls.turn.mouse_heading;
         let feet = controls
@@ -414,7 +416,7 @@ fn ground(
             controls,
             ground::Context {
                 client,
-                online,
+                online: *online,
                 world: walking_world.as_ref().unwrap_or(world),
                 body,
                 drawn,
@@ -458,7 +460,7 @@ fn ground_intent(
     settled: &Ready,
     steered: &Steered,
     player: &eq_client_core::PlayerState,
-    camera: &OrbitCamera,
+    camera: Viewing,
 ) -> MotionInput {
     let Ready { focused, .. } = *settled;
     let Steered {
@@ -495,7 +497,7 @@ fn ground_intent(
         scripted,
         focused && !orbit_input_paused,
         (yaw, heading),
-        look.as_deref(),
+        look.as_ref(),
     )
 }
 
@@ -522,12 +524,15 @@ fn ground_eligible(
         ..
     } = *steered;
     let InputReads {
-        keys, time, online, ..
+        keys,
+        delta,
+        online,
+        ..
     } = reads;
     let scripted = keys.scripted();
     frame::ground_frame(frame::GroundFrameFacts {
         melee_waiting,
-        timed: time.is_some(),
+        timed: delta.is_some(),
         read: client.owns_ground_frames()
             && match online.world().generation() {
                 eq_client_core::GameDialect::Titanium => true,

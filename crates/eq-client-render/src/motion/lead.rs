@@ -202,7 +202,6 @@ fn melee(
     let Entered {
         trace_melee,
         detached,
-        session_id,
         flying,
         stunned,
         ..
@@ -230,8 +229,8 @@ fn melee(
     let InputReads {
         keys,
         online,
-        combat,
-        asked,
+        attack,
+        question,
         look,
         ..
     } = reads;
@@ -250,9 +249,7 @@ fn melee(
             swimming,
             camping: online.world().camp().is_some(),
             casting: online.world().casting().holds_actions(),
-            asked: asked
-                .as_deref()
-                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+            asked: *question,
             jumping: controls.vertical.jump.is_some(),
             crouching: controls.vertical.crouch.is_some(),
             riding: controls.carrier.riding.is_some(),
@@ -269,7 +266,7 @@ fn melee(
         frame::MeleeSteering::Off => {
             if trace_melee {
                 trace!(target: "eq_client_render::motion::melee", reason = "attack_or_provider_unavailable", forward = false,
-                attack_requested = combat.as_deref().is_some_and(|combat| combat.requested_in(session_id)),
+                attack_requested = attack.is_some_and(|attack| attack.requested),
                 moving = online.world().can(Capability::Moving), combat = online.world().can(Capability::Combat),
                 departures = online.world().can(Capability::GameplayDepartures), "Melee positioning held");
             }
@@ -309,12 +306,14 @@ fn held(
     let Placed {
         placement_blocked, ..
     } = *placed;
-    let InputReads { online, asked, .. } = reads;
+    let InputReads {
+        online, question, ..
+    } = reads;
     let InputWrites { controls, .. } = writes;
     trace!(target: "eq_client_render::motion::melee", reason = "context", forward = false,
     standing, stunned, flying, swimming, placement_blocked, refused = controls.sample.refused.is_some(),
     camp = online.world().camp().is_some(), casting = online.world().casting().holds_actions(),
-    question = asked.as_deref().is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer()),
+    question = *question,
     rider = controls.carrier.riding.is_some(), boat = controls.carrier.boat.is_some(), display_boat = controls.carrier.visual_boat.is_some(),
     jump = controls.vertical.jump.is_some(), crouch = controls.vertical.crouch.is_some(),
     airborne_velocity = ?controls.vertical.airborne.as_ref().map(AirborneController::velocity),
@@ -410,7 +409,7 @@ fn steers(
     controls.melee.steer(
         online.world(),
         world,
-        &online.regions,
+        online.regions,
         &body,
         melee::OrbitInput {
             turn_budget: Some(
@@ -499,7 +498,7 @@ fn apply(
             .key_facing
             .as_ref()
             .is_some_and(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-        && let Some((_, drawn)) = *spawned
+        && let Some((_, drawn)) = spawned.as_ref()
     {
         controls.yield_key_facing(*drawn);
     }
@@ -523,7 +522,7 @@ fn hold(
 ) -> MotionInput {
     let Ready { lying, .. } = *settled;
     let InputReads {
-        online, options, ..
+        online, auto_stand, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
     if placement_blocked {
@@ -535,7 +534,7 @@ fn hold(
     }
     // A sitting player stands to move only where Allow Auto-Stand is on; off,
     // the program does not move them (0x4a1d74), so they stay put.
-    if !options.options.allow_auto_stand
+    if !*auto_stand
         && online
             .world()
             .player()

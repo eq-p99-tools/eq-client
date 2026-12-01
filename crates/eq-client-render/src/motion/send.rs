@@ -700,7 +700,7 @@ fn fall(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sent
     let world = found.launched.world(found.before.placed);
     let InputReads {
         online,
-        options,
+        qol,
         messages,
         ..
     } = reads;
@@ -726,7 +726,7 @@ fn fall(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sent
             position - Vec3::Y * body.feet_offset,
             online.world(),
             outbox,
-            &options.options.qol,
+            qol,
             messages,
             chat,
         );

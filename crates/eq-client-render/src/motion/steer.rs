@@ -5,7 +5,7 @@ use super::enter::Entered;
 use super::ready::Ready;
 use super::{
     Act, ButtonInput, Capability, Crouch, Duration, InputReads, InputWrites, Instant, KeyCode,
-    MotionInput, TOO_TIRED_TO_JUMP, Time, Transform, Vec3, arc, boats, debug, frame, jump_too_soon,
+    MotionInput, TOO_TIRED_TO_JUMP, Transform, Vec3, arc, boats, debug, frame, jump_too_soon,
     key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
 };
 
@@ -140,7 +140,7 @@ fn jump(
         keys,
         online,
         messages,
-        hud,
+        resources,
         ..
     } = reads;
     let InputWrites { controls, chat, .. } = writes;
@@ -177,9 +177,7 @@ fn jump(
         too_soon: jump_too_soon(client, controls.vertical.last_jump, now),
         too_tired: too_tired_to_jump(
             online.world().vitals().endurance,
-            hud.as_ref()
-                .and_then(|hud| hud.resource_estimate)
-                .map(|(_, endurance)| endurance),
+            resources.map(|(_, endurance)| endurance),
         ),
     }) {
         frame::Jump::None => {}
@@ -239,7 +237,7 @@ fn sample(
         focused,
         lying,
         camera_locked: locked_camera,
-        look_held: look.as_deref().is_some_and(|look| look.held),
+        look_held: look.is_some_and(|look| look.held),
     });
     let turning = if turn_keys.read {
         let held = |act| scripted.contains(&act) || map.held(&keyboard, act);
@@ -377,16 +375,14 @@ fn yield_melee(
     let InputReads {
         keys,
         online,
-        asked,
+        question,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
     let map = &*keys.map;
     let scripted = keys.scripted();
     let casting_holds = online.world().casting().holds_actions();
-    let question_open = asked
-        .as_deref()
-        .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer());
+    let question_open = *question;
     // While orbit owns lateral input, a paused cast or modal question must not
     // replay that same input as manual strafe through the ordinary controller.
     let orbit_input_paused =
@@ -467,7 +463,7 @@ fn guidance(
     } = settled;
     let InputReads {
         online,
-        combat,
+        attack,
         spawned,
         ..
     } = reads;
@@ -480,7 +476,7 @@ fn guidance(
                 return None;
             }
             let player = online.world().player()?;
-            let (body, _) = (*spawned)?;
+            let (body, _) = spawned.as_ref()?;
             let goal_body = melee::Body {
                 position: player.position,
                 height: body.height,
@@ -506,9 +502,7 @@ fn guidance(
                 goal,
                 key_turn::Source::Melee {
                     admission: online.world().session_id()?,
-                    attack: combat
-                        .as_deref()
-                        .map_or(0, crate::combat::CombatState::positioning_intent),
+                    attack: attack.map_or(0, |attack| attack.intent),
                     choice: online.world().next_target_request(),
                 },
             ))
@@ -536,7 +530,7 @@ fn face(
     let Ready { own_world, .. } = settled;
     let InputReads {
         keys,
-        time,
+        delta,
         online,
         collision,
         spawned,
@@ -547,18 +541,18 @@ fn face(
     let InputWrites { controls, .. } = writes;
     let map = &*keys.map;
     let scripted = keys.scripted();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
+    let moving_world = own_world.as_ref().or(*collision);
     let frame_turns = match online.world().generation() {
-        eq_client_core::GameDialect::Titanium => time.is_some(),
+        eq_client_core::GameDialect::Titanium => delta.is_some(),
         eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
     };
     #[cfg(test)]
     let frame_turns = frame_turns && !controls.test.suppress_key_facing;
     let mut guided_script_turn = false;
-    if let (true, Some(player), Some((_, drawn)), Some((camera, _))) = (
+    if let (true, Some(player), Some((_, drawn)), Some(camera)) = (
         frame_turns || guidance.is_some(),
         online.world().player(),
-        *spawned,
+        spawned.as_ref(),
         *viewing,
     ) {
         let mut physical = keyboard.clone();
@@ -569,7 +563,7 @@ fn face(
             scripted,
             focused,
             (camera.yaw, player.position.heading),
-            look.as_deref(),
+            look.as_ref(),
         );
         let owner = frame::TurnOwnerFacts {
             focused,
@@ -617,7 +611,7 @@ fn guide(
         drawn,
     } = *turning;
     let (goal, source) = guidance;
-    let InputReads { time, online, .. } = reads;
+    let InputReads { delta, online, .. } = reads;
     let InputWrites { controls, .. } = writes;
     let carrier = controls.carrier.visual_boat.and_then(|frame| {
         online
@@ -662,7 +656,7 @@ fn guide(
         if restoring {
             Duration::ZERO
         } else {
-            time.as_deref().map_or(Duration::ZERO, Time::delta)
+            delta.unwrap_or(Duration::ZERO)
         },
         *goal,
         cap,
@@ -687,7 +681,7 @@ fn turn_by_keys(
         player,
         drawn,
     } = *turning;
-    let InputReads { time, online, .. } = reads;
+    let InputReads { delta, online, .. } = reads;
     let InputWrites { controls, .. } = writes;
     if controls
         .turn
@@ -730,12 +724,7 @@ fn turn_by_keys(
         .map(|(_, since)| (intent.turn, since));
     let remaining = if let Some(facing) = controls.turn.key_facing.as_mut() {
         facing.carry(carrier);
-        facing.observe(
-            now,
-            time.as_deref().map_or(Duration::ZERO, Time::delta),
-            turn,
-            cap,
-        );
+        facing.observe(now, delta.unwrap_or(Duration::ZERO), turn, cap);
         if turn.is_none() {
             // A final ordinary sample reports the actual held-facing
             // remainder, excluding the key-up frame's old inclusive step.
@@ -780,7 +769,7 @@ fn shoreline(
     if focused
         && !controls.choices.stun_active
         && (swimming || shoreline_active)
-        && let (Some(player), Some((camera, _))) = (online.world().player(), *viewing)
+        && let (Some(player), Some(camera)) = (online.world().player(), *viewing)
     {
         let heading = controls
             .turn
@@ -799,13 +788,13 @@ fn shoreline(
             scripted,
             focused,
             (yaw, heading),
-            look.as_deref(),
+            look.as_ref(),
         );
         let (stroke, forward_up) = swim_stroke(
             intent.direction,
             intent.mode,
             (map, keyboard, scripted),
-            (camera, look.as_deref()),
+            (camera, look.as_ref()),
             controls.choices.autorun,
         );
         controls.water.shoreline.observe(now, stroke, forward_up);
@@ -845,7 +834,7 @@ fn release(
     let InputWrites { controls, .. } = writes;
     let map = &*keys.map;
     let scripted = keys.scripted();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
+    let moving_world = own_world.as_ref().or(*collision);
     // Read held intent before the pending/sample gates. This only selects a
     // display clock: it does not consume taps, end `moving`, or send a stop.
     controls.prepare_translation_restore(online.world());
@@ -883,19 +872,19 @@ fn release(
             .world()
             .player()
             .zip(*viewing)
-            .is_some_and(|(player, (camera, _))| {
+            .is_some_and(|(player, camera)| {
                 let intent = controls.intent(
                     keyboard,
                     map,
                     scripted,
                     focused,
                     (camera.yaw, player.position.heading),
-                    look.as_deref(),
+                    look.as_ref(),
                 );
                 intent.direction == Vec3::ZERO && intent.turn == 0.0
             }),
         ordinary_ground: moving_world
-            .zip(*spawned)
+            .zip(spawned.as_ref())
             .zip(online.world().player())
             .is_some_and(|((world, (body, _)), player)| {
                 let feet = Vec3::from_array(eq_client_core::render_position(player.position))

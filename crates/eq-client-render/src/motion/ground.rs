@@ -1,8 +1,8 @@
 //! Completed native dry frames; prediction and local admission remain separate.
 use super::{
     Controls, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, OrbitCamera, Player, PlayerBody,
-    START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats, headroom,
-    online, pose, ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
+    START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats, headroom, pose,
+    ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
 };
 use bevy::prelude::{Entity, Has, Quat, Query, Transform, Vec2, Vec3, With};
 use eq_client_assets::ui::InstalledClient;
@@ -396,7 +396,7 @@ impl Headroom {
 #[derive(Clone, Copy)]
 pub(super) struct Context<'a> {
     pub client: InstalledClient,
-    pub online: &'a online::OnlineState,
+    pub online: super::Online<'a>,
     pub world: &'a CollisionWorld,
     pub body: &'a PlayerBody,
     pub drawn: &'a Transform,
@@ -683,7 +683,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             .ground
             .within_walk_budget(now, origin, physics.reach());
         (within_height
-            && stop_at_zone_line(&online.regions, before, origin) == origin
+            && stop_at_zone_line(online.regions, before, origin) == origin
             && headroom.allows(
                 client,
                 world,

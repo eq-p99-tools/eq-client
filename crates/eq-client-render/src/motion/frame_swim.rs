@@ -1,7 +1,7 @@
 //! Past completed held-input frames; no tentative XYZ enters presentation.
 use super::{
     Controls, Duration, HeadingUpdate, Instant, MotionInput, MovementMode, MovementRequest, Pace,
-    START_CYCLE_DURATION, StrafeSide, Vec3, online, owned_swim,
+    START_CYCLE_DURATION, StrafeSide, Vec3, owned_swim,
 };
 use bevy::prelude::trace;
 use eq_client_core::{
@@ -185,7 +185,7 @@ impl Control {
 #[derive(Clone, Copy)]
 pub(super) struct Context<'a> {
     pub world: &'a CollisionWorld,
-    pub online: &'a online::OnlineState,
+    pub online: super::Online<'a>,
     pub outbox: &'a crate::outbox::Outbox,
     pub now: Instant,
     pub delta: Duration,
@@ -387,7 +387,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             let from = Vec3::from_array(eq_client_core::render_position(current.position));
             let [x, y, z] = frame.origin;
             let to = Vec3::new(y, z, -x);
-            if super::stop_at_zone_line(&online.regions, from, to) != to {
+            if super::stop_at_zone_line(online.regions, from, to) != to {
                 if owner.pending() {
                     owner.invalidated = true;
                     return true;
