@@ -2666,16 +2666,29 @@ struct Before<'a> {
     aimed: &'a aim::Aim,
 }
 
-/// What a frame of the input system changes: the movement state, the lines
-/// it says, the outbox it sends through, and its own memories.
-pub struct InputWrites<'a> {
+/// What the phases of a frame change: the movement state, the lines the
+/// frame says, the sender it sends through, and the frame's own memories.
+/// [`step`] makes it from its arguments.
+pub(crate) struct InputWrites<'a> {
     /// A send leaves at once and answers at once.
-    pub outbox: &'a dyn eq_client_core::outbox::Sender,
+    pub(crate) outbox: &'a dyn eq_client_core::outbox::Sender,
+    /// The movement state.
+    pub(crate) controls: &'a mut Controls,
+    /// The lines the frame says in the chat, in the order it says them.
+    pub(crate) said: Vec<Notice>,
+    /// A `/follow` the chat took, until the frame answers it.
+    pub(crate) follow_asked: &'a mut Option<FollowAsked>,
+    /// The session last told to wait for its movement settings.
+    pub(crate) told_wait: &'a mut Option<u64>,
+    /// The melee assist's count of input passes.
+    pub(crate) input_trace: &'a mut melee::InputTrace,
+}
+
+/// What a frame of movement keeps between frames and may change: the
+/// movement state and the three memories that live outside it.
+pub struct StepState<'a> {
     /// The movement state.
     pub controls: &'a mut Controls,
-    /// The lines the frame says in the chat, in the order it says them. The
-    /// system writes them to the chat after the last phase.
-    pub said: Vec<Notice>,
     /// A `/follow` the chat took, until the frame answers it.
     pub follow_asked: &'a mut Option<FollowAsked>,
     /// The session last told to wait for its movement settings.
@@ -2684,9 +2697,37 @@ pub struct InputWrites<'a> {
     pub input_trace: &'a mut melee::InputTrace,
 }
 
+/// What a frame of movement hands back beside what it changed and sent.
+#[derive(Debug, Default)]
+pub struct StepOutput {
+    /// The lines the frame says in the chat, in the order it says them.
+    pub said: Vec<Notice>,
+}
+
+/// One frame of the player's own movement. It reads `inputs`, changes
+/// `state`, sends at most one movement proposal and what goes with it
+/// through `sender`, and hands back the lines to say. It touches nothing
+/// else: no engine, no clock but `inputs`' and the state's own, no file.
+pub fn step(
+    inputs: &InputReads,
+    state: &mut StepState<'_>,
+    sender: &dyn eq_client_core::outbox::Sender,
+) -> StepOutput {
+    let mut writes = InputWrites {
+        outbox: sender,
+        controls: &mut *state.controls,
+        said: Vec::new(),
+        follow_asked: &mut *state.follow_asked,
+        told_wait: &mut *state.told_wait,
+        input_trace: &mut *state.input_trace,
+    };
+    phases(inputs, &mut writes);
+    StepOutput { said: writes.said }
+}
+
 /// One frame of the input system: its fourteen phases in order. A phase
 /// that answers None ends the frame.
-pub fn phases(reads: &InputReads, writes: &mut InputWrites) {
+fn phases(reads: &InputReads, writes: &mut InputWrites) {
     let Some(entered) = enter::enter(reads, writes) else {
         return;
     };

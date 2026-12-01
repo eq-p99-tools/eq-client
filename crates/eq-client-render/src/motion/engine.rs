@@ -2,8 +2,8 @@
 //! how a frame is read from that into plain values, and how the decided
 //! frame is drawn. Nothing here decides a move.
 use super::{
-    Attack, Controls, Drawn, InputReads, InputWrites, KeyFacts, Look, Online, Pointer, Viewing,
-    boats, melee, phases,
+    Attack, Controls, Drawn, InputReads, KeyFacts, Look, Online, Pointer, StepState, Viewing,
+    boats, melee, step,
 };
 use crate::{
     Collision, OrbitCamera, Player, PlayerBody,
@@ -163,7 +163,7 @@ fn reads<'a>(params: &'a InputParams, following: bool) -> InputReads<'a> {
 /// What the engine lends the input system to change: the movement state,
 /// the chat it tells the player through, the outbox it sends through, and
 /// its own two memories. The system hands them to its phases as
-/// [`InputWrites`], and no phase sees this.
+/// [`StepState`], and no phase sees this.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct InputChanges<'w, 's> {
     outbox: ResMut<'w, crate::outbox::Outbox>,
@@ -209,16 +209,17 @@ pub(crate) fn stop_autorun_after_failed_script(
 pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
     let reads = reads(&params, changes.controls.following.is_some());
     let chat = &mut *changes.chat;
-    let mut writes = InputWrites {
-        outbox: &*changes.outbox,
-        controls: &mut changes.controls,
-        said: Vec::new(),
-        follow_asked: &mut chat.follow_asked,
-        told_wait: &mut changes.told_wait,
-        input_trace: &mut changes.input_trace,
-    };
-    phases(&reads, &mut writes);
-    for notice in writes.said {
+    let output = step(
+        &reads,
+        &mut StepState {
+            controls: &mut changes.controls,
+            follow_asked: &mut chat.follow_asked,
+            told_wait: &mut changes.told_wait,
+            input_trace: &mut changes.input_trace,
+        },
+        &*changes.outbox,
+    );
+    for notice in output.said {
         if let Some(said) = params.messages.notice(notice) {
             chat.history.push(crate::chat::system_line(said));
         }
