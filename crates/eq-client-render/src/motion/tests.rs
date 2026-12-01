@@ -2347,7 +2347,7 @@ impl Controls {
             crate::keys::movement::commands(scripted),
             focused,
             headings,
-            look.copied().map(Look::of).as_ref(),
+            look.copied().map(engine::look).as_ref(),
         )
     }
 }

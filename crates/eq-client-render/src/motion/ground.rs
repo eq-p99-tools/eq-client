@@ -1,10 +1,10 @@
 //! Completed native dry frames; prediction and local admission remain separate.
 use super::{
-    Controls, Drawn, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, OrbitCamera, Player,
-    PlayerBody, START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats,
-    headroom, pose, ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
+    Controls, Drawn, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, PlayerBody,
+    START_CYCLE_DURATION, TURN_RATE, TURN_STEPS_PER_SECOND, TapBuffer, arc, boats, headroom, pose,
+    ramped_turn, stop_at_zone_line, turn_cap, turn_toward,
 };
-use bevy::prelude::{Entity, Has, Quat, Query, Transform, Vec2, Vec3, With};
+use bevy::prelude::{Quat, Vec2, Vec3};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::{
@@ -407,44 +407,6 @@ pub(super) struct Context<'a> {
     pub eligible: bool,
     pub mouse_heading: Option<f32>,
     pub headroom: Headroom,
-}
-
-pub(super) fn present(
-    controls: &mut Controls,
-    players: &mut Query<(Entity, &mut Transform), With<Player>>,
-    cameras: &mut Query<(&mut OrbitCamera, Has<crate::camera::FreeCamera>)>,
-    displayed_mouse: &mut Option<Entity>,
-    world: &ClientWorld,
-) -> bool {
-    let Some(frame) = controls.ground.current else {
-        return false;
-    };
-    if let Ok((entity, mut placed)) = players.single_mut() {
-        // The model is worked on as a plain value and written back once.
-        let mut transform = super::drawn_of(&placed);
-        controls.apply_translation_restore(&mut transform);
-        transform = frame.drawn;
-        let preview = controls.turn.mouse_heading;
-        if let Some(heading) = preview {
-            transform.rotation = Quat::from_rotation_y(eq_client_core::render_heading(heading));
-        }
-        let key_follow = controls.present_key_facing(world, &mut transform);
-        *displayed_mouse = preview.map(|_| entity);
-        controls.display.drawn_pose = Some(frame.pose);
-        *placed = super::transform_of(transform);
-        for (mut camera, free) in cameras {
-            camera.focus = transform.translation;
-            // A retained ground follow flag shares the legacy presenter's
-            // camera ownership; it cannot override a target lock's view.
-            if key_follow.unwrap_or(frame.follows || preview.is_some())
-                && !free
-                && !controls.melee_camera_locked(world)
-            {
-                crate::camera::start_behind(&mut camera, &placed);
-            }
-        }
-    }
-    true
 }
 
 /// Own only observed, collision-resolved ordinary ground frames. All other
