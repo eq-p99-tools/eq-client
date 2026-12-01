@@ -45,6 +45,7 @@ mod pad;
 mod place;
 mod placement;
 pub(super) mod pose;
+mod propose;
 mod shoreline;
 mod steer;
 mod surface;
@@ -2466,17 +2467,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let Some(mut launched) = launch::launch(&reads, &mut writes, &before, &swum, moving) else {
         return;
     };
-    let Some(land::Landed {
-        delta,
-        mut shore,
-        mut poses,
-        landing,
-        mut mode,
-        jumped,
-        surface_plan,
-        surface_selected,
-        refused,
-    }) = land::land(
+    let Some(landed) = land::land(
         &reads,
         &mut writes,
         &before,
@@ -2484,21 +2475,41 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         &mut swum,
         moving,
         &mut launched,
-    )
+    ) else {
+        return;
+    };
+    let Some(propose::Proposed {
+        landed:
+            land::Landed {
+                delta,
+                shore,
+                mut poses,
+                landing,
+                mode,
+                jumped,
+                surface_plan,
+                surface_selected,
+                refused,
+            },
+        position,
+        entering,
+        facing,
+        heading,
+    }) = propose::propose(&reads, &mut writes, &before, &led, &swum, &launched, landed)
     else {
         return;
     };
     let launch::Launched {
         delta: _,
         direction,
-        speed,
+        speed: _,
         jump: _,
         shore: _,
         previous_airborne,
-        jump_posture,
+        jump_posture: _,
         stepping,
         script_drop_blocked: _,
-        diagonal_heading,
+        diagonal_heading: _,
     } = launched;
     let wet::Swum {
         rollback:
@@ -2516,7 +2527,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         moved,
     } = swum;
     let lead::Led {
-        steering,
+        steering: _,
         melee_step,
         follow_step: _,
         follow_heading,
@@ -2525,14 +2536,14 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     } = led;
     let aim::Aim {
         current_heading,
-        since_sent,
+        since_sent: _,
         span,
         mouse_step,
         mouse_snapshot,
-        mouse_steering,
+        mouse_steering: _,
         active_mouse_yaw: _,
         heading_update: _,
-        steered_heading,
+        steered_heading: _,
         shown,
         sampled: _,
         intent: _,
@@ -2552,7 +2563,10 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                 linked,
                 carried_position,
                 origin,
+                #[cfg(test)]
                 feet,
+                #[cfg(not(test))]
+                    feet: _,
                 ride,
             },
     } = placed;
@@ -2561,7 +2575,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         heading_snapshots,
         mouse_aim,
         now,
-        water_enabled,
         swimming,
         ..
     } = settled;
@@ -2600,9 +2613,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         input_trace: _,
     } = &mut writes;
     let world = placed_world.as_ref().unwrap_or(base);
-    let melee_orbit = steering
-        .as_ref()
-        .and_then(|steering| steering.orbit.as_ref());
     let MotionInput {
         mode: _,
         speed: _,
@@ -2612,169 +2622,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         diagonal: _,
     } = moved;
     let world = stepping.as_ref().unwrap_or(world);
-    let tests_duck_step = match client {
-        InstalledClient::EqMac => false,
-        InstalledClient::Titanium | InstalledClient::Rof2 => true,
-    };
-    if frame::arms_auto_duck(
-        frame::AutoDuckFacts {
-            allowed: options.options.allow_auto_duck,
-            refused: refused.is_some(),
-            jumped,
-            moves: Vec3::new(delta.x, 0.0, delta.z) != Vec3::ZERO,
-            tests_step: tests_duck_step,
-            ducking: posture == Some(eq_client_core::PostureState::Ducking),
-        },
-        || {
-            headroom::duck_step_passes(
-                client,
-                online.world(),
-                world,
-                body,
-                feet,
-                delta,
-                span,
-                previous_airborne.as_ref(),
-                crate::posture::on_mount(online.world(), spells.as_deref()),
-            )
-        },
-    ) {
-        let effective_posture = if jump_posture == JumpPosture::StandIfDucked {
-            Some(eq_client_core::PostureState::Standing)
-        } else {
-            posture
-        };
-        controls.vertical.headroom_retry = controls.vertical.headroom.refused(
-            client,
-            online.world(),
-            effective_posture,
-            options.options.allow_auto_stand,
-            now,
-        );
-        if controls.vertical.headroom_retry {
-            // The current grant is still standing here. Retain its observed
-            // rate envelope before Duck replaces it with half-walk rates.
-            // This extends posture queries only; the worker remains the sole
-            // authority for every subsequent movement speed and sample.
-            let factor = controls
-                .choices
-                .movement_options
-                .run_speed_multiplier
-                .factor();
-            let grant = online.world().motion().unwrap_or_else(|| controls.speeds());
-            let rate = [
-                grant.units_per_second.map(|rate| rate * factor),
-                grant.walk_units_per_second.map(|rate| rate * factor),
-                grant.backward_units_per_second,
-                grant.strafe_units_per_second,
-                grant.strafe_walk_units_per_second,
-                Some(speed),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|rate| rate.is_finite() && *rate >= 0.0)
-            .fold(0.0_f32, f32::max);
-            controls.vertical.headroom.remember_standing_rate(rate);
-        }
-    }
-    let position = if placement_blocked {
-        origin
-    } else {
-        stop_at_zone_line(
-            &online.regions,
-            origin,
-            landing + Vec3::Y * body.feet_offset,
-        )
-    };
-    if let Some(plan) = shore.as_mut()
-        && position.distance_squared(landing + Vec3::Y * body.feet_offset) > 1e-8
-    {
-        plan.finish();
-        mode = MovementMode::Shoreline(plan.trace);
-    }
-    let entering = !placement_blocked
-        && !surface_selected
-        && water_enabled
-        && !swimming
-        && world.in_swimmable_water(position - Vec3::Y * body.feet_offset, body.height);
-    // The turn keys turn at their own rate. Camera-relative movement faces
-    // its direction unless mouse-look is steering the body. The sent heading
-    // follows the facing within the same sample budget as the position.
-    let facing = if let Some(orbit) = melee_orbit {
-        // Use the bearing of the actual bounded chord. The look-ahead can
-        // already face beyond it when the held strafe interval was shorter.
-        orbit.heading
-    } else if let Some(facing) = controls
-        .turn
-        .key_facing
-        .as_ref()
-        .filter(|facing| facing.source.is_some() && !mouse_steering)
-    {
-        facing.heading
-    } else if let Some(heading) = follow_heading {
-        heading
-    } else if let Some(facing) = controls
-        .turn
-        .key_facing
-        .as_ref()
-        .filter(|_| !mouse_steering)
-    {
-        facing.heading
-    } else if matches!(mode, MovementMode::GroundedDiagonal(_)) {
-        diagonal_heading
-    } else if mouse_steering {
-        steered_heading
-    } else if Vec2::new(direction.x, direction.z) == Vec2::ZERO || preserve_facing {
-        let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
-        // The frame a key goes down already turns at the first step.
-        let held = controls.turn.turn_held.map_or(0.0, |(_, since)| {
-            now.saturating_duration_since(since).as_secs_f32() + 1.0 / TURN_STEPS_PER_SECOND
-        });
-        (shown + controls.turn.released_turn + turn * ramped_turn(held - span, held, cap))
-            .rem_euclid(512.0)
-    } else {
-        eq_client_core::world_heading(direction.x.atan2(direction.z))
-    };
-    let guided = controls
-        .turn
-        .key_facing
-        .as_ref()
-        .is_some_and(|facing| facing.source.is_some());
-    let heading = if frame::heading_snaps(mouse_steering, follow_heading.is_some(), guided) {
-        facing
-    } else {
-        turn_toward(current_heading, facing, TURN_RATE * span)
-    };
-    trace_proposal(mode, delta, position - origin, heading, facing);
-    if melee_step.is_some()
-        && let Some(reason) = melee::transition_reason(
-            world,
-            &online.regions,
-            origin,
-            position,
-            body.height,
-            body.feet_offset,
-        )
-    {
-        // This disposable assist proposal sent nothing. Keep ordinary manual
-        // crossing, boarding and authoritative corrections on their own path.
-        controls.vertical.airborne = previous_airborne;
-        controls.melee.suspend(reason);
-        melee::held(reason);
-        controls.sample.held = Some(Held::NoSpeed);
-        return;
-    }
-    if melee_step.is_some() {
-        #[cfg(test)]
-        {
-            controls.test.melee.proposals += 1;
-        }
-        trace!(target: "eq_client_render::motion::melee", sample_seconds = span,
-            elapsed_since_send = since_sent.as_secs_f64(), granted_run_speed = ?controls.granted.speed,
-            selected_speed = speed, requested_horizontal = delta.with_y(0.0).length(),
-            resolved_horizontal = (position - origin).with_y(0.0).length(), "Melee positioning proposal");
-    }
-    trace_contact(world, feet, delta, position - origin, body.height);
     let position_sent = if placement_blocked {
         eq_client_core::WorldPosition {
             heading,
