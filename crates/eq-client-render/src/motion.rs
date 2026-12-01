@@ -10,6 +10,7 @@ mod carrier_floor_tests;
 mod carrier_walls;
 #[cfg(test)]
 mod chase_turn_tests;
+mod enter;
 #[cfg(test)]
 mod latency_tests;
 #[cfg(test)]
@@ -2325,23 +2326,45 @@ fn wet_stroke_rate(
     }
 }
 
-/// The mouse's look and aim, and the spell names a root is read by.
-type Pointing<'w> = (
-    Option<Res<'w, MouseLook>>,
-    Option<Res<'w, MouseAim>>,
-    Option<Res<'w, crate::spellbook::SpellNames>>,
-);
+/// What the input system only reads. Its phases share one borrow of it, and
+/// what a phase works out may borrow from it for the rest of the frame.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct InputReads<'w, 's> {
+    keys: crate::keys::Keys<'w, 's>,
+    time: Option<Res<'w, Time>>,
+    navigation: Res<'w, super::navigation::NavigationKeys>,
+    online: Res<'w, online::OnlineState>,
+    collision: Res<'w, Collision>,
+    options: Res<'w, crate::options::OptionsState>,
+    /// The movement sync choice.
+    movement_sync: Option<Res<'w, crate::options::MovementSync>>,
+    /// The lifts a rider can be carried by.
+    lifts: Option<Res<'w, crate::doors::LiftReach>>,
+    combat: Option<Res<'w, crate::combat::CombatState>>,
+    asked: Option<Res<'w, crate::confirm::Asked>>,
+    players: Query<'w, 's, (&'static PlayerBody, &'static Transform), With<Player>>,
+    cameras: Query<'w, 's, (&'static OrbitCamera, Has<crate::camera::FreeCamera>)>,
+    settings: Res<'w, crate::ViewerSettings>,
+    messages: Res<'w, crate::hud::messages::Messages>,
+    hud: Option<Res<'w, crate::hud::HudState>>,
+    /// The mouse's look and aim.
+    look: Option<Res<'w, MouseLook>>,
+    aim: Option<Res<'w, MouseAim>>,
+    /// The spell names a root is read by.
+    spells: Option<Res<'w, crate::spellbook::SpellNames>>,
+}
 
-/// The input system's optional settings: the movement sync choice, the
-/// session last told to wait, and the lifts a rider can be carried by.
-type InputExtras<'w, 's> = (
-    Option<Res<'w, crate::options::MovementSync>>,
-    Local<'s, Option<u64>>,
-    Option<Res<'w, crate::doors::LiftReach>>,
-    Option<Res<'w, crate::combat::CombatState>>,
-    Option<Res<'w, crate::confirm::Asked>>,
-    Local<'s, melee::InputTrace>,
-);
+/// What the input system changes: the movement state, the chat it tells the
+/// player through, the outbox it sends through, and its own two memories.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct InputWrites<'w, 's> {
+    outbox: ResMut<'w, crate::outbox::Outbox>,
+    controls: ResMut<'w, Controls>,
+    chat: ResMut<'w, crate::chat::ChatState>,
+    /// The session last told to wait for its movement settings.
+    told_wait: Local<'s, Option<u64>>,
+    input_trace: Local<'s, melee::InputTrace>,
+}
 
 /// A script run that fails can no longer steer, so the autorun latch goes
 /// with the keys it held, and the character stops rather than running on
@@ -2383,189 +2406,45 @@ pub(super) fn stop_autorun_after_failed_script(
     clippy::match_same_arms,
     reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
 )]
-pub(super) fn input(
-    keys: crate::keys::Keys,
-    time: Option<Res<Time>>,
-    navigation: Res<super::navigation::NavigationKeys>,
-    online: Res<online::OnlineState>,
-    collision: Res<Collision>,
-    outbox: ResMut<crate::outbox::Outbox>,
-    options: Res<crate::options::OptionsState>,
-    (movement_sync, mut told_wait, lifts, combat, asked, mut input_trace): InputExtras,
-    mut controls: ResMut<Controls>,
-    players: Query<(&PlayerBody, &Transform), With<Player>>,
-    cameras: Query<(&OrbitCamera, Has<crate::camera::FreeCamera>)>,
-    (settings, messages, mut chat, hud): (
-        Res<crate::ViewerSettings>,
-        Res<crate::hud::messages::Messages>,
-        ResMut<crate::chat::ChatState>,
-        Option<Res<crate::hud::HudState>>,
-    ),
-    (look, aim, spells): Pointing,
-) {
-    let trace_melee = options.options.qol.on(Fix::MeleePositioning);
-    controls.melee.begin_frame();
-    let (sequence, elapsed, gap) = input_trace.entered(controls.now());
-    trace!(target: "eq_client_render::motion::melee", input_sequence = sequence,
-        input_elapsed_seconds = elapsed, input_gap_seconds = ?gap,
-        option_enabled = trace_melee,
-        attack_requested = combat
-            .as_deref()
-            .is_some_and(|combat| combat.requested_in(online.world().session_id())),
-        input_owned = keys.focused(), pending_sample = controls.sample.pending.is_some(),
-        ground_active = controls.ground.active(), script_active = keys.script_active(),
-        "Melee positioning input entry");
-    let client = settings.0.installed_client;
-    // The program's speed-modifier routine ends following once a root
-    // stops the player (R6, 0x411076); a server's move does not.
-    if let Some(following) = controls.following.as_ref()
-        && spells.as_deref().is_some_and(|spells| {
-            crate::speed::rooted(
-                online.world(),
-                spells,
-                crate::speed::ignores_roots(&options.options.qol, online.world()),
-            )
-        })
-    {
-        chat.history.push(crate::chat::system_line(follow::ended(
-            follow::End::Stopped,
-            following.name(),
-            &messages,
-        )));
-        controls.following = None;
-    }
-    if chat.follow_asked.take().is_some() {
-        let can_move = controls.granted.speed.is_some_and(|speed| speed > 0.0);
-        match follow::start(online.world(), can_move, &messages) {
-            Ok(following) => {
-                follow::started(&following, &messages, &mut chat);
-                controls.choices.autorun = false;
-                controls.following = Some(following);
-            }
-            Err(Some(said)) => chat.history.push(crate::chat::system_line(said)),
-            Err(None) => (),
-        }
-    }
-    if controls
-        .following
-        .as_ref()
-        .is_some_and(|following| !following.here(online.world()))
-    {
-        controls.following = None;
-    }
-    match frame::entry(frame::EntryFacts::of(
-        online.world(),
-        online.enabled,
-        controls.pad.is_some(),
-    )) {
-        // HP control skips the whole movement/report pass (0x4ac9xx), even
-        // swimming, turning or passive reports; stun/feign departures do not
-        // bypass it. Keep the received calibration for ordinary wake recovery.
-        frame::Entry::Unconscious => {
-            controls.following = None;
-            controls.reset(None);
-            if let Some(grant) = online.world().motion() {
-                controls.grant(grant, online.world().generation().root());
-            }
-            controls.sample.held = Some(Held::Gate);
-            return;
-        }
-        // An arrival aboard holds the player until the session places them
-        // (read R36 §3): no frames run in the program meanwhile.
-        frame::Entry::Withdrawn => {
-            if trace_melee {
-                melee::held("world_or_arrival_unavailable");
-            }
-            controls.following = None;
-            *told_wait = None;
-            controls.reset(None);
-            controls.sample.held = Some(Held::Withdrawn);
-            return;
-        }
-        // The pad floor step precedes ordinary input/cadence gates and uses
-        // the unmodified collision world, even with no voluntary input.
-        frame::Entry::Pad => {
-            if trace_melee {
-                melee::held("pad_motion");
-            }
-            if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
-                controls.prepare_pad(world, body.feet_offset);
-                controls.submit_pad(&outbox, online.world());
-            }
-            if let Some(notice) = controls.take_pad_notice() {
-                chat.history.push(crate::chat::system_line(notice));
-            }
-            controls.sample.held = Some(Held::Waiting);
-            return;
-        }
-        frame::Entry::Open => (),
-    }
-    if let Some(fall) = controls.pad_landing.take()
-        && let (Some(world), Ok((body, _)), Some(player)) = (
-            collision.0.as_ref(),
-            players.single(),
-            online.world().player(),
-        )
-    {
-        let feet = Vec3::from_array(eq_client_core::render_position(player.position))
-            - Vec3::Y * body.feet_offset;
-        controls.vertical.unreported = observe_landing(
-            fall,
-            client,
-            world,
-            feet,
-            online.world(),
-            &outbox,
-            &options.options.qol,
-            &messages,
-            &mut chat,
-        );
-    }
-    let detached = cameras.single().is_ok_and(|(_, free)| free);
-    let session_id = online.world().session_id();
-    controls.sample.pending = controls
-        .sample
-        .pending
-        .filter(|pending| Some(pending.session_id) == session_id);
-    let wanted = eq_client_core::movement::offered_options(&options.options.qol, online.world());
-    let Some(movement) = movement_sync
-        .as_ref()
-        .map_or(Some(wanted), |sync| sync.usable(session_id, wanted))
+pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
+    let Some(enter::Entered {
+        trace_melee,
+        client,
+        detached,
+        session_id,
+        flying,
+        stunned,
+    }) = enter::enter(&reads, &mut writes)
     else {
-        if trace_melee {
-            melee::held("movement_policy_pending");
-        }
-        // Say why once for this wait, including when the queue keeps retrying.
-        if *told_wait != session_id {
-            chat.history.push(crate::chat::system_line(
-                "Movement paused while your movement settings are applied.",
-            ));
-            *told_wait = session_id;
-        }
-        controls.pause_prediction();
-        controls.turn.mouse_heading = None;
-        controls.sample.held = Some(Held::Gate);
         return;
     };
-    *told_wait = None;
-    controls.choose_movement(movement);
-    let flying = controls.choices.movement_options.fly;
-    let stunned = controls.observe_stun(online.world());
-    if detached {
-        controls.choices.autorun = false;
-        controls.sample.taps = TapBuffer::default();
-        controls.vertical.jump = None;
-        controls.turn.facing = None;
-    }
-    if controls.granted.speed.is_none() && controls.vertical.airborne.is_none() {
-        if trace_melee {
-            melee::held("movement_grant_unavailable");
-        }
-        controls.turn.restore_key_facing |= controls.turn.key_facing.take().is_some();
-        controls.turn.mouse_heading = None;
-        controls.sample.held = Some(Held::Withdrawn);
-        return;
-    }
+    let InputReads {
+        keys,
+        time,
+        navigation,
+        online,
+        collision,
+        options,
+        movement_sync: _,
+        lifts,
+        combat,
+        asked,
+        players,
+        cameras,
+        settings: _,
+        messages,
+        hud,
+        look,
+        aim,
+        spells,
+    } = reads;
+    let InputWrites {
+        outbox,
+        mut controls,
+        mut chat,
+        told_wait: _,
+        input_trace: _,
+    } = writes;
     let native_focused = keys.focused();
     let frame::Keys {
         focused,
