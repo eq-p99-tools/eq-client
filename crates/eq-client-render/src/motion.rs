@@ -2044,6 +2044,9 @@ impl Controls {
         self.display.drawn_pose = None;
         if let Some(visual) = self.display.visual.as_mut() {
             visual.pose = None;
+            // A step's height is drawn against its path's positions, so
+            // it goes with them.
+            visual.settling.clear();
             for segment in &mut visual.queue {
                 segment.pose = None;
             }

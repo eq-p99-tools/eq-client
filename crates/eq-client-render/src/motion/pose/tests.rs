@@ -292,6 +292,99 @@ fn a_running_jump_is_drawn_without_flat_frames_between_physics_steps() {
 }
 
 #[test]
+fn a_running_jump_fed_sample_by_sample_is_drawn_without_flat_frames() {
+    // As it runs live: a sample arrives every seven frames. One a little
+    // shorter than seven frames has played when the next arrives, while a
+    // step's height is still being drawn, and the next starts from its
+    // endpoint. One a little longer is still playing, and the next waits
+    // its turn.
+    for (span, restarts) in [(0.1166_f32, true), (0.1168, false)] {
+        let (samples, physical_peak) = running_jump(span, 0.024);
+        let end = samples.last().unwrap().1;
+        let mut samples = samples.into_iter();
+        let mut controls = Controls::default();
+        let mut shown = crate::motion::Drawn::IDENTITY;
+        let mut places = vec![shown.translation];
+        let mut restarted = false;
+        for frame in 0..120 {
+            if frame % 7 == 0
+                && let Some((path, to, span)) = samples.next()
+            {
+                restarted |= controls
+                    .display
+                    .visual
+                    .as_ref()
+                    .is_some_and(|visual| visual.played() && !visual.finished());
+                controls.display.sample_pose = Some(path);
+                controls.sample.sent_span = span;
+                controls.display_sample(shown, crate::world_position(to.to_array(), 0.0));
+            }
+            controls.advance_display(1.0 / 60.0, &mut shown);
+            places.push(shown.translation);
+        }
+        assert_eq!(restarted, restarts, "{span}");
+        let off = places.iter().position(|place| place.y > 1e-6).unwrap();
+        let down = off
+            + places[off..]
+                .iter()
+                .position(|place| place.y <= 1e-6)
+                .unwrap();
+        let climbs: Vec<f32> = places[off - 1..down]
+            .windows(2)
+            .map(|pair| pair[1].y - pair[0].y)
+            .collect();
+        assert!(climbs.len() > 30, "{span}: {climbs:?}");
+        assert!(
+            climbs.iter().all(|climb| *climb != 0.0),
+            "{span}: a frame in the air repeats the height before it: {climbs:?}"
+        );
+        let inside = &climbs[1..climbs.len() - 3];
+        assert!(
+            inside
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0]).abs() < 0.2),
+            "{span}: the climb jumps between frames: {climbs:?}"
+        );
+        // The body moves on across in every frame of the jump too: a
+        // sample that starts from the endpoint loses no time.
+        assert!(
+            places[..down].windows(2).all(|pair| pair[1].x > pair[0].x),
+            "{span}: {places:?}"
+        );
+        let peak = places.iter().map(|place| place.y).fold(0.0_f32, f32::max);
+        assert!(
+            peak <= physical_peak + 1e-4 && peak > physical_peak - 0.1,
+            "{span}: {peak} against {physical_peak}"
+        );
+        assert_eq!(shown.translation, end);
+        assert!(controls.display.visual.is_none());
+    }
+}
+
+#[test]
+fn clearing_the_poses_drops_the_step_heights_still_being_drawn() {
+    let (mut samples, _) = running_jump(7.0 / 60.0, 0.024);
+    let (path, to, span) = samples.remove(0);
+    let mut controls = Controls::default();
+    let mut shown = crate::motion::Drawn::IDENTITY;
+    controls.display.sample_pose = Some(path);
+    controls.sample.sent_span = span;
+    controls.display_sample(shown, crate::world_position(to.to_array(), 0.0));
+    controls.advance_display(span * 0.5, &mut shown);
+    controls.clear_poses();
+    // With its path gone the sample is drawn straight to its endpoint,
+    // with nothing taken out of that line.
+    controls.advance_display(span * 0.25, &mut shown);
+    assert!(
+        (shown.translation.y - to.y * 0.75).abs() < 1e-4,
+        "{shown:?}"
+    );
+    controls.advance_display(span, &mut shown);
+    assert_eq!(shown.translation, to);
+    assert!(controls.display.visual.is_none());
+}
+
+#[test]
 fn observed_jump_path_cannot_be_drained_as_a_flat_release_or_survive_refusal() {
     let mut path = Path::default();
     path.position(0.0, Vec3::ZERO, false);
