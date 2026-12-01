@@ -2692,6 +2692,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "eq-client-movement"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "eq-client-assets",
+ "eq-client-core",
+ "eq-network-game",
+ "glam 0.32.1",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "eq-client-render"
 version = "0.1.0"
 dependencies = [
@@ -2700,6 +2713,7 @@ dependencies = [
  "bevy_egui",
  "eq-client-assets",
  "eq-client-core",
+ "eq-client-movement",
  "eq-client-script",
  "eq-network-game",
  "image",

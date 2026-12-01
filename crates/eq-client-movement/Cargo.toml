@@ -1,0 +1,30 @@
+[package]
+name = "eq-client-movement"
+description = "The player's own movement decision for native EverQuest clients, with no engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Only the derives that let the renderer keep the movement state as a
+# resource and the body as a component, and only with the `bevy` feature.
+bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"], optional = true }
+eq-client-assets.workspace = true
+eq-client-core.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[features]
+# The engine's Resource on the movement state and Component on the body.
+bevy = ["dep:bevy_ecs"]
+# Switches and clocks the renderer's movement tests set.
+testing = []
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+eq-network-game.workspace = true

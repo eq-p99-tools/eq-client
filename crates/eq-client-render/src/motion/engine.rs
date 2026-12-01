@@ -43,7 +43,7 @@ pub(crate) struct InputParams<'w, 's> {
 }
 
 /// The session's side of a frame, read from the engine's online state.
-fn session<'a>(online: &'a online::OnlineState) -> Online<'a> {
+fn session(online: &online::OnlineState) -> Online<'_> {
     Online {
         world: online.world(),
         regions: &online.regions,

@@ -49,6 +49,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The workspace builds the movement crate with the engine's derives and
+      # the renderer's test switches on. These build it alone, with neither.
+      - run: cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+      - run: cargo test -p eq-client-movement --locked
 
   windows:
     if: inputs.platform != 'linux'
@@ -65,3 +69,7 @@ jobs:
           shared-key: windows
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The workspace builds the movement crate with the engine's derives and
+      # the renderer's test switches on. These build it alone, with neither.
+      - run: cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+      - run: cargo test -p eq-client-movement --locked

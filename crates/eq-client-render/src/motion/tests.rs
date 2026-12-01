@@ -2330,9 +2330,23 @@ fn throttled_taps_survive_until_one_sample_but_not_focus_loss_or_expiry() {
 
 use super::*;
 
-impl Controls {
+/// The intent engine keys give, for tests: the movement state lives in
+/// another crate, so this is a trait of the tests' own.
+trait IntentFrom {
     /// The intent these engine keys give through this key table, read the
     /// way the input system reads them at the start of a frame.
+    fn intent_from(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        map: &KeyMap,
+        scripted: &[crate::keys::Act],
+        focused: bool,
+        headings: (f32, f32),
+        look: Option<&MouseLook>,
+    ) -> MotionInput;
+}
+
+impl IntentFrom for Controls {
     fn intent_from(
         &self,
         keys: &ButtonInput<KeyCode>,
