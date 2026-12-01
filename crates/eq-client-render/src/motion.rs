@@ -2479,14 +2479,14 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         look,
         aim: _,
         spells,
-    } = reads;
+    } = &reads;
     let InputWrites {
         outbox,
-        mut controls,
-        mut chat,
+        controls,
+        chat,
         told_wait: _,
         input_trace: _,
-    } = writes;
+    } = &mut writes;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
     let map = &*keys.map;
@@ -2527,7 +2527,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             accepted.position,
             world,
             body,
-            &mut chat,
+            chat,
             now,
         );
     if placement_blocked && controls.granted.speed.is_none() {
@@ -2745,7 +2745,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                     chat.history.push(crate::chat::system_line(follow::ended(
                         end,
                         following.name(),
-                        &messages,
+                        messages,
                     )));
                 }
                 // The program's end leaves the player running.
@@ -3403,7 +3403,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                 world,
                 body,
                 crate::posture::on_mount(online.world(), spells.as_deref()),
-                &outbox,
+                outbox,
                 now,
                 Some(origin),
                 Some(headroom::StandingPath {
@@ -3542,7 +3542,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             // reports no duck or stand, so the jump keeps the feign (6.600).
             controls.vertical.quiet_crouch = online.world().feign_held();
             if !controls.vertical.quiet_crouch
-                && let Err(reason) = post_posture(&outbox, online.world(), Posture::Ducking)
+                && let Err(reason) = post_posture(outbox, online.world(), Posture::Ducking)
             {
                 controls.send_failed(reason);
                 controls.sample.held = Some(Held::Refused);
@@ -3595,7 +3595,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         (physics, body.height),
     );
     let jump_posture = if launch {
-        crate::posture::jump_posture(online.world(), &outbox)
+        crate::posture::jump_posture(online.world(), outbox)
     } else {
         JumpPosture::Keep
     };
@@ -4249,7 +4249,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         world,
         body,
         crate::posture::on_mount(online.world(), spells.as_deref()),
-        &outbox,
+        outbox,
         now,
         Some(position),
         Some(headroom::StandingPath {
@@ -4391,10 +4391,10 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             world,
             position - Vec3::Y * body.feet_offset,
             online.world(),
-            &outbox,
+            outbox,
             &options.options.qol,
-            &messages,
-            &mut chat,
+            messages,
+            chat,
         );
     }
     controls.sample.moving = frame::sample_moves(
