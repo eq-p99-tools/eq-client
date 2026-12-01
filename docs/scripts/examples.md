@@ -91,7 +91,7 @@ else:
 
 ## Root, keep away and nuke
 
-Gem 1 holds a root and gem 2 a nuke; target the NPC first. A target that still moves isn't rooted, so the loop casts the root, waits for the cast to finish and looks again. It gives up after five roots that didn't hold, such as on a target that wandered out of range. It backs off when the target is close, and nukes when gem 2 lights.
+Gem 1 holds a root and gem 2 a nuke; target the NPC first. A target that still moves isn't rooted, so the loop casts the root, waits for the cast to finish and looks again. It gives up after five roots that didn't hold, such as on a target that wandered out of range. It backs off when the target is close, giving the slow backward walk six seconds to open 60 units, and nukes when gem 2 lights.
 
 The target can die or leave between any two lines, so each reading is guarded with `known()` before it is compared. Backing up is slower than a running NPC and doesn't search for a route: root first, and look behind you.
 
@@ -109,7 +109,7 @@ while known(target.kind) and target.kind == "npc" and tries < 5:
         while player.casting, limit=40:
             wait(250)
     elif near:
-        keep_away(60, 3000)
+        keep_away(60, 6000)
     elif gem2.ready:
         slash("cast 2")
     else:
@@ -118,7 +118,7 @@ if tries >= 5:
     report("the root did not hold")
 ```
 
-To react to what chat says instead, such as a spell wearing off, `forget_text()` before the cast and `wait_text("worn off", 8000)` after it; then `seen_text("worn off")` says whether the line came.
+No line reaches the caster's chat when a root lands on an NPC on local `EQEmu`, so the loop watches the target instead. To react to a line that does come, such as a spell wearing off, `forget_text()` before the cast and `wait_text("worn off", 8000)` after it; then `seen_text("worn off")` says whether the line came.
 
 ## Optional offline and startup use
 
