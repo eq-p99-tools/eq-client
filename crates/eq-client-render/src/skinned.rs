@@ -1636,7 +1636,7 @@ pub(crate) struct SlashButton(pub(crate) &'static str);
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn slash(
     mut online: ResMut<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut chat: ResMut<super::chat::ChatState>,
     buttons: crate::clicks::Clicks<SlashButton>,
     options: Option<Res<crate::options::OptionsState>>,

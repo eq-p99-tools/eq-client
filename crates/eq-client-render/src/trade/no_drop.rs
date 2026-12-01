@@ -133,7 +133,7 @@ pub(crate) fn text(world: &ClientWorld, question: Question, messages: Option<&Me
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn confirm(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut trade: ResMut<TradeState>,
     mut asked: ResMut<Asked>,
     mut chat: ResMut<crate::chat::ChatState>,

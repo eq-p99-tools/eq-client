@@ -1585,9 +1585,7 @@ fn shown_name(words: &[&str]) -> Result<&'static str, String> {
     if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
         return Err("expected a name as the map shows it, up to 64 bytes".into());
     }
-    let mut names = NAMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut names = eq_client_core::locks::lock(&NAMES);
     if let Some(kept) = names.get(name.as_str()) {
         return Ok(kept);
     }
@@ -1610,9 +1608,7 @@ fn screen_id(id: &str) -> Result<&'static str, String> {
     {
         return Err("expected a button, by its ScreenID in the skin's file".into());
     }
-    let mut names = NAMES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut names = eq_client_core::locks::lock(&NAMES);
     if let Some(name) = names.get(id) {
         return Ok(name);
     }

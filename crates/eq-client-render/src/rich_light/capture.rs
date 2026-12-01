@@ -117,7 +117,7 @@ fn capture() {
               mut images: ResMut<Assets<Image>>,
               mut meshes: ResMut<Assets<Mesh>>,
               mut materials: ResMut<Assets<StandardMaterial>>| {
-            let zone = zone.lock().unwrap().take().unwrap();
+            let zone = eq_client_core::locks::lock(&zone).take().unwrap();
             crate::spawn_static_zone(
                 &mut commands,
                 zone,

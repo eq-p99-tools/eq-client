@@ -402,7 +402,7 @@ pub(crate) fn input(
     rows: crate::clicks::Clicks<Row>,
     buttons: crate::clicks::Clicks<BuyButton>,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     options: Res<OptionsState>,
     shown: Res<Shown>,
     mut asked: ResMut<Asked>,

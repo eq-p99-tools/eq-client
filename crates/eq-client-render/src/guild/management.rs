@@ -379,7 +379,7 @@ pub(crate) fn controls(parent: &mut ChildSpawnerCommands, width: f32, height: f3
 pub(crate) fn input(
     online: Res<OnlineState>,
     shown: Res<Shown>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut asked: ResMut<Asked>,
     mut state: ResMut<State>,
     members: crate::clicks::Clicks<Member>,

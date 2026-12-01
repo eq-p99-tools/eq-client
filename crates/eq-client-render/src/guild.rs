@@ -198,7 +198,7 @@ fn send(online: &OnlineState, outbox: &Outbox, inviter: &str, answer: InviteAnsw
 /// and sends the dialog's answer.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn invitations(
-    (mut online, outbox): (ResMut<OnlineState>, Res<Outbox>),
+    (mut online, outbox): (ResMut<OnlineState>, ResMut<Outbox>),
     (mut dialog, mut pending): (ResMut<Dialog>, ResMut<Invitations>),
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
@@ -467,7 +467,7 @@ fn invite(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn commands(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
 ) {

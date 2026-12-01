@@ -5,7 +5,7 @@ use libeq::wld::parser::{PointLight, WldDoc};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 /// A resolved WLD 0x28 -> 0x1c -> 0x1b chain, in renderer coordinates.
@@ -70,13 +70,22 @@ const DAY_AMBIENT_COLUMNS: [u32; 3] = [0x0078_f708, 0x0078_f768, 0x0078_f7c8];
 pub fn day_ambient(eq_directory: &Path) -> Option<DayAmbient> {
     static READ: OnceLock<Mutex<HashMap<PathBuf, Option<DayAmbient>>>> = OnceLock::new();
     let read = READ.get_or_init(Mutex::default);
-    if let Some(known) = read.lock().ok()?.get(eq_directory) {
-        return *known;
+    // A poisoned lock still holds what was read (the client's one policy for
+    // them; this crate has no log to say so in).
+    let known = read
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(eq_directory)
+        .copied();
+    if let Some(known) = known {
+        return known;
     }
     let table = std::fs::read(eq_directory.join("eqgame.exe"))
         .ok()
         .and_then(|bytes| day_ambient_from_pe(&bytes));
-    read.lock().ok()?.insert(eq_directory.to_owned(), table);
+    read.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(eq_directory.to_owned(), table);
     table
 }
 

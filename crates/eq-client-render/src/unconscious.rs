@@ -11,7 +11,7 @@ type Submitted = Option<(u64, HitPointBasis, Instant)>;
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn report_hp(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     names: Option<Res<crate::spellbook::SpellNames>>,
     mut submitted: Local<Submitted>,
     real: crate::real_clock::RealClock,

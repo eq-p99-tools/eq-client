@@ -110,7 +110,7 @@ fn auto_split(typed: &str, now: Option<bool>, messages: &Messages) -> Option<boo
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn commands(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
 ) {

@@ -27,9 +27,7 @@ impl SightProvider {
 
     /// Apply the same run, admission and table ordering as the renderer.
     pub fn receive(&self, envelope: &Envelope) {
-        if let Ok(mut provider) = self.0.lock() {
-            provider.receive(envelope);
-        }
+        eq_client_core::locks::lock(&self.0).receive(envelope);
     }
 }
 
@@ -43,9 +41,7 @@ impl std::fmt::Debug for SightProvider {
 
 impl eq_client_core::vision::SightCatalog for SightProvider {
     fn sees_invisible(&self, spell_id: u32, caster_level: u16, landed: bool) -> bool {
-        let Ok(provider) = self.0.lock() else {
-            return false;
-        };
+        let provider = eq_client_core::locks::lock(&self.0);
         provider
             .get(spell_id)
             .and_then(|spell| spell.mechanics.as_ref())
@@ -70,9 +66,7 @@ impl eq_client_core::vision::SightCatalog for SightProvider {
     /// counts only for a spell that lasts, as for See Invisible. 0 where
     /// the spell isn't known.
     fn effect_total(&self, spell_id: u32, caster_level: u16, landed: bool, spa: u16) -> i32 {
-        let Ok(provider) = self.0.lock() else {
-            return 0;
-        };
+        let provider = eq_client_core::locks::lock(&self.0);
         provider
             .get(spell_id)
             .and_then(|spell| spell.mechanics.as_ref())
@@ -102,7 +96,7 @@ impl eq_client_core::vision::SightCatalog for SightProvider {
     /// else the installed file's; none for a spell neither has, or a recast
     /// of 0.
     fn recast(&self, spell_id: u32) -> Option<std::time::Duration> {
-        let provider = self.0.lock().ok()?;
+        let provider = eq_client_core::locks::lock(&self.0);
         let spell = provider.get(spell_id).or_else(|| provider.text(spell_id))?;
         let recast_ms = spell.timing?.recast_ms;
         (recast_ms > 0).then(|| std::time::Duration::from_millis(u64::from(recast_ms)))

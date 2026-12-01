@@ -555,9 +555,7 @@ impl Link<'_> {
         updates: Option<Receiver<WorldUpdate>>,
         commands: Option<SyncSender<ClientCommand>>,
     ) {
-        if let Ok(mut receiver) = self.updates.0.lock() {
-            *receiver = updates;
-        }
+        *eq_client_core::locks::lock(&self.updates.0) = updates;
         self.outbox.connect(commands);
     }
 

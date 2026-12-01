@@ -266,7 +266,7 @@ pub(crate) fn window(
 /// translocate to the server, the client's own to whoever asked it.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
-    (mut online, outbox): (ResMut<OnlineState>, Res<Outbox>),
+    (mut online, outbox): (ResMut<OnlineState>, ResMut<Outbox>),
     (settings, messages, mut chat): (
         Res<crate::ViewerSettings>,
         Option<Res<crate::hud::messages::Messages>>,

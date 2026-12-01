@@ -342,7 +342,7 @@ pub(crate) fn window(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     rows: Query<(&Interaction, &TrackRow), Changed<Interaction>>,
     (track, stop): (
         crate::clicks::Clicks<TrackButton>,

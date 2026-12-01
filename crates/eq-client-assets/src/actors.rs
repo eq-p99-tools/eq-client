@@ -4,7 +4,12 @@ use super::{
     parse_wld, posed_hierarchy, realize_object, stage_mesh, zone_name,
 };
 use libeq::pfs::PfsReader;
-use std::{collections::HashMap, fs::File, path::Path};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{Read, Seek},
+    path::Path,
+};
 
 /// An authored actor in its rest pose, with owned geometry and decoded textures.
 #[derive(Clone, Debug)]
@@ -51,7 +56,15 @@ fn read_actor(path: &Path, stem: &str, tag: &str) -> Result<ActorAsset, LoadErro
         path: path.to_owned(),
         source,
     })?;
-    let mut archive = PfsReader::open(file)?;
+    read_open_actor(&mut PfsReader::open(file)?, stem, tag)
+}
+
+/// Reads a named actor from an open archive of the given stem.
+pub(crate) fn read_open_actor(
+    archive: &mut PfsReader<impl Read + Seek>,
+    stem: &str,
+    tag: &str,
+) -> Result<ActorAsset, LoadError> {
     let name = format!("{stem}.wld");
     let bytes = archive
         .get(&name)?
@@ -99,7 +112,7 @@ fn read_actor(path: &Path, stem: &str, tag: &str) -> Result<ActorAsset, LoadErro
         doc,
         staged,
         Textures::Realize,
-        &mut archive,
+        archive,
         &mut textures,
         &mut HashMap::new(),
     )?

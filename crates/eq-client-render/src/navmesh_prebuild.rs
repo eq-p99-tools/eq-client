@@ -20,7 +20,7 @@ use eq_client_core::movement::navmesh::{self, Settings, cache};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// The highest zone number the zone table names.
@@ -175,12 +175,7 @@ impl NavmeshPrebuild {
             State::Building(batch) => (
                 batch.progress.done.load(Ordering::Relaxed),
                 batch.total,
-                batch
-                    .progress
-                    .current
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone(),
+                eq_client_core::locks::lock(&batch.progress.current).clone(),
                 batch.progress.failed.load(Ordering::Relaxed),
             ),
         };
@@ -278,10 +273,7 @@ fn run(
             left.push(zone);
             break;
         }
-        *progress
-            .current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(zone.clone());
+        *eq_client_core::locks::lock(&progress.current) = Some(zone.clone());
         // A zone that panics on the way is one that failed, not the end of
         // the batch.
         let built = catch_unwind(AssertUnwindSafe(|| zones.build(&zone, cancel)))
@@ -301,10 +293,7 @@ fn run(
             }
         }
     }
-    *progress
-        .current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = None;
+    *eq_client_core::locks::lock(&progress.current) = None;
     left.extend(zones_left);
     left
 }

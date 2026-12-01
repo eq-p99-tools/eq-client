@@ -280,7 +280,7 @@ pub(crate) fn command(
 
 /// Keeps the outbox speaking the active window's language.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(crate) fn speak(chat: Res<ChatState>, online: Res<OnlineState>, outbox: Res<Outbox>) {
+pub(crate) fn speak(chat: Res<ChatState>, online: Res<OnlineState>, outbox: ResMut<Outbox>) {
     let language = chat
         .languages
         .language(chat.active_window(), online.world().player());
@@ -294,7 +294,7 @@ pub(crate) fn speak(chat: Res<ChatState>, online: Res<OnlineState>, outbox: Res<
 pub(crate) fn away(
     mut chat: ResMut<ChatState>,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     messages: Option<Res<Messages>>,
 ) {
     if chat.away_tells.is_empty() {

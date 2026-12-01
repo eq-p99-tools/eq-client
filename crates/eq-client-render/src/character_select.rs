@@ -297,7 +297,7 @@ pub(super) fn update(
     mut editor: ResMut<crate::character_create::Editor>,
     mut asked: ResMut<crate::confirm::Asked>,
     lines: Res<crate::notices::Lines>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     keys: crate::keys::Keys,
     navigation: Res<super::navigation::NavigationKeys>,
     buttons: crate::clicks::Clicks<Action>,

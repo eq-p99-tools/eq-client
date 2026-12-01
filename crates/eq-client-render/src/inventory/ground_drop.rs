@@ -179,7 +179,7 @@ impl InventoryState {
 pub(crate) fn input(
     mut state: ResMut<InventoryState>,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut asked: ResMut<Asked>,
     shown: Res<crate::windows::Shown>,
     escape: Res<crate::escape::Escape>,

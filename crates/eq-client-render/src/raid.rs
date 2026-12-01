@@ -272,7 +272,7 @@ pub(crate) fn fill(
 /// raid, and sends what a pressed button asks for the member chosen.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
-    (online, outbox): (Res<OnlineState>, Res<Outbox>),
+    (online, outbox): (Res<OnlineState>, ResMut<Outbox>),
     mut choice: ResMut<RaidChoice>,
     rows: Query<(&Interaction, &RaidRow), Changed<Interaction>>,
     actions: crate::clicks::Clicks<RaidAction>,

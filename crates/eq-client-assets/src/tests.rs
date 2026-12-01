@@ -171,22 +171,36 @@ enum Changes {
     Every,
 }
 
+/// An archive held in memory, opened for reading.
+fn open(archive: &[u8]) -> libeq::pfs::PfsReader<std::io::Cursor<&[u8]>> {
+    libeq::pfs::PfsReader::open(std::io::Cursor::new(archive)).unwrap()
+}
+
 /// Reads three small zones, and the actors of the one that has them, with
 /// one of their world files cut short or with one byte changed, and fails if
 /// a read panics. Nothing guards these reads, so a world file the reader
 /// cannot follow has to come back as an error or as a zone.
-fn changed_world_files_are_read_or_refused(sweep: Changes, label: &str) {
-    let install = std::env::temp_dir().join(format!("eq-zone-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&install).unwrap();
-    std::fs::write(install.join("z_chr.txt"), "2\nTREE,z_obj\nFLAME,z_obj\n").unwrap();
+///
+/// The archives are held in memory and read through the same functions the
+/// reads from an install use once their files are open: a file written for
+/// each case made this take minutes on Windows.
+fn changed_world_files_are_read_or_refused(sweep: Changes) {
+    use crate::{Textures, test_world::archive};
+    let zone_archive = |zone: &[u8], placements: &[u8]| {
+        archive(&[
+            ("z.wld", zone.to_vec()),
+            ("objects.wld", placements.to_vec()),
+        ])
+    };
+    let objects_archive = |objects: &[u8]| archive(&[("z_obj.wld", objects.to_vec())]);
     let (mut loaded, mut refused) = (0_u32, 0_u32);
     for (whole, actors) in [
         (new_format_zone(), false),
         (lit_zone(), false),
         (hierarchical_zone(0x4003, true), true),
     ] {
-        let [zone, placements, objects] = whole.clone();
-        write_zone(&install, "z", zone, placements, objects);
+        let whole_zone = zone_archive(&whole[0], &whole[1]);
+        let whole_objects = objects_archive(&whole[2]);
         for file in 0..3 {
             let length = whole[file].len();
             let step = if sweep == Changes::Every { 1 } else { 8 };
@@ -211,28 +225,32 @@ fn changed_world_files_are_read_or_refused(sweep: Changes, label: &str) {
                     })
             });
             for bytes in cuts.chain(changed) {
-                // Only the archive that holds the changed file is written again.
-                match file {
-                    0 => write_zone_archive(&install, "z", bytes.clone(), whole[1].clone()),
-                    1 => write_zone_archive(&install, "z", whole[0].clone(), bytes.clone()),
-                    _ => write_objects_archive(&install, "z", bytes.clone()),
-                }
+                // Only the archive that holds the changed file is built again.
+                let (zone, objects) = match file {
+                    0 => (zone_archive(&bytes, &whole[1]), whole_objects.clone()),
+                    1 => (zone_archive(&whole[0], &bytes), whole_objects.clone()),
+                    _ => (whole_zone.clone(), objects_archive(&bytes)),
+                };
                 // The objects' file is the one the actors are read from.
                 let actors = actors && file == 2;
                 let read = std::panic::catch_unwind(|| {
+                    let read_zone = |textures| {
+                        let objects = || Ok(Some(open(&objects)));
+                        crate::read_open_zone(&mut open(&zone), objects, "z", textures)
+                    };
                     if sweep == Changes::Every {
-                        let _ = load_zone_collision(&install, "z");
-                        let _ = crate::load_zone_regions(&install, "z");
+                        let _ = read_zone(Textures::Skip);
+                        let _ = crate::read_zone_regions(&mut open(&zone), "z");
                     }
                     if actors {
                         for tag in ["TREE", "FLAME"] {
-                            let _ = crate::actors::load_installed_actor(&install, "z", tag);
+                            let _ =
+                                crate::actors::read_open_actor(&mut open(&objects), "z_obj", tag);
                         }
                     }
-                    load_zone(&install, "z").is_ok()
+                    read_zone(Textures::Realize).is_ok()
                 });
                 let Ok(read) = read else {
-                    std::fs::remove_dir_all(&install).unwrap();
                     let at = bytes
                         .iter()
                         .zip(&whole[file])
@@ -246,11 +264,8 @@ fn changed_world_files_are_read_or_refused(sweep: Changes, label: &str) {
                 loaded += u32::from(read);
                 refused += u32::from(!read);
             }
-            let [zone, placements, objects] = whole.clone();
-            write_zone(&install, "z", zone, placements, objects);
         }
     }
-    std::fs::remove_dir_all(&install).unwrap();
     // Both happen: a change the reader can follow, and one it refuses.
     assert!(
         loaded > 0 && refused > 0,
@@ -260,13 +275,13 @@ fn changed_world_files_are_read_or_refused(sweep: Changes, label: &str) {
 
 #[test]
 fn a_cut_or_changed_world_file_is_read_or_refused_never_a_panic() {
-    changed_world_files_are_read_or_refused(Changes::Sample, "changed-sample");
+    changed_world_files_are_read_or_refused(Changes::Sample);
 }
 
 #[test]
 #[ignore = "every value of every byte takes minutes; run it when the zone or actor read changes"]
 fn no_value_of_any_byte_of_a_world_file_panics_a_read() {
-    changed_world_files_are_read_or_refused(Changes::Every, "changed-every");
+    changed_world_files_are_read_or_refused(Changes::Every);
 }
 
 #[test]

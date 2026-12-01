@@ -20,7 +20,7 @@ pub(crate) fn melody(
     map: Res<crate::keys::KeyMap>,
     mut chat: ResMut<crate::chat::ChatState>,
     mut online: ResMut<crate::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     definitions: (
         Res<crate::spellbook::SpellNames>,
         Res<super::messages::Messages>,

@@ -85,7 +85,7 @@ pub(super) fn place(
     online: Res<crate::online::OnlineState>,
     collision: Option<Res<crate::Collision>>,
     bodies: Query<&crate::PlayerBody>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut state: Local<Answered>,
     real: crate::real_clock::RealClock,
 ) {

@@ -1,5 +1,6 @@
 //! Local arbitration for the worker's untagged spellbook results.
 use super::Refusal;
+use eq_client_core::locks::lock;
 use eq_client_core::{BookActionStatus, ClientCommand, SpellUpdate, WorldEvent};
 use eq_client_core::{SpellbookCommand, stamp::Stamped};
 use std::{
@@ -117,7 +118,7 @@ impl BookEditReceipt {
     }
 
     pub(crate) fn status(&self) -> Option<BookActionStatus> {
-        match self.update.lock().ok()?.as_ref()? {
+        match lock(&self.update).as_ref()? {
             ReceiptUpdate::Progress(status) | ReceiptUpdate::Finished(status) => {
                 Some(status.clone())
             }
@@ -127,16 +128,14 @@ impl BookEditReceipt {
     /// The worker has released the edit. A link interruption alone only
     /// changes its progress and can still be followed by a confirmed result.
     pub(crate) fn outcome(&self) -> Option<BookActionStatus> {
-        match self.update.lock().ok()?.as_ref()? {
+        match lock(&self.update).as_ref()? {
             ReceiptUpdate::Finished(status) => Some(status.clone()),
             ReceiptUpdate::Progress(_) => None,
         }
     }
 
     fn publish(&self, update: ReceiptUpdate) {
-        if let Ok(mut latest) = self.update.lock() {
-            *latest = Some(update);
-        }
+        *lock(&self.update) = Some(update);
     }
 }
 

@@ -204,7 +204,9 @@ fn a_new_item_selection_and_received_detail_each_raise_the_open_item_window() {
 
     app.world_mut()
         .run_system_once(
-            |mut state: ResMut<items::ItemState>, online: Res<OnlineState>, outbox: Res<Outbox>| {
+            |mut state: ResMut<items::ItemState>,
+             online: Res<OnlineState>,
+             outbox: ResMut<Outbox>| {
                 let link = eq_client_core::ItemLink {
                     body: format!("00002A{}1234ABCD", "0".repeat(31)),
                     item_id: 42,

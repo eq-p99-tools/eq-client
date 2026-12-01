@@ -240,7 +240,7 @@ pub(crate) struct Told {
 pub(crate) fn tell(
     state: Res<super::OptionsState>,
     online: Res<crate::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut movement_sync: ResMut<MovementSync>,
     mut told: Local<Told>,
     real: crate::real_clock::RealClock,

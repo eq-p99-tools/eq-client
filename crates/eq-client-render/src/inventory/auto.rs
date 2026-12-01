@@ -22,7 +22,7 @@ pub(crate) fn run(
     mut chat: ResMut<ChatState>,
     mut state: ResMut<InventoryState>,
     mut online: ResMut<OnlineState>,
-    sender: Res<Outbox>,
+    sender: ResMut<Outbox>,
     (messages, settings): (Option<Res<Messages>>, Option<Res<crate::ViewerSettings>>),
 ) {
     if chat.autoinventory.take().is_none() {

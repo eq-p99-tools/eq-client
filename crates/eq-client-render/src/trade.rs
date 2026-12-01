@@ -523,7 +523,7 @@ pub(crate) const fn needs(action: Action) -> eq_client_core::Capability {
 pub(super) fn input(
     keys: super::keys::Keys,
     mut online: ResMut<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut trade: ResMut<TradeState>,
     (mut chat, mut shown): (ResMut<super::chat::ChatState>, ResMut<windows::Shown>),
     (buttons, loot_buttons): (crate::clicks::Clicks<Action>, loot_clicks::Buttons),

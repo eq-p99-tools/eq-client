@@ -621,7 +621,7 @@ pub(super) fn actions(
     keys: super::keys::Keys,
     mut chat: ResMut<super::chat::ChatState>,
     mut online: ResMut<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     clicks: crate::clicks::Clicks<SpellGem>,
     mut right_click: GemRightClick,
     bar_clicks: crate::clicks::Clicks<hotbar::Slot>,

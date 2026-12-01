@@ -187,9 +187,7 @@ impl Running {
                 ran: began.elapsed(),
                 ..SearchTiming::default()
             });
-            if let Ok(mut slot) = slot.lock() {
-                *slot = Some(finished);
-            }
+            *crate::locks::lock(&slot) = Some(finished);
         }));
         timing.handoff = spawned.elapsed();
         Self {
@@ -202,7 +200,7 @@ impl Running {
     /// The search's result once it has one. A job that ended without one
     /// (it panicked) reports nothing found.
     fn poll(&self) -> Option<Finished> {
-        let finished = self.result.lock().ok().and_then(|mut slot| slot.take());
+        let finished = crate::locks::lock(&self.result).take();
         let finished = finished.map(|mut finished| {
             finished.timing = finished.timing.map(|ran| SearchTiming {
                 queued: ran.queued,
