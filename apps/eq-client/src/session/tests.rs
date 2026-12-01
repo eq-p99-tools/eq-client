@@ -241,7 +241,7 @@ fn full_event_queue_does_not_block_worker_shutdown() {
 
 #[test]
 fn failed_player_admission_maps_to_an_actionable_terminal_reason() {
-    use eq_network::client::ConnectionStage;
+    use eq_network::client::{ConnectionStage, PlayerAdmissionError};
 
     assert!(matches!(
         progress_update(ConnectionStage::Recording),
@@ -249,9 +249,25 @@ fn failed_player_admission_maps_to_an_actionable_terminal_reason() {
     ));
     assert!(status_update(ConnectionState::Disconnected).is_none());
     assert_eq!(
-        player_words(&PlayerAdmissionError.into()),
+        player_words(&RunError::PlayerAdmission(PlayerAdmissionError)),
         "The zone connected, but your character data could not be read. \
              Log in again to retry entering the character."
+    );
+}
+
+#[test]
+fn a_rejected_login_and_any_other_ending_read_in_the_librarys_words() {
+    use eq_network::client::LoginError;
+
+    assert_eq!(
+        player_words(&RunError::Login(LoginError::InvalidCredentials)),
+        "Login account or password was rejected"
+    );
+    assert_eq!(
+        player_words(&RunError::Failed(anyhow::anyhow!(
+            "the connection was lost"
+        ))),
+        "The session ended: the connection was lost"
     );
 }
 
