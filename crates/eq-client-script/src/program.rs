@@ -309,6 +309,12 @@ impl Program {
         )
     }
 
+    /// Authored actions, those with expression arguments included.
+    #[must_use]
+    pub fn action_count(&self) -> usize {
+        self.instructions.len() + self.code.as_ref().map_or(0, Code::composed)
+    }
+
     /// Nonempty source statements, including block delimiters.
     #[must_use]
     pub const fn statement_count(&self) -> usize {

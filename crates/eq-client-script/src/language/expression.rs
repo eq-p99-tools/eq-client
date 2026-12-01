@@ -2,7 +2,10 @@
 
 use std::{ops::Range, sync::Arc};
 
-use super::{Fault, Kind, Value, observe::Field};
+use super::{
+    Fault, Kind, Value,
+    observe::{Field, Query},
+};
 
 const MAX_TOKENS: usize = 96;
 const MAX_TEXT_BYTES: usize = 120;
@@ -18,6 +21,8 @@ enum Node {
     Literal(Value),
     Variable(usize),
     Field(Field),
+    /// A reading by place numbers, evaluated when the expression runs.
+    Query(Query, Vec<Expr>),
     Unary(Unary, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
 }
@@ -115,6 +120,17 @@ impl Expr {
             Node::Literal(value) => Ok(value.clone()),
             Node::Variable(index) => variables[*index].clone().ok_or(UNSET),
             Node::Field(field) => Ok(read(*field)),
+            Node::Query(query, numbers) => {
+                let mut values = Vec::with_capacity(numbers.len());
+                for number in numbers {
+                    match number.evaluate(variables, read)? {
+                        Value::Int(value) => values.push(value),
+                        missing @ (Value::Unknown | Value::Stale) => return Ok(missing),
+                        _ => unreachable!("place numbers were checked during compilation"),
+                    }
+                }
+                Ok(read(query.field(values[0], values.get(1).copied())?))
+            }
             Node::Unary(op, child) => {
                 let value = child.evaluate(variables, read)?;
                 match (op, value) {
@@ -358,6 +374,7 @@ impl Expr {
         match &self.node {
             Node::Variable(index) => into.push(*index),
             Node::Literal(_) | Node::Field(_) => (),
+            Node::Query(_, numbers) => numbers.iter().for_each(|number| number.reads(into)),
             Node::Unary(_, child) => child.reads(into),
             Node::Binary(_, left, right) => {
                 left.reads(into);
@@ -475,6 +492,20 @@ impl<'source, Lookup: Fn(&str) -> Option<(usize, Kind)>> Parser<'_, 'source, Loo
                     node: Node::Unary(op, Box::new(child)),
                 });
             }
+            Token::Word(word)
+                if Query::parse(word).is_some()
+                    && matches!(
+                        self.remaining.first(),
+                        Some(Spanned {
+                            token: Token::Open,
+                            ..
+                        })
+                    ) =>
+            {
+                let query = Query::parse(word).expect("checked by the guard");
+                self.take();
+                return self.query(query, span);
+            }
             Token::Word(word) => {
                 if let Some((index, kind)) = (self.lookup)(word) {
                     (kind, Node::Variable(index))
@@ -510,6 +541,43 @@ impl<'source, Lookup: Fn(&str) -> Option<(usize, Kind)>> Parser<'_, 'source, Loo
             }
         };
         Ok(Expr { kind, node })
+    }
+
+    /// A reading's place numbers after its opening parenthesis; `name` is
+    /// its name's bytes.
+    fn query(&mut self, query: Query, name: Range<usize>) -> Result<Expr, Fault> {
+        let mut numbers = Vec::new();
+        loop {
+            let number = self.binary(1)?;
+            if number.kind != Kind::Int {
+                return Err(Fault::at("place numbers must be int", name));
+            }
+            numbers.push(number);
+            match self.take() {
+                Some(Spanned {
+                    token: Token::Comma,
+                    ..
+                }) => (),
+                Some(Spanned {
+                    token: Token::Close,
+                    ..
+                }) => break,
+                _ => return Err(Fault::at("expected ',' or closing parenthesis", name)),
+            }
+        }
+        let (fewest, most) = query.arity();
+        if !(fewest..=most).contains(&numbers.len()) {
+            let takes = if fewest == most {
+                "a pack number".to_owned()
+            } else {
+                "a pack number and optionally a bag cell number".to_owned()
+            };
+            return Err(Fault::at(format!("this reading takes {takes}"), name));
+        }
+        Ok(Expr {
+            kind: query.kind(),
+            node: Node::Query(query, numbers),
+        })
     }
 
     /// The rest of a group whose opening parenthesis is at `open`.

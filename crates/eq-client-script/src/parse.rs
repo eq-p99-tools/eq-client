@@ -1138,12 +1138,35 @@ fn form_click(kind: &str, which: &str) -> Result<ClickTarget, String> {
     })
 }
 
+/// An inventory slot button: `slot` by its protocol number, `pack` by a
+/// carried pack slot from 1 to 8, and `bag` by that pack and a cell from 1 to
+/// 10 in the bag there.
+fn slot(kind: &str, numbers: &[&str]) -> Result<ClickTarget, String> {
+    let place = |pack: &str, cell: Option<&str>| {
+        let pack = number::<i64>(pack, "a pack number from 1 to 8")?;
+        let cell = cell
+            .map(|cell| number::<i64>(cell, "a bag cell number from 1 to 10"))
+            .transpose()?;
+        crate::language::Place::numbered(pack, cell)
+            .map(crate::language::Place::slot)
+            .map_err(str::to_owned)
+    };
+    Ok(ClickTarget::Slot(match (kind, numbers) {
+        ("slot", [slot]) => number(slot, "a slot number")?,
+        ("pack", [pack]) => place(pack, None)?,
+        ("bag", [pack, cell]) => place(pack, Some(cell))?,
+        ("slot", _) => return Err("expected a slot number".into()),
+        ("pack", _) => return Err("expected a pack number from 1 to 8".into()),
+        _ => return Err("expected a pack number and a bag cell number".into()),
+    }))
+}
+
 fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
     if let Some(training) = training_click(words)? {
         return Ok(ClickTarget::Training(training));
     }
     Ok(match words {
-        ["slot", slot] => ClickTarget::Slot(number(slot, "a slot number")?),
+        [kind @ ("slot" | "pack" | "bag"), numbers @ ..] => slot(kind, numbers)?,
         ["scribe"] => ClickTarget::Scribe,
         ["store"] => ClickTarget::Store,
         ["destroy"] => ClickTarget::Destroy,

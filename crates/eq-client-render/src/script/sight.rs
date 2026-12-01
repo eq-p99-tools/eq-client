@@ -17,6 +17,8 @@ pub(in crate::script) struct Sight<'a> {
     pub filters: Option<&'a eq_client_core::chat_filters::ChatFilters>,
     /// Local controller status from its last input frame, never server outcomes.
     pub motion: Option<&'a crate::motion::Controls>,
+    /// The windows open, for the inventory's and each bag's.
+    pub shown: Option<&'a crate::windows::Shown>,
 }
 
 impl Observe for Sight<'_> {
@@ -95,7 +97,60 @@ impl Observe for Sight<'_> {
             Field::BuffCount | Field::BuffSpell(_) => buff_of(field, sight),
             Field::LastTell | Field::LastTellFrom => tell(field, sight),
             Field::Filter(category) => filter_mode(category, sight),
+            Field::InventoryOpen
+            | Field::CursorName
+            | Field::CursorCount
+            | Field::ItemName(_)
+            | Field::ItemCount(_)
+            | Field::IsBag(_)
+            | Field::BagSize(_)
+            | Field::BagOpen(_) => inventory(field, sight),
         }
+    }
+}
+
+/// The inventory and bag windows: what each carried place and the cursor
+/// hold, which packs hold bags, and which windows are open. Unknown before
+/// the server's inventory arrives, and stale while a correction is owed.
+fn inventory(field: Field, sight: &Sight) -> Value {
+    use eq_client_core::inventory::InventorySlot;
+    let window = |id| {
+        sight
+            .shown
+            .map_or(Value::Unknown, |shown| Value::Bool(shown.is_open(id)))
+    };
+    if field == Field::InventoryOpen {
+        return window(crate::windows::WindowId::Inventory);
+    }
+    let items = sight.world.inventory();
+    if !items.received() {
+        return Value::Unknown;
+    }
+    if items.stale() {
+        return Value::Stale;
+    }
+    let at = |slot: i32| items.items().get(&InventorySlot(slot));
+    let name = |item: Option<&eq_client_core::inventory::InventoryItem>| {
+        Value::Text(item.map_or("", |item| item.details.name.as_str()).into())
+    };
+    let count = |item: Option<&eq_client_core::inventory::InventoryItem>| {
+        Value::Int(item.map_or(0, |item| i64::from(item.stack_count.unwrap_or(1))))
+    };
+    let bag = |pack: u8| {
+        at(super::language::Place { pack, cell: None }.slot()).filter(|item| item.bag_slots > 0)
+    };
+    match field {
+        Field::CursorName => name(at(InventorySlot::CURSOR.0)),
+        Field::CursorCount => count(at(InventorySlot::CURSOR.0)),
+        Field::ItemName(place) => name(at(place.slot())),
+        Field::ItemCount(place) => count(at(place.slot())),
+        Field::IsBag(pack) => Value::Bool(bag(pack).is_some()),
+        Field::BagSize(pack) => Value::Int(bag(pack).map_or(0, |bag| i64::from(bag.bag_slots))),
+        Field::BagOpen(pack) => match bag(pack) {
+            Some(bag) => window(crate::windows::WindowId::Bag(bag.slot.0)),
+            None => Value::Bool(false),
+        },
+        _ => Value::Unknown,
     }
 }
 

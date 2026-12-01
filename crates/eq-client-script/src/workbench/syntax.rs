@@ -25,7 +25,8 @@ pub enum Kind {
     Constant,
     /// A client field such as `zone.name`.
     Field,
-    /// `known(...)`, `stale(...)` and `range(...)`.
+    /// `known(...)`, `stale(...)`, `range(...)` and the inventory readings,
+    /// such as `is_bag(...)`.
     Builtin,
     /// A name this document declares.
     Variable,
@@ -228,6 +229,7 @@ fn word(word: &str, symbols: &Symbols) -> Kind {
         "int" | "bool" | "text" => Kind::Type,
         "True" | "False" => Kind::Constant,
         "known" | "stale" | "range" => Kind::Builtin,
+        _ if language::reading(word) => Kind::Builtin,
         _ if language::field(word) => Kind::Field,
         _ if word.contains('.') => Kind::Unknown,
         _ if symbols.variable(word) => Kind::Variable,
