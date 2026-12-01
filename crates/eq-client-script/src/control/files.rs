@@ -232,14 +232,19 @@ pub fn exchange(root: &Path, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
 mod tests {
     use super::*;
 
+    /// A folder of this test's own. The module's tests run side by side in
+    /// one process and can read the clock in the same tick, so the count
+    /// is what keeps their folders apart.
     fn directory() -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         std::env::temp_dir().join(format!(
-            "eq-control-test-{}-{}",
+            "eq-control-test-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ))
     }
 
