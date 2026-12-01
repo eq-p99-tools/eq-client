@@ -623,6 +623,25 @@ fn draw(
     true
 }
 
+/// The vertical speed a spawn's latest report gave it, in units a 50 ms
+/// step, for [`eq_client_core::reported_soles`]: none for one the server
+/// keeps out of gravity (any fly mode but off), nor for a race whose
+/// vertical motion the generation's program drops.
+fn rise(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> f32 {
+    if spawn.appearance.fly_mode != eq_client_core::outfit::FlyMode::Off {
+        return 0.0;
+    }
+    let reported = eq_client_core::movement::Carried::reported(
+        dialect,
+        spawn.kind,
+        spawn.race,
+        spawn.position,
+        spawn.velocity,
+        spawn.forward,
+    );
+    reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS
+}
+
 /// Draws each spawn where the installed client's program carries it on from
 /// its latest report ([`eq_client_core::movement::carry`]), sliding the
 /// model onto that point over a tenth of a second after each report
@@ -762,8 +781,12 @@ pub(super) fn interpolate(
         );
         if let (true, Some(feet), Some(world)) = (on_floor, entity.feet, world) {
             let soles = target - Vec3::Y * feet;
-            let drawn =
-                eq_client_core::carried_soles(world, entity.soles, soles, feet, fall, steps);
+            let drawn = match entity.soles {
+                Some(_) => {
+                    eq_client_core::carried_soles(world, entity.soles, soles, feet, fall, steps)
+                }
+                None => eq_client_core::reported_soles(world, soles, feet, rise(dialect, spawn)),
+            };
             entity.soles = Some(drawn);
             let height = drawn.height;
             target.y += height - soles.y;
