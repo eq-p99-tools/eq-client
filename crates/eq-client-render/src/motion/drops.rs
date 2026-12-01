@@ -9,7 +9,7 @@ use eq_client_core::{
     world::ClientWorld,
 };
 
-pub(super) const TOO_HIGH: &str =
+pub(crate) const TOO_HIGH: &str =
     "drop too high; use with_drops(True) to allow known damaging drops";
 const UNKNOWN_LANDING: &str = "drop has no verified landing";
 const UNKNOWN_COST: &str = "drop damage is unavailable";
@@ -129,7 +129,7 @@ fn forecast(
 
 /// Check a leg's collision-resolved path, including its exit. The next
 /// actual input is independently checked with its real speed and momentum.
-pub(super) fn leg(
+pub(crate) fn leg(
     collision: &CollisionWorld,
     world: &ClientWorld,
     client: InstalledClient,

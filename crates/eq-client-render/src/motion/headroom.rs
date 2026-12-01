@@ -166,11 +166,11 @@ impl State {
         collision: &CollisionWorld,
         body: &PlayerBody,
         mounted: bool,
-        outbox: &dyn crate::outbox::Sender,
+        outbox: &dyn eq_client_core::outbox::Sender,
         now: Instant,
         candidate: Option<Vec3>,
         standing_path: Option<StandingPath>,
-    ) -> Result<bool, crate::outbox::Refusal> {
+    ) -> Result<bool, eq_client_core::outbox::Refusal> {
         let Some(automatic) = self.automatic.as_mut() else {
             return Ok(false);
         };
@@ -227,8 +227,8 @@ impl State {
             self.clear();
             return Ok(false);
         };
-        let stand = crate::posture::stand_height(client, world, body);
-        let probe = crate::posture::headroom_probe(client, world, stand);
+        let stand = super::stance::stand_height(client, world, body);
+        let probe = super::stance::headroom_probe(client, world, stand);
         let requested = if posture == Some(PostureState::Ducking) {
             automatic.ducked = true;
             let Some(origin) = candidate else {
@@ -342,7 +342,7 @@ pub(super) fn walking_lift(
         .map_or(0.0, |rule| {
             rule.lift(eq_client_assets::falls::EdgeBody {
                 race: world.player().map_or(0, |player| player.race),
-                stand_height: crate::posture::stand_height(client, world, body),
+                stand_height: super::stance::stand_height(client, world, body),
                 size: body.size,
                 lifted: raised,
             })
@@ -367,10 +367,10 @@ pub(super) fn duck_step_passes(
     if Vec3::new(delta.x, 0.0, delta.z) == Vec3::ZERO {
         return false;
     }
-    let stand = crate::posture::stand_height(client, state, body);
+    let stand = super::stance::stand_height(client, state, body);
     let ducked = world
         .clone()
-        .with_collision_height(crate::posture::movement_height(
+        .with_collision_height(super::stance::movement_height(
             client,
             state,
             body,
@@ -408,7 +408,7 @@ pub(super) fn duck_step_passes(
             (feet, candidate),
             (true, mounted),
             (
-                crate::posture::headroom_probe(client, state, stand),
+                super::stance::headroom_probe(client, state, stand),
                 0.0,
                 seconds,
             ),
@@ -425,7 +425,7 @@ pub(super) fn refused(
     (feet, candidate): (Vec3, Vec3),
     (ducking, mounted): (bool, bool),
 ) -> Option<Refused> {
-    let probe = crate::posture::headroom_dimensions(client, stand);
+    let probe = super::stance::headroom_dimensions(client, stand);
     refused_probe(
         client,
         world,

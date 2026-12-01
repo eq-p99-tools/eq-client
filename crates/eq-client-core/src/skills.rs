@@ -10,6 +10,9 @@ pub const BETTER_AT: u32 = 12091;
 /// Safe Fall's number: the skill that lessens a fall's damage.
 pub const SAFE_FALL: u32 = 39;
 
+/// Values servers use to mark a skill as reset rather than learned.
+pub const RESET: u32 = 254;
+
 /// Each skill's string and name, by number.
 const SKILLS: [(Option<u32>, &str); 78] = [
     (Some(13855), "1H Blunt"),

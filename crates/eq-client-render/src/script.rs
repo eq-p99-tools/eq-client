@@ -25,7 +25,7 @@ pub(crate) use input::world::WorldInput;
 pub(super) use input::world::apply as world_input;
 pub(super) use input::{install as install_input, interrupt_walk};
 mod chase_route;
-pub(super) mod drops;
+pub(super) use crate::motion::drops;
 pub(crate) mod pointer;
 mod report;
 mod scope;

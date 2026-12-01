@@ -162,12 +162,12 @@ fn diagonal(
     // A combined proposal may reach an edge the cardinal fallback
     // does not. It must satisfy the same consent before selection.
     if let Some((_, allowed)) = keys.script_drop_policy()
-        && crate::script::drops::input(
+        && super::drops::input(
             world,
             online.world(),
             client,
             previous_airborne.as_ref(),
-            crate::script::drops::Probe {
+            super::drops::Probe {
                 feet,
                 delta: displacement,
                 seconds: span,
@@ -478,7 +478,7 @@ fn probe(
                 world,
                 (
                     body,
-                    crate::posture::stand_height(client, online.world(), body),
+                    super::stance::stand_height(client, online.world(), body),
                 ),
                 (feet, landing),
                 (
@@ -487,7 +487,7 @@ fn probe(
                     *mounted,
                 ),
                 {
-                    let stand = crate::posture::stand_height(client, online.world(), body);
+                    let stand = super::stance::stand_height(client, online.world(), body);
                     // Native 0x489a32 leaves a linked boat's probe at the
                     // ordinary origin. Native frames share these exact terms.
                     let lift = headroom::walking_lift(
@@ -497,7 +497,7 @@ fn probe(
                         raised && linked.is_none(),
                     );
                     (
-                        crate::posture::headroom_probe(client, online.world(), stand),
+                        super::stance::headroom_probe(client, online.world(), stand),
                         lift,
                         span,
                     )

@@ -5,7 +5,9 @@ mod belongings_tests;
 #[cfg(test)]
 mod boat_pace_tests;
 mod boats;
+mod body;
 mod drawn;
+pub(crate) mod drops;
 mod engine;
 pub(crate) use drawn::Drawn;
 #[cfg(test)]
@@ -51,6 +53,7 @@ pub(super) mod pose;
 mod propose;
 mod send;
 mod shoreline;
+pub(crate) mod stance;
 mod steer;
 mod surface;
 #[cfg(test)]
@@ -79,15 +82,18 @@ struct WaterEntryRollback {
 
 #[cfg(test)]
 use super::keys::KeyMap;
+#[cfg(test)]
 use super::{
-    Collision, OrbitCamera, Player, PlayerBody,
+    Collision, OrbitCamera, Player,
     camera::{MouseAim, MouseLook},
-    camera_relative_direction, online,
+    online,
 };
 use bevy::prelude::*;
+pub(crate) use body::PlayerBody;
+#[cfg(test)]
+use engine::transform_of;
 pub(crate) use engine::{
     Liquid, drawn_of, input, interpolate, spend_endurance, stop_autorun_after_failed_script,
-    transform_of,
 };
 use eq_client_assets::{
     falls::{FallCost, FallLanding},
@@ -114,6 +120,7 @@ use eq_client_core::{
     world::ClientWorld,
     world_position,
 };
+pub(crate) use placement::{PlacementSource, ServerPlacement};
 use std::time::{Duration, Instant};
 
 /// `/follow` asked, for [`input`] to start following the target.
@@ -127,7 +134,7 @@ impl FollowAsked {
         input
             .strip_prefix('/')
             .and_then(|command| command.split_whitespace().next())
-            .is_some_and(|name| crate::contacts::abbreviates(name, "follow", 2))
+            .is_some_and(|name| eq_client_core::chat::abbreviates(name, "follow", 2))
     }
 }
 
@@ -1379,9 +1386,9 @@ impl Controls {
 
     /// A full queue sent nothing and can be retried with a fresh bounded sample.
     /// Other refusals invalidate the admission/capability as before.
-    fn send_failed(&mut self, reason: crate::outbox::Refusal) {
+    fn send_failed(&mut self, reason: eq_client_core::outbox::Refusal) {
         self.restore_surface_trial();
-        if reason == crate::outbox::Refusal::Busy {
+        if reason == eq_client_core::outbox::Refusal::Busy {
             self.pause_prediction();
         } else {
             self.reset(None);
@@ -2347,7 +2354,7 @@ pub(super) struct Online<'a> {
     /// The current zone's regions, from its assets.
     pub regions: &'a eq_client_assets::regions::ZoneRegions,
     pub enabled: bool,
-    server_placement: Option<online::ServerPlacement>,
+    server_placement: Option<ServerPlacement>,
     placement_revision: u64,
 }
 
@@ -2357,7 +2364,7 @@ impl<'a> Online<'a> {
     }
 
     /// The server's last placement for this admission, while connected.
-    pub(super) const fn server_placement(&self) -> Option<online::ServerPlacement> {
+    pub(super) const fn server_placement(&self) -> Option<ServerPlacement> {
         self.server_placement
     }
 
@@ -2563,7 +2570,7 @@ struct Before<'a> {
 /// it says, the outbox it sends through, and its own memories.
 pub(super) struct InputWrites<'a> {
     /// A send leaves at once and answers at once.
-    outbox: &'a dyn crate::outbox::Sender,
+    outbox: &'a dyn eq_client_core::outbox::Sender,
     controls: &'a mut Controls,
     /// The lines the frame says in the chat, in the order it says them. The
     /// system writes them to the chat after the last phase.
@@ -3033,12 +3040,12 @@ pub(super) fn raised_walk(
 
 /// Asks the session to change the player's stance.
 fn post_posture(
-    outbox: &dyn crate::outbox::Sender,
+    outbox: &dyn eq_client_core::outbox::Sender,
     world: &ClientWorld,
     posture: Posture,
-) -> Result<(), crate::outbox::Refusal> {
+) -> Result<(), eq_client_core::outbox::Refusal> {
     let spawn_id = world.player().map(|player| player.spawn_id);
-    let spawn_id = spawn_id.ok_or(crate::outbox::Refusal::NotAdmitted)?;
+    let spawn_id = spawn_id.ok_or(eq_client_core::outbox::Refusal::NotAdmitted)?;
     outbox.post(world, |stamp| {
         ClientCommand::Posture(stamp.on(PostureCommand::Set { spawn_id, posture }))
     })
@@ -3088,7 +3095,7 @@ fn observe_landing(
     collision: &CollisionWorld,
     feet: Vec3,
     world: &ClientWorld,
-    outbox: &dyn crate::outbox::Sender,
+    outbox: &dyn eq_client_core::outbox::Sender,
     qol: &Settings,
     said: &mut Vec<Notice>,
 ) -> Option<FallCost> {
@@ -3196,7 +3203,7 @@ fn say_fall(client: InstalledClient, cost: FallCost, world: &ClientWorld, said: 
 /// the cost back when the session's queue has no room for it, to tell again
 /// before the next sample.
 fn report_fall(
-    outbox: &dyn crate::outbox::Sender,
+    outbox: &dyn eq_client_core::outbox::Sender,
     world: &ClientWorld,
     qol: &Settings,
     cost: FallCost,
@@ -3231,7 +3238,7 @@ fn safe_fall(world: &ClientWorld) -> u32 {
         .and_then(|player| player.skills.as_deref())
         .and_then(|skills| skills.get(usize::try_from(eq_client_core::skills::SAFE_FALL).ok()?))
         .copied()
-        .filter(|value| *value < crate::skills::RESET)
+        .filter(|value| *value < eq_client_core::skills::RESET)
         .unwrap_or(0)
 }
 
@@ -3593,6 +3600,19 @@ fn movement_input(
 /// Rotates through the shortest arc without snapping across the heading wrap.
 fn turn_toward(current: f32, desired: f32, limit: f32) -> f32 {
     (current + arc(current, desired).clamp(-limit, limit)).rem_euclid(512.0)
+}
+
+/// The orbit yaw that puts the camera behind whatever faces the render yaw
+/// `facing`, looking along it, so the camera-relative forward walks that way: the camera sits opposite
+/// the direction it looks.
+pub(crate) fn behind(facing: f32) -> f32 {
+    facing + std::f32::consts::PI
+}
+
+pub(crate) fn camera_relative_direction(horizontal: f32, vertical: f32, yaw: f32) -> Vec3 {
+    let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    let right = Vec3::new(-forward.z, 0.0, forward.x);
+    (right * horizontal + forward * vertical).normalize_or_zero()
 }
 
 #[cfg(test)]

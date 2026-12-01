@@ -217,9 +217,9 @@ impl Control {
     pub fn report(
         &mut self,
         world: &ClientWorld,
-        outbox: &dyn crate::outbox::Sender,
+        outbox: &dyn eq_client_core::outbox::Sender,
         _now: Instant,
-    ) -> Result<Option<Instant>, crate::outbox::Refusal> {
+    ) -> Result<Option<Instant>, eq_client_core::outbox::Refusal> {
         let Some(frame) = self.current else {
             return Ok(None);
         };
@@ -231,11 +231,13 @@ impl Control {
             return Ok(None);
         }
         if self.sent.len() >= MAX_OBSERVATIONS {
-            return Err(crate::outbox::Refusal::Busy);
+            return Err(eq_client_core::outbox::Refusal::Busy);
         }
-        let session = self.session.ok_or(crate::outbox::Refusal::NotAdmitted)?;
+        let session = self
+            .session
+            .ok_or(eq_client_core::outbox::Refusal::NotAdmitted)?;
         if world.session_id() != Some(session) {
-            return Err(crate::outbox::Refusal::NotAdmitted);
+            return Err(eq_client_core::outbox::Refusal::NotAdmitted);
         }
         if self.ordinary
             && self.last_posted.is_some_and(|at| {
@@ -364,11 +366,11 @@ impl Headroom {
         mounted: bool,
         raised: bool,
     ) -> Self {
-        let stand = crate::posture::stand_height(client, world, body);
+        let stand = super::stance::stand_height(client, world, body);
         Self {
             stand,
             mounted,
-            probe: crate::posture::headroom_probe(client, world, stand),
+            probe: super::stance::headroom_probe(client, world, stand),
             lift: headroom::walking_lift(client, world, body, raised),
         }
     }
@@ -400,7 +402,7 @@ pub(super) struct Context<'a> {
     pub world: &'a CollisionWorld,
     pub body: &'a PlayerBody,
     pub drawn: &'a Drawn,
-    pub outbox: &'a dyn crate::outbox::Sender,
+    pub outbox: &'a dyn eq_client_core::outbox::Sender,
     pub now: Instant,
     pub first_span: Duration,
     pub physics: VerticalPhysics,
@@ -684,7 +686,7 @@ pub(super) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         let legal = online
             .world()
             .session_id()
-            .ok_or(crate::outbox::Refusal::NotAdmitted)
+            .ok_or(eq_client_core::outbox::Refusal::NotAdmitted)
             .and_then(|session| {
                 let command = if ordinary {
                     ClientCommand::Step(frame.request(session).map(StepCommand::Move))

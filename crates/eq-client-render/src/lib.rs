@@ -18,6 +18,7 @@ use camera::{
     OrbitCamera, behind, camera_relative_direction, orbit_camera, spawn_camera, start_behind,
 };
 use gpu_assets::{create_material, create_render_primitives, create_texture_images};
+use motion::PlayerBody;
 pub use scene_collision::{
     SpotVerdict, check_select_spot, propose_select_spot, select_spot_main_island, select_spot_mesh,
     zone_collision,
@@ -366,25 +367,6 @@ struct Collision(Option<eq_client_core::movement::CollisionWorld>);
 
 #[derive(Component)]
 struct Player;
-
-#[derive(Component, Clone, Copy)]
-struct PlayerBody {
-    feet_offset: f32,
-    height: f32,
-    /// The size the player is drawn at, which picks its walker size on the
-    /// navigation mesh. Its collision height is still the model's own.
-    size: f32,
-}
-
-impl PlayerBody {
-    /// The walker size the player plans on the navigation mesh by: its
-    /// drawn size, but never shorter than its collision height, so the mesh
-    /// offers no way its body's own checks would refuse. Its size alone
-    /// once collision follows the size.
-    fn mesh_size(&self) -> f32 {
-        self.size.max(self.height)
-    }
-}
 
 #[derive(Component)]
 struct SceneEntity;

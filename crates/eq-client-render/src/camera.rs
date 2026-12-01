@@ -1,6 +1,7 @@
 //! Chase camera placement, input arbitration and collision-aware zoom.
 mod attached;
 mod look_keys;
+pub(super) use crate::motion::{behind, camera_relative_direction};
 use crate::{
     Collision, Player, PlayerBody, ProjectionStyle, chat, inventory, items, online, options,
     sounds, windows,
@@ -375,13 +376,6 @@ fn world_motion(
 /// program's height limit at the opening distance.
 pub(super) const CHASE_PITCH: f32 = -20.0_f32.to_radians();
 
-/// The orbit yaw that puts the camera behind whatever faces the render yaw
-/// `facing`, looking along it, so the camera-relative forward walks that way: the camera sits opposite
-/// the direction it looks.
-pub(super) fn behind(facing: f32) -> f32 {
-    facing + std::f32::consts::PI
-}
-
 /// Turns the camera to start behind a placed player, looking the way they
 /// face, keeping the pitch and zoom the player chose.
 pub(super) fn start_behind(camera: &mut OrbitCamera, placed: &Transform) {
@@ -428,12 +422,6 @@ pub(super) fn spawn_camera(
         orbit,
         sounds::listener(),
     ));
-}
-
-pub(super) fn camera_relative_direction(horizontal: f32, vertical: f32, yaw: f32) -> Vec3 {
-    let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
-    let right = Vec3::new(-forward.z, 0.0, forward.x);
-    (right * horizontal + forward * vertical).normalize_or_zero()
 }
 
 /// The head above the body center and the feet below it, in world units.

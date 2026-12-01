@@ -190,7 +190,7 @@ fn turn(writes: &mut InputWrites, settled: &Ready, placed: &Placed, elapsed: Dur
         .or(controls.turn.facing)
         .unwrap_or(steered_heading);
     let yaw = if mouse_steering {
-        crate::camera::behind(eq_client_core::render_heading(steered_heading))
+        super::behind(eq_client_core::render_heading(steered_heading))
     } else {
         camera.yaw
     };

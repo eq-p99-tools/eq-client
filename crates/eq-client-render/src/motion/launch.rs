@@ -254,7 +254,7 @@ fn stance(
         (physics, body.height),
     );
     let jump_posture = if launch {
-        crate::posture::jump_posture(online.world(), *outbox)
+        super::stance::jump_posture(online.world(), *outbox)
     } else {
         JumpPosture::Keep
     };
@@ -312,12 +312,12 @@ fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: 
         previous_airborne.as_ref(),
         script_drop_policy.map(|(_, allowed)| allowed),
         |allowed| {
-            crate::script::drops::input(
+            super::drops::input(
                 world,
                 online.world(),
                 client,
                 previous_airborne.as_ref(),
-                crate::script::drops::Probe {
+                super::drops::Probe {
                     feet,
                     delta,
                     seconds: span,

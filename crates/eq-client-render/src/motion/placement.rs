@@ -1,11 +1,26 @@
 //! A local safety hold for a received placement with no supported path down.
-use crate::{PlayerBody, online::ServerPlacement};
+use super::PlayerBody;
 use bevy::prelude::*;
 use eq_client_core::{
     WorldPosition,
     movement::{CollisionWorld, LiquidContact},
 };
 use std::time::{Duration, Instant};
+
+/// Last server-sourced placement for the current admission, not a move receipt.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ServerPlacement {
+    pub admission_id: u64,
+    pub position: eq_client_core::WorldPosition,
+    pub source: PlacementSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlacementSource {
+    Admission,
+    PositionUpdate,
+    SameZoneRelocation,
+}
 
 /// Titanium's explicit relocation floor probe starts one unit above the
 /// received origin. Ordinary fall and stair rules use their own probes.

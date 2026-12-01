@@ -195,7 +195,7 @@ impl Path {
             .map(
                 |&(seconds, position)| eq_client_core::movement::MovementPoint {
                     elapsed: std::time::Duration::from_secs_f32(seconds),
-                    position: crate::world_position(position.to_array(), to.heading),
+                    position: eq_client_core::world_position(position.to_array(), to.heading),
                 },
             )
             .collect();

@@ -97,7 +97,7 @@ pub(super) fn place<'a>(
     // feet offset and body component unchanged, including the standing shape.
     let ducked_world = (posture == Some(eq_client_core::PostureState::Ducking)).then(|| {
         base.clone()
-            .with_collision_height(crate::posture::movement_height(
+            .with_collision_height(super::stance::movement_height(
                 client,
                 online.world(),
                 body,

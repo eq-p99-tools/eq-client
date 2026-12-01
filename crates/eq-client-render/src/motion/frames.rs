@@ -224,7 +224,7 @@ fn swim_aim(
         .or(controls.water.floor_swim.heading())
         .unwrap_or(player.position.heading);
     let yaw = controls.turn.mouse_heading.map_or(camera.yaw, |heading| {
-        crate::camera::behind(eq_client_core::render_heading(heading))
+        super::behind(eq_client_core::render_heading(heading))
     });
     let intent = controls.intent(&physical, scripted, focused, (yaw, facing), look.as_ref());
     let pitch = stroke_pitch(
@@ -470,7 +470,7 @@ fn ground_intent(
         .or(controls.turn.facing)
         .unwrap_or(heading);
     let yaw = controls.turn.mouse_heading.map_or(camera.yaw, |heading| {
-        crate::camera::behind(eq_client_core::render_heading(heading))
+        super::behind(eq_client_core::render_heading(heading))
     });
     controls.intent(
         &physical,

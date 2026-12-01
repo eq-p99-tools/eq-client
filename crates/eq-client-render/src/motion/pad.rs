@@ -71,7 +71,7 @@ impl Controls {
 
     pub(super) fn submit_pad(
         &mut self,
-        outbox: &dyn crate::outbox::Sender,
+        outbox: &dyn eq_client_core::outbox::Sender,
         world: &eq_client_core::world::ClientWorld,
     ) {
         let Some(pad) = self
@@ -97,7 +97,7 @@ impl Controls {
             )
         }) {
             Ok(()) => pad.submitted = true,
-            Err(crate::outbox::Refusal::Busy) => (),
+            Err(eq_client_core::outbox::Refusal::Busy) => (),
             Err(reason) => self.stop_pad(&reason.to_string()),
         }
     }

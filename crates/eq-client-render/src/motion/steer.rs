@@ -759,7 +759,7 @@ fn shoreline(
             .or(controls.turn.facing)
             .unwrap_or(player.position.heading);
         let yaw = if controls.turn.mouse_heading.is_some() {
-            crate::camera::behind(eq_client_core::render_heading(heading))
+            super::behind(eq_client_core::render_heading(heading))
         } else {
             camera.yaw
         };
