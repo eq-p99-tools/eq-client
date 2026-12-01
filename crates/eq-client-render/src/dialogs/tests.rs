@@ -214,7 +214,9 @@ fn a_new_item_selection_and_received_detail_each_raise_the_open_item_window() {
                     text_start: 0,
                     text_end: 15,
                 };
-                state.inspect_link(&link, &online, &outbox).unwrap();
+                state
+                    .inspect_link(&link, &online, &outbox, Instant::now())
+                    .unwrap();
             },
         )
         .unwrap();

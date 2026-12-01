@@ -34,6 +34,7 @@ pub(super) fn state(
     chat: &crate::chat::ChatState,
     transform: Option<&Transform>,
     camera: Option<&crate::OrbitCamera>,
+    now: std::time::Instant,
 ) {
     // Keep named views here: appending a resource to Observed must not change
     // which resource a report mistakes for its spell catalog.
@@ -87,7 +88,7 @@ pub(super) fn state(
             .map(|(slot, buff)| (*slot, buff.spell_id))
             .collect::<Vec<_>>()
     });
-    let buff_slot_durations = buffs::slots(online.world().buffs(), std::time::Instant::now());
+    let buff_slot_durations = buffs::slots(online.world().buffs(), now);
     // Landings the server gave no slot, by spell; a buff held in a server
     // slot (one held at zone entry among them) is in `buff_slot_records`.
     let unslotted_effects: Vec<u16> = online.world().buffs().effects().keys().copied().collect();
@@ -123,7 +124,6 @@ pub(super) fn state(
         Some((spawn.race, spawn.gender, spawn.size))
     });
     // Milliseconds until each memorized gem can be cast again.
-    let now = std::time::Instant::now();
     let cooldowns = gems.map(|spell| {
         spell.map(|spell| {
             online
@@ -279,7 +279,7 @@ pub(super) fn state(
             .filter(|ability| !online.world().ability_offered(*ability))
             .collect::<Vec<_>>(),
         nourishment = ?online.world().nourishment(),
-        game_time = ?online.world().game_time(std::time::Instant::now()),
+        game_time = ?online.world().game_time(now),
         sky = ?online.world().sky(),
         ?pet,
         pet_ownership = %pet_ownership(online.world()),
@@ -626,7 +626,11 @@ fn objects(
 }
 
 /// Logs the nearest visible spawns, coins, open trade windows and auto-attack.
-pub(super) fn surroundings(online: &crate::online::OnlineState, (_, _, _, combat, ..): &Observed) {
+pub(super) fn surroundings(
+    online: &crate::online::OnlineState,
+    (_, _, _, combat, ..): &Observed,
+    now: std::time::Instant,
+) {
     let origin = online
         .world()
         .player()
@@ -703,7 +707,7 @@ pub(super) fn surroundings(online: &crate::online::OnlineState, (_, _, _, combat
         .collect();
     doors.sort_by_key(|door| door.3);
     doors.truncate(3);
-    let doors_near = door_details(online, origin);
+    let doors_near = door_details(online, origin, now);
     let (ground, stations) = objects(online, origin);
     let (models, gear) = looks(online, &nearby);
     info!(
@@ -775,13 +779,16 @@ const MARKERS_LISTED: usize = 64;
 
 /// The doors near the player with how they move and hold the player, for
 /// checking each lift and door against the program's rules on a live run.
-fn door_details(online: &crate::online::OnlineState, origin: Option<Vec3>) -> Vec<DoorDetail> {
+fn door_details(
+    online: &crate::online::OnlineState,
+    origin: Option<Vec3>,
+    now: std::time::Instant,
+) -> Vec<DoorDetail> {
     use eq_client_core::doors::{Slide, Vertical, titanium};
     let Some(origin) = origin else {
         return Vec::new();
     };
     let table = online.world().doors();
-    let now = std::time::Instant::now();
     let mut doors: Vec<DoorDetail> = table
         .entries()
         .values()
@@ -902,12 +909,16 @@ pub(super) fn item_links(
     }
 }
 
-pub(super) fn dialogs(label: &str, world: &eq_client_core::world::ClientWorld) {
+pub(super) fn dialogs(
+    label: &str,
+    world: &eq_client_core::world::ClientWorld,
+    now: std::time::Instant,
+) {
     let Some(admission) = world.session_id().filter(|_| world.in_world()) else {
         return;
     };
     let popup = world
-        .popup(std::time::Instant::now())
+        .popup(now)
         .map(|offer| (offer.serial, offer.popup.buttons));
     let target = world
         .target_intent()

@@ -27,6 +27,7 @@ pub(crate) fn melody(
         Res<crate::ViewerSettings>,
     ),
     options: Option<Res<crate::options::OptionsState>>,
+    real: crate::real_clock::RealClock,
 ) {
     let definitions = (&*definitions.0, &*definitions.1, &*definitions.2);
     if let Some(words) = chat.melody_asked.take()
@@ -37,6 +38,7 @@ pub(crate) fn melody(
             (&mut chat, &online, &outbox),
             definitions,
             (&map, options.as_deref()),
+            real.now(),
         );
     }
     if let Some(gem) = online.take_melody_step() {
@@ -46,6 +48,7 @@ pub(crate) fn melody(
             (&mut chat, &online, &outbox),
             definitions,
             (&map, options.as_deref()),
+            real.now(),
         );
     }
 }

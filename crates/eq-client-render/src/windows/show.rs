@@ -38,8 +38,9 @@ pub(super) fn persist(
     profile: Res<crate::profile_files::Profile>,
     mut shown: ResMut<Shown>,
     mut store: Local<Files>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     store.retry(now);
     if store.loaded && store.profile.as_ref() == profile.key_ref() {
         if shown.is_changed() {

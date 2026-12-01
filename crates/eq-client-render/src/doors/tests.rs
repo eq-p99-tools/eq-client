@@ -780,7 +780,13 @@ fn nearby_doors_reuse_meshes_and_disappear_on_disconnect_or_model_change() {
     );
     app.update();
     assert_eq!(roots.iter(app.world()).count(), 0);
-    assert!(nearest(app.world().resource::<super::super::online::OnlineState>()).is_none());
+    assert!(
+        nearest(
+            app.world().resource::<super::super::online::OnlineState>(),
+            std::time::Instant::now()
+        )
+        .is_none()
+    );
     assert_eq!(obstacles(&app), 0);
     assert!(ground(&app).abs() < 0.001);
 }

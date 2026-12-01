@@ -223,11 +223,12 @@ pub(crate) fn remember(
     front: Res<FrontEnd>,
     scene: Option<Res<crate::SceneInfo>>,
     mut history: ResMut<History>,
+    real: crate::real_clock::RealClock,
 ) {
     history.observe(
         settings.0.settings_directory.as_ref(),
         current(&online, &front, scene.as_deref()),
-        Instant::now(),
+        real.now(),
     );
 }
 

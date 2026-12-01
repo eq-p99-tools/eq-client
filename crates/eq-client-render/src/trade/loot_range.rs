@@ -171,6 +171,7 @@ pub(crate) fn input(
     mut trade: ResMut<TradeState>,
     panels: Query<(&Panel, &Node, Option<&InheritedVisibility>)>,
     models: Query<&Model>,
+    real: crate::real_clock::RealClock,
 ) {
     let shown = panels.iter().any(|(panel, node, visible)| {
         panel.0 == Rows::Loot
@@ -187,7 +188,7 @@ pub(crate) fn input(
         &settings.0,
         &outbox,
         (shown, model),
-        Instant::now(),
+        real.now(),
     );
 }
 

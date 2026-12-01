@@ -214,14 +214,14 @@ fn axis_to_forward(bounds: Option<(Vec3, Vec3)>) -> Quat {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters.
 pub(super) fn update(
     mut commands: Commands,
-    settings: Res<crate::ViewerSettings>,
+    (settings, real): (Res<crate::ViewerSettings>, crate::real_clock::RealClock),
     online: Res<OnlineState>,
     scene: Option<Res<crate::doors::Models>>,
     mut flights: ResMut<Flights>,
     mut library: ResMut<ItemLibrary>,
     mut drawn: Query<(Entity, &Drawn, &mut Transform)>,
 ) {
-    let now = Instant::now();
+    let now = real.now();
     let mut wanted = BTreeMap::new();
     flights.active.retain(|&id, flight| {
         let Some(transform) = flight.transform(online.world(), now) else {

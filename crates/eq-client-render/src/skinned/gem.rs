@@ -96,9 +96,10 @@ pub(crate) fn refresh(
     online: Res<OnlineState>,
     names: Res<SpellNames>,
     mut gems: Query<(&SpellGem, &mut Refresh)>,
+    real: crate::real_clock::RealClock,
 ) {
     let client = settings.map_or_else(InstalledClient::default, |s| s.0.installed_client);
-    refresh_at(client, online.world(), &names, &mut gems, Instant::now());
+    refresh_at(client, online.world(), &names, &mut gems, real.now());
 }
 
 fn refresh_at(

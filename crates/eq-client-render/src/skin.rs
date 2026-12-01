@@ -113,6 +113,7 @@ fn load(
     chat: Option<ResMut<super::chat::ChatState>>,
     settings: Res<super::ViewerSettings>,
     mut loaded: ResMut<Loaded>,
+    real: crate::real_clock::RealClock,
 ) {
     let Some(mut chat) = chat else {
         return;
@@ -140,11 +141,9 @@ fn load(
                     let loaded = &mut *loaded;
                     if let Some(profile) = &loaded.files.profile {
                         let file = crate::profile_files::exact_name(FILE, profile);
-                        loaded.files.save(
-                            file,
-                            format!("{HEADER}\n{folder}\n"),
-                            std::time::Instant::now(),
-                        );
+                        loaded
+                            .files
+                            .save(file, format!("{HEADER}\n{folder}\n"), real.now());
                     }
                     said
                 }
@@ -163,9 +162,10 @@ fn follow(
     settings: Res<super::ViewerSettings>,
     mut loaded: ResMut<Loaded>,
     mut skin: ResMut<UiSkin>,
+    real: crate::real_clock::RealClock,
 ) {
     let loaded = &mut *loaded;
-    loaded.files.retry(std::time::Instant::now());
+    loaded.files.retry(real.now());
     if !loaded.files.loaded || loaded.files.profile.as_ref() != profile.key_ref() {
         if !loaded.files.loaded {
             loaded.files.open(settings.0.settings_directory.as_ref());

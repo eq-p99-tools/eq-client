@@ -166,6 +166,7 @@ fn a_scroll_is_scribed_into_the_empty_place_clicked_and_refused_elsewhere() {
         (1, Some(42), Some(73)),
         (&names, &messages),
         Some(&mut requests),
+        std::time::Instant::now(),
     );
     assert!(refused.is_some());
     assert!(sent.try_recv().is_err());
@@ -175,6 +176,7 @@ fn a_scroll_is_scribed_into_the_empty_place_clicked_and_refused_elsewhere() {
         (5, None, Some(73)),
         (&names, &messages),
         Some(&mut requests),
+        std::time::Instant::now(),
     );
     assert_eq!(scribed, None);
     assert!(matches!(
@@ -201,6 +203,7 @@ fn a_scroll_is_scribed_into_the_empty_place_clicked_and_refused_elsewhere() {
         (6, None, Some(42)),
         (&names, &messages),
         None,
+        std::time::Instant::now(),
     );
     assert!(refused.is_some());
     assert!(sent.try_recv().is_err());
@@ -237,6 +240,7 @@ fn press(
         (slot, in_place, item.scroll_spell),
         (&names, &messages),
         None,
+        std::time::Instant::now(),
     );
     assert!(sent.try_recv().is_err(), "a refused press sent a request");
     assert_eq!(
@@ -315,6 +319,7 @@ fn the_titanium_press_refuses_in_the_programs_order_by_its_string_ids() {
             &crate::hud::messages::Messages::default(),
         ),
         None,
+        std::time::Instant::now(),
     );
     assert_eq!(
         said,
@@ -363,6 +368,7 @@ fn a_pending_spell_action_returns_silently_on_titanium_and_says_so_on_the_mac_er
                 &crate::hud::messages::Messages::default(),
             ),
             None,
+            std::time::Instant::now(),
         );
         assert_eq!(refused, said, "{generation:?}");
         assert!(sent.try_recv().is_err());
@@ -405,6 +411,7 @@ fn the_mac_era_press_keeps_its_earlier_rules() {
             &crate::hud::messages::Messages::default(),
         ),
         None,
+        std::time::Instant::now(),
     );
     assert_eq!(said, None);
     assert!(matches!(
@@ -856,7 +863,8 @@ fn a_held_spell_goes_into_the_gem_clicked_unless_a_gem_has_it() {
             2,
             (&online, &outbox),
             (&names, &messages),
-            Some(&mut requests)
+            Some(&mut requests),
+            std::time::Instant::now()
         ),
         None
     );
@@ -878,6 +886,16 @@ fn a_held_spell_goes_into_the_gem_clicked_unless_a_gem_has_it() {
     player.memorized_spells[4] = Some(42);
     let mut memorized = crate::online::OnlineState::new(true);
     crate::online::testing::admit(&mut memorized, 7, player);
-    assert!(memorize(held, 2, (&memorized, &outbox), (&names, &messages), None).is_some());
+    assert!(
+        memorize(
+            held,
+            2,
+            (&memorized, &outbox),
+            (&names, &messages),
+            None,
+            std::time::Instant::now()
+        )
+        .is_some()
+    );
     assert!(sent.try_recv().is_err());
 }

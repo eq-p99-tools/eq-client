@@ -198,6 +198,7 @@ pub(super) fn update(
     settings: Res<crate::ViewerSettings>,
     scene_lights: Option<Res<super::lighting::SceneLights>>,
     names: Option<Res<super::spellbook::SpellNames>>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     // Offline, or before the zone has said, the scene stays as it was lit.
@@ -231,7 +232,7 @@ pub(super) fn update(
     let minute = sky_minute(
         clock,
         eq_client_core::zones::number(world.zone()),
-        world.game_time(std::time::Instant::now()),
+        world.game_time(real.now()),
     );
     // The player may ask to see the scene clearly whatever the hour and the
     // weather: the same zone, lit as if the clock said midday, with the

@@ -31,7 +31,7 @@ struct Candidate {
 
 impl TradeState {
     /// Only newly received deaths naming this player as killer enter the queue.
-    pub(crate) fn killed(&mut self, world: &ClientWorld, ids: &[u16]) {
+    pub(crate) fn killed(&mut self, world: &ClientWorld, ids: &[u16], now: Instant) {
         let Some(session_id) = world.session_id() else {
             return;
         };
@@ -49,12 +49,12 @@ impl TradeState {
                 session_id,
                 corpse_id,
                 revision: spawn.revision,
-                seen: Instant::now(),
+                seen: now,
             });
         }
     }
 
-    pub(super) fn follow_automatic(&mut self, world: &ClientWorld, enabled: bool) {
+    pub(super) fn follow_automatic(&mut self, world: &ClientWorld, enabled: bool, now: Instant) {
         if !enabled || !world.in_world() || world.is_dead() {
             self.automatic.candidates.clear();
             if self.automatic.active.take().is_some()
@@ -66,7 +66,7 @@ impl TradeState {
         }
         self.automatic.candidates.retain(|candidate| {
             candidate.session_id == world.session_id().unwrap_or_default()
-                && candidate.seen.elapsed() < LIFETIME
+                && now.saturating_duration_since(candidate.seen) < LIFETIME
                 && world.spawn(candidate.corpse_id).is_some_and(|spawn| {
                     spawn.revision == candidate.revision && spawn.state.kind == SpawnKind::NpcCorpse
                 })
@@ -191,7 +191,7 @@ mod tests {
             })],
         );
         let mut state = TradeState::default();
-        state.killed(online.world(), &[9]);
+        state.killed(online.world(), &[9], Instant::now());
         let (tx, rx) = std::sync::mpsc::sync_channel(8);
         let outbox = Outbox::new(Some(tx));
         let stamp = outbox.peek(online.world()).unwrap();
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn opening_is_once_and_disabling_stops_automatic_items() {
         let (mut online, mut state, outbox, rx, stamp) = fixture();
-        state.follow_automatic(online.world(), true);
+        state.follow_automatic(online.world(), true, Instant::now());
         state.open_automatic(&mut online, &outbox, stamp);
         assert!(matches!(
             rx.try_recv().unwrap(),
@@ -212,7 +212,7 @@ mod tests {
         ));
         assert!(state.loot.as_ref().unwrap().loot_all);
         assert!(online.world().loot().is_some());
-        state.follow_automatic(online.world(), false);
+        state.follow_automatic(online.world(), false, Instant::now());
         assert!(!state.loot.as_ref().unwrap().loot_all);
         assert!(online.world().loot().is_some());
         state.open_automatic(&mut online, &outbox, stamp);
@@ -248,7 +248,7 @@ mod tests {
                 }
                 _ => testing::admit(&mut online, 5, testing::player(7)),
             }
-            state.follow_automatic(online.world(), true);
+            state.follow_automatic(online.world(), true, Instant::now());
             state.open_automatic(&mut online, &outbox, stamp);
             assert!(rx.try_recv().is_err(), "case {case}");
         }

@@ -87,6 +87,7 @@ pub(super) fn place(
     bodies: Query<&crate::PlayerBody>,
     outbox: Res<crate::outbox::Outbox>,
     mut state: Local<Answered>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let (Some(Arrival::Aboard { sample, local, .. }), Some(session_id)) =
@@ -99,7 +100,7 @@ pub(super) fn place(
     if state.answered == Some(key) {
         return;
     }
-    let now = Instant::now();
+    let now = real.now();
     let since = match state.seen {
         Some((seen, since)) if seen == key => since,
         _ => {

@@ -101,28 +101,28 @@ impl Sets {
         self.status.clear();
     }
 
-    fn save_current(&mut self, gems: Gems) -> Result<String, &'static str> {
+    fn save_current(&mut self, gems: Gems, now: Instant) -> Result<String, &'static str> {
         if self.saved.len() >= MAX_SETS {
             return Err("Delete a set to make room for another");
         }
         let name = self.checked_name(&self.panel.draft, None)?;
         self.saved.insert(name.clone(), gems);
         self.select(Some(name));
-        self.save();
+        self.save(now);
         Ok("Saved the current gems".into())
     }
 
-    fn rename(&mut self) -> Result<String, &'static str> {
+    fn rename(&mut self, now: Instant) -> Result<String, &'static str> {
         let selected = self.panel.selected.as_ref().ok_or("Choose a spell set")?;
         let name = self.checked_name(&self.panel.draft, Some(selected))?;
         let gems = self.saved.remove(selected).ok_or("Choose a spell set")?;
         self.saved.insert(name.clone(), gems);
         self.select(Some(name));
-        self.save();
+        self.save(now);
         Ok("Renamed the set".into())
     }
 
-    fn delete(&mut self, confirm: bool) -> String {
+    fn delete(&mut self, confirm: bool, now: Instant) -> String {
         let Some(name) = self.panel.selected.as_ref() else {
             return "Choose a spell set".into();
         };
@@ -132,7 +132,7 @@ impl Sets {
         }
         self.saved.remove(name);
         self.select(self.saved.keys().next().cloned());
-        self.save();
+        self.save(now);
         "Deleted the saved set".into()
     }
 }
@@ -375,6 +375,7 @@ pub(crate) fn input(
         crate::clicks::Clicks<crate::skinned::Closes>,
     ),
     (mut requests, mut chat): (ResMut<ActionRequests>, ResMut<ChatState>),
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let open = shown.displayed(WindowId::Spellbook)
@@ -397,9 +398,7 @@ pub(crate) fn input(
         } else if clicked == Some(Action::Cancel) {
             active.stop("Cancelled.");
         }
-        if let Some(result) =
-            active.tick(world, &outbox, Some(&mut requests), &names, Instant::now())
-        {
+        if let Some(result) = active.tick(world, &outbox, Some(&mut requests), &names, real.now()) {
             outbox.end_spell_set();
             chat.history.push(system_line(result.clone()));
             sets.status = result;
@@ -439,7 +438,7 @@ pub(crate) fn input(
     }
     if std::mem::take(&mut sets.panel.typed) {
         // The same start, and so the same refusals, as the Apply button.
-        if let Err(error) = start(&mut sets, world, &outbox) {
+        if let Err(error) = start(&mut sets, world, &outbox, real.now()) {
             chat.refuse(error.to_string());
             sets.status = error.to_string();
         }
@@ -462,11 +461,11 @@ pub(crate) fn input(
                 return;
             }
             Action::Save => sets
-                .save_current(world.gems())
+                .save_current(world.gems(), real.now())
                 .unwrap_or_else(str::to_owned),
-            Action::Rename => sets.rename().unwrap_or_else(str::to_owned),
-            Action::Delete => sets.delete(confirm),
-            Action::Apply => match start(&mut sets, world, &outbox) {
+            Action::Rename => sets.rename(real.now()).unwrap_or_else(str::to_owned),
+            Action::Delete => sets.delete(confirm, real.now()),
+            Action::Apply => match start(&mut sets, world, &outbox, real.now()) {
                 Ok(()) => String::new(),
                 Err(error) => error.to_string(),
             },
@@ -480,11 +479,12 @@ fn start(
     sets: &mut Sets,
     world: &eq_client_core::world::ClientWorld,
     outbox: &Outbox,
+    now: Instant,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
     let selected = sets.panel.selected.as_ref().context("Choose a spell set")?;
     let target = *sets.saved.get(selected).context("Choose a spell set")?;
-    sets.active = Some(Apply::start(selected.clone(), target, world, outbox)?);
+    sets.active = Some(Apply::start(selected.clone(), target, world, outbox, now)?);
     Ok(())
 }
 

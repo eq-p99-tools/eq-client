@@ -57,7 +57,13 @@ fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() 
             }),
         };
         assert!(
-            (super::presentation::filled(online.world(), (None, &requests), 9) - expected).abs()
+            (super::presentation::filled(
+                online.world(),
+                (None, &requests),
+                9,
+                std::time::Instant::now()
+            ) - expected)
+                .abs()
                 < f32::EPSILON
         );
         testing::book_news(
@@ -71,7 +77,13 @@ fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() 
             1.0
         };
         assert!(
-            (super::presentation::filled(online.world(), (None, &requests), 9) - submitted).abs()
+            (super::presentation::filled(
+                online.world(),
+                (None, &requests),
+                9,
+                std::time::Instant::now()
+            ) - submitted)
+                .abs()
                 < f32::EPSILON
         );
         assert_eq!(online.world().player().unwrap().memorized_spells[1], None);

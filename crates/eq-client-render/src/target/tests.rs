@@ -2170,7 +2170,7 @@ fn a_door_clicked_out_of_reach_goes_to_the_session_to_judge() {
     let online = app.world().resource::<OnlineState>();
     let outbox = app.world().resource::<Outbox>();
     let drawn = Vec3::new(0.5, 1.0, -0.25);
-    super::super::doors::click(0, drawn, online, outbox);
+    super::super::doors::click(0, drawn, online, outbox, std::time::Instant::now());
     let ClientCommand::Door(Stamped {
         command:
             DoorCommand::Click {

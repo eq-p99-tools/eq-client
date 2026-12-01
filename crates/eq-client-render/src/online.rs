@@ -85,22 +85,19 @@ impl OnlineState {
         label: &str,
         state: serde_json::Value,
         outbox: &crate::outbox::Outbox,
+        now: std::time::Instant,
     ) {
         let Some(session_id) = self.world.session_id().filter(|_| self.world.connected()) else {
             movement_reports::unavailable(label, state, "no_admission").log();
             return;
         };
-        let request_id =
-            match self
-                .movement_reports
-                .request(session_id, label, state, std::time::Instant::now())
-            {
-                Ok(id) => id,
-                Err(report) => {
-                    report.log();
-                    return;
-                }
-            };
+        let request_id = match self.movement_reports.request(session_id, label, state, now) {
+            Ok(id) => id,
+            Err(report) => {
+                report.log();
+                return;
+            }
+        };
         if outbox
             .send(
                 &self.world,
@@ -318,12 +315,13 @@ impl OnlineState {
         panels: &mut Panels,
         scene: &mut super::zone::Scene,
         commands: &mut Commands,
+        now: std::time::Instant,
     ) {
         let old_gems = super::spellbook::sets::snapshot(&self.world);
         self.restart();
         let changes = self.tell(
             &WorldUpdate::Connection(eq_client_core::world::Link::Ended),
-            std::time::Instant::now(),
+            now,
             &NoSpells,
         );
         if let Some(reason) = changes.reset {
@@ -541,12 +539,13 @@ pub(super) fn tick(
     mut state: ResMut<OnlineState>,
     names: Option<Res<super::spellbook::SpellNames>>,
     outbox: Option<Res<crate::outbox::Outbox>>,
+    real: crate::real_clock::RealClock,
 ) {
     let spells: &dyn SpellCatalog = match names.as_deref() {
         Some(names) => names,
         None => &NoSpells,
     };
-    let now = std::time::Instant::now();
+    let now = real.now();
     state.tick(now, spells);
     if let Some(outbox) = outbox.as_deref() {
         poll_memorization(state.world(), outbox, now);
@@ -630,10 +629,11 @@ impl Panels<'_> {
         state: &mut OnlineState,
         wording: Wording<'_>,
         chat: &mut super::chat::ChatState,
+        now: std::time::Instant,
     ) {
         // Capture received facts here; action/draw systems apply the current
         // character's options after its profile has loaded for this frame.
-        self.trade.killed(state.world(), &changes.kills);
+        self.trade.killed(state.world(), &changes.kills, now);
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
         }
@@ -642,19 +642,19 @@ impl Panels<'_> {
         }
         if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
         {
-            flights.receive(state.world(), flight, std::time::Instant::now());
+            flights.receive(state.world(), flight, now);
         }
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
         }
-        self.tell_shown(changes, state.world().generation(), wording, chat);
+        self.tell_shown(changes, state.world().generation(), wording, chat, now);
         if state.world.in_world() {
             for cue in &changes.sounds {
                 self.sounds.play_cue(cue);
             }
         }
         if let Some((banners, marquee)) = self.marquee.as_mut().zip(changes.marquee.as_ref()) {
-            banners.receive(marquee, std::time::Instant::now());
+            banners.receive(marquee, now);
         }
         if changes.characters {
             if let Some(list) = state.world.characters() {
@@ -806,6 +806,7 @@ impl Panels<'_> {
         generation: eq_client_core::GameDialect,
         (messages, filters): Wording<'_>,
         chat: &mut super::chat::ChatState,
+        now: std::time::Instant,
     ) {
         for notice in changes.notices.iter().filter(|notice| {
             super::notices::ours_shown(notice, generation)
@@ -813,7 +814,7 @@ impl Panels<'_> {
                     eq_client_core::chat_filters::hidden_locally(&filters, generation, notice)
                 })
         }) {
-            self.tell(notice, messages, chat);
+            self.tell(notice, messages, chat, now);
         }
     }
 
@@ -825,11 +826,12 @@ impl Panels<'_> {
         notice: &eq_client_core::world::Notice,
         messages: Option<&hud::messages::Messages>,
         chat: &mut super::chat::ChatState,
+        now: std::time::Instant,
     ) {
         use super::notices::Place;
         // A running script whose chat the pace held fails (6.523).
         if let eq_client_core::world::Notice::ChatRefused { reason } = notice {
-            chat.paced = Some((std::time::Instant::now(), reason.clone()));
+            chat.paced = Some((now, reason.clone()));
         }
         if echoed(notice, messages, chat) {
             return;
@@ -1001,7 +1003,11 @@ pub(super) fn receive(
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
     mut chat: ResMut<super::chat::ChatState>,
-    (mut scene, loading): (super::zone::Scene, Option<Res<super::loading::Loading>>),
+    (mut scene, loading, real): (
+        super::zone::Scene,
+        Option<Res<super::loading::Loading>>,
+        crate::real_clock::RealClock,
+    ),
 ) {
     let (settings, mut spell_names, messages, options) = definitions;
     let Ok(receiver) = updates.0.lock() else {
@@ -1093,8 +1099,9 @@ pub(super) fn receive(
                 state.world.session_id(),
                 &chat.history,
             );
+            let now = real.now();
             let (mut changes, before, old_gems) =
-                apply(&mut state.world, &update, spells, outbox.as_deref());
+                apply(&mut state.world, &update, now, spells, outbox.as_deref());
             state.observe_server_placement(&changes);
             trace(&update, &changes, &state.world);
             panels.merchant_news(&update, &mut changes, &state.world);
@@ -1124,6 +1131,7 @@ pub(super) fn receive(
                 &mut state,
                 (messages.as_deref(), filters),
                 &mut chat,
+                now,
             );
             if let Some(moved) = &changes.moved {
                 panels.moved(
@@ -1245,6 +1253,7 @@ pub(super) fn leave(mut state: ResMut<OnlineState>, mut exit: MessageWriter<AppE
 fn apply(
     world: &mut ClientWorld,
     update: &WorldUpdate,
+    now: std::time::Instant,
     spells: &dyn SpellCatalog,
     outbox: Option<&super::outbox::Outbox>,
 ) -> (
@@ -1254,7 +1263,7 @@ fn apply(
 ) {
     let before = world.player().map(|player| player.position);
     let old_gems = super::spellbook::sets::snapshot(world);
-    let changes = world.apply(update, std::time::Instant::now(), spells);
+    let changes = world.apply(update, now, spells);
     // News the world does not show yet still counts in the session's gaps.
     if let Some(kind) = changes.unshown {
         eq_client_core::gaps::unshown(kind);

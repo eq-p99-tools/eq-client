@@ -57,7 +57,17 @@ fn played_waits_for_the_profile_and_for_the_mac_read() {
     let mut state = OnlineState::new(true);
     testing::admit(&mut state, 1, testing::player(7));
     let empty = Messages::default();
-    assert!(answer(Asked::Played, state.world(), earth, &empty, TITANIUM).is_err());
+    assert!(
+        answer(
+            Asked::Played,
+            state.world(),
+            earth,
+            &empty,
+            TITANIUM,
+            std::time::Instant::now()
+        )
+        .is_err()
+    );
     testing::news(
         &mut state,
         [WorldEvent::PlayedTime(eq_client_core::played::PlayedTime {
@@ -66,13 +76,31 @@ fn played_waits_for_the_profile_and_for_the_mac_read() {
             played_minutes: 61,
         })],
     );
-    let lines = answer(Asked::Played, state.world(), earth, &empty, TITANIUM).unwrap();
+    let lines = answer(
+        Asked::Played,
+        state.world(),
+        earth,
+        &empty,
+        TITANIUM,
+        std::time::Instant::now(),
+    )
+    .unwrap();
     assert_eq!(lines.len(), 3);
     assert_eq!(
         lines[0].words.text,
         "This account has 1.0 years of entitled time."
     );
-    assert!(answer(Asked::Played, state.world(), earth, &empty, EQMAC).is_err());
+    assert!(
+        answer(
+            Asked::Played,
+            state.world(),
+            earth,
+            &empty,
+            EQMAC,
+            std::time::Instant::now()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -80,8 +108,16 @@ fn charinfo_says_the_bind_zone_in_this_clients_words() {
     let messages = Messages::default();
     let earth = jiff::civil::date(2026, 10, 3).at(12, 0, 0, 0);
     let mut state = OnlineState::new(true);
-    let said =
-        |state: &OnlineState| answer(Asked::CharInfo, state.world(), earth, &messages, TITANIUM);
+    let said = |state: &OnlineState| {
+        answer(
+            Asked::CharInfo,
+            state.world(),
+            earth,
+            &messages,
+            TITANIUM,
+            std::time::Instant::now(),
+        )
+    };
     assert_eq!(said(&state), Err("Enter the world first".into()));
     testing::admit(&mut state, 1, testing::player(7));
     assert_eq!(
@@ -168,7 +204,15 @@ fn guild_status_answers_as_the_program_reads_in_the_installed_strings() {
     testing::admit(&mut state, 1, testing::player(7));
     let said = |state: &OnlineState, messages: &Messages, named: Option<&str>| {
         let asked = Asked::GuildStatus(named.map(str::to_owned));
-        answer(asked, state.world(), earth, messages, TITANIUM).unwrap()
+        answer(
+            asked,
+            state.world(),
+            earth,
+            messages,
+            TITANIUM,
+            std::time::Instant::now(),
+        )
+        .unwrap()
     };
     let official = |text: String| Said::official(text).typed(GUILD_STATUS_TYPE);
     assert_eq!(
@@ -253,7 +297,15 @@ fn guild_status_on_the_mac_client_answers_an_npc_and_names_the_guild_for_any_ran
     crate::online::testing::generation(&mut state, eq_client_core::GameDialect::EqMac);
     let said = |state: &OnlineState, named: Option<&str>| {
         let asked = Asked::GuildStatus(named.map(str::to_owned));
-        answer(asked, state.world(), earth, &messages, EQMAC).unwrap()
+        answer(
+            asked,
+            state.world(),
+            earth,
+            &messages,
+            EQMAC,
+            std::time::Instant::now(),
+        )
+        .unwrap()
     };
     let official = |text: String| Said::official(text).typed(GUILD_STATUS_TYPE);
     let npc = eq_client_core::SpawnState {
@@ -314,16 +366,38 @@ fn loc_and_time_answer_in_the_installed_strings() {
     player.position.z = 3.0;
     let earth = jiff::civil::date(2026, 10, 3).at(12, 0, 0, 0);
     assert_eq!(
-        answer(Asked::Location, state.world(), earth, &messages, TITANIUM),
+        answer(
+            Asked::Location,
+            state.world(),
+            earth,
+            &messages,
+            TITANIUM,
+            std::time::Instant::now()
+        ),
         Err("Enter the world first".into())
     );
     testing::admit(&mut state, 1, player);
     assert_eq!(
-        answer(Asked::Location, state.world(), earth, &messages, TITANIUM),
+        answer(
+            Asked::Location,
+            state.world(),
+            earth,
+            &messages,
+            TITANIUM,
+            std::time::Instant::now()
+        ),
         Ok(vec![Said::official("At 1.00 2.00 3.00")])
     );
     // Before the server gives the time, Norrath's is not known.
-    let lines = answer(Asked::Time, state.world(), earth, &messages, TITANIUM).unwrap();
+    let lines = answer(
+        Asked::Time,
+        state.world(),
+        earth,
+        &messages,
+        TITANIUM,
+        std::time::Instant::now(),
+    )
+    .unwrap();
     assert_eq!(lines[0], Said::own("The time in Norrath is not known yet."));
     assert_eq!(
         lines[1],
@@ -339,7 +413,15 @@ fn loc_and_time_answer_in_the_installed_strings() {
             year: 3200,
         })],
     );
-    let lines = answer(Asked::Time, state.world(), earth, &messages, TITANIUM).unwrap();
+    let lines = answer(
+        Asked::Time,
+        state.world(),
+        earth,
+        &messages,
+        TITANIUM,
+        std::time::Instant::now(),
+    )
+    .unwrap();
     assert_eq!(
         lines[0],
         Said::official("Norrath Tuesday, February 3, 3200 - 6 PM")
@@ -351,6 +433,7 @@ fn loc_and_time_answer_in_the_installed_strings() {
         earth,
         &Messages::default(),
         TITANIUM,
+        std::time::Instant::now(),
     )
     .unwrap();
     assert_eq!(lines, [Said::own("You stand at 1.00, 2.00, 3.00.")]);
@@ -383,7 +466,15 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
             year: 3200,
         })],
     );
-    let lines = answer(Asked::Time, state.world(), earth, &messages, EQMAC).unwrap();
+    let lines = answer(
+        Asked::Time,
+        state.world(),
+        earth,
+        &messages,
+        EQMAC,
+        std::time::Instant::now(),
+    )
+    .unwrap();
     assert_eq!(
         lines[0],
         Said::official("Norrath February 3rd, 3200 - 1 PM")
@@ -392,7 +483,15 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
         lines[1],
         Said::official("Earth Saturday, October 03, 2026 12:00:00")
     );
-    let lines = answer(Asked::Time, state.world(), earth, &messages, TITANIUM).unwrap();
+    let lines = answer(
+        Asked::Time,
+        state.world(),
+        earth,
+        &messages,
+        TITANIUM,
+        std::time::Instant::now(),
+    )
+    .unwrap();
     assert_eq!(
         lines[0],
         Said::official("Norrath Tuesday, February 3, 3200 - 12 PM")
@@ -412,7 +511,14 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
         }],
     );
     assert_eq!(
-        answer(Asked::Time, state.world(), earth, &messages, EQMAC),
+        answer(
+            Asked::Time,
+            state.world(),
+            earth,
+            &messages,
+            EQMAC,
+            std::time::Instant::now()
+        ),
         Ok(vec![Said::official("Timeless")])
     );
     assert_eq!(
@@ -421,12 +527,20 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
             state.world(),
             earth,
             &Messages::default(),
-            EQMAC
+            EQMAC,
+            std::time::Instant::now()
         ),
         Ok(vec![Said::own("The time can't be told here.")])
     );
     assert_eq!(
-        answer(Asked::Time, state.world(), earth, &messages, TITANIUM),
+        answer(
+            Asked::Time,
+            state.world(),
+            earth,
+            &messages,
+            TITANIUM,
+            std::time::Instant::now()
+        ),
         Ok(vec![Said::official("Timeless")])
     );
 }

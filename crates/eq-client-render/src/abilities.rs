@@ -212,8 +212,9 @@ pub(crate) fn present(
     choices: Res<Choices>,
     names: Res<crate::spellbook::SpellNames>,
     mut labels: Query<(&AbilityLabel, &mut Text, &mut TextColor)>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = std::time::Instant::now();
+    let now = real.now();
     for (AbilityLabel(button), mut text, mut color) in &mut labels {
         let binding = assigned(online.world(), &choices, *button);
         let wanted = choices::caption(online.world(), &choices, &names, *button);

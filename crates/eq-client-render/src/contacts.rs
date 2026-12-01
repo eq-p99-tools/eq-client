@@ -265,17 +265,18 @@ pub(crate) fn persist(
     profile: Res<crate::profile_files::Profile>,
     mut chat: ResMut<ChatState>,
     mut files: ResMut<Files>,
+    real: crate::real_clock::RealClock,
 ) {
     let store = &mut files.0;
-    store.retry(Instant::now());
+    store.retry(real.now());
     if store.loaded && store.profile == profile.key() {
         if std::mem::take(&mut chat.contacts.changed) {
-            save(store, &chat.contacts.lists);
+            save(store, &chat.contacts.lists, real.now());
         }
         return;
     }
     if store.loaded {
-        save(store, &chat.contacts.lists);
+        save(store, &chat.contacts.lists, real.now());
     } else {
         store.open(settings.0.settings_directory.as_ref());
     }
@@ -321,19 +322,19 @@ pub(crate) fn persist(
         // character's lists happened to serialize identically. An unreadable
         // existing file is not a missing file and gets no import write.
         store.loaded_text(String::new());
-        save(store, &chat.contacts.lists);
+        save(store, &chat.contacts.lists, real.now());
     } else {
         store.loaded_text(chat.contacts.lists.text());
     }
 }
 
 /// Writes the lists to the profile's file when they changed.
-fn save(store: &mut Store, contacts: &Contacts) {
+fn save(store: &mut Store, contacts: &Contacts, now: Instant) {
     let Some(profile) = &store.profile else {
         return;
     };
     let name = crate::profile_files::exact_name(FILE, profile);
-    store.save(name, contacts.text(), Instant::now());
+    store.save(name, contacts.text(), now);
 }
 
 /// The contact lists' files, without their systems.

@@ -138,17 +138,18 @@ pub(crate) fn persist(
     settings: Res<crate::ViewerSettings>,
     profile: Res<Profile>,
     mut state: ResMut<Presentation>,
+    real: crate::real_clock::RealClock,
 ) {
     let state = state.bypass_change_detection();
-    state.store.retry(Instant::now());
+    state.store.retry(real.now());
     if state.store.loaded && state.store.profile == profile.key() {
         if state.dirty {
-            save(state);
+            save(state, real.now());
         }
         return;
     }
     if state.store.loaded {
-        save(state);
+        save(state, real.now());
     } else {
         state.store.open(settings.0.settings_directory.as_ref());
     }
@@ -167,12 +168,10 @@ fn file_name(store: &Store) -> String {
     crate::profile_files::name("map-view", SHARED, store.profile.as_ref())
 }
 
-fn save(state: &mut Presentation) {
-    state.store.save(
-        file_name(&state.store),
-        state.options.text(),
-        Instant::now(),
-    );
+fn save(state: &mut Presentation, now: Instant) {
+    state
+        .store
+        .save(file_name(&state.store), state.options.text(), now);
     state.dirty = false;
 }
 

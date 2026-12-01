@@ -435,7 +435,8 @@ fn malformed_data_stays_intact_and_name_collisions_are_rejected() {
     sets.store.open(Some(&folder.0));
     sets.follow(Some(&profile("fixture")));
     sets.panel.draft = "Travel".into();
-    sets.save_current([None; 8]).unwrap();
+    sets.save_current([None; 8], std::time::Instant::now())
+        .unwrap();
     assert!(sets.checked_name(" travel ", None).is_err());
     assert!(sets.checked_name("travel", Some("Travel")).is_ok());
     assert!(sets.checked_name(&"a".repeat(33), None).is_err());
@@ -463,7 +464,8 @@ fn exact_world_names_keep_their_own_deferred_writes() {
         // Block the rename after loading, so this profile stays dirty.
         std::fs::create_dir(folder.0.join(&name)).unwrap();
         sets.panel.draft = "Travel".into();
-        sets.save_current(gems(id)).unwrap();
+        sets.save_current(gems(id), std::time::Instant::now())
+            .unwrap();
         assert!(sets.store.pending(&name));
     }
     for (world, id) in profiles {

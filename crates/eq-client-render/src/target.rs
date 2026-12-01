@@ -145,6 +145,7 @@ pub(super) fn input(
         Res<crate::confirm::Asked>,
         Option<Res<crate::camera::MouseLook>>,
     ),
+    real: crate::real_clock::RealClock,
 ) {
     // Drain even while a question/UI owns input, so old native edges cannot
     // return after ownership changes. Unlike ButtonInput, messages retain
@@ -229,7 +230,7 @@ pub(super) fn input(
             && !mouse.just_pressed(MouseButton::Right)
             && !keys.pressed(Act::Use)
     });
-    let now = std::time::Instant::now();
+    let now = real.now();
     let local_drop = match scene.client() {
         InstalledClient::Titanium => online
             .world()
@@ -396,7 +397,7 @@ pub(super) fn input(
     } else if keys.pressed(Act::Use)
         && super::interact::by_ray(&online, &super::interact::qol(options.as_deref()))
     {
-        if let Some(chosen) = use_key(&scene, &mut online, &outbox, &mut trade) {
+        if let Some(chosen) = use_key(&scene, &mut online, &outbox, &mut trade, now) {
             proposal = Some(Some(chosen));
         }
     } else if let Some(cursor) = cursor
@@ -437,7 +438,7 @@ pub(super) fn input(
             && let Some(id) = door_clicks.release(picked_door, cursor, now)
             && let Some((_, point)) = door_point.filter(|(picked, _)| *picked == id)
         {
-            super::doors::click(id, point, &online, &outbox);
+            super::doors::click(id, point, &online, &outbox, now);
         }
         if mouse.just_pressed(MouseButton::Left) {
             door_clicks.press(picked_door, cursor, now);
@@ -519,6 +520,7 @@ fn use_key(
     online: &mut OnlineState,
     outbox: &Outbox,
     trade: &mut super::trade::TradeState,
+    now: std::time::Instant,
 ) -> Option<u16> {
     let centre = scene.centre()?;
     // 0x494ac5: the first actor on the ray, doors aside.
@@ -548,7 +550,7 @@ fn use_key(
             if let (Choice::Door(door), Some((id, point))) = (picked.choice, picked.door_point)
                 && door.id == id
             {
-                super::doors::click(id, point, online, outbox);
+                super::doors::click(id, point, online, outbox, now);
             }
             None
         }

@@ -166,8 +166,9 @@ pub(super) fn update(
     messages: Res<messages::Messages>,
     mut texts: Query<(&mut Text, &HudLabel)>,
     mut fills: Query<(&mut Node, &HudFill, &mut BackgroundColor)>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = std::time::Instant::now();
+    let now = real.now();
     let world = online.world();
     let casting = world.casting();
     for (mut text, label) in &mut texts {
@@ -176,17 +177,16 @@ pub(super) fn update(
                 || {
                     if let Some(spell) = casting.pending {
                         format!("Awaiting cast acknowledgement | {}", names.label(spell))
-                    } else if let Some((_, reason)) = casting
-                        .interrupted
-                        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(3))
-                    {
+                    } else if let Some((_, reason)) = casting.interrupted.filter(|(at, _)| {
+                        now.saturating_duration_since(*at) < std::time::Duration::from_secs(3)
+                    }) {
                         messages.interruption(reason).words.text
                     } else {
                         String::new()
                     }
                 },
                 |(spell, started, duration)| {
-                    let elapsed = started.elapsed();
+                    let elapsed = now.saturating_duration_since(started);
                     if elapsed < duration {
                         format!(
                             "Casting {} | {:.1}s",
@@ -408,8 +408,9 @@ pub(super) fn spell_details(
         &mut BackgroundColor,
     )>,
     mut labels: Query<&mut Text, With<SpellDetails>>,
+    real: crate::real_clock::RealClock,
 ) {
-    let now = std::time::Instant::now();
+    let now = real.now();
     let casting = online.world().casting();
     let held = online.world().gems();
     let mut hovered = None;
@@ -577,6 +578,7 @@ pub(super) fn press_gem(
         &crate::ViewerSettings,
     ),
     (map, options): (&super::keys::KeyMap, Option<&crate::options::OptionsState>),
+    now: std::time::Instant,
 ) -> bool {
     const BARD: u32 = 8;
     let world = online.world();
@@ -595,7 +597,7 @@ pub(super) fn press_gem(
         }),
         auto_stand: options.is_none_or(|options| options.options.allow_auto_stand),
     };
-    requests::spell(
+    requests::spell_at(
         chat,
         world,
         player,
@@ -609,6 +611,7 @@ pub(super) fn press_gem(
         },
         (messages, map),
         || super::invisibility::drop_before_cast(world, outbox, names, settings.0.installed_client),
+        now,
     )
 }
 
@@ -638,6 +641,7 @@ pub(super) fn actions(
         Option<ResMut<action_bar::ActionRequests>>,
         crate::motion::Liquid,
     ),
+    real: crate::real_clock::RealClock,
 ) {
     use super::keys::Act;
     if !online.world().connected() || online.world().is_dead() || !keys.focused() {
@@ -661,6 +665,7 @@ pub(super) fn actions(
             (&online, &outbox),
             (names, messages),
             requests.as_deref_mut(),
+            real.now(),
         );
         if let Some(said) = refusal {
             chat.refuse(said);
@@ -688,6 +693,7 @@ pub(super) fn actions(
             (&mut chat, &online, &outbox),
             (&definitions.0, &definitions.1, &definitions.2),
             (&keys.map, options.as_deref()),
+            real.now(),
         );
     }
     if let Some(hotbar::Action::Ability(ability)) = bar_action {

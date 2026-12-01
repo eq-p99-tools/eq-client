@@ -384,10 +384,11 @@ pub(crate) fn input(
     mut state: ResMut<State>,
     members: crate::clicks::Clicks<Member>,
     actions: crate::clicks::Clicks<Action>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let visible = shown.displayed(WindowId::Guild);
-    let now = Instant::now();
+    let now = real.now();
     state.advance(world, &mut asked, visible, now);
     if !visible {
         return;

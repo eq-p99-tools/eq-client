@@ -28,6 +28,7 @@ pub(in crate::script) fn report(
     collision: Option<&CollisionWorld>,
     observed: &Observed,
     camera_detached: Option<bool>,
+    now: Instant,
 ) {
     let world = online.world();
     let admission = world
@@ -85,10 +86,9 @@ pub(in crate::script) fn report(
     movement_state["settings"] = json!(observed.14.as_ref().zip(observed.9.as_ref()).map(
         |(sync, state)| {
             let wanted = eq_client_core::movement::offered_options(&state.options.qol, world);
-            sync.report(admission, wanted, Instant::now())
+            sync.report(admission, wanted, now)
         },
     ));
-    let now = Instant::now();
     movement_state["carriers"] = json!(
         world
             .carriers()
@@ -120,7 +120,7 @@ pub(in crate::script) fn report(
     movement_state["boat_control_notice"] = json!(world.boat_control_notice());
     movement_state["arrival"] = json!(world.arrival());
     movement_state["camera_detached"] = json!(camera_detached);
-    online.report_movement(label, movement_state, &observed.1);
+    online.report_movement(label, movement_state, &observed.1, now);
 }
 
 /// Serializes the controller's own last query, including a known absent floor.

@@ -567,9 +567,9 @@ fn posed(door: &Door, swing: f32, slide: Vec3) -> Transform {
 /// produce no hint or nearest-use action.
 pub(super) fn nearest(
     state: &super::online::OnlineState,
+    now: std::time::Instant,
 ) -> Option<(f32, &eq_client_core::doors::Door)> {
     let player = player_for_use(state)?;
-    let now = std::time::Instant::now();
     state
         .world()
         .doors()
@@ -619,6 +619,7 @@ pub(super) fn click(
     point: Vec3,
     state: &super::online::OnlineState,
     outbox: &crate::outbox::Outbox,
+    now: std::time::Instant,
 ) {
     let Some(player) = player_for_use(state) else {
         return;
@@ -633,10 +634,7 @@ pub(super) fn click(
             .supports_use(door_id)
             .then(|| eq_client_core::world_position(point.to_array(), 0.0)),
         GameDialect::EqMac => {
-            if doors
-                .use_distance(door_id, player.position, std::time::Instant::now())
-                .is_some()
-            {
+            if doors.use_distance(door_id, player.position, now).is_some() {
                 open(door_id, state, outbox);
             }
             return;
@@ -689,7 +687,7 @@ fn placement(door: &eq_client_core::doors::Door) -> Transform {
 #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
 pub(super) fn reconcile(
     mut commands: Commands,
-    time: Res<Time>,
+    (time, real): (Res<Time>, crate::real_clock::RealClock),
     state: Res<super::online::OnlineState>,
     models: Option<Res<Models>>,
     mut collision: Option<ResMut<super::Collision>>,
@@ -698,7 +696,7 @@ pub(super) fn reconcile(
 ) {
     hinges.0.clear();
     reach.0.clear();
-    let now = std::time::Instant::now();
+    let now = real.now();
     let generation = state.world().generation();
     let doors = state.world().doors();
     let rideable = |id: u8| doors.solidity(id).floor && doors.lifts().motion(id).is_some();

@@ -674,6 +674,7 @@ pub(super) enum Departure {
 /// Handles chat's disconnect before the rest of the frame's gameplay input.
 /// Closing a transport may send a disconnect notice; no camp or logout
 /// request is queued and the front end doesn't wait for a server reply.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(super) fn depart(
     mut commands: Commands,
     mut chat: ResMut<super::chat::ChatState>,
@@ -681,6 +682,7 @@ pub(super) fn depart(
     (mut panels, mut scene): (super::online::Panels, super::zone::Scene),
     mut typing: ResMut<super::keys::Typing>,
     mut exit: MessageWriter<AppExit>,
+    real: crate::real_clock::RealClock,
 ) {
     let Some(destination) = chat.departure else {
         return;
@@ -688,7 +690,7 @@ pub(super) fn depart(
     chat.departure = None;
     chat.forget_admission();
     front.end(None, &mut link);
-    online.disconnect(&mut panels, &mut scene, &mut commands);
+    online.disconnect(&mut panels, &mut scene, &mut commands, real.now());
 
     let has_login = front.has_login();
     front.skip_form_input = has_login;

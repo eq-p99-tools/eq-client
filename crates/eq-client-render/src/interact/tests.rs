@@ -2,6 +2,7 @@ use super::*;
 use eq_client_core::ground::{GroundObject, ObjectUpdate};
 use eq_client_core::items::ItemCommand;
 use eq_client_core::{doors::DoorCommand, stamp::Stamp, stamp::Stamped};
+use std::time::Instant;
 
 fn state() -> super::super::online::OnlineState {
     let mut state = super::super::online::OnlineState::new(true);
@@ -63,20 +64,23 @@ fn item_at(x: f32) -> ObjectUpdate {
 #[test]
 fn use_selects_whichever_of_a_door_and_an_item_is_nearer() {
     let mut state = state();
-    assert_eq!(nearest(&state), None);
+    assert_eq!(nearest(&state, Instant::now()), None);
     crate::online::testing::doors(&mut state, &door_at(6.0), std::time::Instant::now());
     crate::online::testing::objects(&mut state, &item_at(3.0));
-    assert_eq!(nearest(&state), Some(Use::Object(71)));
+    assert_eq!(nearest(&state, Instant::now()), Some(Use::Object(71)));
     crate::online::testing::objects(&mut state, &item_at(9.0));
-    assert_eq!(nearest(&state), Some(Use::Door(3, "DOOR".into())));
+    assert_eq!(
+        nearest(&state, Instant::now()),
+        Some(Use::Door(3, "DOOR".into()))
+    );
     crate::online::testing::doors(
         &mut state,
         &eq_client_core::doors::DoorUpdate::RemoveAll,
         std::time::Instant::now(),
     );
-    assert_eq!(nearest(&state), Some(Use::Object(71)));
+    assert_eq!(nearest(&state, Instant::now()), Some(Use::Object(71)));
     crate::online::testing::connect(&mut state, false);
-    assert_eq!(nearest(&state), None);
+    assert_eq!(nearest(&state, Instant::now()), None);
 }
 
 #[test]
@@ -113,7 +117,7 @@ fn carried_combines_do_not_offer_a_station_ahead_of_a_ground_item() {
         }),
     );
     crate::online::testing::objects(&mut state, &item_at(3.0));
-    assert_eq!(nearest(&state), Some(Use::Object(71)));
+    assert_eq!(nearest(&state, Instant::now()), Some(Use::Object(71)));
 }
 
 /// A policy that offers no door use exposes no door: neither
@@ -141,9 +145,9 @@ fn a_policy_without_door_use_offers_no_door() {
         }],
     );
     crate::online::testing::doors(&mut state, &door_at(3.0), std::time::Instant::now());
-    assert_eq!(nearest(&state), None);
+    assert_eq!(nearest(&state, Instant::now()), None);
     crate::online::testing::objects(&mut state, &item_at(9.0));
-    assert_eq!(nearest(&state), Some(Use::Object(71)));
+    assert_eq!(nearest(&state, Instant::now()), Some(Use::Object(71)));
 }
 
 fn eqmac_door() -> eq_client_core::doors::Door {
@@ -208,7 +212,10 @@ fn eqmac_f_queues_one_ordinary_click_without_predicting_an_open_door() {
         &eq_client_core::doors::DoorUpdate::Spawn(vec![eqmac_door()]),
         std::time::Instant::now(),
     );
-    assert_eq!(nearest(&state), Some(Use::Door(7, "DOOR".into())));
+    assert_eq!(
+        nearest(&state, Instant::now()),
+        Some(Use::Door(7, "DOOR".into()))
+    );
     let (sender, receiver) = std::sync::mpsc::sync_channel(4);
     let mut app = App::new();
     crate::keys::testing::install(&mut app);
@@ -276,7 +283,7 @@ fn eqmac_hint_and_f_ignore_special_unknown_static_moving_and_held_item_cases() {
             &eq_client_core::doors::DoorUpdate::Spawn(vec![definition]),
             std::time::Instant::now(),
         );
-        assert_eq!(nearest(&state), None);
+        assert_eq!(nearest(&state, Instant::now()), None);
     }
     let now = std::time::Instant::now();
     crate::online::testing::doors(
@@ -289,7 +296,7 @@ fn eqmac_hint_and_f_ignore_special_unknown_static_moving_and_held_item_cases() {
         &eq_client_core::doors::DoorUpdate::Move { id: 7, action: 2 },
         now,
     );
-    assert_eq!(nearest(&state), None);
+    assert_eq!(nearest(&state, Instant::now()), None);
     crate::online::testing::doors(
         &mut state,
         &eq_client_core::doors::DoorUpdate::Spawn(vec![eqmac_door()]),
@@ -299,7 +306,7 @@ fn eqmac_hint_and_f_ignore_special_unknown_static_moving_and_held_item_cases() {
         &mut state,
         eq_client_core::inventory::InventoryUpdate::Snapshot(vec![cursor_item()]),
     );
-    assert_eq!(nearest(&state), None);
+    assert_eq!(nearest(&state, Instant::now()), None);
 }
 
 /// With Use Picks Nearest on, the key takes the nearest item; with it

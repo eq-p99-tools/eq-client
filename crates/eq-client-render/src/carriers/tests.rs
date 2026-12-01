@@ -6,7 +6,11 @@ use eq_client_core::{
     movement::{Carriers, CollisionWorld},
 };
 use eq_client_core::{stamp::Stamped, targets::TargetCommand};
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 fn asset() -> ActorAsset {
     let points = vec![[-4.0, 0.0, -3.0], [0.0, 0.0, 3.0], [4.0, 0.0, -3.0]];

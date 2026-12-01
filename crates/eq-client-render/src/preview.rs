@@ -431,6 +431,7 @@ fn trade(
     news: Res<News>,
     mut online: ResMut<super::online::OnlineState>,
     mut trade: ResMut<super::trade::TradeState>,
+    real: crate::real_clock::RealClock,
 ) {
     online.open_loot(1);
     // The merchant opens as the server's answer opens it.
@@ -440,7 +441,7 @@ fn trade(
             accepted: true,
             rate: 1.0,
         })),
-        std::time::Instant::now(),
+        real.now(),
         &eq_client_core::world::NoSpells,
     );
     trade.preview("a preview rat", "Preview merchant");

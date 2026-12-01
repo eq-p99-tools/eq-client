@@ -126,6 +126,7 @@ fn a_feign_spell_landing_tells_the_session_once_and_leaves_attack_alone() {
     let (changes, ..) = apply(
         &mut state.world,
         &landing(42),
+        std::time::Instant::now(),
         &FeignFortyTwo,
         Some(&outbox),
     );
@@ -145,6 +146,7 @@ fn a_feign_spell_landing_tells_the_session_once_and_leaves_attack_alone() {
     apply(
         &mut state.world,
         &landing(43),
+        std::time::Instant::now(),
         &FeignFortyTwo,
         Some(&outbox),
     );
@@ -178,7 +180,13 @@ fn a_resumed_admission_keeps_manual_book_ownership_until_the_worker_result() {
         WorldUpdate::Connection(Link::Zoning),
         WorldUpdate::Connection(Link::Connected),
     ] {
-        apply(&mut state.world, &update, &NoSpells, Some(&outbox));
+        apply(
+            &mut state.world,
+            &update,
+            std::time::Instant::now(),
+            &NoSpells,
+            Some(&outbox),
+        );
     }
     assert_eq!(state.world().session_id(), Some(5));
     assert!(state.world().in_world());
@@ -196,7 +204,13 @@ fn a_resumed_admission_keeps_manual_book_ownership_until_the_worker_result() {
             spell_id,
             mode: 2,
         }));
-        apply(&mut state.world, &update, &NoSpells, Some(&outbox));
+        apply(
+            &mut state.world,
+            &update,
+            std::time::Instant::now(),
+            &NoSpells,
+            Some(&outbox),
+        );
         assert_eq!(state.world().gem(1), (slot != 1).then_some(42));
     }
 
@@ -207,6 +221,7 @@ fn a_resumed_admission_keeps_manual_book_ownership_until_the_worker_result() {
     apply(
         &mut state.world,
         &WorldUpdate::Game(WorldEvent::BookAction(BookActionStatus::Confirmed)),
+        std::time::Instant::now(),
         &NoSpells,
         Some(&outbox),
     );

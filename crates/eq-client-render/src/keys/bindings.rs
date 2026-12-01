@@ -2,7 +2,6 @@
 use super::{Act, Chord, KeyMap, Typing, key_name, scan_key};
 use crate::profile_files::{CharacterProfile, Store};
 use bevy::{input::keyboard::KeyboardInput, prelude::*, window::PrimaryWindow};
-use std::time::Instant;
 use std::{collections::BTreeMap, fmt::Write as _};
 
 /// A primary or alternate key cell in the Keyboard page.
@@ -194,10 +193,11 @@ pub(crate) fn persist(
     profile: Res<crate::profile_files::Profile>,
     mut bindings: ResMut<Bindings>,
     mut map: ResMut<KeyMap>,
+    real: crate::real_clock::RealClock,
 ) {
     let changed = map.is_changed();
     let state = bindings.bypass_change_detection();
-    let now = Instant::now();
+    let now = real.now();
     state.store.retry(now);
     if state.store.loaded && state.store.profile == profile.key() {
         if changed && !state.read_only {

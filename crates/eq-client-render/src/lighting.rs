@@ -516,6 +516,7 @@ pub(super) fn update(
     (eye, player, transforms): Positions,
     mut meshes: ResMut<Assets<Mesh>>,
     tuning: Option<Res<crate::rich_light::Tuning>>,
+    real: crate::real_clock::RealClock,
 ) {
     let tuning = tuning.map_or_else(crate::rich_light::Tuning::default, |tuning| *tuning);
     let world = online.world();
@@ -540,7 +541,7 @@ pub(super) fn update(
         let minute = crate::daylight::sky_minute(
             settings.0.installed_client.clock(),
             eq_client_core::zones::number(world.zone()),
-            world.game_time(std::time::Instant::now()),
+            world.game_time(real.now()),
         );
         interior_inputs(
             sky.time_type,

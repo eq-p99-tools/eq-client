@@ -243,6 +243,7 @@ pub(crate) fn tell(
     outbox: Res<crate::outbox::Outbox>,
     mut movement_sync: ResMut<MovementSync>,
     mut told: Local<Told>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let Some(session_id) = world.session_id().filter(|_| world.connected()) else {
@@ -254,7 +255,7 @@ pub(crate) fn tell(
     // which every admission starts with, so nothing is sent and input is
     // never held waiting for a choice the server type refuses.
     let movement = eq_client_core::movement::offered_options(&state.options.qol, world);
-    movement_sync.tell(world, &outbox, movement, Instant::now());
+    movement_sync.tell(world, &outbox, movement, real.now());
     let memorize_without_sitting = state.options.qol.on(Fix::MemorizeWhileStanding);
     if world.can(Capability::GameplayDepartures)
         && told.book != Some((session_id, memorize_without_sitting))

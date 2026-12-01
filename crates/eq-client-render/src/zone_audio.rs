@@ -516,6 +516,7 @@ pub(super) fn update(
     mut voices: Voices,
     mut tracks: Tracks,
     (combat, mut mp3_assets, mut spatial_sources): CombatPlayback,
+    real: crate::real_clock::RealClock,
 ) {
     let audio = &mut *audio;
     let now = time.elapsed_secs();
@@ -568,7 +569,7 @@ pub(super) fn update(
         return;
     };
     let at = file_frame(player.position);
-    let night = is_night(world.game_time(std::time::Instant::now()));
+    let night = is_night(world.game_time(real.now()));
     for (index, emitter) in loaded.emitters.iter().enumerate() {
         let unplayed = match emitter.kind {
             EmitterKind::Unknown(kind) => Some(format!("kind {kind}")),

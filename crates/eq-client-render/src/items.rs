@@ -74,8 +74,8 @@ struct PendingInspection {
 const VARIANT_UNCONFIRMED: &str = "Received item details with an unconfirmed link variant.";
 
 impl PendingInspection {
-    fn expired(&self) -> bool {
-        self.since.elapsed() > Duration::from_secs(8)
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) > Duration::from_secs(8)
     }
 }
 
@@ -86,9 +86,10 @@ impl ItemState {
         link: &ItemLink,
         online: &OnlineState,
         outbox: &Outbox,
+        now: Instant,
     ) -> Result<(), &'static str> {
         let world = online.world();
-        self.observe(world);
+        self.observe(world, now);
         let cached = world.item_observation(link.item_id);
         if let Some((revision, item)) = cached
             && self
@@ -104,7 +105,7 @@ impl ItemState {
         if self
             .pending
             .as_ref()
-            .is_some_and(|pending| !pending.expired())
+            .is_some_and(|pending| !pending.expired(now))
         {
             return Err("Wait for the current item inspection");
         }
@@ -126,7 +127,7 @@ impl ItemState {
             id: link.item_id,
             body: link.body.clone(),
             prior: cached.map(|(revision, _)| revision),
-            since: Instant::now(),
+            since: now,
         });
         self.status = "Loading item from server...";
         Ok(())
@@ -158,7 +159,7 @@ impl ItemState {
             .or_insert(Some(body));
     }
 
-    fn observe(&mut self, world: &eq_client_core::world::ClientWorld) {
+    fn observe(&mut self, world: &eq_client_core::world::ClientWorld, now: Instant) {
         let selected = self.selected();
         let Some(pending) = &mut self.pending else {
             return;
@@ -197,7 +198,7 @@ impl ItemState {
                 self.raise_on_present = true;
                 self.status = "";
             }
-        } else if waiting && pending.expired() && self.status != VARIANT_UNCONFIRMED {
+        } else if waiting && pending.expired(now) && self.status != VARIANT_UNCONFIRMED {
             // Another request can replace this one, but a late definition
             // can still arrive while this is the most recent request.
             self.status = "No item definition received. Click the link to retry.";
@@ -278,12 +279,13 @@ pub(super) fn input(
     sender: Res<Outbox>,
     escape: Res<super::escape::Escape>,
     mut state: ResMut<ItemState>,
+    real: crate::real_clock::RealClock,
 ) {
     if close.any() || *escape == super::escape::Escape::Close(super::windows::WindowId::Item) {
         state.selected = None;
         state.shown = None;
     }
-    state.observe(online.world());
+    state.observe(online.world(), real.now());
     let automatic = if !*attempted
         && settings.0.validation == Some(super::ValidationAction::InspectFirstItem)
         && online.world().connected()
@@ -312,12 +314,12 @@ pub(super) fn input(
                 Ok(()) => typing.composing = true,
                 Err(reason) => chat.refuse(reason),
             }
-        } else if let Err(reason) = state.inspect_link(&button.link, &online, &sender) {
+        } else if let Err(reason) = state.inspect_link(&button.link, &online, &sender, real.now()) {
             chat.refuse(reason);
         }
     }
     if let Some(link) = automatic.as_ref()
-        && let Err(reason) = state.inspect_link(link, &online, &sender)
+        && let Err(reason) = state.inspect_link(link, &online, &sender, real.now())
     {
         chat.refuse(reason);
     }
@@ -705,44 +707,56 @@ mod tests {
         let mut state = ItemState::default();
         let cached = link(42);
         let waiting = link(43);
-        state.inspect_link(&cached, &online, &sender).unwrap();
+        state
+            .inspect_link(&cached, &online, &sender, Instant::now())
+            .unwrap();
         receiver.try_recv().unwrap();
         testing::news(
             &mut online,
             [eq_client_core::WorldEvent::ItemDetails(item(42))],
         );
-        state.observe(online.world());
-        state.inspect_link(&waiting, &online, &sender).unwrap();
+        state.observe(online.world(), Instant::now());
+        state
+            .inspect_link(&waiting, &online, &sender, Instant::now())
+            .unwrap();
         receiver.try_recv().unwrap();
         // Closing the panel leaves its wire request outstanding.
         state.selected = None;
         state.shown = None;
-        state.inspect_link(&cached, &online, &sender).unwrap();
+        state
+            .inspect_link(&cached, &online, &sender, Instant::now())
+            .unwrap();
         assert!(receiver.try_recv().is_err());
         assert_eq!(state.inspection(), Some((42, true)));
 
         let mut variant = cached.clone();
         variant.body.replace_range(6..11, "00001");
         assert_eq!(
-            state.inspect_link(&variant, &online, &sender),
+            state.inspect_link(&variant, &online, &sender, Instant::now()),
             Err("Wait for the current item inspection")
         );
-        assert!(state.inspect_link(&link(44), &online, &sender).is_err());
+        assert!(
+            state
+                .inspect_link(&link(44), &online, &sender, Instant::now())
+                .is_err()
+        );
         assert!(receiver.try_recv().is_err());
         state.pending.as_mut().unwrap().since -= Duration::from_secs(9);
-        state.observe(online.world());
+        state.observe(online.world(), Instant::now());
         assert_eq!(state.status, "");
         testing::news(
             &mut online,
             [eq_client_core::WorldEvent::ItemDetails(item(43))],
         );
-        state.observe(online.world());
+        state.observe(online.world(), Instant::now());
         assert_eq!(state.inspection(), Some((42, true)));
         assert!(state.pending.is_none());
 
-        state.inspect_link(&variant, &online, &sender).unwrap();
+        state
+            .inspect_link(&variant, &online, &sender, Instant::now())
+            .unwrap();
         receiver.try_recv().unwrap();
-        state.observe(online.world());
+        state.observe(online.world(), Instant::now());
         assert_eq!(state.inspection(), Some((42, false)));
         assert!(state.pending.is_some());
     }
@@ -758,25 +772,35 @@ mod tests {
         let first = link(42);
         let mut other = first.clone();
         other.body.replace_range(6..11, "00001");
-        state.inspect_link(&first, &online, &sender).unwrap();
+        state
+            .inspect_link(&first, &online, &sender, Instant::now())
+            .unwrap();
         receiver.try_recv().unwrap();
         state.pending.as_mut().unwrap().since -= Duration::from_secs(9);
-        state.inspect_link(&other, &online, &sender).unwrap();
+        state
+            .inspect_link(&other, &online, &sender, Instant::now())
+            .unwrap();
         receiver.try_recv().unwrap();
         testing::news(
             &mut online,
             [eq_client_core::WorldEvent::ItemDetails(item(42))],
         );
-        state.observe(online.world());
+        state.observe(online.world(), Instant::now());
         assert!(online.world().item(42).is_some());
         assert!(state.pending.is_some());
         assert_eq!(state.inspection(), Some((42, false)));
         assert_eq!(state.status, VARIANT_UNCONFIRMED);
         assert!(!state.inspected.contains_key(&42));
-        assert!(state.inspect_link(&other, &online, &sender).is_err());
+        assert!(
+            state
+                .inspect_link(&other, &online, &sender, Instant::now())
+                .is_err()
+        );
         assert!(receiver.try_recv().is_err());
         state.pending.as_mut().unwrap().since -= Duration::from_secs(9);
-        state.inspect_link(&other, &online, &sender).unwrap();
+        state
+            .inspect_link(&other, &online, &sender, Instant::now())
+            .unwrap();
         assert!(
             matches!(receiver.try_recv(), Ok(ClientCommand::Item(Stamped { command: ItemCommand::InspectLink { link_body, .. }, .. })) if link_body == other.body)
         );

@@ -14,7 +14,6 @@ use eq_client_core::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
-    time::Instant,
 };
 
 #[derive(Clone)]
@@ -156,6 +155,7 @@ pub(super) fn reconcile(
     mut placeholders: Query<(&Placeholder, &mut Visibility)>,
     mut overheads: Query<&mut crate::names::Overhead>,
     mut roots: Query<&mut Transform, With<crate::entities::RemoteEntity>>,
+    real: crate::real_clock::RealClock,
 ) {
     let admission = state
         .world()
@@ -185,7 +185,7 @@ pub(super) fn reconcile(
         .iter()
         .map(|(placeholder, _)| placeholder.root)
         .collect();
-    let now = Instant::now();
+    let now = real.now();
     let mut remaining = BTreeSet::new();
     let mut colliders = Vec::new();
     let mut collision_ids = BTreeSet::new();

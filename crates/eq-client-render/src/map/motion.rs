@@ -71,6 +71,7 @@ pub(crate) fn sample(
     scene: Option<Res<crate::SceneInfo>>,
     players: Query<(Entity, &Transform), With<crate::Player>>,
     mut motion: ResMut<MapMotion>,
+    real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
     let current = world.connected()
@@ -90,7 +91,7 @@ pub(crate) fn sample(
                 .all(f32::is_finite)
                 .then_some((entity, position))
         });
-    motion.observe(world.session_id(), pose, Instant::now());
+    motion.observe(world.session_id(), pose, real.now());
 }
 
 /// A travel indicator follows its marker's position and clipping.
@@ -182,13 +183,14 @@ pub(crate) fn draw(
         With<Travel>,
     >,
     mut dots: Query<&mut BackgroundColor, (Without<Marker>, Without<Travel>)>,
+    real: crate::real_clock::RealClock,
 ) {
     if indicators.is_empty() {
         return;
     }
     let world = online.world();
     let dialect = crate::entities::dialect(settings.0.installed_client);
-    let now = Instant::now();
+    let now = real.now();
     let own_has_heading = motion
         .player(world)
         .is_some_and(|pose| pose.heading.is_finite());

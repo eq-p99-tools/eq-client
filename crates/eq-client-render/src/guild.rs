@@ -203,6 +203,7 @@ pub(crate) fn invitations(
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
     options: Option<Res<crate::options::OptionsState>>,
+    real: crate::real_clock::RealClock,
 ) {
     let empty = Messages::default();
     let messages = messages.as_deref().unwrap_or(&empty);
@@ -215,7 +216,7 @@ pub(crate) fn invitations(
             };
             send(&online, &outbox, &invitation.inviter, answer);
             pending.asking = None;
-        } else if since.elapsed() >= DIALOG_WAIT {
+        } else if real.now().saturating_duration_since(*since) >= DIALOG_WAIT {
             // The wait running out answers as No does ([`DIALOG_WAIT`]).
             if dialog.question() == Some(Question::GuildInvite) {
                 dialog.withdraw();
@@ -234,7 +235,7 @@ pub(crate) fn invitations(
         match handling(&invitation, online.world(), (busy, receive), messages) {
             Handling::Ask(said) => {
                 if dialog.ask(Question::GuildInvite) {
-                    pending.asking = Some((invitation, Instant::now(), said));
+                    pending.asking = Some((invitation, real.now(), said));
                 } else {
                     // The dialog asks something of the client's own: busy,
                     // as while another invitation is asked about (6.412).

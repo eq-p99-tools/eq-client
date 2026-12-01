@@ -535,12 +535,14 @@ pub(super) fn input(
         Option<Res<crate::skinned::Skinned>>,
     ),
     options: Option<Res<crate::options::OptionsState>>,
+    real: crate::real_clock::RealClock,
 ) {
     trade.follow_automatic(
         online.world(),
         options
             .as_ref()
             .is_some_and(|options| options.options.qol.on(eq_client_core::qol::Fix::AutoLoot)),
+        real.now(),
     );
     let prices = settings.0.installed_client.merchant_prices();
     if trade.prices != prices {
