@@ -100,13 +100,8 @@ fn follow(
     let Placed { body, accepted, .. } = *placed;
     let Aim { span, .. } = *aimed;
     let Aim { sampled, .. } = aimed;
-    let InputReads {
-        keys,
-        online,
-        messages,
-        ..
-    } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    let InputReads { keys, online, .. } = reads;
+    let InputWrites { controls, said, .. } = writes;
     let scripted = keys.scripted();
     // Following turns and goes by itself until a movement key moves the
     // player; it then ends, and the keys move them this sample. A stun
@@ -168,11 +163,7 @@ fn follow(
             }
             Err(end) => {
                 if let Some(following) = controls.following.take() {
-                    chat.history.push(crate::chat::system_line(follow::ended(
-                        end,
-                        following.name(),
-                        messages,
-                    )));
+                    said.push(follow::ended(end, following.name()));
                 }
                 // The program's end leaves the player running.
                 controls.choices.walking = false;

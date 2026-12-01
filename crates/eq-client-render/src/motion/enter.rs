@@ -104,11 +104,15 @@ fn keep_following(reads: &InputReads, writes: &mut InputWrites) {
     let InputReads {
         online,
         qol,
-        messages,
         spells,
         ..
     } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    let InputWrites {
+        controls,
+        said,
+        follow_asked,
+        ..
+    } = writes;
     // The program's speed-modifier routine ends following once a root
     // stops the player (R6, 0x411076); a server's move does not.
     if let Some(following) = controls.following.as_ref()
@@ -120,22 +124,18 @@ fn keep_following(reads: &InputReads, writes: &mut InputWrites) {
             )
         })
     {
-        chat.history.push(crate::chat::system_line(follow::ended(
-            follow::End::Stopped,
-            following.name(),
-            messages,
-        )));
+        said.push(follow::ended(follow::End::Stopped, following.name()));
         controls.following = None;
     }
-    if chat.follow_asked.take().is_some() {
+    if follow_asked.take().is_some() {
         let can_move = controls.granted.speed.is_some_and(|speed| speed > 0.0);
-        match follow::start(online.world(), can_move, messages) {
+        match follow::start(online.world(), can_move) {
             Ok(following) => {
-                follow::started(&following, messages, chat);
+                follow::started(&following, said);
                 controls.choices.autorun = false;
                 controls.following = Some(following);
             }
-            Err(Some(said)) => chat.history.push(crate::chat::system_line(said)),
+            Err(Some(notice)) => said.push(notice),
             Err(None) => (),
         }
     }
@@ -162,7 +162,7 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
         outbox,
         told_wait,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     match frame::entry(frame::EntryFacts::of(
@@ -202,10 +202,10 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
             }
             if let (Some(world), Some((body, _))) = (*collision, spawned.as_ref()) {
                 controls.prepare_pad(world, body.feet_offset);
-                controls.submit_pad(outbox, online.world());
+                controls.submit_pad(*outbox, online.world());
             }
             if let Some(notice) = controls.take_pad_notice() {
-                chat.history.push(crate::chat::system_line(notice));
+                said.push(notice.into());
             }
             controls.sample.held = Some(Held::Waiting);
             None
@@ -221,13 +221,12 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
         collision,
         qol,
         spawned,
-        messages,
         ..
     } = reads;
     let InputWrites {
         outbox,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     if let Some(fall) = controls.pad_landing.take()
@@ -242,10 +241,9 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
             world,
             feet,
             online.world(),
-            outbox,
+            *outbox,
             qol,
-            messages,
-            chat,
+            said,
         );
     }
 }
@@ -267,7 +265,7 @@ fn settle_movement(
     let InputWrites {
         told_wait,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     let wanted = eq_client_core::movement::offered_options(qol, online.world());
@@ -280,9 +278,7 @@ fn settle_movement(
         }
         // Say why once for this wait, including when the queue keeps retrying.
         if **told_wait != session_id {
-            chat.history.push(crate::chat::system_line(
-                "Movement paused while your movement settings are applied.",
-            ));
+            said.push("Movement paused while your movement settings are applied.".into());
             **told_wait = session_id;
         }
         controls.pause_prediction();

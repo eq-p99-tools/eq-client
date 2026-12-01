@@ -153,7 +153,7 @@ fn crouch(
             // reports no duck or stand, so the jump keeps the feign (6.600).
             controls.vertical.quiet_crouch = online.world().feign_held();
             if !controls.vertical.quiet_crouch
-                && let Err(reason) = post_posture(outbox, online.world(), Posture::Ducking)
+                && let Err(reason) = post_posture(*outbox, online.world(), Posture::Ducking)
             {
                 controls.send_failed(reason);
                 controls.sample.held = Some(Held::Refused);
@@ -254,7 +254,7 @@ fn stance(
         (physics, body.height),
     );
     let jump_posture = if launch {
-        crate::posture::jump_posture(online.world(), outbox)
+        crate::posture::jump_posture(online.world(), *outbox)
     } else {
         JumpPosture::Keep
     };

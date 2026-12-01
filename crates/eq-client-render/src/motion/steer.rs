@@ -5,8 +5,8 @@ use super::enter::Entered;
 use super::ready::Ready;
 use super::{
     Act, ActSet, Capability, Crouch, Duration, InputReads, InputWrites, Instant, Keyboard,
-    MotionInput, TOO_TIRED_TO_JUMP, Transform, Vec3, arc, boats, debug, frame, jump_too_soon,
-    key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
+    MotionInput, Notice, TOO_TIRED_TO_JUMP, Transform, Vec3, arc, boats, debug, frame,
+    jump_too_soon, key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
 };
 
 /// What a frame knows once its keys are read and its facing is turned.
@@ -139,11 +139,10 @@ fn jump(
     let InputReads {
         keys,
         online,
-        messages,
         resources,
         ..
     } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    let InputWrites { controls, said, .. } = writes;
     if swimming || shoreline_active {
         controls.vertical.jump = None;
         controls.vertical.crouch = None;
@@ -182,9 +181,10 @@ fn jump(
     }) {
         frame::Jump::None => {}
         frame::Jump::TooSoon => debug!("Jump refused: too soon after the last"),
-        frame::Jump::TooTired => chat.history.push(crate::chat::system_line(
-            messages.said_text(TOO_TIRED_TO_JUMP, "You are too tired to jump."),
-        )),
+        frame::Jump::TooTired => said.push(Notice::TextOr {
+            id: TOO_TIRED_TO_JUMP,
+            fallback: "You are too tired to jump.".into(),
+        }),
         frame::Jump::Launch => controls.vertical.jump = Some(now),
     }
     // A completed wind-up hands the jump to the normal launch path. That

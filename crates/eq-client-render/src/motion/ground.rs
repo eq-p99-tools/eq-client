@@ -217,7 +217,7 @@ impl Control {
     pub fn report(
         &mut self,
         world: &ClientWorld,
-        outbox: &crate::outbox::Outbox,
+        outbox: &dyn crate::outbox::Sender,
         _now: Instant,
     ) -> Result<Option<Instant>, crate::outbox::Refusal> {
         let Some(frame) = self.current else {
@@ -400,7 +400,7 @@ pub(super) struct Context<'a> {
     pub world: &'a CollisionWorld,
     pub body: &'a PlayerBody,
     pub drawn: &'a Transform,
-    pub outbox: &'a crate::outbox::Outbox,
+    pub outbox: &'a dyn crate::outbox::Sender,
     pub now: Instant,
     pub first_span: Duration,
     pub physics: VerticalPhysics,

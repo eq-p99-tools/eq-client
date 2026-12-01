@@ -249,7 +249,7 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
             world,
             body,
             crate::posture::on_mount(online.world(), spells.as_deref()),
-            outbox,
+            *outbox,
             now,
             Some(origin),
             Some(headroom::StandingPath {

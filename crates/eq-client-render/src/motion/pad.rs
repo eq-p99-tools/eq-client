@@ -71,7 +71,7 @@ impl Controls {
 
     pub(super) fn submit_pad(
         &mut self,
-        outbox: &crate::outbox::Outbox,
+        outbox: &dyn crate::outbox::Sender,
         world: &eq_client_core::world::ClientWorld,
     ) {
         let Some(pad) = self

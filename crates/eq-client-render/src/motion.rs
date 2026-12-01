@@ -89,6 +89,7 @@ use eq_client_assets::{
 };
 use eq_client_core::PostureCommand;
 use eq_client_core::ZoningCommand;
+use eq_client_core::chat::Notice;
 use eq_client_core::hazards::HazardCommand;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::movement::keys::{Act, ActSet, Keyboard};
@@ -2562,7 +2563,6 @@ pub(super) struct InputReads<'a> {
     /// The camera. None unless exactly one is spawned.
     viewing: Option<Viewing>,
     client: InstalledClient,
-    messages: &'a crate::hud::messages::Messages,
     /// The HUD's estimate of mana and endurance, where it has one.
     resources: Option<(u32, u32)>,
     /// The mouse's look and aim.
@@ -2602,7 +2602,6 @@ impl<'a> InputReads<'a> {
                 .map(|(body, drawn)| (*body, *drawn)),
             viewing: params.cameras.single().ok().map(Viewing::of),
             client: params.settings.0.installed_client,
-            messages: &params.messages,
             resources: params.hud.as_deref().and_then(|hud| hud.resource_estimate),
             look: params.look.as_deref().copied(),
             aim: params.aim.as_deref().copied(),
@@ -2622,16 +2621,34 @@ struct Before<'a> {
     aimed: &'a aim::Aim,
 }
 
-/// What the input system changes: the movement state, the chat it tells the
-/// player through, the outbox it sends through, and its own two memories.
+/// What the engine lends the input system to change: the movement state,
+/// the chat it tells the player through, the outbox it sends through, and
+/// its own two memories. The system hands them to its phases as
+/// [`InputWrites`], and no phase sees this.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct InputWrites<'w, 's> {
+pub(super) struct InputChanges<'w, 's> {
     outbox: ResMut<'w, crate::outbox::Outbox>,
     controls: ResMut<'w, Controls>,
     chat: ResMut<'w, crate::chat::ChatState>,
     /// The session last told to wait for its movement settings.
     told_wait: Local<'s, Option<u64>>,
     input_trace: Local<'s, melee::InputTrace>,
+}
+
+/// What a frame of the input system changes: the movement state, the lines
+/// it says, the outbox it sends through, and its own memories.
+pub(super) struct InputWrites<'a> {
+    /// A send leaves at once and answers at once.
+    outbox: &'a dyn crate::outbox::Sender,
+    controls: &'a mut Controls,
+    /// The lines the frame says in the chat, in the order it says them. The
+    /// system writes them to the chat after the last phase.
+    said: Vec<Notice>,
+    /// A `/follow` the chat took, until the frame answers it.
+    follow_asked: &'a mut Option<FollowAsked>,
+    /// The session last told to wait for its movement settings.
+    told_wait: &'a mut Option<u64>,
+    input_trace: &'a mut melee::InputTrace,
 }
 
 /// A script run that fails can no longer steer, so the autorun latch goes
@@ -2666,26 +2683,45 @@ pub(super) fn stop_autorun_after_failed_script(
 
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
-pub(super) fn input(params: InputParams, mut writes: InputWrites) {
+pub(super) fn input(params: InputParams, mut changes: InputChanges) {
     let reads = InputReads::of(&params);
-    let Some(entered) = enter::enter(&reads, &mut writes) else {
+    let chat = &mut *changes.chat;
+    let mut writes = InputWrites {
+        outbox: &*changes.outbox,
+        controls: &mut changes.controls,
+        said: Vec::new(),
+        follow_asked: &mut chat.follow_asked,
+        told_wait: &mut changes.told_wait,
+        input_trace: &mut changes.input_trace,
+    };
+    phases(&reads, &mut writes);
+    for notice in writes.said {
+        if let Some(said) = params.messages.notice(notice) {
+            chat.history.push(crate::chat::system_line(said));
+        }
+    }
+}
+
+/// One frame of the input system: its fourteen phases in order. A phase
+/// that answers None ends the frame.
+fn phases(reads: &InputReads, writes: &mut InputWrites) {
+    let Some(entered) = enter::enter(reads, writes) else {
         return;
     };
-    let Some(settled) = ready::ready(&reads, &mut writes, &entered) else {
+    let Some(settled) = ready::ready(reads, writes, &entered) else {
         return;
     };
-    let steered = steer::steer(&reads, &mut writes, &entered, &settled);
-    let Some(surface_input) = frames::frames(&reads, &mut writes, &entered, &settled, &steered)
-    else {
+    let steered = steer::steer(reads, writes, &entered, &settled);
+    let Some(surface_input) = frames::frames(reads, writes, &entered, &settled, &steered) else {
         return;
     };
-    let Some(elapsed) = gate::gate(&reads, &mut writes, &entered, &settled) else {
+    let Some(elapsed) = gate::gate(reads, writes, &entered, &settled) else {
         return;
     };
-    let Some(placed) = place::place(&reads, &mut writes, &entered, &settled) else {
+    let Some(placed) = place::place(reads, writes, &entered, &settled) else {
         return;
     };
-    let aimed = aim::aim(&reads, &mut writes, &settled, &steered, &placed, elapsed);
+    let aimed = aim::aim(reads, writes, &settled, &steered, &placed, elapsed);
     let before = Before {
         entered: &entered,
         settled: &settled,
@@ -2693,25 +2729,17 @@ pub(super) fn input(params: InputParams, mut writes: InputWrites) {
         placed: &placed,
         aimed: &aimed,
     };
-    let led = lead::lead(
-        &reads,
-        &mut writes,
-        &entered,
-        &settled,
-        &steered,
-        &placed,
-        &aimed,
-    );
-    let mut swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
-    let Some(moving) = idle::idle(&reads, &mut writes, &before, &led, &swum) else {
+    let led = lead::lead(reads, writes, &entered, &settled, &steered, &placed, &aimed);
+    let mut swum = wet::wet(reads, writes, &before, &led, surface_input);
+    let Some(moving) = idle::idle(reads, writes, &before, &led, &swum) else {
         return;
     };
-    let Some(mut launched) = launch::launch(&reads, &mut writes, &before, &swum, moving) else {
+    let Some(mut launched) = launch::launch(reads, writes, &before, &swum, moving) else {
         return;
     };
     let Some(landed) = land::land(
-        &reads,
-        &mut writes,
+        reads,
+        writes,
         &before,
         &led,
         &mut swum,
@@ -2720,20 +2748,11 @@ pub(super) fn input(params: InputParams, mut writes: InputWrites) {
     ) else {
         return;
     };
-    let Some(proposed) =
-        propose::propose(&reads, &mut writes, &before, &led, &swum, &launched, landed)
+    let Some(proposed) = propose::propose(reads, writes, &before, &led, &swum, &launched, landed)
     else {
         return;
     };
-    send::send(
-        &reads,
-        &mut writes,
-        &before,
-        &led,
-        &mut swum,
-        &launched,
-        proposed,
-    );
+    send::send(reads, writes, &before, &led, &mut swum, &launched, proposed);
 }
 
 /// How the lift the last sample stood on moved the feet since that sample.
@@ -3134,7 +3153,7 @@ pub(super) fn raised_walk(
 
 /// Asks the session to change the player's stance.
 fn post_posture(
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     world: &ClientWorld,
     posture: Posture,
 ) -> Result<(), crate::outbox::Refusal> {
@@ -3201,10 +3220,9 @@ fn observe_landing(
     collision: &CollisionWorld,
     feet: Vec3,
     world: &ClientWorld,
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     qol: &Settings,
-    messages: &crate::hud::messages::Messages,
-    chat: &mut crate::chat::ChatState,
+    said: &mut Vec<Notice>,
 ) -> Option<FallCost> {
     let reports_damage =
         qol.on(Fix::TakeEnvironmentalDamage) && world.can(Capability::EnvironmentalDamage);
@@ -3212,14 +3230,14 @@ fn observe_landing(
         debug!(fall_distance = fall.fall_distance, impact_speed = fall.impact_speed,
             carried_weight = ?world.fall_weight(), damage = cost.damage, safe_fall = cost.safe_fall, "Landing");
         if reports_damage {
-            say_fall(client, cost, world, messages, chat);
+            say_fall(client, cost, world, said);
         }
         report_fall(outbox, world, qol, cost)
     } else {
         if reports_damage {
-            chat.history.push(crate::chat::system_line(
-                "Fall damage could not be reported because carried weight is unknown.",
-            ));
+            said.push(
+                "Fall damage could not be reported because carried weight is unknown.".into(),
+            );
         }
         None
     }
@@ -3282,27 +3300,24 @@ pub(super) fn landing_cost(
 /// Says in the chat what a landing that hurt did, in the installed client's
 /// lines where its program's are read: the damage, then, on a fall the
 /// player lives through, the second line.
-fn say_fall(
-    client: InstalledClient,
-    cost: FallCost,
-    world: &ClientWorld,
-    messages: &crate::hud::messages::Messages,
-    chat: &mut crate::chat::ChatState,
-) {
+fn say_fall(client: InstalledClient, cost: FallCost, world: &ClientWorld, said: &mut Vec<Notice>) {
     let Some(falls) = client.falls().filter(|_| cost.damage > 0) else {
         return;
     };
     if let Some(line) = falls.damage_line {
-        chat.history.push(crate::chat::system_line(
-            messages.said(line, &[cost.damage.to_string()]),
-        ));
+        said.push(Notice::Line {
+            id: line,
+            arguments: vec![cost.damage.to_string()],
+        });
     }
     let survived = world
         .hit_points()
         .is_some_and(|(current, _)| i64::from(current) - i64::from(cost.damage) > -10);
     if let Some(line) = falls.survived_line.filter(|_| survived) {
-        chat.history
-            .push(crate::chat::system_line(messages.said(line, &[])));
+        said.push(Notice::Line {
+            id: line,
+            arguments: Vec::new(),
+        });
     }
 }
 
@@ -3313,7 +3328,7 @@ fn say_fall(
 /// the cost back when the session's queue has no room for it, to tell again
 /// before the next sample.
 fn report_fall(
-    outbox: &crate::outbox::Outbox,
+    outbox: &dyn crate::outbox::Sender,
     world: &ClientWorld,
     qol: &Settings,
     cost: FallCost,

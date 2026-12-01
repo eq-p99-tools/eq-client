@@ -4046,18 +4046,19 @@ fn a_held_placement_rechecks_for_a_new_landing_surface() {
     // Seed the hold using the production check with a due timestamp so
     // the next input frame can retry without a sleep in the fixture.
     let held_at = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
-    world.resource_scope(|world, mut chat: Mut<crate::chat::ChatState>| {
+    {
+        let mut said = Vec::new();
         let collision = world.resource::<Collision>().0.as_ref().unwrap();
-        assert!(check.holds(server, placed, collision, &body, &mut chat, held_at));
+        assert!(check.holds(server, placed, collision, &body, &mut said, held_at));
         assert!(check.holds(
             server,
             placed,
             collision,
             &body,
-            &mut chat,
+            &mut said,
             held_at + Duration::from_millis(500),
         ));
-    });
+    }
     world.resource_mut::<Controls>().sample.placement = check;
     world
         .resource_mut::<Collision>()

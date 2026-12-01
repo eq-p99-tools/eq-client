@@ -17,9 +17,8 @@
 //! than its turn keys; the program's frame is taken as 60 a second; and a
 //! stun holds the player, following again once it lifts, while a mouse turn
 //! is not taken until following ends.
-use crate::chat::{ChatState, Said, system_line};
-use crate::hud::messages::Messages;
 use bevy::prelude::*;
+use eq_client_core::chat::Notice;
 use eq_client_core::{SpawnKind, WorldPosition, world::ClientWorld};
 
 /// The official client's lines for following, by `eqstr_us.txt` number.
@@ -126,7 +125,7 @@ pub(super) fn moves(
 }
 
 /// The line that says following ended.
-pub(super) fn ended(end: End, name: &str, messages: &Messages) -> Said {
+pub(super) fn ended(end: End, name: &str) -> Notice {
     let (id, fallback) = match end {
         End::Died => (lines::DIED, format!("{name} has died; you stop following.")),
         End::TooFar => (
@@ -135,21 +134,22 @@ pub(super) fn ended(end: End, name: &str, messages: &Messages) -> Said {
         ),
         End::Stopped => (lines::STOPPED, format!("You stop following {name}.")),
     };
-    messages.said_or(id, &[name.to_owned()], &fallback)
+    Notice::LineOr {
+        id,
+        arguments: vec![name.to_owned()],
+        fallback: Some(fallback),
+    }
 }
 
 /// Starts following the target, as `/follow` does, or says why not. The
 /// program says nothing for no target or one that is not a player.
-pub(super) fn start(
-    world: &ClientWorld,
-    can_move: bool,
-    messages: &Messages,
-) -> Result<Following, Option<Said>> {
+pub(super) fn start(world: &ClientWorld, can_move: bool) -> Result<Following, Option<Notice>> {
     let id = world.target().selected.ok_or(None)?;
     if world.is_player(id) {
-        return Err(Some(
-            messages.said_text(lines::SELF, "You cannot follow yourself."),
-        ));
+        return Err(Some(Notice::TextOr {
+            id: lines::SELF,
+            fallback: "You cannot follow yourself.".into(),
+        }));
     }
     let spawn = world
         .spawn(id)
@@ -163,22 +163,26 @@ pub(super) fn start(
             .any(|member| member.eq_ignore_ascii_case(&name))
     });
     if !grouped {
-        return Err(Some(messages.said_text(
-            lines::NOT_GROUPED,
-            "You can only follow a member of your group.",
-        )));
+        return Err(Some(Notice::TextOr {
+            id: lines::NOT_GROUPED,
+            fallback: "You can only follow a member of your group.".into(),
+        }));
     }
     if !can_move {
-        return Err(Some(messages.said_text(lines::ROOTED, "You cannot move.")));
+        return Err(Some(Notice::TextOr {
+            id: lines::ROOTED,
+            fallback: "You cannot move.".into(),
+        }));
     }
     let standing = world
         .player()
         .and_then(|player| world.posture(player.spawn_id))
         .is_none_or(|posture| posture == eq_client_core::PostureState::Standing);
     if !standing {
-        return Err(Some(
-            messages.said_text(lines::NOT_STANDING, "You must be standing to follow."),
-        ));
+        return Err(Some(Notice::TextOr {
+            id: lines::NOT_STANDING,
+            fallback: "You must be standing to follow.".into(),
+        }));
     }
     Ok(Following {
         session_id: world.session_id(),
@@ -189,8 +193,7 @@ pub(super) fn start(
 }
 
 /// Says that following began.
-pub(super) fn started(following: &Following, messages: &Messages, chat: &mut ChatState) {
-    let name = std::slice::from_ref(&following.name);
+pub(super) fn started(following: &Following, said: &mut Vec<Notice>) {
     let fallback = [
         format!("You begin to follow {}.", following.name),
         String::new(),
@@ -199,12 +202,11 @@ pub(super) fn started(following: &Following, messages: &Messages, chat: &mut Cha
     for (id, fallback) in lines::STARTED.into_iter().zip(fallback) {
         // Only the first has words of this client's own where the
         // installation lacks the line.
-        let said = match messages.formatted(id, name) {
-            Some(text) => Said::official(text),
-            None if !fallback.is_empty() => Said::own(fallback),
-            None => continue,
-        };
-        chat.history.push(system_line(said));
+        said.push(Notice::LineOr {
+            id,
+            arguments: vec![following.name.clone()],
+            fallback: (!fallback.is_empty()).then_some(fallback),
+        });
     }
 }
 
@@ -357,15 +359,16 @@ mod tests {
 
     #[test]
     fn follow_starts_only_on_a_standing_player_with_a_group_member_targeted() {
-        let messages = Messages::default();
+        let messages = crate::hud::messages::Messages::default();
         let grouped = world(50.0, true);
-        let following = start(grouped.world(), true, &messages).expect("follows");
+        let following = start(grouped.world(), true).expect("follows");
         assert_eq!(following.name(), "Friend");
         // Not in the group, the player cannot move, or the player targeted.
         let refused = |online: &OnlineState, can_move| {
-            start(online.world(), can_move, &messages)
+            start(online.world(), can_move)
                 .err()
                 .flatten()
+                .and_then(|notice| messages.notice(notice))
                 .map(|said| said.words.text)
         };
         assert_eq!(
@@ -384,14 +387,14 @@ mod tests {
         );
         // No target says nothing.
         alone.select_target(None);
-        assert_eq!(start(alone.world(), true, &messages).err(), Some(None));
+        assert_eq!(start(alone.world(), true).err(), Some(None));
     }
 
     #[test]
     fn a_correction_or_a_servers_move_keeps_following() {
         let online = world(50.0, true);
         let mut controls = super::super::Controls {
-            following: start(online.world(), true, &Messages::default()).ok(),
+            following: start(online.world(), true).ok(),
             ..super::super::Controls::default()
         };
         controls.reset(None);
@@ -412,7 +415,7 @@ mod tests {
             speeds: (30.0, 10.0),
         };
         let mut online = world(25.0, true);
-        let mut following = start(online.world(), true, &Messages::default()).unwrap();
+        let mut following = start(online.world(), true).unwrap();
         // Standing still, they are walked to.
         let first = following.step(online.world(), &bodies, (0.1, None, now));
         assert!(first.is_ok_and(|step| step.forward && !step.run));
@@ -442,10 +445,9 @@ mod tests {
             own_height: 3.75,
             speeds: (30.0, 10.0),
         };
-        let messages = Messages::default();
         let step = |y: f32| {
             let online = world(y, true);
-            let mut following = start(online.world(), true, &messages).unwrap();
+            let mut following = start(online.world(), true).unwrap();
             following.step(online.world(), &bodies, (0.1, None, now))
         };
         // Both stand heights are 3.75: under 18.75 it stops, under 33.75
@@ -467,7 +469,7 @@ mod tests {
         assert!(super::super::arc(close.heading, north).abs() < 0.01);
         assert_eq!(step(201.0), Err(End::TooFar));
         let mut online = world(50.0, true);
-        let mut following = start(online.world(), true, &messages).unwrap();
+        let mut following = start(online.world(), true).unwrap();
         testing::spawn_entry(
             &mut online,
             5,

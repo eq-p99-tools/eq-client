@@ -465,7 +465,7 @@ fn headroom(
             world,
             body,
             crate::posture::on_mount(online.world(), spells.as_deref()),
-            outbox,
+            *outbox,
             now,
             None,
             None,

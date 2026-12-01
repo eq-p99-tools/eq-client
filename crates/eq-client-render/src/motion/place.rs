@@ -171,7 +171,7 @@ fn held_in_place(
     let Entered { client, flying, .. } = *entered;
     let Ready { now, .. } = *settled;
     let InputReads { online, .. } = reads;
-    let InputWrites { controls, chat, .. } = writes;
+    let InputWrites { controls, said, .. } = writes;
     (match client {
         InstalledClient::Titanium => true,
         // Titanium's, inferred for RoF2 (6.489).
@@ -184,7 +184,7 @@ fn held_in_place(
             accepted.position,
             world,
             body,
-            chat,
+            said,
             now,
         )
 }

@@ -26,6 +26,7 @@ pub mod movement;
 pub mod names;
 pub mod no_drop;
 pub mod options;
+pub mod outbox;
 pub mod outfit;
 pub mod pet;
 pub mod player_models;

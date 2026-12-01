@@ -117,7 +117,7 @@ fn swim(
     let InputWrites {
         outbox,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     let scripted = keys.scripted();
@@ -146,7 +146,7 @@ fn swim(
             player.position,
             world,
             body,
-            chat,
+            said,
             now,
         );
         let at_line = online
@@ -178,7 +178,7 @@ fn swim(
             frame_swim::Context {
                 world,
                 online: *online,
-                outbox,
+                outbox: *outbox,
                 now,
                 delta,
                 height: body.height,
@@ -408,7 +408,7 @@ fn ground(
                 world: walking_world.as_ref().unwrap_or(world),
                 body,
                 drawn,
-                outbox,
+                outbox: *outbox,
                 now,
                 first_span,
                 physics,

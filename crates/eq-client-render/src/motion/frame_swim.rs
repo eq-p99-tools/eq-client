@@ -186,7 +186,7 @@ impl Control {
 pub(super) struct Context<'a> {
     pub world: &'a CollisionWorld,
     pub online: super::Online<'a>,
-    pub outbox: &'a crate::outbox::Outbox,
+    pub outbox: &'a dyn crate::outbox::Sender,
     pub now: Instant,
     pub delta: Duration,
     pub height: f32,

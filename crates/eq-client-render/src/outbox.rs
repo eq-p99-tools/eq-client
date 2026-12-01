@@ -37,67 +37,9 @@ use std::{
 /// feature's command group goes out under it whole (`stamp.on(command)`).
 pub(crate) use eq_client_core::stamp::Stamp;
 
-/// Why a command did not leave.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Refusal {
-    /// There is no session to send it to: the viewer is offline.
-    Offline,
-    /// The session has not admitted the player to a zone yet.
-    NotAdmitted,
-    /// The player is between zones or the connection dropped.
-    Away,
-    /// The player is dead, awaiting their return home.
-    Dead,
-    /// HP control holds voluntary movement and posture until waking.
-    Unconscious,
-    /// The session does not let the player do this on this server.
-    Unavailable(Capability),
-    /// This provider has no complete, usable spell replay for the current zone.
-    SpellData,
-    /// A saved layout owns the spellbook until its current step settles.
-    SpellSet,
-    /// The previous local edit is still awaiting its result.
-    BookPending,
-    /// An edit may have reached the server and its result is unknown.
-    BookUnconfirmed,
-    /// The queue to the session is full.
-    Busy,
-    /// The session has ended.
-    Ended,
-    /// The locally queued drop still owns cursor custody.
-    CursorDropPending,
-}
-
-impl Refusal {
-    /// What the player reads.
-    pub(crate) const fn text(self) -> &'static str {
-        match self {
-            Self::Offline => "Not connected to a server",
-            Self::NotAdmitted => "Enter the world first",
-            Self::Away => "You can't do that right now",
-            Self::Dead => "You can't do that while dead",
-            Self::Unconscious => "You can't move while unconscious",
-            Self::Unavailable(_) => UNAVAILABLE,
-            Self::SpellData => "Spell data is not ready for casting",
-            Self::SpellSet => "Wait for the spell set to finish",
-            Self::BookPending => "Wait for the current spellbook change",
-            Self::BookUnconfirmed => {
-                "Spellbook change unconfirmed. Wait for the session or re-enter the zone."
-            }
-            Self::Busy => "Too many requests at once; try again",
-            Self::Ended => "The connection has ended",
-            Self::CursorDropPending => "Wait for the cursor drop result and received inventory",
-        }
-    }
-}
-
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.text())
-    }
-}
-
-impl std::error::Error for Refusal {}
+/// Why a command did not leave, and what the code that sends sees of the
+/// outbox.
+pub(crate) use eq_client_core::outbox::{Refusal, Sender};
 
 /// The line a window shows for a failed action of its own. A refusal from the
 /// outbox is already said in the chat, so the window shows nothing for it.
@@ -110,7 +52,7 @@ pub(crate) fn window_line(error: &anyhow::Error) -> String {
 }
 
 /// The reason a control is greyed out, and the line a refused key shows.
-pub(crate) const UNAVAILABLE: &str = "Not available on this server";
+pub(crate) use eq_client_core::outbox::UNAVAILABLE;
 
 /// The reason a skin's control this client does not have yet is greyed out,
 /// in the client's own words.
@@ -512,7 +454,7 @@ impl Outbox {
     /// Sends a command the player did not ask for, such as a setting the
     /// session must know. A refusal is not shown; the caller tries again.
     pub(crate) fn tell(&self, world: &ClientWorld, command: ClientCommand) -> bool {
-        self.try_send(world, command, false, None).is_ok()
+        (self as &dyn Sender).tell(world, command)
     }
 
     /// Stamps a command made now and sends it.
@@ -524,8 +466,7 @@ impl Outbox {
         world: &ClientWorld,
         command: impl FnOnce(Stamp) -> ClientCommand,
     ) -> Result<(), Refusal> {
-        self.try_post(world, command)
-            .inspect_err(|refusal| self.refused(*refusal))
+        (self as &dyn Sender).post(world, command)
     }
 
     /// Stamps and sends a command when the caller owns refusal feedback.
@@ -537,8 +478,7 @@ impl Outbox {
         world: &ClientWorld,
         command: impl FnOnce(Stamp) -> ClientCommand,
     ) -> Result<(), Refusal> {
-        let stamp = self.try_stamp(world)?;
-        self.try_send(world, command(stamp), false, None)
+        (self as &dyn Sender).try_post(world, command)
     }
 
     /// Checks current admission and capability without reserving queue capacity.
@@ -643,6 +583,32 @@ impl Outbox {
     /// The refusals since the last frame.
     pub(crate) fn take_refused(&self) -> Vec<Refusal> {
         std::mem::take(&mut *lock(&self.refused))
+    }
+}
+
+impl Sender for Outbox {
+    fn peek(&self, world: &ClientWorld) -> Option<Stamp> {
+        Self::peek(self, world)
+    }
+
+    fn stamp_now(&self, world: &ClientWorld) -> Result<Stamp, Refusal> {
+        self.try_stamp(world)
+    }
+
+    fn deliver(&self, world: &ClientWorld, command: ClientCommand) -> Result<(), Refusal> {
+        self.try_send(world, command, false, None)
+    }
+
+    fn refused(&self, refusal: Refusal) {
+        Self::refused(self, refusal);
+    }
+
+    fn check_command(&self, world: &ClientWorld, command: &ClientCommand) -> Result<(), Refusal> {
+        Self::check_command(self, world, command)
+    }
+
+    fn posture_allowed(&self, world: &ClientWorld, posture: eq_client_core::Posture) -> bool {
+        Self::posture_allowed(self, world, posture)
     }
 }
 

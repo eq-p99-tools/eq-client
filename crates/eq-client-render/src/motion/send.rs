@@ -475,7 +475,7 @@ fn stand(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sen
         world,
         body,
         crate::posture::on_mount(online.world(), spells.as_deref()),
-        outbox,
+        *outbox,
         now,
         Some(position),
         Some(headroom::StandingPath {
@@ -698,16 +698,11 @@ fn fall(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sent
         ..
     } = *found.before.placed;
     let world = found.launched.world(found.before.placed);
-    let InputReads {
-        online,
-        qol,
-        messages,
-        ..
-    } = reads;
+    let InputReads { online, qol, .. } = reads;
     let InputWrites {
         outbox,
         controls,
-        chat,
+        said,
         ..
     } = writes;
     let Step { position, .. } = sent.step;
@@ -725,10 +720,9 @@ fn fall(reads: &InputReads, writes: &mut InputWrites, found: &Found, sent: &Sent
             world,
             position - Vec3::Y * body.feet_offset,
             online.world(),
-            outbox,
+            *outbox,
             qol,
-            messages,
-            chat,
+            said,
         );
     }
 }

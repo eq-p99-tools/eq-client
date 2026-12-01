@@ -1,4 +1,5 @@
 //! Typed chat presentation and bounded per-tab history.
+mod notice;
 mod text;
 pub use eq_network_game::chat::{
     ChannelName, ChatAnswer, ChatCommand, ItemLink, LinkExpansion, Message, SpeakMode, Speaker,
@@ -9,6 +10,7 @@ pub use eq_network_game::{
     items::chat_link,
 };
 use jiff::civil::DateTime;
+pub use notice::Notice;
 use std::collections::{BTreeMap, VecDeque};
 pub use text::RichText;
 
