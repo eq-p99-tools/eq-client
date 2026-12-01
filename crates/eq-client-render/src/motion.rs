@@ -14,6 +14,7 @@ mod chase_turn_tests;
 mod enter;
 #[cfg(test)]
 mod latency_tests;
+mod launch;
 mod lead;
 mod ready;
 #[cfg(test)]
@@ -2458,14 +2459,29 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         &aimed,
     );
     let swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
-    let Some(idle::Moving {
-        raised,
-        physics,
-        airborne,
-    }) = idle::idle(&reads, &mut writes, &before, &led, &swum)
+    let Some(moving) = idle::idle(&reads, &mut writes, &before, &led, &swum) else {
+        return;
+    };
+    let Some(launch::Launched {
+        mut delta,
+        direction,
+        speed,
+        jump,
+        mut shore,
+        previous_airborne,
+        jump_posture,
+        stepping,
+        script_drop_blocked,
+        diagonal_heading,
+    }) = launch::launch(&reads, &mut writes, &before, &swum, moving)
     else {
         return;
     };
+    let idle::Moving {
+        raised,
+        physics,
+        airborne,
+    } = moving;
     let wet::Swum {
         rollback:
             SurfaceRollback {
@@ -2523,7 +2539,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             },
     } = placed;
     let ready::Ready {
-        focused,
         posture,
         standing,
         moves_ducked,
@@ -2574,144 +2589,13 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         .and_then(|steering| steering.orbit.as_ref());
     let MotionInput {
         mode,
-        mut speed,
-        mut direction,
+        speed: _,
+        direction: _,
         turn,
         preserve_facing,
         diagonal,
     } = moved;
-    let mut delta = wet_travel.unwrap_or(direction * speed * span);
-    let jump = controls.vertical.jump.take().is_some();
-    let crouched = controls.vertical.crouch == Some(Crouch::Over);
-    if crouched {
-        controls.vertical.crouch = None;
-    }
-    // Where the installed client crouches before a jump from standing still,
-    // that jump ducks now and goes once the crouch is over; backing up
-    // cancels it. The jump a finished crouch hands on goes as it is. A
-    // strafe-only jump counts as moving and goes at once: the read covered
-    // the forward input only (inferred, recording checklist 6.417).
-    let mut jump = match client.standing_jump_crouch().filter(|_| !crouched) {
-        Some(_) if jump && mode == MovementMode::Backward => {
-            debug!("Jump cancelled: backing up");
-            false
-        }
-        Some(crouch) if jump && direction == Vec3::ZERO && !airborne => {
-            // While a feign is held standing the crouch waits as ever but
-            // reports no duck or stand, so the jump keeps the feign (6.600).
-            controls.vertical.quiet_crouch = online.world().feign_held();
-            if !controls.vertical.quiet_crouch
-                && let Err(reason) = post_posture(outbox, online.world(), Posture::Ducking)
-            {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-                return;
-            }
-            controls.vertical.crouch = Some(Crouch::Until(now + crouch));
-            controls.sample.held = Some(Held::NoSpeed);
-            return;
-        }
-        _ => jump,
-    };
-    let previous_airborne = controls.vertical.airborne.clone();
-    let mut shore = if !placement_blocked
-        && water_enabled
-        && focused
-        && let Some((grant, sampled)) = controls.granted.speed.zip(controls.sample.last_sent)
-    {
-        let limit = if controls.sample.moving {
-            Duration::from_secs_f32(MAX_CYCLE)
-        } else {
-            Duration::from_millis(100)
-        };
-        controls.water.shoreline.plan(
-            shoreline::Body {
-                world,
-                feet,
-                height: body.height,
-                feet_offset: body.feet_offset,
-                heading: current_heading,
-                gravity: physics.gravity,
-                grant,
-            },
-            sampled,
-            limit,
-        )
-    } else {
-        None
-    };
-    let launch = frame::launches(
-        frame::LaunchFacts {
-            jump,
-            placement_blocked,
-            flying,
-            swimming,
-            shoreline: shore.is_some(),
-        },
-        controls.vertical.airborne.as_ref(),
-        world,
-        feet,
-        (physics, body.height),
-    );
-    let jump_posture = if launch {
-        crate::posture::jump_posture(online.world(), outbox)
-    } else {
-        JumpPosture::Keep
-    };
-    // Only an eligible launch can try the stand. A granted stand uses the
-    // standing shape now; a refused stand keeps the ducked shape and jump.
-    // Passive motion, including a falling body's ineligible jump press,
-    // cannot change the shape through this path.
-    let jumping_world = (jump_posture == JumpPosture::StandIfDucked)
-        .then(|| world.clone().with_collision_height(body.height));
-    let world = jumping_world.as_ref().unwrap_or(world);
-    let walking_world = carrier_walking_world(world, client, body.feet_offset, flying, swimming);
-    let world = walking_world.as_ref().unwrap_or(world);
-    // Probe the same pose and walking collision world as the actual step.
-    let script_drop_policy = keys.script_drop_policy();
-    let script_drop_refusal = frame::script_drop_refusal(
-        frame::ScriptDropFacts {
-            flying,
-            swimming,
-            placement_blocked,
-            moves: delta.with_y(0.0).length_squared() > 1e-12,
-            steers_in_air: physics.steers_in_air,
-        },
-        previous_airborne.as_ref(),
-        script_drop_policy.map(|(_, allowed)| allowed),
-        |allowed| {
-            crate::script::drops::input(
-                world,
-                online.world(),
-                client,
-                previous_airborne.as_ref(),
-                crate::script::drops::Probe {
-                    feet,
-                    delta,
-                    seconds: span,
-                    height: body.height,
-                    jump,
-                    physics,
-                },
-                allowed,
-            )
-            .map(|_| ())
-        },
-    );
-    let script_drop_blocked = script_drop_refusal.is_some();
-    if let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
-        controls.sample.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
-    }
-    if script_drop_blocked {
-        // Keep the ordinary standing sample/authority path, with no authored
-        // displacement or alternate shoreline/diagonal proposal this frame.
-        delta = Vec3::ZERO;
-        direction = Vec3::ZERO;
-        speed = 0.0;
-        jump = false;
-        shore = None;
-    }
-    let diagonal_heading = mouse_snapshot.unwrap_or(current_heading);
+    let world = stepping.as_ref().unwrap_or(world);
     // A combined input keeps one body heading and both signed component
     // budgets. Run the usual sweep on a copy before selecting that sample.
     // A slide that spends one component on the other or a ledge that needs

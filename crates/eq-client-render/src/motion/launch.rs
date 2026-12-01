@@ -1,0 +1,331 @@
+//! The input system's eleventh phase: the jump and the crouch before it,
+//! the shoreline plan, the world a step is tried in, and a script's
+//! consent to a drop.
+
+use super::aim::Aim;
+use super::enter::Entered;
+use super::idle::Moving;
+use super::place::{Carry, Placed};
+use super::ready::Ready;
+use super::wet::Swum;
+use super::{
+    AirborneController, Before, CollisionWorld, Controls, Crouch, Duration, Held, InputReads,
+    InputWrites, JumpPosture, MAX_CYCLE, MotionInput, MovementMode, Posture, Vec3, VerticalPhysics,
+    carrier_walking_world, debug, frame, post_posture, shoreline,
+};
+
+/// What a sample proposes to move by, and what it is tried in.
+pub(super) struct Launched {
+    /// The travel the sample asks for, before collision.
+    pub delta: Vec3,
+    pub direction: Vec3,
+    pub speed: f32,
+    /// The sample starts a jump.
+    pub jump: bool,
+    /// The shoreline's plan for the sample, where it has one.
+    pub shore: Option<shoreline::Proposal>,
+    /// The fall or jump under way before this sample.
+    pub previous_airborne: Option<AirborneController>,
+    pub jump_posture: JumpPosture,
+    /// The world the step is tried in where it differs from the sample's:
+    /// the standing shape of a jump out of a duck, or a carrier's walking
+    /// world.
+    pub stepping: Option<CollisionWorld>,
+    /// A script's policy refuses the drop this sample would take.
+    pub script_drop_blocked: bool,
+    /// The heading a combined input keeps.
+    pub diagonal_heading: f32,
+}
+
+/// Starts the jump or the crouch before it, plans the shoreline, picks
+/// the world the step is tried in and asks a script's consent to a drop,
+/// in the order the system always had it. None means the frame ends here,
+/// with `Controls::sample.held` saying why.
+pub(super) fn launch(
+    reads: &InputReads,
+    writes: &mut InputWrites,
+    before: &Before,
+    swum: &Swum,
+    moving: Moving,
+) -> Option<Launched> {
+    let Moving {
+        physics, airborne, ..
+    } = moving;
+    let MotionInput {
+        mut speed,
+        mut direction,
+        ..
+    } = swum.moved;
+    let Aim {
+        current_heading,
+        span,
+        mouse_snapshot,
+        ..
+    } = *before.aimed;
+    let Swum { wet_travel, .. } = *swum;
+    let mut delta = wet_travel.unwrap_or(direction * speed * span);
+    let mut jump = crouch(reads, writes, before, swum, airborne)?;
+    let InputWrites { controls, .. } = writes;
+    let previous_airborne = controls.vertical.airborne.clone();
+    let mut shore = shore(controls, before, physics);
+    let (jump_posture, stepping) = stance(reads, writes, before, physics, jump, shore.as_ref());
+    let world = stepping.as_ref().unwrap_or(before.placed.world());
+    let InputWrites { controls, .. } = writes;
+    let script_drop_blocked = consent(
+        reads,
+        controls,
+        before,
+        &Trial {
+            world,
+            physics,
+            previous_airborne: &previous_airborne,
+            delta,
+            jump,
+        },
+    );
+    if script_drop_blocked {
+        // Keep the ordinary standing sample/authority path, with no authored
+        // displacement or alternate shoreline/diagonal proposal this frame.
+        delta = Vec3::ZERO;
+        direction = Vec3::ZERO;
+        speed = 0.0;
+        jump = false;
+        shore = None;
+    }
+    let diagonal_heading = mouse_snapshot.unwrap_or(current_heading);
+    Some(Launched {
+        delta,
+        direction,
+        speed,
+        jump,
+        shore,
+        previous_airborne,
+        jump_posture,
+        stepping,
+        script_drop_blocked,
+        diagonal_heading,
+    })
+}
+
+/// Takes the jump the keys asked for. A jump from standing still ducks
+/// first where the installed client crouches before it: None there, and
+/// where its send was refused, and the frame ends.
+fn crouch(
+    reads: &InputReads,
+    writes: &mut InputWrites,
+    before: &Before,
+    swum: &Swum,
+    airborne: bool,
+) -> Option<bool> {
+    let MotionInput {
+        mode, direction, ..
+    } = swum.moved;
+    let Entered { client, .. } = *before.entered;
+    let Ready { now, .. } = *before.settled;
+    let InputReads { online, .. } = reads;
+    let InputWrites {
+        outbox, controls, ..
+    } = writes;
+    let jump = controls.vertical.jump.take().is_some();
+    let crouched = controls.vertical.crouch == Some(Crouch::Over);
+    if crouched {
+        controls.vertical.crouch = None;
+    }
+    // Where the installed client crouches before a jump from standing still,
+    // that jump ducks now and goes once the crouch is over; backing up
+    // cancels it. The jump a finished crouch hands on goes as it is. A
+    // strafe-only jump counts as moving and goes at once: the read covered
+    // the forward input only (inferred, recording checklist 6.417).
+    let jump = match client.standing_jump_crouch().filter(|_| !crouched) {
+        Some(_) if jump && mode == MovementMode::Backward => {
+            debug!("Jump cancelled: backing up");
+            false
+        }
+        Some(crouch) if jump && direction == Vec3::ZERO && !airborne => {
+            // While a feign is held standing the crouch waits as ever but
+            // reports no duck or stand, so the jump keeps the feign (6.600).
+            controls.vertical.quiet_crouch = online.world().feign_held();
+            if !controls.vertical.quiet_crouch
+                && let Err(reason) = post_posture(outbox, online.world(), Posture::Ducking)
+            {
+                controls.send_failed(reason);
+                controls.sample.held = Some(Held::Refused);
+                return None;
+            }
+            controls.vertical.crouch = Some(Crouch::Until(now + crouch));
+            controls.sample.held = Some(Held::NoSpeed);
+            return None;
+        }
+        _ => jump,
+    };
+    Some(jump)
+}
+
+/// The shoreline's plan for the sample.
+fn shore(
+    controls: &mut Controls,
+    before: &Before,
+    physics: VerticalPhysics,
+) -> Option<shoreline::Proposal> {
+    let Ready {
+        focused,
+        water_enabled,
+        ..
+    } = *before.settled;
+    let Placed {
+        body,
+        placement_blocked,
+        carry: Carry { feet, .. },
+        ..
+    } = *before.placed;
+    let Aim {
+        current_heading, ..
+    } = *before.aimed;
+    let world = before.placed.world();
+    if !placement_blocked
+        && water_enabled
+        && focused
+        && let Some((grant, sampled)) = controls.granted.speed.zip(controls.sample.last_sent)
+    {
+        let limit = if controls.sample.moving {
+            Duration::from_secs_f32(MAX_CYCLE)
+        } else {
+            Duration::from_millis(100)
+        };
+        controls.water.shoreline.plan(
+            shoreline::Body {
+                world,
+                feet,
+                height: body.height,
+                feet_offset: body.feet_offset,
+                heading: current_heading,
+                gravity: physics.gravity,
+                grant,
+            },
+            sampled,
+            limit,
+        )
+    } else {
+        None
+    }
+}
+
+/// The posture a launch takes, and the world the step is tried in where
+/// it differs from the sample's.
+fn stance(
+    reads: &InputReads,
+    writes: &mut InputWrites,
+    before: &Before,
+    physics: VerticalPhysics,
+    jump: bool,
+    shore: Option<&shoreline::Proposal>,
+) -> (JumpPosture, Option<CollisionWorld>) {
+    let Entered { client, flying, .. } = *before.entered;
+    let Ready { swimming, .. } = *before.settled;
+    let Placed {
+        body,
+        placement_blocked,
+        carry: Carry { feet, .. },
+        ..
+    } = *before.placed;
+    let world = before.placed.world();
+    let InputReads { online, .. } = reads;
+    let InputWrites {
+        outbox, controls, ..
+    } = writes;
+    let launch = frame::launches(
+        frame::LaunchFacts {
+            jump,
+            placement_blocked,
+            flying,
+            swimming,
+            shoreline: shore.is_some(),
+        },
+        controls.vertical.airborne.as_ref(),
+        world,
+        feet,
+        (physics, body.height),
+    );
+    let jump_posture = if launch {
+        crate::posture::jump_posture(online.world(), outbox)
+    } else {
+        JumpPosture::Keep
+    };
+    // Only an eligible launch can try the stand. A granted stand uses the
+    // standing shape now; a refused stand keeps the ducked shape and jump.
+    // Passive motion, including a falling body's ineligible jump press,
+    // cannot change the shape through this path.
+    let jumping_world = (jump_posture == JumpPosture::StandIfDucked)
+        .then(|| world.clone().with_collision_height(body.height));
+    let world = jumping_world.as_ref().unwrap_or(world);
+    let walking_world = carrier_walking_world(world, client, body.feet_offset, flying, swimming);
+    (jump_posture, walking_world.or(jumping_world))
+}
+
+/// The step a script's consent is asked for.
+#[derive(Clone, Copy)]
+struct Trial<'a> {
+    world: &'a CollisionWorld,
+    physics: VerticalPhysics,
+    previous_airborne: &'a Option<AirborneController>,
+    delta: Vec3,
+    jump: bool,
+}
+
+/// Whether a script's policy refuses the drop this sample would take,
+/// with the refusal kept for the script.
+fn consent(reads: &InputReads, controls: &mut Controls, before: &Before, trial: &Trial) -> bool {
+    let Trial {
+        world,
+        physics,
+        previous_airborne,
+        delta,
+        jump,
+    } = *trial;
+    let Entered { client, flying, .. } = *before.entered;
+    let Ready { now, swimming, .. } = *before.settled;
+    let Placed {
+        body,
+        placement_blocked,
+        carry: Carry { feet, .. },
+        ..
+    } = *before.placed;
+    let Aim { span, .. } = *before.aimed;
+    let InputReads { keys, online, .. } = reads;
+    // Probe the same pose and walking collision world as the actual step.
+    let script_drop_policy = keys.script_drop_policy();
+    let script_drop_refusal = frame::script_drop_refusal(
+        frame::ScriptDropFacts {
+            flying,
+            swimming,
+            placement_blocked,
+            moves: delta.with_y(0.0).length_squared() > 1e-12,
+            steers_in_air: physics.steers_in_air,
+        },
+        previous_airborne.as_ref(),
+        script_drop_policy.map(|(_, allowed)| allowed),
+        |allowed| {
+            crate::script::drops::input(
+                world,
+                online.world(),
+                client,
+                previous_airborne.as_ref(),
+                crate::script::drops::Probe {
+                    feet,
+                    delta,
+                    seconds: span,
+                    height: body.height,
+                    jump,
+                    physics,
+                },
+                allowed,
+            )
+            .map(|_| ())
+        },
+    );
+    let script_drop_blocked = script_drop_refusal.is_some();
+    if let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
+        controls.sample.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
+    }
+    script_drop_blocked
+}
