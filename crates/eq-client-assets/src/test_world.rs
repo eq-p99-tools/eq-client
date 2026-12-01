@@ -324,11 +324,16 @@ pub(crate) fn vertex_animation(name: i32, frames: u16) -> Vec<u8> {
     body
 }
 
-/// Writes an S3D archive holding `files` into `directory`.
-pub(crate) fn write_archive(directory: &Path, name: &str, files: &[(&str, Vec<u8>)]) {
+/// The bytes of an S3D archive holding `files`.
+pub(crate) fn archive(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut writer = PfsWriter::create(Cursor::new(Vec::new())).unwrap();
     for (file, bytes) in files {
         writer.insert(*file, bytes.as_slice()).unwrap();
     }
-    std::fs::write(directory.join(name), writer.finish().unwrap().into_inner()).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+/// Writes an S3D archive holding `files` into `directory`.
+pub(crate) fn write_archive(directory: &Path, name: &str, files: &[(&str, Vec<u8>)]) {
+    std::fs::write(directory.join(name), archive(files)).unwrap();
 }
