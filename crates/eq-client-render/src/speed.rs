@@ -622,7 +622,8 @@ pub(crate) fn load(
     world: &ClientWorld,
     spells: &crate::spellbook::SpellNames,
 ) -> Option<(u16, Option<u32>)> {
-    match inputs(world, spells) {
+    // Load and capacity are the same whatever a root does to the rate.
+    match inputs(world, spells, false) {
         SpeedInputState::Ready(inputs) => {
             Some((inputs.weight, Some(effective_capacity(world, inputs))))
         }
