@@ -1,5 +1,7 @@
 //! Calibrated P99 input; no movement is generated without a session grant.
 pub mod aim;
+#[cfg(test)]
+mod bench;
 pub mod boats;
 pub mod body;
 pub mod drawn;

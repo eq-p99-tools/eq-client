@@ -27,4 +27,6 @@ testing = []
 workspace = true
 
 [dev-dependencies]
+# The synthetic zone line the crossing gate's test walks into.
+eq-client-assets = { workspace = true, features = ["testing"] }
 eq-network-game.workspace = true
