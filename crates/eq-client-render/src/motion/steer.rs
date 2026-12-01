@@ -468,7 +468,7 @@ fn guidance(
     let InputReads {
         online,
         combat,
-        players,
+        spawned,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
@@ -480,7 +480,7 @@ fn guidance(
                 return None;
             }
             let player = online.world().player()?;
-            let (body, _) = players.single().ok()?;
+            let (body, _) = (*spawned)?;
             let goal_body = melee::Body {
                 position: player.position,
                 height: body.height,
@@ -539,8 +539,8 @@ fn face(
         time,
         online,
         collision,
-        players,
-        cameras,
+        spawned,
+        viewing,
         look,
         ..
     } = reads;
@@ -555,11 +555,11 @@ fn face(
     #[cfg(test)]
     let frame_turns = frame_turns && !controls.test.suppress_key_facing;
     let mut guided_script_turn = false;
-    if let (true, Some(player), Ok((_, drawn)), Ok((camera, _))) = (
+    if let (true, Some(player), Some((_, drawn)), Some((camera, _))) = (
         frame_turns || guidance.is_some(),
         online.world().player(),
-        players.single(),
-        cameras.single(),
+        *spawned,
+        *viewing,
     ) {
         let mut physical = keyboard.clone();
         physical.clear();
@@ -770,7 +770,7 @@ fn shoreline(
     let InputReads {
         keys,
         online,
-        cameras,
+        viewing,
         look,
         ..
     } = reads;
@@ -780,7 +780,7 @@ fn shoreline(
     if focused
         && !controls.choices.stun_active
         && (swimming || shoreline_active)
-        && let (Some(player), Ok((camera, _))) = (online.world().player(), cameras.single())
+        && let (Some(player), Some((camera, _))) = (online.world().player(), *viewing)
     {
         let heading = controls
             .turn
@@ -836,8 +836,8 @@ fn release(
         keys,
         online,
         collision,
-        players,
-        cameras,
+        spawned,
+        viewing,
         look,
         aim,
         ..
@@ -882,7 +882,7 @@ fn release(
         idle: online
             .world()
             .player()
-            .zip(cameras.single().ok())
+            .zip(*viewing)
             .is_some_and(|(player, (camera, _))| {
                 let intent = controls.intent(
                     keyboard,
@@ -895,7 +895,7 @@ fn release(
                 intent.direction == Vec3::ZERO && intent.turn == 0.0
             }),
         ordinary_ground: moving_world
-            .zip(players.single().ok())
+            .zip(*spawned)
             .zip(online.world().player())
             .is_some_and(|((world, (body, _)), player)| {
                 let feet = Vec3::from_array(eq_client_core::render_position(player.position))

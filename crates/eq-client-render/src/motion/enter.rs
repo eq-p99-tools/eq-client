@@ -35,10 +35,10 @@ pub(super) fn enter(reads: &InputReads, writes: &mut InputWrites) -> Option<Ente
     admit(reads, writes, trace_melee)?;
     land_from_pad(reads, writes, client);
     let InputReads {
-        online, cameras, ..
+        online, viewing, ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let detached = cameras.single().is_ok_and(|(_, free)| free);
+    let detached = viewing.is_some_and(|(_, free)| free);
     let session_id = online.world().session_id();
     controls.sample.pending = controls
         .sample
@@ -161,7 +161,7 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
     let InputReads {
         online,
         collision,
-        players,
+        spawned,
         ..
     } = reads;
     let InputWrites {
@@ -206,7 +206,7 @@ fn admit(reads: &InputReads, writes: &mut InputWrites, trace_melee: bool) -> Opt
             if trace_melee {
                 melee::held("pad_motion");
             }
-            if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
+            if let (Some(world), Some((body, _))) = (collision.0.as_ref(), *spawned) {
                 controls.prepare_pad(world, body.feet_offset);
                 controls.submit_pad(outbox, online.world());
             }
@@ -226,7 +226,7 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
         online,
         collision,
         options,
-        players,
+        spawned,
         messages,
         ..
     } = reads;
@@ -237,11 +237,8 @@ fn land_from_pad(reads: &InputReads, writes: &mut InputWrites, client: Installed
         ..
     } = writes;
     if let Some(fall) = controls.pad_landing.take()
-        && let (Some(world), Ok((body, _)), Some(player)) = (
-            collision.0.as_ref(),
-            players.single(),
-            online.world().player(),
-        )
+        && let (Some(world), Some((body, _)), Some(player)) =
+            (collision.0.as_ref(), *spawned, online.world().player())
     {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;

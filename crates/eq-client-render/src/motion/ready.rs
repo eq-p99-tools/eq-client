@@ -194,7 +194,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
     let InputReads {
         keys,
         online,
-        cameras,
+        viewing,
         look,
         aim,
         ..
@@ -216,9 +216,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
         changed: posture_changed,
         may_latch,
     } = frame::posture(posture_facts);
-    let first_person = cameras
-        .single()
-        .is_ok_and(|(camera, _)| camera.is_first_person());
+    let first_person = viewing.is_some_and(|(camera, _)| camera.is_first_person());
     if lying {
         controls.turn.facing = None;
     }
@@ -384,7 +382,7 @@ fn water(reads: &InputReads, writes: &mut InputWrites, entered: &Entered, focuse
         keys,
         online,
         collision,
-        players,
+        spawned,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
@@ -430,7 +428,7 @@ fn water(reads: &InputReads, writes: &mut InputWrites, entered: &Entered, focuse
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
     let swimming = water_enabled
         && moving_world
-            .zip(players.single().ok())
+            .zip(*spawned)
             .zip(online.world().player())
             .is_some_and(|((world, (body, _)), player)| {
                 let origin = Vec3::from_array(eq_client_core::render_position(player.position));
@@ -456,7 +454,7 @@ fn headroom(
     let InputReads {
         online,
         collision,
-        players,
+        spawned,
         spells,
         ..
     } = reads;
@@ -471,7 +469,7 @@ fn headroom(
         controls.vertical.headroom_retry = false;
         controls.vertical.headroom_refused = false;
     }
-    if let (Some(world), Ok((body, _))) = (collision.0.as_ref(), players.single()) {
+    if let (Some(world), Some((body, _))) = (collision.0.as_ref(), *spawned) {
         match controls.vertical.headroom.drive(
             client,
             online.world(),

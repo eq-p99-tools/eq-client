@@ -111,8 +111,8 @@ fn swim(
         time,
         online,
         collision,
-        players,
-        cameras,
+        spawned,
+        viewing,
         ..
     } = reads;
     let InputWrites {
@@ -124,12 +124,12 @@ fn swim(
     let map = &*keys.map;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    if let (Some(time), Some(world), Some(player), Ok((body, _)), Ok((camera, _))) = (
+    if let (Some(time), Some(world), Some(player), Some((body, _)), Some((camera, _))) = (
         time.as_deref(),
         moving_world,
         online.world().player(),
-        players.single(),
-        cameras.single(),
+        *spawned,
+        *viewing,
     ) {
         let feet = Vec3::from_array(eq_client_core::render_position(player.position))
             - Vec3::Y * body.feet_offset;
@@ -371,8 +371,8 @@ fn ground(
         time,
         online,
         collision,
-        players,
-        cameras,
+        spawned,
+        viewing,
         spells,
         ..
     } = reads;
@@ -383,12 +383,9 @@ fn ground(
     // A completed-frame producer runs before the legacy future-endpoint gates.
     // Its input sample deliberately excludes the tap buffer and press-only
     // edges: no duration is invented for a tap absent from an observed frame.
-    if let (Ok((body, drawn)), Ok((camera, _)), Some(world), Some(player)) = (
-        players.single(),
-        cameras.single(),
-        moving_world,
-        online.world().player(),
-    ) {
+    if let (Some((body, drawn)), Some((camera, _)), Some(world), Some(player)) =
+        (*spawned, *viewing, moving_world, online.world().player())
+    {
         let intent = ground_intent(reads, controls, settled, steered, player, camera);
         let eligible = ground_eligible(reads, controls, entered, settled, steered);
         #[cfg(test)]

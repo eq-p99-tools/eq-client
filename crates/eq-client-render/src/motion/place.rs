@@ -75,18 +75,15 @@ pub(super) fn place<'a>(
         online,
         collision,
         options,
-        players,
-        cameras,
+        spawned,
+        viewing,
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    let (Ok((body, drawn)), Ok((camera, _)), Some(base), Some(accepted)) = (
-        players.single(),
-        cameras.single(),
-        moving_world,
-        online.world().player(),
-    ) else {
+    let (Some((body, drawn)), Some((camera, _)), Some(base), Some(accepted)) =
+        (*spawned, *viewing, moving_world, online.world().player())
+    else {
         if trace_melee {
             melee::held("body_or_collision_unavailable");
         }

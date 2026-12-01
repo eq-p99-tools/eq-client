@@ -2339,10 +2339,10 @@ fn wet_stroke_rate(
     }
 }
 
-/// What the input system only reads. Its phases share one borrow of it, and
-/// what a phase works out may borrow from it for the rest of the frame.
+/// What the engine lends the input system for a frame. The system reads it
+/// once into [`InputReads`] before its first phase, and no phase sees it.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(super) struct InputReads<'w, 's> {
+pub(super) struct InputParams<'w, 's> {
     keys: crate::keys::Keys<'w, 's>,
     time: Option<Res<'w, Time>>,
     navigation: Res<'w, super::navigation::NavigationKeys>,
@@ -2365,6 +2365,64 @@ pub(super) struct InputReads<'w, 's> {
     aim: Option<Res<'w, MouseAim>>,
     /// The spell names a root is read by.
     spells: Option<Res<'w, crate::spellbook::SpellNames>>,
+}
+
+/// What the input system only reads: plain references, read from the
+/// engine once before the first phase. Its phases share one borrow of it,
+/// and what a phase works out may borrow from it for the rest of the frame.
+pub(super) struct InputReads<'a, 'w, 's> {
+    keys: &'a crate::keys::Keys<'w, 's>,
+    time: Option<&'a Time>,
+    navigation: &'a super::navigation::NavigationKeys,
+    online: &'a online::OnlineState,
+    collision: &'a Collision,
+    options: &'a crate::options::OptionsState,
+    /// The movement sync choice.
+    movement_sync: Option<&'a crate::options::MovementSync>,
+    /// The lifts a rider can be carried by.
+    lifts: Option<&'a crate::doors::LiftReach>,
+    combat: Option<&'a crate::combat::CombatState>,
+    asked: Option<&'a crate::confirm::Asked>,
+    /// The player's body and where it is drawn. None unless exactly one
+    /// player is spawned.
+    spawned: Option<(&'a PlayerBody, &'a Transform)>,
+    /// The orbit camera and whether it flies free of the player. None
+    /// unless exactly one camera is spawned.
+    viewing: Option<(&'a OrbitCamera, bool)>,
+    settings: &'a crate::ViewerSettings,
+    messages: &'a crate::hud::messages::Messages,
+    hud: Option<&'a crate::hud::HudState>,
+    /// The mouse's look and aim.
+    look: Option<&'a MouseLook>,
+    aim: Option<&'a MouseAim>,
+    /// The spell names a root is read by.
+    spells: Option<&'a crate::spellbook::SpellNames>,
+}
+
+impl<'a, 'w, 's> InputReads<'a, 'w, 's> {
+    /// Reads the frame from the engine.
+    fn of(params: &'a InputParams<'w, 's>) -> Self {
+        Self {
+            keys: &params.keys,
+            time: params.time.as_deref(),
+            navigation: &params.navigation,
+            online: &params.online,
+            collision: &params.collision,
+            options: &params.options,
+            movement_sync: params.movement_sync.as_deref(),
+            lifts: params.lifts.as_deref(),
+            combat: params.combat.as_deref(),
+            asked: params.asked.as_deref(),
+            spawned: params.players.single().ok(),
+            viewing: params.cameras.single().ok(),
+            settings: &params.settings,
+            messages: &params.messages,
+            hud: params.hud.as_deref(),
+            look: params.look.as_deref(),
+            aim: params.aim.as_deref(),
+            spells: params.spells.as_deref(),
+        }
+    }
 }
 
 /// What the phases of the input system that ran first found, for the ones
@@ -2422,7 +2480,8 @@ pub(super) fn stop_autorun_after_failed_script(
 
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
-pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
+pub(super) fn input(params: InputParams, mut writes: InputWrites) {
+    let reads = InputReads::of(&params);
     let Some(entered) = enter::enter(&reads, &mut writes) else {
         return;
     };

@@ -442,7 +442,7 @@ fn apply(
     let Ready {
         heading_snapshots, ..
     } = *settled;
-    let InputReads { players, .. } = reads;
+    let InputReads { spawned, .. } = reads;
     let InputWrites { controls, .. } = writes;
     let melee_orbit = steering
         .as_ref()
@@ -499,7 +499,7 @@ fn apply(
             .key_facing
             .as_ref()
             .is_some_and(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-        && let Ok((_, drawn)) = players.single()
+        && let Some((_, drawn)) = *spawned
     {
         controls.yield_key_facing(*drawn);
     }
