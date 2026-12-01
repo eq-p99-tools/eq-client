@@ -499,6 +499,46 @@ fn a_swimmer_reported_going_up_is_not_thrown_as_a_jumper_is() {
     assert_eq!((still.height, still.fall), (30.0, None));
 }
 
+#[test]
+fn a_spawn_that_falls_into_water_stops_under_the_surface() {
+    // The 12-01 two-client look: a player ran off a ledge over water and
+    // was drawn falling on through it to the bed, 12.6 under where its
+    // next report had it swimming. Water under 20 over a bed at 0: one
+    // reported falling at 40 comes down into the water and is held with
+    // its origin just under the surface, however long the next report
+    // takes.
+    let world = ramp(0.0).with_liquids(Sea);
+    let stand = 3.75;
+    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 40.0, stand, -0.5);
+    assert_eq!((drawn.height, drawn.fall), (40.0, Some(-0.5)));
+    let mut lowest = f32::MAX;
+    for _ in 0..240 {
+        let soles = glam::Vec3::Y * drawn.height;
+        drawn = super::carried_soles(&world, Some(drawn), soles, stand, FALL, 1.0 / 3.0);
+        lowest = lowest.min(drawn.height);
+    }
+    // Its origin, `stand` over its soles, is in the water, less than a
+    // frame's fall under the surface.
+    let origin = drawn.height + stand;
+    assert!(origin < 20.0 && origin > 18.0, "{origin}");
+    assert!((lowest - drawn.height).abs() < 1e-6, "{lowest} {drawn:?}");
+    // Over a dry floor the same fall lands on it.
+    let dry = ramp(0.0);
+    let mut drawn = super::reported_soles(&dry, glam::Vec3::Y * 40.0, stand, -0.5);
+    for _ in 0..240 {
+        let soles = glam::Vec3::Y * drawn.height;
+        drawn = super::carried_soles(&dry, Some(drawn), soles, stand, FALL, 1.0 / 3.0);
+    }
+    assert!(drawn.height.abs() < 1e-3, "{drawn:?}");
+    // And one wading on the bed, its origin under water, keeps to the bed.
+    let mut wading = super::reported_soles(&world, glam::Vec3::Y * 0.5, stand, 0.0);
+    for _ in 0..10 {
+        let soles = glam::Vec3::Y * wading.height;
+        wading = super::carried_soles(&world, Some(wading), soles, stand, FALL, 1.0 / 3.0);
+    }
+    assert!(wading.height.abs() < 1e-3, "{wading:?}");
+}
+
 /// Spawn 119 of the 11-01 local `EQEmu` look, carried from a report
 /// along its heading at its walk for one of its two long gaps, at 60
 /// frames a second, over the floor Live's floor run found under its

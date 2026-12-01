@@ -494,6 +494,24 @@ pub fn carried_soles(
                 fall: Some(0.0),
             };
         }
+        // A fall ends in water or lava: the program's water takes most of
+        // a vertical speed each call, so a spawn that comes down into it
+        // stops under the surface instead of going on to the bed. Drawn
+        // here as held where its origin is in the liquid and no floor
+        // lies within its stand height under it; the program's own
+        // slowing over its first calls is left out. One with such a floor
+        // under it comes down onto it and wades, as before.
+        if world
+            .liquid_at(glam::Vec3::new(soles.x, height + stand, soles.z))
+            .is_some()
+            && world.nearest_ground(from, reach, reach).is_none()
+        {
+            return DrawnSoles {
+                height,
+                spot,
+                fall: Some(0.0),
+            };
+        }
         let height = height - below;
         // Whether the program's move (0x478474) also stops the fall is
         // unread: the next step stands it on that surface either way.
