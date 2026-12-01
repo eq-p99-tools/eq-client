@@ -55,7 +55,7 @@ Each field below reads only what one of the client's windows or typed commands a
   - `item_count(pack)` and `item_count(pack, cell)` are how many are there: the stack's count, 1 for an item that doesn't stack and 0 for an empty place.
   - `is_bag(pack)` is whether the pack holds a bag, `bag_size(pack)` how many cells that bag has (0 with no bag) and `bag_open(pack)` whether its window is open.
 
-  They are unknown before the server sends the inventory and stale while it owes a correction. A number out of range stops the run.
+  They read a closed bag's cells too, which no window shows until the bag opens; clicks still need it open. They are unknown before the server sends the inventory and stale while it owes a correction. A number out of range stops the run.
 
 Nothing on screen gives a target's distance, the player's carried weight or heading, or the target's level, so no field reads them.
 
