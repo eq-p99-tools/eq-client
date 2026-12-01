@@ -736,58 +736,12 @@ impl Panels<'_> {
             "Current-admission movement worker result; no server acknowledgment implied"
         );
 
-        if self.motion.ground_result(
+        self.motion.answered(
             admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.as_deref(),
-        ) {
-            return;
-        }
-        if self.motion.floor_swim_result(
-            admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.as_deref(),
-        ) {
-            if moved.refused.is_none()
-                && let Some(transform) = drawn
-            {
-                self.motion.display_carrier_sample(
-                    crate::motion::drawn_of(&transform),
-                    moved.position,
-                    carriers,
-                );
-            }
-            return;
-        }
-        let previewed = self.motion.reconcile_preview(
-            admission_id,
-            moved.created,
-            moved.position,
-            moved.refused.is_some(),
+            moved,
+            drawn.as_ref().map(crate::motion::drawn_of),
+            carriers,
         );
-        if self.motion.moved(admission_id, moved.created) {
-            self.motion
-                .resolve_swim(admission_id, moved.created, moved.refused.is_some());
-            self.motion.resolve_surface(
-                admission_id,
-                moved.created,
-                moved.position,
-                moved.refused.is_some(),
-            );
-            self.motion
-                .resolve_carrier(moved.created, moved.refused.is_some());
-            self.motion.resolve_water_entry(moved.refused.is_some());
-            self.motion.sample.refused.clone_from(&moved.refused);
-        }
-        if !previewed && let Some(transform) = drawn {
-            self.motion.display_carrier_sample(
-                crate::motion::drawn_of(&transform),
-                moved.position,
-                carriers,
-            );
-        }
     }
 
     /// Tells each notice but those the generation's program hides by the

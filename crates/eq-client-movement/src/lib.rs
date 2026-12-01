@@ -1835,6 +1835,62 @@ impl Controls {
         true
     }
 
+    /// Takes the worker's local result for the player's move: whichever of
+    /// the ground frames, the floor swim or the pending sample it answers
+    /// settles with it, and an accepted position is shown on the carrier
+    /// the model is drawn on. `drawn` is where the model is drawn now, when
+    /// there is one.
+    pub fn answered(
+        &mut self,
+        admission_id: Option<u64>,
+        moved: &eq_client_core::world::Moved,
+        drawn: Option<Drawn>,
+        carriers: &eq_client_core::movement::Carriers,
+    ) {
+        if self.ground_result(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.as_deref(),
+        ) {
+            return;
+        }
+        if self.floor_swim_result(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.as_deref(),
+        ) {
+            if moved.refused.is_none()
+                && let Some(drawn) = drawn
+            {
+                self.display_carrier_sample(drawn, moved.position, carriers);
+            }
+            return;
+        }
+        let previewed = self.reconcile_preview(
+            admission_id,
+            moved.created,
+            moved.position,
+            moved.refused.is_some(),
+        );
+        if self.moved(admission_id, moved.created) {
+            self.resolve_swim(admission_id, moved.created, moved.refused.is_some());
+            self.resolve_surface(
+                admission_id,
+                moved.created,
+                moved.position,
+                moved.refused.is_some(),
+            );
+            self.resolve_carrier(moved.created, moved.refused.is_some());
+            self.resolve_water_entry(moved.refused.is_some());
+            self.sample.refused.clone_from(&moved.refused);
+        }
+        if !previewed && let Some(drawn) = drawn {
+            self.display_carrier_sample(drawn, moved.position, carriers);
+        }
+    }
+
     /// Takes a refusal of the move made at `created`: as a ground frame's when
     /// it is one, as the pending move's otherwise.
     pub fn refuse_move(&mut self, world: &ClientWorld, created: Instant, reason: &str) {
