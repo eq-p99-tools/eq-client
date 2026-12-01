@@ -2332,9 +2332,13 @@ pub(super) fn input(
     // The program's speed-modifier routine ends following once a root
     // stops the player (R6, 0x411076); a server's move does not.
     if let Some(following) = controls.following.as_ref()
-        && spells
-            .as_deref()
-            .is_some_and(|spells| crate::speed::rooted(online.world(), spells))
+        && spells.as_deref().is_some_and(|spells| {
+            crate::speed::rooted(
+                online.world(),
+                spells,
+                crate::speed::ignores_roots(&options.options.qol, online.world()),
+            )
+        })
     {
         chat.history.push(crate::chat::system_line(follow::ended(
             follow::End::Stopped,

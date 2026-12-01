@@ -193,6 +193,7 @@ fn dangerous_section_groups_the_existing_choices_and_run_speed() {
         Fix::GillsForDays,
         Fix::Fly,
         Fix::JesusMode,
+        Fix::IgnoreRoots,
         Fix::ExitAtOnce,
         Fix::ZoneAnywhere,
     ];
