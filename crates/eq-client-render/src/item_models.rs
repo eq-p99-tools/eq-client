@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use eq_client_assets::characters::CharacterAsset;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// A drawable item model.
 pub(super) struct Shape {
@@ -121,10 +121,7 @@ impl ItemLibrary {
         let name = key.to_owned();
         let generation = self.loads.generation();
         self.loads.request(name.clone(), move || {
-            source
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .load(&directory, &name, generation)
+            eq_client_core::locks::lock(&source).load(&directory, &name, generation)
         });
         Asset::Pending
     }

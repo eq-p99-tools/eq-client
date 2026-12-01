@@ -16,7 +16,7 @@ pub(crate) struct JoinButton;
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(super) fn join(
     online: Res<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     buttons: crate::clicks::Clicks<JoinButton>,
 ) {
     if !buttons.any() {

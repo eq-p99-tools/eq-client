@@ -314,7 +314,7 @@ fn unassisted(client: eq_client_assets::ui::InstalledClient, messages: &Messages
 pub(super) fn answers(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     messages: Option<Res<Messages>>,
     (names, settings): (
         Option<Res<super::spellbook::SpellNames>>,
@@ -439,7 +439,7 @@ fn assist_words(words: &str, world: &ClientWorld, messages: &Messages) -> Assist
 pub(super) fn assist_named(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     messages: Option<Res<Messages>>,
     (settings, options): (
         Option<Res<crate::ViewerSettings>>,

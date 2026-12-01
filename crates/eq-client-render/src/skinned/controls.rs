@@ -507,7 +507,7 @@ pub(crate) fn type_amount(
     input: Res<ButtonInput<KeyCode>>,
     (mut online, outbox): (
         ResMut<crate::online::OnlineState>,
-        Res<crate::outbox::Outbox>,
+        ResMut<crate::outbox::Outbox>,
     ),
     mut typing: ResMut<Typing>,
     mut state: ResMut<InventoryState>,

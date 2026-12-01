@@ -360,7 +360,7 @@ pub(crate) fn input(
     mut sets: ResMut<Sets>,
     (online, outbox, settings, names): (
         Res<OnlineState>,
-        Res<Outbox>,
+        ResMut<Outbox>,
         Res<crate::ViewerSettings>,
         Res<super::super::SpellNames>,
     ),

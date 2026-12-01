@@ -188,7 +188,7 @@ fn apply_layers(
     look: CreationAppearance,
 ) -> Result<(), LoadError> {
     let (mut archive, bytes) = super::open_world(asset.source())?;
-    let (_, world) = crate::parse_wld(&bytes, &asset.name)?;
+    let world = crate::parse_wld(&bytes, &asset.name)?;
     let layers: HashMap<_, Vec<_>> = world
         .materials()
         .filter_map(|material| {
@@ -288,7 +288,7 @@ fn apply_eyes(
     };
     let path = crate::archives::path(directory, stem);
     let (mut archive, bytes) = super::open_world(&path)?;
-    let (_, world) = crate::parse_wld(&bytes, stem)?;
+    let world = crate::parse_wld(&bytes, stem)?;
     let replacements: Vec<_> = world
         .materials()
         .filter_map(|m| {

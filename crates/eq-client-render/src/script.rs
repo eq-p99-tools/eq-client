@@ -1190,7 +1190,7 @@ type Services<'w> = (
 
 type Observed<'w> = (
     Res<'w, super::hud::HudState>,
-    Res<'w, crate::outbox::Outbox>,
+    ResMut<'w, crate::outbox::Outbox>,
     ResMut<'w, super::trade::TradeState>,
     Res<'w, super::combat::CombatState>,
     Res<'w, super::motion::Controls>,

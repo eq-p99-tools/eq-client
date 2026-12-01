@@ -312,10 +312,8 @@ impl SessionWorker {
             if let Err(error) = result {
                 tracing::error!("Session ended: {error:#}");
                 // A session asked to stop ends without a reason to show.
-                if !worker_cancel.is_cancelled()
-                    && let Ok(mut reason) = ended.lock()
-                {
-                    *reason = Some(player_words(&error));
+                if !worker_cancel.is_cancelled() {
+                    *eq_client_core::locks::lock(&ended) = Some(player_words(&error));
                 }
                 end_updates(sender, &closing);
             } else {
@@ -418,7 +416,7 @@ impl eq_client_render::Worker for SessionWorker {
     }
 
     fn reason(&self) -> Option<String> {
-        self.reason.lock().ok()?.clone()
+        eq_client_core::locks::lock(&self.reason).clone()
     }
 
     fn closed(&self) -> bool {

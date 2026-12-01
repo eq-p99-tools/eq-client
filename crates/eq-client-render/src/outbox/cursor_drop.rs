@@ -4,6 +4,7 @@ use eq_client_core::exchange::TradeCommand;
 use eq_client_core::food::FoodCommand;
 use eq_client_core::inventory::{InventoryCommand, InventoryDrop};
 use eq_client_core::items::ItemCommand;
+use eq_client_core::locks::lock;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
 use eq_client_core::money::CoinCommand;
@@ -33,9 +34,8 @@ pub(crate) struct DropReceipt {
 
 impl Drop for DropReceipt {
     fn drop(&mut self) {
-        if let Ok(mut pending) = self.pending.lock()
-            && pending.held.is_some_and(|(id, _)| id == self.id)
-        {
+        let mut pending = lock(&self.pending);
+        if pending.held.is_some_and(|(id, _)| id == self.id) {
             pending.held = None;
         }
     }
@@ -53,9 +53,9 @@ impl DropPublication {
     /// Publishes once after the caller has staged its local presentation.
     ///
     /// # Errors
-    /// Refuses a withdrawn reservation, poisoned lock, full or closed queue.
+    /// Refuses a withdrawn reservation, or a full or closed queue.
     pub(crate) fn publish(self) -> Result<(), Refusal> {
-        let pending = self.pending.lock().map_err(|_| Refusal::Busy)?;
+        let pending = lock(&self.pending);
         if pending.held.is_none_or(|(id, _)| id != self.id) {
             return Err(Refusal::Away);
         }
@@ -98,7 +98,7 @@ impl Outbox {
             request.map(|request| InventoryCommand::Drop(Box::new(request))),
         );
         let queue = self.check(world, &command)?.clone();
-        let mut pending = self.cursor_drop.lock().map_err(|_| Refusal::Busy)?;
+        let mut pending = lock(&self.cursor_drop);
         if pending.in_admission(world.session_id()) {
             return Err(Refusal::CursorDropPending);
         }

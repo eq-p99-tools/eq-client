@@ -22,7 +22,7 @@ pub(crate) fn input(
     clicks: crate::clicks::Clicks<TargetButton>,
     view: Res<MapView>,
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut chat: ResMut<ChatState>,
 ) {
     if !clicks.any() {

@@ -795,7 +795,7 @@ pub(crate) fn item_actions(
         Res<crate::online::OnlineState>,
         Res<crate::options::OptionsState>,
     ),
-    sender: Res<crate::outbox::Outbox>,
+    sender: ResMut<crate::outbox::Outbox>,
     mut chat: ResMut<crate::chat::ChatState>,
     mut inventory: ResMut<crate::inventory::InventoryState>,
     (spells, settings): (

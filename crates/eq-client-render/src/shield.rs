@@ -155,7 +155,7 @@ fn earlier(world: &ClientWorld, words: &str) -> Outcome {
 pub(super) fn answer(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     messages: Option<Res<Messages>>,
 ) {
     let Some(words) = chat.shield_words.take() else {

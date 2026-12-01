@@ -357,7 +357,7 @@ pub(super) fn input(
     mut keys: ParamSet<(crate::keys::Keys, ResMut<super::keys::Typing>)>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut online: ResMut<super::online::OnlineState>,
-    sender: Res<crate::outbox::Outbox>,
+    sender: ResMut<crate::outbox::Outbox>,
     (mut shown, skinned, mut trade): (
         ResMut<super::windows::Shown>,
         Res<crate::skinned::Skinned>,

@@ -10,7 +10,7 @@ pub(crate) struct Label;
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub(crate) fn presentation(
     online: Option<Res<crate::online::OnlineState>>,
-    outbox: Option<Res<crate::outbox::Outbox>>,
+    outbox: Option<ResMut<crate::outbox::Outbox>>,
     names: Res<SpellNames>,
     mut buttons: Query<(&Interaction, &mut BackgroundColor), With<ScribeCursor>>,
     mut labels: Query<(&mut Text, &mut TextColor), With<Label>>,

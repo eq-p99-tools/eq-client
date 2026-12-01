@@ -585,7 +585,7 @@ pub(super) fn update(
     mut rows: BookRows,
     (mut gems, gem_clicks): (GemChoices, crate::clicks::Clicks<GemChoice>),
     online: Option<Res<super::online::OnlineState>>,
-    outbox: Option<Res<crate::outbox::Outbox>>,
+    outbox: Option<ResMut<crate::outbox::Outbox>>,
     mut selection: ResMut<BookSelection>,
     actions: BookActions,
     real: crate::real_clock::RealClock,

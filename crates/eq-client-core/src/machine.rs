@@ -2,7 +2,7 @@
 //! machine report a session sends from its own thread. The window side
 //! refreshes the snapshot; the session only reads it, so the report never
 //! asks the windowing or graphics libraries anything off their thread.
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// The display and adapter as the window last saw them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,15 +30,12 @@ impl DisplaySnapshot {
     /// The display as last seen.
     #[must_use]
     pub fn get(&self) -> Display {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        crate::locks::lock(&self.0).clone()
     }
 
     /// Keeps `display` as the latest, where it changed.
     pub fn set(&self, display: Display) {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = crate::locks::lock(&self.0);
         if *kept != display {
             *kept = display;
         }

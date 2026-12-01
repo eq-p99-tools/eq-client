@@ -297,8 +297,8 @@ pub enum LoadError {
     /// The WLD payload could not be parsed.
     #[error("could not parse WLD data: {0}")]
     ParseWorld(String),
-    /// The zone's files stopped libeq's reader part way, on data it cannot
-    /// read; its message says where.
+    /// The zone's files stopped a reader part way, on data it cannot read;
+    /// its message says where.
     #[error("could not read zone {zone}: the zone reader stopped: {message}")]
     Unreadable {
         /// The zone's short name.
@@ -342,9 +342,7 @@ pub(crate) fn zone_name(short_name: &str) -> Result<&str, LoadError> {
 /// unreadable, or an archive, world, or texture cannot be decoded.
 pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let short_name = zone_name(short_name)?;
-    guarded(short_name, || {
-        read_zone(eq_directory, short_name, Textures::Realize)
-    })
+    read_zone(eq_directory, short_name, Textures::Realize)
 }
 
 /// Loads a zone's solids alone: its collision, its regions and its placed
@@ -357,9 +355,7 @@ pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, Loa
 /// As [`load_zone`], but for textures, which aren't read.
 pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let short_name = zone_name(short_name)?;
-    guarded(short_name, || {
-        read_zone(eq_directory, short_name, Textures::Skip)
-    })
+    read_zone(eq_directory, short_name, Textures::Skip)
 }
 
 /// Loads just the spatial regions from the classic zone archive used by the
@@ -372,11 +368,17 @@ pub fn load_zone_regions(
     short_name: &str,
 ) -> Result<regions::ZoneRegions, LoadError> {
     let short_name = zone_name(short_name)?;
-    guarded(short_name, || {
-        let (_, name, bytes) = zone_world(eq_directory, short_name)?;
-        let doc = wld_document(&bytes, &name)?;
-        regions::ZoneRegions::from_doc(&doc)
-    })
+    read_zone_regions(&mut open_zone(eq_directory, short_name)?, short_name)
+}
+
+/// The regions of the zone an open archive holds.
+fn read_zone_regions(
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    short_name: &str,
+) -> Result<regions::ZoneRegions, LoadError> {
+    let (name, bytes) = zone_world(archive, short_name)?;
+    let doc = wld_document(&bytes, &name)?;
+    regions::ZoneRegions::from_doc(&doc)
 }
 
 /// Whether a zone's read decodes its drawn geometry and textures.
@@ -386,43 +388,42 @@ enum Textures {
     Skip,
 }
 
-/// Runs a zone's read through libeq, whose parser and model view panic on
-/// some data they cannot read (a count or index past the end of a list), and
-/// turns such a panic into [`LoadError::Unreadable`] carrying its message, so
-/// a zone the reader stops on is a zone that can't be loaded, said as such,
-/// rather than a panic in the loading task.
-fn guarded<T>(
-    zone: &str,
-    read: impl FnOnce() -> Result<T, LoadError> + std::panic::UnwindSafe,
-) -> Result<T, LoadError> {
-    std::panic::catch_unwind(read).unwrap_or_else(|panic| {
-        let message = panic
-            .downcast_ref::<&str>()
-            .map(|message| (*message).to_owned())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "no message".to_owned());
-        Err(LoadError::Unreadable {
-            zone: zone.to_owned(),
-            message,
-        })
-    })
-}
-
-fn zone_world(
-    eq_directory: &Path,
-    short_name: &str,
-) -> Result<(PfsReader<File>, String, Vec<u8>), LoadError> {
+/// Opens a zone's own archive.
+fn open_zone(eq_directory: &Path, short_name: &str) -> Result<PfsReader<File>, LoadError> {
     let archive_path = archives::path(eq_directory, archives::zone(short_name));
     let file = File::open(&archive_path).map_err(|source| LoadError::OpenArchive {
         path: archive_path,
         source,
     })?;
-    let mut archive = PfsReader::open(file)?;
+    Ok(PfsReader::open(file)?)
+}
+
+/// Opens the archive of a zone's objects, or None for a zone that has none.
+fn open_zone_objects(
+    eq_directory: &Path,
+    short_name: &str,
+) -> Result<Option<PfsReader<File>>, LoadError> {
+    let archive_path = archives::path(eq_directory, &archives::zone_objects(short_name));
+    match File::open(&archive_path) {
+        Ok(file) => Ok(Some(PfsReader::open(file)?)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(LoadError::OpenArchive {
+            path: archive_path,
+            source,
+        }),
+    }
+}
+
+/// The name and bytes of the world file a zone's archive holds.
+fn zone_world(
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    short_name: &str,
+) -> Result<(String, Vec<u8>), LoadError> {
     let world_name = format!("{short_name}.wld");
     let world_bytes = archive
         .get(&world_name)?
         .ok_or_else(|| LoadError::MissingWorld(world_name.clone()))?;
-    Ok((archive, world_name, world_bytes))
+    Ok((world_name, world_bytes))
 }
 
 fn read_zone(
@@ -430,9 +431,28 @@ fn read_zone(
     short_name: &str,
     textures_read: Textures,
 ) -> Result<ZoneAsset, LoadError> {
-    let (mut archive, world_name, world_bytes) = zone_world(eq_directory, short_name)?;
-    let (doc, world) = parse_wld(&world_bytes, &world_name)?;
-    let regions = regions::ZoneRegions::from_doc(&doc)?;
+    let mut archive = open_zone(eq_directory, short_name)?;
+    let objects = || open_zone_objects(eq_directory, short_name);
+    let mut zone = read_open_zone(&mut archive, objects, short_name, textures_read)?;
+    if textures_read == Textures::Realize {
+        zone.day_ambient = lighting::day_ambient(eq_directory);
+    }
+    Ok(zone)
+}
+
+/// Reads a zone from its open archive. `objects` opens the archive of its
+/// objects, once the zone's own files are read. The day's ambient light
+/// is not in either archive and is left unset.
+fn read_open_zone<O: io::Read + io::Seek>(
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
+    objects: impl FnOnce() -> Result<Option<PfsReader<O>>, LoadError>,
+    short_name: &str,
+    textures_read: Textures,
+) -> Result<ZoneAsset, LoadError> {
+    let (world_name, world_bytes) = zone_world(archive, short_name)?;
+    let world = parse_wld(&world_bytes, &world_name)?;
+    let doc = world.doc();
+    let regions = regions::ZoneRegions::from_doc(doc)?;
     let point_lights = if textures_read == Textures::Realize {
         let supplemental = archive
             .get("lights.wld")
@@ -443,7 +463,7 @@ fn read_zone(
             .as_ref()
             .map_or_else(Vec::new, lighting::placed);
         if supplemental_lights.is_empty() {
-            lighting::placed(&doc)
+            lighting::placed(doc)
         } else {
             supplemental_lights
         }
@@ -457,23 +477,19 @@ fn read_zone(
     let mut terrain_materials = Vec::new();
 
     if textures_read == Textures::Realize {
-        // Both parses list the meshes in the file's order.
+        // The view lists the meshes in the file's order, as the document does.
         let raw = doc.fragment_iter::<libeq::wld::parser::DmSpriteDef2>();
         for (mesh, raw) in world.meshes().zip(raw) {
-            for staged in stage_mesh(&mesh, &mesh_light(raw), Some((&doc, raw))) {
+            for staged in stage_mesh(&mesh, &mesh_light(raw), Some((doc, raw)))? {
                 terrain_materials.push(authored_material(
-                    &doc,
+                    doc,
                     staged.material.as_deref(),
                     staged.material_reference,
-                    &mut archive,
+                    archive,
                     &mut textures,
                     &mut texture_indices,
                 )?);
-                primitives.push(staged.realize(
-                    &mut archive,
-                    &mut textures,
-                    &mut texture_indices,
-                )?);
+                primitives.push(staged.realize(archive, &mut textures, &mut texture_indices)?);
             }
         }
     }
@@ -482,9 +498,9 @@ fn read_zone(
         .meshes()
         .flat_map(|mesh| mesh_collision(&mesh))
         .collect();
-    let placements = load_object_placements(&mut archive)?;
+    let placements = load_object_placements(archive)?;
     let (models, objects, report) = load_object_models(
-        eq_directory,
+        objects()?,
         short_name,
         placements,
         textures_read,
@@ -497,9 +513,7 @@ fn read_zone(
         primitives,
         terrain_materials,
         point_lights,
-        day_ambient: (textures_read == Textures::Realize)
-            .then(|| lighting::day_ambient(eq_directory))
-            .flatten(),
+        day_ambient: None,
         textures,
         models,
         objects,
@@ -517,7 +531,7 @@ fn authored_material(
     doc: &libeq::wld::parser::WldDoc,
     name: Option<&str>,
     reference: Option<i32>,
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
     textures: &mut Vec<ZoneTexture>,
     texture_indices: &mut HashMap<String, usize>,
 ) -> Result<TerrainMaterial, LoadError> {
@@ -681,33 +695,38 @@ fn placement_light(
     )
 }
 
-/// Parses a WLD file into libeq's document and its model view. Building the view
-/// (`libeq::wld::load`) panics on data it cannot parse, which would end the client
-/// while zoning, so it is built only from bytes that already parsed.
-fn parse_wld(
-    bytes: &[u8],
-    name: &str,
-) -> Result<(libeq::wld::parser::WldDoc, libeq::wld::Wld), LoadError> {
-    let doc = wld_document(bytes, name)?;
-    let world =
-        libeq::wld::load(bytes).map_err(|error| LoadError::ParseWorld(error.to_string()))?;
-    Ok((doc, world))
+/// Parses a WLD file once, into libeq's model view, which holds the document
+/// it was made from ([`libeq::wld::Wld::doc`]).
+fn parse_wld(bytes: &[u8], name: &str) -> Result<libeq::wld::Wld, LoadError> {
+    wld_document(bytes, name).map(libeq::wld::Wld::from)
+}
+
+impl From<libeq::wld::WldError> for LoadError {
+    fn from(error: libeq::wld::WldError) -> Self {
+        Self::ParseWorld(error.message().to_owned())
+    }
 }
 
 fn wld_document(bytes: &[u8], name: &str) -> Result<libeq::wld::parser::WldDoc, LoadError> {
-    libeq::wld::parser::WldDoc::parse(bytes)
-        .map_err(|_| LoadError::ParseWorld(format!("{name} could not be parsed")))
+    libeq::wld::parser::WldDoc::parse(bytes).map_err(|errors| {
+        // The reader's first reason, in its words.
+        let reason = errors
+            .first()
+            .map_or_else(String::new, |error| format!(": {error}"));
+        LoadError::ParseWorld(format!("{name} could not be parsed{reason}"))
+    })
 }
 
 fn load_object_placements(
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
 ) -> Result<Vec<ObjectPlacement>, LoadError> {
     let Some(bytes) = archive.get("objects.wld")? else {
         return Ok(Vec::new());
     };
-    let (doc, world) = parse_wld(&bytes, "objects.wld")?;
+    let world = parse_wld(&bytes, "objects.wld")?;
+    let doc = world.doc();
 
-    // Both parses list the placements in the file's order.
+    // The view lists the placements in the file's order, as the document does.
     let actors = doc.fragment_iter::<libeq::wld::parser::Actor>();
     Ok(world
         .objects()
@@ -723,7 +742,7 @@ fn load_object_placements(
                 translation: render([x, y, z]),
                 rotation: placement_rotation([rotation_x, rotation_y, rotation_z]),
                 scale: [uniform_scale; 3],
-                light: placement_light(&doc, actor),
+                light: placement_light(doc, actor),
             })
         })
         .collect())
@@ -741,37 +760,27 @@ struct ObjectReport {
 }
 
 /// The zone's object models and the placements that use them, and what the
-/// archive couldn't place.
+/// archive couldn't place. A zone with no archive of objects places none.
 fn load_object_models(
-    eq_directory: &Path,
+    archive: Option<PfsReader<impl io::Read + io::Seek>>,
     short_name: &str,
     placements: Vec<ObjectPlacement>,
     textures_read: Textures,
     (textures, texture_indices): (&mut Vec<ZoneTexture>, &mut HashMap<String, usize>),
 ) -> Result<(Vec<ZoneModel>, Vec<ZoneObject>, ObjectReport), LoadError> {
-    let archive_path = archives::path(eq_directory, &archives::zone_objects(short_name));
-    let file = match File::open(&archive_path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let report = ObjectReport {
-                unplaced: placements.len(),
-                ..ObjectReport::default()
-            };
-            return Ok((Vec::new(), Vec::new(), report));
-        }
-        Err(source) => {
-            return Err(LoadError::OpenArchive {
-                path: archive_path,
-                source,
-            });
-        }
+    let Some(mut archive) = archive else {
+        let report = ObjectReport {
+            unplaced: placements.len(),
+            ..ObjectReport::default()
+        };
+        return Ok((Vec::new(), Vec::new(), report));
     };
-    let mut archive = PfsReader::open(file)?;
     let world_name = format!("{short_name}_obj.wld");
     let world_bytes = archive
         .get(&world_name)?
         .ok_or_else(|| LoadError::MissingWorld(world_name.clone()))?;
-    let (doc, world) = parse_wld(&world_bytes, &world_name)?;
+    let world = parse_wld(&world_bytes, &world_name)?;
+    let doc = world.doc();
 
     let mut models = Vec::new();
     let mut model_indices = HashMap::new();
@@ -782,11 +791,11 @@ fn load_object_models(
             continue;
         };
         // Object models carry no light of their own: their placements do.
-        let raw = actor_mesh(&doc, actor);
-        let staged = stage_mesh(&mesh, &[], raw.map(|raw| (&doc, raw)));
+        let raw = actor_mesh(doc, actor);
+        let staged = stage_mesh(&mesh, &[], raw.map(|raw| (doc, raw)))?;
         let vertex_count = mesh.positions().len();
         let Some(realized) = realize_object(
-            &doc,
+            doc,
             staged,
             textures_read,
             &mut archive,
@@ -811,7 +820,7 @@ fn load_object_models(
     // Objects built on a skeleton (trees, torches), stood in their rest
     // pose. The official client animates them; drawing them still is
     // inferred as a first step, item 6.283.
-    let meshes = ObjectMeshes::new(&doc, &world);
+    let meshes = ObjectMeshes::new(&world);
     for actor in doc.fragment_iter::<libeq::wld::parser::ActorDef>() {
         let Some(name) = doc.get_string(actor.name_reference) else {
             continue;
@@ -819,12 +828,12 @@ fn load_object_models(
         if model_indices.contains_key(name) {
             continue;
         }
-        let Some(posed) = posed_hierarchy(&doc, &meshes, actor) else {
+        let Some(posed) = posed_hierarchy(doc, &meshes, actor)? else {
             continue;
         };
         report.skins_skipped += posed.skins_skipped;
         let Some(realized) = realize_object(
-            &doc,
+            doc,
             posed.staged,
             textures_read,
             &mut archive,
@@ -893,7 +902,7 @@ fn realize_object(
     doc: &libeq::wld::parser::WldDoc,
     staged: Vec<StagedPrimitive>,
     textures_read: Textures,
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
     textures: &mut Vec<ZoneTexture>,
     texture_indices: &mut HashMap<String, usize>,
 ) -> Result<Option<RealizedObject>, LoadError> {
@@ -954,11 +963,12 @@ struct ObjectMeshes<'a> {
 }
 
 impl<'a> ObjectMeshes<'a> {
-    /// The meshes of `world`, a second parse of the same file as `doc`;
-    /// both list their meshes in the file's order.
-    fn new(doc: &libeq::wld::parser::WldDoc, world: &'a libeq::wld::Wld) -> Self {
+    /// The meshes of `world`, which lists them in the order its document
+    /// holds their fragments.
+    fn new(world: &'a libeq::wld::Wld) -> Self {
         Self {
-            order: doc
+            order: world
+                .doc()
                 .fragment_iter::<libeq::wld::parser::DmSpriteDef2>()
                 .enumerate()
                 .map(|(index, raw)| (std::ptr::from_ref(raw), index))
@@ -967,7 +977,7 @@ impl<'a> ObjectMeshes<'a> {
         }
     }
 
-    /// The mesh that is this fragment of `doc`.
+    /// The mesh that is this fragment of the world's document.
     fn of(&self, raw: &libeq::wld::parser::DmSpriteDef2) -> Option<&libeq::wld::Mesh<'a>> {
         self.meshes.get(*self.order.get(&std::ptr::from_ref(raw))?)
     }
@@ -1028,11 +1038,18 @@ fn posed_hierarchy(
     doc: &libeq::wld::parser::WldDoc,
     meshes: &ObjectMeshes<'_>,
     actor: &libeq::wld::parser::ActorDef,
-) -> Option<PosedHierarchy> {
+) -> Result<Option<PosedHierarchy>, LoadError> {
     use libeq::wld::parser::HierarchicalSprite;
-    let sprite: &HierarchicalSprite = skeleton::fragment(doc, *actor.fragment_references.first()?)?;
-    let definition = doc.get(&sprite.reference)?;
-    let bones = skeleton::Skeleton::read(doc, definition).ok()?;
+    let definition = actor.fragment_references.first().and_then(|reference| {
+        let sprite: &HierarchicalSprite = skeleton::fragment(doc, *reference)?;
+        doc.get(&sprite.reference)
+    });
+    let Some(definition) = definition else {
+        return Ok(None);
+    };
+    let Ok(bones) = skeleton::Skeleton::read(doc, definition) else {
+        return Ok(None);
+    };
     // Bones act in WLD space; libeq's vectors have Y and Z swapped.
     let swap = Mat4::from_mat3(LIBEQ_AXES);
     let joints: Vec<Mat4> = bones
@@ -1040,7 +1057,7 @@ fn posed_hierarchy(
         .into_iter()
         .map(|bone| swap * bone * swap)
         .collect();
-    Some(pose_hierarchy(doc, meshes, definition, &joints))
+    pose_hierarchy(doc, meshes, definition, &joints).map(Some)
 }
 
 /// Poses a skeleton's meshes and skins with these joints, which act on
@@ -1050,7 +1067,7 @@ fn pose_hierarchy(
     meshes: &ObjectMeshes<'_>,
     definition: &libeq::wld::parser::HierarchicalSpriteDef,
     joints: &[Mat4],
-) -> PosedHierarchy {
+) -> Result<PosedHierarchy, LoadError> {
     use libeq::wld::parser::DmSprite;
     let mesh_of = |reference: u32| {
         let sprite: &DmSprite = skeleton::fragment(doc, reference)?;
@@ -1062,7 +1079,7 @@ fn pose_hierarchy(
     let mut pose = |mesh: &libeq::wld::Mesh<'_>,
                     raw: &libeq::wld::parser::DmSpriteDef2,
                     joint_of: &dyn Fn(usize) -> Mat4| {
-        let mut staged = stage_mesh(mesh, &[], Some((doc, raw)));
+        let mut staged = stage_mesh(mesh, &[], Some((doc, raw)))?;
         for primitive in &mut staged {
             for (index, (position, normal)) in primitive
                 .positions
@@ -1096,6 +1113,7 @@ fn pose_hierarchy(
             indices: object_solid_faces(mesh),
             no_hit: no_hit(raw),
         });
+        Ok::<(), LoadError>(())
     };
     for (index, dag) in definition.dags.iter().enumerate() {
         if dag.mesh_or_sprite_reference == 0 {
@@ -1103,7 +1121,7 @@ fn pose_hierarchy(
         }
         if let Some((mesh, raw)) = mesh_of(dag.mesh_or_sprite_reference) {
             let joint = joints[index];
-            pose(mesh, raw, &|_| joint);
+            pose(mesh, raw, &|_| joint)?;
         }
     }
     let mut skipped = 0;
@@ -1125,17 +1143,17 @@ fn pose_hierarchy(
             skipped += 1;
             continue;
         }
-        pose(mesh, raw, &|vertex| joints[owners[vertex]]);
+        pose(mesh, raw, &|vertex| joints[owners[vertex]])?;
     }
     let (by_material, collision, no_hit_collision) = merge_posed(posed);
     let skins_skipped = skipped;
-    PosedHierarchy {
+    Ok(PosedHierarchy {
         staged: by_material,
         collision,
         no_hit_collision,
         skins_skipped,
         radius: authored_radius(definition.bounding_radius),
-    }
+    })
 }
 /// A drawable mesh primitive whose texture is named but not yet decoded, so
 /// geometry can be read up front and textures only when a model is used.
@@ -1176,7 +1194,7 @@ impl StagedPrimitive {
     /// primitive in the renderer's frame.
     fn realize(
         self,
-        archive: &mut PfsReader<File>,
+        archive: &mut PfsReader<impl io::Read + io::Seek>,
         textures: &mut Vec<ZoneTexture>,
         texture_indices: &mut HashMap<String, usize>,
     ) -> Result<ZonePrimitive, LoadError> {
@@ -1228,7 +1246,8 @@ fn placement_rotation(degrees: [f32; 3]) -> [f32; 4] {
 
 /// Reads a mesh's drawable primitives, positioned at the mesh's center.
 /// A mesh's primitives, each over all of the mesh's vertices, with `light`
-/// (one per vertex, or empty) for each.
+/// (one per vertex, or empty) for each. An error when the mesh names faces
+/// or a material its file does not hold.
 fn stage_mesh(
     mesh: &libeq::wld::Mesh<'_>,
     light: &[[u8; 4]],
@@ -1236,10 +1255,10 @@ fn stage_mesh(
         &libeq::wld::parser::WldDoc,
         &libeq::wld::parser::DmSpriteDef2,
     )>,
-) -> Vec<StagedPrimitive> {
+) -> Result<Vec<StagedPrimitive>, LoadError> {
     let center = mesh.center();
     let mut primitives = Vec::new();
-    for primitive in mesh.primitives() {
+    for primitive in mesh.try_primitives()? {
         let material_reference = source.and_then(|(doc, raw)| {
             let (_, material) = raw.face_material_groups.get(primitive.index())?;
             let palette = doc.get(&raw.material_list_ref)?;
@@ -1247,7 +1266,7 @@ fn stage_mesh(
             Some(i32::from_le_bytes(reference.to_bytes().try_into().ok()?))
         });
         let (material_mode, texture, name) = {
-            let material = primitive.material();
+            let material = primitive.try_material()?;
             let Some(material_mode) = material_mode(*material.render_method()) else {
                 continue;
             };
@@ -1283,7 +1302,7 @@ fn stage_mesh(
             light: light.to_vec(),
         });
     }
-    primitives
+    Ok(primitives)
 }
 
 /// Resolves a static actor's exact mesh through its fragment graph.
@@ -1447,7 +1466,7 @@ fn nonzero_scale(value: f32) -> f32 {
 /// up, and Luclin's own `.dds` textures likewise. So any DDS content is
 /// turned top to bottom here, whatever its name.
 fn load_texture(
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut HashMap<String, usize>,
@@ -1458,7 +1477,7 @@ fn load_texture(
 /// Reads a texture with its rows as the file stores them, DDS included (EQG
 /// models, whose coordinates aren't WLD's).
 fn load_texture_as_stored(
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut HashMap<String, usize>,
@@ -1467,7 +1486,7 @@ fn load_texture_as_stored(
 }
 
 fn load_texture_rows(
-    archive: &mut PfsReader<File>,
+    archive: &mut PfsReader<impl io::Read + io::Seek>,
     name: &str,
     textures: &mut Vec<ZoneTexture>,
     indices: &mut HashMap<String, usize>,

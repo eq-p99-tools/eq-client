@@ -736,7 +736,7 @@ impl Report {
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn report(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     spells: Res<crate::spellbook::SpellNames>,
     options: Res<crate::options::OptionsState>,
     mut notices: ResMut<crate::notices::Lines>,

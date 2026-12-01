@@ -31,7 +31,7 @@ pub(crate) struct Seen {
 pub(crate) fn seat(
     mut shown: ResMut<Shown>,
     online: Option<Res<crate::online::OnlineState>>,
-    outbox: Option<Res<crate::outbox::Outbox>>,
+    outbox: Option<ResMut<crate::outbox::Outbox>>,
     options: Option<Res<crate::options::OptionsState>>,
     mut seen: Local<Seen>,
 ) {

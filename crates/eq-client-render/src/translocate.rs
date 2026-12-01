@@ -58,7 +58,11 @@ pub(crate) fn answer(
 /// owns expiry and checks the token.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn decline_unasked(
-    (mut online, outbox, asked): (ResMut<OnlineState>, Res<Outbox>, Res<crate::confirm::Asked>),
+    (mut online, outbox, asked): (
+        ResMut<OnlineState>,
+        ResMut<Outbox>,
+        Res<crate::confirm::Asked>,
+    ),
     settings: Res<crate::ViewerSettings>,
     mut seen: Local<Option<ConsentId>>,
 ) {

@@ -250,7 +250,7 @@ fn time_line(messages: &Messages, name: &str, left: Duration) -> Said {
 pub(crate) fn run(
     mut chat: ResMut<ChatState>,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     names: Res<SpellNames>,
     messages: Option<Res<Messages>>,
     (settings, map): (

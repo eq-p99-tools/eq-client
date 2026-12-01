@@ -86,12 +86,12 @@ impl ItemModels {
             let bytes = archive
                 .get(&world_name)?
                 .ok_or_else(|| LoadError::MissingWorld(world_name.clone()))?;
-            let (_, world) = crate::parse_wld(&bytes, &world_name)?;
+            let world = crate::parse_wld(&bytes, &world_name)?;
             for model in world.models() {
                 let (Some(name), Some(mesh)) = (model.name(), model.mesh()) else {
                     continue;
                 };
-                let primitives = crate::stage_mesh(&mesh, &[], None);
+                let primitives = crate::stage_mesh(&mesh, &[], None)?;
                 if !primitives.is_empty() {
                     // Earlier archives win, as the list above orders them.
                     models.entry(model_key(name)).or_insert(Entry {

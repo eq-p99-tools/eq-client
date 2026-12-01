@@ -138,7 +138,10 @@ pub(crate) fn clicks(
         crate::real_clock::RealClock,
     ),
     (shown, skinned): (Res<crate::windows::Shown>, Res<crate::skinned::Skinned>),
-    (online, outbox): (Res<crate::online::OnlineState>, Res<crate::outbox::Outbox>),
+    (online, outbox): (
+        Res<crate::online::OnlineState>,
+        ResMut<crate::outbox::Outbox>,
+    ),
     (names, messages): (Res<SpellNames>, Res<crate::hud::messages::Messages>),
     (mut view, mut hand, mut chat): (ResMut<BookView>, ResMut<BookHand>, ResMut<ChatState>),
     (mut requests, mut asked, options): (

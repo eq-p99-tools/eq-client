@@ -151,7 +151,7 @@ pub(crate) fn typed(input: &str) -> Option<Result<Asked, String>> {
 pub(super) fn answers(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut options: Option<ResMut<crate::options::OptionsState>>,
 ) {
     if chat.channel_asked.is_empty() {
@@ -240,7 +240,7 @@ fn autojoin_list(
 pub(super) fn autojoin(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     (settings, options): (
         Option<Res<crate::ViewerSettings>>,
         Option<Res<crate::options::OptionsState>>,

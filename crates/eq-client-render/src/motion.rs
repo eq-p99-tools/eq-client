@@ -2302,7 +2302,7 @@ pub(super) fn input(
     navigation: Res<super::navigation::NavigationKeys>,
     online: Res<online::OnlineState>,
     collision: Res<Collision>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     options: Res<crate::options::OptionsState>,
     (movement_sync, mut told_wait, lifts, combat, asked, mut input_trace): InputExtras,
     mut controls: ResMut<Controls>,

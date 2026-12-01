@@ -318,3 +318,79 @@ fn what_the_session_leaves_to_the_player_waits_for_their_setting() {
     );
     assert_eq!(Needs::of(Toggle::Qol(Fix::HiddenWindows)), None);
 }
+
+/// The lines of this crate's source that take the outbox as a read-only
+/// system parameter, which hides its writes from Bevy (see [`Outbox`]).
+fn read_only_outbox_parameters(text: &str) -> Vec<(usize, String)> {
+    let closing = "Outbox>";
+    let reader = ["Res", "<"].concat();
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let code = line.split("//").next().unwrap_or_default();
+            code.match_indices(closing).any(|(at, _)| {
+                // The path and the lifetime a parameter may spell before it.
+                let before = code[..at]
+                    .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
+                    .trim_end_matches("'w, ");
+                before.ends_with(&reader)
+            })
+        })
+        .map(|(index, line)| (index + 1, line.trim().to_owned()))
+        .collect()
+}
+
+#[test]
+fn every_system_takes_the_outbox_as_a_writer() {
+    fn sources(directory: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(directory).unwrap().map(Result::unwrap) {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, into);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                into.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    assert!(files.len() > 100, "found only {} source files", files.len());
+    let mut reports = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (line, code) in read_only_outbox_parameters(&text) {
+            let file = file.strip_prefix(&root).unwrap().display();
+            reports.push(format!("{file}:{line}: {code}"));
+        }
+    }
+    assert!(
+        reports.is_empty(),
+        "these systems hide the outbox's writes from Bevy; take it as `ResMut`:\n{}",
+        reports.join("\n")
+    );
+}
+
+#[test]
+fn the_outbox_rule_catches_each_way_a_system_spells_it() {
+    let reader = ["Res", "<"].concat();
+    for spelled in [
+        "outbox: {}Outbox>,",
+        "outbox: {}crate::outbox::Outbox>,",
+        "    {}'w, super::outbox::Outbox>,",
+        "outbox: Option<{}Outbox>>,",
+        "(online, outbox): (ResMut<OnlineState>, {}Outbox>),",
+    ] {
+        let line = spelled.replace("{}", &reader);
+        assert_eq!(read_only_outbox_parameters(&line).len(), 1, "{line}");
+    }
+    for passed in [
+        "outbox: ResMut<Outbox>,",
+        "outbox: Option<ResMut<'w, crate::outbox::Outbox>>,",
+        "let outbox = world.resource::<Outbox>();",
+        "// outbox: {}Outbox>,",
+    ] {
+        let line = passed.replace("{}", &reader);
+        assert_eq!(read_only_outbox_parameters(&line), [], "{line}");
+    }
+}

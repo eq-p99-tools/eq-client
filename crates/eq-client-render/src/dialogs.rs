@@ -95,7 +95,7 @@ pub(super) fn inspect(
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn buttons(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut chat: ResMut<crate::chat::ChatState>,
     dialogs: Clicks<DialogButton>,
     inspect_buttons: Clicks<InspectButton>,
@@ -201,7 +201,7 @@ impl NoteSync {
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn sync_note(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     profile: Res<crate::profile_files::Profile>,
     settings: Option<Res<crate::ViewerSettings>>,
     mut sync: Local<NoteSync>,

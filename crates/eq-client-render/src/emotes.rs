@@ -159,7 +159,7 @@ pub(crate) fn decide(
 pub(crate) fn run(
     mut chat: ResMut<ChatState>,
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     messages: Option<Res<Messages>>,
     settings: Option<Res<crate::ViewerSettings>>,
     controls: Option<Res<crate::motion::Controls>>,

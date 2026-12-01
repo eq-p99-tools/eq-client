@@ -217,7 +217,7 @@ pub(crate) enum Opened {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn window(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut shown: ResMut<Shown>,
     mut chosen: ResMut<Chosen>,
     mut opened: Local<Opened>,
@@ -256,7 +256,7 @@ pub(crate) fn window(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut chosen: ResMut<Chosen>,
     rows: Query<(&Interaction, &SkillRow), Changed<Interaction>>,
     train: crate::clicks::Clicks<TrainButton>,

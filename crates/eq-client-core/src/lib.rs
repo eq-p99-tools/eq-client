@@ -18,6 +18,7 @@ pub mod environment;
 pub mod gaps;
 pub mod ground;
 pub mod hotbar;
+pub mod locks;
 pub mod logs;
 pub mod machine;
 pub mod maps;

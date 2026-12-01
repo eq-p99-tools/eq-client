@@ -95,7 +95,7 @@ pub(super) fn update(
     collision: Option<Res<crate::Collision>>,
     bodies: Query<&crate::PlayerBody>,
     mut chat: Option<ResMut<crate::chat::ChatState>>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     (mut last, real): (Local<LastSupport>, crate::real_clock::RealClock),
 ) {
     let Some(chat) = chat.as_deref_mut() else {

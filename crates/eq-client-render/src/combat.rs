@@ -273,7 +273,7 @@ fn assisted_attack(
 pub(super) fn input(
     keys: super::keys::Keys,
     online: Res<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     messages: Res<Messages>,
     mut combat: ResMut<CombatState>,
     mut chat: ResMut<super::chat::ChatState>,
