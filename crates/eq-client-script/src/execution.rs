@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use bevy::prelude::Resource;
+use bevy_ecs::resource::Resource;
 
 const HISTORY_LIMIT: usize = 64;
 
@@ -63,67 +63,126 @@ pub struct RunEvent {
 /// Presentation snapshot for the structured interpreter's last branch, active
 /// loops, and initialized bindings. The driver remains the source of action progress.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct FlowStatus {
-    pub(super) statements: usize,
-    pub(super) branch: Option<(usize, bool)>,
-    pub(super) loops: Vec<(usize, u64, Option<u64>)>,
-    pub(super) variables: Vec<String>,
+pub struct FlowStatus {
+    /// Statements the interpreter has executed in this run.
+    pub statements: usize,
+    /// The last `if` or `elif` decided: its line and whether it was taken.
+    pub branch: Option<(usize, bool)>,
+    /// Each loop in progress, outermost first: its line, the iteration it
+    /// is on and its limit, if it has one.
+    pub loops: Vec<(usize, u64, Option<u64>)>,
+    /// Each set variable as the state panel shows it: the running call's
+    /// first, then the globals.
+    pub variables: Vec<String>,
     /// Each call in progress, outermost first: its function and the line
     /// it has reached.
-    pub(super) calls: Vec<(String, usize)>,
+    pub calls: Vec<(String, usize)>,
 }
 
 impl FlowStatus {
-    pub(crate) const fn statements(&self) -> usize {
+    /// Statements the interpreter has executed in this run.
+    #[must_use]
+    pub const fn statements(&self) -> usize {
         self.statements
     }
 
-    pub(crate) const fn branch(&self) -> Option<(usize, bool)> {
+    /// The last `if` or `elif` decided: its line and whether it was taken.
+    #[must_use]
+    pub const fn branch(&self) -> Option<(usize, bool)> {
         self.branch
     }
 
-    pub(crate) fn loops(&self) -> &[(usize, u64, Option<u64>)] {
+    /// Each loop in progress, outermost first: its line, the iteration it
+    /// is on and its limit, if it has one.
+    #[must_use]
+    pub fn loops(&self) -> &[(usize, u64, Option<u64>)] {
         &self.loops
     }
 
-    pub(crate) fn variables(&self) -> &[String] {
+    /// Each set variable as the state panel shows it.
+    #[must_use]
+    pub fn variables(&self) -> &[String] {
         &self.variables
     }
 
-    pub(crate) fn calls(&self) -> &[(String, usize)] {
+    /// Each call in progress, outermost first: its function and the line
+    /// it has reached.
+    #[must_use]
+    pub fn calls(&self) -> &[(String, usize)] {
         &self.calls
+    }
+}
+
+/// A world identity the caller of a run names, checked before every driver
+/// turn: the admission and the zone the run was started for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpectedWorld {
+    /// The admission the run was started in.
+    pub admission_id: u64,
+    /// The zone the run was started in, by its short name.
+    pub zone: String,
+}
+
+impl ExpectedWorld {
+    /// Why a run for this world may not go on in the world `observed` now,
+    /// or none when they are the same.
+    #[must_use]
+    pub fn refused_by(&self, observed: Option<&Self>) -> Option<String> {
+        if observed == Some(self) {
+            return None;
+        }
+        let actual = observed.map_or_else(
+            || "no connected admission outside a zone transfer".to_owned(),
+            |actual| format!("admission {} in zone {}", actual.admission_id, actual.zone),
+        );
+        Some(format!(
+            "World scope refused: expected admission {} in zone {}; observed {actual}. Read status and explicitly start a new run for the intended world.",
+            self.admission_id, self.zone
+        ))
     }
 }
 
 /// The latest run's source, progress and result, retained after execution ends.
 #[derive(Clone, Debug, Default, Resource)]
 pub struct RunStatus {
-    pub(super) expected_world: Option<super::ExpectedWorld>,
-    pub(super) scope_refused: bool,
+    /// The world the caller started the run for, when it named one.
+    pub expected_world: Option<ExpectedWorld>,
+    /// Whether the run ended because the world was no longer that one.
+    pub scope_refused: bool,
     /// Stable for this execution, even when follow mode extends its source.
-    pub(super) identity: Arc<()>,
-    pub(super) source: Arc<str>,
-    pub(super) phase: Phase,
-    pub(super) line: Option<usize>,
-    pub(super) started_steps: usize,
-    pub(super) completed_steps: usize,
-    pub(super) total: usize,
-    pub(super) flow: Option<FlowStatus>,
-    pub(super) elapsed: Duration,
+    pub identity: Arc<()>,
+    /// The immutable source snapshot used by this run.
+    pub source: Arc<str>,
+    /// What the executor is doing.
+    pub phase: Phase,
+    /// The one-based source line of the step in progress or last begun.
+    pub line: Option<usize>,
+    /// Steps begun so far.
+    pub started_steps: usize,
+    /// Steps finished so far.
+    pub completed_steps: usize,
+    /// Steps queued for the run; none for a program with control flow.
+    pub total: usize,
+    /// The interpreter's state, for a program with control flow.
+    pub flow: Option<FlowStatus>,
+    /// Time spent in the run, excluding explicit pauses between actions.
+    pub elapsed: Duration,
     /// The run length the player chose for this run.
-    pub(super) length: super::RunLength,
-    pub(super) events: VecDeque<RunEvent>,
-    pub(super) revision: u64,
+    pub length: super::RunLength,
+    /// Recent execution events, oldest first.
+    pub events: VecDeque<RunEvent>,
+    /// Counts the events recorded, so a view can tell when to redraw.
+    pub revision: u64,
     /// An immediate action also stays active until the next frame settles it.
-    pub(super) step_pending: bool,
+    pub step_pending: bool,
     /// Lines this run pauses before, every time they are reached.
-    pub(super) breakpoints: Arc<std::collections::BTreeSet<usize>>,
+    pub breakpoints: Arc<std::collections::BTreeSet<usize>>,
 }
 
 impl RunStatus {
     /// A run paused at `line` of `source`, for the editor's tests.
-    #[cfg(test)]
-    pub(crate) fn paused_at(source: &str, line: usize) -> Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn paused_at(source: &str, line: usize) -> Self {
         Self {
             source: source.into(),
             phase: Phase::Paused,
@@ -133,8 +192,8 @@ impl RunStatus {
     }
 
     /// A run that ended in `phase`, for other systems' tests.
-    #[cfg(test)]
-    pub(crate) fn ended(phase: Phase) -> Self {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn ended(phase: Phase) -> Self {
         Self {
             phase,
             ..Self::default()
@@ -142,13 +201,16 @@ impl RunStatus {
     }
 
     /// The same status with these dots, for the editor's tests.
-    #[cfg(test)]
-    pub(crate) fn with_breakpoints(mut self, lines: &[usize]) -> Self {
+    #[cfg(any(test, feature = "testing"))]
+    #[must_use]
+    pub fn with_breakpoints(mut self, lines: &[usize]) -> Self {
         self.breakpoints = Arc::new(lines.iter().copied().collect());
         self
     }
 
-    pub(super) fn queued(total: usize, source: Arc<str>) -> Self {
+    /// A run about to start, with `total` steps queued from `source`.
+    #[must_use]
+    pub fn queued(total: usize, source: Arc<str>) -> Self {
         Self {
             total,
             source,
@@ -159,7 +221,7 @@ impl RunStatus {
 
     /// The run this status belongs to: the same `Arc` for every copy of one
     /// run's status, a new one for each run.
-    pub(crate) const fn run(&self) -> &Arc<()> {
+    pub const fn run(&self) -> &Arc<()> {
         &self.identity
     }
 
@@ -195,7 +257,9 @@ impl RunStatus {
         &self.breakpoints
     }
 
-    pub(crate) const fn flow(&self) -> Option<&FlowStatus> {
+    /// The interpreter's state, for a program with control flow.
+    #[must_use]
+    pub const fn flow(&self) -> Option<&FlowStatus> {
         self.flow.as_ref()
     }
 
@@ -217,7 +281,9 @@ impl RunStatus {
         &self.events
     }
 
-    pub(super) fn event(&mut self, message: impl Into<String>) {
+    /// Records an event at the current line, dropping the oldest once the
+    /// history is full.
+    pub fn event(&mut self, message: impl Into<String>) {
         if self.events.len() == HISTORY_LIMIT {
             self.events.pop_front();
         }
@@ -228,7 +294,8 @@ impl RunStatus {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    pub(super) fn begin(&mut self, line: Option<usize>) {
+    /// Starts the next step, at `line` of the source.
+    pub fn begin(&mut self, line: Option<usize>) {
         self.line = line;
         self.started_steps += 1;
         self.step_pending = true;
@@ -236,7 +303,8 @@ impl RunStatus {
         self.event(format!("Started step {}", self.started_steps));
     }
 
-    pub(super) fn complete_step(&mut self) {
+    /// Finishes the step in progress, if one is.
+    pub fn complete_step(&mut self) {
         if std::mem::take(&mut self.step_pending) {
             self.completed_steps += 1;
             self.event(format!("Finished step {}", self.completed_steps));
@@ -245,11 +313,12 @@ impl RunStatus {
 
     /// Names the line an outcome belongs to when it is an earlier step's,
     /// as a refusal that comes after the run moved on.
-    pub(super) fn at_line(&mut self, line: Option<usize>) {
+    pub fn at_line(&mut self, line: Option<usize>) {
         self.line = line;
     }
 
-    pub(super) fn finish(&mut self, phase: Phase, message: impl Into<String>) {
+    /// Ends the run in `phase`, with a last event saying why.
+    pub fn finish(&mut self, phase: Phase, message: impl Into<String>) {
         self.phase = phase;
         self.event(message);
     }
@@ -257,8 +326,10 @@ impl RunStatus {
 
 /// A control request consumed by the driver before it injects more input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Request {
+pub enum Request {
+    /// Pause after the action in progress.
     Pause,
+    /// Go on from a pause.
     Resume,
     /// Run one statement; a call runs to its return.
     Step,
@@ -269,30 +340,36 @@ pub(crate) enum Request {
     StepOut,
     /// Resume until this statement line, once.
     RunTo(usize),
+    /// End the run.
     Stop,
 }
 
 /// Pauses occur only at action boundaries, after held input has been released.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum RunMode {
+pub enum RunMode {
+    /// Running from action to action.
     #[default]
     Continuous,
+    /// A pause was asked for and waits for the action in progress to end.
     PauseRequested,
+    /// Paused since this moment of the run's clock.
     Paused(Duration),
+    /// Running one statement, then pausing again.
     OneStep,
 }
 
 /// The UI's pending request. A stop takes precedence over another pending
 /// request. Breakpoint dots changed while paused wait beside it.
 #[derive(Default, Resource)]
-pub(crate) struct RunControl {
+pub struct RunControl {
     request: Option<Request>,
     owner: Option<Arc<()>>,
     breakpoints: Option<std::collections::BTreeSet<usize>>,
 }
 
 impl RunControl {
-    pub(crate) fn request(&mut self, request: Request) {
+    /// Asks the run for this; a pending stop is kept over anything else.
+    pub fn request(&mut self, request: Request) {
         if self.request != Some(Request::Stop) || request == Request::Stop {
             self.request = Some(request);
             self.owner = None;
@@ -300,7 +377,7 @@ impl RunControl {
     }
 
     /// A hotbutton controls only the execution it observed when pressed.
-    pub(crate) fn request_for(&mut self, owner: &Arc<()>, request: Request) {
+    pub fn request_for(&mut self, owner: &Arc<()>, request: Request) {
         let stopping_this_run = self.request == Some(Request::Stop)
             && self
                 .owner
@@ -312,7 +389,9 @@ impl RunControl {
         }
     }
 
-    pub(super) fn take_for(&mut self, owner: &Arc<()>) -> Option<Request> {
+    /// Takes the pending request for the run `owner` names; one asked of
+    /// another run is dropped.
+    pub fn take_for(&mut self, owner: &Arc<()>) -> Option<Request> {
         let matches = self
             .owner
             .take()
@@ -320,29 +399,31 @@ impl RunControl {
         self.take().filter(|_| matches)
     }
 
-    pub(super) fn take(&mut self) -> Option<Request> {
+    /// Takes the pending request, whichever run it was asked of.
+    pub fn take(&mut self) -> Option<Request> {
         self.owner = None;
         self.request.take()
     }
 
     /// The statement lines the run pauses at from now on.
-    pub(crate) fn set_breakpoints(&mut self, lines: std::collections::BTreeSet<usize>) {
+    pub fn set_breakpoints(&mut self, lines: std::collections::BTreeSet<usize>) {
         self.breakpoints = Some(lines);
     }
 
-    pub(super) fn take_breakpoints(&mut self) -> Option<std::collections::BTreeSet<usize>> {
+    /// Takes the changed breakpoint lines, if the dots changed.
+    pub fn take_breakpoints(&mut self) -> Option<std::collections::BTreeSet<usize>> {
         self.breakpoints.take()
     }
 
     /// The request waiting for the run, for the editor's tests.
-    #[cfg(test)]
-    pub(crate) const fn pending(&self) -> Option<Request> {
+    #[cfg(any(test, feature = "testing"))]
+    pub const fn pending(&self) -> Option<Request> {
         self.request
     }
 
     /// The dots waiting for the run, for the editor's tests.
-    #[cfg(test)]
-    pub(crate) const fn pending_breakpoints(&self) -> Option<&std::collections::BTreeSet<usize>> {
+    #[cfg(any(test, feature = "testing"))]
+    pub const fn pending_breakpoints(&self) -> Option<&std::collections::BTreeSet<usize>> {
         self.breakpoints.as_ref()
     }
 }

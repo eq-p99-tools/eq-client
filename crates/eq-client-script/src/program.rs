@@ -24,8 +24,10 @@ enum Owner {
 /// An executable step and its one-based line in the original source.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Instruction {
-    pub(super) line: usize,
-    pub(super) step: Step,
+    /// The one-based source line.
+    pub line: usize,
+    /// The validated action on that line.
+    pub step: Step,
 }
 
 impl Instruction {
@@ -44,9 +46,11 @@ impl Instruction {
 
 /// A source location travels with its action rather than a parallel queue.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct QueuedStep {
-    pub(super) step: Step,
-    pub(super) line: Option<usize>,
+pub struct QueuedStep {
+    /// The action to carry out.
+    pub step: Step,
+    /// Its one-based source line, when it came from a program.
+    pub line: Option<usize>,
 }
 
 /// An immutable execution snapshot, independent of subsequent editor changes.
@@ -58,9 +62,13 @@ pub struct Program {
     statements: usize,
 }
 
+/// Why lines appended to a followed script were not taken.
 #[derive(Debug)]
-pub(super) enum AppendError {
+pub enum AppendError {
+    /// The lines hold a variable or control flow, which a followed script
+    /// may not; with the first such line when it is known.
     Structured(Option<usize>),
+    /// A line does not parse.
     Invalid(ParseError),
 }
 
@@ -88,7 +96,11 @@ impl Program {
         Self::compile(text, base).err().unwrap_or_default()
     }
 
-    pub(super) fn parse_append(text: &str, base: &Path) -> Result<Vec<Instruction>, AppendError> {
+    /// Parses complete lines appended to a followed script: actions only.
+    ///
+    /// # Errors
+    /// A line with a variable or control flow, or a malformed line.
+    pub fn parse_append(text: &str, base: &Path) -> Result<Vec<Instruction>, AppendError> {
         // An incomplete or malformed header can be followed by action lines
         // in another poll. Identify it before ordinary parse errors can skip it.
         if let Some(line) = language::first_structured_line(text) {
@@ -326,7 +338,10 @@ impl Program {
         Ok(self.instructions)
     }
 
-    pub(super) fn into_parts(self) -> (Arc<str>, Vec<Instruction>, Option<Code>) {
+    /// The source, its actions and, when it has control flow, the compiled
+    /// code a [`language::Run`] executes.
+    #[must_use]
+    pub fn into_parts(self) -> (Arc<str>, Vec<Instruction>, Option<Code>) {
         (self.source, self.instructions, self.code)
     }
 }
@@ -391,7 +406,7 @@ mod tests {
         assert_eq!(program.source(), source.trim_start_matches('\u{feff}'));
         assert_eq!(
             program.clone().into_steps().unwrap(),
-            super::super::parse(source, Path::new("scripts")).unwrap()
+            crate::parse(source, Path::new("scripts")).unwrap()
         );
     }
 

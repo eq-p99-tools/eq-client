@@ -2,15 +2,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bevy::input::keyboard::{Key, NativeKey};
-use bevy::prelude::KeyCode;
+use bevy_input::keyboard::KeyCode;
+use bevy_input::keyboard::{Key, NativeKey};
 use eq_client_core::inventory::InventorySlot;
 
 /// Most steps one script may queue, counting steps appended while following.
-pub(super) const MAX_STEPS: usize = 500;
+pub const MAX_STEPS: usize = 500;
 const MAX_HOLD: Duration = Duration::from_secs(10);
 /// Longest wait, also the longest a scripted click waits for the pointer to leave.
-pub(super) const MAX_WAIT: Duration = Duration::from_mins(2);
+pub const MAX_WAIT: Duration = Duration::from_mins(2);
 const MAX_TRACE: Duration = Duration::from_secs(10);
 const MAX_WALK: Duration = Duration::from_mins(1);
 
@@ -106,7 +106,7 @@ pub enum Step {
     Chat(eq_client_core::OutboundChat),
     /// Moves a window, by its saved name, as a drag moves it: its top left
     /// corner to this place on screen, in logical pixels.
-    Drag(String, bevy::math::Vec2),
+    Drag(String, bevy_math::Vec2),
     /// Presses keys together for one frame, modifiers first.
     Press(Vec<KeyCode>),
     /// Holds keys together for a bounded duration.
@@ -121,7 +121,7 @@ pub enum Step {
     /// displacement, in physical pixels, over the duration before releasing.
     WorldLook {
         /// Total relative displacement; zero holds the look still.
-        delta: bevy::math::Vec2,
+        delta: bevy_math::Vec2,
         /// Longest hold, excluding the final input frame before release.
         duration: Duration,
     },
@@ -296,13 +296,21 @@ pub enum Step {
 /// The movement commands a `move` step holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MoveCommand {
+    /// Walk or run forward.
     Forward,
+    /// Walk backward.
     Back,
+    /// Forward along the camera's facing.
     CameraForward,
+    /// Backward along the camera's facing.
     CameraBack,
+    /// Step to the left.
     StrafeLeft,
+    /// Step to the right.
     StrafeRight,
+    /// Turn to the left.
     TurnLeft,
+    /// Turn to the right.
     TurnRight,
 }
 
@@ -479,7 +487,7 @@ pub enum ClickTarget {
 }
 
 /// What a button of the map's toolbar does.
-#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapButton {
     /// Draws the map larger.
     ZoomIn,
@@ -547,7 +555,7 @@ pub enum MapControl {
 }
 
 /// Which of the two report windows a click names.
-#[derive(bevy::ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(bevy_ecs::component::Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportWindow {
     /// The bug report window.
     Bug,
@@ -708,7 +716,7 @@ fn parse_camera(arguments: &[&str]) -> Result<Step, String> {
 
 /// Every action command `parse_words` accepts, for the editor's highlighter and
 /// the unknown-command diagnostic. A test keeps it in step with the grammar.
-pub(crate) const COMMANDS: &[&str] = &[
+pub const COMMANDS: &[&str] = &[
     "login",
     "wait_servers",
     "server",
@@ -768,7 +776,7 @@ pub(crate) const COMMANDS: &[&str] = &[
 
 /// Commands whose argument is free text: a call takes it as one string,
 /// split into words for the grammar.
-pub(crate) const FREE_TEXT: &[&str] = &["server", "slash", "social", "gm", "chat", "report"];
+pub const FREE_TEXT: &[&str] = &["server", "slash", "social", "gm", "chat", "report"];
 
 /// One action from its command and argument words: the grammar every call
 /// lowers to.
@@ -776,7 +784,7 @@ pub(crate) const FREE_TEXT: &[&str] = &["server", "slash", "social", "gm", "chat
     clippy::too_many_lines,
     reason = "one exhaustive command grammar keeps unknown-command rejection explicit"
 )]
-pub(super) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> {
+pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> {
     let millis = |value: &str, limit: Duration| {
         value
             .parse::<u64>()
@@ -851,7 +859,7 @@ pub(super) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             names_window(window)
                 .then(|| (*window).to_owned())
                 .ok_or_else(|| format!("no window is named {window}"))?,
-            bevy::math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
+            bevy_math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
         ),
         ("press", [keys]) => Step::Press(chord(keys)?),
         ("hold", [keys, duration]) => Step::Hold(chord(keys)?, millis(duration, MAX_HOLD)?),
@@ -864,7 +872,7 @@ pub(super) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
                 return Err("world look needs a positive duration".into());
             }
             Step::WorldLook {
-                delta: bevy::math::Vec2::new(
+                delta: bevy_math::Vec2::new(
                     number(x, -4096.0, 4096.0)?,
                     number(y, -4096.0, 4096.0)?,
                 ),
@@ -1429,14 +1437,17 @@ fn parse_gm(words: &[&str]) -> Result<Step, String> {
 /// bare `depop` removes the reconciled NPC selection through the session's
 /// fixture path. Anywhere else, and every other line, goes as a typed `#`
 /// line would (approved plan 6.584).
-pub(crate) fn gm_fixture(command: &str) -> bool {
+pub fn gm_fixture(command: &str) -> bool {
     command.trim() == "depop"
 }
 
 /// Any line a user could type after `#`, with the chat line's own limits as
 /// a slash line has them: no control characters, and no longer than the chat
 /// line takes with its `#`. The server decides what the line does (6.584).
-pub(super) fn gm_command(words: &[&str]) -> Result<String, String> {
+///
+/// # Errors
+/// Says what the line lacks or may not hold.
+pub fn gm_command(words: &[&str]) -> Result<String, String> {
     let Some(first) = words.first() else {
         return Err("gm takes a command".into());
     };
@@ -1828,7 +1839,7 @@ fn key(name: &str) -> Option<KeyCode> {
 /// What a key on a US keyboard means and types, as the window reports it
 /// with the key's press: the logical key, and the text it types, which
 /// Shift makes upper case and Ctrl or Alt makes none.
-pub(super) fn typed(key: KeyCode, shift: bool, chorded: bool) -> (Key, Option<String>) {
+pub fn typed(key: KeyCode, shift: bool, chorded: bool) -> (Key, Option<String>) {
     let character = |text: String| {
         (
             Key::Character(text.as_str().into()),
@@ -1900,7 +1911,7 @@ mod tests {
             );
         }
         // The Vim plugin colours the same commands.
-        let vim = include_str!("../../../../contrib/vim/syntax/eqscript.vim");
+        let vim = include_str!("../../../contrib/vim/syntax/eqscript.vim");
         let list = vim
             .lines()
             .find_map(|line| line.strip_prefix(r"syntax match eqscriptCommand /^\s*\zs\%("))
@@ -1938,7 +1949,7 @@ mod tests {
             "aa_split()",
         ] {
             let source = format!("report(\"before\")\n{bad}\nreport(\"after\")\n");
-            let error = super::super::Program::parse(&source, base).unwrap_err();
+            let error = crate::Program::parse(&source, base).unwrap_err();
             assert_eq!(error.line, Some(2), "{bad}");
         }
     }
@@ -1957,7 +1968,7 @@ mod tests {
             "boat(\"release\", \"extra\")",
         ] {
             let source = format!("report(\"before\")\n{bad}\nreport(\"after\")\n");
-            let error = super::super::Program::parse(&source, base).unwrap_err();
+            let error = crate::Program::parse(&source, base).unwrap_err();
             assert_eq!(error.line, Some(2), "{bad}");
         }
     }
@@ -2702,11 +2713,11 @@ mod tests {
                 Step::WorldWheel(64.0),
                 Step::WorldWheel(-1.5),
                 Step::WorldLook {
-                    delta: bevy::math::Vec2::new(120.0, -80.0),
+                    delta: bevy_math::Vec2::new(120.0, -80.0),
                     duration: Duration::from_millis(500)
                 },
                 Step::WorldLook {
-                    delta: bevy::math::Vec2::ZERO,
+                    delta: bevy_math::Vec2::ZERO,
                     duration: Duration::from_secs(10)
                 },
             ]
@@ -2932,15 +2943,15 @@ mod tests {
             )
             .unwrap(),
             [
-                Step::Drag("actions".into(), bevy::math::Vec2::new(600.0, 300.0)),
-                Step::Drag("chat".into(), bevy::math::Vec2::new(700.5, 450.0)),
+                Step::Drag("actions".into(), bevy_math::Vec2::new(600.0, 300.0)),
+                Step::Drag("chat".into(), bevy_math::Vec2::new(700.5, 450.0)),
             ]
         );
         assert_eq!(
             parse("drag(\"chat-group-1\", 400, 300)\n", base).unwrap(),
             [Step::Drag(
                 "chat-group-1".into(),
-                bevy::math::Vec2::new(400.0, 300.0)
+                bevy_math::Vec2::new(400.0, 300.0)
             )]
         );
         for bad in [

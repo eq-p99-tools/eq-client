@@ -7,7 +7,7 @@ use super::{
     compile::{MAX_ITERATIONS, Op, Variable},
     observe::{Field, Observe},
 };
-use crate::script::{Instruction, QueuedStep, RunStatus, parse::MAX_STEPS};
+use crate::{Instruction, QueuedStep, RunStatus, parse::MAX_STEPS};
 
 const MAX_EXECUTED: usize = 5_000;
 /// Nested calls, recursion included.
@@ -15,12 +15,17 @@ const MAX_DEPTH: usize = 8;
 /// Pace repeated actions independently of frame rate. Linear scripts keep their normal cadence.
 const ACTION_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(in crate::script) enum Tick {
+/// What one turn of a run came to.
+pub enum Tick {
+    /// An action for the host to carry out.
     Action(QueuedStep),
+    /// Only logic ran; the host has nothing to do this turn.
     Logic,
 }
 
-pub(in crate::script) struct Run {
+/// A program in progress: its variables, loops and calls, and the action
+/// it hands the host next.
+pub struct Run {
     code: Code,
     actions: Vec<Instruction>,
     /// Each slot's value; `None` until its declaration or assignment runs.
@@ -63,7 +68,9 @@ struct Iteration {
 }
 
 impl Run {
-    pub(in crate::script) fn new(code: Code, actions: Vec<Instruction>) -> Self {
+    /// A run of `code` from its first statement, over the program's actions.
+    #[must_use]
+    pub fn new(code: Code, actions: Vec<Instruction>) -> Self {
         let values = vec![None; code.variables.len()];
         let summaries = vec![String::new(); code.variables.len()];
         let mut run = Self {
@@ -85,7 +92,7 @@ impl Run {
 
     /// The line of the statement that runs next, if any. A function's
     /// implicit return at the end of its body is no statement.
-    pub(in crate::script) fn next_line(&self) -> Option<usize> {
+    pub fn next_line(&self) -> Option<usize> {
         if self.done() {
             return None;
         }
@@ -97,12 +104,12 @@ impl Run {
     }
 
     /// Calls in progress.
-    pub(in crate::script) fn depth(&self) -> usize {
+    pub fn depth(&self) -> usize {
         self.frames.len()
     }
 
     /// Whether the next op calls a function.
-    pub(in crate::script) fn calls_next(&self) -> bool {
+    pub fn calls_next(&self) -> bool {
         self.code
             .ops
             .get(self.pc)
@@ -110,18 +117,18 @@ impl Run {
     }
 
     /// The `else` entered since the last check, once.
-    pub(in crate::script) const fn take_edge(&mut self) -> Option<usize> {
+    pub const fn take_edge(&mut self) -> Option<usize> {
         self.edge.take()
     }
 
     /// The op that runs next; the end of the program when done.
-    pub(in crate::script) const fn position(&self) -> usize {
+    pub const fn position(&self) -> usize {
         self.pc
     }
 
     /// The ops of the innermost block around the next statement, its header
     /// included.
-    pub(in crate::script) fn innermost_block(&self) -> Option<std::ops::Range<usize>> {
+    pub fn innermost_block(&self) -> Option<std::ops::Range<usize>> {
         self.code
             .blocks
             .iter()
@@ -141,11 +148,14 @@ impl Run {
 
     /// The top level has ended. Function bodies after it run only inside
     /// a call.
-    pub(in crate::script) fn done(&self) -> bool {
+    pub fn done(&self) -> bool {
         self.frames.is_empty() && self.pc >= self.code.end
     }
 
-    pub(in crate::script) fn paced(&self, now: Duration) -> bool {
+    /// Whether the next action must still wait, so repeated actions keep
+    /// one pace at any frame rate.
+    #[must_use]
+    pub fn paced(&self, now: Duration) -> bool {
         now < self.next_action
             && self
                 .code
@@ -156,11 +166,17 @@ impl Run {
 
     /// Keeps or lifts the default length's counts, as the player's run
     /// length says.
-    pub(in crate::script) const fn counted(&mut self, counted: bool) {
+    pub const fn counted(&mut self, counted: bool) {
         self.counted = counted;
     }
 
-    pub(in crate::script) fn tick(
+    /// Runs logic until the next action, the turn's budget or the end,
+    /// reading client fields through `sight`.
+    ///
+    /// # Errors
+    /// The run error to stop with, such as a limit passed or a value of the
+    /// wrong kind, naming the function and call it happened in.
+    pub fn tick(
         &mut self,
         sight: &impl Observe,
         progress: &mut RunStatus,
@@ -490,7 +506,7 @@ impl Run {
 
     /// The state panel's variables, the running call's first and then the
     /// globals, and the calls in progress, each with its current line.
-    fn show(&self, flow: &mut crate::script::execution::FlowStatus) {
+    fn show(&self, flow: &mut crate::execution::FlowStatus) {
         let current = self.frames.last().map(|frame| frame.function);
         let summary = |index: usize| self.summaries[index].clone();
         let mut shown = Vec::new();
@@ -562,7 +578,7 @@ mod tests {
     use std::{fmt::Write as _, path::Path, time::Duration};
 
     use super::*;
-    use crate::script::{Program, Step, execution::FlowStatus};
+    use crate::{Program, Step, execution::FlowStatus};
 
     /// Runs a program offline to its end: its reports, in order.
     fn reports(source: &str) -> Result<Vec<String>, String> {

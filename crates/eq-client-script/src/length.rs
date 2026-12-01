@@ -6,14 +6,14 @@
 use std::time::Duration;
 
 /// The default run's time cap, as before the player could choose.
-pub(super) const DEFAULT_RUNTIME: Duration = Duration::from_mins(15);
+pub const DEFAULT_RUNTIME: Duration = Duration::from_mins(15);
 /// The longest timed run the player can ask for: one day.
 pub const MAX_MINUTES: u16 = 1440;
 /// The timed lengths offered by the workbench, in minutes.
 const OFFERED_MINUTES: [u16; 6] = [30, 60, 120, 240, 480, MAX_MINUTES];
 
 /// A run's length, the player's choice.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy::prelude::Resource)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::resource::Resource)]
 pub enum RunLength {
     /// The bounds every run had before: 15 minutes, 5,000 statements, 500
     /// actions and loops of 100.
@@ -29,7 +29,7 @@ pub enum RunLength {
 impl RunLength {
     /// The workbench's choices, including a custom length from the command line.
     #[must_use]
-    pub(crate) fn choices(self) -> Vec<Self> {
+    pub fn choices(self) -> Vec<Self> {
         let mut minutes = OFFERED_MINUTES.to_vec();
         if let Self::Minutes(custom) = self
             && !minutes.contains(&custom)

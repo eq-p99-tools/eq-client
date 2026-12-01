@@ -1,0 +1,24 @@
+[package]
+name = "eq-client-script"
+description = "The eqscript language and the workbench's document model for native EverQuest clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Only these pieces of Bevy: keys a step presses, a drag's vector, and the
+# derives that let the renderer keep run status as resources. No window,
+# render or UI crate belongs here.
+bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"] }
+bevy_input = { version = "0.19.1", default-features = false, features = ["std", "keyboard", "smol_str"] }
+bevy_math = { version = "0.19.1", default-features = false, features = ["std"] }
+eq-client-core.workspace = true
+
+[features]
+# Counters and constructors the renderer's tests use.
+testing = []
+
+[lints]
+workspace = true

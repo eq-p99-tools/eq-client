@@ -1,8 +1,6 @@
 //! The in-client scenario workbench. Documents, execution and presentation stay
 //! separate; the command-line runner and this window use the same `Script`.
 
-mod breakpoints;
-mod document;
 mod editor;
 mod help;
 #[cfg(test)]
@@ -11,7 +9,6 @@ mod icons;
 mod input;
 mod lengths;
 mod library;
-mod syntax;
 mod view;
 
 use std::path::PathBuf;
@@ -24,6 +21,7 @@ use crate::{
     windows::{Shown, WindowId},
 };
 use document::Document;
+use eq_client_script::workbench::{breakpoints, document, syntax};
 
 /// Loads a hotbutton's saved file with the Scripts library's normal path rules.
 pub(crate) fn hotbutton_program(

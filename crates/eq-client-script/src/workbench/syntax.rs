@@ -2,10 +2,11 @@
 //! source views. Validation belongs to `script::Program`; this module only
 //! colours words the parser's own vocabulary names.
 
-use crate::script::language;
+use crate::language;
 
+/// What a token is, for its color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     /// Statement words such as `if`, `for` and `while`, `and`/`or`/`not`
     /// and `limit`.
     Keyword,
@@ -16,7 +17,9 @@ pub(super) enum Kind {
     Unknown,
     /// `int`, `bool` and `text`.
     Type,
+    /// A whole number.
     Number,
+    /// Quoted text.
     String,
     /// `True` and `False`.
     Constant,
@@ -28,16 +31,19 @@ pub(super) enum Kind {
     Variable,
     /// A function this document defines, where defined and where called.
     Function,
+    /// An operator or a bracket.
     Operator,
     /// A key chord given to `press` or `hold`.
     Key,
+    /// Anything else inside a call.
     Argument,
+    /// A `#` comment.
     Comment,
 }
 
 impl Kind {
     /// One palette for every view, as 8-bit sRGB.
-    pub(super) const fn rgb(self) -> [u8; 3] {
+    pub const fn rgb(self) -> [u8; 3] {
         match self {
             Self::Keyword => [255, 167, 89],
             Self::Command => [115, 209, 255],
@@ -54,17 +60,12 @@ impl Kind {
             Self::Comment => [128, 138, 148],
         }
     }
-
-    pub(super) fn color(self) -> bevy::prelude::Color {
-        let [red, green, blue] = self.rgb();
-        bevy::prelude::Color::srgb_u8(red, green, blue)
-    }
 }
 
 /// Names the document declares, so later uses colour as variables and
 /// functions. A function's parameters count as variables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Symbols {
+pub struct Symbols {
     variables: Vec<String>,
     functions: Vec<String>,
 }
@@ -73,7 +74,7 @@ impl Symbols {
     /// Every declared name in the source, before or after a use: each
     /// `name: type = value`, each `for name in ...` and each
     /// `def name(parameter: type, ...):` with its parameters.
-    pub(super) fn scan(source: &str) -> Self {
+    pub fn scan(source: &str) -> Self {
         let mut variables = Vec::new();
         let mut functions = Vec::new();
         let add = |list: &mut Vec<String>, name: &str| {
@@ -137,7 +138,7 @@ fn definition(code: &str) -> Option<(&str, &str)> {
 }
 
 /// Keep every byte, including whitespace, while styling a line of the DSL.
-pub(super) fn tokens<'a>(line: &'a str, symbols: &Symbols) -> Vec<(&'a str, Kind)> {
+pub fn tokens<'a>(line: &'a str, symbols: &Symbols) -> Vec<(&'a str, Kind)> {
     let (code, comment) = line.split_at(language::comment(line));
     let mut result = code_tokens(code, symbols);
     if !comment.is_empty() {
@@ -302,7 +303,7 @@ mod tests {
 
     #[test]
     fn every_parser_command_and_flow_word_has_its_own_class() {
-        for command in crate::script::COMMANDS {
+        for command in crate::COMMANDS {
             let call = format!("{command}()");
             assert_eq!(
                 kinds(&call, &Symbols::default())[0],

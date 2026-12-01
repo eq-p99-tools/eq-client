@@ -445,7 +445,7 @@ fn receive(
     observe_run(&mut bridge, script.as_deref(), &status);
     let admission_id = runbook::admission_id(&online);
     bridge.admission_id = admission_id;
-    bridge.world = super::ExpectedWorld::current(&online);
+    bridge.world = super::scope::current(&online);
     bridge.export.poll();
     bridge.ui_export.poll();
     let Some(result) = bridge.job.poll(Some(0)) else {
@@ -594,7 +594,7 @@ fn publish(
 ) {
     observe_run(&mut bridge, script.as_deref(), &status);
     bridge.admission_id = runbook::admission_id(&online);
-    bridge.world = super::ExpectedWorld::current(&online);
+    bridge.world = super::scope::current(&online);
     if bridge.job.pending(Some(0)) || time.elapsed() < bridge.next_poll {
         return;
     }

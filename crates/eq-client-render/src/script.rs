@@ -14,45 +14,39 @@
 //! the player's own would; the server decides what a `#` line does (6.584).
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
 pub(crate) mod control;
-mod execution;
 mod input;
-mod length;
+pub(crate) use eq_client_script::language;
+pub use eq_client_script::parse;
+pub use eq_client_script::{MAX_MINUTES, RunLength};
+use eq_client_script::{execution, program, source};
 pub(crate) use input::AuthoredInput;
 pub use input::InputMode;
 pub(crate) use input::world::WorldInput;
 pub(super) use input::world::apply as world_input;
 pub(super) use input::{install as install_input, interrupt_walk};
-pub use length::{MAX_MINUTES, RunLength};
-pub(crate) mod language;
-pub(crate) use parse::{COMMANDS, FREE_TEXT};
 mod chase_route;
 pub(super) mod drops;
-mod parse;
 pub(crate) mod pointer;
-mod program;
 mod report;
 mod scope;
 mod screenshot;
 mod sight;
 mod walking;
-pub(crate) use scope::ExpectedWorld;
+pub(crate) use scope::{ExpectedWorld, refusal as world_refusal};
 
 use eq_client_core::alternate_advancement::AdvancementCommand;
 use eq_client_core::{stamp::Stamp, targets::TargetCommand};
 use execution::RunMode;
 pub use execution::{Phase, RunEvent, RunStatus};
 pub(crate) use execution::{Request, RunControl};
-#[cfg(test)]
-pub(crate) use program::COMPILES;
 use program::{AppendError, QueuedStep};
 pub use program::{Instruction, MAX_SOURCE_BYTES, ParseError, Program};
-mod source;
 pub use source::read_source;
 
 pub use parse::{
     AbilityPage, BookEdit, CharacterClick, ClickTarget, MapButton, MapControl, PickButton,
     PlaceDestination, RaidClick, ReportWindow, SliderClick, Step, TradeClick, TrainingClick,
-    WINDOW_KEYS, names_window, parse,
+    WINDOW_KEYS, names_window,
 };
 pub(crate) use pointer::ScriptPointer;
 
@@ -485,7 +479,7 @@ impl Script {
             .progress
             .expected_world
             .as_ref()
-            .is_some_and(|expected| expected.refusal(online).is_some())
+            .is_some_and(|expected| scope::refusal(expected, online).is_some())
             || !std::sync::Arc::ptr_eq(&self.progress.identity, owner)
             || !matches!(self.progress.phase, Phase::Running | Phase::Following)
         {
@@ -828,7 +822,7 @@ impl Script {
         self.progress
             .expected_world
             .as_ref()
-            .and_then(|expected| expected.refusal(online))
+            .and_then(|expected| scope::refusal(expected, online))
             .or_else(|| {
                 self.world_gesture
                     .as_ref()
@@ -3092,7 +3086,7 @@ pub(super) fn drive(
                 );
                 return;
             }
-            if (online.enabled && ExpectedWorld::current(&online).is_none())
+            if (online.enabled && scope::current(&online).is_none())
                 || online.selection.is_some()
                 || online.world().is_dead()
                 || online.world().is_unconscious()
@@ -7604,7 +7598,10 @@ mod tests {
                         .request(Request::Stop);
                     270
                 }
-                "runtime" => u64::try_from(length::DEFAULT_RUNTIME.as_millis()).unwrap() + 1,
+                "runtime" => {
+                    u64::try_from(eq_client_script::length::DEFAULT_RUNTIME.as_millis()).unwrap()
+                        + 1
+                }
                 _ => {
                     let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
                     online.enabled = true;

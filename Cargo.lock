@@ -2699,6 +2699,7 @@ dependencies = [
  "bevy_egui",
  "eq-client-assets",
  "eq-client-core",
+ "eq-client-script",
  "eq-network-game",
  "image",
  "jiff",
@@ -2711,6 +2712,16 @@ dependencies = [
  "url",
  "webbrowser",
  "zeroize",
+]
+
+[[package]]
+name = "eq-client-script"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_input",
+ "bevy_math",
+ "eq-client-core",
 ]
 
 [[package]]
