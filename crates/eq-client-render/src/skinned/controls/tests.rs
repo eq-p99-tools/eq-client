@@ -1,0 +1,497 @@
+use super::*;
+
+#[test]
+fn the_run_speed_slider_updates_the_setting_and_value_label() {
+    let mut app = App::new();
+    app.init_resource::<OptionsState>()
+        .init_resource::<InventoryState>()
+        .insert_resource(crate::online::OnlineState::new(false))
+        .add_systems(Update, (slide, show_sliders).chain());
+    let slider = SkinSlider::test_level(Level::RunSpeed);
+    let input = app
+        .world_mut()
+        .spawn((
+            Interaction::Pressed,
+            slider,
+            RelativeCursorPosition::default(),
+        ))
+        .id();
+    let label = app
+        .world_mut()
+        .spawn((LevelValue(Level::RunSpeed), Text::default()))
+        .id();
+    for (along, percent, words) in [
+        (0.5, 120, "1.20x"),
+        (1.0, 140, "1.40x"),
+        (0.0, 100, "1.00x"),
+    ] {
+        app.world_mut()
+            .get_mut::<RelativeCursorPosition>(input)
+            .unwrap()
+            .normalized = Some(Vec2::new(slider.across(along), 0.0));
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<OptionsState>()
+                .options
+                .level(Level::RunSpeed),
+            percent
+        );
+        assert_eq!(app.world().get::<Text>(label).unwrap().0, words);
+    }
+}
+
+/// The interface scale each frame the options changed, after the first.
+#[derive(Resource, Default)]
+struct Changes(Vec<u16>);
+
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn count_changes(state: Res<OptionsState>, mut changes: ResMut<Changes>) {
+    if state.is_changed() && !state.is_added() {
+        changes.0.push(state.options.level(Level::UiScale));
+    }
+}
+
+/// An app with the interface scale slider and its value label, the
+/// slider pressed.
+fn scale_slider() -> (App, Entity, Entity) {
+    let mut app = App::new();
+    app.init_resource::<OptionsState>()
+        .init_resource::<InventoryState>()
+        .init_resource::<Changes>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .insert_resource(crate::online::OnlineState::new(false))
+        .add_systems(Update, (slide, show_sliders, count_changes).chain());
+    let input = app
+        .world_mut()
+        .spawn((
+            Interaction::Pressed,
+            SkinSlider::test_level(Level::UiScale),
+            RelativeCursorPosition::default(),
+        ))
+        .id();
+    let label = app
+        .world_mut()
+        .spawn((LevelValue(Level::UiScale), Text::default()))
+        .id();
+    (app, input, label)
+}
+
+fn point(app: &mut App, slider: Entity, value: u16) {
+    let across = SkinSlider::test_level(Level::UiScale).across(Level::UiScale.fraction(value));
+    app.world_mut()
+        .get_mut::<RelativeCursorPosition>(slider)
+        .unwrap()
+        .normalized = Some(Vec2::new(across, 0.0));
+}
+
+fn scale(app: &App) -> u16 {
+    app.world()
+        .resource::<OptionsState>()
+        .options
+        .level(Level::UiScale)
+}
+
+#[test]
+fn the_interface_scale_holds_a_drag_and_sets_it_once_as_the_press_ends() {
+    let (mut app, slider, label) = scale_slider();
+    // A scale set mid-drag would move the slider under the pointer, so
+    // the pointer reads near one end and then the other frame after
+    // frame. Held, none of it reaches the setting or the layout.
+    for value in [200, 50, 200, 50, 125] {
+        point(&mut app, slider, value);
+        app.update();
+        assert_eq!(scale(&app), 100);
+        assert_eq!(
+            app.world().get::<Text>(label).unwrap().0,
+            format!("{value} %")
+        );
+    }
+    assert_eq!(app.world().resource::<Changes>().0, Vec::<u16>::new());
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::None;
+    app.update();
+    app.update();
+    assert_eq!(scale(&app), 125);
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "125 %");
+    assert_eq!(app.world().resource::<Changes>().0, [125]);
+}
+
+#[test]
+fn a_one_frame_press_on_the_interface_scale_sets_it_once() {
+    let (mut app, slider, _) = scale_slider();
+    point(&mut app, slider, 150);
+    app.update();
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::None;
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(scale(&app), 150);
+    assert_eq!(app.world().resource::<Changes>().0, [150]);
+}
+
+#[test]
+fn closing_the_window_mid_drag_keeps_the_interface_scale() {
+    let (mut app, slider, label) = scale_slider();
+    point(&mut app, slider, 200);
+    app.update();
+    app.world_mut().despawn(slider);
+    app.update();
+    assert_eq!(scale(&app), 100);
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "100 %");
+    assert_eq!(app.world().resource::<Changes>().0, Vec::<u16>::new());
+}
+
+#[test]
+fn a_right_click_returns_the_interface_scale_to_its_default() {
+    let (mut app, slider, _) = scale_slider();
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .set_level(Level::UiScale, 50);
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::Hovered;
+    app.update();
+    assert_eq!(scale(&app), 50);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    app.update();
+    assert_eq!(scale(&app), 100);
+    // Away from the slider a right-click leaves the scale alone.
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .set_level(Level::UiScale, 50);
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::None;
+    let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    mouse.release(MouseButton::Right);
+    mouse.clear();
+    mouse.press(MouseButton::Right);
+    app.update();
+    assert_eq!(scale(&app), 50);
+}
+
+#[test]
+fn a_scripts_right_click_returns_the_interface_scale_to_its_default() {
+    // A script's right-click marks the slider pressed where it points, as
+    // its left click does; the right button makes it the reset, with
+    // nothing held to set as the press ends.
+    let (mut app, slider, _) = scale_slider();
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .set_level(Level::UiScale, 50);
+    point(&mut app, slider, 125);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Right);
+    app.update();
+    assert_eq!(scale(&app), 100);
+    app.world_mut().resource_mut::<Changes>().0.clear();
+    // The right button held, then let go: nothing more is set.
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Right);
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::None;
+    app.update();
+    app.update();
+    assert_eq!(scale(&app), 100);
+    assert_eq!(app.world().resource::<Changes>().0, Vec::<u16>::new());
+}
+
+#[test]
+fn the_held_interface_scale_waits_for_the_left_button() {
+    // The press can lose its pressed mark while the button still holds
+    // it; the held size waits for the button.
+    let (mut app, slider, label) = scale_slider();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    point(&mut app, slider, 175);
+    app.update();
+    *app.world_mut().get_mut::<Interaction>(slider).unwrap() = Interaction::None;
+    app.world_mut()
+        .get_mut::<RelativeCursorPosition>(slider)
+        .unwrap()
+        .normalized = None;
+    app.update();
+    assert_eq!(scale(&app), 100);
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "175 %");
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Left);
+    app.update();
+    assert_eq!(scale(&app), 175);
+    assert_eq!(app.world().resource::<Changes>().0, [175]);
+}
+
+#[test]
+fn camera_key_rows_offer_editable_bindings_and_show_the_captured_key() {
+    use crate::keys::{Act, bindings};
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(WindowId::Options);
+    app.world_mut().resource_mut::<KeyFilter>().0 = Some("Camera".to_owned());
+    let list = app
+        .world_mut()
+        .spawn((
+            Node::default(),
+            ListRows {
+                listing: Listing::Keys,
+                columns: vec![180.0, 90.0, 90.0],
+                filled: false,
+                filter: None,
+            },
+        ))
+        .id();
+    app.add_systems(Update, (bindings::capture, fill_lists).chain());
+    app.update();
+    // Free Camera and its movement, the look keys, zoom and the attached views.
+    assert_eq!(app.world().get::<Children>(list).unwrap().len(), 11);
+    let world = app.world_mut();
+    let mut cells = world.query::<(Entity, &bindings::Assignment, &Text)>();
+    let (button, _, text) = cells
+        .iter(world)
+        .find(|(_, cell, _)| cell.act == Act::FreeCamera && cell.slot == 0)
+        .unwrap();
+    assert_eq!(text.0, "");
+    crate::clicks::testing::click(&mut app, button);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0 == "Press key...")
+    );
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::F8);
+    app.update();
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<(&bindings::Assignment, &Text)>()
+            .iter(world)
+            .any(|(cell, text)| cell.act == Act::FreeCamera && cell.slot == 0 && text.0 == "F8")
+    );
+}
+
+#[test]
+fn a_scripted_press_lands_where_the_setting_is() {
+    let slider = SkinSlider {
+        sets: Sets::Level(Level::MaxFps),
+        width: 100.0,
+        thumb: 10.0,
+        held: None,
+    };
+    for fraction in [0.0, 0.25, 1.0] {
+        assert!((slider.fraction(slider.across(fraction)) - fraction).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn the_thumbs_middle_follows_the_pointer() {
+    let slider = SkinSlider {
+        sets: Sets::Level(Level::ClipPlane),
+        width: 100.0,
+        thumb: 10.0,
+        held: None,
+    };
+    // The pointer at the left edge holds the thumb against it.
+    assert!(slider.fraction(-0.5) < 0.0);
+    assert_eq!(Level::ClipPlane.at(slider.fraction(-0.5)), 0);
+    // Halfway across is halfway along.
+    assert!((slider.fraction(0.0) - 0.5).abs() < 1e-6);
+    assert_eq!(Level::ClipPlane.at(slider.fraction(0.5)), 100);
+}
+
+#[test]
+fn only_the_controls_the_client_keeps_something_for_are_wired() {
+    assert_eq!(
+        slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Options),
+        Some(Sets::Level(Level::MaxFps))
+    );
+    assert_eq!(
+        slider_sets(Some("OGP_SoundVolumeSlider"), WindowId::Options),
+        Some(Sets::Level(Level::SoundVolume))
+    );
+    assert_eq!(
+        slider_sets(Some("OGP_SoundRealismSlider"), WindowId::Options),
+        Some(Sets::Level(Level::SoundRealism))
+    );
+    assert_eq!(
+        slider_sets(Some("OGP_MusicVolumeSlider"), WindowId::Options),
+        Some(Sets::Level(Level::MusicVolume))
+    );
+    assert_eq!(
+        slider_sets(Some("ODP_GammaSlider"), WindowId::Options),
+        Some(Sets::Level(Level::Gamma))
+    );
+    assert_eq!(
+        slider_sets(Some("ODP_MaxFPSSlider"), WindowId::Inventory),
+        None
+    );
+    assert_eq!(
+        slider_sets(Some(QUANTITY_SLIDER), WindowId::Quantity),
+        Some(Sets::Quantity)
+    );
+    assert_eq!(slider_sets(Some(QUANTITY_SLIDER), WindowId::Options), None);
+    assert!(matches!(
+        value_label("OMP_MouseSensitivityValueLabel", WindowId::Options),
+        Some(ValueLabel::Shows(Level::MouseSensitivity))
+    ));
+    assert!(matches!(
+        value_label("ODP_GammaValueLabel", WindowId::Options),
+        Some(ValueLabel::Shows(Level::Gamma))
+    ));
+    assert!(value_label("ODP_GammaLabel", WindowId::Options).is_none());
+    assert_eq!(
+        choosing(Some(KEY_FILTER), WindowId::Options),
+        Some(Choosing::KeyFilter)
+    );
+    assert_eq!(
+        choosing(Some("ODP_SkyCombobox"), WindowId::Options),
+        Some(Choosing::Display(DisplayChoice::Sky))
+    );
+    assert_eq!(
+        choosing(
+            Some("ADOW_SkyReflectionSizeCombobox"),
+            WindowId::AdvancedDisplay
+        ),
+        Some(Choosing::Display(DisplayChoice::SkyReflectionSize))
+    );
+    assert_eq!(
+        slider_sets(Some("ADOW_ActorClipPlaneSlider"), WindowId::AdvancedDisplay),
+        Some(Sets::Level(Level::ActorClipPlane))
+    );
+    assert_eq!(
+        choosing(Some("OGP_FontSelector"), WindowId::Options),
+        Some(Choosing::Font)
+    );
+    assert_eq!(
+        choosing(Some("BugTypes"), WindowId::BugReport),
+        Some(Choosing::BugType)
+    );
+    assert_eq!(choosing(Some("BugTypes"), WindowId::Options), None);
+    assert_eq!(
+        listing(Some(KEY_LIST), WindowId::Options),
+        Some(Listing::Keys)
+    );
+    assert_eq!(
+        listing(Some("OFP_FilterList"), WindowId::Options),
+        Some(Listing::FilterCategories)
+    );
+    assert_eq!(listing(Some("FilterList"), WindowId::Inventory), None);
+    assert_eq!(
+        listing(Some("MemberList"), WindowId::Guild),
+        Some(Listing::Guild)
+    );
+    assert_eq!(listing(Some("NoteList"), WindowId::Guild), None);
+    assert_eq!(listing(Some("TributeList"), WindowId::Guild), None);
+}
+
+#[test]
+fn a_click_on_the_number_box_lets_the_player_type_the_amount() {
+    use eq_client_core::money::{Coin, CoinPlace};
+    let mut app = crate::testing::app();
+    app.add_systems(Update, (type_amount, show_amount).chain());
+    let number_box = app
+        .world_mut()
+        .spawn((Button, AmountBox, Interaction::None))
+        .id();
+    let number = app.world_mut().spawn((Amount, Text::default())).id();
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        [eq_client_core::WorldEvent::Coins(eq_client_core::Coins {
+            gold: 40,
+            ..Default::default()
+        })],
+    );
+    app.world_mut()
+        .resource_mut::<InventoryState>()
+        .select_coins(CoinPlace::Purse, Coin::Gold, 40);
+    let press = |app: &mut App, key: KeyCode| {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+    };
+    let click = |app: &mut App| {
+        *app.world_mut().get_mut::<Interaction>(number_box).unwrap() = Interaction::Pressed;
+        app.update();
+    };
+    let shown = |app: &App| app.world().get::<Text>(number).unwrap().0.clone();
+    let picked = |app: &App| app.world().resource::<InventoryState>().picked();
+    let counting = |app: &App| app.world().resource::<Typing>().counting;
+    // Keys belong to the game until the box is clicked.
+    press(&mut app, KeyCode::Digit1);
+    assert_eq!(picked(&app), Some((40, 40)));
+    assert_eq!(shown(&app), "40");
+    click(&mut app);
+    assert!(counting(&app));
+    let mut keys = bevy::ecs::system::SystemState::<crate::keys::Keys>::new(app.world_mut());
+    assert!(!keys.get(app.world()).unwrap().focused());
+    assert_eq!(shown(&app), "40|");
+    // Typing goes on from the number's end.
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(shown(&app), "|");
+    press(&mut app, KeyCode::Numpad1);
+    press(&mut app, KeyCode::Digit2);
+    assert_eq!(picked(&app), Some((12, 40)));
+    assert_eq!(shown(&app), "12|");
+    // Escape gives the keyboard back, and nothing else takes it.
+    press(&mut app, KeyCode::Escape);
+    assert!(!counting(&app));
+    assert!(app.world().resource::<Typing>().escape_consumed);
+    assert_eq!(shown(&app), "12");
+    // Enter accepts the number: the coins go to the cursor.
+    click(&mut app);
+    press(&mut app, KeyCode::Enter);
+    assert!(!counting(&app));
+    assert!(picked(&app).is_none());
+    let taken = app
+        .world_mut()
+        .resource_mut::<InventoryState>()
+        .take_coins()
+        .unwrap();
+    assert_eq!((taken.coin, taken.amount), (Coin::Gold, 12));
+}
+
+#[test]
+fn the_filters_names_choose_their_groups_and_all_chooses_none() {
+    assert_eq!(
+        KeyGroup::named("Spell casting"),
+        Some(KeyGroup::SpellCasting)
+    );
+    assert_eq!(KeyGroup::named("Hotbar 1"), Some(KeyGroup::Hotbar(1)));
+    assert_eq!(KeyGroup::named("All"), None);
+    // The key list keeps every act under one of the filter's groups.
+    let keys = KeyMap::default();
+    for (act, _) in keys.assignments() {
+        let group = act.group();
+        assert!(!act.command().is_empty(), "{act:?}");
+        assert!(
+            [
+                "Movement",
+                "Commands",
+                "Spell casting",
+                "Target",
+                "Camera",
+                "Chat",
+                "UI",
+                "Hotbar 1",
+            ]
+            .iter()
+            .any(|name| KeyGroup::named(name) == Some(group)),
+            "{act:?}"
+        );
+    }
+}

@@ -1,0 +1,558 @@
+use super::*;
+use crate::movement::{AirborneController, MotionStep, PROVISIONAL_PHYSICS, liquids::Boxes};
+
+const HEIGHT: f32 = 6.0;
+
+fn flat(y: f32) -> [[[f32; 3]; 3]; 2] {
+    [
+        [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
+        [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
+    ]
+}
+
+fn water() -> (Vec3, Vec3, Liquid) {
+    (
+        Vec3::new(0.0, -20.0, -20.0),
+        Vec3::new(20.0, 0.0, 20.0),
+        Liquid::Water,
+    )
+}
+
+fn sloping_bottom(slope: f32, offset: Vec3) -> [[[f32; 3]; 3]; 2] {
+    let at = |x: f32, z: f32| (offset + Vec3::new(x, -12.0 + x * slope, z)).to_array();
+    [
+        [at(-100.0, -100.0), at(100.0, 100.0), at(100.0, -100.0)],
+        [at(-100.0, -100.0), at(-100.0, 100.0), at(100.0, 100.0)],
+    ]
+}
+
+fn submerged_bottom(
+    triangles: impl IntoIterator<Item = [[f32; 3]; 3]>,
+    offset: Vec3,
+) -> CollisionWorld {
+    CollisionWorld::new(triangles)
+        .unwrap()
+        .with_swim_origin(3.75)
+        .with_liquids(Boxes(vec![(
+            offset + Vec3::splat(-100.0),
+            offset + Vec3::new(100.0, 0.0, 100.0),
+            Liquid::Water,
+        )]))
+}
+
+#[test]
+fn submerged_forward_strokes_slide_up_a_rising_bottom() {
+    let height = 6.677_319_5;
+    for offset in [Vec3::ZERO, Vec3::new(7_118.0, 0.0, -3_372.0)] {
+        for slope in [0.05_f32, 0.2] {
+            let world = submerged_bottom(sloping_bottom(slope, offset), offset);
+            for clearance in [0.0_f32, 0.03, 0.15] {
+                for down in [0.0_f32, -0.25, -1.0] {
+                    let mut feet = offset + Vec3::new(0.0, -12.0 + clearance, 0.0);
+                    let delta = Vec3::new(2.2, down, 0.0);
+                    // The walking diagnostic is raised by LIFT. Its empty
+                    // result does not mean the actual wet capsule is clear.
+                    if slope.to_bits() == 0.2_f32.to_bits()
+                        && clearance.to_bits() == 0.03_f32.to_bits()
+                        && down >= -0.25
+                    {
+                        assert!(world.first_contact(feet, delta, height).is_none());
+                    }
+                    for _ in 0..12 {
+                        assert!(world.in_swimmable_water(feet, height));
+                        let next = world.wet_step(feet, delta, height);
+                        assert!(
+                            next.x - feet.x > 1.5,
+                            "uphill stall: {slope} {clearance} {down} {feet:?} -> {next:?}"
+                        );
+                        assert!(
+                            next.distance(feet) <= delta.length() + 0.002,
+                            "slide added distance"
+                        );
+                        let floor = -12.0 + (next.x - offset.x) * slope;
+                        assert!(
+                            next.y >= floor - 0.002,
+                            "sank into bottom: {next:?}, floor {floor}"
+                        );
+                        assert!(
+                            (next.z - offset.z).abs() < 0.002,
+                            "sideways drift: {next:?}"
+                        );
+                        feet = next;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn submerged_level_and_downhill_strokes_keep_forward_progress() {
+    for slope in [0.0_f32, -0.2] {
+        let world = submerged_bottom(sloping_bottom(slope, Vec3::ZERO), Vec3::ZERO);
+        for down in [0.0_f32, -0.25] {
+            let mut feet = Vec3::new(0.0, -11.97, 0.0);
+            let delta = Vec3::new(2.2, down, 0.0);
+            for _ in 0..12 {
+                let next = world.wet_step(feet, delta, 6.677_319_5);
+                assert!(
+                    (next.x - feet.x - delta.x).abs() < 0.002,
+                    "{feet:?} -> {next:?}"
+                );
+                assert!(next.y >= -12.0 + next.x * slope - 0.002, "{next:?}");
+                if slope < 0.0 || down == 0.0 {
+                    assert!(
+                        (next - feet - delta).length() < 0.002,
+                        "clear stroke changed"
+                    );
+                }
+                feet = next;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stroke_pitched_into_the_bottom_gains_no_ground_travel_from_the_slide() {
+    // Swimming forward while looking down into the floor: the blocked
+    // downward share must not slide along the slope into extra speed.
+    let height = 6.677_319_5;
+    for slope in [-0.2_f32, -0.05, 0.0, 0.05, 0.2] {
+        let world = submerged_bottom(sloping_bottom(slope, Vec3::ZERO), Vec3::ZERO);
+        for delta in [
+            Vec3::new(2.4, -2.3, 0.4),
+            Vec3::new(1.0, -2.0, 0.0),
+            Vec3::new(-0.6, -3.2, 2.2),
+        ] {
+            let mut feet = Vec3::new(0.0, -11.97, 0.0);
+            for _ in 0..8 {
+                let next = world.wet_step(feet, delta, height);
+                let ground = Vec2::new(next.x - feet.x, next.z - feet.z).length();
+                let asked = Vec2::new(delta.x, delta.z).length();
+                assert!(
+                    ground <= asked + 0.002,
+                    "slope {slope} {delta:?}: {ground} of ground for {asked} asked"
+                );
+                assert!(next.y >= -12.0 + next.x * slope - 0.002, "{next:?}");
+                feet = next;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_body_only_sinking_still_slides_down_a_sloped_bottom() {
+    // No ground travel of its own: the slide is not scaled away, so a
+    // sinking swimmer settles down the slope, downhill.
+    let height = 6.677_319_5;
+    for slope in [-0.2_f32, 0.2] {
+        let world = submerged_bottom(sloping_bottom(slope, Vec3::ZERO), Vec3::ZERO);
+        let feet = Vec3::new(0.0, -11.97, 0.0);
+        let next = world.wet_step(feet, Vec3::new(0.0, -1.0, 0.0), height);
+        let downhill = -(next.x - feet.x) * slope.signum();
+        assert!(downhill > 0.01, "slope {slope}: {next:?}");
+        assert!(next.y >= -12.0 + next.x * slope - 0.002, "{next:?}");
+    }
+}
+
+#[test]
+fn submerged_bottom_slide_keeps_walls_and_headroom_solid() {
+    let height = 6.677_319_5;
+    for ceiling in [false, true] {
+        let obstacles = if ceiling {
+            flat(-5.0)
+        } else {
+            [
+                [[4.0, -20.0, -20.0], [4.0, 0.0, -20.0], [4.0, 0.0, 20.0]],
+                [[4.0, -20.0, -20.0], [4.0, 0.0, 20.0], [4.0, -20.0, 20.0]],
+            ]
+        };
+        let world = submerged_bottom(
+            sloping_bottom(0.2, Vec3::ZERO).into_iter().chain(obstacles),
+            Vec3::ZERO,
+        );
+        let mut feet = Vec3::new(0.0, -11.97, 0.0);
+        for _ in 0..12 {
+            feet = world.wet_step(feet, Vec3::new(2.2, -0.25, 0.0), height);
+            assert!(feet.y >= -12.0 + feet.x * 0.2 - 0.002, "{feet:?}");
+            if ceiling {
+                assert!(feet.y + height <= -5.0 + 0.002, "ceiling crossed: {feet:?}");
+            } else {
+                assert!(feet.x <= 3.6 + 0.002, "wall crossed: {feet:?}");
+            }
+        }
+        assert!(
+            feet.x > 0.5,
+            "initial floor contact blocked the approach: {feet:?}"
+        );
+    }
+}
+
+#[test]
+fn titanium_water_entry_and_surfacing_use_the_origin_above_the_soles() {
+    let world = CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(Boxes(vec![water()]));
+    let start = Vec3::new(5.0, -3.5, 0.0);
+    let admitted = world.clone().with_swim_origin(4.0);
+    assert!(world.in_swimmable_water(start, HEIGHT));
+    assert_eq!(
+        admitted.liquid_contact(start, HEIGHT),
+        LiquidContact::Wading
+    );
+    let entry = admitted
+        .water_entry(start, start + Vec3::NEG_Y, HEIGHT)
+        .unwrap();
+    assert!((-4.001..=-4.0).contains(&entry.y));
+    assert_eq!(admitted.swim_depth(entry, HEIGHT), Some(SwimDepth::Surface));
+    let below = entry + Vec3::NEG_Y * 3.0;
+    assert_eq!(
+        admitted.swim_depth(below, HEIGHT),
+        Some(SwimDepth::Submerged)
+    );
+    let surface = admitted.swim_step(below, Vec3::Y * 4.0, HEIGHT);
+    assert!((-4.001..=-4.0).contains(&surface.y));
+}
+
+#[test]
+fn a_fall_stops_at_water_entry_and_later_strokes_dive_and_surface() {
+    let world = CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(Boxes(vec![water()]));
+    let mut airborne = AirborneController::default();
+    let mut feet = Vec3::new(5.0, 4.0, 0.0);
+    for _ in 0..40 {
+        feet = airborne.step_into_water(
+            &world,
+            feet,
+            PROVISIONAL_PHYSICS,
+            MotionStep {
+                horizontal: Vec3::ZERO,
+                height: HEIGHT,
+                jump: false,
+                seconds: 0.05,
+            },
+        );
+        if world.swim_depth(feet, HEIGHT).is_some() {
+            break;
+        }
+    }
+    assert_eq!(world.swim_depth(feet, HEIGHT), Some(SwimDepth::Surface));
+    assert!((-3.01..=-3.0).contains(&feet.y), "{feet:?}");
+    assert!(airborne.take_landing().is_none());
+    let mut deep = feet;
+    for _ in 0..8 {
+        deep = world.swim_step(deep, Vec3::NEG_Y * 0.5, HEIGHT);
+    }
+    assert_eq!(world.swim_depth(deep, HEIGHT), Some(SwimDepth::Submerged));
+    for _ in 0..12 {
+        deep = world.swim_step(deep, Vec3::new(0.1, 0.5, 0.0), HEIGHT);
+    }
+    assert_eq!(world.swim_depth(deep, HEIGHT), Some(SwimDepth::Surface));
+    assert!((-3.01..=-3.0).contains(&deep.y), "{deep:?}");
+    assert!(
+        deep.x > feet.x + 1.0,
+        "surfacing should keep the horizontal stroke"
+    );
+}
+
+#[test]
+fn the_players_own_moves_fall_into_lava_and_swim_where_the_guarded_world_holds() {
+    // The same box is lava to the guarded world and swims as water to
+    // the player's own moves (R49-26).
+    let lava = (water().0, water().1, Liquid::Lava);
+    let world = CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(Boxes(vec![lava]))
+        .with_own_liquids(Boxes(vec![water()]));
+    let own = world.own_moves().unwrap();
+    assert!(own.own_moves().is_none());
+    // The view shares the world's geometry and obstacles (review L1).
+    assert!(std::sync::Arc::ptr_eq(&own.terrain, &world.terrain));
+    assert!(std::sync::Arc::ptr_eq(&own.obstacles, &world.obstacles));
+    assert!(std::sync::Arc::ptr_eq(
+        &own.spawn_obstacles,
+        &world.spawn_obstacles
+    ));
+    assert!(
+        CollisionWorld::new(flat(-12.0))
+            .unwrap()
+            .own_moves()
+            .is_none()
+    );
+    let fall = |world: &CollisionWorld| {
+        let mut airborne = AirborneController::default();
+        let mut feet = Vec3::new(5.0, 4.0, 0.0);
+        for _ in 0..40 {
+            feet = airborne.step_into_water(
+                world,
+                feet,
+                PROVISIONAL_PHYSICS,
+                MotionStep {
+                    horizontal: Vec3::ZERO,
+                    height: HEIGHT,
+                    jump: false,
+                    seconds: 0.05,
+                },
+            );
+            if world.swim_depth(feet, HEIGHT).is_some() {
+                break;
+            }
+        }
+        feet
+    };
+    let swum = fall(&own);
+    assert_eq!(own.swim_depth(swum, HEIGHT), Some(SwimDepth::Surface));
+    assert!((-3.01..=-3.0).contains(&swum.y), "{swum:?}");
+    let deeper = own.swim_step(swum, Vec3::new(1.0, -1.0, 0.0), HEIGHT);
+    assert!(
+        deeper.x > swum.x + 0.9 && deeper.y < swum.y - 0.9,
+        "{deeper:?}"
+    );
+    // The guarded world never swims it: a fall the server started over
+    // it goes through to the floor, as before.
+    let fallen = fall(&world);
+    assert!(fallen.y < -11.9, "{fallen:?}");
+    assert!(!world.in_swimmable_water(swum, HEIGHT));
+    assert_eq!(world.liquid_contact(swum, HEIGHT), LiquidContact::Lava);
+}
+
+#[test]
+fn a_swimmer_can_leave_on_a_supported_bank_but_not_into_air() {
+    let ramp = [
+        [[-10.0, 2.0, -20.0], [10.0, -8.0, 20.0], [10.0, -8.0, -20.0]],
+        [[-10.0, 2.0, -20.0], [-10.0, 2.0, 20.0], [10.0, -8.0, 20.0]],
+    ];
+    let pool = (Vec3::new(-10.0, -20.0, -20.0), water().1, Liquid::Water);
+    let world = CollisionWorld::new(ramp)
+        .unwrap()
+        .with_liquids(Boxes(vec![pool]));
+    let mut feet = Vec3::new(1.0, -3.4, 0.0);
+    assert_eq!(world.swim_depth(feet, HEIGHT), Some(SwimDepth::Surface));
+    for _ in 0..10 {
+        feet = world.swim_step(feet, Vec3::NEG_X * 0.4, HEIGHT);
+        if world.swim_depth(feet, HEIGHT).is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        world.liquid_contact(feet, HEIGHT),
+        LiquidContact::Wading,
+        "{feet:?}"
+    );
+    assert!(world.ground(feet, 0.01, 0.15).is_some(), "{feet:?}");
+    assert!(world.step(feet, Vec3::NEG_X * 0.2, HEIGHT).x < feet.x);
+
+    let bottom = CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(Boxes(vec![water()]));
+    let feet = Vec3::new(0.3, -3.1, 0.0);
+    let held = bottom.swim_step(feet, Vec3::NEG_X, HEIGHT);
+    assert!(held.x >= 0.0 && held.x < 0.01, "{held:?}");
+    assert_eq!(bottom.swim_depth(held, HEIGHT), Some(SwimDepth::Surface));
+}
+
+#[test]
+fn a_swim_stroke_cannot_cross_a_dry_gap_between_water_volumes() {
+    let (low, high, kind) = water();
+    let pools = Boxes(vec![
+        (low, Vec3::new(1.0, high.y, high.z), kind),
+        (Vec3::new(1.05, low.y, low.z), high, kind),
+    ]);
+    let world = CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(pools);
+    let feet = Vec3::new(0.9, -3.1, 0.0);
+    let delta = Vec3::X * 0.3;
+    assert_eq!(
+        world.swim_depth(feet + delta, HEIGHT),
+        Some(SwimDepth::Surface)
+    );
+    let edge = world.swim_step(feet, delta, HEIGHT);
+    assert!((0.99..=1.0).contains(&edge.x), "{edge:?}");
+    let next = world.swim_step(edge, delta, HEIGHT);
+    assert!(next.x <= 1.0, "{next:?}");
+}
+
+fn falling_water_surface() -> CollisionWorld {
+    let pools = Boxes(vec![
+        (
+            Vec3::new(-20.0, -20.0, -20.0),
+            Vec3::new(0.5, 0.0, 20.0),
+            Liquid::Water,
+        ),
+        (
+            Vec3::new(0.5, -20.0, -20.0),
+            Vec3::new(20.0, -0.02, 20.0),
+            Liquid::Water,
+        ),
+    ]);
+    CollisionWorld::new(flat(-12.0))
+        .unwrap()
+        .with_liquids(pools)
+        .with_swim_origin(3.0)
+}
+
+#[test]
+fn a_level_surface_exit_uses_ordinary_falling_to_reenter_water() {
+    let world = falling_water_surface();
+    let feet = Vec3::new(-0.1, -3.01, 0.0);
+    let delta = Vec3::X * 0.8;
+    let exited = world.swim_step(feet, delta, HEIGHT);
+    assert!(exited.abs_diff_eq(feet + delta, 1e-6), "{exited:?}");
+    assert!(!world.in_swimmable_water(exited, HEIGHT));
+    assert_eq!(world.liquid_contact(exited, HEIGHT), LiquidContact::Wading);
+    assert!(world.support(exited).is_none());
+
+    let mut fall = AirborneController::default();
+    let entered = fall.step_into_water(
+        &world,
+        exited,
+        PROVISIONAL_PHYSICS,
+        MotionStep {
+            horizontal: Vec3::ZERO,
+            height: HEIGHT,
+            jump: false,
+            seconds: 0.05,
+        },
+    );
+    assert!(entered.y < exited.y, "{entered:?}");
+    assert!((entered.x - exited.x).abs() < 1e-6, "{entered:?}");
+    assert!(world.in_swimmable_water(entered, HEIGHT));
+    assert!(
+        fall.take_landing().is_none(),
+        "water is not a solid landing"
+    );
+    assert!(world.swim_step(entered, delta, HEIGHT).x > entered.x + 0.79);
+}
+
+#[test]
+fn a_surface_exit_still_sweeps_solids_and_does_not_launch_upward() {
+    let mut world = falling_water_surface();
+    let wall = [
+        [[0.0, -12.0, -10.0], [0.0, 10.0, -10.0], [0.0, 10.0, 10.0]],
+        [[0.0, -12.0, -10.0], [0.0, 10.0, 10.0], [0.0, -12.0, 10.0]],
+    ];
+    world.set_obstacles(vec![std::sync::Arc::new(
+        super::super::CollisionMesh::new(wall).unwrap(),
+    )]);
+    let feet = Vec3::new(-0.8, -3.01, 0.0);
+    assert!(world.swim_step(feet, Vec3::X * 1.6, HEIGHT).x < -0.4);
+
+    let world = falling_water_surface();
+    let feet = Vec3::new(-0.1, -3.01, 0.0);
+    let raised = world.swim_step(feet, Vec3::new(0.8, 0.1, 0.0), HEIGHT);
+    assert!(world.in_swimmable_water(raised, HEIGHT), "{raised:?}");
+}
+
+#[test]
+fn a_supported_endpoint_does_not_allow_swimming_across_an_unsupported_exit() {
+    let bank = [
+        [
+            [1.05, -3.19, -20.0],
+            [20.0, -3.19, 20.0],
+            [20.0, -3.19, -20.0],
+        ],
+        [
+            [1.05, -3.19, -20.0],
+            [1.05, -3.19, 20.0],
+            [20.0, -3.19, 20.0],
+        ],
+    ];
+    let (low, high, kind) = water();
+    let pool = (low, Vec3::new(1.0, high.y, high.z), kind);
+    let world = CollisionWorld::new(flat(-12.0).into_iter().chain(bank))
+        .unwrap()
+        .with_liquids(Boxes(vec![pool]));
+    let feet = Vec3::new(0.9, -3.1, 0.0);
+    let delta = Vec3::X * 0.3;
+    assert!(world.ground(feet + delta, 0.01, 0.15).is_some());
+    assert!(
+        world
+            .ground(Vec3::new(1.0, -3.1, 0.0), 0.01, 0.15)
+            .is_none()
+    );
+    let edge = world.swim_step(feet, delta, HEIGHT);
+    assert!((0.99..=1.0).contains(&edge.x), "{edge:?}");
+}
+
+#[test]
+fn stepping_down_checks_water_along_the_swept_legs() {
+    let upper = [
+        [[-20.0, 3.0, -20.0], [0.0, 3.0, 20.0], [0.0, 3.0, -20.0]],
+        [[-20.0, 3.0, -20.0], [-20.0, 3.0, 20.0], [0.0, 3.0, 20.0]],
+        [[0.0, 0.0, -20.0], [0.0, 3.0, -20.0], [0.0, 3.0, 20.0]],
+        [[0.0, 0.0, -20.0], [0.0, 3.0, 20.0], [0.0, 0.0, 20.0]],
+    ];
+    let world = CollisionWorld::new(flat(0.0).into_iter().chain(upper)).unwrap();
+    let feet = Vec3::new(-0.1, 3.0, 0.0);
+    let step = |world: &CollisionWorld| {
+        AirborneController::default().step_into_water(
+            world,
+            feet,
+            crate::movement::VerticalPhysics {
+                ground_tolerance: 3.05,
+                ..PROVISIONAL_PHYSICS
+            },
+            MotionStep {
+                horizontal: Vec3::X * 0.7,
+                height: HEIGHT,
+                jump: false,
+                seconds: 0.05,
+            },
+        )
+    };
+    // At waist height the chord cuts this pocket beside the riser.
+    // The walk crosses at deck height and settles further out.
+    let chord_water = (
+        Vec3::new(0.22, 4.35, -1.0),
+        Vec3::new(0.31, 4.65, 1.0),
+        Liquid::Water,
+    );
+    let world = world.with_liquids(Boxes(vec![chord_water]));
+    let landed = step(&world);
+    assert!(landed.x > 0.55 && landed.y.abs() < 0.01, "{landed:?}");
+    assert!(world.swim_depth(landed, HEIGHT).is_none());
+    assert!(
+        world
+            .sweep(feet, landed - feet, HEIGHT)
+            .is_ok_and(|hit| hit.is_some())
+    );
+
+    let below = (
+        Vec3::new(0.55, -2.0, -1.0),
+        Vec3::new(0.7, 4.0, 1.0),
+        Liquid::Water,
+    );
+    let world = world.with_liquids(Boxes(vec![chord_water, below]));
+    let entry = step(&world);
+    assert!(
+        entry.x > 0.55 && (0.99..=1.0).contains(&entry.y),
+        "{entry:?}"
+    );
+    assert_eq!(world.swim_depth(entry, HEIGHT), Some(SwimDepth::Surface));
+}
+
+#[test]
+fn swim_collision_keeps_walls_floors_and_thin_lava_solid() {
+    let wall = [
+        [[8.0, -12.0, -20.0], [8.0, 8.0, -20.0], [8.0, 8.0, 20.0]],
+        [[8.0, -12.0, -20.0], [8.0, 8.0, 20.0], [8.0, -12.0, 20.0]],
+    ];
+    let lava = (
+        Vec3::new(5.1, -7.0, -20.0),
+        Vec3::new(5.11, -5.0, 20.0),
+        Liquid::Lava,
+    );
+    let world = CollisionWorld::new(flat(-12.0).into_iter().chain(wall))
+        .unwrap()
+        .with_liquids(Boxes(vec![lava, water()]));
+    let feet = Vec3::new(5.0, -6.0, 0.0);
+    let held = world.swim_step(feet, Vec3::X, HEIGHT);
+    assert!(held.x >= 5.0 && held.x < 5.1, "{held:?}");
+    let opposite = Vec3::new(7.0, -6.0, 0.0);
+    let held = world.swim_step(opposite, Vec3::new(2.0, 0.0, 0.4), HEIGHT);
+    assert!(held.x < 7.6 && held.z > 0.05, "{held:?}");
+    let floor = world.swim_step(feet, Vec3::NEG_Y * 10.0, HEIGHT);
+    assert!(floor.y >= -12.0 && floor.y < -11.9, "{floor:?}");
+}
