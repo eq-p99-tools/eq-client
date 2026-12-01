@@ -42,6 +42,13 @@ narrow data/lookup interfaces where installed assets provide inputs.
 owns entities, GPU assets, layout, input arbitration and presentation. The app
 owns configuration, worker lifetime and the event bridge.
 
+The window and the worker share no clock. The window queues its requests
+during a frame and wakes the worker once, after the frame's last request and
+before the frame limit's wait (`login::wake`, through `Worker::wake`). A zone
+session then takes the queue and serves its timers at once; with no frames it
+looks every 50 ms by itself. Nothing may depend on a request being taken
+within its frame.
+
 `CollisionMesh` owns immutable solid geometry and its acceleration structure;
 `CollisionInstance` places shared geometry with a rigid pose. Rays, contacts and
 sweeps use that pose; changing translation or yaw does not rebuild a mesh.

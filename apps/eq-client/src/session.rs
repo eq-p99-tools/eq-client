@@ -140,6 +140,9 @@ pub struct SessionWorker {
     reason: Arc<Mutex<Option<String>>>,
     /// Whether the thread closed its updates itself as it ended.
     closed: Arc<AtomicBool>,
+    /// Ends the zone session's wait for a packet, so it takes the requests
+    /// queued for it at once.
+    wake: eq_network::client::Wake,
 }
 
 impl SessionWorker {
@@ -160,7 +163,10 @@ impl SessionWorker {
         let login_began = std::time::Instant::now();
         tracing::debug!("Login submit dispatched");
         let location_scope = location_scope(&login);
-        let client = client(login, options)?;
+        // The window wakes the session at the end of each frame, so a zone
+        // takes the frame's requests then and not at its next packet.
+        let wake = eq_network::client::Wake::new();
+        let client = client(login, options)?.with_wake(wake.clone());
         let classic_npc_consider = client.consider_npcs_by_level();
         let chat_link_expansion = client.titanium_chat_link_expansion();
         let inventory_move_rules = client.inventory_move_rules();
@@ -330,6 +336,7 @@ impl SessionWorker {
                 worker: Some(worker),
                 reason,
                 closed,
+                wake,
             }),
         })
     }
@@ -417,6 +424,10 @@ impl eq_client_render::Worker for SessionWorker {
 
     fn closed(&self) -> bool {
         self.closed.load(Ordering::Acquire)
+    }
+
+    fn wake(&self) {
+        self.wake.wake();
     }
 }
 

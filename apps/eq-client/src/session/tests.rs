@@ -213,6 +213,7 @@ fn full_event_queue_does_not_block_worker_shutdown() {
         worker: Some(worker),
         reason: Arc::new(Mutex::new(Some("The zone server stopped answering".into()))),
         closed,
+        wake: eq_network::client::Wake::new(),
     };
     // The viewer finds the stream closed: the worker closed it, and its
     // own words say why.
