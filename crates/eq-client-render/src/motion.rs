@@ -33,6 +33,7 @@ mod ground;
 #[cfg(test)]
 mod ground_tests;
 mod headroom;
+mod idle;
 mod key_turn;
 #[cfg(test)]
 mod key_turn_tests;
@@ -2368,6 +2369,7 @@ pub(super) struct InputReads<'w, 's> {
 struct Before<'a> {
     entered: &'a enter::Entered,
     settled: &'a ready::Ready,
+    steered: &'a steer::Steered,
     placed: &'a place::Placed<'a>,
     aimed: &'a aim::Aim,
 }
@@ -2442,6 +2444,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let before = Before {
         entered: &entered,
         settled: &settled,
+        steered: &steered,
         placed: &placed,
         aimed: &aimed,
     };
@@ -2454,6 +2457,15 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         &placed,
         &aimed,
     );
+    let swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
+    let Some(idle::Moving {
+        raised,
+        physics,
+        airborne,
+    }) = idle::idle(&reads, &mut writes, &before, &led, &swum)
+    else {
+        return;
+    };
     let wet::Swum {
         rollback:
             SurfaceRollback {
@@ -2468,7 +2480,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         swim_capture,
         native_wet_input,
         moved,
-    } = wet::wet(&reads, &mut writes, &before, &led, surface_input);
+    } = swum;
     let lead::Led {
         steering,
         melee_step,
@@ -2510,9 +2522,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                 ride,
             },
     } = placed;
-    let steer::Steered {
-        shoreline_active, ..
-    } = steered;
     let ready::Ready {
         focused,
         posture,
@@ -2571,215 +2580,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         preserve_facing,
         diagonal,
     } = moved;
-    // A ducking body, or one with its origin in liquid, is swept at its
-    // origin (L = 0, 0x489a32), so only the floor sweep's climb holds; else
-    // the walk climbs edges (6.482).
-    let raised = raised_walk(world, feet, body.height, posture);
-    // The origin is out of the water and the soles still in it.
-    let leaving_water = raised && water_enabled && world.in_liquid(feet);
-    let physics = walking(
-        physics(client, online.world().zone_gravity()),
-        client,
-        body,
-        online.world().player().map_or(0, |player| player.race),
-        (raised, leaving_water),
-    );
-    // A hurt or burdened player jumps at the share of the speed the session
-    // grants, as the program launches its jumps (0x4193c5).
-    let physics = VerticalPhysics {
-        jump_speed: physics.jump_speed * controls.granted.jump_factor,
-        ..physics
-    };
-    // The session's guard counts a grounded climb by the body's own reach a
-    // step, where the program's is read; it hears it at each admission and
-    // whenever it changes, before any sample that climbs by it.
-    if !placement_blocked
-        && controls.vertical.airborne.is_some()
-        && client.falls().is_some()
-        && let Some(session) = online.world().session_id()
-        && controls.vertical.climb_sent != Some((session, physics.reach()))
-    {
-        let per_step = physics.reach();
-        if let Err(reason) = outbox.post(online.world(), |stamp| {
-            ClientCommand::Motion(stamp.on(MotionCommand::ClimbReach { per_step }))
-        }) {
-            controls.send_failed(reason);
-            controls.sample.held = Some(Held::Refused);
-            return;
-        }
-        controls.vertical.climb_sent = Some((session, per_step));
-    }
-    // A jump or fall keeps going after the keys are released, and a player
-    // who may fall starts to where no ground is under them, as the server
-    // can leave them after a move it makes (a `#goto` into the air).
-    let airborne = frame::airborne(
-        frame::AirborneFacts {
-            placement_blocked,
-            flying,
-            swimming,
-            sinking: ride.sinking,
-        },
-        controls.vertical.airborne.as_ref(),
-        world,
-        feet,
-        physics.ground_tolerance,
-    );
-    // So does a heading sent that still turns toward the facing.
-    // A wet body drifts and sinks with no input (0x4bfe0f, gravity in
-    // water: reads R33 and R41 e), until it rests on the bottom.
-    let drifting = wet_travel.is_some_and(|travel| {
-        travel.length_squared() > 1e-10
-            && (Vec2::new(travel.x, travel.z).length_squared() > 1e-8
-                || travel.y > 0.0
-                || world.support(feet).is_none())
-    });
-    if frame::idles(frame::IdleFacts {
-        moves: direction != Vec3::ZERO,
-        turns: turn != 0.0,
-        release_turns: controls.turn.released_turn != 0.0,
-        moving: controls.sample.moving,
-        airborne,
-        drifting,
-        shoreline: shoreline_active,
-        jumping: controls.vertical.jump.is_some(),
-        facing_pending: controls.turn.facing.is_some(),
-        // Reached is the old test as it stood, so a heading that is no
-        // number still counts as pending.
-        key_facing_pending: !controls.turn.key_facing.as_ref().is_none_or(|facing| {
-            facing.source.is_none() || arc(current_heading, facing.heading).abs() <= f32::EPSILON
-        }),
-        mouse_turns: mouse_step != 0.0 || mouse_snapshot.is_some(),
-        diagonal: diagonal.is_some(),
-        follow_turning: follow_heading.is_some_and(|heading| arc(current_heading, heading) != 0.0),
-    }) {
-        // Preserve idle return at its unchanged origin. Native zero-delta
-        // call frequency is unread; it is not a reason to remove this host
-        // behavior. A move or jump above never takes this idle branch.
-        if !placement_blocked && !flying {
-            match controls.vertical.headroom.drive(
-                client,
-                online.world(),
-                world,
-                body,
-                crate::posture::on_mount(online.world(), spells.as_deref()),
-                outbox,
-                now,
-                Some(origin),
-                Some(headroom::StandingPath {
-                    displacement: Vec3::ZERO,
-                    seconds: span,
-                    diagonal: false,
-                    lift: headroom::walking_lift(
-                        client,
-                        online.world(),
-                        body,
-                        linked.is_none()
-                            && raised_walk(
-                                world,
-                                feet,
-                                body.height,
-                                Some(eq_client_core::PostureState::Standing),
-                            ),
-                    ),
-                }),
-            ) {
-                Ok(true) => {
-                    controls.sample.held = Some(Held::Waiting);
-                    return;
-                }
-                Err(reason) => {
-                    controls.send_failed(reason);
-                    controls.sample.held = Some(Held::Refused);
-                    return;
-                }
-                Ok(false) => (),
-            }
-        }
-        // Even without voluntary input, refresh the ordinary floor sweep's
-        // carrier link and submit its world pose through the existing gate.
-        if !placement_blocked
-            && !flying
-            && !swimming
-            && let Some((sample, pose)) =
-                controls.probe_carrier_floor(world, online.world(), feet, linked, now)
-        {
-            let position = world_position(origin.to_array(), current_heading);
-            let sent = outbox.post(online.world(), |stamp| {
-                ClientCommand::Step(
-                    Stamp {
-                        session_id: stamp.session_id,
-                        created: now,
-                    }
-                    .on(StepCommand::Move(
-                        MovementRequest::new(MovementMode::Forward, position)
-                            .supported_by(Support::Spawn(sample)),
-                    )),
-                )
-            });
-            if let Err(reason) = sent {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-                return;
-            }
-            controls.sample.last_sent = Some(now);
-            controls.sample.sent_span = span;
-            controls.carrier.boat_pending = Some((
-                now,
-                Some(boats::Riding {
-                    sample,
-                    pose,
-                    position,
-                }),
-            ));
-            controls.carrier.riding = None;
-            controls.sample.held = None;
-            controls.wait_for(session_id, now, PendingKind::Move);
-            return;
-        }
-        // A lift rising under a still player stands them on its new floor, as
-        // the program's forced floor sweep does (0x4368b3, read R1).
-        if !placement_blocked
-            && !flying
-            && !swimming
-            && let Some((door, raised)) = ride.carried.map(|door| (door, feet)).or_else(|| {
-                lifts
-                    .as_deref()
-                    .and_then(|lifts| lift_under(world, lifts, feet))
-            })
-        {
-            let position = world_position(
-                (raised + Vec3::Y * body.feet_offset).to_array(),
-                current_heading,
-            );
-            let mut created = now;
-            let sent = outbox.post(online.world(), |stamp| {
-                created = stamp.created;
-                ClientCommand::Step(
-                    stamp.on(StepCommand::Move(
-                        MovementRequest::new(MovementMode::Forward, position)
-                            .supported_by(Support::Door(door)),
-                    )),
-                )
-            });
-            if let Err(reason) = sent {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-                return;
-            }
-            controls.sample.last_sent = Some(created);
-            controls.sample.sent_span = span;
-            controls.carrier.riding = Some((door, created, raised.y + body.feet_offset));
-            controls.sample.held = None;
-            controls.wait_for(session_id, created, PendingKind::Move);
-            return;
-        }
-        controls.sample.held = Some(if placement_blocked {
-            Held::PlacementBlocked
-        } else {
-            Held::NoSpeed
-        });
-        return;
-    }
     let mut delta = wet_travel.unwrap_or(direction * speed * span);
     let jump = controls.vertical.jump.take().is_some();
     let crouched = controls.vertical.crouch == Some(Crouch::Over);
