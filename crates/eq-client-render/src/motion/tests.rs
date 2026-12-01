@@ -213,14 +213,14 @@ fn a_rider_is_carried_up_through_an_overhead_surface_and_sinks_with_the_lift() {
     // Stood on the lift's floor at rest, with the surface in the body.
     assert!(world.clearance(feet, 6.0, 0.0).is_some_and(|c| c <= 0.0));
     assert_eq!(super::lift_support(&world, &reach, feet), Some(4));
-    assert!(!super::unsupported(&world, feet, 0.501));
+    assert!(!frame::unsupported(&world, feet, 0.501));
     // When it returns the rider falls with it, past nothing of the
     // zone's, onto its floor below.
     let down = start + Duration::from_secs(31);
     let sinking = super::ride(Some(&reach), &doors, Some((4, top)), down);
     assert!(sinking.sinking);
     world.set_door_obstacles_with(vec![(4, deck(80.0), solid)]);
-    assert!(super::unsupported(&world, feet, 0.501));
+    assert!(frame::unsupported(&world, feet, 0.501));
     let landing = Vec3::new(feet.x, 80.0, feet.z);
     assert_eq!(super::lift_support(&world, &reach, landing), Some(4));
 }
@@ -240,24 +240,24 @@ fn feet_at_rest_over_the_ground_tolerance_fall_as_the_programs_do() {
     let mac = physics(InstalledClient::EqMac, None).ground_tolerance;
     for tolerance in [titanium, mac] {
         assert!((tolerance - 0.501).abs() < 1e-6, "{tolerance}");
-        assert!(!super::unsupported(
+        assert!(!frame::unsupported(
             &world,
             Vec3::new(0.0, 0.3, 0.0),
             tolerance
         ));
-        assert!(!super::unsupported(
+        assert!(!frame::unsupported(
             &world,
             Vec3::new(0.0, 0.501, 0.0),
             tolerance
         ));
-        assert!(super::unsupported(
+        assert!(frame::unsupported(
             &world,
             Vec3::new(0.0, 1.86, 0.0),
             tolerance
         ));
     }
     let provisional = PROVISIONAL_PHYSICS.ground_tolerance;
-    assert!(!super::unsupported(
+    assert!(!frame::unsupported(
         &world,
         Vec3::new(0.0, 1.86, 0.0),
         provisional
@@ -335,7 +335,7 @@ fn a_walk_up_and_down_stairs_and_across_a_slope_never_rests_in_the_air() {
                 let grounded = airborne.velocity() == 0.0 && airborne.peak().is_none();
                 grounded_steps += usize::from(grounded);
                 assert!(
-                    !grounded || !super::unsupported(&world, feet, titanium.ground_tolerance),
+                    !grounded || !frame::unsupported(&world, feet, titanium.ground_tolerance),
                     "{name} {direction} step {step}: {feet:?}"
                 );
             }
@@ -355,7 +355,7 @@ fn a_walk_up_and_down_stairs_and_across_a_slope_never_rests_in_the_air() {
                 );
             }
             assert!(
-                !super::unsupported(&world, feet, titanium.ground_tolerance),
+                !frame::unsupported(&world, feet, titanium.ground_tolerance),
                 "{name} {direction} at rest: {feet:?}"
             );
         }

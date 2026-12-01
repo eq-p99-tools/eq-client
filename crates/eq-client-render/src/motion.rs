@@ -4301,14 +4301,18 @@ pub(super) fn input(
     // A jump or fall keeps going after the keys are released, and a player
     // who may fall starts to where no ground is under them, as the server
     // can leave them after a move it makes (a `#goto` into the air).
-    let airborne = !placement_blocked
-        && !flying
-        && !swimming
-        && controls.airborne.as_ref().is_some_and(|airborne| {
-            airborne.velocity() != 0.0
-                || ride.sinking
-                || unsupported(world, feet, physics.ground_tolerance)
-        });
+    let airborne = frame::airborne(
+        frame::AirborneFacts {
+            placement_blocked,
+            flying,
+            swimming,
+            sinking: ride.sinking,
+        },
+        controls.airborne.as_ref(),
+        world,
+        feet,
+        physics.ground_tolerance,
+    );
     // So does a heading sent that still turns toward the facing.
     // A wet body drifts and sinks with no input (0x4bfe0f, gravity in
     // water: reads R33 and R41 e), until it rests on the bottom.
@@ -4525,15 +4529,19 @@ pub(super) fn input(
     } else {
         None
     };
-    let launch = jump
-        && !placement_blocked
-        && !flying
-        && !swimming
-        && shore.is_none()
-        && controls
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.can_launch(world, feet, physics, body.height));
+    let launch = frame::launches(
+        frame::LaunchFacts {
+            jump,
+            placement_blocked,
+            flying,
+            swimming,
+            shoreline: shore.is_some(),
+        },
+        controls.airborne.as_ref(),
+        world,
+        feet,
+        (physics, body.height),
+    );
     let jump_posture = if launch {
         crate::posture::jump_posture(online.world(), &outbox)
     } else {
@@ -4549,34 +4557,40 @@ pub(super) fn input(
     let walking_world = carrier_walking_world(world, client, body.feet_offset, flying, swimming);
     let world = walking_world.as_ref().unwrap_or(world);
     // Probe the same pose and walking collision world as the actual step.
-    let script_drop_blocked = if !flying
-        && !swimming
-        && !placement_blocked
-        && delta.with_y(0.0).length_squared() > 1e-12
-        && previous_airborne
-            .as_ref()
-            .is_none_or(|state| state.peak().is_none() || physics.steers_in_air)
-        && let Some((identity, allowed)) = keys.script_drop_policy()
-        && let Err(reason) = crate::script::drops::input(
-            world,
-            online.world(),
-            client,
-            previous_airborne.as_ref(),
-            crate::script::drops::Probe {
-                feet,
-                delta,
-                seconds: span,
-                height: body.height,
-                jump,
-                physics,
-            },
-            allowed,
-        ) {
+    let script_drop_policy = keys.script_drop_policy();
+    let script_drop_refusal = frame::script_drop_refusal(
+        frame::ScriptDropFacts {
+            flying,
+            swimming,
+            placement_blocked,
+            moves: delta.with_y(0.0).length_squared() > 1e-12,
+            steers_in_air: physics.steers_in_air,
+        },
+        previous_airborne.as_ref(),
+        script_drop_policy.map(|(_, allowed)| allowed),
+        |allowed| {
+            crate::script::drops::input(
+                world,
+                online.world(),
+                client,
+                previous_airborne.as_ref(),
+                crate::script::drops::Probe {
+                    feet,
+                    delta,
+                    seconds: span,
+                    height: body.height,
+                    jump,
+                    physics,
+                },
+                allowed,
+            )
+            .map(|_| ())
+        },
+    );
+    let script_drop_blocked = script_drop_refusal.is_some();
+    if let Some(((identity, _), reason)) = script_drop_policy.zip(script_drop_refusal) {
         controls.script_drop_refused = Some((std::sync::Arc::clone(identity), now, reason));
-        true
-    } else {
-        false
-    };
+    }
     if script_drop_blocked {
         // Keep the ordinary standing sample/authority path, with no authored
         // displacement or alternate shoreline/diagonal proposal this frame.
@@ -4862,13 +4876,17 @@ pub(super) fn input(
         InstalledClient::EqMac => false,
         InstalledClient::Titanium | InstalledClient::Rof2 => true,
     };
-    if options.options.allow_auto_duck
-        && refused.is_some()
-        && (jumped
-            || Vec3::new(delta.x, 0.0, delta.z) == Vec3::ZERO
-            || !tests_duck_step
-            || posture == Some(eq_client_core::PostureState::Ducking)
-            || headroom::duck_step_passes(
+    if frame::arms_auto_duck(
+        frame::AutoDuckFacts {
+            allowed: options.options.allow_auto_duck,
+            refused: refused.is_some(),
+            jumped,
+            moves: Vec3::new(delta.x, 0.0, delta.z) != Vec3::ZERO,
+            tests_step: tests_duck_step,
+            ducking: posture == Some(eq_client_core::PostureState::Ducking),
+        },
+        || {
+            headroom::duck_step_passes(
                 client,
                 online.world(),
                 world,
@@ -4878,8 +4896,9 @@ pub(super) fn input(
                 span,
                 previous_airborne.as_ref(),
                 crate::posture::on_mount(online.world(), spells.as_deref()),
-            ))
-    {
+            )
+        },
+    ) {
         let effective_posture = if jump_posture == JumpPosture::StandIfDucked {
             Some(eq_client_core::PostureState::Standing)
         } else {
@@ -5425,20 +5444,6 @@ fn lift_under(
         return None;
     }
     Some((door, Vec3::new(feet.x, floor, feet.z)))
-}
-
-/// Whether feet at rest are in the air: no floor under them within the
-/// generation's ground tolerance, so they fall. The programs' on-ground test
-/// takes feet up to 0.5 + 0.001 over a floor as on it (R-s: Titanium
-/// 0x48a2f4, Mac-era 0x50ba07); past it a body at rest falls, as a rider
-/// a `#goto` left 1.9 over a ship's deck does (6.648). A client with no
-/// read physics keeps the grounded step's 2.
-fn unsupported(
-    world: &eq_client_core::movement::CollisionWorld,
-    feet: Vec3,
-    tolerance: f32,
-) -> bool {
-    world.support(feet).is_none() && world.ground(feet, 0.01, tolerance).is_none()
 }
 
 /// Our own vertical speed for a sample, as the programs send their actor's
