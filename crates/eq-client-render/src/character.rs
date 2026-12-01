@@ -789,6 +789,9 @@ pub(super) fn animate(
             }),
             _ => selected,
         };
+        let selected = held_jump(character.clip, character.elapsed, selected, |clip| {
+            character.asset.clip_seconds(clip)
+        });
         let changed = selected != character.clip;
         if changed {
             character.clip = selected;
@@ -1402,6 +1405,43 @@ pub(super) fn own_air_clip(
     } else {
         // As for a missing remote airborne clip, retain a valid stance.
         (STANDING_CLIP, false)
+    }
+}
+
+/// A jump clip that has started plays to its end. The program's pickers ask
+/// for a clip every frame, and its set-animation rule (0x4891e9, called
+/// from 0x48960d; read 12-01) keeps a playing jump clip, 0x7b or 0x7c,
+/// whose track has not finished: what the picker asks for in its place,
+/// the run, the stance, the fall or the other jump, waits as the pending
+/// clip and starts when the jump clip ends, in the air or after landing,
+/// which plays nothing itself (0x48b6c5). Asked for the jump clip it is
+/// already playing, it only updates it, so a second jump inside the first
+/// one's clip does not start it again. So `current`, `elapsed` seconds in,
+/// stays in place of `selected` while it is such a clip with time left.
+/// A posture, a gesture, a swim or a death takes over at once, as before;
+/// whether the program makes those wait too is unread. The fall clip is
+/// swapped at once as before: the program holds it too, but when a looping
+/// track counts as finished is unread. Read for the controller the jump
+/// thresholds belong to (0x6481f0); the older one (0x6446b0) is unread and
+/// taken to do the same.
+fn held_jump(
+    current: (&'static str, bool),
+    elapsed: f32,
+    selected: (&'static str, bool),
+    seconds: impl Fn(&str) -> Option<f32>,
+) -> (&'static str, bool) {
+    let waits = matches!(
+        selected.0,
+        STANDING_CLIP | "L01" | "L02" | "L03" | "L04" | "L05"
+    );
+    if matches!(current.0, "L03" | "L04")
+        && waits
+        && selected.0 != current.0
+        && seconds(current.0).is_some_and(|length| elapsed < length)
+    {
+        current
+    } else {
+        selected
     }
 }
 
