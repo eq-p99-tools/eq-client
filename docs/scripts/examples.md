@@ -118,7 +118,7 @@ if tries >= 5:
     report("the root did not hold")
 ```
 
-No line reaches the caster's chat when a root lands on an NPC on local `EQEmu`, so the loop watches the target instead. To react to a line that does come, such as a spell wearing off, `forget_text()` before the cast and `wait_text("worn off", 8000)` after it; then `seen_text("worn off")` says whether the line came.
+The line a root prints when it lands on an NPC, such as `A decaying skeleton's feet adhere to the ground.`, doesn't always reach the caster's chat on local `EQEmu`, so the loop watches the target instead. To react to a line that may come, such as a spell wearing off, `forget_text()` before the cast and `wait_text("worn off", 8000)` after it; then `seen_text("worn off")` says whether the line came.
 
 ## Optional offline and startup use
 
