@@ -461,7 +461,8 @@ if line != "":
 #[test]
 fn the_root_and_nuke_example_ends_cleanly_when_its_target_dies_mid_loop() {
     // The documented example, from its section in examples.md.
-    let examples = include_str!("../../../../../docs/scripts/examples.md");
+    // A Windows checkout may give the page CRLF line ends.
+    let examples = include_str!("../../../../../docs/scripts/examples.md").replace("\r\n", "\n");
     let source = examples
         .split("## Root, keep away and nuke")
         .nth(1)
