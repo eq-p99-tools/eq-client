@@ -38,6 +38,7 @@ mod pad;
 mod placement;
 pub(super) mod pose;
 mod shoreline;
+mod steer;
 mod surface;
 #[cfg(test)]
 mod surface_cost_tests;
@@ -2411,8 +2412,22 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let Some(entered) = enter::enter(&reads, &mut writes) else {
         return;
     };
-    let Some(ready::Ready {
-        native_focused,
+    let Some(settled) = ready::ready(&reads, &mut writes, &entered) else {
+        return;
+    };
+    let steer::Steered {
+        shoreline_active,
+        keyboard,
+        cap,
+        movement_keys,
+        ownership_keys,
+        orbit_side,
+        manual,
+        orbit_input_paused,
+        melee_waiting,
+        guided_script_turn,
+    } = steer::steer(&reads, &mut writes, &entered, &settled);
+    let ready::Ready {
         focused,
         melee_available,
         melee_enabled,
@@ -2421,18 +2436,14 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         lying,
         moves_ducked,
         scripted_facing,
-        script_guidance,
         heading_snapshots,
         mouse_aim,
         now,
-        locked_camera,
         water_enabled,
         own_world,
         swimming,
-    }) = ready::ready(&reads, &mut writes, &entered)
-    else {
-        return;
-    };
+        ..
+    } = settled;
     let enter::Entered {
         trace_melee,
         client,
@@ -2444,7 +2455,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let InputReads {
         keys,
         time,
-        navigation,
+        navigation: _,
         online,
         collision,
         options,
@@ -2458,7 +2469,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         messages,
         hud,
         look,
-        aim,
+        aim: _,
         spells,
     } = reads;
     let InputWrites {
@@ -2470,494 +2481,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     } = writes;
     let scripted = keys.scripted();
     let moving_world = own_world.as_ref().or(collision.0.as_ref());
-    let shoreline_active = controls.water.shoreline.active();
-    if swimming || shoreline_active {
-        controls.vertical.jump = None;
-        controls.vertical.crouch = None;
-    }
-    // Held until the next sample; jumps rise and fall like falls, so only
-    // where the session takes both, and no sooner after the last than the
-    // installed client allows. A rooted player's jump is refused where the
-    // generation's program refuses it (read R22 c): the press is dropped.
-    // Nor does a seated player or a looter jump, and nothing stands them for
-    // it: the jump waits on the can-move flag, which only standing and
-    // ducking pass (read R19 c; the Mac-era client inferred, 6.600).
-    match frame::jump(frame::JumpFacts {
-        focused,
-        pressed: keys.pressed(Act::Jump),
-        flying,
-        swimming,
-        shoreline: shoreline_active,
-        stunned: online.world().is_stunned(),
-        lying,
-        posture,
-        only_standing_or_ducking: online
-            .world()
-            .generation()
-            .jump_gate()
-            .only_standing_or_ducking,
-        rooted: controls.granted.speed == Some(0.0),
-        root_jumps: online.world().generation().root().jumps,
-        airborne: controls.vertical.airborne.is_some(),
-        crouching: controls.vertical.crouch.is_some(),
-        offered: online.world().can(Capability::Jumping),
-        too_soon: jump_too_soon(client, controls.vertical.last_jump, now),
-        too_tired: too_tired_to_jump(
-            online.world().vitals().endurance,
-            hud.as_ref()
-                .and_then(|hud| hud.resource_estimate)
-                .map(|(_, endurance)| endurance),
-        ),
-    }) {
-        frame::Jump::None => {}
-        frame::Jump::TooSoon => debug!("Jump refused: too soon after the last"),
-        frame::Jump::TooTired => chat.history.push(crate::chat::system_line(
-            messages.said_text(TOO_TIRED_TO_JUMP, "You are too tired to jump."),
-        )),
-        frame::Jump::Launch => controls.vertical.jump = Some(now),
-    }
-    // A completed wind-up hands the jump to the normal launch path. That
-    // path makes one tested stand decision; a refused stand does not cancel
-    // the jump or cause a second posture attempt.
-    if let Some(Crouch::Until(due)) = controls.vertical.crouch.filter(|crouch| match crouch {
-        Crouch::Until(due) => now >= *due,
-        Crouch::Over => false,
-    }) {
-        controls.vertical.crouch = None;
-        controls.vertical.jump = (!detached).then_some(due);
-        controls.vertical.crouch = Some(Crouch::Over);
-    }
     let map = &*keys.map;
-    let mut keyboard = navigation.sample(&keys.input);
-    if !native_focused {
-        keyboard.reset_all();
-    }
-    // The turn keys ramp up from the frame one is first held, and start
-    // over when the way changes or both are let go.
-    let turn_keys = frame::turn_keys(frame::TurnKeysFacts {
-        focused,
-        lying,
-        camera_locked: locked_camera,
-        look_held: look.as_deref().is_some_and(|look| look.held),
-    });
-    let turning = if turn_keys.read {
-        let held = |act| scripted.contains(&act) || map.held(&keyboard, act);
-        f32::from(held(Act::TurnLeft)) - f32::from(held(Act::TurnRight))
-    } else {
-        0.0
-    };
-    let cap = turn_cap(online.world().player().map_or(0, |player| player.race));
-    controls.observe_turn(turning, now, cap, turn_keys.turns);
-    // Poll actual held input before the worker/sample gates. Position remains
-    // on its ordinary path; facing consumes only frames with a held turn.
-    let mut movement_keys = map.movement_keys();
-    if flying {
-        movement_keys.extend(
-            [Act::Jump, Act::Duck]
-                .into_iter()
-                .flat_map(|act| map.keys(act)),
-        );
-    }
-    controls
-        .sample
-        .taps
-        .observe(&keyboard, &movement_keys, focused, now);
-    // Decide ownership before native ground can retain an idle frame. Observe
-    // buffered taps without consuming them or giving them a physical duration.
-    let ownership_keys = controls.sample.taps.sample(&keyboard);
-    let orbit_side = if focused {
-        melee::side(map, &ownership_keys, scripted)
-    } else {
-        0.
-    };
-    let break_lock = frame::breaks_hold(
-        controls.choices.autorun,
-        focused,
-        melee::breaks(map, &ownership_keys, scripted)
-            || look.as_ref().is_some_and(|look| look.held && look.left),
-    );
-    if break_lock {
-        controls.melee.release("forward_or_back");
-    }
-    let orbit_active = controls.melee.active();
-    let look_held = look.as_ref().is_some_and(|look| look.held);
-    let manual = frame::manual(frame::ManualFacts {
-        broke_hold: break_lock,
-        script_active: keys.script_active(),
-        script_orbit_keys: keys.script_orbit_keys(),
-        orbiting: orbit_active,
-        focused,
-        requested: crate::keys::movement::requested(
-            map,
-            &ownership_keys,
-            scripted,
-            !locked_camera && look_held,
-        ),
-        stance_key: [Act::Jump, Act::Duck]
-            .into_iter()
-            .any(|act| map.holding(&ownership_keys, scripted).held(act)),
-        free_camera: !locked_camera,
-        look_held,
-        aiming: mouse_aim.is_some_and(|yaw| yaw != 0.),
-        mouse_turning: controls.turn.mouse_turn != 0.,
-        heading_off: controls.turn.mouse_heading.is_some_and(|heading| {
-            online
-                .world()
-                .player()
-                .is_some_and(|player| arc(player.position.heading, heading) != 0.)
-        }),
-        released_turn: controls.turn.released_turn != 0.,
-        walk_pressed: keys.pressed(Act::Walk),
-        script_faces: scripted_facing.is_some(),
-    });
-    let casting_holds = online.world().casting().holds_actions();
-    let question_open = asked
-        .as_deref()
-        .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer());
-    // While orbit owns lateral input, a paused cast or modal question must not
-    // replay that same input as manual strafe through the ordinary controller.
-    let orbit_input_paused =
-        frame::orbit_input_paused(orbit_active, manual, casting_holds || question_open);
-    let melee_context = frame::MeleeContextFacts {
-        enabled: melee_enabled,
-        rooted: controls.granted.speed == Some(0.),
-        state: frame::MeleeStateFacts {
-            standing,
-            stunned,
-            flying,
-            swimming,
-            camping: online.world().camp().is_some(),
-            casting: casting_holds,
-            asked: question_open,
-            jumping: controls.vertical.jump.is_some(),
-            crouching: controls.vertical.crouch.is_some(),
-            riding: controls.carrier.riding.is_some(),
-            boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
-            airborne: controls
-                .vertical
-                .airborne
-                .as_ref()
-                .is_some_and(|airborne| airborne.velocity() != 0. || airborne.peak().is_some()),
-        },
-    };
-    let context_holds = frame::melee_context_holds(melee_context);
-    let melee_turn = frame::melee_turn(
-        manual,
-        melee_available,
-        controls.following.is_some(),
-        melee_context,
-    );
-    match melee_turn {
-        frame::MeleeTurn::Yields => {
-            controls.melee.yield_input(now);
-            controls.melee.suspend("input_owner");
-        }
-        frame::MeleeTurn::Held => controls.melee.suspend("context"),
-        frame::MeleeTurn::Free => controls.melee.resume(now),
-    }
-    let melee_free = melee_turn == frame::MeleeTurn::Free;
-    let orbit_eligible = orbit_active && melee_free && controls.melee.ready(now);
-    let observed_side = if focused {
-        melee::side(map, &keyboard, scripted)
-    } else {
-        0.
-    };
-    controls
-        .melee
-        .observe_orbit(observed_side, now, orbit_eligible);
-    let melee_waiting = orbit_active
-        && melee_free
-        && controls.melee.ready(now)
-        && !controls.melee.native_idle(online.world(), orbit_side, now);
-
-    let guidance = script_guidance
-        .as_ref()
-        .map(|(goal, run)| (*goal, key_turn::Source::Script(run.clone())))
-        .or_else(|| {
-            if manual || context_holds || !focused || controls.following.is_some() {
-                return None;
-            }
-            let player = online.world().player()?;
-            let (body, _) = players.single().ok()?;
-            let goal_body = melee::Body {
-                position: player.position,
-                height: body.height,
-                offset: body.feet_offset,
-                seconds: controls.next_span(now),
-                speeds: (
-                    controls.granted.speed.unwrap_or(0.),
-                    controls
-                        .granted
-                        .walk_speed
-                        .or(controls.granted.speed)
-                        .unwrap_or(0.),
-                ),
-                walking: controls.choices.walking,
-            };
-            let goal = controls.melee.facing_goal(
-                online.world(),
-                &goal_body,
-                controls.melee_input(orbit_side),
-                now,
-            )?;
-            Some((
-                goal,
-                key_turn::Source::Melee {
-                    admission: online.world().session_id()?,
-                    attack: combat
-                        .as_deref()
-                        .map_or(0, crate::combat::CombatState::positioning_intent),
-                    choice: online.world().next_target_request(),
-                },
-            ))
-        });
-    let frame_turns = match online.world().generation() {
-        eq_client_core::GameDialect::Titanium => time.is_some(),
-        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
-    };
-    #[cfg(test)]
-    let frame_turns = frame_turns && !controls.test.suppress_key_facing;
-    let mut guided_script_turn = false;
-    if let (true, Some(player), Ok((_, drawn)), Ok((camera, _))) = (
-        frame_turns || guidance.is_some(),
-        online.world().player(),
-        players.single(),
-        cameras.single(),
-    ) {
-        let mut physical = keyboard.clone();
-        physical.clear();
-        let intent = controls.intent(
-            &physical,
-            map,
-            scripted,
-            focused,
-            (camera.yaw, player.position.heading),
-            look.as_deref(),
-        );
-        let owner = frame::TurnOwnerFacts {
-            focused,
-            stunned: controls.choices.stun_active,
-            placed: moving_world.is_some(),
-            following: controls.following.is_some(),
-            mouse_heads: controls.turn.mouse_heading.is_some(),
-        };
-        let own = frame::owns_key_turn(frame::KeyTurnFacts {
-            owner,
-            lying,
-            melee_faces: controls.melee.owns_facing(),
-            script_faces: scripted_facing.is_some(),
-            free: intent.preserve_facing || intent.direction == Vec3::ZERO,
-        });
-        if let Some((goal, source)) = guidance.as_ref().filter(|_| frame::follows_guidance(owner)) {
-            let carrier = controls.carrier.visual_boat.and_then(|frame| {
-                online
-                    .world()
-                    .carriers()
-                    .latest(frame.sample.spawn_id)
-                    .filter(|report| report.sample().incarnation == frame.sample.incarnation)
-                    .map(|report| boats::DisplayFrame {
-                        sample: report.sample(),
-                        pose: report.pose(now),
-                    })
-            });
-            let restoring = controls.turn.restore_key_facing;
-            if controls
-                .turn
-                .key_facing
-                .as_ref()
-                .is_none_or(|facing| facing.source.as_ref() != Some(source))
-            {
-                controls.yield_key_facing(*drawn);
-                let forward = drawn.rotation * Vec3::Z;
-                let heading = if std::mem::take(&mut controls.turn.restore_key_facing) {
-                    controls
-                        .carrier
-                        .boat
-                        .and_then(|riding| riding.carried(online.world().carriers(), now))
-                        .map_or(player.position.heading, |riding| riding.position.heading)
-                } else {
-                    eq_client_core::world_heading(forward.x.atan2(forward.z))
-                };
-                controls.turn.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
-            }
-            let facing = controls
-                .turn
-                .key_facing
-                .as_mut()
-                .expect("guidance facing owner");
-            facing.source = Some(source.clone());
-            facing.carry(carrier);
-            facing.guide(
-                now,
-                if restoring {
-                    Duration::ZERO
-                } else {
-                    time.as_deref().map_or(Duration::ZERO, Time::delta)
-                },
-                *goal,
-                cap,
-            );
-            guided_script_turn = matches!(source, key_turn::Source::Script(_));
-            controls.turn.facing = None;
-            controls.turn.released_turn = 0.;
-        } else if own {
-            if controls
-                .turn
-                .key_facing
-                .as_ref()
-                .is_some_and(|facing| facing.source.is_some())
-            {
-                controls.yield_key_facing(*drawn);
-                controls.turn.released_turn = 0.;
-            }
-            let carrier = controls.carrier.visual_boat.and_then(|frame| {
-                online
-                    .world()
-                    .carriers()
-                    .latest(frame.sample.spawn_id)
-                    .filter(|report| report.sample().incarnation == frame.sample.incarnation)
-                    .map(|report| boats::DisplayFrame {
-                        sample: report.sample(),
-                        pose: report.pose(now),
-                    })
-            });
-            let accepted_heading = controls
-                .carrier
-                .boat
-                .and_then(|riding| riding.carried(online.world().carriers(), now))
-                .map_or(player.position.heading, |riding| riding.position.heading);
-            if controls.turn.key_facing.is_none() && intent.turn != 0. {
-                let forward = drawn.rotation * Vec3::Z;
-                let heading = if std::mem::take(&mut controls.turn.restore_key_facing) {
-                    accepted_heading
-                } else {
-                    eq_client_core::world_heading(forward.x.atan2(forward.z))
-                };
-                controls.turn.key_facing = Some(key_turn::Facing::new(heading, now, carrier));
-            }
-            let turn = controls
-                .turn
-                .turn_held
-                .filter(|_| intent.turn != 0.)
-                .map(|(_, since)| (intent.turn, since));
-            let remaining = if let Some(facing) = controls.turn.key_facing.as_mut() {
-                facing.carry(carrier);
-                facing.observe(
-                    now,
-                    time.as_deref().map_or(Duration::ZERO, Time::delta),
-                    turn,
-                    cap,
-                );
-                if turn.is_none() {
-                    // A final ordinary sample reports the actual held-facing
-                    // remainder, excluding the key-up frame's old inclusive step.
-                    Some(arc(accepted_heading, facing.heading))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            if let Some(remaining) = remaining {
-                controls.turn.released_turn = remaining;
-            }
-        } else {
-            controls.yield_key_facing(*drawn);
-        }
-    }
-    if focused
-        && !controls.choices.stun_active
-        && (swimming || shoreline_active)
-        && let (Some(player), Ok((camera, _))) = (online.world().player(), cameras.single())
-    {
-        let heading = controls
-            .turn
-            .mouse_heading
-            .or(scripted_facing)
-            .or(controls.turn.facing)
-            .unwrap_or(player.position.heading);
-        let yaw = if controls.turn.mouse_heading.is_some() {
-            crate::camera::behind(eq_client_core::render_heading(heading))
-        } else {
-            camera.yaw
-        };
-        let intent = controls.intent(
-            &keyboard,
-            map,
-            scripted,
-            focused,
-            (yaw, heading),
-            look.as_deref(),
-        );
-        let (stroke, forward_up) = swim_stroke(
-            intent.direction,
-            intent.mode,
-            (map, &keyboard, scripted),
-            (camera, look.as_deref()),
-            controls.choices.autorun,
-        );
-        controls.water.shoreline.observe(now, stroke, forward_up);
-    }
-    // Read held intent before the pending/sample gates. This only selects a
-    // display clock: it does not consume taps, end `moving`, or send a stop.
-    controls.prepare_translation_restore(online.world());
-    let release_safe = frame::release_safe(frame::ReleaseFacts {
-        drawn: controls.display.visual.is_some(),
-        own_step: controls.sample.release_sample,
-        focused,
-        stunned: controls.choices.stun_active,
-        standing,
-        flying,
-        swimming,
-        shoreline: shoreline_active,
-        following: controls.following.is_some(),
-        melee_driving: controls.melee.driving(),
-        script_routing: keys.script_routing(),
-        riding: controls.carrier.riding.is_some(),
-        boating: controls.carrier.boat.is_some() || controls.carrier.visual_boat.is_some(),
-        jumping: controls.vertical.jump.is_some(),
-        crouching: controls.vertical.crouch.is_some(),
-        script_faces: scripted_facing.is_some(),
-        mouse_turns: mouse_aim.is_some_and(|yaw| yaw != 0.0),
-        aim_acquired: aim.as_ref().is_some_and(|aim| aim.acquired),
-        airborne: controls
-            .vertical
-            .airborne
-            .as_ref()
-            .is_some_and(|airborne| airborne.velocity() != 0.0 || airborne.peak().is_some()),
-    });
-    #[cfg(test)]
-    let release_safe = release_safe && !controls.test.suppress_release_catchup;
-    let released = frame::released(frame::ReleasedFacts {
-        safe: release_safe,
-        turning: controls.turn.mouse_turn != 0.0 || controls.turn.released_turn != 0.0,
-        idle: online
-            .world()
-            .player()
-            .zip(cameras.single().ok())
-            .is_some_and(|(player, (camera, _))| {
-                let intent = controls.intent(
-                    &keyboard,
-                    map,
-                    scripted,
-                    focused,
-                    (camera.yaw, player.position.heading),
-                    look.as_deref(),
-                );
-                intent.direction == Vec3::ZERO && intent.turn == 0.0
-            }),
-        ordinary_ground: moving_world
-            .zip(players.single().ok())
-            .zip(online.world().player())
-            .is_some_and(|((world, (body, _)), player)| {
-                let feet = Vec3::from_array(eq_client_core::render_position(player.position))
-                    - Vec3::Y * body.feet_offset;
-                frame::ordinary_ground(world.liquid_contact(feet, body.height))
-            }),
-    });
-    if let Some(visual) = controls.display.visual.as_mut() {
-        visual.release_translation(released);
-    }
     let held_surface = map.holding(&keyboard, scripted);
     let surface_input = frame::surface_input(frame::SurfaceKeysFacts {
         autorun: controls.choices.autorun,
