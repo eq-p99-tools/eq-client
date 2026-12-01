@@ -1,4 +1,5 @@
 //! Calibrated P99 input; no movement is generated without a session grant.
+mod aim;
 #[cfg(test)]
 mod belongings_tests;
 #[cfg(test)]
@@ -37,6 +38,7 @@ mod key_turn_tests;
 mod melee;
 mod owned_swim;
 mod pad;
+mod place;
 mod placement;
 pub(super) mod pose;
 mod shoreline;
@@ -2406,10 +2408,6 @@ pub(super) fn stop_autorun_after_failed_script(
     clippy::too_many_arguments,
     clippy::too_many_lines
 )]
-#[expect(
-    clippy::match_same_arms,
-    reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
-)]
 pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let Some(entered) = enter::enter(&reads, &mut writes) else {
         return;
@@ -2425,14 +2423,48 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     let Some(elapsed) = gate::gate(&reads, &mut writes, &entered, &settled) else {
         return;
     };
+    let Some(placed) = place::place(&reads, &mut writes, &entered, &settled) else {
+        return;
+    };
+    let aim::Aim {
+        current_heading,
+        since_sent,
+        span,
+        mouse_step,
+        mouse_snapshot,
+        mouse_steering,
+        active_mouse_yaw,
+        mut heading_update,
+        steered_heading,
+        shown,
+        sampled,
+        mut intent,
+    } = aim::aim(&reads, &mut writes, &settled, &steered, &placed, elapsed);
+    let place::Placed {
+        body,
+        drawn,
+        camera,
+        accepted,
+        base,
+        world: placed_world,
+        placement_blocked,
+        carry:
+            place::Carry {
+                carried: _,
+                boat,
+                linked,
+                carried_position,
+                origin,
+                feet,
+                ride,
+            },
+    } = placed;
     let steer::Steered {
         shoreline_active,
-        keyboard,
         cap,
         ownership_keys,
         orbit_side,
         manual,
-        orbit_input_paused,
         ..
     } = steered;
     let ready::Ready {
@@ -2448,7 +2480,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         mouse_aim,
         now,
         water_enabled,
-        own_world,
         swimming,
         ..
     } = settled;
@@ -2465,223 +2496,31 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         time: _,
         navigation: _,
         online,
-        collision,
+        collision: _,
         options,
         movement_sync: _,
         lifts,
         combat,
         asked,
         players,
-        cameras,
+        cameras: _,
         settings: _,
         messages,
         hud,
         look,
         aim: _,
         spells,
-    } = reads;
+    } = &reads;
     let InputWrites {
         outbox,
-        mut controls,
-        mut chat,
+        controls,
+        chat,
         told_wait: _,
         input_trace: _,
-    } = writes;
+    } = &mut writes;
     let scripted = keys.scripted();
-    let moving_world = own_world.as_ref().or(collision.0.as_ref());
     let map = &*keys.map;
-    let (Ok((body, drawn)), Ok((camera, _)), Some(world), Some(accepted)) = (
-        players.single(),
-        cameras.single(),
-        moving_world,
-        online.world().player(),
-    ) else {
-        if trace_melee {
-            melee::held("body_or_collision_unavailable");
-        }
-        controls.sample.held = Some(Held::NoBody);
-        return;
-    };
-    // Only the shape changes while ducked. Keep the existing liquid probes,
-    // feet offset and body component unchanged, including the standing shape.
-    let ducked_world = (posture == Some(eq_client_core::PostureState::Ducking)).then(|| {
-        world
-            .clone()
-            .with_collision_height(crate::posture::movement_height(
-                client,
-                online.world(),
-                body,
-                posture,
-            ))
-    });
-    let world = ducked_world.as_ref().unwrap_or(world);
-    let placement_blocked = match client {
-        InstalledClient::Titanium => true,
-        // Titanium's, inferred for RoF2 (6.489).
-        InstalledClient::Rof2 => true,
-        InstalledClient::EqMac => false,
-    } && !flying
-        && controls.vertical.airborne.is_some()
-        && controls.sample.placement.holds(
-            online.server_placement(),
-            accepted.position,
-            world,
-            body,
-            &mut chat,
-            now,
-        );
-    if placement_blocked && controls.granted.speed.is_none() {
-        // A fall grant still needs the geometry guard. Readiness reports
-        // the withdrawn movement grant before the placement hold.
-        controls.vertical.jump = None;
-        controls.sample.held = Some(Held::Withdrawn);
-        return;
-    }
-    let carried = frame::follows_carriers(placement_blocked, flying, swimming);
-    let boat = if carried {
-        controls
-            .carrier
-            .boat
-            .and_then(|riding| riding.carried(online.world().carriers(), now))
-    } else {
-        None
-    };
-    if boat.is_none() {
-        controls.carrier.boat = None;
-    }
-    let linked = boat.map(|riding| riding.sample.spawn_id);
-    let carried_position = boat.map_or(accepted.position, |riding| riding.position);
-    let origin = Vec3::from_array(eq_client_core::render_position(carried_position));
-    let feet = origin - Vec3::Y * body.feet_offset;
-    // The lift the last sample stood on has carried the feet by its own rise
-    // since, however long the frame took, as the program's floor sweep
-    // stands its rider on it each frame; one that sank leaves them to fall
-    // at once (read R1).
-    let ride = if carried {
-        ride(
-            lifts.as_deref(),
-            online.world().doors(),
-            controls.carrier.riding.map(|(door, at, _)| (door, at)),
-            now,
-        )
-    } else {
-        Ride::default()
-    };
-    let (origin, feet) = (origin + Vec3::Y * ride.rise, feet + Vec3::Y * ride.rise);
-    let surface_world = if frame::walks_on_liquid(
-        carried,
-        options.options.qol.on(Fix::JesusMode),
-        online.world().can(Capability::GameplayDepartures),
-    ) {
-        world.with_liquid_support(feet, body.height)
-    } else {
-        None
-    };
-    let world = surface_world.as_ref().unwrap_or(world);
-    // A door that moved into the body, such as a lift landing around a
-    // player beside it, does not hold them in (recording checklist 6.439).
-    let released_world = if frame::releases_doors(placement_blocked, flying) {
-        world.releasing_overlapped_doors(feet, body.height)
-    } else {
-        None
-    };
-    let world = released_world.as_ref().unwrap_or(world);
-    if !placement_blocked && let Some(player) = online.world().player() {
-        let position = player.position;
-        let boundary = online
-            .regions
-            .zone_line_at(eq_client_core::render_position(position));
-        if let Some(destination) = controls.sample.boundary.observe(boundary) {
-            if let Err(reason) = outbox.post(online.world(), |stamp| {
-                ClientCommand::Zoning(stamp.on(ZoningCommand::CrossLine {
-                    destination,
-                    position,
-                }))
-            }) {
-                controls.send_failed(reason);
-                controls.sample.held = Some(Held::Refused);
-            } else {
-                controls.wait_for(session_id, now, PendingKind::Crossing);
-                controls.sample.held = Some(Held::Gate);
-            }
-            return;
-        }
-    }
-    let current_heading = carried_position.heading;
-    let wet = controls.water.wet;
-    controls
-        .water
-        .swim_owner
-        .observe_state(accepted.position, wet);
-    controls.water.swim_owner.physical_frame(swimming);
-    // The clock runs from the previous sample's request stamp (which is
-    // never after its answer came), so each sample covers the time since
-    // the last one, its round trip included, and never more than the time
-    // between the two stamps; a fresh start covers at most a tenth of a
-    // second.
-    let since_sent = controls.sample.last_sent.map_or(elapsed, |sent| {
-        now.saturating_duration_since(sent).max(elapsed)
-    });
-    let span = if swimming {
-        controls
-            .water
-            .swim_owner
-            .span(now, controls.span(since_sent))
-    } else {
-        controls.span(since_sent)
-    };
-    let mouse_limit = MOUSE_WIRE_RATE * span;
-    let mouse_step = controls.turn.mouse_turn.clamp(-mouse_limit, mouse_limit);
-    let mouse_snapshot = controls
-        .turn
-        .mouse_heading
-        .filter(|heading| arc(current_heading, *heading) != 0.0);
-    let mouse_steering = mouse_aim.is_some() || mouse_snapshot.is_some();
-    // The ground integrator suppresses new lateral acceleration during
-    // active yaw. A completed turn may still await its position sample.
-    let active_mouse_yaw =
-        mouse_step != 0.0 || heading_snapshots && mouse_aim.is_some_and(|yaw| yaw != 0.0);
-    let mut heading_update = if mouse_snapshot.is_some() {
-        HeadingUpdate::Snapshot
-    } else {
-        HeadingUpdate::Rate
-    };
-    let steered_heading = mouse_snapshot.unwrap_or_else(|| {
-        if mouse_step == 0.0 {
-            current_heading
-        } else {
-            (current_heading + mouse_step).rem_euclid(512.0)
-        }
-    });
-    if mouse_snapshot.is_none() {
-        controls.turn.mouse_heading = None;
-    }
-    // Guidance already advanced the normal per-frame turn owner. Sampling
-    // consumes its achieved facing, never the desired waypoint heading.
-    if mouse_steering {
-        controls.turn.facing = None;
-    }
-    let shown = controls
-        .turn
-        .key_facing
-        .as_ref()
-        .map(|facing| facing.heading)
-        .or(controls.turn.facing)
-        .unwrap_or(steered_heading);
-    let yaw = if mouse_steering {
-        crate::camera::behind(eq_client_core::render_heading(steered_heading))
-    } else {
-        camera.yaw
-    };
-    let sampled = controls.sample.taps.take(&keyboard);
-    let mut intent = controls.intent(
-        &sampled,
-        map,
-        scripted,
-        focused && !orbit_input_paused,
-        (yaw, shown),
-        look.as_deref(),
-    );
+    let world = placed_world.as_ref().unwrap_or(base);
     // Following turns and goes by itself until a movement key moves the
     // player; it then ends, and the keys move them this sample. A stun
     // holds the player where they are, and following goes on after it.
@@ -2745,7 +2584,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                     chat.history.push(crate::chat::system_line(follow::ended(
                         end,
                         following.name(),
-                        &messages,
+                        messages,
                     )));
                 }
                 // The program's end leaves the player running.
@@ -3403,7 +3242,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
                 world,
                 body,
                 crate::posture::on_mount(online.world(), spells.as_deref()),
-                &outbox,
+                outbox,
                 now,
                 Some(origin),
                 Some(headroom::StandingPath {
@@ -3542,7 +3381,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             // reports no duck or stand, so the jump keeps the feign (6.600).
             controls.vertical.quiet_crouch = online.world().feign_held();
             if !controls.vertical.quiet_crouch
-                && let Err(reason) = post_posture(&outbox, online.world(), Posture::Ducking)
+                && let Err(reason) = post_posture(outbox, online.world(), Posture::Ducking)
             {
                 controls.send_failed(reason);
                 controls.sample.held = Some(Held::Refused);
@@ -3595,7 +3434,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         (physics, body.height),
     );
     let jump_posture = if launch {
-        crate::posture::jump_posture(online.world(), &outbox)
+        crate::posture::jump_posture(online.world(), outbox)
     } else {
         JumpPosture::Keep
     };
@@ -4249,7 +4088,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         world,
         body,
         crate::posture::on_mount(online.world(), spells.as_deref()),
-        &outbox,
+        outbox,
         now,
         Some(position),
         Some(headroom::StandingPath {
@@ -4391,10 +4230,10 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
             world,
             position - Vec3::Y * body.feet_offset,
             online.world(),
-            &outbox,
+            outbox,
             &options.options.qol,
-            &messages,
-            &mut chat,
+            messages,
+            chat,
         );
     }
     controls.sample.moving = frame::sample_moves(
