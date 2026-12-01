@@ -105,6 +105,13 @@ fn own_jump_animation_uses_drawn_velocity_and_updates_joints() {
             app.world().get::<AnimatedCharacter>(root).unwrap().clip.0,
             expected
         );
+        // A jump clip plays out before the next clip takes its place.
+        for _ in 0..40 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(Duration::from_millis(100));
+            app.update();
+        }
     }
     app.world_mut()
         .resource_mut::<Controls>()
@@ -127,4 +134,90 @@ fn own_jump_animation_uses_drawn_velocity_and_updates_joints() {
             .angle_between(before)
             > 0.01
     );
+}
+
+#[test]
+fn a_started_jump_clip_plays_to_its_end_before_the_next_clip() {
+    let seconds = |clip: &str| (clip != "L09").then_some(0.5);
+    for jump in ["L03", "L04"] {
+        // What the picker asks for in its place waits while it plays.
+        for next in ["L01", "L02", "P01", "L05", "L03", "L04"] {
+            let held = held_jump((jump, true), 0.49, (next, false), seconds);
+            assert_eq!(held.0, jump, "{jump} then {next}");
+            let ended = held_jump((jump, true), 0.5, (next, false), seconds);
+            assert_eq!(ended.0, next, "{jump} ended, then {next}");
+        }
+        // A posture, a gesture or a swim does not wait.
+        for next in ["P02", "C05", "D05", SWIM_CLIP] {
+            assert_eq!(held_jump((jump, true), 0.1, (next, false), seconds).0, next);
+        }
+    }
+    // The run, the stance and the fall are replaced at once, and so is a
+    // jump clip the model has no length for.
+    for current in ["L01", "L02", "P01", "L05", "L09"] {
+        assert_eq!(
+            held_jump((current, false), 0.1, ("L03", true), seconds).0,
+            "L03"
+        );
+    }
+}
+
+#[test]
+fn own_jump_clip_outlasts_the_rise_and_a_second_jump_does_not_restart_it() {
+    use crate::online::{OnlineState, testing as session};
+    let mut app = crate::testing::app();
+    testing::stores(app.world_mut());
+    app.init_resource::<Controls>().add_systems(Update, animate);
+    session::admit(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        11,
+        session::player(7),
+    );
+    let asset = CharacterAsset::testing_animations(&["L01", "L02", "L03", "L04", "L05"]);
+    let length = asset.clip_seconds("L03").unwrap();
+    let prepared = testing::prepared_from(app.world_mut(), asset);
+    let root = testing::drawn(app.world_mut(), &prepared);
+    app.world_mut().entity_mut(root).insert(crate::Player);
+    let frame = |app: &mut App, pose: Snapshot| {
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .set_test_pose(Some(pose));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(length / 8.0));
+        app.update();
+        (
+            testing::clip(app.world(), root),
+            testing::elapsed(app.world(), root),
+        )
+    };
+    // The rise is over after two frames; the clip plays on through the
+    // rest of the jump, a second launch included, and the run follows it.
+    let rise = motion(30.0, 44.55);
+    let over = motion(30.0, 10.0);
+    let mut last = 0.0;
+    for (index, pose) in [rise, rise, over, over, rise, over, over]
+        .into_iter()
+        .enumerate()
+    {
+        let (clip, elapsed) = frame(&mut app, pose);
+        assert_eq!(clip, "L03", "frame {index}");
+        assert!(elapsed > last || index == 0, "frame {index}: {elapsed}");
+        last = elapsed;
+    }
+    // It is not left before its end: the frame that leaves it is the first
+    // whose time reaches the clip's length.
+    let step = (length / 8.0).min(0.1);
+    let mut left = false;
+    for _ in 0..400 {
+        let (clip, elapsed) = frame(&mut app, over);
+        if clip == "L02" {
+            left = true;
+            break;
+        }
+        assert_eq!(clip, "L03");
+        assert!(elapsed < length, "{elapsed} of {length}");
+        last = elapsed;
+    }
+    assert!(left && last + step >= length - 1e-4, "{last} of {length}");
 }
