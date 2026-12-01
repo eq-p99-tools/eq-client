@@ -37,6 +37,13 @@ pub(super) struct Launched {
     pub diagonal_heading: f32,
 }
 
+impl Launched {
+    /// The world the step is tried in.
+    pub(super) fn world<'a>(&'a self, placed: &'a Placed) -> &'a CollisionWorld {
+        self.stepping.as_ref().unwrap_or(placed.world())
+    }
+}
+
 /// Starts the jump or the crouch before it, plans the shoreline, picks
 /// the world the step is tried in and asks a script's consent to a drop,
 /// in the order the system always had it. None means the frame ends here,

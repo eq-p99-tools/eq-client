@@ -38,6 +38,7 @@ mod idle;
 mod key_turn;
 #[cfg(test)]
 mod key_turn_tests;
+mod land;
 mod melee;
 mod owned_swim;
 mod pad;
@@ -2458,40 +2459,57 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         &placed,
         &aimed,
     );
-    let swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
+    let mut swum = wet::wet(&reads, &mut writes, &before, &led, surface_input);
     let Some(moving) = idle::idle(&reads, &mut writes, &before, &led, &swum) else {
         return;
     };
-    let Some(launch::Launched {
-        mut delta,
-        direction,
-        speed,
-        jump,
+    let Some(mut launched) = launch::launch(&reads, &mut writes, &before, &swum, moving) else {
+        return;
+    };
+    let Some(land::Landed {
+        delta,
         mut shore,
-        previous_airborne,
-        jump_posture,
-        stepping,
-        script_drop_blocked,
-        diagonal_heading,
-    }) = launch::launch(&reads, &mut writes, &before, &swum, moving)
+        mut poses,
+        landing,
+        mut mode,
+        jumped,
+        surface_plan,
+        surface_selected,
+        refused,
+    }) = land::land(
+        &reads,
+        &mut writes,
+        &before,
+        &led,
+        &mut swum,
+        moving,
+        &mut launched,
+    )
     else {
         return;
     };
-    let idle::Moving {
-        raised,
-        physics,
-        airborne,
-    } = moving;
+    let launch::Launched {
+        delta: _,
+        direction,
+        speed,
+        jump: _,
+        shore: _,
+        previous_airborne,
+        jump_posture,
+        stepping,
+        script_drop_blocked: _,
+        diagonal_heading,
+    } = launched;
     let wet::Swum {
         rollback:
             SurfaceRollback {
                 wet: surface_before_wet,
                 airborne: surface_before_airborne,
-                hop: surface_before_hop,
+                hop: _,
                 hop_applied: _,
-                water_jump: surface_before_water_jump,
+                water_jump: _,
             },
-        mut surface_plan,
+        surface_plan: _,
         wet_travel,
         swim_capture,
         native_wet_input,
@@ -2512,7 +2530,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         mouse_step,
         mouse_snapshot,
         mouse_steering,
-        active_mouse_yaw,
+        active_mouse_yaw: _,
         heading_update: _,
         steered_heading,
         shown,
@@ -2540,8 +2558,6 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
     } = placed;
     let ready::Ready {
         posture,
-        standing,
-        moves_ducked,
         heading_snapshots,
         mouse_aim,
         now,
@@ -2571,7 +2587,7 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         cameras: _,
         settings: _,
         messages,
-        hud,
+        hud: _,
         look: _,
         aim: _,
         spells,
@@ -2588,294 +2604,14 @@ pub(super) fn input(reads: InputReads, mut writes: InputWrites) {
         .as_ref()
         .and_then(|steering| steering.orbit.as_ref());
     let MotionInput {
-        mode,
+        mode: _,
         speed: _,
         direction: _,
         turn,
         preserve_facing,
-        diagonal,
+        diagonal: _,
     } = moved;
     let world = stepping.as_ref().unwrap_or(world);
-    // A combined input keeps one body heading and both signed component
-    // budgets. Run the usual sweep on a copy before selecting that sample.
-    // A slide that spends one component on the other or a ledge that needs
-    // a Fall sample uses the ordinary cardinal path from the original state.
-    // A ducking player the generation moves ducked goes diagonally too, the
-    // grant's diagonal rates being the standing ones (read R28).
-    let combined = diagonal
-        .filter(|_| {
-            frame::combines_diagonal(frame::DiagonalFacts {
-                drop_blocked: script_drop_blocked,
-                standing,
-                moves_ducked,
-                jump,
-                airborne,
-                swimming,
-                shore: shore.is_some(),
-                facing_pending: controls.turn.facing.is_some(),
-                // A diagonal's component budgets use the accepted body
-                // heading. Keep the existing cardinal path while that
-                // rate-limited heading catches the stopped keyboard facing.
-                key_facing_behind: controls
-                    .turn
-                    .key_facing
-                    .as_ref()
-                    .is_some_and(|facing| arc(current_heading, facing.heading) != 0.),
-                mouse_yaw: active_mouse_yaw,
-                supported: world.support(feet).is_some(),
-            })
-        })
-        .and_then(|intent| {
-            let displacement = intent.velocity * span;
-            // A combined proposal may reach an edge the cardinal fallback
-            // does not. It must satisfy the same consent before selection.
-            if let Some((_, allowed)) = keys.script_drop_policy()
-                && crate::script::drops::input(
-                    world,
-                    online.world(),
-                    client,
-                    previous_airborne.as_ref(),
-                    crate::script::drops::Probe {
-                        feet,
-                        delta: displacement,
-                        seconds: span,
-                        height: body.height,
-                        jump: false,
-                        physics,
-                    },
-                    allowed,
-                )
-                .is_err()
-            {
-                return None;
-            }
-            let mut trial = previous_airborne.clone();
-            let landing = if let Some(controller) = trial.as_mut() {
-                let landed = fall_step_with_water(
-                    controller,
-                    world,
-                    physics,
-                    client.falls().map(|_| physics.reach()),
-                    feet,
-                    displacement,
-                    span,
-                    body.height,
-                    false,
-                    water_enabled,
-                );
-                if water_enabled && world.in_swimmable_water(landed, body.height) {
-                    return None;
-                }
-                if controller.velocity() != 0.0
-                    || controller.peak().is_some()
-                    || controller.take_landing().is_some()
-                {
-                    return None;
-                }
-                // Airborne combined momentum is outside this grounded
-                // budget. Keep any subsequent Fall inside its normal grant.
-                let fall_speed = controls.granted.speed.unwrap_or(0.0)
-                    * controls
-                        .choices
-                        .movement_options
-                        .run_speed_multiplier
-                        .factor();
-                controller.limit_drift(fall_speed);
-                landed
-            } else {
-                world.step(feet, displacement, body.height)
-            };
-            let resolved = world_position(
-                (landing + Vec3::Y * body.feet_offset).to_array(),
-                diagonal_heading,
-            );
-            (world.support(landing).is_some()
-                && intent.request.admits_with_heading(
-                    carried_position,
-                    resolved,
-                    heading_update,
-                    intent.longitudinal,
-                    intent.lateral,
-                    span,
-                ))
-            .then_some((landing, trial, intent.request, displacement))
-        });
-    let mut poses = pose::Path::default();
-    let (mut landing, mut mode, mut jumped) = if placement_blocked {
-        (feet, MovementMode::Forward, false)
-    } else if let Some(plan) = &shore {
-        (plan.feet, MovementMode::Shoreline(plan.trace), false)
-    } else if swimming && wet_travel.is_some() {
-        let moved = world.wet_step(feet, delta, body.height);
-        // A body that couldn't sink keeps its velocity but a fast fall
-        // (0x48acef; read R41 c).
-        if delta.y < 0.0 {
-            controls.water.wet.floor_blocked(feet.y - moved.y);
-        }
-        (moved, MovementMode::Swim, false)
-    } else if swimming {
-        (
-            world.swim_step(feet, delta, body.height),
-            MovementMode::Swim,
-            false,
-        )
-    } else if let Some((landing, trial, request, displacement)) = combined {
-        controls.vertical.airborne = trial;
-        delta = displacement;
-        (landing, MovementMode::GroundedDiagonal(request), false)
-    } else {
-        match controls.vertical.airborne.as_mut() {
-            _ if flying => (world.fly_step(feet, delta, body.height), mode, false),
-            Some(airborne) => {
-                // Consume only this frame's grounded launch. Its arc may
-                // hit a ceiling immediately and have no upward speed left.
-                let _ = airborne.take_jump();
-                let landing = fall_step_observed(
-                    airborne,
-                    world,
-                    physics,
-                    client.falls().map(|_| physics.reach()),
-                    feet,
-                    delta,
-                    span,
-                    body.height,
-                    jump,
-                    water_enabled,
-                    Some(&mut poses),
-                );
-                let falling = airborne.velocity() < 0.0
-                    || feet.y - landing.y > eq_client_core::movement::MAX_GROUNDED_STEP;
-                let jumped = airborne.take_jump();
-                (
-                    landing,
-                    if falling { MovementMode::Fall } else { mode },
-                    jumped,
-                )
-            }
-            None => (world.step(feet, delta, body.height), mode, false),
-        }
-    };
-    let surface_clipped = surface_plan.as_ref().is_some_and(|plan| {
-        plan.active
-            && (shore.is_some()
-                || stop_at_zone_line(
-                    &online.regions,
-                    origin,
-                    plan.feet + Vec3::Y * body.feet_offset,
-                ) != plan.feet + Vec3::Y * body.feet_offset)
-    });
-    if surface_clipped {
-        controls.water.surface_rollback = None;
-        surface_plan = None;
-        controls
-            .water
-            .surface
-            .declined(eq_client_core::movement::SurfaceDecline::Region);
-    }
-    let mut surface_selected = surface_plan.as_ref().is_some_and(|p| p.active);
-    if let Some(plan) = surface_plan.as_ref().filter(|p| p.active) {
-        // Both plans were disposable. Keep the ordinary accepted raw state
-        // until the exact local result settles this continuation once.
-        controls.water.wet = surface_before_wet;
-        controls
-            .vertical
-            .airborne
-            .clone_from(&surface_before_airborne);
-        controls.water.surface_hop = surface_before_hop;
-        if let Some(before) = controls.water.surface_rollback.as_ref() {
-            controls.water.surface_hop_applied = before.hop_applied;
-        }
-        controls.water.water_jump = surface_before_water_jump;
-        landing = plan.feet;
-        mode = if plan.wet {
-            MovementMode::Swim
-        } else {
-            MovementMode::Fall
-        };
-        jumped = false;
-        delta = landing - feet;
-    }
-    // Body/floor resolution precedes the strict candidate room test. The
-    // swimmer exemption is retained from the old draft pending H1's full
-    // Kedge entry/retreat check; it is not a native water rule. Fly and a
-    // held server placement also keep their existing paths.
-    let refused = frame::probes_headroom(flying, swimming, placement_blocked)
-        .then(|| {
-            headroom::refused_probe(
-                client,
-                world,
-                (
-                    body,
-                    crate::posture::stand_height(client, online.world(), body),
-                ),
-                (feet, landing),
-                (
-                    posture == Some(eq_client_core::PostureState::Ducking)
-                        && jump_posture != JumpPosture::StandIfDucked,
-                    crate::posture::on_mount(online.world(), spells.as_deref()),
-                ),
-                {
-                    let stand = crate::posture::stand_height(client, online.world(), body);
-                    // Native 0x489a32 leaves a linked boat's probe at the
-                    // ordinary origin. Native frames share these exact terms.
-                    let lift = headroom::walking_lift(
-                        client,
-                        online.world(),
-                        body,
-                        raised && linked.is_none(),
-                    );
-                    (
-                        crate::posture::headroom_probe(client, online.world(), stand),
-                        lift,
-                        span,
-                    )
-                },
-            )
-        })
-        .flatten();
-    controls.vertical.headroom_refused = refused.is_some();
-    controls.vertical.headroom_retry = false;
-    let landing = if let Some(refused) = refused {
-        trace!(?client, ?posture, session = ?session_id, floor = ?refused.floor,
-            ceiling = ?refused.ceiling, stand = refused.stand, room = refused.room,
-            origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
-        controls.vertical.airborne.clone_from(&previous_airborne);
-        // A refused endpoint cannot own an unsubmitted surface frame.
-        controls.restore_surface_trial();
-        controls.water.surface.pause();
-        surface_plan = None;
-        surface_selected = false;
-        poses = pose::Path::default();
-        shore = None;
-        mode = MovementMode::Forward;
-        feet
-    } else {
-        landing
-    };
-    // The server charges the jump's endurance; the arc travels in position
-    // updates. A refused movement candidate does not cancel an otherwise
-    // eligible launch's command or endurance (the accepted jump bridge).
-    if jumped
-        && let Err(reason) = outbox.post(online.world(), |stamp| {
-            ClientCommand::Posture(stamp.on(PostureCommand::Jump {
-                posture: jump_posture,
-            }))
-        })
-    {
-        controls.vertical.airborne = previous_airborne;
-        controls.send_failed(reason);
-        controls.sample.held = Some(Held::Refused);
-        return;
-    }
-    if jumped {
-        controls.vertical.last_jump = Some(now);
-        // The program takes the jump's endurance off at take-off; the
-        // server's next report replaces it.
-        controls.vertical.endurance_spent = hud
-            .as_ref()
-            .and_then(|hud| hud.resource_estimate)
-            .map(|(_, endurance)| jump_endurance(endurance));
-    }
     let tests_duck_step = match client {
         InstalledClient::EqMac => false,
         InstalledClient::Titanium | InstalledClient::Rof2 => true,
