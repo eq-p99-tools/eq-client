@@ -59,7 +59,7 @@ fn combines(world: &ClientWorld, container: InventorySlot) -> bool {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn world_window(
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut shown: ResMut<Shown>,
     mut opened: Local<bool>,
 ) {
@@ -91,7 +91,7 @@ pub(crate) fn world_window(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     buttons: crate::clicks::Clicks<CombineButton>,
 ) {
     let world = online.world();

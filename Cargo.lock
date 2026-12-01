@@ -2688,6 +2688,7 @@ dependencies = [
  "parry3d",
  "rerecast",
  "serde",
+ "tracing",
 ]
 
 [[package]]

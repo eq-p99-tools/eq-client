@@ -95,7 +95,7 @@ pub(super) fn request(
 pub(super) fn run(
     mut chat: ResMut<ChatState>,
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut trade: ResMut<crate::trade::TradeState>,
     names: Res<crate::spellbook::SpellNames>,
     messages: Res<crate::hud::messages::Messages>,

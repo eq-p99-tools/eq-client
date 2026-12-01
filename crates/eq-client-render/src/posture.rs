@@ -174,7 +174,7 @@ pub(super) fn refresh(
     settings: Res<ViewerSettings>,
     collision: Res<Collision>,
     players: Query<&PlayerBody, With<Player>>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     spells: Option<Res<crate::spellbook::SpellNames>>,
 ) {
     let mounted = on_mount(online.world(), spells.as_deref());

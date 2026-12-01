@@ -413,7 +413,7 @@ pub(super) fn update(
     mut chat: ResMut<ChatState>,
     keys: crate::keys::Keys,
     clicks: crate::clicks::Clicks<Slot>,
-    (outbox, options): (Res<Outbox>, Res<crate::options::OptionsState>),
+    (outbox, options): (ResMut<Outbox>, Res<crate::options::OptionsState>),
     script: Option<Res<crate::script::Script>>,
     authored: Option<Res<crate::script::AuthoredInput>>,
     (time, messages, mut carry): (

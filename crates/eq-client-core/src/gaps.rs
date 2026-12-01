@@ -571,14 +571,12 @@ pub fn begin(directory: &Path, now: jiff::Timestamp) -> io::Result<PathBuf> {
         again += 1;
         path = directory.join(format!("gaps-{stamp}-{again}.json"));
     }
-    if let Ok(mut recorder) = RECORDER.lock() {
-        *recorder = Some(Recorder {
-            log: GapLog::new(now),
-            path: path.clone(),
-            written: None,
-            changed: false,
-        });
-    }
+    *crate::locks::lock(&RECORDER) = Some(Recorder {
+        log: GapLog::new(now),
+        path: path.clone(),
+        written: None,
+        changed: false,
+    });
     Ok(path)
 }
 
@@ -628,10 +626,7 @@ pub fn write_when_due(text: Writer<'_>) -> io::Result<()> {
 /// # Errors
 /// Returns an error when the file cannot be written.
 pub fn end(text: Writer<'_>) -> io::Result<()> {
-    let recorder = RECORDER
-        .lock()
-        .ok()
-        .and_then(|mut recorder| recorder.take());
+    let recorder = crate::locks::lock(&RECORDER).take();
     match recorder {
         Some(mut recorder) if recorder.changed => write(&mut recorder, text),
         _ => Ok(()),
@@ -639,9 +634,7 @@ pub fn end(text: Writer<'_>) -> io::Result<()> {
 }
 
 fn with_recorder(run: impl FnOnce(&mut Recorder)) {
-    if let Ok(mut recorder) = RECORDER.lock()
-        && let Some(recorder) = recorder.as_mut()
-    {
+    if let Some(recorder) = crate::locks::lock(&RECORDER).as_mut() {
         run(recorder);
     }
 }

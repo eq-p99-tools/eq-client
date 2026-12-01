@@ -152,7 +152,7 @@ fn outcome(words: &str, level: u8, surname_set: bool) -> Outcome {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn command(
     (mut chat, online, messages): (ResMut<ChatState>, Res<OnlineState>, Option<Res<Messages>>),
-    (outbox, mut dialog, mut pending): (Res<Outbox>, ResMut<Asked>, ResMut<Pending>),
+    (outbox, mut dialog, mut pending): (ResMut<Outbox>, ResMut<Asked>, ResMut<Pending>),
     real: crate::real_clock::RealClock,
 ) {
     let messages = messages.as_deref();

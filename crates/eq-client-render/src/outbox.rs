@@ -19,6 +19,7 @@ use eq_client_core::PostureCommand;
 use eq_client_core::buffs::BuffCommand;
 use eq_client_core::chat::ChatCommand;
 use eq_client_core::inventory::InventoryCommand;
+use eq_client_core::locks::lock;
 use eq_client_core::movement::MotionCommand;
 use eq_client_core::settings::SettingCommand;
 use eq_client_core::{Capability, ClientCommand, WorldEvent, chat::Tongue, world::ClientWorld};
@@ -116,6 +117,15 @@ pub(crate) const UNAVAILABLE: &str = "Not available on this server";
 pub(crate) const MISSING: &str = "Not in this client yet";
 
 /// The session's command queue, and the refusals not yet shown.
+///
+/// Its state sits behind locks and atomics, so that one outbox can be shared
+/// with the facades a script's dispatch or a deferred request sends through
+/// ([`Outbox::for_script`], [`Outbox::for_request`]), and so that a send
+/// answers at once. Bevy cannot see a write made that way. So a system that
+/// holds the outbox takes it as `ResMut`, whether or not it sends: Bevy then
+/// treats each as a writer and never runs two at once, whatever order the
+/// schedule leaves open. A test keeps the rule
+/// (`every_system_takes_the_outbox_as_a_writer`).
 #[derive(Resource)]
 pub(crate) struct Outbox {
     queue: Option<SyncSender<ClientCommand>>,
@@ -294,9 +304,7 @@ impl Outbox {
     }
 
     pub(super) fn set_posture_context(&self, context: Option<crate::posture::Context>) {
-        if let Ok(mut saved) = self.posture.lock() {
-            *saved = context;
-        }
+        *lock(&self.posture) = context;
     }
 
     pub(super) fn posture_allowed(
@@ -304,16 +312,14 @@ impl Outbox {
         world: &ClientWorld,
         posture: eq_client_core::Posture,
     ) -> bool {
-        self.posture
-            .lock()
-            .ok()
-            .and_then(|context| context.clone())
-            .is_none_or(|context| context.allows(world, posture))
+        // The lock is let go before the context is asked.
+        let context = lock(&self.posture).clone();
+        context.is_none_or(|context| context.allows(world, posture))
     }
 
     /// Claims the book between set steps only after any manual edit settles.
     pub(crate) fn begin_spell_set(&self, world: &ClientWorld, now: Instant) -> Result<(), Refusal> {
-        let mut book = self.book.lock().map_err(|_| Refusal::Busy)?;
+        let mut book = lock(&self.book);
         book.can_edit(world.session_id(), false, now)?;
         if crate::spellbook::action_pending(world) {
             return Err(Refusal::BookPending);
@@ -325,45 +331,35 @@ impl Outbox {
 
     /// Feed ordered results before input can hand the spellbook to Apply.
     pub(crate) fn book_news(&self, event: &WorldEvent, session: Option<u64>) {
-        if matches!(event, WorldEvent::BookAction(_) | WorldEvent::Spell(_))
-            && let Ok(mut book) = self.book.lock()
-        {
-            book.observe(event, session);
+        if matches!(event, WorldEvent::BookAction(_) | WorldEvent::Spell(_)) {
+            lock(&self.book).observe(event, session);
         }
     }
 
     /// A fresh admission supplies a new authoritative book and gem layout.
     pub(crate) fn reset_book(&self) {
-        if let Ok(mut book) = self.book.lock() {
-            book.reset();
-        }
+        lock(&self.book).reset();
     }
 
     /// An interrupted link can resume with the same worker and book request.
     pub(crate) fn interrupt_book(&self, session: Option<u64>) {
-        let newly_unconfirmed = self
-            .book
-            .lock()
-            .is_ok_and(|mut book| book.interrupt(session));
+        let newly_unconfirmed = lock(&self.book).interrupt(session);
         if newly_unconfirmed {
             self.refused(Refusal::BookUnconfirmed);
         }
     }
 
     pub(crate) fn applying_spell_set(&self) -> bool {
-        self.book.lock().is_ok_and(|book| book.applying)
+        lock(&self.book).applying
     }
 
     pub(crate) fn spell_set_interrupted(&self) -> bool {
-        self.book
-            .lock()
-            .map_or(true, |book| !book.applying || book.interrupted)
+        let book = lock(&self.book);
+        !book.applying || book.interrupted
     }
 
     pub(crate) fn end_spell_set(&self) {
-        if let Ok(mut book) = self.book.lock() {
-            book.applying = false;
-        }
+        lock(&self.book).applying = false;
     }
 
     /// The stamp for a command made now in the current admission.
@@ -488,9 +484,7 @@ impl Outbox {
             {
                 return Ok(());
             }
-            let mut book = (edit.is_some() || interrupt)
-                .then(|| self.book.lock().map_err(|_| Refusal::Busy))
-                .transpose()?;
+            let mut book = (edit.is_some() || interrupt).then(|| lock(&self.book));
             let edit = edit.map(|expected| (expected, command.session_id(), Instant::now()));
             if let (Some((_, session, now)), Some(book)) = (edit, book.as_mut()) {
                 if session != world.session_id() {
@@ -633,11 +627,7 @@ impl Outbox {
             }
         }
         if cursor_drop::consumes_cursor(command)
-            && self
-                .cursor_drop
-                .lock()
-                .map_err(|_| Refusal::Busy)?
-                .in_admission(world.session_id())
+            && lock(&self.cursor_drop).in_admission(world.session_id())
         {
             return Err(Refusal::CursorDropPending);
         }
@@ -647,23 +637,18 @@ impl Outbox {
     /// Queues a refusal for the normal chat feedback.
     pub(super) fn refused(&self, refusal: Refusal) {
         debug!(?refusal, "Command refused");
-        if let Ok(mut refused) = self.refused.lock() {
-            refused.push(refusal);
-        }
+        lock(&self.refused).push(refusal);
     }
 
     /// The refusals since the last frame.
     pub(crate) fn take_refused(&self) -> Vec<Refusal> {
-        self.refused
-            .lock()
-            .map(|mut refused| std::mem::take(&mut *refused))
-            .unwrap_or_default()
+        std::mem::take(&mut *lock(&self.refused))
     }
 }
 
 /// Says this frame's last refusal queued for chat.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(crate) fn show(outbox: Res<Outbox>, mut chat: ResMut<super::chat::ChatState>) {
+pub(crate) fn show(outbox: ResMut<Outbox>, mut chat: ResMut<super::chat::ChatState>) {
     if let Some(refusal) = outbox.take_refused().pop() {
         chat.refuse(refusal.text());
     }

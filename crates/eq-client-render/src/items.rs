@@ -276,7 +276,7 @@ pub(super) fn input(
         crate::clicks::Clicks<CloseItem>,
     ),
     online: Res<OnlineState>,
-    sender: Res<Outbox>,
+    sender: ResMut<Outbox>,
     escape: Res<super::escape::Escape>,
     mut state: ResMut<ItemState>,
     real: crate::real_clock::RealClock,

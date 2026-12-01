@@ -538,7 +538,7 @@ pub(super) fn world(online: Option<&OnlineState>) -> &ClientWorld {
 pub(super) fn tick(
     mut state: ResMut<OnlineState>,
     names: Option<Res<super::spellbook::SpellNames>>,
-    outbox: Option<Res<crate::outbox::Outbox>>,
+    outbox: Option<ResMut<crate::outbox::Outbox>>,
     real: crate::real_clock::RealClock,
 ) {
     let spells: &dyn SpellCatalog = match names.as_deref() {
@@ -939,7 +939,10 @@ impl Panels<'_> {
 /// it again; until it takes the report, the world asks again on the
 /// server's next one.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(super) fn report_bleed_out(mut state: ResMut<OnlineState>, outbox: Res<super::outbox::Outbox>) {
+pub(super) fn report_bleed_out(
+    mut state: ResMut<OnlineState>,
+    outbox: ResMut<super::outbox::Outbox>,
+) {
     if state.world.bled_out().is_none() {
         return;
     }
@@ -984,7 +987,7 @@ type Definitions<'w> = (
 type ReceiveContext<'w, 's> = (
     Res<'w, Updates>,
     Option<Res<'w, super::login::FrontEnd>>,
-    Option<Res<'w, super::outbox::Outbox>>,
+    Option<ResMut<'w, super::outbox::Outbox>>,
     Local<'s, u64>,
 );
 
@@ -1010,9 +1013,7 @@ pub(super) fn receive(
     ),
 ) {
     let (settings, mut spell_names, messages, options) = definitions;
-    let Ok(receiver) = updates.0.lock() else {
-        return;
-    };
+    let receiver = eq_client_core::locks::lock(&updates.0);
     let Some(receiver) = receiver.as_ref() else {
         return;
     };

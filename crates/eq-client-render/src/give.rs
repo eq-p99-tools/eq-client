@@ -152,7 +152,7 @@ fn cancel(online: &mut OnlineState, outbox: &Outbox) {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn window(
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut shown: ResMut<Shown>,
     mut inventory: ResMut<crate::inventory::InventoryState>,
     (mut opened, mut merging): (Local<Option<(u16, WindowId)>>, Local<bool>),
@@ -256,7 +256,7 @@ pub(crate) fn inspect_theirs(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     buttons: crate::clicks::Clicks<GiveButton>,
 ) {
     if !buttons.any() {

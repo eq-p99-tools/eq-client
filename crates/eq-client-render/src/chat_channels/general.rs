@@ -107,7 +107,7 @@ fn submit(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn reconcile(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     settings: Res<ViewerSettings>,
     options: Res<OptionsState>,
     mut state: Local<GeneralChannels>,

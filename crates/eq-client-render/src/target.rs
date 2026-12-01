@@ -131,7 +131,7 @@ pub(super) fn input(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut online: ResMut<OnlineState>,
     mut chat: ResMut<super::chat::ChatState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     (ui, escape, presses, mut trade, messages, options): (
         super::windows::pointer::PointerUi,
         Res<super::escape::Escape>,

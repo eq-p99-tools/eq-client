@@ -335,7 +335,7 @@ pub(super) type Told = Option<(u64, Vec<DoorRadius>)>;
 pub(super) fn report_radii(
     state: Res<super::online::OnlineState>,
     models: Option<Res<Models>>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut told: Local<Told>,
 ) {
     if let Some(models) = models {

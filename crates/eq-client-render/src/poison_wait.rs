@@ -127,7 +127,7 @@ pub(super) struct Told(Option<(u64, Option<i64>)>);
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(super) fn report(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     spells: Res<crate::spellbook::SpellNames>,
     mut told: Local<Told>,
 ) {

@@ -166,7 +166,7 @@ fn beyond(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters.
 pub(crate) fn input(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     settings: Res<ViewerSettings>,
     mut trade: ResMut<TradeState>,
     panels: Query<(&Panel, &Node, Option<&InheritedVisibility>)>,

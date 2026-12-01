@@ -69,7 +69,7 @@ pub(super) fn nearest(state: &super::online::OnlineState, now: std::time::Instan
 pub(super) fn input(
     keys: super::keys::Keys,
     mut chat: ResMut<super::chat::ChatState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut state: ResMut<super::online::OnlineState>,
     options: Option<Res<crate::options::OptionsState>>,
     real: crate::real_clock::RealClock,

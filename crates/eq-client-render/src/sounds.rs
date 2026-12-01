@@ -343,9 +343,7 @@ pub(super) fn load(settings: Res<super::ViewerSettings>, mut sounds: ResMut<Soun
 /// can start on it; the file's bytes and how long it plays, None when the
 /// bank has no such file.
 fn read(bank: &Mutex<SoundBank>, name: &str) -> Read {
-    let sound = bank
-        .lock()
-        .map_err(|_| "the sound bank was poisoned".to_owned())?
+    let sound = eq_client_core::locks::lock(bank)
         .read(name)
         .map_err(|error: SoundError| error.to_string())?;
     let Some(sound) = sound else {

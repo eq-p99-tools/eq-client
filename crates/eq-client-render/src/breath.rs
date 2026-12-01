@@ -274,7 +274,7 @@ pub(super) fn update(
     options: Res<OptionsState>,
     spells: Res<SpellNames>,
     body: Query<&head::Basis, With<Player>>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut state: ResMut<State>,
     mut shown: ResMut<Shown>,
 ) {

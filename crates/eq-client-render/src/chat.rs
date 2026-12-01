@@ -1380,7 +1380,7 @@ pub(super) fn input(
     mut state: ResMut<ChatState>,
     mut online: ResMut<super::online::OnlineState>,
     (outbox, options): (
-        Res<crate::outbox::Outbox>,
+        ResMut<crate::outbox::Outbox>,
         Option<Res<crate::options::OptionsState>>,
     ),
     mut typing: ResMut<crate::keys::Typing>,

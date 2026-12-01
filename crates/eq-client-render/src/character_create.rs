@@ -265,7 +265,7 @@ pub(super) fn input(
     mut editor: ResMut<Editor>,
     mut online: ResMut<OnlineState>,
     front: Res<login::FrontEnd>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut preview: ResMut<crate::creation_preview::Preview>,
     keys: crate::keys::Keys,
     buttons: crate::clicks::Clicks<Action>,

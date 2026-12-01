@@ -25,7 +25,7 @@ pub(crate) struct ChangeButton;
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn change(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     buttons: crate::clicks::Clicks<ChangeButton>,
 ) {
     if buttons.any() {
@@ -130,7 +130,7 @@ pub(crate) enum Click {
 pub(crate) fn input(
     keys: crate::keys::Keys,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut inventory: ResMut<InventoryState>,
     boxes: Query<(&Interaction, &CoinBox), Changed<Interaction>>,
 ) {

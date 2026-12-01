@@ -134,7 +134,7 @@ pub(super) fn cancel(
     mouse: Res<ButtonInput<MouseButton>>,
     online: Res<OnlineState>,
     names: Res<SpellNames>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     buttons: Query<(
         Entity,
         &Interaction,

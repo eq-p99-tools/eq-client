@@ -572,7 +572,7 @@ pub(crate) fn buttons(
     (time, online, outbox, settings): (
         Res<Time>,
         Res<OnlineState>,
-        Res<Outbox>,
+        ResMut<Outbox>,
         Res<crate::ViewerSettings>,
     ),
     mut asked: ResMut<Asked>,
@@ -639,7 +639,7 @@ fn deliver(
 /// send, with the window open or not.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn question(
-    (time, online, outbox): (Res<Time>, Res<OnlineState>, Res<Outbox>),
+    (time, online, outbox): (Res<Time>, Res<OnlineState>, ResMut<Outbox>),
     mut asked: ResMut<Asked>,
     mut shown: ResMut<Shown>,
     mut chat: ResMut<ChatState>,

@@ -220,7 +220,7 @@ impl AutoConsent {
 pub(crate) fn corpse_auto_consent(
     clicks: crate::clicks::Clicks<AutoConsent>,
     online: Res<crate::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
 ) {
     let world = online.world();
     for &control in clicks.iter() {
@@ -395,7 +395,7 @@ fn file_name(profile: Option<&CharacterProfile>) -> String {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn tell_session(
     online: Res<crate::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut state: ResMut<OptionsState>,
 ) {
     let Some(session_id) = outbox.peek(online.world()).map(|stamp| stamp.session_id) else {

@@ -257,10 +257,7 @@ impl Entry {
 fn first_miss(model: &'static str) -> bool {
     static MISSED: std::sync::Mutex<std::collections::BTreeSet<&str>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
-    MISSED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(model)
+    eq_client_core::locks::lock(&MISSED).insert(model)
 }
 
 /// The model the player is drawn with, and the height their body collides

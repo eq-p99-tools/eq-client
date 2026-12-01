@@ -70,7 +70,7 @@ impl Writer {
     /// The writer is closed, or the status could not be published or the
     /// request read.
     pub fn exchange(&self, status: &[u8]) -> Result<Option<Vec<u8>>, String> {
-        let closed = self.closed.lock().map_err(|_| "Control writer failed")?;
+        let closed = eq_client_core::locks::lock(&self.closed);
         if *closed {
             return Err("Control writer is closed".into());
         }
@@ -82,7 +82,7 @@ impl Writer {
     /// # Errors
     /// The writer is closed or the file could not be written.
     pub fn export_runbook(&self, target: RunbookExport, bytes: &[u8]) -> Result<(), String> {
-        let closed = self.closed.lock().map_err(|_| "Control writer failed")?;
+        let closed = eq_client_core::locks::lock(&self.closed);
         if *closed {
             return Err("Control writer is closed".into());
         }
@@ -102,7 +102,7 @@ impl Writer {
     /// # Errors
     /// The final status could not be published.
     pub fn close(&self, status: &[u8]) -> Result<(), String> {
-        let mut closed = self.closed.lock().map_err(|_| "Control writer failed")?;
+        let mut closed = eq_client_core::locks::lock(&self.closed);
         *closed = true;
         publish(&self.root, status)
             .map_err(|error| format!("Cannot publish final control status: {error}"))
