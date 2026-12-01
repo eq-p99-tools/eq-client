@@ -676,6 +676,10 @@ pub(super) fn install_overlays(app: &mut App) {
     crate::local_settings::register(app);
     skinned::register_border_pixels(app);
     app.add_systems(PostUpdate, chat::scroll.after(bevy::ui::UiSystems::Layout));
+    // After everything that asks the session for something this frame, and
+    // before the frame limit's wait in `Last`, which would hold the wake up
+    // by most of a frame.
+    app.add_systems(PostUpdate, login::wake);
 }
 
 #[cfg(test)]

@@ -137,6 +137,13 @@ pub trait Worker: Send + Sync {
     /// or not its last word fit in the queue; false for one that vanished,
     /// such as on a panic.
     fn closed(&self) -> bool;
+
+    /// Tells the session that requests may wait in its queue, so that it
+    /// takes them now and not when its next packet or its own timeout
+    /// comes. The window calls this once every frame, after the frame's
+    /// requests are queued; it must return at once. A session that looks at its queue often enough by
+    /// itself does nothing.
+    fn wake(&self) {}
 }
 
 /// The screen the player is at.
@@ -560,6 +567,18 @@ impl Link<'_> {
     }
 }
 
+/// Wakes the running session once the frame has asked all it will. A session in a zone
+/// otherwise looks at its queue only when a packet comes or 50 ms pass, so
+/// what the frame asked for would leave late, and with it the position the
+/// session sends on its own timers. With no frames, as for a window that is
+/// not drawn, the session keeps its own pace.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+pub(super) fn wake(front: Res<FrontEnd>) {
+    if let Some(running) = &front.session {
+        running.worker.wake();
+    }
+}
+
 /// Follows the running session: once it reaches a world's character list,
 /// the app remembers the account and world; once it ends, the login screen
 /// shows again with the reason. Stopped sessions are let go once their
@@ -776,7 +795,7 @@ pub(crate) mod testing {
     use super::*;
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
     /// A worker whose session ends when told.
@@ -785,6 +804,7 @@ pub(crate) mod testing {
         pub(crate) stopped: Arc<AtomicBool>,
         pub(crate) reason: Arc<Mutex<Option<String>>>,
         pub(crate) closed: Arc<AtomicBool>,
+        pub(crate) wakes: Arc<AtomicUsize>,
     }
 
     impl Worker for Thread {
@@ -802,6 +822,10 @@ pub(crate) mod testing {
 
         fn closed(&self) -> bool {
             self.closed.load(Ordering::SeqCst)
+        }
+
+        fn wake(&self) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -1065,6 +1089,20 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
+    }
+
+    #[test]
+    fn the_running_session_is_woken_once_a_frame_and_never_once_it_is_stopped() {
+        let (mut app, thread) = launched_at_character_select();
+        app.add_systems(PostUpdate, wake);
+        app.update();
+        app.update();
+        assert_eq!(thread.wakes.load(Ordering::SeqCst), 2);
+        // Escape stops the session within its frame, before the frame's end.
+        escape(&mut app);
+        assert!(thread.stopped.load(Ordering::SeqCst));
+        app.update();
+        assert_eq!(thread.wakes.load(Ordering::SeqCst), 2);
     }
 
     #[test]
