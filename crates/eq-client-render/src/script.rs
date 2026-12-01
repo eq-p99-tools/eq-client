@@ -1469,7 +1469,7 @@ pub(super) fn drive(
     }
     script.stepped_social = false;
     let now = time.elapsed();
-    match script.drop_response(observed.4.script_drop_refused.as_ref()) {
+    match script.drop_response(observed.4.sample.script_drop_refused.as_ref()) {
         Some(DropResponse::FindRoute) => script.release_step(&mut keys, &mut mouse),
         Some(DropResponse::Stop(reason)) => {
             script.stop(&mut keys, &mut mouse, reason);
@@ -1914,7 +1914,7 @@ pub(super) fn drive(
                         body,
                         ground,
                         observed.7.as_deref(),
-                        observed.4.airborne.as_ref(),
+                        observed.4.vertical.airborne.as_ref(),
                         aim,
                         *range,
                         now,
@@ -2035,7 +2035,7 @@ pub(super) fn drive(
                     body,
                     world,
                     observed.7.as_deref(),
-                    observed.4.airborne.is_some(),
+                    observed.4.vertical.airborne.is_some(),
                     range,
                 ) {
                     Ok(true) => (),
@@ -2073,12 +2073,12 @@ pub(super) fn drive(
                     .and_then(|player| online.world().posture(player.spawn_id));
                 let height =
                     crate::posture::movement_height(client, online.world(), &body, posture);
-                let headroom_refused = observed.4.headroom_refused
-                    && observed
-                        .4
-                        .last_sent
-                        .is_some_and(|sent| real.now().saturating_duration_since(sent) <= elapsed);
-                if headroom_refused && !observed.4.headroom_retry {
+                let headroom_refused =
+                    observed.4.vertical.headroom_refused
+                        && observed.4.sample.last_sent.is_some_and(|sent| {
+                            real.now().saturating_duration_since(sent) <= elapsed
+                        });
+                if headroom_refused && !observed.4.vertical.headroom_retry {
                     script.stop(&mut keys, &mut mouse, HEADROOM_REFUSED);
                     return;
                 }
@@ -2129,6 +2129,7 @@ pub(super) fn drive(
                 // Off the ground, the fall brings the walker to its waypoint.
                 let falling = observed
                     .4
+                    .vertical
                     .airborne
                     .as_ref()
                     .is_some_and(|airborne| airborne.peak().is_some());
@@ -2218,7 +2219,7 @@ pub(super) fn drive(
                 } else if searching && !route.is_searching() {
                     let (waypoints, partial) = (route.remaining(), route.partial());
                     let (expanded, open) = route.searched().unwrap_or_default();
-                    let (height, drops) = (route.height(), observed.4.airborne.is_some());
+                    let (height, drops) = (route.height(), observed.4.vertical.airborne.is_some());
                     let reach = route.reach();
                     let timing = route.search_timing().unwrap_or_default();
                     let planned = Planned::of(route.planned());
@@ -2294,7 +2295,7 @@ pub(super) fn drive(
                         return;
                     }
                     RouteStep::Stalled => {
-                        let refused = observed.4.refused.as_deref();
+                        let refused = observed.4.sample.refused.as_deref();
                         log_stall(
                             false,
                             (feet, height),
@@ -3322,7 +3323,7 @@ pub(super) fn drive(
                     body,
                     world,
                     observed.7.as_deref(),
-                    observed.4.airborne.is_some(),
+                    observed.4.vertical.airborne.is_some(),
                     *range,
                 ) {
                     script.stop(&mut keys, &mut mouse, &reason);
@@ -4469,8 +4470,8 @@ fn log_stall(
     world: &eq_client_core::movement::CollisionWorld,
     now: std::time::Instant,
 ) {
-    let refused = controls.refused.as_deref();
-    let motion = controls.recent.last_second(now);
+    let refused = controls.sample.refused.as_deref();
+    let motion = controls.sample.recent.last_second(now);
     let stance = Stance::at(world, controls, (feet, height), now);
     let feet = eq_point(feet);
     let toward = following.map(|following| eq_point(following.toward));
@@ -4557,7 +4558,7 @@ impl Stance {
     ) -> Self {
         let since = |at: std::time::Instant| now.saturating_duration_since(at).as_secs_f32();
         let view = world.guard_view(feet, height);
-        let airborne = controls.airborne.as_ref();
+        let airborne = controls.vertical.airborne.as_ref();
         Self {
             velocity: airborne.map(eq_client_core::movement::AirborneController::velocity),
             fallen: airborne
@@ -4570,10 +4571,10 @@ impl Stance {
             submerged: view.submerged,
             dry: view.dry,
             waiting: controls.waiting(),
-            held: controls.held,
-            since_sent: controls.last_sent.map(since),
-            since_answer: controls.last_answer.map(since),
-            since_accepted: since(controls.last_accepted),
+            held: controls.sample.held,
+            since_sent: controls.sample.last_sent.map(since),
+            since_answer: controls.sample.last_answer.map(since),
+            since_accepted: since(controls.sample.last_accepted),
         }
     }
 }
@@ -4601,7 +4602,7 @@ fn log_quiet(
         since: now,
         said: false,
     });
-    if let Some(sent) = controls.last_sent.filter(|sent| *sent > mark.since) {
+    if let Some(sent) = controls.sample.last_sent.filter(|sent| *sent > mark.since) {
         *mark = Quiet {
             since: sent,
             said: false,
@@ -4611,10 +4612,10 @@ fn log_quiet(
     if !mark.said && quiet_for > QUIET {
         mark.said = true;
         info!(
-            reason = ?controls.held,
+            reason = ?controls.sample.held,
             seconds = quiet_for.as_secs_f32(),
             waiting = controls.waiting(),
-            speed = ?controls.speed,
+            speed = ?controls.granted.speed,
             "Script walk samples paused"
         );
     }

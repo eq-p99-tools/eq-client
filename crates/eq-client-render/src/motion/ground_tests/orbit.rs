@@ -56,6 +56,7 @@ fn measured_path(locked: bool, code: KeyCode, authored: bool, delay: u32) -> f32
                     .app
                     .world()
                     .resource::<Controls>()
+                    .turn
                     .key_facing
                     .as_ref()
                     .is_some_and(|facing| matches!(
@@ -105,7 +106,7 @@ fn melee_orbit_idle_native_ground_released_intent_and_explicit_rearm_are_distinc
         controls.melee.status(),
         scene.owner.position(),
         scene.observations,
-        controls.key_facing.as_ref().map(|f| f.heading)
+        controls.turn.key_facing.as_ref().map(|f| f.heading)
     );
     assert_eq!(status(&scene), "locked");
     assert_eq!(controls.melee_facing_owner(), "melee");
@@ -116,7 +117,8 @@ fn melee_orbit_idle_native_ground_released_intent_and_explicit_rearm_are_distinc
         .app
         .world()
         .resource::<Controls>()
-        .test_melee
+        .test
+        .melee
         .proposals;
     for _ in 0..90 {
         scene.step(false);
@@ -127,7 +129,8 @@ fn melee_orbit_idle_native_ground_released_intent_and_explicit_rearm_are_distinc
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals,
         before
     );
@@ -167,6 +170,7 @@ fn melee_orbit_held_turn_crosses_acquisition_and_forward_break_without_two_facin
                     .app
                     .world()
                     .resource::<Controls>()
+                    .turn
                     .key_facing
                     .is_some()
             );
@@ -186,6 +190,7 @@ fn melee_orbit_held_turn_crosses_acquisition_and_forward_break_without_two_facin
                     .app
                     .world()
                     .resource::<Controls>()
+                    .turn
                     .key_facing
                     .as_ref()
                     .is_some_and(|facing| matches!(
@@ -224,6 +229,7 @@ fn melee_orbit_held_turn_crosses_acquisition_and_forward_break_without_two_facin
                     .app
                     .world()
                     .resource::<Controls>()
+                    .turn
                     .key_facing
                     .is_some()
             );
@@ -248,10 +254,10 @@ fn rates(scene: &mut Scene, run: f32, lateral: f32, walking: bool) {
         grant.strafe_units_per_second = Some(lateral);
         grant.strafe_walk_units_per_second = Some(lateral * 0.5);
         controls.grant(grant, root);
-        if let Some((arrived, _)) = controls.straddle.as_mut() {
+        if let Some((arrived, _)) = controls.granted.straddle.as_mut() {
             *arrived = at;
         }
-        controls.walking = walking;
+        controls.choices.walking = walking;
     }
     for owner in [&mut scene.owner, &mut scene.independent_owner] {
         if run == 0. {
@@ -433,7 +439,8 @@ fn melee_orbit_typing_casting_and_question_suspensions_do_not_bank_held_strafe()
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals;
         for _ in 0..120 {
             scene.step(false);
@@ -444,7 +451,8 @@ fn melee_orbit_typing_casting_and_question_suspensions_do_not_bank_held_strafe()
                 .app
                 .world()
                 .resource::<Controls>()
-                .test_melee
+                .test
+                .melee
                 .proposals,
             before
         );
@@ -506,7 +514,12 @@ fn melee_orbit_jump_suspends_through_supported_landing_without_deliberate_releas
         Act::Jump,
         crate::keys::Chord::key(KeyCode::F6),
     );
-    scene.app.world_mut().resource_mut::<Controls>().airborne = Some(AirborneController::default());
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<Controls>()
+        .vertical
+        .airborne = Some(AirborneController::default());
     latency_tests::key(&mut scene.app, KeyCode::F6, true);
     scene.step(false);
     assert_eq!(status(&scene), "suspended");
@@ -561,7 +574,8 @@ fn melee_orbit_paused_or_idle_script_cannot_borrow_native_keys_as_authored_orbit
             .app
             .world()
             .resource::<Controls>()
-            .test_melee
+            .test
+            .melee
             .proposals;
         latency_tests::key(&mut scene.app, KeyCode::F8, true);
         for _ in 0..60 {
@@ -573,7 +587,8 @@ fn melee_orbit_paused_or_idle_script_cannot_borrow_native_keys_as_authored_orbit
                 .app
                 .world()
                 .resource::<Controls>()
-                .test_melee
+                .test
+                .melee
                 .proposals,
             before
         );

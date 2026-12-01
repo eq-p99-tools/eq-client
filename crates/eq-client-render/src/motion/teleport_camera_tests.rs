@@ -50,7 +50,7 @@ impl Rig {
                 &mut world.resource_mut::<online::OnlineState>(),
                 world_position([0., 3., 0.], accepted),
             );
-            world.resource_mut::<Controls>().last_accepted =
+            world.resource_mut::<Controls>().sample.last_accepted =
                 base.checked_sub(Duration::from_secs(1)).unwrap();
             world
                 .resource_mut::<crate::options::OptionsState>()
@@ -91,7 +91,7 @@ impl Rig {
     fn tick(&mut self) {
         let now = self.base + Duration::from_micros(u64::from(self.frame) * 16_667);
         self.frame += 1;
-        self.app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+        self.app.world_mut().resource_mut::<Controls>().test.now = Some(now);
         self.app
             .world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -202,11 +202,15 @@ fn stale_mouse_display_cannot_erase_the_transported_orbit() {
     // Test-only negative control reproduces the old presenter's stale follow
     // after the yaw transport; the positive row retires that old basis.
     fn forget_placement(mut controls: ResMut<Controls>) {
-        controls.server_chase_placed = false;
+        controls.display.server_chase_placed = false;
     }
     for negative in [true, false] {
         let mut rig = Rig::new(0., 128., 0.);
-        rig.app.world_mut().resource_mut::<Controls>().mouse_heading = Some(128.);
+        rig.app
+            .world_mut()
+            .resource_mut::<Controls>()
+            .turn
+            .mouse_heading = Some(128.);
         rig.tick();
         {
             let world = rig.app.world_mut();

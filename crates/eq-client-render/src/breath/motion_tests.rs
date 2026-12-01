@@ -322,7 +322,7 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
             Err(Unavailable::MovementPending | Unavailable::MovementUnconfirmed)
         ))
     ));
-    assert!(app.world().resource::<Controls>().refused.is_none());
+    assert!(app.world().resource::<Controls>().sample.refused.is_none());
 
     // Seed an eligible tick separately from the pending frame above, so the
     // refusal test is independent of wall-clock time spent running the fixture.
@@ -340,7 +340,7 @@ fn only_the_matching_worker_refusal_releases_a_move_after_a_grant_reset() {
     app.update();
     assert_report(&commands, 9, origin);
     assert_eq!(
-        app.world().resource::<Controls>().refused.as_deref(),
+        app.world().resource::<Controls>().sample.refused.as_deref(),
         Some("The player cannot move yet")
     );
 }
@@ -466,7 +466,7 @@ fn p99_swim_samples_the_native_head_after_the_worker_result() {
     );
     // Subsequent sampling should not depend on how long it takes the test
     // runner to deliver the result. A withdrawn stroke grant still allows air.
-    app.world_mut().resource_mut::<Controls>().speed = None;
+    app.world_mut().resource_mut::<Controls>().granted.speed = None;
     push(
         &updates,
         WorldEvent::MotionAnswer(Admitted {
@@ -765,8 +765,8 @@ fn titanium_backs_up_in_water_only_at_the_grants_rate() {
         }
         {
             let mut controls = app.world_mut().resource_mut::<Controls>();
-            controls.backward_speed = Some(6.0);
-            controls.swim_backward_speed = rate;
+            controls.granted.backward_speed = Some(6.0);
+            controls.granted.swim_backward_speed = rate;
         }
         let origin = app
             .world()

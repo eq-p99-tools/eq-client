@@ -1423,7 +1423,7 @@ fn paced(
     // The player moves at the pace it chose: its run, or its walk while
     // the walk toggle is on.
     let runs = if own {
-        !controls.is_some_and(|controls| controls.walking)
+        !controls.is_some_and(|controls| controls.choices.walking)
     } else {
         runs(speed, walk_speed)
     };
@@ -1455,7 +1455,7 @@ fn pace(
 ) -> (f32, f32, f32) {
     use eq_client_core::movement::record_speed;
     if own {
-        let walking = controls.is_some_and(|controls| controls.walking);
+        let walking = controls.is_some_and(|controls| controls.choices.walking);
         let (walk, run) = world
             .player()
             .map_or((0.0, 0.0), |player| (player.walk_speed, player.run_speed));
@@ -1467,9 +1467,9 @@ fn pace(
             controls
                 .and_then(|controls| {
                     if walking {
-                        controls.walk_speed
+                        controls.granted.walk_speed
                     } else {
-                        controls.speed
+                        controls.granted.speed
                     }
                 })
                 .unwrap_or(0.0)

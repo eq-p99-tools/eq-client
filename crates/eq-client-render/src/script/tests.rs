@@ -198,6 +198,7 @@ fn drop_permission_changes_in_the_driver_and_resets_on_stop_and_replacement() {
     assert!(failed, "the body/collision refusal never stopped the run");
     app.world_mut()
         .resource_mut::<crate::motion::Controls>()
+        .sample
         .script_drop_refused = Some((
         old_identity,
         std::time::Instant::now(),
@@ -757,9 +758,9 @@ fn headroom_bank_route_waits_for_auto_duck_then_follows_with_ducked_height() {
     app.insert_resource(script);
     {
         let mut controls = app.world_mut().resource_mut::<crate::motion::Controls>();
-        controls.headroom_refused = true;
-        controls.headroom_retry = true; // emitted only by an armed standing refusal
-        controls.last_sent = Some(std::time::Instant::now());
+        controls.vertical.headroom_refused = true;
+        controls.vertical.headroom_retry = true; // emitted only by an armed standing refusal
+        controls.sample.last_sent = Some(std::time::Instant::now());
     }
     // Waiting for an observed posture is not the route's three-second
     // steering stall. This tests the real script driver, without a game.
@@ -785,6 +786,7 @@ fn headroom_bank_route_waits_for_auto_duck_then_follows_with_ducked_height() {
     // The same route must stop if its ducked proposal is also refused.
     app.world_mut()
         .resource_mut::<crate::motion::Controls>()
+        .vertical
         .headroom_retry = false;
     frame_at(&mut app, 4_200);
     assert_eq!(

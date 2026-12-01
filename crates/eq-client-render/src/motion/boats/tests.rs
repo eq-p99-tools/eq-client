@@ -227,26 +227,29 @@ fn a_rejected_or_unconfirmed_endpoint_never_replaces_the_accepted_rider() {
         ..accepted
     };
     let mut controls = super::super::Controls {
-        boat: Some(accepted),
-        boat_pending: Some((now, Some(proposed))),
+        carrier: super::super::CarrierControls {
+            boat: Some(accepted),
+            boat_pending: Some((now, Some(proposed))),
+            ..Default::default()
+        },
         ..super::super::Controls::default()
     };
     controls.wait_for(Some(11), now, super::super::PendingKind::Move);
-    assert_eq!(controls.boat.unwrap().position, accepted.position);
+    assert_eq!(controls.carrier.boat.unwrap().position, accepted.position);
     assert!(matches!(
         controls.liquid_basis(Some(11), now + std::time::Duration::from_secs(3)),
         super::super::LiquidBasis::Unconfirmed
     ));
-    assert_eq!(controls.boat.unwrap().position, accepted.position);
+    assert_eq!(controls.carrier.boat.unwrap().position, accepted.position);
     controls.move_refused(Some(11), now, "rejected");
-    assert_eq!(controls.boat.unwrap().position, accepted.position);
-    assert!(controls.boat_pending.is_none());
+    assert_eq!(controls.carrier.boat.unwrap().position, accepted.position);
+    assert!(controls.carrier.boat_pending.is_none());
     let next = now + std::time::Duration::from_secs(4);
-    controls.boat_pending = Some((next, Some(proposed)));
+    controls.carrier.boat_pending = Some((next, Some(proposed)));
     controls.wait_for(Some(11), next, super::super::PendingKind::Move);
     assert!(controls.moved(Some(11), next));
     controls.resolve_carrier(next, false);
-    assert_eq!(controls.boat.unwrap().position, proposed.position);
+    assert_eq!(controls.carrier.boat.unwrap().position, proposed.position);
 }
 
 #[test]
@@ -267,8 +270,14 @@ fn accepted_walking_interpolates_in_the_boat_frame_before_world_carry() {
         },
     };
     let mut controls = super::super::Controls {
-        boat: Some(riding),
-        sent_span: 0.1,
+        carrier: super::super::CarrierControls {
+            boat: Some(riding),
+            ..Default::default()
+        },
+        sample: super::super::SampleControls {
+            sent_span: 0.1,
+            ..Default::default()
+        },
         ..super::super::Controls::default()
     };
     let from = Transform::from_translation(Vec3::from_array(eq_client_core::render_position(
@@ -279,7 +288,12 @@ fn accepted_walking_interpolates_in_the_boat_frame_before_world_carry() {
     )));
     controls.display_carrier_sample(from, riding.position, &carriers);
     let mut shown = Transform::default();
-    controls.visual.as_mut().unwrap().advance(0.05, &mut shown);
+    controls
+        .display
+        .visual
+        .as_mut()
+        .unwrap()
+        .advance(0.05, &mut shown);
     let boat = WorldPosition {
         x: 100.0,
         heading: 128.0,

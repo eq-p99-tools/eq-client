@@ -43,13 +43,22 @@ fn ferry(walking: bool) -> Ferry {
                 position.heading,
             )));
     let mut controls = Controls {
-        walking,
-        boat: Some(boats::Riding {
-            sample: reports.latest(97).unwrap().sample(),
-            pose,
-            position,
-        }),
-        sent_span: 0.1,
+        choices: ChoiceControls {
+            walking,
+            ..Default::default()
+        },
+        carrier: CarrierControls {
+            boat: Some(boats::Riding {
+                sample: reports.latest(97).unwrap().sample(),
+                pose,
+                position,
+            }),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            sent_span: 0.1,
+            ..Default::default()
+        },
         ..default()
     };
     controls.display_carrier_sample(drawn, position, &reports);
@@ -73,7 +82,15 @@ fn ferry(walking: bool) -> Ferry {
     };
     frame(&mut result);
     frame(&mut result);
-    assert!(result.app.world().resource::<Controls>().visual.is_none());
+    assert!(
+        result
+            .app
+            .world()
+            .resource::<Controls>()
+            .display
+            .visual
+            .is_none()
+    );
     result
 }
 
@@ -138,7 +155,7 @@ fn sample(ferry: &mut Ferry, index: u16, floor: bool, baseline: bool) {
     let from = *ferry.app.world().get::<Transform>(ferry.root).unwrap();
     {
         let mut controls = ferry.app.world_mut().resource_mut::<Controls>();
-        controls.boat = Some(boats::Riding {
+        controls.carrier.boat = Some(boats::Riding {
             sample: ferry.reports.latest(97).unwrap().sample(),
             pose,
             position,
@@ -147,7 +164,7 @@ fn sample(ferry: &mut Ferry, index: u16, floor: bool, baseline: bool) {
         if baseline {
             // Exact pre-fix translation basis: the old root is inverted using
             // the newer sample's pose. Keep the same rotation in both runs.
-            controls.visual.as_mut().unwrap().from.translation =
+            controls.display.visual.as_mut().unwrap().from.translation =
                 boats::to_local(pose, from).translation;
         }
     }
@@ -175,7 +192,7 @@ fn sample(ferry: &mut Ferry, index: u16, floor: bool, baseline: bool) {
     );
     let controls = ferry.app.world().resource::<Controls>();
     assert!(
-        controls.boat.is_some(),
+        controls.carrier.boat.is_some(),
         "a missing floor probe revoked the retained link"
     );
     assert!(controls.drawn_carrier().is_some());

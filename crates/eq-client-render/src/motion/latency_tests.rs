@@ -167,9 +167,9 @@ fn a_cold_key_moves_the_root_and_follow_camera_before_the_worker_answers() {
         frame(&mut app);
         let controls = app.world().resource::<Controls>();
         assert!(!controls.waiting());
-        assert!(controls.preview.is_none());
+        assert!(controls.display.preview.is_none());
         assert!(
-            controls.visual.as_ref().unwrap().queue.is_empty(),
+            controls.display.visual.as_ref().unwrap().queue.is_empty(),
             "acceptance replayed preview distance"
         );
         assert!(
@@ -184,6 +184,7 @@ fn the_accepted_only_negative_control_waits_for_the_worker() {
     let (mut app, requests, news) = timing_app();
     app.world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_submitted_preview = true;
     frame(&mut app);
     let before = shown(&mut app).0;
@@ -235,7 +236,7 @@ fn a_refused_preview_returns_to_the_observed_pose_in_the_receive_frame() {
     .unwrap();
     frame(&mut app);
     assert_eq!(shown(&mut app), (before, before));
-    assert!(app.world().resource::<Controls>().preview.is_none());
+    assert!(app.world().resource::<Controls>().display.preview.is_none());
 }
 
 #[test]
@@ -248,7 +249,7 @@ fn a_full_command_queue_never_previews_the_unsent_endpoint() {
     key(&mut app, KeyCode::KeyW, true);
     frame(&mut app);
     assert_eq!(shown(&mut app).0, before);
-    assert!(app.world().resource::<Controls>().preview.is_none());
+    assert!(app.world().resource::<Controls>().display.preview.is_none());
 }
 
 #[test]
@@ -266,7 +267,10 @@ fn the_first_dry_step_after_disembark_waits_until_the_display_frame_is_world_spa
         eq_client_core::GameDialect::Titanium,
         Instant::now(),
     );
-    app.world_mut().resource_mut::<Controls>().visual_boat = Some(boats::DisplayFrame {
+    app.world_mut()
+        .resource_mut::<Controls>()
+        .carrier
+        .visual_boat = Some(boats::DisplayFrame {
         sample: carriers.latest(8).unwrap().sample(),
         pose: eq_client_core::WorldPosition {
             x: 100.0,
@@ -277,7 +281,7 @@ fn the_first_dry_step_after_disembark_waits_until_the_display_frame_is_world_spa
     key(&mut app, KeyCode::KeyW, true);
     frame(&mut app);
     let request = next_move(&requests);
-    assert!(app.world().resource::<Controls>().preview.is_none());
+    assert!(app.world().resource::<Controls>().display.preview.is_none());
     assert_eq!(shown(&mut app).0, before);
     news.send(eq_client_core::WorldUpdate::Game(
         eq_client_core::WorldEvent::MotionAnswer(Admitted {
@@ -295,7 +299,13 @@ fn the_first_dry_step_after_disembark_waits_until_the_display_frame_is_world_spa
     let drawn = shown(&mut app).0;
     assert!(drawn.distance(before) > 0.001);
     assert!(drawn.distance(before) <= endpoint.distance(before) + 0.001);
-    assert!(app.world().resource::<Controls>().visual_boat.is_none());
+    assert!(
+        app.world()
+            .resource::<Controls>()
+            .carrier
+            .visual_boat
+            .is_none()
+    );
 }
 
 /// Real wall-clock pacing, no manual aging of pending requests or acceptance clocks.
@@ -313,9 +323,11 @@ fn frame_loop_movement_latency_probe() {
                 // Keep this historical #701 comparison independent of T1.
                 app.world_mut()
                     .resource_mut::<Controls>()
+                    .test
                     .suppress_release_catchup = true;
                 app.world_mut()
                     .resource_mut::<Controls>()
+                    .test
                     .suppress_submitted_preview = !preview;
                 app.world_mut()
                     .resource_mut::<Time>()

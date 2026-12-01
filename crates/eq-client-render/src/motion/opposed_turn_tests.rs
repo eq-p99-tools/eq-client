@@ -33,6 +33,7 @@ fn scene_with_receipt(slope: bool, pitch: f32, receipt: bool) -> (Native, Motion
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = true;
     let position = world_position([0., origin_y, 0.], 128.);
     online::testing::place(
@@ -221,6 +222,7 @@ fn scripted_face_preserves_earned_floor_swim_for_the_next_rmb_strafe() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = false;
     let mut replies = Replies::new();
     let mut settling = Outcome::default();
@@ -239,6 +241,7 @@ fn scripted_face_preserves_earned_floor_swim_for_the_next_rmb_strafe() {
         .app
         .world()
         .resource::<Controls>()
+        .water
         .floor_swim
         .heading()
         .expect("script facing keeps the active wet controller");
@@ -288,6 +291,7 @@ fn run_selected(
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = !physical;
     let mut replies = Replies::new();
     if slope {
@@ -469,7 +473,12 @@ fn idle_floor_clipping_can_retire_replay_before_strafe() {
             drive(&mut f, &mut session, &mut settling, &mut replies, tick, 0.);
             if tick >= 180
                 && replies.is_empty()
-                && f.app.world().resource::<Controls>().pending.is_none()
+                && f.app
+                    .world()
+                    .resource::<Controls>()
+                    .sample
+                    .pending
+                    .is_none()
             {
                 break;
             }
@@ -477,7 +486,14 @@ fn idle_floor_clipping_can_retire_replay_before_strafe() {
         // Settle through the real Receive pass before measuring. Delivering
         // an answer on the measured frame would restart its ordinary gate.
         assert!(replies.is_empty());
-        assert!(f.app.world().resource::<Controls>().pending.is_none());
+        assert!(
+            f.app
+                .world()
+                .resource::<Controls>()
+                .sample
+                .pending
+                .is_none()
+        );
         let basis = session.swim_basis().unwrap();
         let target = basis.started_at() + Duration::from_millis(milliseconds);
         let step = target.checked_duration_since(f.now).unwrap();
@@ -573,6 +589,7 @@ fn physical_continuous_rmb_strafe_keeps_swim_replay_after_unfocused_idle() {
         f.app
             .world_mut()
             .resource_mut::<Controls>()
+            .test
             .suppress_floor_swim = false;
         let mut replies = Replies::new();
         let mut idle = Outcome::default();
@@ -631,6 +648,7 @@ fn a_short_underwater_rmb_drag_turns_the_accepted_body_toward_that_side_of_the_v
         f.app
             .world_mut()
             .resource_mut::<Controls>()
+            .test
             .suppress_floor_swim = false;
         let mut replies = Replies::new();
         let mut out = Outcome::default();
@@ -662,6 +680,7 @@ fn bottom_strafe_resumes_after_one_long_render_frame() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = false;
     let mut replies = Replies::new();
     let mut before = Outcome::default();
@@ -728,6 +747,7 @@ fn held_strafe_recovers_from_one_refused_send_with_unchanged_swim_basis() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = false;
     let mut replies = Replies::new();
     let mut before = Outcome::default();
@@ -801,6 +821,7 @@ fn physical_pending_and_refused_frames_never_enter_visible_xyz() {
     f.app
         .world_mut()
         .resource_mut::<Controls>()
+        .test
         .suppress_floor_swim = false;
     let before = f
         .app

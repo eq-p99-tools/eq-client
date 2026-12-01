@@ -96,9 +96,9 @@ impl Rig {
                 .unwrap()
                 .yaw = crate::camera::behind(eq_client_core::render_heading(origin.heading));
             let mut controls = world.resource_mut::<Controls>();
-            controls.backward_speed = Some(4.);
-            controls.last_accepted = start;
-            controls.suppress_key_facing = negative;
+            controls.granted.backward_speed = Some(4.);
+            controls.sample.last_accepted = start;
+            controls.test.suppress_key_facing = negative;
         }
         let mut carriers = eq_client_core::movement::Carriers::default();
         if boat {
@@ -113,7 +113,7 @@ impl Rig {
                 &mut app.world_mut().resource_mut::<online::OnlineState>(),
                 [spawned, WorldEvent::Carriers(changes)],
             );
-            app.world_mut().resource_mut::<Controls>().boat = Some(boats::Riding {
+            app.world_mut().resource_mut::<Controls>().carrier.boat = Some(boats::Riding {
                 sample,
                 pose: eq_client_core::WorldPosition::default(),
                 position: origin,
@@ -135,7 +135,14 @@ impl Rig {
                 rule: TITANIUM_FLAGS,
             }));
         owner.calibrate(calibration(), start).unwrap();
-        owner.set_climb(app.world().resource::<Controls>().climb_sent.unwrap().1);
+        owner.set_climb(
+            app.world()
+                .resource::<Controls>()
+                .vertical
+                .climb_sent
+                .unwrap()
+                .1,
+        );
         let mut rig = Self {
             app,
             requests,
@@ -179,7 +186,7 @@ impl Rig {
                 )))
                 .unwrap();
         }
-        self.app.world_mut().resource_mut::<Controls>().test_now = Some(now);
+        self.app.world_mut().resource_mut::<Controls>().test.now = Some(now);
         self.app
             .world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -303,6 +310,7 @@ fn turn_release_stops_the_actor_and_chase_at_every_sample_phase_on_foot_and_boat
                                 rig.app
                                     .world()
                                     .resource::<Controls>()
+                                    .carrier
                                     .boat
                                     .is_some_and(|boat| boat.sample.spawn_id == 172)
                             );
@@ -451,7 +459,14 @@ fn turn_release_a_server_correction_replaces_the_frozen_keyboard_facing() {
         let row = rig.tick();
         assert!(arc(row.heading, correction.heading).abs() < 0.000_1);
         assert_eq!(row.position, Vec3::new(20., 3., -40.));
-        assert!(rig.app.world().resource::<Controls>().key_facing.is_none());
+        assert!(
+            rig.app
+                .world()
+                .resource::<Controls>()
+                .turn
+                .key_facing
+                .is_none()
+        );
     }
 }
 
@@ -509,7 +524,14 @@ fn turn_release_a_worker_result_refusal_retires_the_held_facing_on_foot_and_boat
             rig.refused_results, 1,
             "fixture must receive the actual denied proposal's result"
         );
-        assert!(rig.app.world().resource::<Controls>().key_facing.is_none());
+        assert!(
+            rig.app
+                .world()
+                .resource::<Controls>()
+                .turn
+                .key_facing
+                .is_none()
+        );
         assert!(arc(row.heading, rig.owner.position().heading).abs() < 0.000_1);
         assert!(
             rig.packets
@@ -546,8 +568,8 @@ fn turn_release_keeps_the_facing_when_forward_and_strafe_resume_diagonal() {
         rig.owner.calibrate(rates, now).unwrap();
         {
             let mut controls = rig.app.world_mut().resource_mut::<Controls>();
-            controls.diagonal_rates = rates.diagonal;
-            controls.strafe_speed = Some(3.);
+            controls.granted.diagonal_rates = rates.diagonal;
+            controls.granted.strafe_speed = Some(3.);
         }
         rig.key(KeyCode::ArrowLeft, true);
         rig.key(KeyCode::ArrowUp, true);

@@ -152,12 +152,18 @@ fn blocked_swim_from_fresh_admission_can_start_shoreline_with_fly_off() {
         body.feet_offset = 3.75;
         body.height = 7.5;
         transform.translation = origin;
-        world.resource_mut::<Controls>().speed = Some(30.0);
+        world.resource_mut::<Controls>().granted.speed = Some(30.0);
         world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
         set_pitch(world, 0.0);
     }
     app.update();
-    assert!(!app.world().resource::<Controls>().movement_options.fly);
+    assert!(
+        !app.world()
+            .resource::<Controls>()
+            .choices
+            .movement_options
+            .fly
+    );
     assert!(commands.try_iter().all(|command| !matches!(
         command,
         ClientCommand::Step(Stamped {
@@ -239,9 +245,9 @@ fn blocked_swim_from_fresh_admission_can_start_shoreline_with_fly_off() {
         // Set only the fixture clocks. The matching result establishes the
         // prior Swim mode in both the renderer and the worker.
         let now = Instant::now();
-        controls.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
-        controls.last_sent = now.checked_sub(Duration::from_millis(113));
-        controls.shoreline.observed = now.checked_sub(Duration::from_micros(16_600));
+        controls.sample.last_accepted = now.checked_sub(Duration::from_millis(100)).unwrap();
+        controls.sample.last_sent = now.checked_sub(Duration::from_millis(113));
+        controls.water.shoreline.observed = now.checked_sub(Duration::from_micros(16_600));
     }
     app.update();
     let ClientCommand::Step(Stamped {
@@ -279,12 +285,13 @@ fn blocked_swim_from_fresh_admission_can_start_shoreline_with_fly_off() {
     );
     {
         let mut controls = app.world_mut().resource_mut::<Controls>();
-        assert_eq!(controls.last_sent, Some(boost_stamp));
+        assert_eq!(controls.sample.last_sent, Some(boost_stamp));
         assert_eq!(
             controls
+                .water
                 .shoreline
                 .observed
-                .and_then(|seen| seen.checked_sub(controls.shoreline.sub_millis)),
+                .and_then(|seen| seen.checked_sub(controls.water.shoreline.sub_millis)),
             Some(boost_stamp)
         );
         assert!(controls.moved(Some(11), boost_stamp));
@@ -299,9 +306,14 @@ fn blocked_swim_from_fresh_admission_can_start_shoreline_with_fly_off() {
         .find_map(|_| {
             {
                 let mut controls = app.world_mut().resource_mut::<Controls>();
-                controls.last_accepted = controls.last_accepted.checked_sub(frame).unwrap();
-                controls.last_sent = controls.last_sent.and_then(|sent| sent.checked_sub(frame));
-                controls.shoreline.observed = controls
+                controls.sample.last_accepted =
+                    controls.sample.last_accepted.checked_sub(frame).unwrap();
+                controls.sample.last_sent = controls
+                    .sample
+                    .last_sent
+                    .and_then(|sent| sent.checked_sub(frame));
+                controls.water.shoreline.observed = controls
+                    .water
                     .shoreline
                     .observed
                     .and_then(|seen| seen.checked_sub(frame));

@@ -51,7 +51,7 @@ impl Controls {
             self.stop_pad("invalid arrival body or position");
             return;
         };
-        let mut airborne = self.airborne.clone().unwrap_or_default();
+        let mut airborne = self.vertical.airborne.clone().unwrap_or_default();
         let step = PadArrivalStep {
             floor: arrival.floor(),
             stand_height,
@@ -128,8 +128,8 @@ impl Controls {
         pad.notice = Some(format!(
             "Pad arrival could not finish: {reason}. Movement is paused. Use /quit, then log in and enter the world again."
         ));
-        self.refused = pad.notice.clone();
-        self.autorun = false;
+        self.sample.refused = pad.notice.clone();
+        self.choices.autorun = false;
         self.following = None;
     }
 
@@ -159,20 +159,20 @@ impl Controls {
         let mut airborne = prepared.airborne.clone();
         self.pad_landing = airborne.take_landing();
         // The next ordinary sample covers time after this actual first step.
-        self.last_accepted = prepared.created;
-        self.airborne = self.airborne.as_ref().map(|_| airborne);
+        self.sample.last_accepted = prepared.created;
+        self.vertical.airborne = self.vertical.airborne.as_ref().map(|_| airborne);
         if prepared
             .step
             .floor
             .is_some_and(|floor| floor > completed.crossing.landing.z - prepared.step.stand_height)
         {
-            let (horizontal, _) = self.wet.units_per_second();
-            self.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
+            let (horizontal, _) = self.water.wet.units_per_second();
+            self.water.wet = eq_client_core::movement::water::WetVelocity::from_units_per_second(
                 horizontal, 0.0,
             );
         }
         self.pad = None;
-        self.refused = None;
+        self.sample.refused = None;
     }
 }
 
@@ -194,7 +194,10 @@ mod tests {
         let mut airborne = AirborneController::default();
         airborne.carry_from_water(-12.0, Vec3::ZERO, 70.0);
         let mut controls = Controls {
-            airborne: Some(airborne),
+            vertical: super::super::VerticalControls {
+                airborne: Some(airborne),
+                ..Default::default()
+            },
             ..Controls::default()
         };
         controls.begin_pad(crossing);
@@ -224,16 +227,18 @@ mod tests {
     #[test]
     fn pad_completion_mismatch_stops_once_without_committing_trial_physics() {
         let (mut controls, completed) = submitted_pad();
-        let accepted = controls.last_accepted;
-        controls.autorun = true;
+        let accepted = controls.sample.last_accepted;
+        controls.choices.autorun = true;
         let mut mismatch = completed;
         mismatch.position.z += 1.0;
         controls.complete_pad(mismatch);
         assert!(controls.pad.as_ref().unwrap().stopped);
-        assert!(!controls.autorun);
-        assert_eq!(controls.last_accepted, accepted);
+        assert!(!controls.choices.autorun);
+        assert_eq!(controls.sample.last_accepted, accepted);
         assert!(controls.pad_landing.is_none());
-        assert!((controls.airborne.as_ref().unwrap().velocity() + 12.0).abs() < f32::EPSILON);
+        assert!(
+            (controls.vertical.airborne.as_ref().unwrap().velocity() + 12.0).abs() < f32::EPSILON
+        );
         let notice = controls.take_pad_notice().unwrap();
         assert!(notice.contains("did not match") && notice.contains("Use /quit"));
         // A late matching result cannot reopen a terminal stop or repeat its line.
@@ -241,7 +246,7 @@ mod tests {
         controls.complete_pad(mismatch);
         assert!(controls.pad.as_ref().unwrap().stopped);
         assert!(controls.take_pad_notice().is_none());
-        assert_eq!(controls.refused.as_deref(), Some(notice.as_str()));
+        assert_eq!(controls.sample.refused.as_deref(), Some(notice.as_str()));
     }
 
     #[test]
@@ -250,12 +255,12 @@ mod tests {
         controls.pad_refused(completed.crossing.revision, "retryable refusal");
         assert!(!controls.pad.as_ref().unwrap().submitted);
         assert!(controls.take_pad_notice().is_none());
-        assert!(controls.refused.is_none());
+        assert!(controls.sample.refused.is_none());
         controls.pad.as_mut().unwrap().submitted = true;
         controls.complete_pad(completed);
         assert!(controls.pad.is_none());
         assert!(controls.take_pad_notice().is_none());
-        assert!(controls.refused.is_none());
+        assert!(controls.sample.refused.is_none());
         assert!(controls.pad_landing.is_some());
     }
 
@@ -271,7 +276,7 @@ mod tests {
         controls.complete_pad(completed);
         controls.complete_pad(completed);
         assert!(controls.pad.is_none());
-        assert!(controls.refused.is_none());
+        assert!(controls.sample.refused.is_none());
         for reset in [false, true] {
             let (mut controls, completed) = submitted_pad();
             if reset {
@@ -282,7 +287,7 @@ mod tests {
             controls.complete_pad(completed);
             assert!(controls.pad.is_none());
             assert!(controls.take_pad_notice().is_none());
-            assert!(controls.refused.is_none());
+            assert!(controls.sample.refused.is_none());
         }
     }
 
@@ -296,7 +301,7 @@ mod tests {
             entry: WorldPosition::default(),
             landing: WorldPosition::default(),
         });
-        controls.autorun = true;
+        controls.choices.autorun = true;
         controls.pad.as_mut().unwrap().submitted = true;
         controls.pad_refused(2, "stale");
         assert!(controls.pad.as_ref().unwrap().submitted);
@@ -304,11 +309,11 @@ mod tests {
         assert!(!controls.pad.as_ref().unwrap().submitted);
         assert!(!controls.pad.as_ref().unwrap().stopped);
         assert!(controls.take_pad_notice().is_none());
-        assert!(controls.refused.is_none());
+        assert!(controls.sample.refused.is_none());
         controls.pad.as_mut().unwrap().submitted = true;
         controls.pad_refused(1, "invalid observation");
         assert!(controls.pad.as_ref().unwrap().stopped);
-        assert!(!controls.autorun);
+        assert!(!controls.choices.autorun);
         assert!(controls.take_pad_notice().unwrap().contains("Use /quit"));
         assert!(controls.take_pad_notice().is_none());
         controls.pad_refused(1, "duplicate");

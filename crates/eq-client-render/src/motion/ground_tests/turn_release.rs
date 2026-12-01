@@ -63,9 +63,9 @@ fn snapshot(scene: &mut Scene) -> serde_json::Value {
         "ground_active":controls.ground.active(),
         "ground_facing":controls.ground.current.map(|frame| frame.facing),
         "ground_heading":controls.ground.current.map(|frame| frame.position.heading),
-        "boat":controls.boat.map(|boat| boat.sample.spawn_id),
-        "drawn_boat":controls.visual_boat.map(|boat| boat.sample.spawn_id),
-        "pending":controls.pending.is_some(),
+        "boat":controls.carrier.boat.map(|boat| boat.sample.spawn_id),
+        "drawn_boat":controls.carrier.visual_boat.map(|boat| boat.sample.spawn_id),
+        "pending":controls.sample.pending.is_some(),
         "packets":scene.packets.len(),
         "observations":scene.observations,
         "ordinary_requests":scene.ordinary_modes.len(),
@@ -104,6 +104,7 @@ fn turn_release_matched_legacy_ground_and_retained_boat() {
                                     .app
                                     .world_mut()
                                     .resource_mut::<Controls>()
+                                    .test
                                     .suppress_ground = !native;
                                 scene
                             };
@@ -130,11 +131,12 @@ fn turn_release_matched_legacy_ground_and_retained_boat() {
                                         .latest(172)
                                         .unwrap()
                                         .sample();
-                                    world.resource_mut::<Controls>().boat = Some(boats::Riding {
-                                        sample,
-                                        pose: eq_client_core::WorldPosition::default(),
-                                        position: world_position([0., 3., 0.], heading),
-                                    });
+                                    world.resource_mut::<Controls>().carrier.boat =
+                                        Some(boats::Riding {
+                                            sample,
+                                            pose: eq_client_core::WorldPosition::default(),
+                                            position: world_position([0., 3., 0.], heading),
+                                        });
                                 }
                             }
                             for _ in 0..8 {
@@ -245,7 +247,14 @@ fn native_refusal_retires_keyboard_facing_before_ordinary_handover() {
     latency_tests::key(&mut scene.app, KeyCode::ArrowLeft, false);
     for _ in 0..12 {
         scene.step(true);
-        if scene.app.world().resource::<Controls>().refused.is_some() {
+        if scene
+            .app
+            .world()
+            .resource::<Controls>()
+            .sample
+            .refused
+            .is_some()
+        {
             let row = snapshot(&mut scene);
             println!("NATIVE_REFUSAL {row}");
             let shown = row["shown_heading"].as_f64().unwrap();

@@ -1,6 +1,6 @@
 use super::super::{
-    AirborneController, CollisionWorld, Controls, Player, fall_step_observed, fall_step_with_water,
-    interpolate, physics,
+    AirborneController, CollisionWorld, Controls, DisplayControls, Player, SampleControls,
+    fall_step_observed, fall_step_with_water, interpolate, physics,
 };
 use super::*;
 use crate::online::{OnlineState, testing as session};
@@ -31,8 +31,14 @@ fn render_app(path: Path, endpoint: Vec3, span: f32) -> (App, Entity) {
     let mut online = OnlineState::new(true);
     session::admit(&mut online, 11, session::player(7));
     let mut controls = Controls {
-        sample_pose: Some(path),
-        sent_span: span,
+        display: DisplayControls {
+            sample_pose: Some(path),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            sent_span: span,
+            ..Default::default()
+        },
         ..default()
     };
     controls.preview_sample(
@@ -112,8 +118,8 @@ fn observed_jump_positions_reach_the_measured_apex_without_a_longer_geometric_fl
                 let (mut app, root) = render_app(first, to, span);
                 for (path, to, span) in paths {
                     let mut controls = app.world_mut().resource_mut::<Controls>();
-                    controls.sample_pose = Some(path);
-                    controls.sent_span = span;
+                    controls.display.sample_pose = Some(path);
+                    controls.sample.sent_span = span;
                     controls.display_sample(
                         Transform::IDENTITY,
                         crate::world_position(to.to_array(), 0.0),
@@ -168,9 +174,16 @@ fn observed_jump_path_cannot_be_drained_as_a_flat_release_or_survive_refusal() {
     path.position(0.05, Vec3::Y, true);
     path.position(0.1, Vec3::ZERO, false);
     let (mut app, root) = render_app(path, Vec3::ZERO, 0.1);
-    let created = app.world().resource::<Controls>().preview.unwrap().created;
+    let created = app
+        .world()
+        .resource::<Controls>()
+        .display
+        .preview
+        .unwrap()
+        .created;
     app.world_mut()
         .resource_mut::<Controls>()
+        .display
         .visual
         .as_mut()
         .unwrap()
@@ -178,6 +191,7 @@ fn observed_jump_path_cannot_be_drained_as_a_flat_release_or_survive_refusal() {
     assert!(
         app.world()
             .resource::<Controls>()
+            .display
             .visual
             .as_ref()
             .unwrap()
@@ -262,7 +276,13 @@ fn own_jump_sampling_matrix_keeps_early_pose_and_rolls_back_refusals() {
             for delay in [1, 3] {
                 for refused in [false, true] {
                     let (mut app, root) = render_app(path.clone(), endpoint, span);
-                    let created = app.world().resource::<Controls>().preview.unwrap().created;
+                    let created = app
+                        .world()
+                        .resource::<Controls>()
+                        .display
+                        .preview
+                        .unwrap()
+                        .created;
                     let mut seen_rise = false;
                     for frame in 0..18 {
                         app.world_mut()
@@ -323,15 +343,15 @@ fn own_jump_queued_paths_land_and_reset_without_replaying_the_rise() {
             false,
             Some(&mut path),
         );
-        controls.sample_pose = Some(path);
-        controls.sent_span = 0.1;
+        controls.display.sample_pose = Some(path);
+        controls.sample.sent_span = 0.1;
         controls.display_sample(
             Transform::IDENTITY,
             crate::world_position(feet.to_array(), 0.0),
         );
     }
     let mut shown = Transform::IDENTITY;
-    let visual = controls.visual.as_mut().unwrap();
+    let visual = controls.display.visual.as_mut().unwrap();
     visual.advance(0.033, &mut shown);
     let early = visual.pose.as_ref().unwrap().at(visual.elapsed).unwrap();
     assert!(
@@ -342,10 +362,10 @@ fn own_jump_queued_paths_land_and_reset_without_replaying_the_rise() {
     let pose = visual.pose.as_ref().unwrap().at(visual.elapsed).unwrap();
     assert!(pose.vertical.abs() < f32::EPSILON);
     assert_eq!(shown.translation, feet);
-    controls.drawn_pose = Some(pose);
+    controls.display.drawn_pose = Some(pose);
     controls.reset(Some(30.0));
     assert!(controls.drawn_pose().is_none());
-    assert!(controls.sample_pose.is_none());
+    assert!(controls.display.sample_pose.is_none());
 }
 
 #[test]
@@ -357,31 +377,37 @@ fn own_jump_snapshots_clear_on_paused_prediction_and_flight() {
     let mut path = Path::default();
     path.push(0.0, snapshot);
     let mut controls = Controls {
-        sample_pose: Some(path.clone()),
-        sent_span: 0.1,
+        display: DisplayControls {
+            sample_pose: Some(path.clone()),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            sent_span: 0.1,
+            ..Default::default()
+        },
         ..default()
     };
     controls.display_sample(
         Transform::IDENTITY,
         crate::world_position([1.0, 1.0, 0.0], 0.0),
     );
-    controls.sample_pose = Some(path.clone());
-    controls.drawn_pose = Some(snapshot);
+    controls.display.sample_pose = Some(path.clone());
+    controls.display.drawn_pose = Some(snapshot);
     controls.choose_movement(eq_client_core::movement::MovementOptions {
         fly: true,
         ..default()
     });
     assert!(controls.drawn_pose().is_none());
-    assert!(controls.sample_pose.is_none());
-    assert!(controls.visual.as_ref().unwrap().pose.is_none());
+    assert!(controls.display.sample_pose.is_none());
+    assert!(controls.display.visual.as_ref().unwrap().pose.is_none());
     controls.choose_movement(eq_client_core::movement::MovementOptions::default());
     assert!(controls.drawn_pose().is_none());
-    controls.sample_pose = Some(path);
-    controls.drawn_pose = Some(snapshot);
+    controls.display.sample_pose = Some(path);
+    controls.display.drawn_pose = Some(snapshot);
     controls.pause_prediction();
     assert!(controls.drawn_pose().is_none());
-    assert!(controls.sample_pose.is_none());
-    assert!(controls.visual.is_none());
+    assert!(controls.display.sample_pose.is_none());
+    assert!(controls.display.visual.is_none());
 }
 
 #[test]
@@ -395,9 +421,15 @@ fn own_jump_retry_does_not_inherit_an_old_refusal_in_its_display() {
         },
     );
     let mut controls = Controls {
-        refused: Some("old refusal".into()),
-        sample_pose: Some(path),
-        sent_span: 0.1,
+        sample: SampleControls {
+            refused: Some("old refusal".into()),
+            sent_span: 0.1,
+            ..Default::default()
+        },
+        display: DisplayControls {
+            sample_pose: Some(path),
+            ..Default::default()
+        },
         ..default()
     };
     controls.preview_sample(
@@ -406,7 +438,7 @@ fn own_jump_retry_does_not_inherit_an_old_refusal_in_its_display() {
         Transform::IDENTITY,
         crate::world_position([1.0, 1.0, 0.0], 0.0),
     );
-    assert!(controls.visual.as_ref().unwrap().pose.is_some());
+    assert!(controls.display.visual.as_ref().unwrap().pose.is_some());
 }
 
 #[test]
@@ -423,8 +455,11 @@ fn own_jump_selector_leaves_the_outgoing_command_list_identical_across_matrix() 
                     app.world_mut()
                         .resource_mut::<ButtonInput<KeyCode>>()
                         .press(KeyCode::KeyW);
-                    app.world_mut().resource_mut::<Controls>().sampling.span =
-                        Some(f32::from(milliseconds) / 1000.0);
+                    app.world_mut()
+                        .resource_mut::<Controls>()
+                        .test
+                        .sampling
+                        .span = Some(f32::from(milliseconds) / 1000.0);
                     app.update();
                     crate::character::testing::stores(app.world_mut());
                     app.init_resource::<Time>()
@@ -457,7 +492,7 @@ fn own_jump_selector_leaves_the_outgoing_command_list_identical_across_matrix() 
                             .unwrap();
                     }
                     if refused {
-                        let preview = app.world().resource::<Controls>().preview.unwrap();
+                        let preview = app.world().resource::<Controls>().display.preview.unwrap();
                         app.world_mut()
                             .resource_mut::<Controls>()
                             .reconcile_preview(
@@ -509,7 +544,7 @@ fn own_jump_selector_leaves_the_outgoing_command_list_identical_across_matrix() 
 fn ordinary_pose_clock(mut controls: ResMut<Controls>) {
     // Negative control: the merged #710 selector reads the unchanged
     // orientation timeline, even after the translation path is finished.
-    controls.drawn_pose = controls.visual.as_ref().and_then(|visual| {
+    controls.display.drawn_pose = controls.display.visual.as_ref().and_then(|visual| {
         visual
             .pose
             .as_ref()
@@ -527,8 +562,13 @@ fn release_frame(app: &mut App) {
 fn resume_translation(app: &mut App, root: Entity) {
     let from = *app.world().get::<Transform>(root).unwrap();
     let mut controls = app.world_mut().resource_mut::<Controls>();
-    controls.sent_span = 0.1;
-    controls.visual.as_mut().unwrap().release_translation(false);
+    controls.sample.sent_span = 0.1;
+    controls
+        .display
+        .visual
+        .as_mut()
+        .unwrap()
+        .release_translation(false);
     controls.display_sample(from, crate::world_position((Vec3::X * 2.0).to_array(), 0.0));
 }
 
@@ -544,7 +584,7 @@ fn release_restore_cursor_keeps_the_ordinary_walk_and_run_pose_clock() {
             },
         );
         let (mut app, root) = render_app(path, Vec3::X, 0.25);
-        app.world_mut().resource_mut::<Controls>().walking = walking;
+        app.world_mut().resource_mut::<Controls>().choices.walking = walking;
         for _ in 0..4 {
             release_frame(&mut app);
         }
@@ -553,6 +593,7 @@ fn release_restore_cursor_keeps_the_ordinary_walk_and_run_pose_clock() {
         let mut phase = crate::character::testing::elapsed(app.world(), root);
         app.world_mut()
             .resource_mut::<Controls>()
+            .display
             .restore_translation = true;
         for _ in 0..3 {
             release_frame(&mut app);
@@ -562,6 +603,7 @@ fn release_restore_cursor_keeps_the_ordinary_walk_and_run_pose_clock() {
             phase = next;
             let controls = app.world().resource::<Controls>();
             let cursor = controls
+                .display
                 .visual
                 .as_ref()
                 .unwrap()
@@ -591,7 +633,7 @@ fn release_rest_stops_walk_and_run_at_the_translation_endpoint() {
                     );
                 }
                 let (mut app, root) = render_app(path, Vec3::X, 0.25);
-                app.world_mut().resource_mut::<Controls>().walking = walking;
+                app.world_mut().resource_mut::<Controls>().choices.walking = walking;
                 if baseline {
                     app.add_systems(
                         Update,
@@ -617,7 +659,7 @@ fn release_rest_stops_walk_and_run_at_the_translation_endpoint() {
                 );
                 {
                     let mut controls = app.world_mut().resource_mut::<Controls>();
-                    let visual = controls.visual.as_mut().unwrap();
+                    let visual = controls.display.visual.as_mut().unwrap();
                     // render_app's target rotation is the ordinary sample
                     // facing; make the initial pose agree for this flat path.
                     visual.from.rotation = visual.to.rotation;
@@ -635,6 +677,7 @@ fn release_rest_stops_walk_and_run_at_the_translation_endpoint() {
                 assert!(
                     app.world()
                         .resource::<Controls>()
+                        .display
                         .visual
                         .as_ref()
                         .unwrap()

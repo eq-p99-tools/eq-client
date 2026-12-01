@@ -54,6 +54,7 @@ fn guidance_ninety_and_half_turn_waypoints_keep_normal_rates_and_arrive() {
                     .app
                     .world_mut()
                     .resource_mut::<Controls>()
+                    .test
                     .suppress_ground = !native;
                 request(&mut scene, 0., true);
                 let points = [Vec3::new(0., 3., 20.), last];
@@ -148,7 +149,14 @@ fn guidance_native_refusal_restores_the_admitted_facing() {
     scene.early_refuse = true;
     for _ in 0..12 {
         scene.step(true);
-        if scene.app.world().resource::<Controls>().refused.is_some() {
+        if scene
+            .app
+            .world()
+            .resource::<Controls>()
+            .sample
+            .refused
+            .is_some()
+        {
             let shown = heading(actor(&mut scene));
             let admitted = scene
                 .app
@@ -206,6 +214,7 @@ fn guidance_yields_presentation_to_unlocked_native_rmb_without_hiding_the_press(
             .app
             .world()
             .resource::<Controls>()
+            .turn
             .key_facing
             .is_none()
     );
@@ -247,7 +256,7 @@ fn guidance_does_not_enable_detached_camera_character_travel() {
         assert!(after.rotation.angle_between(before.rotation) < 0.001);
         let world = scene.app.world_mut();
         assert_eq!(world.query::<&camera::FreeCamera>().iter(world).count(), 1);
-        assert!(world.resource::<Controls>().key_facing.is_none());
+        assert!(world.resource::<Controls>().turn.key_facing.is_none());
     }
     assert_eq!(scene.refusals, 0);
 }

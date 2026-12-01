@@ -122,18 +122,18 @@ impl Native {
                 .qol
                 .set(Fix::JesusMode, false);
             let mut c = world.resource_mut::<Controls>();
-            c.speed = Some(grant.units_per_second);
-            c.strafe_speed = grant.strafe.map(|s| s.units_per_second);
-            c.strafe_walk_speed = grant.strafe.and_then(|s| s.walk_units_per_second);
-            c.walk_speed = grant.walk.map(|s| s.units_per_second);
-            c.backward_speed = grant.backward.map(|s| s.units_per_second);
-            c.diagonal_rates = grant.diagonal;
-            c.swim = grant.swim;
-            c.airborne = Some(AirborneController::default());
-            c.test_now = Some(now);
-            c.suppress_floor_swim = true;
-            c.last_sent = Some(start);
-            c.last_accepted = start;
+            c.granted.speed = Some(grant.units_per_second);
+            c.granted.strafe_speed = grant.strafe.map(|s| s.units_per_second);
+            c.granted.strafe_walk_speed = grant.strafe.and_then(|s| s.walk_units_per_second);
+            c.granted.walk_speed = grant.walk.map(|s| s.units_per_second);
+            c.granted.backward_speed = grant.backward.map(|s| s.units_per_second);
+            c.granted.diagonal_rates = grant.diagonal;
+            c.granted.swim = grant.swim;
+            c.vertical.airborne = Some(AirborneController::default());
+            c.test.now = Some(now);
+            c.test.suppress_floor_swim = true;
+            c.sample.last_sent = Some(start);
+            c.sample.last_accepted = start;
             (camera, player)
         };
         Self {
@@ -150,7 +150,7 @@ impl Native {
         let step = Duration::from_micros(16_667);
         self.now += step;
         self.app.world_mut().resource_mut::<Time>().advance_by(step);
-        self.app.world_mut().resource_mut::<Controls>().test_now = Some(self.now);
+        self.app.world_mut().resource_mut::<Controls>().test.now = Some(self.now);
         self.app
             .world_mut()
             .resource_mut::<crate::outbox::Outbox>()
@@ -227,6 +227,7 @@ fn refused_water_translation_retains_mouse_view_and_restores_observed_position()
             f.app
                 .world_mut()
                 .resource_mut::<Controls>()
+                .test
                 .suppress_submitted_preview = !submitted_preview;
             crate::camera::testing::button(&mut f.app, MouseButton::Right, true);
             latency_tests::key(&mut f.app, KeyCode::KeyD, true);
@@ -315,7 +316,14 @@ fn newer_mouse_view_survives_an_older_acceptance_but_not_a_server_correction() {
         ))
         .unwrap();
     assert_eq!(f.frame(0.), Vec::<Stamped<MovementRequest>>::new());
-    assert!(f.app.world().resource::<Controls>().mouse_heading.is_none());
+    assert!(
+        f.app
+            .world()
+            .resource::<Controls>()
+            .turn
+            .mouse_heading
+            .is_none()
+    );
     let heading = eq_client_core::world_heading((-f.view().0.sin()).atan2(-f.view().0.cos()));
     assert!(arc(heading, 64.).abs() < 0.001);
     assert_eq!(

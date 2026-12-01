@@ -1,5 +1,5 @@
 //! The pace log measures the final drawn world pose, including carrier motion.
-use super::{Controls, boats, interpolate};
+use super::{CarrierControls, Controls, SampleControls, boats, interpolate};
 use bevy::{
     ecs::schedule::SingleThreadedExecutor,
     log::{
@@ -90,12 +90,18 @@ fn carrier_pace_uses_world_endpoints_after_local_playback_and_carry() {
                 from.heading,
             )));
     let mut controls = Controls {
-        boat: Some(boats::Riding {
-            sample: carriers.latest(8).unwrap().sample(),
-            pose,
-            position: to,
-        }),
-        sent_span: 0.1,
+        carrier: CarrierControls {
+            boat: Some(boats::Riding {
+                sample: carriers.latest(8).unwrap().sample(),
+                pose,
+                position: to,
+            }),
+            ..Default::default()
+        },
+        sample: SampleControls {
+            sent_span: 0.1,
+            ..Default::default()
+        },
         ..Controls::default()
     };
     controls.display_carrier_sample(drawn, to, &carriers);
