@@ -5085,3 +5085,13 @@ fn camera_heading_makes_w_walk_along_that_heading() {
         assert!(error.min(512.0 - error) < 0.01, "{heading} -> {expected}");
     }
 }
+
+#[test]
+fn a_run_counts_actions_with_expression_arguments_among_its_action_lines() {
+    let program = Program::parse(
+        "for i in range(2):\n    click(\"pack\", i + 1)\nwait(1)\n",
+        std::path::Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(Script::from_program(program).status().progress(), (0, 2));
+}
