@@ -134,7 +134,7 @@ pub struct Script {
     /// Newest chat line already included in a report.
     chat_seen: u64,
     /// Newest chat line `seen_text` and `wait_text` look past: set when the
-    /// run first drives, and moved up by `forget_text` and `wait_text`.
+    /// run first drives, and moved up only by `forget_text`.
     text_mark: Option<u64>,
     /// Most recent same-zone movement receipt before the run or already consumed.
     relocation_seen: Option<(u64, u64)>,

@@ -91,9 +91,9 @@ pub enum Step {
     /// starts is an NPC's corpse or has left the zone: a fight's end, however
     /// long it lasts.
     WaitDead(Duration),
-    /// Waits until a chat line holding this text, in any case, arrives after
-    /// the step starts, or the time runs out; either way the run goes on, and
-    /// `seen_text` then says which. The step sets the run's text mark.
+    /// Waits until a chat line holding this text, in any case, is newer than
+    /// the run's text mark, or the time runs out; either way the run goes on,
+    /// and `seen_text` then says which. It reads the mark and leaves it.
     WaitText(String, Duration),
     /// Sets the run's text mark: `seen_text` looks only at chat lines that
     /// arrive after it.
