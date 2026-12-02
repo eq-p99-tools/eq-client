@@ -266,6 +266,23 @@ fn repeated_refusals_allow_ordinary_falls_and_rate_limit_retries() {
         }
         assert!(bench.origin().y < before.y);
     }
+    // The same crossing can recover when the worker's missing input arrives.
+    assert!(bench.frame(span).iter().any(underworld_check));
+    let from = bench.world.player().unwrap().position;
+    let landing = WorldPosition {
+        x: 1.,
+        y: 2.,
+        z: 33.,
+        ..from
+    };
+    bench.news([answer(ZoningAnswer::UnderworldReturn {
+        spawn_id: super::PLAYER,
+        from,
+        landing,
+    })]);
+    assert_eq!(bench.world.player().unwrap().position, landing);
+    assert!(bench.controls.sample.pending.is_none());
+    assert!(!bench.frame(span).iter().any(underworld_check));
 }
 
 #[test]
