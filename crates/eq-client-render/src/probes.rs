@@ -1,6 +1,8 @@
 //! Opt-in local geometry probes; require user-owned assets and explicit coordinates.
 use super::*;
 
+mod sails;
+
 fn probe_point(name: &str) -> Vec3 {
     let values: Vec<f32> = std::env::var(name)
         .unwrap()
@@ -3185,15 +3187,8 @@ fn the_erud_crossing_ship_at_its_dock_stop() {
     reason = "one placement, its walks and what stops each"
 )]
 fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
-    use eq_client_assets::ui::InstalledClient;
-    use eq_client_core::movement::{
-        AirborneController, CollisionInstance, CollisionMesh, CollisionWorld, VerticalPhysics,
-    };
-    const HUMAN: PlayerBody = PlayerBody {
-        feet_offset: 3.75,
-        height: 6.0,
-        size: 6.0,
-    };
+    use eq_client_core::movement::{AirborneController, CollisionWorld, VerticalPhysics};
+    use sails::HUMAN;
     const TOWARD: [(&str, [f32; 3]); 4] = [
         ("east", [1.0, 0.0, 0.0]),
         ("east-north", [1.0, 0.5, 0.0]),
@@ -3273,49 +3268,14 @@ fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
             stalled >= 3
         );
     }
-    let install = PathBuf::from(std::env::var("EQ_PROBE_INSTALL").unwrap());
     let starts = std::env::var("EQ_PROBE_STARTS").unwrap_or_else(|_| {
         "613,-1796;630,-1796;640,-1796;613,-1781;630,-1781;640,-1781;630,-1771.8".to_owned()
     });
     let placed = std::env::var("EQ_PROBE_PLACED").unwrap_or_else(|_| {
         "613,-1796,12;611,-1767.9,12;650,-1778,13.07;647,-1778,16;640,-1778,12".to_owned()
     });
-    let zone = eq_client_assets::load_zone(&install, "erudsxing").unwrap();
-    let planks = build_collision(&zone).unwrap();
-    let tag = eq_client_core::races::carrier_actor(72, 2).unwrap();
-    let actor = eq_client_assets::actors::load_installed_actor(&install, "erudsxing", tag).unwrap();
-    let drawn = crate::entities::Drawn::by(InstalledClient::Titanium, None, (72, 2, 0.0));
-    let pose = eq_client_core::WorldPosition {
-        x: 612.0,
-        y: -1781.0,
-        z: -17.25,
-        heading: 0.0,
-    };
-    let translation = Vec3::from_array(eq_client_core::render_position(pose));
-    let rotation = Quat::from_rotation_y(eq_client_core::static_yaw(pose.heading));
-    let scale = Vec3::splat(drawn.scale);
-    let mesh = CollisionMesh::new(
-        actor
-            .model
-            .collision
-            .iter()
-            .map(|triangle| triangle.map(|point| (Vec3::from_array(point) * scale).to_array())),
-    )
-    .unwrap();
-    let mut boarded = build_collision(&zone).unwrap();
-    boarded.set_spawn_instances(vec![(
-        96,
-        CollisionInstance::new(std::sync::Arc::new(mesh), translation, rotation)
-            .unwrap()
-            .with_spawn_kind(eq_client_core::SpawnKind::Npc),
-    )]);
-    let physics = motion::walking(
-        motion::physics(InstalledClient::Titanium, None),
-        InstalledClient::Titanium,
-        &HUMAN,
-        1,
-        (true, false),
-    );
+    let (planks, boarded) = sails::ship();
+    let physics = sails::physics();
     println!(
         "physics climb={} reach={} tolerance={} airborne_clear={}",
         physics.climb,
