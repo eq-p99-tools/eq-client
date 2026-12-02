@@ -685,6 +685,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             .ground
             .within_walk_budget(now, origin, physics.reach());
         (within_height
+            && online.permits_region_step(before, origin)
             && stop_at_zone_line(online.regions, before, origin) == origin
             && headroom.allows(
                 client,

@@ -248,6 +248,31 @@ impl ZoneRegions {
         }
     }
 
+    /// A region above the given height, with no leaf below it, for movement tests.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn test_region_above(height: f32) -> Self {
+        Self {
+            nodes: vec![
+                Node {
+                    normal: [0., 1., 0.],
+                    distance: -height,
+                    region: None,
+                    front: Some(1),
+                    back: None,
+                },
+                Node {
+                    normal: [0.; 3],
+                    distance: 0.,
+                    region: Some(0),
+                    front: None,
+                    back: None,
+                },
+            ],
+            ..Self::default()
+        }
+    }
+
     /// Constructs a horizontal liquid surface for other crates' synthetic tests.
     #[cfg(feature = "testing")]
     #[must_use]
@@ -540,6 +565,13 @@ impl ZoneRegions {
             && self
                 .first_matching_span(start, end, |kind| kind == SpanKind::Wet(liquid))
                 .is_some()
+    }
+
+    /// Whether the point resolves to a zone region. Zones with no region tree
+    /// impose no region boundary on movement.
+    #[must_use]
+    pub fn inside(&self, position: [f32; 3]) -> bool {
+        self.nodes.is_empty() || self.region_at(position).is_some()
     }
 
     /// Whether every positive-length part of the segment resolves to a region.

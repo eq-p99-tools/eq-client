@@ -213,6 +213,44 @@ impl ClientWorld {
         self.transfers.relocated(relocation);
     }
 
+    /// Apply the movement worker's local safe placement in the same admission.
+    pub(super) fn underworld_return(
+        &mut self,
+        spawn_id: u16,
+        from: crate::WorldPosition,
+        landing: crate::WorldPosition,
+        now: Instant,
+        changes: &mut Changes,
+    ) {
+        if !self.in_world() {
+            changes.ignored = true;
+            return;
+        }
+        let Some(player) = self
+            .player
+            .as_mut()
+            .filter(|player| player.spawn_id == spawn_id && player.position == from)
+        else {
+            changes.ignored = true;
+            return;
+        };
+        player.position = landing;
+        self.zone.moved(spawn_id, (landing, [0.; 3], 0.), now);
+        self.zone.arrival = None;
+        changes.underworld_return = Some(landing);
+        changes.notices.push(Notice::ProgramLine {
+            string_id: 1279,
+            arguments: vec![
+                self.zone_long_name().into(),
+                format!("{:.3}", from.x),
+                format!("{:.3}", from.y),
+                format!("{:.3}", from.z),
+            ],
+            lines: Vec::new(),
+            said: "Moved to the zone safe point.".into(),
+        });
+    }
+
     /// Apply a pad landing to the current motion owner without recording a
     /// received server placement.
     pub(super) fn local_pad_crossed(

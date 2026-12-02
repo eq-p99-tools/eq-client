@@ -240,6 +240,8 @@ pub struct TurnControls {
 /// Jumping, falling and headroom.
 #[derive(Default)]
 pub struct VerticalControls {
+    /// A safe-point placement awaiting its first floor query in the installed scene.
+    pub underworld_floor: Option<eq_client_core::WorldPosition>,
     /// Vertical momentum, present only when the session accepts falls; without it,
     /// stepping off a ledge stops at the edge.
     pub airborne: Option<eq_client_core::movement::AirborneController>,
@@ -1321,6 +1323,16 @@ impl Controls {
         self.rebase();
         self.sample.pending = None;
         self.sample.placement = placement::Check::default();
+    }
+
+    /// The safe point keeps facing and discards momentum, including a turn
+    /// still ramping up, the old airborne peak, and carrier and door links.
+    pub fn underworld_landed(&mut self, landing: eq_client_core::WorldPosition) {
+        self.same_zone_landed();
+        self.vertical.underworld_floor = Some(landing);
+        self.turn = TurnControls::default();
+        self.vertical.jump = None;
+        self.vertical.crouch = None;
     }
 
     /// A local pad assigns the origin but leaves the actual velocities in
@@ -2504,6 +2516,18 @@ impl<'a> Online<'a> {
         self.world
     }
 
+    /// Titanium refuses an endpoint beyond the region tree. For a body placed
+    /// outside it, allow movement to resume so gravity can reach the underworld.
+    fn permits_region_step(&self, from: Vec3, to: Vec3) -> bool {
+        match self.world.generation() {
+            eq_client_core::GameDialect::Titanium => {
+                self.regions.inside(to.to_array())
+                    || (from.is_finite() && to.is_finite() && !self.regions.inside(from.to_array()))
+            }
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => true,
+        }
+    }
+
     /// The server's last placement for this admission, while connected.
     pub(crate) const fn server_placement(&self) -> Option<ServerPlacement> {
         self.server_placement
@@ -2792,6 +2816,9 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
     let Some(settled) = ready::ready(reads, writes, &entered) else {
         return;
     };
+    if place::underworld(reads, writes, &entered, &settled) {
+        return;
+    }
     let steered = steer::steer(reads, writes, &entered, &settled);
     let Some(surface_input) = frames::frames(reads, writes, &entered, &settled, &steered) else {
         return;

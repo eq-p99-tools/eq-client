@@ -35,6 +35,7 @@ mod boat;
 mod duck;
 mod lift;
 mod melee_gate;
+mod underworld;
 
 /// The session the bench admits the player in.
 pub(crate) const SESSION: u64 = 11;
@@ -260,6 +261,9 @@ impl Bench {
                     Some(self.drawn),
                     self.world.carriers(),
                 );
+            }
+            if let Some(landing) = changes.underworld_return {
+                self.controls.underworld_landed(landing);
             }
             if changes.placed.is_some() {
                 if changes.same_zone_relocation {

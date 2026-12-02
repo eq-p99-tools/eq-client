@@ -559,6 +559,20 @@ impl eq_network::client::InitialPlayerTrade for SavedPlayerTrade {
 struct InstalledRegions(PathBuf);
 
 impl InstalledZoneBoundaries for InstalledRegions {
+    fn underworld_stand(
+        &self,
+        player: &eq_client_core::PlayerState,
+        classic_reduced: bool,
+    ) -> Option<f32> {
+        let scale = eq_client_assets::scale::TITANIUM.drawn_scale(
+            player.race,
+            player.gender,
+            player.size,
+            eq_client_assets::scale::ZoneScale { classic_reduced },
+        );
+        Some(eq_client_core::drawn_feet_offset(scale))
+    }
+
     fn entered(
         &self,
         zone: &str,
