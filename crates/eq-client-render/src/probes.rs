@@ -3173,7 +3173,11 @@ fn the_erud_crossing_ship_at_its_dock_stop() {
 /// makes no ground, what lies ahead: the floor within the climb, any floor
 /// within the body's height, the floor below, the ceiling over the origin
 /// and the body sweep's first contact. `EQ_PROBE_STARTS` is `x,y;x,y` in
-/// server axes.
+/// server axes, each stood on the highest floor there.
+///
+/// Then the rider a move from the server leaves over the deck:
+/// `EQ_PROBE_PLACED` is `x,y,z;x,y,z`, each the origin the move names. The
+/// rider falls with no input until it rests, and walks from where it rests.
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL"]
 #[allow(
@@ -3182,10 +3186,99 @@ fn the_erud_crossing_ship_at_its_dock_stop() {
 )]
 fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
     use eq_client_assets::ui::InstalledClient;
-    use eq_client_core::movement::{AirborneController, CollisionInstance, CollisionMesh};
+    use eq_client_core::movement::{
+        AirborneController, CollisionInstance, CollisionMesh, CollisionWorld, VerticalPhysics,
+    };
+    const HUMAN: PlayerBody = PlayerBody {
+        feet_offset: 3.75,
+        height: 6.0,
+        size: 6.0,
+    };
+    const TOWARD: [(&str, [f32; 3]); 4] = [
+        ("east", [1.0, 0.0, 0.0]),
+        ("east-north", [1.0, 0.5, 0.0]),
+        ("east-south", [1.0, -0.5, 0.0]),
+        ("west", [-1.0, 0.0, 0.0]),
+    ];
+    // One walk of four seconds from `feet`, and what lies ahead of the
+    // first step that makes no ground.
+    fn walk(
+        label: &str,
+        world: &CollisionWorld,
+        boarded: &CollisionWorld,
+        physics: VerticalPhysics,
+        mut feet: Vec3,
+        direction: Vec3,
+    ) {
+        let mut airborne = AirborneController::default();
+        let mut stalled = 0;
+        let mut explained = false;
+        for _ in 0..80 {
+            let next = motion::fall_step_with_water(
+                &mut airborne,
+                world,
+                physics,
+                Some(physics.reach()),
+                feet,
+                direction * 32.0 * 0.05,
+                0.05,
+                HUMAN.height,
+                false,
+                true,
+            );
+            let moved = (next - feet).with_y(0.0).length();
+            feet = next;
+            if moved > 0.01 {
+                stalled = 0;
+                continue;
+            }
+            stalled += 1;
+            if !explained {
+                explained = true;
+                println!(
+                    "  {label}: no ground made at {:?} support={:?} on_ship={:?} velocity={}",
+                    eq_client_core::axes::to_world(feet),
+                    world.support(feet),
+                    world.ground_spawn(feet, 0.01, 0.05),
+                    airborne.velocity()
+                );
+                for ahead in [0.25_f32, 0.5, 1.0, 2.0, 4.0] {
+                    let probe = feet + direction * ahead;
+                    println!(
+                        "    {ahead} ahead: floor_in_climb={:?} floor_in_body_height={:?} floor_below={:?} ceiling_over_origin={:?}",
+                        world.ground(probe, physics.climb, physics.ground_tolerance),
+                        world.ground(probe, HUMAN.height, 0.0),
+                        world.ground(probe, 0.0, 60.0),
+                        world.ray_distance(probe + Vec3::Y * HUMAN.feet_offset, Vec3::Y, 12.0),
+                    );
+                }
+                let contact = boarded.first_contact(feet, direction, HUMAN.height);
+                println!(
+                    "    body sweep one unit on: {:?}",
+                    contact.map(|contact| (
+                        contact.obstacle,
+                        eq_client_core::axes::to_world(contact.normal),
+                        contact.time_of_impact
+                    ))
+                );
+            }
+            if stalled >= 3 {
+                break;
+            }
+        }
+        println!(
+            "  {label}: ends at {:?} on_ship={:?} stalled={}",
+            eq_client_core::axes::to_world(feet),
+            world.ground_spawn(feet, 0.01, 0.05),
+            stalled >= 3
+        );
+    }
     let install = PathBuf::from(std::env::var("EQ_PROBE_INSTALL").unwrap());
     let starts = std::env::var("EQ_PROBE_STARTS").unwrap_or_else(|_| {
         "613,-1796;630,-1796;640,-1796;613,-1781;630,-1781;640,-1781;630,-1771.8".to_owned()
+    });
+    let placed = std::env::var("EQ_PROBE_PLACED").unwrap_or_else(|_| {
+        "613,-1796,12;611,-1767.9,12;650,-1778,13.07;647,-1778,16;640,-1778,12".to_owned()
     });
     let zone = eq_client_assets::load_zone(&install, "erudsxing").unwrap();
     let planks = build_collision(&zone).unwrap();
@@ -3216,15 +3309,10 @@ fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
             .unwrap()
             .with_spawn_kind(eq_client_core::SpawnKind::Npc),
     )]);
-    let human = PlayerBody {
-        feet_offset: 3.75,
-        height: 6.0,
-        size: 6.0,
-    };
     let physics = motion::walking(
         motion::physics(InstalledClient::Titanium, None),
         InstalledClient::Titanium,
-        &human,
+        &HUMAN,
         1,
         (true, false),
     );
@@ -3245,16 +3333,16 @@ fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
             },
         ))
     };
-    let walking = boarded.clone().with_titanium_walking(human.feet_offset);
+    let walking = boarded.clone().with_titanium_walking(HUMAN.feet_offset);
     for start in starts.split(';') {
         let (x, y) = start.split_once(',').unwrap();
         let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
-        let Some(deck) = boarded.ground(render(x, y, 25.0), 0.0, 60.0) else {
+        let Some(floor) = boarded.ground(render(x, y, 25.0), 0.0, 60.0) else {
             println!("start {x},{y}: no floor");
             continue;
         };
         println!(
-            "start {x},{y}: floor={deck} on_ship={:?}",
+            "start {x},{y}: floor={floor} on_ship={:?}",
             boarded.ground_spawn(render(x, y, 25.0), 0.0, 60.0)
         );
         // The highest floor along the line east, a unit at a time: S on the
@@ -3276,82 +3364,58 @@ fn a_rider_walks_off_the_erud_crossing_ship_at_its_dock_stop() {
             at += 1.0;
         }
         println!("{line}");
-        for (toward, direction) in [
-            ("east", [1.0_f32, 0.0, 0.0]),
-            ("east-north", [1.0, 0.5, 0.0]),
-            ("east-south", [1.0, -0.5, 0.0]),
-            ("west", [-1.0, 0.0, 0.0]),
-        ] {
+        for (toward, direction) in TOWARD {
             let direction = Vec3::from_array(eq_client_core::render_vector(direction)).normalize();
             for (name, world) in [("walking", &walking), ("body", &boarded)] {
-                let mut feet = render(x, y, 0.0).with_y(deck);
-                let mut airborne = AirborneController::default();
-                let mut stalled = 0;
-                let mut explained = false;
-                for _ in 0..80 {
-                    let next = motion::fall_step_with_water(
-                        &mut airborne,
-                        world,
-                        physics,
-                        Some(physics.reach()),
-                        feet,
-                        direction * 32.0 * 0.05,
-                        0.05,
-                        human.height,
-                        false,
-                        true,
-                    );
-                    let moved = (next - feet).with_y(0.0).length();
-                    feet = next;
-                    if moved > 0.01 {
-                        stalled = 0;
-                        continue;
-                    }
-                    stalled += 1;
-                    if !explained {
-                        explained = true;
-                        println!(
-                            "  {toward} {name}: no ground made at {:?} support={:?} on_ship={:?} velocity={}",
-                            eq_client_core::axes::to_world(feet),
-                            world.support(feet),
-                            world.ground_spawn(feet, 0.01, 0.05),
-                            airborne.velocity()
-                        );
-                        for ahead in [0.25_f32, 0.5, 1.0, 2.0, 4.0] {
-                            let probe = feet + direction * ahead;
-                            println!(
-                                "    {ahead} ahead: floor_in_climb={:?} floor_in_body_height={:?} floor_below={:?} ceiling_over_origin={:?}",
-                                world.ground(probe, physics.climb, physics.ground_tolerance),
-                                world.ground(probe, human.height, 0.0),
-                                world.ground(probe, 0.0, 60.0),
-                                world.ray_distance(
-                                    probe + Vec3::Y * human.feet_offset,
-                                    Vec3::Y,
-                                    12.0
-                                ),
-                            );
-                        }
-                        let contact = boarded.first_contact(feet, direction, human.height);
-                        println!(
-                            "    body sweep one unit on: {:?}",
-                            contact.map(|contact| (
-                                contact.obstacle,
-                                eq_client_core::axes::to_world(contact.normal),
-                                contact.time_of_impact
-                            ))
-                        );
-                    }
-                    if stalled >= 3 {
-                        break;
-                    }
-                }
-                println!(
-                    "  {toward} {name}: ends at {:?} on_ship={:?} stalled={}",
-                    eq_client_core::axes::to_world(feet),
-                    world.ground_spawn(feet, 0.01, 0.05),
-                    stalled >= 3
+                walk(
+                    &format!("{toward} {name}"),
+                    world,
+                    &boarded,
+                    physics,
+                    render(x, y, 0.0).with_y(floor),
+                    direction,
                 );
             }
+        }
+    }
+    for spot in placed.split(';') {
+        let values: Vec<f32> = spot.split(',').map(|v| v.parse().unwrap()).collect();
+        let (x, y, z) = (values[0], values[1], values[2]);
+        let mut feet = render(x, y, z) - Vec3::Y * HUMAN.feet_offset;
+        let mut airborne = AirborneController::default();
+        // Ten seconds with no input, as a still player falls.
+        for _ in 0..200 {
+            feet = motion::fall_step_with_water(
+                &mut airborne,
+                &walking,
+                physics,
+                Some(physics.reach()),
+                feet,
+                Vec3::ZERO,
+                0.05,
+                HUMAN.height,
+                false,
+                true,
+            );
+        }
+        println!(
+            "placed {x},{y},{z}: rests with origin at {:?} support={:?} floor_under_centre={:?} on_ship={:?} velocity={}",
+            eq_client_core::axes::to_world(feet + Vec3::Y * HUMAN.feet_offset),
+            walking.support(feet),
+            walking.ground(feet, 0.01, 0.05),
+            walking.ground_spawn(feet, 0.01, 60.0),
+            airborne.velocity()
+        );
+        for (toward, direction) in TOWARD {
+            let direction = Vec3::from_array(eq_client_core::render_vector(direction)).normalize();
+            walk(
+                &format!("{toward} walking"),
+                &walking,
+                &boarded,
+                physics,
+                feet,
+                direction,
+            );
         }
     }
 }
