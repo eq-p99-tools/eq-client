@@ -2,7 +2,7 @@
 //! characters and for the placed zone objects built on skeletons (trees,
 //! torches and the like).
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 use libeq::wld::parser::{FrameTransform, HierarchicalSpriteDef, Track, WldDoc};
 
 use crate::LoadError;
@@ -44,10 +44,30 @@ impl LocalTransform {
     }
 
     pub fn matrix(self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(
-            Vec3::splat(self.scale),
-            self.rotation,
-            self.translation,
+        // Use the homogeneous quaternion matrix. Replacing its squared norm
+        // with 1 after f32 normalization can turn an authored zero into a
+        // slight tilt, changing which side of a face the ceiling sweep sees.
+        let [qx, qy, qz, qw] = self.rotation.as_dquat().to_array();
+        let (xx, yy, zz, ww) = (qx * qx, qy * qy, qz * qz, qw * qw);
+        let scale = f64::from(self.scale) / (xx + yy + zz + ww);
+        let column = |x, y, z| (DVec3::new(x, y, z) * scale).as_vec3().extend(0.0);
+        Mat4::from_cols(
+            column(
+                (ww - yy) + (xx - zz),
+                2.0 * (qx * qy + qw * qz),
+                2.0 * (qx * qz - qw * qy),
+            ),
+            column(
+                2.0 * (qx * qy - qw * qz),
+                (ww - zz) + (yy - xx),
+                2.0 * (qy * qz + qw * qx),
+            ),
+            column(
+                2.0 * (qx * qz + qw * qy),
+                2.0 * (qy * qz - qw * qx),
+                (ww - xx) + (zz - yy),
+            ),
+            self.translation.extend(1.0),
         )
     }
 }
@@ -241,4 +261,26 @@ pub(crate) fn fragment<T: libeq::wld::parser::Fragment + 'static>(
 
 fn invalid(detail: &str) -> LoadError {
     LoadError::ParseWorld(format!("invalid skeleton {detail}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rest_pose_preserves_an_authored_axis_and_a_genuine_lean() {
+        let transform = |vertical| LocalTransform {
+            translation: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::from_xyzw(-8141.0, vertical, 8242.0, -8242.0).normalize(),
+            scale: 2.0,
+        };
+        let straight = transform(8141.0).matrix();
+        assert_eq!(straight.transform_vector3(Vec3::X), -2.0 * Vec3::Y);
+        assert_eq!(
+            straight.transform_point3(Vec3::ZERO),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        let leaning = transform(8142.0).matrix();
+        assert!(leaning.transform_vector3(Vec3::X).z.abs() > 0.0);
+    }
 }
