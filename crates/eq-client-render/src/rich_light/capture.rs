@@ -1,17 +1,22 @@
-//! Opt-in capture of a zone without a sky, drawn as the engine draws it or
-//! with Rich Lighting, from a fixed eye: for looking at the two side by
-//! side. Needs an installation and a graphics adapter; no session.
+//! Offscreen comparison of the same zone and eye with fixed weather and time.
+//! Needs installed assets and a graphics adapter. No window or game session.
 use super::*;
 use crate::online::testing as session;
 use bevy::{
-    app::AppExit,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    app::PluginsState,
+    render::{
+        RenderPlugin,
+        render_resource::{TextureFormat, TextureUsages},
+        renderer::RenderAdapterInfo,
+        view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    },
 };
 use eq_client_core::{
     WorldEvent, WorldPosition,
-    clock::{Fog, ZoneSky},
+    clock::{Fog, Weather, ZoneSky},
     render_position,
 };
+use std::time::{Duration, Instant};
 
 fn point(name: &str) -> Option<Vec3> {
     let values: Vec<f32> = std::env::var(name)
@@ -42,12 +47,10 @@ fn capture() {
     let eye = point("EQ_PROBE_EYE").unwrap();
     let look = point("EQ_PROBE_LOOK").unwrap();
     let feet = point("EQ_PROBE_FEET").unwrap_or(look);
-    let rich = std::env::var("EQ_PROBE_RICH").is_ok_and(|value| value == "1");
+    let rich = flag("EQ_PROBE_RICH");
+    let water = flag("EQ_PROBE_WATER");
     let light: u8 = std::env::var("EQ_PROBE_LIGHT").map_or(255, |light| light.parse().unwrap());
-    let frames: u32 = std::env::var("EQ_PROBE_FRAMES").map_or(40, |frames| frames.parse().unwrap());
-    let seconds: f32 =
-        std::env::var("EQ_PROBE_SECONDS").map_or(8.0, |seconds| seconds.parse().unwrap());
-    // A sky and an hour for an outdoor zone; without, a no-sky zone.
+    let frames: u32 = std::env::var("EQ_PROBE_FRAMES").map_or(48, |frames| frames.parse().unwrap());
     let sky: u8 = std::env::var("EQ_PROBE_SKY").map_or(0, |sky| sky.parse().unwrap());
     let hour: Option<u8> = std::env::var("EQ_PROBE_HOUR")
         .ok()
@@ -56,25 +59,49 @@ fn capture() {
         let (width, height) = size.split_once('x').unwrap();
         (width.parse().unwrap(), height.parse().unwrap())
     });
-
+    let now = Instant::now();
+    let scene = crate::SceneInfo {
+        zone_name: name.clone(),
+    };
     let mut online = OnlineState::new(true);
     let mut own = session::player(7);
     own.appearance.light = light;
-    session::admit(&mut online, 5, own);
-    session::news(
+    session::news_at(
         &mut online,
-        [WorldEvent::Sky(ZoneSky {
-            sky,
-            time_type: 4,
-            fog: [Fog {
-                color: [0; 3],
-                near: 0.0,
-                far: 0.0,
-            }; 4],
-        })],
+        [WorldEvent::Entered {
+            capabilities: Vec::new(),
+            choices: Vec::new(),
+            session_id: 5,
+            zone: name.clone(),
+            player: Box::new(own),
+            far_clip: None,
+            spell_landing_flag: None,
+            zone_id: 0,
+        }],
+        now,
+    );
+    session::connect(&mut online, true);
+    let fog = probe_fog();
+    let weather = match std::env::var("EQ_PROBE_WEATHER").as_deref() {
+        Ok("rain") => Weather::Rain { intensity: 6 },
+        Ok("snow") => Weather::Snow { intensity: 6 },
+        Ok("clear") | Err(_) => Weather::Clear,
+        Ok(wrong) => panic!("unknown probe weather {wrong}"),
+    };
+    session::news_at(
+        &mut online,
+        [
+            WorldEvent::Sky(ZoneSky {
+                sky,
+                time_type: 4,
+                fog: [fog; 4],
+            }),
+            WorldEvent::Weather(weather),
+        ],
+        now,
     );
     if let Some(hour) = hour {
-        session::news(
+        session::news_at(
             &mut online,
             [WorldEvent::TimeOfDay(eq_client_core::clock::GameTime {
                 hour,
@@ -83,24 +110,66 @@ fn capture() {
                 month: 2,
                 year: 3200,
             })],
+            now,
         );
     }
-    let world_zone = online.world().zone().to_owned();
 
-    let mut app = crate::testing::hidden_graphics_probe("Rich lighting probe", size);
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: None,
+                ..default()
+            })
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::audio::AudioPlugin>(),
+    );
     register(&mut app);
-    app.insert_resource(tuning());
+    crate::display_options::install(&mut app);
+    crate::water::register(&mut app);
+    app.add_plugins(crate::weather::WeatherPlugin);
+    let tuning = tuning();
     let mut options = OptionsState::default();
     options
         .options
         .qol
         .set(eq_client_core::qol::Fix::RichLighting, rich);
-    app.insert_resource(online)
+    options
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::BetterWater, water);
+    options
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::ClearView, false);
+    let sky_detail = std::env::var("EQ_PROBE_SKY_DETAIL").map_or(1, |value| value.parse().unwrap());
+    options
+        .options
+        .presentation
+        .select(eq_client_core::options::DisplayChoice::Sky, sky_detail);
+    println!(
+        "Offscreen {name} {hour:?} {weather:?} rich={rich} water={water} bloom={} sky={sky}/{sky_detail} fog={fog:?}",
+        tuning.bloom
+    );
+    app.insert_resource(tuning)
+        .insert_resource(online)
+        .insert_resource(scene)
         .insert_resource(options)
+        .insert_resource(crate::real_clock::TestNow(now))
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            Duration::from_nanos(16_666_667),
+        ))
         .insert_resource(crate::ViewerSettings(crate::ViewerConfig::default()))
         .init_resource::<NearbyEntities>()
+        .init_resource::<crate::weather::Field>()
+        .insert_resource(crate::Collision(None))
         .insert_resource(ClearColor(Color::BLACK));
     let zone = eq_client_assets::load_zone(&install, &name).unwrap();
+    app.insert_resource(crate::weather::Cover::of(&zone));
     if std::env::var("EQ_PROBE_DUMP").is_ok() {
         for light in &zone.point_lights {
             let at = eq_client_core::world_position(light.position, 0.0);
@@ -111,12 +180,26 @@ fn capture() {
         }
     }
     let zone = std::sync::Mutex::new(Some(zone));
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while app.plugins_state() == PluginsState::Adding {
+        assert!(Instant::now() < deadline, "GPU plugin did not initialize");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    app.finish();
+    app.cleanup();
+    let info = app.world().resource::<RenderAdapterInfo>();
+    println!("Adapter {} ({:?})", info.name, info.backend);
+    let mut target = Image::new_target_texture(size.0, size.1, TextureFormat::Rgba8UnormSrgb, None);
+    target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(target);
+    let camera_image = image.clone();
     app.add_systems(
         Startup,
         move |mut commands: Commands,
               mut images: ResMut<Assets<Image>>,
               mut meshes: ResMut<Assets<Mesh>>,
-              mut materials: ResMut<Assets<StandardMaterial>>| {
+              mut materials: ResMut<Assets<StandardMaterial>>,
+              mut ambient: ResMut<GlobalAmbientLight>| {
             let zone = eq_client_core::locks::lock(&zone).take().unwrap();
             crate::spawn_static_zone(
                 &mut commands,
@@ -126,6 +209,7 @@ fn capture() {
                 &mut meshes,
                 &mut materials,
             );
+            crate::spawn_lighting(&mut commands, &mut ambient);
             commands.spawn((
                 Player,
                 Transform::from_translation(feet),
@@ -137,6 +221,8 @@ fn capture() {
             ));
             commands.spawn((
                 Camera3d::default(),
+                bevy::camera::RenderTarget::from(camera_image.clone()),
+                Msaa::Off,
                 Tonemapping::None,
                 Projection::Perspective(PerspectiveProjection {
                     near: 1.0,
@@ -158,13 +244,6 @@ fn capture() {
     app.add_systems(
         Update,
         (
-            move |mut scene: Option<ResMut<SceneLights>>| {
-                if let Some(scene) = scene.as_mut()
-                    && scene.zone != world_zone
-                {
-                    scene.zone.clone_from(&world_zone);
-                }
-            },
             crate::daylight::update,
             lighting::update,
             gather,
@@ -172,30 +251,42 @@ fn capture() {
             follow_frames,
             lamps,
             grade,
+            crate::gpu_assets::animate_terrain,
+            crate::gpu_assets::animate_objects,
         )
-            .chain(),
+            .chain()
+            .before(crate::Stage::Present),
     );
-    app.add_systems(
-        Update,
-        move |mut frame: Local<u32>,
-              mut since: Local<Option<std::time::Instant>>,
-              mut taken: Local<bool>,
-              mut commands: Commands| {
-            // At least so many frames and seconds, so the textures are up.
-            *frame += 1;
-            let since = since.get_or_insert_with(std::time::Instant::now);
-            if !*taken && *frame >= frames && since.elapsed().as_secs_f32() >= seconds {
-                *taken = true;
-                commands
-                    .spawn(Screenshot::primary_window())
-                    .observe(save_to_disk(output.clone()))
-                    .observe(
-                        |_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| {
-                            exit.write(AppExit::Success);
-                        },
-                    );
-            }
-        },
-    );
-    assert_eq!(app.run(), AppExit::Success);
+    for _ in 0..frames {
+        app.update();
+    }
+    app.world_mut()
+        .spawn(Screenshot::image(image))
+        .observe(save_to_disk(output.clone()))
+        .observe(|_: On<ScreenshotCaptured>, mut done: ResMut<Captured>| done.0 = true);
+    app.init_resource::<Captured>();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    while !app.world().resource::<Captured>().0 {
+        app.update();
+        assert!(Instant::now() < deadline, "GPU screenshot did not arrive");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(output.is_file(), "snapshot was not saved");
+}
+
+#[derive(Default, Resource)]
+struct Captured(bool);
+
+fn flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| value == "1")
+}
+
+fn probe_fog() -> Fog {
+    let raw = std::env::var("EQ_PROBE_FOG").unwrap_or_else(|_| "0,0,0,0,0".into());
+    let [red, green, blue, near, far] = raw.split(',').collect::<Vec<_>>().try_into().unwrap();
+    Fog {
+        color: [red, green, blue].map(|channel| channel.trim().parse().unwrap()),
+        near: near.trim().parse().unwrap(),
+        far: far.trim().parse().unwrap(),
+    }
 }

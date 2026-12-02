@@ -103,22 +103,25 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     let mut target = Image::new_target_texture(128, 64, TextureFormat::Rgba8UnormSrgb, None);
     target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let image = app.world_mut().resource_mut::<Assets<Image>>().add(target);
-    app.world_mut().spawn((
-        Camera3d::default(),
-        bevy::camera::RenderTarget::from(image.clone()),
-        Tonemapping::None,
-        Msaa::Off,
-        OrbitCamera {
-            focus: Vec3::ZERO,
-            radius: 4.0,
-            yaw: 0.0,
-            pitch: 0.0,
-            pulled: None,
-            view: default(),
-            look: 0.0,
-        },
-        Transform::from_xyz(0.0, 0.0, 4.0).looking_to(Vec3::new(0.4, 0.55, -1.0), Vec3::Y),
-    ));
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera3d::default(),
+            bevy::camera::RenderTarget::from(image.clone()),
+            Tonemapping::None,
+            Msaa::Off,
+            OrbitCamera {
+                focus: Vec3::ZERO,
+                radius: 4.0,
+                yaw: 0.0,
+                pitch: 0.0,
+                pulled: None,
+                view: default(),
+                look: 0.0,
+            },
+            Transform::from_xyz(0.0, 0.0, 4.0).looking_to(Vec3::new(0.4, 0.55, -1.0), Vec3::Y),
+        ))
+        .id();
 
     let set = |app: &mut App, gamma, sky| {
         let mut options = app.world_mut().resource_mut::<OptionsState>();
@@ -148,4 +151,18 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     );
     assert_ne!(clear_sky[..3], neutral[..3]);
     assert_eq!(restored, neutral);
+
+    verify_curve_free_hdr(&mut app, camera, &image, neutral);
+}
+
+fn verify_curve_free_hdr(app: &mut App, camera: Entity, image: &Handle<Image>, neutral: [u8; 4]) {
+    let mut night = ColorGrading::default();
+    night.global.exposure = -2.0;
+    night.global.post_saturation = 0.6;
+    app.world_mut().entity_mut(camera).insert((Hdr, night));
+    let hdr_night = pixel(app, image);
+    println!("Curve-free HDR with -2 stops RGBA {hdr_night:?}");
+    assert!(hdr_night[0] > 15 && hdr_night[0] < neutral[0] - 20);
+    app.world_mut().entity_mut(camera).remove::<Hdr>();
+    assert_eq!(pixel(app, image), neutral);
 }
