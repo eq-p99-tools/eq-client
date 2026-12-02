@@ -15,6 +15,14 @@ fn admitted() -> OnlineState {
     online
 }
 
+fn floor() -> CollisionWorld {
+    CollisionWorld::new(vec![
+        [[-16.0, 0.0, -12.0], [16.0, 0.0, 12.0], [16.0, 0.0, -12.0]],
+        [[-16.0, 0.0, -12.0], [-16.0, 0.0, 12.0], [16.0, 0.0, 12.0]],
+    ])
+    .unwrap()
+}
+
 #[test]
 fn local_find_uses_visible_received_names_and_refuses_ambiguous_display_names() {
     let mut online = admitted();
@@ -63,11 +71,7 @@ fn a_stale_find_cannot_replace_the_current_guide_and_off_clears_it() {
 
 #[test]
 fn a_find_guide_plans_supported_ground_without_a_fall_or_partial_route() {
-    let floors = CollisionWorld::new(vec![
-        [[-16.0, 0.0, -12.0], [16.0, 0.0, 12.0], [16.0, 0.0, -12.0]],
-        [[-16.0, 0.0, -12.0], [-16.0, 0.0, 12.0], [16.0, 0.0, 12.0]],
-    ])
-    .unwrap();
+    let floors = floor();
     let start = Vec3::new(-10.0, 0.0, 0.0);
     let goal = Vec3::new(10.0, 0.0, 0.0);
     let request = SearchRequest {
@@ -136,4 +140,68 @@ fn actions_show_end_find_only_for_the_local_guide() {
     app.update();
     assert!(visible(&app, find));
     assert!(!visible(&app, end));
+}
+
+#[test]
+fn typed_find_opens_the_map_and_the_actions_end_button_clears_its_route() {
+    let mut online = admitted();
+    let mut target = spawn(4, "Guard_Alrik");
+    target.race = 1;
+    target.size = 6.0;
+    target.position = eq_client_core::world_position([10.0, 3.75, 0.0], 0.0);
+    testing::spawns(&mut online, vec![target]);
+    let mut chat = ChatState::default();
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    crate::chat::submit_typed_line(
+        "/find Guard Alrik",
+        &mut chat,
+        &mut online,
+        &crate::outbox::Outbox::new(Some(tx.clone())),
+        &eq_client_core::qol::Settings::default(),
+    )
+    .unwrap();
+    let mut app = App::new();
+    crate::clicks::testing::install(&mut app);
+    app.insert_resource(online)
+        .insert_resource(chat)
+        .insert_resource(Collision(Some(floor())))
+        .init_resource::<ViewerSettings>()
+        .init_resource::<Shown>()
+        .init_resource::<Guide>()
+        .add_systems(Update, (update, present).chain());
+    app.world_mut().spawn((
+        Player,
+        Transform::from_xyz(-10.0, 3.75, 0.0),
+        PlayerBody {
+            feet_offset: 3.75,
+            height: 6.5,
+            size: 6.0,
+        },
+    ));
+    let end = app
+        .world_mut()
+        .spawn((
+            ActionsSlot(true),
+            EndFind,
+            Visibility::Hidden,
+            Interaction::None,
+        ))
+        .id();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.world().resource::<Guide>().points().len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "local route never became ready"
+        );
+        app.update();
+        std::thread::yield_now();
+    }
+    assert!(app.world().resource::<Shown>().displayed(WindowId::Map));
+    crate::clicks::testing::click(&mut app, end);
+    assert!(!app.world().resource::<Guide>().active());
+    assert_eq!(app.world().resource::<Guide>().points(), []);
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
 }
