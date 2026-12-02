@@ -2,6 +2,7 @@
 //! beside the pointer. A greyed-out control says why it is greyed out.
 use crate::theme::{self, Size};
 use bevy::{prelude::*, window::PrimaryWindow};
+use std::time::Duration;
 
 /// What a control says when the pointer rests on it.
 #[derive(Component, Clone, Debug, Default)]
@@ -54,23 +55,47 @@ type Controls<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static Interaction,
         Option<&'static Tooltip>,
         Option<&'static super::outbox::Needs>,
         Option<(&'static ComputedNode, &'static UiGlobalTransform)>,
         Has<ScriptPressed>,
+        Has<Button>,
     ),
 >;
+
+/// The last ordinary button and pointer position, in window coordinates.
+#[derive(Default)]
+pub(crate) struct HoverClock(Option<(Entity, Vec2, Duration)>);
+
+impl HoverClock {
+    fn ready(&mut self, target: Entity, pointer: Vec2, now: Duration) -> bool {
+        if let Some((last, at, since)) = self.0
+            && last == target
+            && at == pointer
+        {
+            // Titanium eqgame.exe 0x5af3ac defers the tip through 500 ms.
+            // Any change to either pointer coordinate rearms that delay, even
+            // within this control (0x5af6bf). A steady pointer has no expiry.
+            return now.saturating_sub(since).as_millis() > 500;
+        }
+        self.0 = Some((target, pointer, now));
+        false
+    }
+}
 
 /// Shows the hovered control's tooltip beside the pointer; a control the
 /// session does not offer says so instead. A control hovered with no pointer
 /// over the window, as a script hovers one, has it beside its middle.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show(
-    (online, options): (
+    (online, options, settings): (
         Res<super::online::OnlineState>,
         Res<super::options::OptionsState>,
+        Res<crate::ViewerSettings>,
     ),
+    (time, mut clock): (Res<Time<Real>>, Local<HoverClock>),
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Option<Res<UiScale>>,
     controls: Controls,
@@ -83,29 +108,46 @@ pub(crate) fn show(
     let greys = super::outbox::greys(&options);
     let hovered = controls
         .iter()
-        .filter(|(interaction, .., scripted)| **interaction != Interaction::None && !scripted)
-        .find_map(|(_, tooltip, needs, placed, _)| {
+        .filter(|(_, interaction, .., scripted, _)| **interaction != Interaction::None && !scripted)
+        .find_map(|(entity, _, tooltip, needs, placed, _, button)| {
             let line = match needs {
                 Some(needs) if greys && !needs.offered(online.world()) => Some(needs.reason()),
                 _ => tooltip.map(|tooltip| tooltip.0.clone()),
             }?;
             let middle =
                 placed.map(|(computed, at)| at.translation * computed.inverse_scale_factor());
-            Some((line, middle))
+            Some((entity, line, middle, button))
         })
-        .filter(|(line, _)| !line.is_empty());
+        .filter(|(_, line, _, _)| !line.is_empty());
     // Where the pointer is and how big the window is, as the UI lays out.
     let window = windows.single().ok();
     let pointer = window
         .and_then(Window::cursor_position)
         .map(|at| at / factor)
-        .or_else(|| hovered.as_ref().and_then(|(_, middle)| *middle));
-    let (Some((line, _)), Some(pointer), Some(window)) = (hovered, pointer, window) else {
+        .or_else(|| hovered.as_ref().and_then(|(_, _, middle, _)| *middle));
+    let (Some((target, line, _, button)), Some(pointer), Some(window)) = (hovered, pointer, window)
+    else {
+        clock.0 = None;
         if node.display != Display::None {
             node.display = Display::None;
         }
         return;
     };
+    let delayed = match settings.0.installed_client {
+        eq_client_assets::ui::InstalledClient::Titanium => button,
+        eq_client_assets::ui::InstalledClient::EqMac
+        | eq_client_assets::ui::InstalledClient::Rof2 => false,
+    };
+    if delayed {
+        if !clock.ready(target, pointer, time.elapsed()) {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            return;
+        }
+    } else {
+        clock.0 = None;
+    }
     let viewport = window.size() / factor;
     // Below and right of the pointer, flipped near the window's edges.
     let flip_x = pointer.x > viewport.x - 240.0;
@@ -158,9 +200,11 @@ impl Plugin for TooltipPlugin {
 mod tests {
     use super::*;
 
+    use crate::testing::app;
+
     #[test]
     fn a_control_hovered_without_a_pointer_gives_its_reason_beside_its_middle() {
-        let mut app = crate::testing::app();
+        let mut app = app();
         app.add_systems(Startup, spawn).add_systems(Update, show);
         app.world_mut().spawn((
             Node::default(),
@@ -186,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_scripted_click_shows_no_tooltip_as_bevy_lets_it_go() {
-        let mut app = crate::testing::app();
+        let mut app = app();
         app.add_systems(Startup, spawn)
             .add_systems(Update, (end_scripted_presses, show).chain());
         let button = app
@@ -212,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_control_hovered_after_a_scripted_click_shows_its_tooltip_again() {
-        let mut app = crate::testing::app();
+        let mut app = app();
         app.add_systems(Startup, spawn)
             .add_systems(Update, (end_scripted_presses, show).chain());
         let button = app

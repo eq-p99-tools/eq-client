@@ -173,7 +173,26 @@ pub(crate) fn install(app: &mut App, mode: InputMode) {
 /// Physical UI hit testing resumes before the frame that takes native input.
 #[allow(clippy::needless_pass_by_value)]
 fn native_focus(script: Option<Res<super::Script>>) -> bool {
-    !script.is_some_and(|script| script.background_owns_input())
+    !script.is_some_and(|script| owns_ui_focus(&script))
+}
+
+/// A passive poll has no pointer of its own. Leave the physical hover in place
+/// through independent steps and the pacing gap between statements. An explicitly
+/// parked script pointer (including a hover followed by a wait) keeps its target.
+fn owns_ui_focus(script: &super::Script) -> bool {
+    let step = script
+        .current
+        .as_ref()
+        .map(|(step, _)| step)
+        .or_else(|| script.steps.front().map(|next| &next.step));
+    script.background_owns_input()
+        && (script.hovering.is_some()
+            || script.pointed.is_some()
+            || script.holding()
+            || script.glide.is_some()
+            || script.scrolling.is_some()
+            || script.scene.is_some()
+            || step.is_some_and(|step| !independent(step)))
 }
 
 /// The semantic script pointer owns UI interaction while native input is idle.
@@ -188,7 +207,7 @@ fn isolate_ui(
         Option<&mut bevy::ui::RelativeCursorPosition>,
     )>,
 ) {
-    let Some(script) = script.filter(|script| script.background_owns_input()) else {
+    let Some(script) = script.filter(|script| owns_ui_focus(script)) else {
         return;
     };
     for (entity, mut interaction, relative) in &mut controls {

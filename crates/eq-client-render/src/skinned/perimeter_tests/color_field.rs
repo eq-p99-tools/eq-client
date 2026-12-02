@@ -156,7 +156,7 @@ fn form() -> Form {
     }
 }
 
-fn focus_stack(app: &mut App) {
+pub(super) fn focus_stack(app: &mut App) {
     let world = app.world_mut();
     let mut ordered = Vec::new();
     for root in world

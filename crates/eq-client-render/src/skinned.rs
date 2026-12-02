@@ -1734,7 +1734,6 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::options::AutoConsent>,
             Has<Greyed>,
             Has<crate::hud::hotbar::scripts::Latched>,
-            Has<scrollbar::ScrollArrow>,
             Option<&'static crate::character_select::Action>,
             Option<&'static crate::report_windows::ReportButton>,
             Option<&'static actions_main::Button>,
@@ -1774,7 +1773,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, arrow, character, report, action),
+        (slash, filter, consent, greyed, latched, character, report, action),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1808,14 +1807,13 @@ pub(crate) fn buttons(
             (None, None, Some(crate::character_select::Action::Choose(slot))) => {
                 chosen == Some(*slot)
             }
-            // A scrollbar's arrow is down while it is held.
-            (None, None, _) if arrow => *interaction == Interaction::Pressed,
             (None, None, _) => latched || (attack && combat.auto_attack),
         };
         let greyed = greyed
             || action.is_some_and(|action| !action.enabled(online.world(), controls.as_deref()));
         let hovered = *interaction != Interaction::None;
-        let piece = match (greyed, on, hovered) {
+        let down = on || *interaction == Interaction::Pressed;
+        let piece = match (greyed, down, hovered) {
             (true, _, _) => look.disabled.as_ref(),
             (false, true, true) => look.pressed_flyby.as_ref().or(look.pressed.as_ref()),
             (false, true, false) => look.pressed.as_ref(),

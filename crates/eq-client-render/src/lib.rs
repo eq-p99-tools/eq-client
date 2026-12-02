@@ -672,6 +672,7 @@ pub(crate) mod testing {
             .init_resource::<ButtonInput<bevy::input::keyboard::Key>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Time>()
+            .init_resource::<Time<Real>>()
             .insert_resource(online::OnlineState::new(false))
             .insert_resource(outbox::Outbox::new(None))
             .init_resource::<login::FrontEnd>()
