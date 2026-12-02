@@ -75,6 +75,18 @@ fn check_radius_recovery(mut scene: Scene, key: KeyCode, authored: bool, scale: 
 const RECOVERIES: [(f32, u32); 4] = [(1.4, 90), (1.06, 90), (1.06, 45), (1.1, 130)];
 
 #[test]
+fn authored_side_keys_resume_orbit_after_background_radius_recovery() {
+    for key in [KeyCode::F7, KeyCode::F8] {
+        for (scale, settle) in RECOVERIES {
+            let mut scene = scene(true, 0);
+            focus(&mut scene, false);
+            scene.step(false);
+            check_radius_recovery(scene, key, true, scale, settle);
+        }
+    }
+}
+
+#[test]
 fn held_turn_and_strafe_resume_orbit_after_radius_recovery() {
     for authored in [false, true] {
         for key in [KeyCode::F7, KeyCode::F8] {

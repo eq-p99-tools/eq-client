@@ -1331,6 +1331,19 @@ fn native_ground_static_riser_uses_the_same_titanium_body_reach_without_a_handba
     }
 }
 
+fn focus(scene: &mut Scene, focused: bool) {
+    let world = scene.app.world_mut();
+    let (entity, mut window) = world
+        .query_filtered::<(Entity, &mut Window), With<bevy::window::PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap();
+    window.focused = focused;
+    world.write_message(bevy::window::WindowFocused {
+        window: entity,
+        focused,
+    });
+}
+
 impl Scene {
     fn new(delay: u32, known: bool) -> Self {
         Self::with_speed(delay, known, 6.)
