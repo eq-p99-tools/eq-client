@@ -1,0 +1,140 @@
+//! Installed sail-area probes use the stopped carrier pose. Distances and
+//! contacts describe this static scene; the actor's live pose is unobserved.
+use super::*;
+use eq_client_assets::ui::InstalledClient;
+use eq_client_core::movement::{
+    AirborneController, CollisionInstance, CollisionMesh, CollisionWorld, VerticalPhysics,
+};
+
+pub(super) const HUMAN: PlayerBody = PlayerBody {
+    feet_offset: 3.75,
+    height: 6.0,
+    size: 6.0,
+};
+
+fn position(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::from_array(eq_client_core::render_position(
+        eq_client_core::WorldPosition {
+            x,
+            y,
+            z,
+            heading: 0.0,
+        },
+    ))
+}
+
+pub(super) fn ship() -> (CollisionWorld, CollisionWorld) {
+    let install = PathBuf::from(std::env::var("EQ_PROBE_INSTALL").unwrap());
+    let zone = eq_client_assets::load_zone(&install, "erudsxing").unwrap();
+    let terrain = build_collision(&zone).unwrap();
+    let tag = eq_client_core::races::carrier_actor(72, 2).unwrap();
+    let actor = eq_client_assets::actors::load_installed_actor(&install, "erudsxing", tag).unwrap();
+    let drawn = crate::entities::Drawn::by(InstalledClient::Titanium, None, (72, 2, 0.0));
+    let mesh =
+        CollisionMesh::new(actor.model.collision.iter().map(|triangle| {
+            triangle.map(|point| (Vec3::from_array(point) * drawn.scale).to_array())
+        }))
+        .unwrap();
+    let mut boarded = terrain.clone();
+    let instance = CollisionInstance::new(
+        std::sync::Arc::new(mesh),
+        position(612.0, -1781.0, -17.25),
+        Quat::from_rotation_y(eq_client_core::static_yaw(0.0)),
+    )
+    .unwrap()
+    .with_spawn_kind(eq_client_core::SpawnKind::Npc);
+    boarded.set_spawn_instances(vec![(96, instance)]);
+    (terrain, boarded)
+}
+
+pub(super) fn physics() -> VerticalPhysics {
+    motion::walking(
+        motion::physics(InstalledClient::Titanium, None),
+        InstalledClient::Titanium,
+        &HUMAN,
+        1,
+        (true, false),
+    )
+}
+
+fn travel(world: &CollisionWorld, feet: Vec3, forward: Vec3, jump: bool, frames: usize) -> Vec3 {
+    let physics = physics();
+    let mut air = AirborneController::default();
+    let mut at = feet;
+    for frame in 0..frames {
+        let next = motion::fall_step_with_water(
+            &mut air,
+            world,
+            physics,
+            Some(physics.reach()),
+            at,
+            forward,
+            0.05,
+            HUMAN.height,
+            jump && frame == 0,
+            true,
+        );
+        let planar = (next - at).with_y(0.0).length();
+        if frame == 0 || planar < 0.01 || frame + 1 == frames {
+            let geometric_contact = world.first_contact(at, forward, HUMAN.height);
+            let probe = at + forward;
+            println!(
+                "frame={frame} feet={:?} next={:?} support={:?} ahead_climb={:?} ahead_body={:?} overhead={:?} raw_contact={geometric_contact:?}",
+                eq_client_core::axes::to_world(at),
+                eq_client_core::axes::to_world(next),
+                world.support(at),
+                world.spawn_floor(probe, physics.climb, physics.ground_tolerance),
+                world.ground(probe, HUMAN.height, 0.0),
+                world.ray_distance(probe + Vec3::Y * HUMAN.feet_offset, Vec3::Y, HUMAN.height),
+            );
+        }
+        at = next;
+    }
+    at
+}
+
+fn deck(world: &CollisionWorld, x: f32, y: f32) -> Vec3 {
+    let at = position(x, y, 5.03);
+    let (owner, floor) = world
+        .spawn_floor(at, 2.0, 2.0)
+        .expect("carrier deck at recorded start");
+    assert_eq!(owner, 96);
+    at.with_y(floor)
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL"]
+fn a_running_jump_continues_across_the_forward_rigging() {
+    let (_, ship) = ship();
+    let world = ship.with_titanium_walking(HUMAN.feet_offset);
+    let start = deck(&world, 611.2, -1709.9);
+    let north = Vec3::from_array(eq_client_core::render_vector([0.0, 1.0, 0.0]));
+    let end = travel(&world, start, north * 1.6, true, 12);
+    // The reported trap is 8.7 units ahead. Stay over the same ship.
+    assert!(
+        (end - start).dot(north) > 10.0,
+        "end={:?}",
+        eq_client_core::axes::to_world(end)
+    );
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL"]
+fn trace_grounded_steps_aft_through_the_reported_stall() {
+    let (_, ship) = ship();
+    let world = ship.clone().with_titanium_walking(HUMAN.feet_offset);
+    let start = deck(&world, 611.2, -1781.0);
+    let aft = Vec3::from_array(eq_client_core::render_vector([0.0, -1.0, 0.0]));
+    println!("ordinary grounded travel");
+    let end = travel(&world, start, aft * 0.64, false, 32);
+    // Differential control: raising only the carrier ceiling probe's start
+    // beyond its top bypasses that check, keeping wall and floor queries.
+    println!("diagnostic with carrier headroom bypassed");
+    let control = ship.with_titanium_walking(100.0);
+    let other = travel(&control, start, aft * 0.64, false, 32);
+    println!(
+        "aft progress ordinary={} no_carrier_headroom={}",
+        (end - start).dot(aft),
+        (other - start).dot(aft)
+    );
+}
