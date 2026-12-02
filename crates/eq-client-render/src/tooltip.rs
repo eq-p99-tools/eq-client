@@ -197,11 +197,7 @@ impl Plugin for TooltipPlugin {
 mod tests {
     use super::*;
 
-    fn app() -> App {
-        let mut app = crate::testing::app();
-        app.init_resource::<Time<Real>>();
-        app
-    }
+    use crate::testing::app;
 
     #[test]
     fn a_control_hovered_without_a_pointer_gives_its_reason_beside_its_middle() {

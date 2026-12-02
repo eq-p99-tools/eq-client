@@ -37,7 +37,7 @@ fn controls(mut commands: Commands, mut art: crate::sheets::Art) {
         })
         .with_children(|ui| {
             for (id, owner, x) in [
-                ("AMP_CampButton", WindowId::Actions, 5.),
+                ("AMP_CampButton", WindowId::ActionsWindow, 5.),
                 ("DoneButton", WindowId::Inventory, 130.),
             ] {
                 let button = Button {
@@ -126,7 +126,7 @@ fn steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_
         .id();
     app.update();
     focus_stack(&mut app);
-    for owner in [WindowId::Actions, WindowId::Inventory] {
+    for owner in [WindowId::ActionsWindow, WindowId::Inventory] {
         let world = app.world_mut();
         let entity = world
             .query::<(Entity, &skinned::SkinId)>()
