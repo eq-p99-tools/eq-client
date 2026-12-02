@@ -3,7 +3,7 @@
 mod model;
 pub(crate) use model::load_eqg_item;
 pub use model::{
-    Attachment, CharacterAsset, CharacterPose, CreationAppearance, Influences, Piece,
+    Attachment, BonePose, CharacterAsset, CharacterPose, CreationAppearance, Influences, Piece,
     STANDING_CLIP, SkinBind, load_character, load_creation_character, load_luclin_character,
     luclin_source,
 };

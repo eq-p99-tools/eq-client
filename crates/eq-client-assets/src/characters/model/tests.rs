@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(not(feature = "testing"))]
-use glam::Quat;
 use libeq::wld::parser::FrameTransform;
 
 #[test]
@@ -486,4 +484,94 @@ fn child_inherits_parent_rotation_and_translation() {
     ];
     let world = compose_hierarchy(&local, &[Some(1), None]);
     assert!((world[0].transform_point3(Vec3::ZERO) - Vec3::Y).length() < 0.0001);
+}
+
+/// A root bone that turns a quarter round its upright between the two
+/// frames of clip `TURN`, with a child bone two units out along its side.
+fn turning() -> CharacterAsset {
+    let still = LocalTransform {
+        translation: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        scale: 1.0,
+    };
+    let out = LocalTransform {
+        translation: Vec3::new(2.0, 0.0, 0.0),
+        ..still
+    };
+    let turned = LocalTransform {
+        rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        ..still
+    };
+    CharacterAsset {
+        name: "synthetic".into(),
+        primitives: Vec::new(),
+        textures: Vec::new(),
+        materials: Vec::new(),
+        pieces: Vec::new(),
+        source: PathBuf::new(),
+        luclin: false,
+        catalog: HashMap::new(),
+        parents: vec![None, Some(0)],
+        base_pose: vec![still, out],
+        clips: HashMap::from([(
+            "TURN".into(),
+            vec![
+                Some(AnimationTrack {
+                    frames: vec![still, turned],
+                    interval: 1.0,
+                }),
+                None,
+            ],
+        )]),
+        skins: Vec::new(),
+        attachments: [None; 3],
+        cosmetics: [None; 2],
+        head: None,
+        eqg: None,
+    }
+}
+
+#[test]
+fn a_pose_blends_toward_another_bone_by_bone_and_keeps_a_limbs_length() {
+    let asset = turning();
+    let from = asset.bone_pose("TURN", 0.0, false);
+    let to = asset.bone_pose("TURN", 1.0, false);
+    assert_ne!(from, to);
+    // A clip's joints are its pose's, chained.
+    assert_eq!(asset.joints_of(&to), asset.joints("TURN", 1.0, false));
+    // None of the way, all of it, and a share that is no number.
+    assert_eq!(from.toward(&to, 0.0), from);
+    assert_eq!(from.toward(&to, -1.0), from);
+    assert_eq!(from.toward(&to, f32::NAN), from);
+    assert_eq!(from.toward(&to, 1.0), to);
+    assert_eq!(from.toward(&to, 2.0), to);
+    // Halfway the root has turned an eighth round, and the child is still
+    // two units from it: blending the finished joints would pull it in.
+    let end = |joints: &[Mat4]| joints[1].transform_point3(Vec3::ZERO);
+    let half = end(&asset.joints_of(&from.toward(&to, 0.5)));
+    let eighth = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4) * Vec3::new(2.0, 0.0, 0.0);
+    assert!((half - eq_client_axes::from_wld(eighth)).length() < 1e-5);
+    assert!((half.length() - 2.0).abs() < 1e-5);
+    let straight = end(&asset.joints_of(&from)).lerp(end(&asset.joints_of(&to)), 0.5);
+    assert!(straight.length() < 1.5);
+    // A quarter of the way is a quarter of the turn.
+    let quarter = end(&asset.joints_of(&from.toward(&to, 0.25)));
+    let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_8) * Vec3::new(2.0, 0.0, 0.0);
+    assert!((quarter - eq_client_axes::from_wld(turn)).length() < 1e-5);
+}
+
+#[test]
+fn a_pose_of_another_skeleton_is_not_blended_or_chained() {
+    let asset = turning();
+    let pose = asset.bone_pose("TURN", 1.0, false);
+    let mut other = turning();
+    other.parents.push(Some(1));
+    other.base_pose.push(other.base_pose[1]);
+    let longer = other.bone_pose("", 0.0, false);
+    // Nothing to blend with: the pose asked for comes back whole.
+    assert_eq!(pose.toward(&longer, 0.5), longer);
+    assert_eq!(longer.toward(&pose, 0.5), pose);
+    // And a skeleton chains only its own poses, else its base pose.
+    assert_eq!(asset.joints_of(&longer), asset.joints("", 0.0, false));
+    assert_eq!(asset.joints_of(&pose), asset.joints("TURN", 1.0, false));
 }

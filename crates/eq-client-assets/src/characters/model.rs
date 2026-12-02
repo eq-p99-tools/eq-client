@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use libeq::{
     pfs::PfsReader,
     wld::parser::{DmSprite, DmSpriteDef2, HierarchicalSpriteDef, Track, WldDoc},
@@ -62,6 +62,62 @@ pub struct CharacterAsset {
     cosmetics: [Option<usize>; 2],
     head: Option<usize>,
     eqg: Option<eqg_rig::Rig>,
+}
+
+/// One bone of a [`BonePose`]: where it sits under its parent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bone {
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
+impl Bone {
+    fn of(local: LocalTransform) -> Self {
+        Self {
+            translation: local.translation,
+            rotation: local.rotation,
+            scale: Vec3::splat(local.scale),
+        }
+    }
+
+    fn matrix(self) -> Mat4 {
+        Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
+    }
+}
+
+/// A skeleton's pose before its bones are chained together: each bone as
+/// it sits under its parent. [`CharacterAsset::bone_pose`] samples one from
+/// a clip and [`CharacterAsset::joints_of`] chains one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BonePose(Vec<Bone>);
+
+impl BonePose {
+    /// This pose moved `share` of the way to `other`, bone by bone: each
+    /// bone's place and size along a straight line and its turn by the
+    /// shorter way round, so a limb keeps its length where both poses give
+    /// it one. A share of 0 or less is this pose and 1 or more is `other`,
+    /// as is a pose of another skeleton, which has nothing to blend with.
+    #[must_use]
+    pub fn toward(&self, other: &Self, share: f32) -> Self {
+        if share >= 1.0 || self.0.len() != other.0.len() {
+            return other.clone();
+        }
+        if share.is_nan() || share <= 0.0 {
+            return self.clone();
+        }
+        Self(
+            self.0
+                .iter()
+                .zip(&other.0)
+                .map(|(from, to)| Bone {
+                    translation: from.translation.lerp(to.translation, share),
+                    rotation: from.rotation.slerp(to.rotation, share),
+                    scale: from.scale.lerp(to.scale, share),
+                })
+                .collect(),
+        )
+    }
 }
 
 /// Which interchangeable piece of a classic model a mesh is. Models swap
@@ -559,10 +615,40 @@ impl CharacterAsset {
     /// it.
     #[must_use]
     pub fn joints(&self, animation: &str, seconds: f32, looping: bool) -> Vec<Mat4> {
+        self.joints_of(&self.bone_pose(animation, seconds, looping))
+    }
+
+    /// The pose a clip gives at `seconds`, looping or held as
+    /// [`Self::joints`] takes them, before its bones are chained: what two
+    /// clips are blended in ([`BonePose::toward`]). The base pose when the
+    /// clip is unavailable.
+    #[must_use]
+    pub fn bone_pose(&self, animation: &str, seconds: f32, looping: bool) -> BonePose {
         if let Some(rig) = &self.eqg {
-            return rig.joints(animation, seconds, looping);
+            return BonePose(
+                rig.locals(animation, seconds, looping)
+                    .map(|(translation, rotation, scale)| Bone {
+                        translation,
+                        rotation,
+                        scale,
+                    })
+                    .collect(),
+            );
         }
-        self.bones(animation, seconds, looping)
+        BonePose(self.locals(animation, seconds, looping))
+    }
+
+    /// Each bone's transform for a pose of this skeleton, as
+    /// [`Self::joints`] gives a clip's. A pose of another skeleton gives
+    /// the base pose's.
+    #[must_use]
+    pub fn joints_of(&self, pose: &BonePose) -> Vec<Mat4> {
+        if pose.0.len() != self.bone_count() {
+            return self.joints_of(&self.bone_pose("", 0.0, false));
+        }
+        let local: Vec<_> = pose.0.iter().map(|bone| bone.matrix()).collect();
+        let parents = self.eqg.as_ref().map_or(&self.parents, |rig| &rig.parents);
+        compose_hierarchy(&local, parents)
             .into_iter()
             .map(eq_client_axes::wld_transform)
             .collect()
@@ -576,21 +662,20 @@ impl CharacterAsset {
             .map(|bone| bone.and_then(|bone| joints.get(bone)).copied())
     }
 
-    /// Each bone's transform in native Z-up WLD space for a clip.
+    /// Each bone under its parent in native Z-up WLD space for a clip.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
-    fn bones(&self, animation: &str, seconds: f32, looping: bool) -> Vec<Mat4> {
+    fn locals(&self, animation: &str, seconds: f32, looping: bool) -> Vec<Bone> {
         let clip = self.clips.get(animation);
-        let local: Vec<_> = self
-            .base_pose
+        self.base_pose
             .iter()
             .enumerate()
             .map(|(index, base)| {
                 let Some(track) = clip.and_then(|clip| clip[index].as_ref()) else {
-                    return base.matrix();
+                    return Bone::of(*base);
                 };
                 let time = if seconds.is_finite() {
                     seconds.max(0.0)
@@ -610,7 +695,7 @@ impl CharacterAsset {
                 };
                 let b = track.frames[next];
                 let fraction = frame.fract();
-                LocalTransform {
+                Bone::of(LocalTransform {
                     translation: if self.parents[index].is_none() {
                         base.translation
                     } else {
@@ -618,11 +703,9 @@ impl CharacterAsset {
                     },
                     rotation: a.rotation.slerp(b.rotation, fraction),
                     scale: a.scale + (b.scale - a.scale) * fraction,
-                }
-                .matrix()
+                })
             })
-            .collect();
-        compose_hierarchy(&local, &self.parents)
+            .collect()
     }
 
     /// Skins every primitive with these joints.
@@ -631,9 +714,6 @@ impl CharacterAsset {
         self.skins.iter().map(|skin| skin.pose(&joints)).collect()
     }
 }
-
-#[cfg(feature = "testing")]
-use glam::Quat;
 
 #[cfg(feature = "testing")]
 impl CharacterAsset {

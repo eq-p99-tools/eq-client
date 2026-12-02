@@ -221,14 +221,20 @@ fn received_swings_sample_at_their_rate_return_to_idle_and_yield_to_death() {
             })],
         );
     };
+    // The clip it shows and, once the clip before it has faded out, the
+    // pose drawn: `at` seconds into the clip.
     let pose_is = |app: &App, (clip, held): (&str, bool), at| {
         let world = app.world();
         let character = world.get::<AnimatedCharacter>(root).unwrap();
         assert_eq!(character.clip, (clip, held));
+        if character.fade.is_some() {
+            return;
+        }
         let expected = character.asset.joints(clip, at, !held)[1];
         let joint = world.get::<Transform>(character.joints[1]).unwrap();
         assert!(joint.to_matrix().abs_diff_eq(expected, 0.0001));
     };
+    let fade = |app: &App| app.world().get::<AnimatedCharacter>(root).unwrap().fade;
 
     frame(&mut app);
     for (speed, at) in [(0.5, 0.05), (2.0, 0.2), (0.0, 0.1)] {
@@ -236,6 +242,9 @@ fn received_swings_sample_at_their_rate_return_to_idle_and_yield_to_death() {
         frame(&mut app);
         pose_is(&app, ("C05", true), 0.0);
         frame(&mut app);
+        // The first swing has faded in over the stance by now; the later
+        // ones start the clip already showing again, with nothing to fade.
+        assert_eq!(fade(&app), None);
         pose_is(&app, ("C05", true), at);
     }
 
@@ -244,6 +253,11 @@ fn received_swings_sample_at_their_rate_return_to_idle_and_yield_to_death() {
         frame(&mut app);
     }
     pose_is(&app, (STANDING_CLIP, false), 0.0);
+    // The stance fades in over the swing's last frame, held where it was
+    // drawn.
+    let leaving = fade(&app).unwrap();
+    assert_eq!((leaving.clip, leaving.rate), (("C05", true), 0.0));
+    assert!((leaving.over - 0.175).abs() < 1e-6);
 
     // The previous frame just sampled idle. At 120 Hz the 19.6 ms
     // swing would be over before the next scheduled 30 Hz pose.
@@ -273,6 +287,7 @@ fn received_swings_sample_at_their_rate_return_to_idle_and_yield_to_death() {
     fast_frame(&mut app);
     pose_is(&app, DEATH, 2.0);
     frame(&mut app);
+    assert_eq!(fade(&app), None);
     pose_is(&app, DEATH, 2.0);
 }
 

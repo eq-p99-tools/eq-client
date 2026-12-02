@@ -49,6 +49,12 @@ pub(super) struct AnimatedCharacter {
     /// taken for moving there.
     previous_position: Option<Footing>,
     clip: (&'static str, bool),
+    /// How the pose last drawn was timed; none before its first pose, which
+    /// has no pose to blend from.
+    last_pose: Option<Timing>,
+    /// The clip its last change of clip left, while that still shows
+    /// through the new one ([`Fade`]).
+    fade: Option<Fade>,
     /// While it stands up from sitting: the time in the sitting clip it is
     /// drawn at, running back towards the clip's start. See [`rising`].
     rise: Option<f32>,
@@ -540,6 +546,8 @@ fn hang(
             swimming_for: 0.0,
             previous_position: None,
             clip: (STANDING_CLIP, false),
+            last_pose: None,
+            fade: None,
             rise: None,
             swings: Swings::default(),
             showing_gesture: false,
@@ -548,6 +556,122 @@ fn hang(
             soles: prepared.soles,
             measured: None,
         });
+}
+
+/// How long a clip takes to show fully over the one before it, in seconds.
+/// The program fades the new clip in and the old one out over the mean of
+/// the new clip's blend-in and the old one's blend-out (eqgame.exe
+/// 0x485eb7, from its table at 0x692530, in milliseconds). Every clip's
+/// are 100 and 100 but the two standing ones', "STND" and "IDLE", which
+/// blend in over 250: so 100 ms between clips and 175 ms into standing.
+/// Inferred: that those two are the models' `P01` and `O01`, which a
+/// model's own data decides.
+fn blend_seconds(into: &str) -> f32 {
+    if matches!(into, STANDING_CLIP | "O01") {
+        0.175
+    } else {
+        0.1
+    }
+}
+
+/// How a pose was timed: by its clip's own running time, or at a time
+/// pinned from outside it, as a corpse's fall, a swing and a rise from
+/// sitting are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Timing {
+    Running,
+    Pinned(f32),
+}
+
+/// A clip a character has left, still showing through the clip it changed
+/// to. The program starts the new clip on its skeleton's other track at
+/// weight 0 and keys the new track's weight to 1 and the old one's to 0
+/// over the blend time, in a straight line; the old clip keeps playing
+/// while it fades (EQGraphicsDX9.dll 0x1003ac60). A clip chosen while one
+/// is already current starts nothing, so a fade begins only on a change.
+///
+/// A change during a fade takes the track still fading out, which drops
+/// at once; the clip that was fading in fades out from the weight it had
+/// reached, and the newest fades in from 0 (same read).
+///
+/// Inferred: that the two tracks' weights are shared out between them, so
+/// the pose is whole whatever they add up to; and that a pinned clip (see
+/// [`Timing`]) stays as it was last drawn while it fades, the program
+/// having no such clips. Not done: the program's first clip after a model
+/// is drawn fades in from nothing over the blend, and it plays walking and
+/// running on a second pair of tracks of their own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fade {
+    /// The clip left, and whether it holds its last frame.
+    clip: (&'static str, bool),
+    /// The seconds into it now.
+    at: f32,
+    /// How fast it still plays: 0 for a pinned one.
+    rate: f32,
+    /// Its track's weight when it was left: 1 unless it was itself still
+    /// fading in.
+    weight: f32,
+    /// The seconds since it was left.
+    since: f32,
+    /// The seconds the fade takes.
+    over: f32,
+}
+
+impl Fade {
+    /// The fade that leaving a clip for `into` starts: `shown` is the clip
+    /// left, the seconds into it and its rate, `timing` how its last pose
+    /// was timed, and `running` the fade it was still in, if any.
+    fn leaving(
+        (clip, elapsed, rate): ((&'static str, bool), f32, f32),
+        timing: Timing,
+        running: Option<Self>,
+        into: &str,
+    ) -> Self {
+        let (at, rate) = match timing {
+            Timing::Running => (elapsed, rate),
+            Timing::Pinned(at) => (at, 0.0),
+        };
+        Self {
+            clip,
+            at,
+            rate,
+            weight: running.map_or(1.0, Self::risen),
+            since: 0.0,
+            over: blend_seconds(into),
+        }
+    }
+
+    /// The fade `dt` seconds on; none once the clip left has faded out.
+    fn after(self, dt: f32) -> Option<Self> {
+        let since = self.since + dt;
+        (since < self.over).then_some(Self {
+            at: self.at + dt * self.rate,
+            since,
+            ..self
+        })
+    }
+
+    /// The weight the new clip's track has reached, from 0 to 1.
+    fn risen(self) -> f32 {
+        (self.since / self.over).clamp(0.0, 1.0)
+    }
+
+    /// The new clip's share of the pose: its track's weight out of both.
+    fn share(self) -> f32 {
+        let risen = self.risen();
+        let left = self.weight * (1.0 - risen);
+        if risen + left > 0.0 {
+            risen / (risen + left)
+        } else {
+            1.0
+        }
+    }
+
+    /// The pose of the clip left, where it has played on to.
+    fn pose(self, asset: &CharacterAsset) -> eq_client_assets::characters::BonePose {
+        let (clip, held) = self.clip;
+        asset.bone_pose(clip, self.at, !held)
+    }
 }
 
 /// The characters the animation poses, with what decides their clip: the
@@ -687,6 +811,7 @@ pub(super) fn animate(
             continue;
         }
         character.elapsed += dt * character.rate;
+        character.fade = character.fade.and_then(|fade| fade.after(dt));
         character.since_pose += dt;
         character.moving_for = if moving {
             0.15
@@ -794,6 +919,14 @@ pub(super) fn animate(
         });
         let changed = selected != character.clip;
         if changed {
+            character.fade = character.last_pose.map(|timing| {
+                Fade::leaving(
+                    (character.clip, character.elapsed, character.rate),
+                    timing,
+                    character.fade,
+                    selected.0,
+                )
+            });
             character.clip = selected;
             character.elapsed = 0.0;
         }
@@ -806,7 +939,13 @@ pub(super) fn animate(
             character.elapsed = seconds;
         }
         let (clip, held) = selected;
-        let posed = character.asset.joints(clip, character.elapsed, !held);
+        character.last_pose = Some(pinned.map_or(Timing::Running, Timing::Pinned));
+        let pose = character.asset.bone_pose(clip, character.elapsed, !held);
+        let pose = match character.fade {
+            Some(fade) => fade.pose(&character.asset).toward(&pose, fade.share()),
+            None => pose,
+        };
+        let posed = character.asset.joints_of(&pose);
         if measuring {
             log_soles(
                 &mut character,
@@ -1757,5 +1896,7 @@ pub(crate) mod testing {
     }
 }
 
+#[cfg(test)]
+mod blend_tests;
 #[cfg(test)]
 mod tests;

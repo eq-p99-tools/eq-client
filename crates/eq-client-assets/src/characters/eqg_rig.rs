@@ -201,7 +201,13 @@ impl Rig {
         })
     }
 
-    pub fn joints(&self, code: &str, seconds: f32, looping: bool) -> Vec<Mat4> {
+    /// Each bone under its parent for a clip: its place, turn and size.
+    pub fn locals(
+        &self,
+        code: &str,
+        seconds: f32,
+        looping: bool,
+    ) -> impl Iterator<Item = (Vec3, Quat, Vec3)> + '_ {
         let clip = self.clips.get(code);
         let at = clip.map_or(0.0, |clip| {
             let seconds = if seconds.is_finite() {
@@ -215,26 +221,17 @@ impl Rig {
                 seconds
             }
         });
-        let bones: Vec<_> = self
-            .bind
-            .iter()
-            .enumerate()
-            .map(|(index, base)| {
-                let mut local = clip
-                    .and_then(|clip| clip.tracks[index].as_ref())
-                    .map_or(*base, |track| track.sample(at));
-                // The simulation owns root movement; authoring moves only
-                // the character's pose beneath that root.
-                if self.parents[index].is_none() {
-                    local.position = base.position;
-                }
-                local.matrix()
-            })
-            .collect();
-        compose_hierarchy(&bones, &self.parents)
-            .into_iter()
-            .map(eq_client_axes::wld_transform)
-            .collect()
+        self.bind.iter().enumerate().map(move |(index, base)| {
+            let mut local = clip
+                .and_then(|clip| clip.tracks[index].as_ref())
+                .map_or(*base, |track| track.sample(at));
+            // The simulation owns root movement; authoring moves only
+            // the character's pose beneath that root.
+            if self.parents[index].is_none() {
+                local.position = base.position;
+            }
+            (local.position, local.rotation, local.scale)
+        })
     }
 }
 
