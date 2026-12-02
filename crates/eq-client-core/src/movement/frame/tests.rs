@@ -747,7 +747,7 @@ fn a_press_that_could_jump_is_dropped_too_soon_before_it_is_too_tired() {
 
 const KEYS_AT_REST: ManualFacts = ManualFacts {
     broke_hold: false,
-    script_active: false,
+    script_steers: false,
     script_orbit_keys: false,
     orbiting: false,
     focused: true,
@@ -898,7 +898,7 @@ fn held_keys_and_a_running_turn_stay_positionings_while_it_holds_the_player() {
 #[test]
 fn a_scripts_keys_are_by_hand_unless_they_are_positionings_own() {
     let script = ManualFacts {
-        script_active: true,
+        script_steers: true,
         focused: false,
         ..KEYS_AT_REST
     };
@@ -970,7 +970,7 @@ fn without_the_keys_only_a_broken_hold_or_a_script_is_by_hand() {
         ..away
     }));
     assert!(manual(ManualFacts {
-        script_active: true,
+        script_steers: true,
         ..away
     }));
 }

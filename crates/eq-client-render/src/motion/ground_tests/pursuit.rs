@@ -166,9 +166,22 @@ fn pursuit_6716_real_script_and_manual_look_yield_then_release() {
         for script in [false, true] {
             let mut scene = pursuit(known, true);
             if script {
-                scene
+                // A script that steers, here by holding the player's facing,
+                // owns the move as the player's own input does.
+                let heading = scene
                     .app
-                    .insert_resource(crate::script::Script::new(Vec::new()).paused());
+                    .world()
+                    .resource::<crate::online::OnlineState>()
+                    .world()
+                    .player()
+                    .unwrap()
+                    .position
+                    .heading;
+                scene.app.insert_resource(
+                    crate::script::Script::new(Vec::new())
+                        .paused()
+                        .holding_for_test(Vec::new(), Some(heading)),
+                );
             } else {
                 scene.app.insert_resource(crate::camera::MouseLook {
                     held: true,
@@ -188,6 +201,20 @@ fn pursuit_6716_real_script_and_manual_look_yield_then_release() {
             let (decisions, proposals, travel) = observe(&mut scene, 90);
             assert!(decisions > 0 && proposals > 0 && travel > 1.);
         }
+    }
+}
+
+#[test]
+fn pursuit_6716_a_script_that_only_runs_keeps_pursuing() {
+    // A run that holds no key, facing, route or look leaves positioning be,
+    // as a player who holds nothing does (review doc issue 16).
+    for known in [false, true] {
+        let mut scene = pursuit(known, true);
+        scene
+            .app
+            .insert_resource(crate::script::Script::new(Vec::new()).paused());
+        let (decisions, proposals, travel) = observe(&mut scene, 90);
+        assert!(decisions > 0 && proposals > 0 && travel > 1.);
     }
 }
 

@@ -99,6 +99,7 @@ fn key_facts(keys: &crate::keys::Keys, navigation: &crate::navigation::Navigatio
         script_walk: keys.script_walk_available(),
         script_routing: keys.script_routing(),
         script_active: keys.script_active(),
+        script_steers: keys.script_steers(),
         script_orbit_keys: keys.script_orbit_keys(),
         scripted_facing: keys.scripted_facing(),
         scripted_guidance: keys.scripted_guidance(),

@@ -568,8 +568,11 @@ pub const fn breaks_hold(autorun: bool, focused: bool, stepping: bool) -> bool {
 pub struct ManualFacts {
     /// This frame's input took melee positioning's hold ([`breaks_hold`]).
     pub broke_hold: bool,
-    /// A script holds movement keys.
-    pub script_active: bool,
+    /// A running script steers: it holds a movement or turn key, faces the
+    /// player, walks a route or holds a look. A script that only runs, as
+    /// one that attacks and waits, leaves positioning alone, as a player
+    /// who holds nothing does.
+    pub script_steers: bool,
     /// The script's keys are only those melee positioning reads as its own.
     pub script_orbit_keys: bool,
     /// Melee positioning holds the player's place.
@@ -613,7 +616,7 @@ pub const fn manual(facts: ManualFacts) -> bool {
         && (facts.look_held || facts.aiming || facts.mouse_turning || facts.heading_off);
     let free_keys = !facts.orbiting && (facts.requested || facts.released_turn);
     facts.broke_hold
-        || facts.script_active && !(facts.orbiting && facts.script_orbit_keys)
+        || facts.script_steers && !(facts.orbiting && facts.script_orbit_keys)
         || facts.focused
             && (free_keys || facts.stance_key || mouse || facts.walk_pressed || facts.script_faces)
 }

@@ -553,7 +553,13 @@ fn melee_manual_movement_rmb_scripts_and_capability_loss_keep_normal_input() {
                 });
             }
             2 => {
-                app.insert_resource(crate::script::Script::new(Vec::new()).paused());
+                // A script that steers, holding the player's facing. One
+                // that only runs leaves positioning be.
+                app.insert_resource(
+                    crate::script::Script::new(Vec::new())
+                        .paused()
+                        .holding_for_test(Vec::new(), Some(0.)),
+                );
             }
             3 => {
                 let mut online = world(30.);

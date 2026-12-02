@@ -198,9 +198,22 @@ fn pursuit_6716_background_typing_question_cast_stun_and_script_gates_remain() {
                 })],
             ),
             _ => {
-                scene
+                // A script that steers, holding the player's facing; one
+                // that only runs leaves positioning be.
+                let heading = scene
                     .app
-                    .insert_resource(crate::script::Script::new(Vec::new()).paused());
+                    .world()
+                    .resource::<online::OnlineState>()
+                    .world()
+                    .player()
+                    .unwrap()
+                    .position
+                    .heading;
+                scene.app.insert_resource(
+                    crate::script::Script::new(Vec::new())
+                        .paused()
+                        .holding_for_test(Vec::new(), Some(heading)),
+                );
             }
         }
         let (decisions, proposals, travel) = observe(&mut scene, 90);
