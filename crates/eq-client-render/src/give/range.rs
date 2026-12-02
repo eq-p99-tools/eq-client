@@ -46,7 +46,7 @@ fn beyond(own: WorldPosition, partner: WorldPosition, height: f32) -> bool {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters.
 pub(crate) fn close_distant(
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     settings: Res<ViewerSettings>,
     models: Query<&Model>,
     mut range: Local<Range>,
