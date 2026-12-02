@@ -605,6 +605,38 @@ fn a_hotbuttons_camp_and_group_kinds_send_what_their_buttons_send() {
 }
 
 #[test]
+fn keep_camping_when_hit_hotbutton_starts_the_normal_countdown_seated() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    app.init_resource::<crate::options::OptionsState>();
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::KeepCampingWhenHit, true);
+    app.world_mut().resource_mut::<hotbar::Bindings>().0[0] = Some(hotbar::Action::Camp);
+    tap(&mut app, KeyCode::Digit1);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                posture: eq_client_core::Posture::Sitting,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Leave(Stamped {
+            command: LeaveCommand::CampKeepingSeat,
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn opted_in_camp_hotbutton_sends_no_sit_and_flight_duck_sends_no_posture() {
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     let mut app = bar_app(tx);
