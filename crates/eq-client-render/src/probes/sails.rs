@@ -152,6 +152,41 @@ fn trace_grounded_steps_aft_through_the_reported_stall() {
         (end - start).dot(aft),
         (other - start).dot(aft)
     );
+    assert_eq!(world.ground_spawn(end, 0.01, 0.05), Some(96));
+    assert_eq!(world.ground_spawn(other, 0.01, 0.05), Some(96));
+
+    // Sample the independent posture gate at the same deck positions, even
+    // beyond the point where the ordinary body stride stops. These are
+    // disposable geometry probes, without sending a move or changing posture.
+    let client = InstalledClient::Titanium;
+    let stand = HUMAN.feet_offset;
+    let probe = eq_client_movement::stance::headroom_dimensions(client, stand);
+    for ducked in [false, true] {
+        let mut feet = start;
+        let mut refusal = None;
+        for _ in 0..32 {
+            let next = feet + aft * 0.64;
+            let (id, height) = world.spawn_floor(next, 0.5, 0.5).expect("aft deck");
+            assert_eq!(id, 96);
+            let next = next.with_y(height);
+            refusal = eq_client_movement::headroom::refused_probe(
+                client,
+                &world,
+                (&HUMAN, stand),
+                (feet, next),
+                (ducked, false),
+                (probe, 0.0, 0.05),
+            );
+            if refusal.is_some() {
+                break;
+            }
+            feet = next;
+        }
+        println!(
+            "aft ducked={ducked} last_clear={:?} first_refusal={refusal:?}",
+            eq_client_core::axes::to_world(feet)
+        );
+    }
 }
 
 #[test]
