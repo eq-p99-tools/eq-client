@@ -675,6 +675,7 @@ impl ChatState {
             // Cleared: asks made in the session.
             script_requests,
             requested_target,
+            find_asked,
             zone_who,
             asked,
             guild_asked,
@@ -746,6 +747,7 @@ impl ChatState {
         // A held line was the ended session's.
         *paced = None;
         *requested_target = None;
+        *find_asked = None;
         *zone_who = None;
         *asked = None;
         *guild_asked = None;
