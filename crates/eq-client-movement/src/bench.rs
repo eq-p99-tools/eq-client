@@ -252,10 +252,10 @@ impl Bench {
             for reply in &changes.replies {
                 match reply {
                     eq_client_core::world::Reply::UnderworldRefused => {
-                        self.controls.underworld_refused()
+                        self.controls.underworld_refused();
                     }
                     eq_client_core::world::Reply::ZoneLineRefused => {
-                        self.controls.crossing_resolved()
+                        self.controls.crossing_resolved();
                     }
                     _ => {}
                 }
