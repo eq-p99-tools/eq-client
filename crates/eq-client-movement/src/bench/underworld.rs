@@ -221,3 +221,122 @@ fn a_fall_cannot_leave_a_region_but_can_continue_after_an_outside_placement() {
         }
     }
 }
+
+fn underworld_check(command: &ClientCommand) -> bool {
+    matches!(
+        command,
+        ClientCommand::Zoning(Stamped {
+            command: ZoningCommand::CheckUnderworld,
+            ..
+        })
+    )
+}
+
+fn answer(event: ZoningAnswer) -> WorldEvent {
+    WorldEvent::ZoningAnswer(Admitted {
+        session_id: super::SESSION,
+        event,
+    })
+}
+
+#[test]
+fn repeated_refusals_allow_ordinary_falls_and_rate_limit_retries() {
+    let start = Vec3::Y * -65.;
+    let mut bench = Bench::new(CollisionWorld::new(floor(-1000.)).unwrap(), start, 0.);
+    bench.controls.vertical.airborne = Some(AirborneController::default());
+    bench.news([header(-50.)]);
+    let span = Duration::from_millis(50);
+    for _ in 0..2 {
+        assert_eq!(
+            bench
+                .frame(span)
+                .iter()
+                .filter(|cmd| underworld_check(cmd))
+                .count(),
+            1
+        );
+        bench.news([answer(ZoningAnswer::UnderworldRefused)]);
+        let before = bench.origin();
+        for _ in 0..19 {
+            let commands = bench.frame(span);
+            assert!(!commands.iter().any(underworld_check));
+            for request in commands.into_iter().filter_map(moved) {
+                bench.accept(&request);
+            }
+        }
+        assert!(bench.origin().y < before.y);
+    }
+    // The same crossing can recover when the worker's missing input arrives.
+    assert!(bench.frame(span).iter().any(underworld_check));
+    let from = bench.world.player().unwrap().position;
+    let landing = WorldPosition {
+        x: 1.,
+        y: 2.,
+        z: 33.,
+        ..from
+    };
+    bench.news([answer(ZoningAnswer::UnderworldReturn {
+        spawn_id: super::PLAYER,
+        from,
+        landing,
+    })]);
+    assert_eq!(bench.world.player().unwrap().position, landing);
+    assert!(bench.controls.sample.pending.is_none());
+    assert!(!bench.frame(span).iter().any(underworld_check));
+}
+
+#[test]
+fn missing_scale_waits_for_a_complete_header_then_a_new_threshold_rearms_early() {
+    let mut bench = Bench::new(
+        CollisionWorld::new(floor(-1000.)).unwrap(),
+        Vec3::Y * -65.,
+        0.,
+    );
+    let WorldEvent::ZoneDescription(mut incomplete) = header(-50.) else {
+        unreachable!()
+    };
+    incomplete.classic_model_scale_flag = None;
+    bench.news([WorldEvent::ZoneDescription(incomplete)]);
+    let span = Duration::from_millis(50);
+    for _ in 0..40 {
+        let commands = bench.frame(span);
+        assert!(!commands.iter().any(underworld_check));
+        for request in commands.into_iter().filter_map(moved) {
+            bench.accept(&request);
+        }
+    }
+    bench.news([header(-50.)]);
+    assert!(bench.frame(span).iter().any(underworld_check));
+    // A refusal from an ordinary crossing cannot clear the pending underworld check.
+    bench.news([answer(ZoningAnswer::LineRejected {
+        reason: "unavailable".into(),
+    })]);
+    assert!(
+        bench
+            .controls
+            .sample
+            .pending
+            .is_some_and(|p| p.kind == crate::PendingKind::Underworld)
+    );
+    bench.news([answer(ZoningAnswer::UnderworldRefused), header(-51.)]);
+    assert!(bench.frame(span).iter().any(underworld_check));
+    bench.news([answer(ZoningAnswer::UnderworldRefused)]);
+    // A delayed or duplicate underworld refusal cannot finish a zone line crossing.
+    bench.controls.wait_for(
+        Some(super::SESSION),
+        bench.now,
+        crate::PendingKind::Crossing,
+    );
+    bench.news([answer(ZoningAnswer::UnderworldRefused)]);
+    assert!(
+        bench
+            .controls
+            .sample
+            .pending
+            .is_some_and(|p| p.kind == crate::PendingKind::Crossing)
+    );
+    bench.news([answer(ZoningAnswer::LineRejected {
+        reason: "unavailable".into(),
+    })]);
+    assert!(bench.controls.sample.pending.is_none());
+}

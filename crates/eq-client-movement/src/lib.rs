@@ -240,6 +240,8 @@ pub struct TurnControls {
 /// Jumping, falling and headroom.
 #[derive(Default)]
 pub struct VerticalControls {
+    /// The latest underworld check, retained across frames for refusal back-off.
+    pub underworld_check: Option<place::UnderworldCheck>,
     /// A safe-point placement awaiting its first floor query in the installed scene.
     pub underworld_floor: Option<eq_client_core::WorldPosition>,
     /// Vertical momentum, present only when the session accepts falls; without it,
@@ -478,6 +480,8 @@ pub enum PendingKind {
     Move,
     /// A zone line crossing.
     Crossing,
+    /// A local-player underworld check.
+    Underworld,
 }
 
 /// A sample sent and not yet answered.
@@ -2069,6 +2073,21 @@ impl Controls {
             .pending
             .is_some_and(|pending| pending.kind == PendingKind::Crossing)
         {
+            self.finish();
+        }
+    }
+
+    /// Resume ordinary movement after the worker refuses an underworld check.
+    pub fn underworld_refused(&mut self) {
+        if self
+            .sample
+            .pending
+            .is_some_and(|pending| pending.kind == PendingKind::Underworld)
+        {
+            let now = self.now();
+            if let Some(check) = self.vertical.underworld_check.as_mut() {
+                check.refused = Some(now);
+            }
             self.finish();
         }
     }

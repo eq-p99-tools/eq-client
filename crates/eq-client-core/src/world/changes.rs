@@ -100,6 +100,8 @@ pub enum Reply {
     },
     /// A zone line could not be crossed; the move that asked is over.
     ZoneLineRefused,
+    /// The worker declined the local player's underworld check.
+    UnderworldRefused,
 }
 
 /// What an update changed that a front end must redo.

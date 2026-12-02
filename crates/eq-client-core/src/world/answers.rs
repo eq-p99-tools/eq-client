@@ -968,7 +968,7 @@ impl ClientWorld {
             } => {
                 self.underworld_return(*spawn_id, *from, *landing, now, news);
             }
-            ZoningAnswer::UnderworldRefused => news.replies.push(Reply::ZoneLineRefused),
+            ZoningAnswer::UnderworldRefused => news.replies.push(Reply::UnderworldRefused),
             ZoningAnswer::DeathBind => {
                 if self.dying.dead() {
                     return;

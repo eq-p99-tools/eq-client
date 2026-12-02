@@ -680,6 +680,7 @@ impl Panels<'_> {
                 Reply::LootReceived { place } => self.trade.received(*place),
                 // A crossing without a transfer releases the movement hold.
                 Reply::ZoneLineRefused => self.motion.crossing_resolved(),
+                Reply::UnderworldRefused => self.motion.underworld_refused(),
                 Reply::MotionRefused { created, reason } => {
                     self.motion.refuse_move(state.world(), *created, reason);
                 }
