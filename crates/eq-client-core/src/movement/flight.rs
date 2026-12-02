@@ -27,7 +27,7 @@ impl CollisionWorld {
         if displacement.length_squared() < 0.000_001 {
             return feet;
         }
-        let collision = self.flight_contact(feet, displacement, height);
+        let collision = self.flight_contact(feet, displacement, height, None);
         self.observe_sweep(&collision);
         let (hit, slope) = match collision {
             Ok(Some(contact)) => contact,
@@ -41,16 +41,22 @@ impl CollisionWorld {
         // Spend only the remaining travel on the rising face. A separate
         // sweep still clips that motion against ceilings and other solids.
         let along = remaining - normal * remaining.dot(normal);
-        if displacement.y < 0.0
-            || along.y <= 0.0
-            || along.y <= remaining.y
-            || along.length_squared() < 1e-6
-        {
+        let follows_face = if normal.y < 0.0 {
+            // Already embedded under an incline: a level retreat may retrace
+            // the face without cutting farther through it.
+            displacement.y == 0.0 && along.y < 0.0
+        } else {
+            displacement.y >= 0.0 && along.y > remaining.y
+        };
+        if !follows_face || along.length_squared() < 1e-6 {
             return contact;
         }
-        match self.flight_sweep(contact, along, height) {
+        let retreat_plane = (normal.y < 0.0).then_some(normal);
+        let sweep = self.flight_contact(contact, along, height, retreat_plane);
+        self.observe_sweep(&sweep);
+        match sweep {
             Ok(None) => contact + along,
-            Ok(Some(next)) => contact + along * clear_fraction(&next, along),
+            Ok(Some((next, _))) => contact + along * clear_fraction(&next, along),
             Err(_) => contact,
         }
     }
@@ -65,7 +71,7 @@ impl CollisionWorld {
         height: f32,
     ) -> Result<Option<ShapeCastHit>, Unsupported> {
         let result = self
-            .flight_contact(feet, delta, height)
+            .flight_contact(feet, delta, height, None)
             .map(|contact| contact.map(|(hit, _)| hit));
         self.observe_sweep(&result);
         result
@@ -76,6 +82,7 @@ impl CollisionWorld {
         feet: Vec3,
         delta: Vec3,
         height: f32,
+        retreat_plane: Option<Vec3>,
     ) -> Result<Option<(ShapeCastHit, Option<Vec3>)>, Unsupported> {
         let (pose, capsule) = body(feet - Vec3::Y * LIFT, height);
         let bounds = capsule.compute_aabb(&pose);
@@ -103,6 +110,11 @@ impl CollisionWorld {
                 },
                 |index, best| {
                     let triangle = mesh.mesh.triangle(index).transformed(&mesh.pose);
+                    if let Some(plane) = retreat_plane
+                        && retreat_on_existing_face(&triangle, plane, &pose, height, velocity)
+                    {
+                        return None;
+                    }
                     if let Some(mut face) = triangle.normal() {
                         let mut distance = (pose.translation - triangle.a).dot(face);
                         if distance < 0.0 {
@@ -164,19 +176,73 @@ impl CollisionWorld {
             {
                 // An edge of a vertical wall can have an upward capsule normal.
                 // Only an actual walkable triangle face can lift a flyer.
-                let slope = mesh
-                    .mesh
-                    .triangle(index)
-                    .transformed(&mesh.pose)
-                    .normal()
-                    .map(|n| if n.y < 0.0 { -n } else { n })
-                    .filter(|n| n.y >= 0.7 && n.dot(hit.normal2) > 0.999)
-                    .map(|n| Vec3::from_array(n.to_array()));
+                let triangle = mesh.mesh.triangle(index).transformed(&mesh.pose);
+                let slope = flight_face(&triangle, &pose, height, &hit);
                 nearest = Some((hit, slope));
             }
         }
         Ok(nearest)
     }
+}
+
+fn flight_face(triangle: &Triangle, pose: &Pose, height: f32, hit: &ShapeCastHit) -> Option<Vec3> {
+    let face = triangle.normal()?;
+    let normal = if face.dot(hit.normal2) < 0.0 {
+        -face
+    } else {
+        face
+    };
+    if normal.y.abs() < 0.7 || normal.dot(hit.normal2) <= 0.999 {
+        return None;
+    }
+    if normal.y < 0.0 {
+        let extent = CAPSULE_RADIUS + (height * 0.5 - CAPSULE_RADIUS) * normal.y.abs();
+        let distance = (pose.translation - triangle.a).dot(normal);
+        if hit.time_of_impact != 0.0 || distance < 0.0 || distance >= extent - SKIN {
+            return None;
+        }
+    }
+    Some(Vec3::from_array(normal.to_array()))
+}
+
+/// An initially embedded flight retreat can run along a split sloping face.
+/// Check the finite triangle, including the seam, before retiring its contact.
+fn retreat_on_existing_face(
+    triangle: &Triangle,
+    slide: Vec3,
+    pose: &Pose,
+    height: f32,
+    velocity: Vector,
+) -> bool {
+    let Some(face) = triangle.normal() else {
+        return false;
+    };
+    let slide = Vector::from_array(slide.to_array());
+    if face.y.abs() < 0.7 || face.dot(slide).abs() < 0.999 {
+        return false;
+    }
+    let b = (triangle.b - triangle.a).dot(slide);
+    let c = (triangle.c - triangle.a).dot(slide);
+    if b.max(c).max(0.0) - b.min(c).min(0.0) > SKIN {
+        return false;
+    }
+    let distance = (pose.translation - triangle.a).dot(face);
+    let end = distance + velocity.dot(face);
+    if distance * end < 0.0 || (end - distance).abs() > SKIN {
+        return false;
+    }
+    let dy = -distance / face.y;
+    if dy.abs() >= height * 0.5 - CAPSULE_RADIUS {
+        return false;
+    }
+    let centered = Triangle::new(
+        triangle.a - pose.translation,
+        triangle.b - pose.translation,
+        triangle.c - pose.translation,
+    );
+    let spine_hit = Vector::Y * dy;
+    let projected = centered.project_local_point(spine_hit, false);
+    projected.point.distance(spine_hit) <= height * f32::EPSILON * 4.0
 }
 
 fn clear_fraction(hit: &ShapeCastHit, delta: Vec3) -> f32 {
@@ -361,6 +427,48 @@ mod tests {
             } else {
                 assert!(feet.x < 1. && feet.y.abs() < 0.001, "{feet:?}");
             }
+        }
+    }
+
+    #[test]
+    fn flight_can_retreat_along_an_overlapping_incline_but_stops_at_a_new_ceiling() {
+        let incline = CollisionWorld::new([
+            [[-10., -1., -10.], [10., 9., 10.], [10., 9., -10.]],
+            [[-10., -1., -10.], [-10., -1., 10.], [10., 9., 10.]],
+        ])
+        .unwrap();
+        let reverse = Vec3::NEG_X * 1.28;
+        let embedded = incline.fly_step(Vec3::ZERO, reverse, 6.0);
+        assert!(embedded.x < -0.5 && embedded.y < 0.0, "{embedded:?}");
+        assert!(embedded.length() <= reverse.length());
+
+        let clear = Vec3::new(0., -2.5, 0.);
+        let clipped = incline.fly_step(clear, reverse * 3.0, 6.0);
+        assert!((clipped.y - clear.y).abs() < 0.001 && clipped.x > reverse.x * 3.0);
+    }
+
+    #[test]
+    fn an_embedded_flyer_retracing_an_incline_still_stops_at_a_wall_or_floor() {
+        let incline = [
+            [[-10., -1., -10.], [10., 9., 10.], [10., 9., -10.]],
+            [[-10., -1., -10.], [-10., -1., 10.], [10., 9., 10.]],
+        ];
+        let wall = [
+            [[-1.25, -10., -10.], [-1.25, 10., 10.], [-1.25, 10., -10.]],
+            [[-1.25, -10., -10.], [-1.25, -10., 10.], [-1.25, 10., 10.]],
+        ];
+        let floor = [
+            [[-10., -0.45, -10.], [10., -0.45, 10.], [10., -0.45, -10.]],
+            [[-10., -0.45, -10.], [-10., -0.45, 10.], [10., -0.45, 10.]],
+        ];
+        for obstacle in [wall, floor] {
+            let scene = CollisionWorld::new(incline.into_iter().chain(obstacle)).unwrap();
+            let mut feet = Vec3::ZERO;
+            for _ in 0..12 {
+                feet = scene.fly_step(feet, Vec3::NEG_X * 1.28, 6.0);
+            }
+            assert!(feet.x < -0.3 && feet.x >= -0.95, "{feet:?}");
+            assert!(feet.y > -0.46, "{feet:?}");
         }
     }
 
