@@ -59,6 +59,7 @@ impl Search {
 }
 
 #[derive(Component)]
+#[require(crate::inventory::cursor::TextCursor)]
 pub(crate) struct Field;
 #[derive(Component)]
 pub(crate) struct Clear;

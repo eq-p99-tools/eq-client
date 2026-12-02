@@ -110,6 +110,13 @@ pub(super) fn route(
         _ if !keys.escape_free() => Escape::Unused,
         _ if inventory.action_under_way() => Escape::Inventory,
         _ => match frontmost(&stack, &frames) {
+            // A pending corpse request has no Loot frame yet. Cancel it
+            // without sending a response to an unrelated server dialog.
+            Some(WindowId::ServerDialog)
+                if online.world().loot().is_some_and(|loot| !loot.granted) =>
+            {
+                Escape::Close(WindowId::Loot)
+            }
             Some(id) => Escape::Close(id),
             // An opening corpse has no frame until the server grants it.
             // Escape can still cancel that request before clearing the target.
@@ -134,8 +141,8 @@ pub(super) fn route(
     };
 }
 
-/// The frontmost open window that Escape closes: a popup first, as it draws
-/// above the rest, then the floating windows from the front.
+/// Resolve the server dialog's fixed layer before the movable inspectors
+/// and floating windows underneath it.
 fn frontmost(stack: &Stack, frames: &Frames) -> Option<WindowId> {
     let open = |id: &WindowId| {
         id.describe().closes_on_escape
@@ -143,6 +150,9 @@ fn frontmost(stack: &Stack, frames: &Frames) -> Option<WindowId> {
                 .iter()
                 .any(|(frame, node)| frame == id && node.display != Display::None)
     };
+    if open(&WindowId::ServerDialog) {
+        return Some(WindowId::ServerDialog);
+    }
     let popups = stack
         .front_to_back()
         .filter(|id| id.describe().layer == super::windows::Layer::Popup);
@@ -217,7 +227,9 @@ mod tests {
         let mut app = app();
         window(&mut app, WindowId::Item);
         window(&mut app, WindowId::PlayerInspection);
-        window(&mut app, WindowId::ServerDialog);
+        let dialog = window(&mut app, WindowId::ServerDialog);
+        assert_eq!(press(&mut app), Escape::Close(WindowId::ServerDialog));
+        app.world_mut().get_mut::<Node>(dialog).unwrap().display = Display::None;
         for id in [WindowId::PlayerInspection, WindowId::Item] {
             app.world_mut().resource_mut::<Stack>().raise(id);
             assert_eq!(press(&mut app), Escape::Close(id));

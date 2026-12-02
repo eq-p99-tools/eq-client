@@ -70,8 +70,13 @@ pub(crate) struct CursorWindow<'w, 's> {
         With<PrimaryWindow>,
     >,
     last: Option<Res<'w, crate::script::pointer::LastPointer>>,
-    arrow: Option<Res<'w, crate::script::pointer::SkinArrow>>,
+    skin: Option<Res<'w, crate::script::pointer::SkinCursors>>,
+    editors: Query<'w, 's, &'static Interaction, With<TextCursor>>,
 }
+
+/// An editable hit surface which shows the skin's insertion cursor.
+#[derive(Component, Default)]
+pub(crate) struct TextCursor;
 
 /// Follows the pointer using confirmed/predicted inventory state, never a
 /// selected slot; while a script runs, it follows the script pointer.
@@ -157,12 +162,29 @@ pub(crate) fn update(
     let carried = !state.cursor_drop_hidden(online.world())
         && (item.is_some() || coins.is_some() || spell.is_some() || hotkey.is_some());
     if let Some((entity, win, current)) = primary {
-        let icon = (!carried && win.focused)
-            .then(|| drag.resize_cursor())
-            .flatten()
-            .map(bevy::window::CursorIcon::System)
-            .or_else(|| window.arrow.as_ref()?.native_icon())
-            .unwrap_or_default();
+        let icon = if win.focused {
+            use bevy::window::SystemCursorIcon;
+            let shape = if carried {
+                SystemCursorIcon::Default
+            } else if let Some(shape) = drag.cursor {
+                shape
+            } else if window
+                .editors
+                .iter()
+                .any(|hover| *hover != Interaction::None)
+            {
+                SystemCursorIcon::Text
+            } else {
+                SystemCursorIcon::Default
+            };
+            window
+                .skin
+                .as_ref()
+                .and_then(|skin| skin.native_icon(shape))
+                .unwrap_or(bevy::window::CursorIcon::System(shape))
+        } else {
+            bevy::window::CursorIcon::default()
+        };
         if current != Some(&icon) {
             commands.entity(entity).insert(icon);
         }
@@ -497,7 +519,7 @@ mod tests {
     #[test]
     fn focus_loss_parks_the_arrow_and_item_through_mouse_exit_and_refocus() {
         use crate::script::pointer::{self, LastPointer, PointerArt};
-        use bevy::window::{CursorMoved, WindowEvent, WindowFocused};
+        use bevy::window::{CursorLeft, CursorMoved, WindowEvent, WindowFocused};
         let mut app = crate::testing::app();
         app.init_resource::<LastPointer>()
             .add_message::<WindowEvent>()
@@ -557,6 +579,11 @@ mod tests {
             })
         };
         app.world_mut().write_message(moved(110., 80.));
+        app.world_mut()
+            .write_message(WindowEvent::CursorLeft(CursorLeft { window }));
+        position(&mut app, true, None);
+        app.update();
+        // Focus changes a frame after the last in-window movement and exit.
         app.world_mut()
             .write_message(WindowEvent::WindowFocused(WindowFocused {
                 window,

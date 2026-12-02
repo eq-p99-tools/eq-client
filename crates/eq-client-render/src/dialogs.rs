@@ -98,10 +98,18 @@ pub(super) fn buttons(
     outbox: ResMut<Outbox>,
     mut chat: ResMut<crate::chat::ChatState>,
     dialogs: Clicks<DialogButton>,
+    (escape, dialog_buttons): (Res<crate::escape::Escape>, Query<&DialogButton>),
     inspect_buttons: Clicks<InspectButton>,
     real: crate::real_clock::RealClock,
 ) {
-    if let Some(button) = dialogs.iter().next() {
+    let button = if *escape == crate::escape::Escape::Close(WindowId::ServerDialog) {
+        dialog_buttons
+            .iter()
+            .find(|button| button.action == PopupAction::Dismiss)
+    } else {
+        dialogs.iter().next()
+    };
+    if let Some(button) = button {
         if let Err(reason) = respond(
             online.world(),
             &outbox,

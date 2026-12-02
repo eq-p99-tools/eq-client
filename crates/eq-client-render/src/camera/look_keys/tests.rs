@@ -184,6 +184,12 @@ fn titanium_zoom_holds_use_frame_distance_without_the_mouse_wheel_setting() {
     hold(&mut app, Some(KeyCode::Insert), 3);
     assert!((camera(&mut app).radius - (radius - 2.0)).abs() < 0.02);
     hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::Delete), 3);
+    assert!((camera(&mut app).radius - radius).abs() < 0.02);
+    hold(&mut app, None, 1);
+    hold(&mut app, Some(KeyCode::Numpad7), 3);
+    assert!((camera(&mut app).radius - (radius - 2.0)).abs() < 0.02);
+    hold(&mut app, None, 1);
     hold(&mut app, Some(KeyCode::Numpad1), 3);
     assert!((camera(&mut app).radius - radius).abs() < 0.02);
     assert!(!camera(&mut app).is_first_person());

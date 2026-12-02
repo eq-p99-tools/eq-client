@@ -25,6 +25,9 @@ use eq_client_core::{
 };
 use eq_client_core::{exchange::TradeCommand, stamp::Stamp};
 
+mod range;
+pub(crate) use range::close_distant;
+
 /// The give window's Give button.
 #[derive(Component)]
 pub(crate) struct GiveButton;
@@ -293,7 +296,7 @@ impl Plugin for GivePlugin {
             Update,
             (
                 (buttons, inspect_theirs).in_set(crate::Slot::Buttons),
-                window.in_set(crate::Slot::Opening),
+                (close_distant, window).chain().in_set(crate::Slot::Opening),
             ),
         );
     }

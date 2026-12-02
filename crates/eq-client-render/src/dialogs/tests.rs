@@ -258,6 +258,57 @@ fn a_new_item_selection_and_received_detail_each_raise_the_open_item_window() {
 }
 
 #[test]
+fn escape_on_a_received_server_dialog_only_dismisses_the_displayed_offer() {
+    use bevy::ecs::system::RunSystemOnce;
+    use eq_client_core::popups::Popup;
+    let mut app = crate::testing::app();
+    let (queue, received) = std::sync::mpsc::sync_channel(2);
+    app.insert_resource(Outbox::new(Some(queue)))
+        .add_systems(Update, present);
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    crate::online::testing::admit(&mut online, 5, crate::online::testing::player(7));
+    crate::online::testing::news(
+        &mut online,
+        [eq_client_core::WorldEvent::PopupOpened(PopupOffer {
+            session_id: 5,
+            serial: 9,
+            expires_at: None,
+            popup: Popup {
+                title: "Entity Info".into(),
+                text: "Information".into(),
+                buttons: 1,
+                duration: None,
+                popup_id: 10,
+                negative_id: 11,
+            },
+        })],
+    );
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::Escape);
+    app.world_mut()
+        .run_system_once(crate::escape::route)
+        .unwrap();
+    assert_eq!(
+        *app.world().resource::<crate::escape::Escape>(),
+        crate::escape::Escape::Close(WindowId::ServerDialog)
+    );
+    app.world_mut().run_system_once(buttons).unwrap();
+    assert!(matches!(
+        received.try_recv(),
+        Ok(ClientCommand::Answer(Stamped {
+            stamp: Stamp { session_id: 5, .. },
+            command: AnswerCommand::Popup {
+                serial: 9,
+                action: PopupAction::Dismiss
+            }
+        }))
+    ));
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
 fn a_received_popup_presents_colored_grid_cells_and_scoped_controls() {
     use eq_client_core::popups::Popup;
     let mut app = crate::testing::app();

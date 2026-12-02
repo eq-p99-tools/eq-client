@@ -324,6 +324,7 @@ fn field(
         .spawn((
             Button,
             action,
+            crate::inventory::cursor::TextCursor,
             // A box takes the typing as the press begins.
             crate::clicks::OnPress,
             Node {

@@ -359,19 +359,17 @@ pub(super) struct MinimizeLabel(Entity);
 #[derive(Resource, Default)]
 pub(super) struct DragState {
     active: Option<ActiveDrag>,
-    cursor: Option<resize::Edges>,
+    pub(crate) cursor: Option<bevy::window::SystemCursorIcon>,
 }
 
-impl DragState {
-    pub(crate) fn resize_cursor(&self) -> Option<bevy::window::SystemCursorIcon> {
-        use bevy::window::SystemCursorIcon;
-        self.cursor.map(|edges| match (edges.x, edges.y) {
-            (0, _) => SystemCursorIcon::NsResize,
-            (_, 0) => SystemCursorIcon::EwResize,
-            (-1, -1) | (1, 1) => SystemCursorIcon::NwseResize,
-            _ => SystemCursorIcon::NeswResize,
-        })
-    }
+fn drag_cursor(edges: Option<resize::Edges>) -> bevy::window::SystemCursorIcon {
+    use bevy::window::SystemCursorIcon;
+    edges.map_or(SystemCursorIcon::Move, |edges| match (edges.x, edges.y) {
+        (0, _) => SystemCursorIcon::NsResize,
+        (_, 0) => SystemCursorIcon::EwResize,
+        (-1, -1) | (1, 1) => SystemCursorIcon::NwseResize,
+        _ => SystemCursorIcon::NeswResize,
+    })
 }
 
 struct ActiveDrag {
@@ -559,13 +557,14 @@ pub(super) fn input(
             .find(|(interaction, _)| **interaction == Interaction::Hovered)
         && !locked.contains(handle.0)
         && let Ok((_, computed, transform, state)) = frames.get(handle.0)
-        && !state.minimized
-        && state.resize_scope.is_some()
         && let Some(inverse) = transform.try_inverse()
     {
         let local = (inverse.transform_point2(cursor) + computed.size() * 0.5)
             * computed.inverse_scale_factor();
-        drag.cursor = resize::Edges::at(local, computed.size() * computed.inverse_scale_factor());
+        let edges = (!state.minimized && state.resize_scope.is_some())
+            .then(|| resize::Edges::at(local, computed.size() * computed.inverse_scale_factor()))
+            .flatten();
+        drag.cursor = Some(drag_cursor(edges));
     }
     if mouse.just_pressed(MouseButton::Left)
         && !presses.as_ref().is_some_and(|presses| presses.taken())
@@ -674,7 +673,7 @@ pub(super) fn input(
             let room = (window.physical_size().as_vec2() - computed.size()) * active.inverse_scale;
             put(&mut node, &mut frame, position, room);
         }
-        drag.cursor = edges;
+        drag.cursor = Some(drag_cursor(edges));
     } else {
         drag.active = None;
     }

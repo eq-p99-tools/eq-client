@@ -1009,6 +1009,7 @@ pub(super) struct TabLabel(ChatTab, WindowId);
 #[derive(Component)]
 pub(super) struct Latest(WindowId);
 #[derive(Component)]
+#[require(crate::inventory::cursor::TextCursor)]
 pub(super) struct InputBox;
 #[derive(Component)]
 pub(super) struct InputLabel;
