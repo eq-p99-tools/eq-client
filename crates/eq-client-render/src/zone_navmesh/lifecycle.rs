@@ -111,3 +111,41 @@ fn failed_task_and_disabled_feature_are_distinct() {
     assert!(state.making.is_none());
     assert_eq!(state.status("zone", Some(6.0))["phase"], "disabled");
 }
+
+#[test]
+fn the_task_splits_and_counts_the_mesh_so_the_frame_only_stores_it() {
+    let loaded = cache::Loaded {
+        mesh: mesh(&floor()),
+        source: cache::Source::Cache,
+        cached: Ok(0),
+    };
+    match finished(
+        "gfaydark",
+        (Instant::now(), 1),
+        Some((loaded, walker_sizes())),
+    ) {
+        Finished::Ready(meshes, summary) => {
+            assert!(meshes.for_height(6.0).is_some());
+            assert_eq!(summary.source, "cache");
+            assert!(summary.polygons > 0 && !summary.incomplete);
+        }
+        Finished::Failed(why) => panic!("{why}"),
+    }
+    assert!(matches!(
+        finished("gfaydark", (Instant::now(), 1), None),
+        Finished::Failed("build failed or was cancelled")
+    ));
+    let empty = cache::Loaded {
+        mesh: mesh(&[]),
+        source: cache::Source::Cache,
+        cached: Ok(0),
+    };
+    assert!(matches!(
+        finished(
+            "gfaydark",
+            (Instant::now(), 1),
+            Some((empty, walker_sizes()))
+        ),
+        Finished::Failed("no walkable polygons")
+    ));
+}
