@@ -1654,7 +1654,10 @@ pub(super) fn drive(
         && keys.background.as_ref().is_none_or(|state| state.busy());
     if script.input_mode == InputMode::Background {
         script.owns_input = !native_busy || script.walking();
-        if !script.owns_input {
+        if script.owns_input {
+            keys.restore(&script.held);
+            keys.restore(&script.latched);
+        } else {
             if script.holding() {
                 script.cancel_press(&mut buttons, &mut commands);
                 script.stop(
@@ -1675,9 +1678,6 @@ pub(super) fn drive(
                 script.progress.phase = Phase::WaitingForInput;
                 return;
             }
-        } else {
-            keys.restore(&script.held);
-            keys.restore(&script.latched);
         }
     }
     if script.current.is_none() {
