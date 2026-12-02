@@ -526,6 +526,9 @@ impl WindowId {
             Self::Bag(slot @ 2000..=2015) => Some(Cow::Owned(format!("BagBank{}", slot - 1999))),
             // Detached chat and world containers keep their own placements.
             Self::ChatGroup(_) | Self::Bag(_) | Self::WorldContainer => None,
+            // Drawn by this client, not the skin, but the official client
+            // keeps its settings under its screen name.
+            Self::CombatAbilities => Some(Cow::Borrowed("CombatAbilityWnd")),
             _ => self.official().map(Cow::Borrowed),
         }
     }
@@ -762,7 +765,12 @@ impl WindowId {
             // the player chooses how many to pick up.
             Self::Quantity => floating("", Placement::TopLeft(300.0, 10.0), false, &[]),
             // Where the skin places it, right of the player and target windows.
-            Self::ActionsWindow => floating("ACTIONS", Placement::TopLeft(516.0, 292.0), true, &[]),
+            // Its Show is kept, and it starts shown (eqgame.exe 0x5a3670,
+            // mask 0xffffffff).
+            Self::ActionsWindow => Description {
+                keeps_show: true,
+                ..floating("ACTIONS", Placement::TopLeft(516.0, 292.0), true, &[])
+            },
             // Where the skin places it, right of the hotbar. Its key shows it
             // and closes it whether or not there is a pet (eqgame.exe
             // 0x4619cd, key command 0xa8); a pet's arrival and loss open and
@@ -784,7 +792,11 @@ impl WindowId {
             // close it, as the official client's notes on raids say
             // (`raidsdoc.txt`), and an invitation opens it (inferred: the
             // installed line for one points the player to its Accept button).
-            Self::Raid => floating("RAID", Placement::TopLeft(100.0, 78.0), true, &[]),
+            // Its Show is kept; it starts hidden (mask 0xfffffdff).
+            Self::Raid => Description {
+                keeps_show: true,
+                ..floating("RAID", Placement::TopLeft(100.0, 78.0), true, &[])
+            },
             Self::Guild => floating("GUILD", Placement::TopLeft(100.0, 80.0), true, &[]),
             // Where the skin places it; Alt+O opens and closes it, as in the
             // official client.
@@ -836,8 +848,10 @@ impl WindowId {
                 opening: Opening::Own,
                 ..floating("Leadership", Placement::TopLeft(300.0, 160.0), true, &[])
             },
+            // Its Show is kept; it starts hidden (mask 0xfffffdff).
             Self::CombatAbilities => Description {
                 opening: Opening::Own,
+                keeps_show: true,
                 ..floating(
                     "COMBAT ABILITIES",
                     Placement::TopLeft(740.0, 292.0),
@@ -886,7 +900,11 @@ impl WindowId {
             Self::Feedback => floating("", Placement::TopLeft(50.0, 50.0), false, &[]),
             Self::Book => floating("", Placement::TopLeft(120.0, 20.0), false, &[]),
             // Where the skin places it (EQUI_MapViewWnd.xml).
-            Self::Map => floating("MAP", Placement::TopLeft(100.0, 80.0), true, &["MAP"]),
+            // Its Show is kept; it starts hidden (mask 0xfffffdff).
+            Self::Map => Description {
+                keeps_show: true,
+                ..floating("MAP", Placement::TopLeft(100.0, 80.0), true, &["MAP"])
+            },
             // Where the skin places its container window (EQUI_Container.xml).
             Self::WorldContainer => floating("", Placement::TopLeft(350.0, 100.0), false, &[]),
             Self::Item => Description {

@@ -81,7 +81,8 @@ impl Default for Shown {
     /// The effects window starts open, as in the official client, and the
     /// hotbar and spell gems are always open. The group window starts open
     /// too: the official client builds it shown (eqgame.exe 0x50c35a) and
-    /// shows it again from its saved open state (0x43ba81).
+    /// shows it again from its saved open state (0x43ba81). So does the
+    /// Actions window, whose constructor asks to be shown (0x5a3670).
     fn default() -> Self {
         Self {
             open: [
@@ -89,6 +90,7 @@ impl Default for Shown {
                 WindowId::Target,
                 WindowId::Effects,
                 WindowId::Group,
+                WindowId::ActionsWindow,
                 WindowId::Spells,
                 WindowId::Actions,
             ]

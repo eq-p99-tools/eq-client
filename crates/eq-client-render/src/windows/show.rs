@@ -224,8 +224,12 @@ mod tests {
                 WindowId::Actions,
                 WindowId::Effects,
                 WindowId::ShortEffects,
+                WindowId::ActionsWindow,
                 WindowId::PetInfo,
                 WindowId::Group,
+                WindowId::Raid,
+                WindowId::CombatAbilities,
+                WindowId::Map,
             ]
         );
     }
@@ -235,8 +239,16 @@ mod tests {
         let directory = Directory::new();
         let mut app = app(&directory);
         play(&mut app, 1, "First");
+        // The pet, raid, map and combat abilities windows start hidden, as
+        // the official client builds them; the rest start shown.
+        let hidden = [
+            WindowId::PetInfo,
+            WindowId::Raid,
+            WindowId::CombatAbilities,
+            WindowId::Map,
+        ];
         for id in kept() {
-            assert_eq!(chosen(&app, id), id != WindowId::PetInfo, "{id:?}");
+            assert_eq!(chosen(&app, id), !hidden.contains(&id), "{id:?}");
         }
         // Nothing is written until the player changes a window.
         assert_eq!(directory.files(), 0);
@@ -282,10 +294,21 @@ mod tests {
             ("petinfowindow".into(), true),
             ("InventoryWindow".into(), false),
             ("NoSuchWindow".into(), true),
+            ("RaidWindow".into(), true),
+            ("MapViewWnd".into(), true),
+            ("CombatAbilityWnd".into(), true),
+            ("ActionsWindow".into(), false),
         ]);
         assert_eq!(
             saved,
-            BTreeMap::from([(WindowId::PetInfo, true), (WindowId::Group, false)])
+            BTreeMap::from([
+                (WindowId::ActionsWindow, false),
+                (WindowId::PetInfo, true),
+                (WindowId::Group, false),
+                (WindowId::Raid, true),
+                (WindowId::CombatAbilities, true),
+                (WindowId::Map, true),
+            ])
         );
     }
 
