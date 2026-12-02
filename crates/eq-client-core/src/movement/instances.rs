@@ -112,9 +112,9 @@ impl<'a> Surface<'a> {
         if normal.y == 0. {
             return None;
         }
-        let x = f64::from(ray.origin.x);
-        let z = f64::from(ray.origin.z);
-        Some((a.y - ((x - a.x) * normal.x + (z - a.z) * normal.z) / normal.y) as f32)
+        let delta_x = f64::from(ray.origin.x) - a.x;
+        let delta_z = f64::from(ray.origin.z) - a.z;
+        Some((a.y - (delta_x * normal.x + delta_z * normal.z) / normal.y) as f32)
     }
 
     fn floor_face(self, ray: &Ray, reach: f32) -> Option<(u32, f32)> {

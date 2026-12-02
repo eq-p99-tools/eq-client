@@ -249,7 +249,7 @@ impl CollisionWorld {
                 point,
                 super::SUPPORT_UP,
                 super::SUPPORT_DOWN,
-                |surface, ray, reach| surface.resting_floor(ray, reach),
+                super::Surface::resting_floor,
             )
         })
     }

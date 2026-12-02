@@ -719,12 +719,12 @@ impl CollisionWorld {
         })
     }
 
-    fn solid_ground_using(
-        &self,
+    fn solid_ground_using<'world>(
+        &'world self,
         position: Vec3,
         step_up: f32,
         drop: f32,
-        height: impl Fn(Surface<'_>, &Ray, f32) -> Option<f32>,
+        height: impl Fn(Surface<'world>, &Ray, f32) -> Option<f32>,
     ) -> Option<f32> {
         // Both window edges are inclusive: the ray starts a hair above the top one,
         // since a ray starting on a surface can miss it, and runs a hair past the
