@@ -221,6 +221,58 @@ fn consecutive_scripted_window_clicks_reopen_the_menu_after_the_previous_release
 }
 
 #[test]
+fn the_combat_abilities_script_key_toggles_the_real_window_without_the_menu() {
+    let (mut app, primary, _) = scripted_menu();
+    app.add_systems(
+        Update,
+        crate::combat_abilities::window
+            .after(super::super::stack::toggle)
+            .before(present),
+    );
+    let program = crate::script::Program::parse(
+        "press(\"combat-abilities\")\nwait(500)\npress(\"combat-abilities\")",
+        std::path::Path::new("."),
+    )
+    .unwrap();
+    app.insert_resource(crate::script::Script::from_program(program));
+    app.world_mut().write_message(bevy::window::WindowFocused {
+        window: primary,
+        focused: true,
+    });
+
+    for ms in (0..200).step_by(16) {
+        menu_frame(&mut app, ms);
+    }
+    let window = WindowId::CombatAbilities;
+    assert!(app.world().resource::<Shown>().displayed(window));
+    assert!(!app.world().resource::<Menu>().open);
+    assert_eq!(
+        app.world_mut()
+            .query_filtered::<Entity, With<crate::combat_abilities::AbilitiesFrame>>()
+            .iter(app.world())
+            .count(),
+        1
+    );
+
+    for ms in (200..=800).step_by(16) {
+        menu_frame(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<crate::script::RunStatus>().phase(),
+        crate::script::Phase::Completed
+    );
+    assert!(!app.world().resource::<Shown>().displayed(window));
+    assert!(!app.world().resource::<Menu>().open);
+    assert_eq!(
+        app.world_mut()
+            .query_filtered::<Entity, With<crate::combat_abilities::AbilitiesFrame>>()
+            .iter(app.world())
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn a_scripted_menu_entry_survives_pointer_wait_and_observes_release_before_delivery() {
     let (mut app, window, _) = scripted_menu();
     hand_off_pointer(&mut app, window);

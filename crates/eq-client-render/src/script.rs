@@ -3045,6 +3045,20 @@ pub(super) fn drive(
             }
             return;
         }
+        Step::PressWindow(name) => {
+            let window = super::windows::WindowId::named(name)
+                .filter(|window| window.describe().toggle != super::windows::Toggle::Never);
+            if let Some(window) = window.filter(|_| online.world().in_world()) {
+                chat.toggled = Some(window);
+            } else {
+                script.stop(
+                    &mut keys,
+                    &mut mouse,
+                    "that window shortcut needs a character in the world",
+                );
+                return;
+            }
+        }
         Step::Press(chord) | Step::Hold(chord, _) => {
             for key in chord {
                 keys.press(*key);

@@ -116,6 +116,8 @@ pub enum Step {
     Drag(String, bevy_math::Vec2),
     /// Presses keys together for one frame, modifiers first.
     Press(Vec<KeyCode>),
+    /// Activate a named window shortcut through the shared window toggle.
+    PressWindow(&'static str),
     /// Holds keys together for a bounded duration.
     Hold(Vec<KeyCode>, Duration),
     /// Holds keys across later steps until explicitly released or the run ends.
@@ -878,6 +880,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
                 .ok_or_else(|| format!("no window is named {window}"))?,
             bevy_math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
         ),
+        ("press", [key @ "combat-abilities"]) => Step::PressWindow(window_key(key)?),
         ("press", [keys]) => Step::Press(chord(keys)?),
         ("hold", [keys, duration]) => Step::Hold(chord(keys)?, millis(duration, MAX_HOLD)?),
         ("key_down", [keys]) => Step::KeyDown(chord(keys)?),
