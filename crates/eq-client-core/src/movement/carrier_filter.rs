@@ -68,10 +68,9 @@ fn headroom(surface: Surface<'_>, feet: Vec3, height: f32, feet_offset: f32) -> 
     };
     surface.mesh.bvh().intersect_aabb(&bounds).all(|index| {
         let triangle = surface.mesh.triangle(index);
-        // Use authored facing for this upward query, just as a floor query
-        // keeps the upward-facing side. Drawing both sides of a material
-        // does not make a floor's back face a ceiling (0x101875c0).
-        if triangle.scaled_normal().dot(rise) > 0.0 {
+        // The Titanium upward sweep requires a downward-facing triangle.
+        // A vertical rigging panel has an edge but provides no ceiling.
+        if triangle.scaled_normal().dot(rise) >= 0.0 {
             return true;
         }
         if let Some(mut normal) = triangle.normal() {
