@@ -249,6 +249,17 @@ impl Bench {
                 .world
                 .apply(&WorldUpdate::Game(event), self.now, &NoSpells);
             self.placements.observe(&self.world, &changes);
+            for reply in &changes.replies {
+                match reply {
+                    eq_client_core::world::Reply::UnderworldRefused => {
+                        self.controls.underworld_refused()
+                    }
+                    eq_client_core::world::Reply::ZoneLineRefused => {
+                        self.controls.crossing_resolved()
+                    }
+                    _ => {}
+                }
+            }
             if changes.motion
                 && let Some(grant) = self.world.motion()
             {

@@ -154,6 +154,26 @@ pub(crate) fn place<'a>(
     })
 }
 
+/// Last submitted underworld check. Continued falling alone does not rearm a refusal.
+pub(super) struct UnderworldCheck {
+    lowest: f32,
+    stand: f32,
+    point_revision: u64,
+    pub(super) refused: Option<std::time::Instant>,
+}
+
+impl UnderworldCheck {
+    /// A brief retry interval covers worker state that the client cannot observe.
+    fn cooling_down(&self, lowest: f32, stand: f32, points: u64, now: std::time::Instant) -> bool {
+        self.lowest.to_bits() == lowest.to_bits()
+            && self.stand.to_bits() == stand.to_bits()
+            && self.point_revision == points
+            && self.refused.is_some_and(|refused| {
+                now.saturating_duration_since(refused) < std::time::Duration::from_secs(1)
+            })
+    }
+}
+
 /// Check the last accepted origin before an owner starts its next frame.
 pub(crate) fn underworld(
     reads: &InputReads,
@@ -197,21 +217,53 @@ pub(crate) fn underworld(
             );
         }
     }
-    if player.position.z - stand >= heights.underworld {
+    if world.classic_model_scale_flag().is_none()
+        || !heights.underworld.is_finite()
+        || !stand.is_finite()
+        || stand <= 0.
+        || player.position.z - stand >= heights.underworld
+    {
+        writes.controls.vertical.underworld_check = None;
+        return false;
+    }
+    let point_revision = if world.zone_number() == Some(0x47) {
+        world.zone_line_zones_revision()
+    } else {
+        0
+    };
+    if writes
+        .controls
+        .vertical
+        .underworld_check
+        .as_ref()
+        .is_some_and(|check| {
+            check.cooling_down(heights.underworld, stand, point_revision, settled.now)
+        })
+    {
         return false;
     }
     writes.controls.sample.held = Some(Held::Waiting);
     if writes.controls.sample.pending.is_none() {
+        let mut check = UnderworldCheck {
+            lowest: heights.underworld,
+            stand,
+            point_revision,
+            refused: None,
+        };
         match writes.outbox.post(world, |s| {
             ClientCommand::Zoning(s.on(ZoningCommand::CheckUnderworld))
         }) {
             Ok(()) => {
                 writes
                     .controls
-                    .wait_for(entered.session_id, settled.now, PendingKind::Crossing);
+                    .wait_for(entered.session_id, settled.now, PendingKind::Underworld);
             }
-            Err(reason) => writes.controls.send_failed(reason),
+            Err(reason) => {
+                writes.controls.send_failed(reason);
+                check.refused = Some(settled.now);
+            }
         }
+        writes.controls.vertical.underworld_check = Some(check);
     }
     true
 }
