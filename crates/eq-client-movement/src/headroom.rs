@@ -125,7 +125,7 @@ impl State {
         }
     }
 
-    /// Titanium arms only on a standing refusal with `AllowAutoStand` on.
+    /// Titanium arms only on a standing refusal with `AllowAutoDuck` on.
     /// Mac arms on every headroom refusal, ignoring that option (0x50453a).
     /// `RoF2` provisionally follows Titanium.
     pub fn refused(
@@ -133,7 +133,7 @@ impl State {
         client: InstalledClient,
         world: &ClientWorld,
         posture: Option<PostureState>,
-        allow_auto_stand: bool,
+        posture_option: bool,
         now: Instant,
     ) -> bool {
         let Some((session, player)) = world.session_id().zip(world.player()) else {
@@ -143,7 +143,7 @@ impl State {
         let standing = posture.is_none_or(|posture| posture == PostureState::Standing);
         let arms = match client {
             InstalledClient::EqMac => true,
-            InstalledClient::Titanium | InstalledClient::Rof2 => standing && allow_auto_stand,
+            InstalledClient::Titanium | InstalledClient::Rof2 => standing && posture_option,
         };
         if !arms {
             return false;
