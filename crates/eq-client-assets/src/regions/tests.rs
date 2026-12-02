@@ -172,6 +172,15 @@ fn tree() -> ZoneRegions {
 }
 
 #[test]
+fn movement_region_boundary_uses_the_endpoint_and_allows_zones_without_a_tree() {
+    let mut regions = tree();
+    regions.nodes[0].back = None;
+    assert!(regions.inside([11., 0., 0.]));
+    assert!(!regions.inside([9., 0., 0.]));
+    assert!(ZoneRegions::default().inside([9., 0., 0.]));
+}
+
+#[test]
 fn segment_detects_a_thin_boundary_that_both_endpoints_miss() {
     let regions = ZoneRegions {
         nodes: vec![

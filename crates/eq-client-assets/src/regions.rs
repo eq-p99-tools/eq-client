@@ -542,6 +542,13 @@ impl ZoneRegions {
                 .is_some()
     }
 
+    /// Whether the point resolves to a zone region. Zones with no region tree
+    /// impose no region boundary on movement.
+    #[must_use]
+    pub fn inside(&self, position: [f32; 3]) -> bool {
+        self.nodes.is_empty() || self.region_at(position).is_some()
+    }
+
     /// Whether every positive-length part of the segment resolves to a region.
     #[must_use]
     pub fn segment_known(&self, start: [f32; 3], end: [f32; 3]) -> bool {
