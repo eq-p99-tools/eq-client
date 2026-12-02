@@ -3,6 +3,7 @@
 mod capture;
 mod capture_pixels;
 mod color_field;
+mod hover;
 mod tabbed;
 
 use super::*;
