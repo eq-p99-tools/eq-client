@@ -230,14 +230,22 @@ fn sample(
     }
     // The turn keys ramp up from the frame one is first held, and start
     // over when the way changes or both are let go.
+    // A locked orbit can read an authored turn in the background. The
+    // physical keyboard has already been cleared when it lacks focus.
+    let authored_orbit =
+        locked_camera && settled.melee_available && !keys.script_orbit_keys.is_empty();
     let turn_keys = frame::turn_keys(frame::TurnKeysFacts {
-        focused,
+        focused: focused || authored_orbit,
         lying,
         camera_locked: locked_camera,
         look_held: look.is_some_and(|look| look.held),
     });
     let turning = if turn_keys.read {
-        let held = |act| scripted.contains(act) || keyboard.held(act);
+        let held = |act| {
+            scripted.contains(act)
+                || keyboard.held(act)
+                || (authored_orbit && keys.script_orbit_keys.contains(act))
+        };
         f32::from(held(Act::TurnLeft)) - f32::from(held(Act::TurnRight))
     } else {
         0.0
@@ -290,7 +298,7 @@ fn own(
     // the player, the window's keyboard or not: a background window's keys
     // are let go already, so only a script's are read there.
     let orbit_side = if melee_available {
-        melee::side(ownership_keys, scripted)
+        melee::side(ownership_keys, keys.orbit_input())
     } else {
         0.
     };
@@ -308,7 +316,7 @@ fn own(
     let manual = frame::manual(frame::ManualFacts {
         broke_hold: break_lock,
         script_steers: keys.script_steers(),
-        script_orbit_keys: keys.script_orbit_keys(),
+        script_orbit_keys: !keys.script_orbit_keys.is_empty(),
         orbiting: orbit_active,
         focused,
         requested: (!locked_camera && look_held) || ownership_keys.holding(scripted).requested(),
@@ -369,7 +377,6 @@ fn yield_melee(
         ..
     } = reads;
     let InputWrites { controls, .. } = writes;
-    let scripted = keys.scripted();
     let casting_holds = online.world().casting().holds_actions();
     let question_open = *question;
     // While orbit owns lateral input, a paused cast or modal question must not
@@ -416,7 +423,7 @@ fn yield_melee(
     let melee_free = melee_turn == frame::MeleeTurn::Free;
     let orbit_eligible = orbit_active && melee_free && controls.melee.ready(now);
     let observed_side = if melee_available {
-        melee::side(keyboard, scripted)
+        melee::side(keyboard, keys.orbit_input())
     } else {
         0.
     };
@@ -446,7 +453,11 @@ fn guidance(
     let Own {
         orbit_side, manual, ..
     } = own;
-    let Ready { focused, now, .. } = *settled;
+    let Ready {
+        melee_available,
+        now,
+        ..
+    } = *settled;
     let Ready {
         script_guidance, ..
     } = settled;
@@ -461,7 +472,7 @@ fn guidance(
         .as_ref()
         .map(|(goal, run)| (*goal, key_turn::Source::Script(run.clone())))
         .or_else(|| {
-            if manual || context_holds || !focused || controls.following.is_some() {
+            if manual || context_holds || !melee_available || controls.following.is_some() {
                 return None;
             }
             let player = online.world().player()?;
@@ -572,7 +583,15 @@ fn face(
             player,
             drawn,
         };
-        if let Some(guidance) = guidance.filter(|_| frame::follows_guidance(owner)) {
+        if let Some(guidance) = guidance.filter(|(_, source)| {
+            frame::follows_guidance(frame::TurnOwnerFacts {
+                focused: match source {
+                    key_turn::Source::Melee { .. } => settled.melee_available,
+                    key_turn::Source::Script(_) => focused,
+                },
+                ..owner
+            })
+        }) {
             guided_script_turn = guide(reads, writes, &turning, guidance);
         } else if own {
             turn_by_keys(reads, writes, &turning, &intent);

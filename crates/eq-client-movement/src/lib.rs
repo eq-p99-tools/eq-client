@@ -2609,8 +2609,8 @@ pub struct KeyFacts {
     /// Whether a running script steers the player now: holds a movement or
     /// turn key, faces them, walks a route or holds a look.
     pub script_steers: bool,
-    /// Whether a running script holds keys the melee orbit may read.
-    pub script_orbit_keys: bool,
+    /// A running script's side keys resolved through its current bindings.
+    pub script_orbit_keys: ActSet,
     /// The heading a running script's `face` step turns the player to.
     pub scripted_facing: Option<f32>,
     /// The heading a running script guides toward, with its run's token.
@@ -2663,8 +2663,8 @@ impl KeyFacts {
         self.script_steers
     }
 
-    pub(crate) const fn script_orbit_keys(&self) -> bool {
-        self.script_orbit_keys
+    pub(crate) const fn orbit_input(&self) -> ActSet {
+        self.scripted.with(self.script_orbit_keys)
     }
 
     /// The heading a running script's `face` step turns the player to.

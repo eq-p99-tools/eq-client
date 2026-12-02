@@ -557,13 +557,12 @@ impl Script {
     }
 
     /// Only explicit held-key actions may share the opt-in orbit controller.
-    pub(crate) fn orbit_keys(&self, map: &crate::keys::KeyMap) -> bool {
-        let mut keys = ButtonInput::default();
-        for key in self.held.iter().chain(&self.latched) {
-            keys.press(*key);
-        }
-        let held = map.holding(&keys, &self.acts);
-        matches!(self.progress.phase, Phase::Running | Phase::Following)
+    pub(crate) fn orbit_keys(
+        &self,
+        map: &crate::keys::KeyMap,
+    ) -> eq_client_core::movement::keys::ActSet {
+        use eq_client_core::movement::keys::{Act as Command, ActSet};
+        let eligible = matches!(self.progress.phase, Phase::Running | Phase::Following)
             && self.route.is_none()
             && self.facing.is_none()
             && self.following.is_none()
@@ -579,17 +578,31 @@ impl Script {
                         | Step::Wait(..)
                         | Step::Move(..)
                 )
-            })
-            && [
-                Act::StrafeLeft,
-                Act::StrafeRight,
-                Act::CameraLeft,
-                Act::CameraRight,
-                Act::TurnLeft,
-                Act::TurnRight,
-            ]
-            .into_iter()
-            .any(|act| held.held(act))
+            });
+        if !eligible {
+            return ActSet::NONE;
+        }
+        let mut keys = ButtonInput::default();
+        for key in self.held.iter().chain(&self.latched) {
+            keys.press(*key);
+        }
+        let held = map.holding(&keys, &self.acts);
+        let mut commands = ActSet::NONE;
+        for command in Command::ALL {
+            if !held.held(crate::keys::movement::act(command)) {
+                continue;
+            }
+            match command {
+                Command::StrafeLeft
+                | Command::StrafeRight
+                | Command::CameraLeft
+                | Command::CameraRight
+                | Command::TurnLeft
+                | Command::TurnRight => commands.insert(command),
+                _ => return ActSet::NONE,
+            }
+        }
+        commands
     }
 
     /// Only authored walk/chase Forward receives the run's drop policy.

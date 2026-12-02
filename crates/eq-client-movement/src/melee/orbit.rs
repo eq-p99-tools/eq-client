@@ -164,6 +164,9 @@ pub struct Input {
     pub walking: bool,
     /// Current ordinary turn budget in heading units; absent uses its cap.
     pub turn_budget: Option<f32>,
+    /// Signed turn the facing owner has reached since the accepted position.
+    /// Look-ahead plans use the ordinary turn budget before facing advances.
+    pub achieved_turn: Option<f32>,
     /// The side key's observed held time, when it is shorter than the sample.
     pub observed_seconds: Option<f32>,
 }
@@ -183,21 +186,9 @@ pub(crate) fn plan(
     seconds: f32,
     input: Input,
 ) -> Option<Plan> {
-    plan_with_budget(from, target, heading, seconds, input, TURN_RATE * seconds)
-}
-
-/// The same chord, bounded by facing already consumed by the keyboard owner.
-pub(crate) fn plan_with_budget(
-    from: Vec3,
-    target: Vec3,
-    heading: f32,
-    seconds: f32,
-    input: Input,
-    turn_budget: f32,
-) -> Option<Plan> {
     let valid_interval = seconds > 0. && seconds <= 0.25;
     if !valid_interval
-        || !(0.0..=f32::MAX).contains(&turn_budget)
+        || !heading.is_finite()
         || !input.strafe.is_finite()
         || input.strafe <= 0.
         || !input.side.is_finite()
@@ -216,11 +207,26 @@ pub(crate) fn plan_with_budget(
     if !budget.is_finite() || budget < 0. {
         return None;
     }
-    let angular_budget =
-        (budget.min(turn_budget).min(TURN_RATE * seconds) - arc(heading, desired).abs()).max(0.);
-    let angle =
-        (input.strafe * seconds / radius).min(angular_budget * std::f32::consts::TAU / 512.);
-    if angle <= f32::EPSILON {
+    let cap = budget.min(TURN_RATE * seconds);
+    let side = input.side.signum();
+    let (low, high) = if let Some(turn) = input.achieved_turn {
+        if !turn.is_finite() {
+            return None;
+        }
+        let reached = (side * turn).clamp(-cap, cap);
+        (reached.min(0.), reached.max(0.))
+    } else {
+        (-cap, cap)
+    };
+    // In the requested direction the endpoint faces offset + sweep. When
+    // recovery left us looking ahead of the radial, the chord can use the
+    // bearing already reached, even if this sample needs no further turn.
+    let offset = side * arc(heading, desired);
+    let radians_per_unit = std::f32::consts::TAU / 512.;
+    let distance_limit = input.strafe * seconds / radius / radians_per_unit;
+    let sweep = distance_limit.min(cap).min(high - offset);
+    let angle = sweep * radians_per_unit;
+    if angle <= f32::EPSILON || sweep < low - offset {
         return None;
     }
     // Y cross radial equals facing cross Y, the ordinary right-strafe basis.
@@ -256,14 +262,22 @@ mod guidance_tests {
                 ..Default::default()
             };
             let normal = plan(from, Vec3::ZERO, 0., 0.1, input).unwrap();
-            let limited = plan_with_budget(from, Vec3::ZERO, 0., 0.1, input, 1. / 3.).unwrap();
+            let reached = |turn| Input {
+                achieved_turn: Some(turn),
+                ..input
+            };
+            let limited = plan(from, Vec3::ZERO, 0., 0.1, reached(side / 3.)).unwrap();
             assert!(arc(0., limited.heading).abs() <= 1. / 3. + 0.0001);
             assert!(limited.motion.speed < normal.motion.speed);
             assert!(limited.motion.direction.dot(Vec3::Y.cross(from)) * side > 0.);
             let end = from + limited.motion.direction * limited.motion.speed * 0.1;
             assert!((end.length() - from.length()).abs() < 0.0001);
-            assert!(plan_with_budget(from, Vec3::ZERO, 0., 0.1, input, 0.).is_none());
-            assert!(plan_with_budget(from, Vec3::ZERO, 0., 0.1, input, f32::NAN).is_none());
+            assert!(plan(from, Vec3::ZERO, 0., 0.1, reached(0.)).is_none());
+            assert!(plan(from, Vec3::ZERO, 0., 0.1, reached(-side)).is_none());
+            assert!(plan(from, Vec3::ZERO, 0., 0.1, reached(f32::NAN)).is_none());
+            let ahead = (side * 2.).rem_euclid(512.);
+            let aligned = plan(from, Vec3::ZERO, ahead, 0.1, reached(0.)).unwrap();
+            assert!(arc(ahead, aligned.heading).abs() < 0.0001);
         }
     }
 }
