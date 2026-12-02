@@ -255,6 +255,8 @@ pub(super) struct ChatState {
     pub hovered: bool,
     /// A `/target Name` request waiting for target selection to resolve it.
     pub requested_target: Option<String>,
+    /// The exact local /find command before stock GM command resolution.
+    pub(crate) find_asked: Option<super::map::find::Request>,
     /// A plain `/who`, waiting to list the zone's players.
     pub zone_who: Option<eq_client_core::who::WhoFilter>,
     /// When the session's chat pace last held a line, and its words
@@ -2302,6 +2304,9 @@ fn submit_line(
     outbox: &crate::outbox::Outbox,
     qol: &Settings,
 ) -> Result<(), Unsent> {
+    if request_find(line, state, online.world(), outbox) {
+        return Ok(());
+    }
     // A word that resolves to nothing gets the program's line (6.634).
     let Some(command) = crate::commands::spelled(line) else {
         say_unknown(line, online.world(), state);
@@ -2532,6 +2537,9 @@ pub(super) fn run_game_command(
     chat: &mut ChatState,
     qol: &Settings,
 ) {
+    if request_find(command, chat, online.world(), outbox) {
+        return;
+    }
     let Some(command) = crate::commands::spelled(command) else {
         say_unknown(command, online.world(), chat);
         return;
@@ -2781,6 +2789,25 @@ fn command_words<'a>(input: &'a str, name: &str) -> Option<&'a str> {
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
     typed.eq_ignore_ascii_case(name).then_some(words)
+}
+
+fn request_find(
+    input: &str,
+    chat: &mut ChatState,
+    world: &eq_client_core::world::ClientWorld,
+    outbox: &crate::outbox::Outbox,
+) -> bool {
+    let Some(words) = command_words(input, "find") else {
+        return false;
+    };
+    let admission = outbox
+        .script_world(world)
+        .map_or(world.session_id(), |expected| Some(expected.admission_id));
+    chat.find_asked = Some(super::map::find::Request {
+        admission,
+        words: words.to_owned(),
+    });
+    true
 }
 
 /// The name in a `/target Name` command, empty for none; underscores match
