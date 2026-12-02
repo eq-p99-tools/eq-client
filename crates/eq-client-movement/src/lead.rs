@@ -332,7 +332,6 @@ fn steers(
     let world = placed.world();
     let InputReads { keys, online, .. } = reads;
     let InputWrites { controls, .. } = writes;
-    let scripted = keys.scripted();
     let body = melee::Body {
         position: accepted.position,
         height: body.height,
@@ -385,7 +384,7 @@ fn steers(
                 Act::CameraRight,
             ]
             .into_iter()
-            .any(|act| ownership_keys.holding(scripted).held(act))
+            .any(|act| ownership_keys.holding(keys.orbit_input()).held(act))
             {
                 TURN_RATE.min(cap * TURN_STEP) * span
             } else {
