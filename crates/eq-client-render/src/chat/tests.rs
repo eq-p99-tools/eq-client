@@ -1287,6 +1287,39 @@ fn camp_desktop_camps_as_camp_does_and_other_words_are_refused_not_chat() {
 }
 
 #[test]
+fn keep_camping_when_hit_selects_a_timed_camp_only_where_offered() {
+    use crate::online::testing;
+    use eq_client_core::Capability;
+
+    let mut settings = Settings::default();
+    settings.set(Fix::KeepCampingWhenHit, true);
+    for (capabilities, expected) in [
+        (Capability::ALL.to_vec(), LeaveCommand::CampKeepingSeat),
+        (vec![Capability::Camping], LeaveCommand::Camp),
+    ] {
+        let mut online = super::super::online::OnlineState::new(true);
+        testing::enter_with(&mut online, 4, testing::player(12), None, capabilities);
+        let (queue, _received) = std::sync::mpsc::sync_channel(2);
+        let outbox = crate::outbox::Outbox::new(Some(queue));
+        for input in ["/camp", "/camp desktop"] {
+            let commands = game_commands(input, &online, &outbox, &settings)
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                commands.as_slice(),
+                [
+                    ClientCommand::Posture(Stamped {
+                        command: PostureCommand::Set { posture: eq_client_core::Posture::Sitting, .. },
+                        ..
+                    }),
+                    ClientCommand::Leave(Stamped { command, .. }),
+                ] if command == &expected
+            ));
+        }
+    }
+}
+
+#[test]
 fn immediate_camp_sends_one_logout_intent_and_waits_for_the_session() {
     use eq_client_core::camp::CampTo;
     let mut online = super::super::online::OnlineState::new(true);
@@ -1295,6 +1328,7 @@ fn immediate_camp_sends_one_logout_intent_and_waits_for_the_session() {
     crate::online::testing::admit(&mut online, 4, crate::online::testing::player(12));
     let mut qol = Settings::default();
     qol.set(Fix::ExitAtOnce, true);
+    qol.set(Fix::KeepCampingWhenHit, true);
     for typed in ["/camp", "/CAMP Desktop"] {
         assert!(matches!(
             game_commands(typed, &online, &outbox, &qol)

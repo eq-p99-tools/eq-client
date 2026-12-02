@@ -20,7 +20,7 @@ use eq_client_core::pets::PetRequest;
 use eq_client_core::socials::SocialCommand;
 use eq_client_core::who::WhoCommand;
 use eq_client_core::{
-    ClientCommand, GameDialect, ItemLink, OutboundChat,
+    Capability, ClientCommand, GameDialect, ItemLink, OutboundChat,
     chat::{Arrival, ChannelName, ChatHistory, ChatLine, ChatTab, Message, Source, channel_rgb},
     qol::{Fix, Settings},
     raid::RaidCommand,
@@ -3161,10 +3161,14 @@ fn game_commands(
             }
             let sit = posture(eq_client_core::Posture::Sitting)?;
             let stamp = stamp()?;
-            Ok(vec![
-                sit,
-                ClientCommand::Leave(stamp.on(LeaveCommand::Camp)),
-            ])
+            let camp = if qol.on(Fix::KeepCampingWhenHit)
+                && online.world().can(Capability::GameplayDepartures)
+            {
+                LeaveCommand::CampKeepingSeat
+            } else {
+                LeaveCommand::Camp
+            };
+            Ok(vec![sit, ClientCommand::Leave(stamp.on(camp))])
         }),
         // The rest take no words; with words, they are chat.
         _ if !words.is_empty() => return None,

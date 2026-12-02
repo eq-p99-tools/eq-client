@@ -114,6 +114,8 @@ pub enum Fix {
     /// On by default; turning it off is the departure. Recording checklist
     /// 6.453.
     StandWhenHit,
+    /// Stay seated through an ordinary hit during the current camp countdown.
+    KeepCampingWhenHit,
     /// Opens newly slain nearby NPC corpses naming the player as killer and
     /// uses reply-driven Loot All. NO DROP items remain for manual looting.
     AutoLoot,
@@ -208,7 +210,7 @@ pub enum Fix {
 impl Fix {
     /// Every fix: the settings in the order the quality-of-life page lists
     /// them, then the fixes that are always on.
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::SkipModifiedFood,
         Self::HiddenWindows,
         Self::AskBeforeDeletingSpells,
@@ -224,6 +226,7 @@ impl Fix {
         Self::WalkWhileWinded,
         Self::MoveWhileFeigned,
         Self::StandWhenHit,
+        Self::KeepCampingWhenHit,
         Self::AutoLoot,
         Self::MeleePositioning,
         Self::FloatingCombatText,
@@ -276,6 +279,7 @@ impl Fix {
             Self::WalkWhileWinded => "walk_while_winded",
             Self::MoveWhileFeigned => "move_while_feigned",
             Self::StandWhenHit => "stand_when_hit",
+            Self::KeepCampingWhenHit => "keep_camping_when_hit",
             Self::AutoLoot => "auto_loot",
             Self::MeleePositioning => "melee_positioning",
             Self::FloatingCombatText => "floating_combat_text",
@@ -330,6 +334,7 @@ impl Fix {
             Self::WalkWhileWinded => "Walk While Winded",
             Self::MoveWhileFeigned => "Move While Feigned",
             Self::StandWhenHit => "Stand When Hit",
+            Self::KeepCampingWhenHit => "Keep Camping When Hit",
             Self::AutoLoot => "Loot Corpses Automatically",
             Self::MeleePositioning => "Stay in Melee Range",
             Self::FloatingCombatText => "Floating Combat Text",
@@ -418,6 +423,9 @@ impl Fix {
             Self::StandWhenHit => {
                 "Stand up when a hit lands while you sit or kneel to loot, as the original client does. Turning this off departs from the original client and keeps you seated."
             }
+            Self::KeepCampingWhenHit => {
+                "Stay seated and continue the normal camp countdown when hit. Moving, standing, stun or death can still interrupt camp."
+            }
             Self::AutoLoot => {
                 "Open newly slain NPC corpses naming you as killer within 20 units and use Loot All. Leave NO DROP items for manual looting. Stop on refusal; supported item results are required."
             }
@@ -499,6 +507,7 @@ impl Fix {
             | Self::WalkWhileWinded
             | Self::MoveWhileFeigned
             | Self::StandWhenHit
+            | Self::KeepCampingWhenHit
             | Self::AutoLoot
             | Self::MeleePositioning
             | Self::Fly
@@ -555,6 +564,7 @@ impl Fix {
             Self::WalkWhileWinded
             | Self::MoveWhileFeigned
             | Self::StandWhenHit
+            | Self::KeepCampingWhenHit
             | Self::Fly
             | Self::JesusMode
             | Self::IgnoreRoots
@@ -627,6 +637,7 @@ impl Fix {
             | Self::TorchShadows
             | Self::WalkWhileWinded
             | Self::MoveWhileFeigned
+            | Self::KeepCampingWhenHit
             | Self::AutoLoot
             | Self::MeleePositioning
             | Self::ReadWhileStanding
@@ -672,6 +683,7 @@ impl Fix {
                 | Self::MeleePositioning
                 | Self::MoveWhileFeigned
                 | Self::StandWhenHit
+                | Self::KeepCampingWhenHit
                 | Self::MemorizeWhileStanding
                 | Self::TakeEnvironmentalDamage
                 | Self::GillsForDays
@@ -791,6 +803,7 @@ mod tests {
                 Fix::WalkWhileWinded,
                 Fix::MoveWhileFeigned,
                 Fix::StandWhenHit,
+                Fix::KeepCampingWhenHit,
                 Fix::AutoLoot,
                 Fix::MeleePositioning,
                 Fix::FloatingCombatText,
@@ -825,6 +838,7 @@ mod tests {
             Fix::TorchShadows,
             Fix::WalkWhileWinded,
             Fix::MoveWhileFeigned,
+            Fix::KeepCampingWhenHit,
             Fix::AutoLoot,
             Fix::MeleePositioning,
             Fix::ReadWhileStanding,
@@ -881,6 +895,7 @@ mod tests {
                 Fix::WalkWhileWinded,
                 Fix::MoveWhileFeigned,
                 Fix::StandWhenHit,
+                Fix::KeepCampingWhenHit,
                 Fix::MeleePositioning,
                 Fix::MemorizeWhileStanding,
                 Fix::TakeEnvironmentalDamage,

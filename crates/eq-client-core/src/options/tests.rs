@@ -97,6 +97,19 @@ fn options_keep_to_their_file_and_old_files_still_read() {
 }
 
 #[test]
+fn keep_camping_when_hit_round_trips_independently_of_stand_when_hit() {
+    let keep = Toggle::Qol(Fix::KeepCampingWhenHit);
+    let stand = Toggle::Qol(Fix::StandWhenHit);
+    let mut options = Options::read("stand_when_hit = true\n", Options::default());
+    assert!(!options.get(keep));
+    options.set(keep, true);
+    let restored = Options::read(&options.text(), Options::default());
+    assert!(restored.get(keep));
+    assert!(restored.get(stand));
+    assert_eq!(keep.needs(), Some(crate::Capability::GameplayDepartures));
+}
+
+#[test]
 fn melee_positioning_is_default_off_and_saved_per_character() {
     let mut options = Options::default();
     let toggle = Toggle::Qol(Fix::MeleePositioning);
