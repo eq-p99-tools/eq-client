@@ -1100,8 +1100,9 @@ fn button(
         drawn.insert(Visibility::Hidden);
     }
     let ink = match does {
-        Does::Nothing => theme::INK_DIM,
-        Does::Main(actions_main::Button::Find | actions_main::Button::EndFind) => theme::INK_DIM,
+        Does::Nothing | Does::Main(actions_main::Button::Find | actions_main::Button::EndFind) => {
+            theme::INK_DIM
+        }
         _ => button.text_color.map_or(theme::INK_BRIGHT, rgb),
     };
     drawn.with_children(|inner| {
