@@ -25,13 +25,19 @@ fn floor() -> CollisionWorld {
 
 #[test]
 fn local_find_uses_visible_received_names_and_refuses_ambiguous_display_names() {
+    use eq_client_core::vision::Invisibility;
+
     let mut online = admitted();
+    let mut invisible = spawn(7, "Hidden Guard");
+    invisible.appearance.titanium_gm = Some(0);
+    Invisibility::Titanium(1).apply(&mut invisible);
     testing::spawns(
         &mut online,
         vec![
             spawn(4, "a_bat000"),
             spawn(5, "a_bat001"),
             spawn(6, "Guard_Alrik"),
+            invisible,
         ],
     );
     assert_eq!(named(online.world(), "A_BAT000").unwrap().state.spawn_id, 4);
@@ -43,6 +49,7 @@ fn local_find_uses_visible_received_names_and_refuses_ambiguous_display_names() 
     assert!(named(online.world(), "Guard").is_err());
     assert!(named(online.world(), "Example").is_err());
     assert!(named(online.world(), "Unknown").is_err());
+    assert!(named(online.world(), "Hidden Guard").is_err());
 }
 
 #[test]
