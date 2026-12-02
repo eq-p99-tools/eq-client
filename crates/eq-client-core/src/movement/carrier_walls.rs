@@ -83,7 +83,7 @@ fn carrier_walls_preserve_player_unknown_unclassified_and_default_queries() {
         3.0,
         Support::Airborne { clear: 0.0 },
     );
-    assert!(airborne.x < 0.0);
+    assert!(airborne.x > 2.99);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn carrier_walls_keep_boom_headroom_and_vertical_landing() {
     let under = Vec3::new(4.0, 0.0, 0.0);
     assert!(world.fall_sweep(under, 4.0, 1.0).unwrap().is_some());
     let above_deck = Vec3::new(-4.0, 5.0, 0.0);
-    assert!(world.fall_sweep(above_deck, -8.0, 3.0).unwrap().is_some());
+    assert_eq!(world.ground_spawn(above_deck, 0.0, 8.0), Some(8));
     assert_eq!(
         world.ground_spawn(Vec3::new(-4.0, 0.0, 0.0), 0.01, 0.05),
         Some(8)

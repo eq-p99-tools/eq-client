@@ -1022,11 +1022,9 @@ impl CollisionWorld {
         };
         let mut position = feet;
         let mut remaining = Vec3::new(displacement.x, 0.0, displacement.z);
-        let purpose = if matches!(support, Support::Airborne { .. }) {
-            SweepPurpose::Body
-        } else {
-            SweepPurpose::Walking
-        };
+        // The ordinary on-foot move keeps the same lateral object filter
+        // when jumping or falling. Floor and headroom queries are separate.
+        let purpose = SweepPurpose::Walking;
         for _ in 0..3 {
             let desired = position + remaining;
             // Sliding shares one height budget with the original proposal. Re-basing
@@ -1217,13 +1215,22 @@ impl CollisionWorld {
         height: f32,
     ) -> Result<Option<parry3d::query::ShapeCastHit>, parry3d::query::Unsupported> {
         let delta = Vec3::Y * drop;
-        let hit = self.sweep(feet, delta, height)?;
+        // The airborne controller has already limited a descent to the
+        // first supporting floor. A general capsule hit on the back of a
+        // carrier face must not manufacture a second floor. A rise still
+        // checks the overhead geometry.
+        let purpose = if drop < 0.0 {
+            SweepPurpose::Walking
+        } else {
+            SweepPurpose::Body
+        };
+        let hit = self.sweep_for(feet, delta, height, purpose)?;
         if drop >= 0.0 || hit.as_ref().is_none_or(|hit| hit.time_of_impact > 0.0) {
             return Ok(hit);
         }
         let mut lower = height / 2.0;
         while lower >= 2.5 * CAPSULE_RADIUS {
-            let below = self.sweep(feet, delta, lower)?;
+            let below = self.sweep_for(feet, delta, lower, purpose)?;
             if below.as_ref().is_none_or(|hit| hit.time_of_impact > 0.0) {
                 return Ok(below);
             }

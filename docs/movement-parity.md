@@ -135,11 +135,12 @@ collision-mode-2 objects and one model identity; the identity being the
 own model is [I]. This carrier change does not add those general ceiling
 rules to the client's other object classes.
 
-The client applies this distinction to received NPC carrier instances in
-Titanium dry walking. Deck support, vertical collision, headroom, viewing
-rays and other movement modes retain the geometry. Doors and placements
-are unchanged. Player and unknown-kind carriers retain their prior body
-collision; their qualification is a separate gap below.
+Titanium applies the same lateral filter during an on-foot jump or fall.
+The downward floor query includes NPC carrier faces, so a rider can land
+on a deck or rigging. An unsupported back face cannot hold the rider in
+the air. Rising bodies still test overhead geometry. Viewing rays,
+voluntary flight, doors, placements and carriers of other received kinds
+keep their existing collision rules.
 
 [R] The separate upward ceiling query starts at the actor origin, so low
 rigging below that origin does not become a wall again. [I] Its radius and
