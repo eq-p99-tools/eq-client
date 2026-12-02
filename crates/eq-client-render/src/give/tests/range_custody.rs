@@ -45,7 +45,10 @@ fn opened(
     app.update();
     assert!(matches!(
         queue.try_recv().unwrap(),
-        ClientCommand::Inventory(Stamped { command: InventoryCommand::Move(_), .. })
+        ClientCommand::Inventory(Stamped {
+            command: InventoryCommand::Move(_),
+            ..
+        })
     ));
     let mut item = crate::preview::items()
         .into_iter()
@@ -106,7 +109,10 @@ fn walking_or_roaming_closes_give_once_and_waits_for_the_returned_item() {
         app.update();
         assert!(matches!(
             queue.try_recv().unwrap(),
-            ClientCommand::Trade(Stamped { stamp: Stamp { session_id: 1, .. }, command: TradeCommand::Cancel })
+            ClientCommand::Trade(Stamped {
+                stamp: Stamp { session_id: 1, .. },
+                command: TradeCommand::Cancel
+            })
         ));
         assert!(!app.world().resource::<Shown>().is_open(WindowId::Give));
         app.world_mut().run_system_once(close_distant).unwrap();

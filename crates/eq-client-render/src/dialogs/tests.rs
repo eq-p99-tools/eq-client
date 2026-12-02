@@ -299,7 +299,10 @@ fn escape_on_a_received_server_dialog_only_dismisses_the_displayed_offer() {
         received.try_recv(),
         Ok(ClientCommand::Answer(Stamped {
             stamp: Stamp { session_id: 5, .. },
-            command: AnswerCommand::Popup { serial: 9, action: PopupAction::Dismiss }
+            command: AnswerCommand::Popup {
+                serial: 9,
+                action: PopupAction::Dismiss
+            }
         }))
     ));
     assert!(received.try_recv().is_err());

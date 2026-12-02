@@ -71,7 +71,9 @@ pub(crate) fn close_distant(
     if let Some(height) = range.height.get(world, &settings.0, id, model)
         && beyond(own.position, partner.state.position, height)
         && outbox
-            .try_post(world, |stamp| ClientCommand::Trade(stamp.on(super::TradeCommand::Cancel)))
+            .try_post(world, |stamp| {
+                ClientCommand::Trade(stamp.on(super::TradeCommand::Cancel))
+            })
             .is_ok()
     {
         online.close_trade();
