@@ -203,6 +203,10 @@ pub(crate) struct FrontEnd {
     /// Sessions asked to stop, kept until their threads end so that none is
     /// waited for while drawing.
     closing: Vec<Box<dyn Worker>>,
+    /// The session ended while the player was in the world, by the server
+    /// or the connection: [`depart`] clears the world and shows the login
+    /// screen, as the player's own disconnect does.
+    lost_in_world: bool,
 }
 
 /// A session the front end started, or the launch began.
@@ -625,6 +629,12 @@ pub(super) fn watch(mut front: ResMut<FrontEnd>, online: Res<OnlineState>, mut l
             "The login server ended the session".to_owned()
         }
     });
+    // Before, a session lost in the world left the window on a still world
+    // with a "Disconnected" badge (review doc issue 3). Where the original
+    // goes after a lost connection is unread; the login screen with the
+    // reason is this client's choice. A run with no login screen keeps the
+    // badge.
+    front.lost_in_world = world.session_id().is_some() && front.has_login();
     front.end(Some(reason), &mut link);
 }
 
@@ -682,11 +692,12 @@ pub(super) fn depart(
     mut exit: MessageWriter<AppExit>,
     real: crate::real_clock::RealClock,
 ) {
-    let Some(destination) = chat.departure else {
+    let lost = std::mem::take(&mut front.lost_in_world);
+    let Some(destination) = chat.departure.take().or(lost.then_some(Departure::Login)) else {
         return;
     };
-    chat.departure = None;
     chat.forget_admission();
+    // A lost session's reason was kept by [`watch`]; ending again keeps it.
     front.end(None, &mut link);
     online.disconnect(&mut panels, &mut scene, &mut commands, real.now());
 
@@ -700,6 +711,8 @@ pub(super) fn depart(
     if destination == Departure::Desktop || !has_login {
         info!("Exit requested: disconnecting immediately");
         exit.write(AppExit::Success);
+    } else if lost {
+        info!("Session ended in the world: back to login");
     } else {
         info!("Quit requested: disconnecting to login");
     }
