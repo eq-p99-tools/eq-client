@@ -177,7 +177,7 @@ fn native_focus(script: Option<Res<super::Script>>) -> bool {
 }
 
 /// A passive poll has no pointer of its own. Leave the physical hover in place
-/// through waits, reports and the pacing gap between statements. An explicitly
+/// through independent steps and the pacing gap between statements. An explicitly
 /// parked script pointer (including a hover followed by a wait) keeps its target.
 fn owns_ui_focus(script: &super::Script) -> bool {
     let step = script
@@ -188,13 +188,11 @@ fn owns_ui_focus(script: &super::Script) -> bool {
     script.background_owns_input()
         && (script.hovering.is_some()
             || script.pointed.is_some()
-            || script.clicked.is_some()
+            || script.holding()
             || script.glide.is_some()
             || script.scrolling.is_some()
-            || script.world_gesture.is_some()
             || script.scene.is_some()
-            || step
-                .is_some_and(|step| !matches!(step, super::Step::Wait(_) | super::Step::Report(_))))
+            || step.is_some_and(|step| !independent(step)))
 }
 
 /// The semantic script pointer owns UI interaction while native input is idle.

@@ -104,6 +104,44 @@ fn a_background_report_and_wait_loop_preserves_a_stationary_physical_hover() {
 }
 
 #[test]
+fn waiting_for_text_preserves_physical_hover_unless_the_script_holds_input() {
+    for hold in [false, true] {
+        let mut steps = Vec::new();
+        if hold {
+            steps.push(Step::KeyDown(vec![KeyCode::ShiftLeft]));
+        }
+        steps.push(Step::WaitText(
+            "fixture line".into(),
+            Duration::from_secs(8),
+        ));
+        let (mut app, window, _, physical) = fixture(steps);
+        set_focus(&mut app, window, true);
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(440., 360.)));
+        for ms in [0, 10, 260, 500, 800, 1400, 2000] {
+            frame_at(&mut app, ms);
+        }
+        let script = app.world().resource::<Script>();
+        assert!(matches!(script.current, Some((Step::WaitText(..), _))));
+        assert_eq!(script.holding(), hold);
+        assert_eq!(
+            interaction(&app, physical),
+            if hold {
+                Interaction::None
+            } else {
+                Interaction::Hovered
+            }
+        );
+        assert_eq!(
+            app.world().resource::<Recorded>().presses,
+            [] as [Entity; 0]
+        );
+    }
+}
+
+#[test]
 fn an_explicit_script_hover_stays_on_its_own_button_through_a_passive_wait() {
     let (mut app, window, authored, other) = fixture(vec![
         Step::Hover(ClickTarget::Give),

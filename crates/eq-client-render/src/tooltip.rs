@@ -75,6 +75,9 @@ impl HoverClock {
             && last == target
             && at == pointer
         {
+            // Titanium eqgame.exe 0x5af3ac defers the tip through 500 ms.
+            // Any change to either pointer coordinate rearms that delay, even
+            // within this control (0x5af6bf). A steady pointer has no expiry.
             return now.saturating_sub(since).as_millis() > 500;
         }
         self.0 = Some((target, pointer, now));
