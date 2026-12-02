@@ -387,6 +387,7 @@ fn seed_official_options(
         for (toggle, setting) in [
             (Toggle::Log, official.log),
             (Toggle::AutoStand, official.allow_auto_stand),
+            (Toggle::AutoDuck, official.allow_auto_duck),
             (Toggle::Sound, official.sound),
             (Toggle::EnvironmentSounds, official.env_sounds),
             (Toggle::CombatMusic, official.combat_music),

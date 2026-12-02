@@ -23,7 +23,7 @@ fn position(x: f32, y: f32, z: f32) -> Vec3 {
     ))
 }
 
-pub(super) fn ship() -> (CollisionWorld, CollisionWorld) {
+pub(crate) fn ship() -> (CollisionWorld, CollisionWorld) {
     let install = PathBuf::from(std::env::var("EQ_PROBE_INSTALL").unwrap());
     let zone = eq_client_assets::load_zone(&install, "erudsxing").unwrap();
     let terrain = build_collision(&zone).unwrap();

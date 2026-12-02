@@ -1,7 +1,7 @@
 //! Opt-in local geometry probes; require user-owned assets and explicit coordinates.
 use super::*;
 
-mod sails;
+pub(crate) mod sails;
 
 fn probe_point(name: &str) -> Vec3 {
     let values: Vec<f32> = std::env::var(name)

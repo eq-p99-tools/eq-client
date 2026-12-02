@@ -50,7 +50,7 @@ fn postures(commands: &[ClientCommand]) -> Vec<Posture> {
 #[test]
 fn a_walk_the_ceiling_refuses_ducks_once_on_the_next_frame_where_allowed() {
     let frame = Duration::from_micros(16_667);
-    for auto_stand in [false, true] {
+    for (auto_duck, auto_stand) in [(false, false), (true, false), (false, true), (true, true)] {
         // A human standing in a room 7.9 high: room to stand, none to walk.
         let room =
             CollisionWorld::new(plane(0.0, true).into_iter().chain(plane(7.9, false))).unwrap();
@@ -60,7 +60,7 @@ fn a_walk_the_ceiling_refuses_ducks_once_on_the_next_frame_where_allowed() {
             height: 6.677_319_5,
             size: 6.0,
         };
-        bench.auto_duck = true;
+        bench.auto_duck = auto_duck;
         bench.auto_stand = auto_stand;
         bench.news([WorldEvent::Posture {
             spawn_id: PLAYER,
@@ -82,12 +82,16 @@ fn a_walk_the_ceiling_refuses_ducks_once_on_the_next_frame_where_allowed() {
         );
 
         let second = bench.frame(frame);
-        let expected = if auto_stand {
+        let expected = if auto_duck {
             vec![Posture::Ducking]
         } else {
             Vec::new()
         };
-        assert_eq!(postures(&second), expected, "auto stand {auto_stand}");
+        assert_eq!(
+            postures(&second),
+            expected,
+            "duck={auto_duck}, stand={auto_stand}"
+        );
 
         // No second ask before the session shows the posture.
         let third = bench.frame(frame);

@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod aft;
+
 const HUMAN: PlayerBody = PlayerBody {
     feet_offset: 3.75,
     height: 6.677_319_5,
@@ -153,7 +155,7 @@ fn headroom_held_input_retries_lintel_and_crosses_only_after_observed_duck() {
                 app.world_mut()
                     .resource_mut::<crate::options::OptionsState>()
                     .options
-                    .allow_auto_stand = enabled;
+                    .allow_auto_duck = enabled;
                 let mut crossed = false;
                 for frame in 0..16 {
                     app.update();
@@ -357,10 +359,13 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
         for enabled in [false, true] {
             for scripted in [false, true] {
                 let (mut app, receiver) = app(client, 7.9);
-                app.world_mut()
-                    .resource_mut::<crate::options::OptionsState>()
-                    .options
-                    .allow_auto_stand = enabled;
+                {
+                    let mut options = app.world_mut().resource_mut::<crate::options::OptionsState>();
+                    options.options.allow_auto_stand = enabled;
+                    if client == InstalledClient::Titanium {
+                        options.options.allow_auto_duck = !enabled;
+                    }
+                }
                 if scripted {
                     app.world_mut()
                         .resource_mut::<ButtonInput<KeyCode>>()
@@ -380,7 +385,7 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
                 assert!(first.iter().any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
                     if request.position.x == 0.0 && request.position.y == 0.0 && request.position.z == 3.75)), "{first:?}");
                 app.update();
-                let expected = if enabled || client == InstalledClient::EqMac {
+                let expected = if !enabled || client == InstalledClient::EqMac {
                     vec![Posture::Ducking]
                 } else {
                     vec![]
