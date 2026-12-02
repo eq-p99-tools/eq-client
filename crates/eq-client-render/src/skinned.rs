@@ -1672,11 +1672,11 @@ pub(crate) fn slash(
         crate::clicks::Clicks<SlashButton>,
         crate::clicks::Clicks<actions_main::Button>,
     ),
-    (options, mut controls, mut guide): (
+    (options, mut controls): (
         Option<Res<crate::options::OptionsState>>,
         Option<ResMut<crate::motion::Controls>>,
-        Option<ResMut<crate::map::find::Guide>>,
     ),
+    mut guide: Option<ResMut<crate::map::find::Guide>>,
     (script, authored): (
         Option<Res<crate::script::Script>>,
         Option<Res<crate::script::AuthoredInput>>,
@@ -1751,12 +1751,12 @@ pub(crate) fn buttons(
         Res<super::options::OptionsState>,
         Res<super::online::OnlineState>,
     ),
-    (combat, reports, controls, guide): (
+    (combat, reports, controls): (
         Res<super::combat::CombatState>,
         Res<crate::report_windows::ReportWindows>,
         Option<Res<crate::motion::Controls>>,
-        Option<Res<crate::map::find::Guide>>,
     ),
+    guide: Option<Res<crate::map::find::Guide>>,
     mut art: crate::sheets::Art,
     map: Res<crate::map::Presentation>,
     mut buttons: Stateful,
