@@ -487,6 +487,7 @@ impl Script {
             .as_ref()
             .is_some_and(|expected| scope::refusal(expected, online).is_some())
             || !std::sync::Arc::ptr_eq(&self.progress.identity, owner)
+            || (self.input_mode == InputMode::Background && !self.owns_input)
             || !matches!(self.progress.phase, Phase::Running | Phase::Following)
         {
             return None;
@@ -1649,13 +1650,10 @@ pub(super) fn drive(
         return;
     }
     let window = windows.single().ok();
+    let native_busy = script.input_mode == InputMode::Background
+        && keys.background.as_ref().is_none_or(|state| state.busy());
     if script.input_mode == InputMode::Background {
-        // Watching the window does not take input ownership. Only genuine
-        // keyboard, button or wheel activity yields the background runner.
-        // Destination walks share native input and use the post-text movement
-        // override instead; unrelated script steps keep exclusive ownership.
-        let native = !script.walking() && keys.background.as_ref().is_none_or(|state| state.busy());
-        script.owns_input = !native;
+        script.owns_input = !native_busy || script.walking();
         if !script.owns_input {
             if script.holding() {
                 script.cancel_press(&mut buttons, &mut commands);
@@ -1665,14 +1663,22 @@ pub(super) fn drive(
                     "native input reclaimed the background window",
                 );
                 script.retire(&mut commands);
-            } else {
-                script.paused = true;
-                script.progress.phase = Phase::WaitingForInput;
+                return;
             }
-            return;
+            if script
+                .current
+                .as_ref()
+                .map(|(step, _)| step)
+                .or_else(|| script.steps.front().map(|queued| &queued.step))
+                .is_some_and(|step| !input::independent(step))
+            {
+                script.progress.phase = Phase::WaitingForInput;
+                return;
+            }
+        } else {
+            keys.restore(&script.held);
+            keys.restore(&script.latched);
         }
-        keys.restore(&script.held);
-        keys.restore(&script.latched);
     }
     if script.current.is_none() {
         script.progress.complete_step();
@@ -1700,7 +1706,7 @@ pub(super) fn drive(
         }
     }
     if !may_run(
-        script.unattended(),
+        script.unattended() || native_busy,
         reported_focus
             .filter(|(window, _)| windows.contains(*window))
             .map(|(_, focused)| focused),
@@ -1728,7 +1734,8 @@ pub(super) fn drive(
     }
     // The focus system clears a hover no pointer is over; a hovered control
     // stays hovered.
-    if let Some(entity) = script.hovering
+    if script.pointer_owned()
+        && let Some(entity) = script.hovering
         && let Ok((_, mut interaction, ..)) = buttons.get_mut(entity)
     {
         interaction.set_if_neq(Interaction::Hovered);
@@ -2685,6 +2692,9 @@ pub(super) fn drive(
         }
         script.release_step(&mut keys, &mut mouse);
         script.current = None;
+        if native_busy {
+            script.owns_input = false;
+        }
         script.route = None;
         script.walk_scope = None;
         script.walk_generation = None;
@@ -2742,10 +2752,7 @@ pub(super) fn drive(
     };
     // A walk may have just completed while native UI input was active. Do not
     // hand that movement exemption to a subsequent click or authored key step.
-    if script.input_mode == InputMode::Background
-        && !walking::is_step(&step)
-        && keys.background.as_ref().is_none_or(|state| state.busy())
-    {
+    if native_busy && !walking::is_step(&step) && !input::independent(&step) {
         script.steps.push_front(QueuedStep { step, line });
         script.owns_input = false;
         script.progress.phase = Phase::WaitingForInput;
