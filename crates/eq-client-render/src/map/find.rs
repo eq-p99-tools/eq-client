@@ -128,7 +128,7 @@ fn named<'a>(world: &'a ClientWorld, words: &str) -> Result<&'a Spawn, &'static 
     one(&mut candidates().filter(display))?.ok_or("No visible character here has that name.")
 }
 
-fn begin(guide: &mut Guide, world: &ClientWorld, chat: &mut ChatState, request: Request) {
+fn begin(guide: &mut Guide, world: &ClientWorld, chat: &mut ChatState, request: &Request) {
     if request.admission != world.session_id() {
         return;
     }
@@ -229,7 +229,7 @@ pub(super) fn update(
 ) {
     let world = online.world();
     if let Some(request) = chat.find_asked.take() {
-        begin(&mut guide, world, &mut chat, request);
+        begin(&mut guide, world, &mut chat, &request);
     }
     if end_buttons.any() {
         guide.end(&mut chat);

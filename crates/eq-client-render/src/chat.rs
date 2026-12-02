@@ -746,8 +746,7 @@ impl ChatState {
         *script_requests = ScriptRequests::default();
         // A held line was the ended session's.
         *paced = None;
-        *requested_target = None;
-        *find_asked = None;
+        (*requested_target, *find_asked) = (None, None);
         *zone_who = None;
         *asked = None;
         *guild_asked = None;

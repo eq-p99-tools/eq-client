@@ -63,14 +63,14 @@ fn a_stale_find_cannot_replace_the_current_guide_and_off_clears_it() {
     };
     let mut guide = Guide::default();
     let mut chat = ChatState::default();
-    begin(&mut guide, world, &mut chat, request(14, "Guide"));
+    begin(&mut guide, world, &mut chat, &request(14, "Guide"));
     assert!(!guide.active());
-    begin(&mut guide, world, &mut chat, request(7, "Guide"));
+    begin(&mut guide, world, &mut chat, &request(7, "Guide"));
     assert!(guide.active());
     guide.points = vec![Vec2::ZERO, Vec2::ONE];
-    begin(&mut guide, world, &mut chat, request(14, "off"));
+    begin(&mut guide, world, &mut chat, &request(14, "off"));
     assert!(guide.active());
-    begin(&mut guide, world, &mut chat, request(7, "off"));
+    begin(&mut guide, world, &mut chat, &request(7, "off"));
     assert!(!guide.active());
     assert_eq!(guide.points(), []);
     assert_eq!(guide.revision(), 1);
