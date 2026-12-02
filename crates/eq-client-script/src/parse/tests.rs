@@ -236,6 +236,23 @@ fn dialog_and_player_inspection_steps_require_scoped_choices() {
 }
 
 #[test]
+fn combat_abilities_has_a_named_press_alongside_its_menu_entry() {
+    let steps = parse(
+        "press(\"combat-abilities\")\nclick(\"window\", \"combat-abilities\")\npress(\"C\")",
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(
+        steps,
+        [
+            Step::PressWindow("combat-abilities"),
+            Step::Click(ClickTarget::Toggle("combat-abilities")),
+            Step::Press(vec![KeyCode::KeyC]),
+        ]
+    );
+}
+
+#[test]
 fn a_scrollbar_arrow_is_reached_by_its_windows_key() {
     let steps = parse(
         "click(\"scroll_up\", \"chat\")\nclick(\"scroll_down\", \"skills\")\n",

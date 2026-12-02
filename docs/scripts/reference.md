@@ -58,6 +58,7 @@ Run a script from the workbench while logged in to act on your current character
 ## Keys and UI
 
 - `press(keys)`: press a key or chord for one frame, such as `I` or `CTRL+I`.
+  In the world, `press("combat-abilities")` toggles the Combat Abilities window through its named shortcut.
 - `hold(keys, milliseconds)`: hold a key or chord, then release it.
 - `key_down(keys)` holds a key or chord across later steps.
   `key_up(keys)` releases the named explicit holds. Repeating `key_down`
