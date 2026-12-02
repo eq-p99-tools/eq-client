@@ -241,7 +241,7 @@ pub struct TurnControls {
 #[derive(Default)]
 pub struct VerticalControls {
     /// A safe-point placement awaiting its first floor query in the installed scene.
-    underworld_floor: Option<eq_client_core::WorldPosition>,
+    pub underworld_floor: Option<eq_client_core::WorldPosition>,
     /// Vertical momentum, present only when the session accepts falls; without it,
     /// stepping off a ledge stops at the edge.
     pub airborne: Option<eq_client_core::movement::AirborneController>,
