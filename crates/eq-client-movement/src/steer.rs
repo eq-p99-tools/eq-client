@@ -446,7 +446,11 @@ fn guidance(
     let Own {
         orbit_side, manual, ..
     } = own;
-    let Ready { focused, now, .. } = *settled;
+    let Ready {
+        melee_available,
+        now,
+        ..
+    } = *settled;
     let Ready {
         script_guidance, ..
     } = settled;
@@ -461,7 +465,7 @@ fn guidance(
         .as_ref()
         .map(|(goal, run)| (*goal, key_turn::Source::Script(run.clone())))
         .or_else(|| {
-            if manual || context_holds || !focused || controls.following.is_some() {
+            if manual || context_holds || !melee_available || controls.following.is_some() {
                 return None;
             }
             let player = online.world().player()?;
@@ -572,7 +576,15 @@ fn face(
             player,
             drawn,
         };
-        if let Some(guidance) = guidance.filter(|_| frame::follows_guidance(owner)) {
+        if let Some(guidance) = guidance.filter(|(_, source)| {
+            frame::follows_guidance(frame::TurnOwnerFacts {
+                focused: match source {
+                    key_turn::Source::Melee { .. } => settled.melee_available,
+                    key_turn::Source::Script(_) => focused,
+                },
+                ..owner
+            })
+        }) {
             guided_script_turn = guide(reads, writes, &turning, guidance);
         } else if own {
             turn_by_keys(reads, writes, &turning, &intent);

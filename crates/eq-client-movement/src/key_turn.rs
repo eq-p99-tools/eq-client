@@ -73,8 +73,7 @@ impl Facing {
             && old.sample.spawn_id == new.sample.spawn_id
             && old.sample.incarnation == new.sample.incarnation
         {
-            self.heading =
-                (self.heading + arc(old.pose.heading, new.pose.heading)).rem_euclid(512.);
+            self.heading = wrapped_heading(self.heading + arc(old.pose.heading, new.pose.heading));
         }
         self.carrier = frame;
     }
@@ -112,7 +111,7 @@ impl Facing {
         let before = self.heading;
         self.advance(now, first, turn, cap);
         if turn.is_some() && arc(before, self.heading).abs() >= remaining.abs() {
-            self.heading = goal.rem_euclid(512.);
+            self.heading = wrapped_heading(goal);
             self.guidance = None;
             self.follow = arc(before, self.heading).abs() > 0.0001;
         }
@@ -136,16 +135,36 @@ impl Facing {
             let held =
                 now.saturating_duration_since(since).as_secs_f32() + 1. / TURN_STEPS_PER_SECOND;
             self.heading =
-                (self.heading + sign * ramped_turn(held - seconds, held, cap)).rem_euclid(512.);
+                wrapped_heading(self.heading + sign * ramped_turn(held - seconds, held, cap));
         }
         // No step is consumed on the frame that observes release. Queued
         // samples may still report already-held time, but cannot add facing.
     }
 }
 
+fn wrapped_heading(heading: f32) -> f32 {
+    let wrapped = heading.rem_euclid(512.);
+    // A negative angle less than half an ulp from north rounds to a full
+    // turn in f32. Its canonical snapshot is zero.
+    if wrapped >= 512. { 0. } else { wrapped }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guided_turn_crossing_north_keeps_a_canonical_snapshot() {
+        let start = Instant::now();
+        let step = Duration::from_nanos(16_666_667);
+        let mut ordinary = Facing::new(0., start, None);
+        ordinary.observe(start, step, Some((1., start)), 12.);
+        let mut facing = Facing::new(ordinary.heading.next_down(), start, None);
+        facing.guide(start, step, 510., 12.);
+        assert_eq!(facing.heading.to_bits(), 0f32.to_bits());
+        facing.guide(start + step, step, 510., 12.);
+        assert!((510.0..512.0).contains(&facing.heading));
+    }
 
     #[test]
     fn guidance_corners_use_the_actual_keyboard_ramp_and_race_cap() {

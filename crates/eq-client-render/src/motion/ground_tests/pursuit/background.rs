@@ -3,19 +3,6 @@ use super::*;
 use eq_client_core::control::ControlAnswer;
 use eq_client_core::{CastAnswer, stamp::Admitted};
 
-fn focus(scene: &mut Scene, focused: bool) {
-    let world = scene.app.world_mut();
-    let (entity, mut window) = world
-        .query_filtered::<(Entity, &mut Window), With<bevy::window::PrimaryWindow>>()
-        .single_mut(world)
-        .unwrap();
-    window.focused = focused;
-    world.write_message(bevy::window::WindowFocused {
-        window: entity,
-        focused,
-    });
-}
-
 fn target_at(scene: &mut Scene, y: f32) {
     crate::online::testing::news(
         &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
