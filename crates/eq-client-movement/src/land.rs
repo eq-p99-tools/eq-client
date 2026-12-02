@@ -513,9 +513,8 @@ fn probe(
             origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
     }
     let candidate = landing + Vec3::Y * body.feet_offset;
-    let start = Vec3::from_array(eq_client_core::render_position(
-        before.placed.accepted.position,
-    ));
+    let accepted = before.placed.accepted.position;
+    let start = Vec3::from_array(eq_client_core::render_position(accepted));
     let landing = if refused.is_some() || !online.permits_region_step(start, candidate) {
         controls.vertical.airborne.clone_from(previous_airborne);
         // A refused endpoint cannot own an unsubmitted surface frame.
