@@ -1,0 +1,1 @@
+- On Titanium, walking on a ship no longer catches the lower edge of an exactly vertical panel during the headroom check. Downward-facing booms and sloping rigging can still block a stride.
