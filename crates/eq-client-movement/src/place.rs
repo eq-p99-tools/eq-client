@@ -208,7 +208,7 @@ pub(crate) fn underworld(
             Ok(()) => {
                 writes
                     .controls
-                    .wait_for(entered.session_id, settled.now, PendingKind::Crossing)
+                    .wait_for(entered.session_id, settled.now, PendingKind::Crossing);
             }
             Err(reason) => writes.controls.send_failed(reason),
         }

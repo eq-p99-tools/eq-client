@@ -8,7 +8,7 @@ use glam::Vec3;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
-/// The retained below-floor hold for the RoF2 movement policy.
+/// The retained below-floor hold for the `RoF2` movement policy.
 pub(crate) const fn uses_hold(client: super::InstalledClient) -> bool {
     match client {
         super::InstalledClient::Rof2 => true,
