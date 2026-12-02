@@ -140,9 +140,12 @@ virtual +0x28 radius (fallback 1), instance scale and CDisplay +0x2d14 factor
 at the call into 0x43a0a0 would settle the estimate. Those values are not yet
 available to this host.
 
-A refused standing move arms automatic duck on Titanium when Allow Auto-Stand
-is enabled and the same input has a passable ducked continuation. A wall that
-also blocks the ducked body does not trigger an automatic posture change.
+A refused standing move can arm automatic duck on Titanium when Allow Auto-Duck
+is enabled. The installed setting is `[Defaults] AllowAutoDuck` and defaults
+on. Allow Auto-Stand controls getting up from sitting to move. The client also
+checks for a passable ducked continuation before arming at a wall.
+The reported required room includes the strict 0.5 margin. For an ordinary
+human with S = 3.75 the opening must exceed 8.0 standing or 5.25 ducked.
 Mac retains its existing rule, arming on every headroom refusal. Queued posture is not treated
 as observed posture. Automatic standing waits past two seconds and requires
 the candidate's return clearance plus its ordinary stand test. The host also
