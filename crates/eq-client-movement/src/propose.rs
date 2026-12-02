@@ -165,6 +165,12 @@ fn duck(
         InstalledClient::EqMac => false,
         InstalledClient::Titanium | InstalledClient::Rof2 => true,
     };
+    // Titanium reads AllowAutoDuck here. AllowAutoStand belongs to
+    // starting movement from a sitting posture.
+    let posture_option = match client {
+        InstalledClient::Titanium => *auto_duck,
+        InstalledClient::EqMac | InstalledClient::Rof2 => *auto_stand,
+    };
     if frame::arms_auto_duck(
         frame::AutoDuckFacts {
             allowed: *auto_duck,
@@ -197,7 +203,7 @@ fn duck(
             client,
             online.world(),
             effective_posture,
-            *auto_stand,
+            posture_option,
             now,
         );
         if controls.vertical.headroom_retry {

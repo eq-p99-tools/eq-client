@@ -394,6 +394,7 @@ MouseRightHanded=0
         OfficialOptions {
             log: None,
             allow_auto_stand: None,
+            allow_auto_duck: None,
             sound: None,
             music: None,
             env_sounds: None,
@@ -425,6 +426,11 @@ MouseRightHanded=0
         }
     );
     assert_eq!(options_from_ini(""), OfficialOptions::default());
+    let posture = options_from_ini("[Defaults]\nAllowAutoStand=1\nAllowAutoDuck=0\n");
+    assert_eq!(
+        (posture.allow_auto_stand, posture.allow_auto_duck),
+        (Some(true), Some(false))
+    );
     assert_eq!(
         options_from_ini("[Defaults]\nAllowAutoStand=0\n").allow_auto_stand,
         Some(false)
