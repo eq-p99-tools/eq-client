@@ -48,8 +48,10 @@ pub enum Binding {
     Camp,
     /// Invites the target into the player's group.
     Invite,
-    /// Joins the group the player was last invited to.
+    /// Follows a targeted group member on foot.
     Follow,
+    /// Accepts the group invitation currently waiting for the player.
+    AcceptGroup,
     /// Leaves the group, or disbands it as its leader, which with an
     /// invitation waiting declines it.
     Disband,
@@ -90,6 +92,7 @@ impl Binding {
             Self::Camp => "camp".to_owned(),
             Self::Invite => "invite".to_owned(),
             Self::Follow => "follow".to_owned(),
+            Self::AcceptGroup => "acceptgroup".to_owned(),
             Self::Disband => "disband".to_owned(),
             Self::Social(id) => format!("social {id}"),
             Self::Script(id) => format!("script {id}"),
@@ -124,6 +127,7 @@ impl Binding {
             ["camp"] => Self::Camp,
             ["invite"] => Self::Invite,
             ["follow"] => Self::Follow,
+            ["acceptgroup"] => Self::AcceptGroup,
             ["disband"] => Self::Disband,
             ["social", id] => Self::Social(id.parse::<u32>().ok().filter(|id| *id != 0)?),
             ["script", id] => Self::Script(id.parse::<u32>().ok().filter(|id| *id != 0)?),
@@ -265,6 +269,7 @@ mod tests {
             Binding::Invite,
             Binding::Follow,
             Binding::Disband,
+            Binding::AcceptGroup,
         ];
         for (slot, binding) in hotbar.0.iter_mut().zip(kinds) {
             *slot = Some(binding);
@@ -276,7 +281,7 @@ mod tests {
             "slot_3 = invite\n",
             "slot_4 = follow\n",
             "slot_5 = disband\n",
-            "slot_6 = none\n",
+            "slot_6 = acceptgroup\n",
         ] {
             assert!(text.contains(line), "{text}");
         }

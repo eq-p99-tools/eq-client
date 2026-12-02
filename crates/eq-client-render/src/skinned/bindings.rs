@@ -89,6 +89,8 @@ pub(super) enum Does {
     /// Actions window's Melee Attack, Sit, Stand, Camp, Invite, Follow and
     /// Disband.
     Bound(Binding),
+    /// A state-dependent main-page action in the Actions window.
+    Main(super::actions_main::Button),
     /// Uses the ability it holds.
     Ability(crate::abilities::AbilityButton),
     /// Runs a game slash command, as the pet window's buttons do.
@@ -316,9 +318,13 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
         "AMP_SitButton" => Does::Bound(Binding::Sit),
         "AMP_StandButton" => Does::Bound(Binding::Stand),
         "AMP_CampButton" => Does::Bound(Binding::Camp),
-        "AMP_InviteButton" => Does::Bound(Binding::Invite),
-        "AMP_FollowButton" => Does::Bound(Binding::Follow),
-        "AMP_DisbandButton" => Does::Bound(Binding::Disband),
+        "AMP_InviteButton" => Does::Main(super::actions_main::Button::Invite),
+        "AMP_FollowButton" => Does::Main(super::actions_main::Button::Follow),
+        "AMP_DisbandButton" => Does::Main(super::actions_main::Button::Disband),
+        "AMP_RunButton" => Does::Main(super::actions_main::Button::Pace { walking: false }),
+        "AMP_WalkButton" => Does::Main(super::actions_main::Button::Pace { walking: true }),
+        "AMP_FindButton" => Does::Main(super::actions_main::Button::Find),
+        "AMP_EndFindButton" => Does::Main(super::actions_main::Button::EndFind),
         "Container_Icon" if matches!(owner, WindowId::Bag(_) | WindowId::WorldContainer) => {
             Does::BagIcon
         }

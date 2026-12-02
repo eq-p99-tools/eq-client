@@ -1,0 +1,155 @@
+use super::*;
+use crate::online::testing;
+use eq_client_core::{
+    ClientCommand, PostureState, WorldEvent,
+    group::{GroupCommand, GroupUpdate, InvitationId, InvitationKind},
+};
+
+fn admitted() -> OnlineState {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 7, testing::player(1));
+    testing::spawn_entry(
+        &mut online,
+        2,
+        eq_client_core::SpawnState {
+            kind: SpawnKind::Player,
+            name: "Friend".into(),
+            ..testing::pet(2, 0)
+        },
+    );
+    testing::spawn_entry(&mut online, 3, testing::pet(3, 1));
+    online
+}
+
+#[test]
+fn invite_needs_another_player_and_a_group_leader_with_a_free_slot() {
+    let mut online = admitted();
+    assert!(Button::Invite.shown(online.world(), false));
+    assert!(!Button::Follow.shown(online.world(), false));
+    assert!(!Button::Disband.enabled(online.world(), None));
+    for (target, wanted) in [
+        (None, false),
+        (Some(1), false),
+        (Some(3), false),
+        (Some(2), true),
+    ] {
+        online.select_target(target);
+        assert_eq!(Button::Invite.enabled(online.world(), None), wanted);
+    }
+    for (leader, groupsize, wanted) in [
+        ("Friend", 1, false),
+        ("Example", 5, false),
+        ("Example", 4, true),
+    ] {
+        testing::news(
+            &mut online,
+            [WorldEvent::Group(GroupUpdate::Members {
+                leader: leader.into(),
+                members: (0..groupsize)
+                    .map(|index| format!("Member{index}"))
+                    .collect(),
+            })],
+        );
+        assert_eq!(Button::Invite.enabled(online.world(), None), wanted);
+        assert!(Button::Disband.enabled(online.world(), None));
+        assert!(!Button::Follow.enabled(online.world(), None));
+    }
+}
+
+#[test]
+fn a_waiting_invitation_selects_follow_and_binds_both_answers_to_the_inviter() {
+    let mut online = admitted();
+    let id = InvitationId::new(12);
+    testing::news(
+        &mut online,
+        [WorldEvent::Group(GroupUpdate::Invited {
+            inviter: "Leader".into(),
+            player: "Example".into(),
+            kind: InvitationKind::Initial,
+            id,
+        })],
+    );
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let outbox = Outbox::new(Some(tx));
+    let mut chat = ChatState::default();
+    let qol = eq_client_core::qol::Settings::default();
+    for target in [None, Some(2), Some(3)] {
+        online.select_target(target);
+        assert!(!Button::Invite.shown(online.world(), false));
+        assert!(!Button::Invite.enabled(online.world(), None));
+        assert!(Button::Follow.shown(online.world(), false));
+        assert!(Button::Follow.enabled(online.world(), None));
+        assert!(Button::Disband.enabled(online.world(), None));
+    }
+    assert_eq!(
+        crate::hud::hotbar::command(eq_client_core::hotbar::Binding::Follow),
+        Some("/follow")
+    );
+    for button in [Button::Invite, Button::Follow, Button::Disband] {
+        activate(button, &mut online, &outbox, &mut chat, &qol, None);
+    }
+    let ClientCommand::Group(follow) = rx.try_recv().unwrap() else {
+        panic!("expected a group acceptance");
+    };
+    let ClientCommand::Group(decline) = rx.try_recv().unwrap() else {
+        panic!("expected a group decline");
+    };
+    assert_eq!(follow.stamp.session_id, 7);
+    assert_eq!(
+        follow.command,
+        GroupCommand::Follow {
+            inviter: "Leader".into(),
+            invitation_id: id
+        }
+    );
+    assert_eq!(decline.stamp.session_id, 7);
+    assert_eq!(
+        decline.command,
+        GroupCommand::Decline {
+            inviter: "Leader".into(),
+            invitation_id: id
+        }
+    );
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+}
+
+#[test]
+fn the_actions_window_changes_the_existing_pace_while_seated_without_a_send() {
+    let mut online = admitted();
+    testing::news(
+        &mut online,
+        [WorldEvent::Posture {
+            spawn_id: 1,
+            posture: PostureState::Sitting,
+        }],
+    );
+    let mut controls = Controls::default();
+    controls.granted.walk_speed = Some(10.0);
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let outbox = Outbox::new(Some(tx));
+    let mut chat = ChatState::default();
+    let qol = eq_client_core::qol::Settings::default();
+    for walking in [true, false] {
+        let pace = Button::Pace { walking };
+        assert!(pace.shown(online.world(), controls.choices.walking));
+        assert!(pace.enabled(online.world(), Some(&controls)));
+        activate(
+            pace,
+            &mut online,
+            &outbox,
+            &mut chat,
+            &qol,
+            Some(&mut controls),
+        );
+        assert_eq!(controls.choices.walking, walking);
+        assert!(!pace.shown(online.world(), controls.choices.walking));
+        assert_eq!(online.world().posture(1), Some(PostureState::Sitting));
+    }
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+}
