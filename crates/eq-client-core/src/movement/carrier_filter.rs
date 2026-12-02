@@ -68,7 +68,8 @@ fn headroom(surface: Surface<'_>, feet: Vec3, height: f32, feet_offset: f32) -> 
     };
     surface.mesh.bvh().intersect_aabb(&bounds).all(|index| {
         let triangle = surface.mesh.triangle(index);
-        // The Titanium upward sweep requires a downward-facing triangle.
+        // [R] EQGraphicsDX9.dll 0x10187724–0x10187751 admits a hierarchy
+        // triangle when the sweep direction dotted with its normal is negative.
         // A vertical rigging panel has an edge but provides no ceiling.
         if triangle.scaled_normal().dot(rise) >= 0.0 {
             return true;
