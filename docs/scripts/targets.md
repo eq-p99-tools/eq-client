@@ -73,6 +73,7 @@ merchant action.
 ## Windows and lists
 
 - `window key`: click a window toggle, such as `inventory`, `spellbook`, `options` or `scripts`. The toggles live in the EQ menu; while it is closed the step first clicks the menu's own button (`button selector EQButton`), waits for the menu to open (up to a second), then clicks the entry; the script ends if the menu stays closed. Keyboard shortcuts such as the map's starting `press("M")` do not require the menu; saved bindings still apply.
+- `click("window", "actions")` and `click("window", "actions-window")` both toggle the Actions window. Use `click("window", "hotbar")` for the first hotbar.
 - `close_box key` or `minimize_box key`: the window's titlebar control.
 - `done key`: a window's Done button, or Give/Trade's Cancel button.
 - `button key ScreenID`: a named button in the installed skin's window.
@@ -170,6 +171,7 @@ The script pointer glides to the thing's middle on screen, and the click acts on
 
 ## Map controls
 
+- `click("map", "end_find")` clicks End Find on the map. `click("actions", "end_find")` clicks End Find on the Actions window. The named control must be visible while a guide is active.
 - `map zoom_in`, `map zoom_out`, `map reset` or `map labels`: a map toolbar button.
 - `map up`, `map down`, `map left` or `map right`: pan the map.
 

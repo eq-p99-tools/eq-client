@@ -1185,7 +1185,11 @@ type Buttons<'w, 's> = Query<
                 ),
                 Option<&'static super::reading::PageButton>,
                 Option<&'static super::tradeskills::CombineButton>,
-                (Option<&'static super::map::MapButton>, super::map::MapParts),
+                (
+                    Option<&'static super::map::MapButton>,
+                    super::map::MapParts,
+                    Has<super::map::find::EndFind>,
+                ),
                 (
                     Option<&'static super::raid::RaidRow>,
                     Option<&'static super::raid::RaidAction>,
@@ -3939,9 +3943,10 @@ fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> Option<Entit
             | ClickTarget::Done(_) => dialog_control(target, dialog, trade),
             ClickTarget::Page(forward) => page.is_some_and(|page| page.0 == forward),
             ClickTarget::Combine(slot) => combine.is_some_and(|combine| combine.0.0 == slot),
+            ClickTarget::MapEndFind => map.2,
             ClickTarget::Map(action) => map.0.is_some_and(|button| *button == action),
             ClickTarget::MapControl(control) => {
-                let (_, (watch, search, marker, target, landmark, style)) = map;
+                let (_, (watch, search, marker, target, landmark, style), _) = map;
                 crate::map::is_control(control, (watch, search, marker, target, landmark, style))
             }
             ClickTarget::Raid(click) => raid_action.is_some_and(|action| *action == raid(click)),

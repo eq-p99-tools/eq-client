@@ -455,6 +455,8 @@ pub enum ClickTarget {
     Page(bool),
     /// Combine on the window of the tradeskill container in this pack slot.
     Combine(i32),
+    /// The local route guide's End Find button on the map canvas.
+    MapEndFind,
     /// A button of the map's toolbar.
     Map(MapButton),
     /// One of the map's search, watch, inspector, landmark or presentation
@@ -1224,7 +1226,11 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["enter_world"] => ClickTarget::CharacterList(CharacterClick::Enter),
         ["chat_tab", tab] => chat_tab(tab)?,
         ["quit_game"] => ClickTarget::CharacterList(CharacterClick::Quit),
-        ["actions"] => ClickTarget::ActionsWindow,
+        ["actions"] | ["window", "actions"] => ClickTarget::ActionsWindow,
+        // The first hotbar's saved layout key is historically "actions".
+        ["window", "hotbar"] => ClickTarget::Toggle("actions"),
+        ["actions", "end_find"] => ClickTarget::Button("actions-window", "AMP_EndFindButton"),
+        ["map", "end_find"] => ClickTarget::MapEndFind,
         ["window", key] => ClickTarget::Toggle(window_key(key)?),
         ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
         ["done", key] => ClickTarget::Done(window_key(key)?),
