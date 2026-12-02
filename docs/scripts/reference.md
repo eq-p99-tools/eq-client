@@ -66,6 +66,9 @@ Run a script from the workbench while logged in to act on your current character
   timed `hold` steps preserve any explicit hold of the same key.
   Completion, stop, error, pause, or native input takeover releases all
   script-owned holds. A genuine native hold remains owned by the user.
+  In background mode, native input during a wait with no script-owned controls
+  lets the timer and subsequent observations continue. The next step needing
+  input waits in order until native activity clears.
   Resume does not press released latches again; issue `key_down` again after a pause.
   These steps use the ordinary keyboard path and current bindings.
 

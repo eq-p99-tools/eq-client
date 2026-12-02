@@ -13,6 +13,36 @@ use bevy::{
     window::{PrimaryWindow, WindowFocused},
 };
 
+/// Steps that can advance while native controls stay with the player.
+pub(super) fn independent(step: &super::Step) -> bool {
+    use super::Step;
+
+    match step {
+        Step::Wait(_)
+        | Step::WaitServers
+        | Step::WaitSelect
+        | Step::WaitOnline
+        | Step::WaitZone(_)
+        | Step::WaitRelocation(_)
+        | Step::WaitDead(_)
+        | Step::WaitText(..)
+        | Step::ForgetText
+        | Step::Trace(_)
+        | Step::WithDrops(_)
+        | Step::Report(_)
+        | Step::Screenshot(_)
+        | Step::Sound(_)
+        | Step::Quit => true,
+        // The target-push fixture submits directly to the server. Keep other
+        // GM commands and slash aliases under ordinary action arbitration.
+        Step::Gm(words) => words
+            .split_ascii_whitespace()
+            .next()
+            .is_some_and(|verb| verb.eq_ignore_ascii_case("push")),
+        _ => false,
+    }
+}
+
 /// How a script shares the primary window with genuine user input.
 ///
 /// This resource also records the launch policy between runs. Creating a new

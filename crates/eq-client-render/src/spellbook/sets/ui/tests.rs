@@ -283,10 +283,8 @@ fn background_script_types_in_both_book_fields_until_native_input_reclaims_owner
         });
         script_frame(&mut app, ms);
         let world = app.world();
-        assert_eq!(
-            world.resource::<RunStatus>().phase(),
-            Phase::WaitingForInput
-        );
+        assert_eq!(world.resource::<RunStatus>().phase(), Phase::Running);
+        assert!(!world.resource::<crate::script::Script>().pointer_owned());
         let typing = world.resource::<Typing>();
         assert!(!typing.spell_search && !typing.spell_set_name && !typing.composing);
         assert!(

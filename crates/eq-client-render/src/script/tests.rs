@@ -2388,6 +2388,147 @@ fn background_waits_for_native_ownership_and_rechecks_before_the_first_action() 
 }
 
 #[test]
+fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
+    use crate::online::testing as session;
+    use eq_client_core::{ClientCommand, OutboundChat};
+
+    let (mut app, window) = background(vec![
+        Step::Wait(Duration::from_millis(2500)),
+        Step::Report("deadline".into()),
+        Step::Gm("push 25 0".into()),
+        Step::Press(vec![KeyCode::KeyA]),
+        Step::Report("after press".into()),
+    ]);
+    let mut online = crate::online::OnlineState::new(true);
+    session::admit(&mut online, 7, session::player(2));
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(online)
+        .insert_resource(crate::outbox::Outbox::new(Some(tx)));
+    let expect_report = |id| {
+        assert!(matches!(rx.try_recv(), Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::PacketSnapshot { request_id },
+            ..
+        })) if request_id == id));
+    };
+    set_focus(&mut app, window, true);
+    frame_at(&mut app, 0);
+    native_key(&mut app, window, KeyCode::KeyD, true);
+    frame_at(&mut app, 2499);
+    let run = app.world().resource::<Script>();
+    assert!(matches!(run.current, Some((Step::Wait(_), Duration::ZERO))));
+    assert!(!run.pointer_owned());
+    assert!(
+        run.social_dispatch(
+            &run.progress.identity,
+            app.world().resource::<crate::online::OnlineState>()
+        )
+        .is_none()
+    );
+    frame_at(&mut app, 2500);
+    let run = app.world().resource::<Script>();
+    assert!(run.current.is_none());
+    assert!(matches!(
+        run.steps.front().map(|next| &next.step),
+        Some(Step::Gm(_))
+    ));
+    expect_report(1);
+    frame_at(&mut app, 2501);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        ClientCommand::SendChat(OutboundChat::Say("#push 25 0".into()))
+    );
+    for ms in [2502, 10_400] {
+        frame_at(&mut app, ms);
+        let run = app.world().resource::<Script>();
+        assert_eq!(run.progress.phase, Phase::WaitingForInput);
+        assert_eq!(run.steps.len(), 2);
+        assert!(!run.pointer_owned());
+        assert!(
+            app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .pressed(KeyCode::KeyD)
+        );
+    }
+    native_key(&mut app, window, KeyCode::KeyD, false);
+    frame_at(&mut app, 10_401);
+    assert_eq!(
+        app.world().resource::<Script>().progress.phase,
+        Phase::WaitingForInput
+    );
+    for ms in [10_402, 10_403, 10_404] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+    assert_eq!(
+        app.world()
+            .resource::<SeenKeys>()
+            .0
+            .iter()
+            .filter(|event| event.key_code == KeyCode::KeyA && event.state.is_pressed())
+            .count(),
+        1
+    );
+    expect_report(2);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn background_native_activity_allows_new_observations_but_queues_aliases() {
+    for action in [
+        Step::Slash("/cast 1".into()),
+        Step::Gm("goto 0 0 0".into()),
+        Step::Social("play 1".into()),
+    ] {
+        let (mut app, window) = background(vec![Step::WaitSelect, action, Step::ForgetText]);
+        native_key(&mut app, window, KeyCode::KeyD, true);
+        frame_at(&mut app, 0);
+        assert!(matches!(
+            app.world().resource::<Script>().current,
+            Some((Step::WaitSelect, _))
+        ));
+        app.world_mut()
+            .resource_mut::<crate::online::OnlineState>()
+            .selection = Some(crate::character_select::Selection::new(1, Vec::new()));
+        frame_at(&mut app, 1);
+        let run = app.world().resource::<Script>();
+        assert_eq!(run.progress.phase, Phase::WaitingForInput);
+        assert_eq!(run.steps.len(), 2);
+        assert!(!run.pointer_owned());
+    }
+}
+
+#[test]
+fn background_single_step_executes_a_deferred_language_action_once() {
+    let source = "press(\"A\")\nif True:\n    report(\"later\")\n";
+    let program = Program::parse(source, std::path::Path::new(".")).unwrap();
+    let (mut app, window) = background(Vec::new());
+    let mut run = Script::from_program(program).input_mode(InputMode::Background);
+    assert!(run.language.is_some());
+    run.mode = RunMode::OneStep;
+    app.insert_resource(run);
+    native_key(&mut app, window, KeyCode::KeyD, true);
+    frame_at(&mut app, 0);
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::WaitingForInput
+    );
+    native_key(&mut app, window, KeyCode::KeyD, false);
+    frame_at(&mut app, 10);
+    frame_at(&mut app, 20);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyA)
+    );
+    frame_at(&mut app, 30);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Paused);
+    assert_eq!(app.world().resource::<RunStatus>().started_steps, 1);
+}
+
+#[test]
 fn passive_background_observation_keeps_wait_select_and_reports_running() {
     for (focused, pointer) in [(true, false), (false, true), (true, true)] {
         let (mut app, window) = background(vec![
