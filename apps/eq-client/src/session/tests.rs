@@ -272,6 +272,30 @@ fn a_rejected_login_and_any_other_ending_read_in_the_librarys_words() {
 }
 
 #[test]
+fn a_transport_ending_shows_plain_words_and_keeps_the_diagnostic() {
+    use eq_network::transport::SessionTermination;
+
+    for (termination, diagnostic) in [
+        (
+            SessionTermination::PeerDisconnected { reason: None },
+            "server closed the UDP session",
+        ),
+        (
+            SessionTermination::PeerDisconnected { reason: Some(42) },
+            "server closed the UDP session (reason code 42)",
+        ),
+        (
+            SessionTermination::OutOfSession,
+            "server no longer recognizes the UDP session",
+        ),
+    ] {
+        let error = RunError::Terminated(termination);
+        assert_eq!(player_words(&error), "Disconnected from the server");
+        assert_eq!(format!("{error:#}"), diagnostic);
+    }
+}
+
+#[test]
 fn terminal_status_is_delivered_when_the_queue_has_room() {
     let (sender, receiver) = relay::start();
     let closed = AtomicBool::new(false);

@@ -428,16 +428,15 @@ impl eq_client_render::Worker for SessionWorker {
     }
 }
 
-/// Why a session ended, as the login screen says it: the login server's
-/// refusal of the account, or what went wrong, in the library's words.
+/// Player-facing reason for returning to login. The worker logs the full
+/// error separately.
 fn player_words(error: &RunError) -> String {
     match error {
         RunError::Login(refusal) => refusal.to_string(),
         RunError::PlayerAdmission(admission) => {
             format!("{admission}. Log in again to retry entering the character.")
         }
-        // The handler's failure, the server's ending of the session and
-        // everything else read as the library words them.
+        RunError::Terminated(_) => "Disconnected from the server".to_owned(),
         _ => format!("The session ended: {error}"),
     }
 }
