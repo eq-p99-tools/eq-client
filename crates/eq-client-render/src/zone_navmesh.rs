@@ -107,11 +107,51 @@ impl GridReason {
 struct Making {
     zone: String,
     generation: u64,
-    threads: usize,
     started: Instant,
     /// Set on leaving the zone; the build's threads stop at their next tile.
     cancel: Arc<AtomicBool>,
-    task: Task<Option<(cache::Loaded, [f32; 3])>>,
+    task: Task<Finished>,
+}
+
+/// A read or build as its task leaves it: split for the walker sizes and
+/// logged, so the frame that takes it only stores it. Splitting a large
+/// zone's mesh rebuilds it once per size, which on the frame held one
+/// frame for a quarter of a second (review doc issue 5).
+enum Finished {
+    /// The mesh, split, and what the status reports of it.
+    Ready(SizedMeshes, Summary),
+    /// Why there is none.
+    Failed(&'static str),
+}
+
+/// What a finished read or build leaves, once its task has split and
+/// logged it: `loaded` for the walker `sizes`, for `zone`, read or built
+/// since `started` on `threads` threads.
+fn finished(
+    zone: &str,
+    (started, threads): (Instant, usize),
+    loaded: Option<(cache::Loaded, [f32; 3])>,
+) -> Finished {
+    let Some((loaded, sizes)) = loaded else {
+        warn!(zone, "Navmesh failed");
+        return Finished::Failed("build failed or was cancelled");
+    };
+    if loaded.mesh.polygon_count() == 0 {
+        warn!(zone, "Navmesh failed: no walkable polygons");
+        return Finished::Failed("no walkable polygons");
+    }
+    report(zone, (started, threads), &loaded, sizes);
+    let summary = Summary {
+        source: if matches!(&loaded.source, cache::Source::Cache) {
+            "cache"
+        } else {
+            "built"
+        },
+        polygons: loaded.mesh.polygon_count(),
+        islands: loaded.mesh.island_count(),
+        incomplete: loaded.mesh.incomplete(),
+    };
+    Finished::Ready(loaded.mesh.split(sizes), summary)
 }
 
 impl ZoneNavMesh {
@@ -146,19 +186,21 @@ impl ZoneNavMesh {
     #[cfg(test)]
     pub(super) fn complete_for_test(&mut self, mesh: Option<navmesh::NavMesh>) {
         let sizes = self.source.as_ref().unwrap().settings.sizes;
-        self.making.as_mut().unwrap().task = AsyncComputeTaskPool::get_or_init(TaskPool::new)
-            .spawn(async move {
-                mesh.map(|mesh| {
-                    (
-                        cache::Loaded {
-                            mesh,
-                            source: cache::Source::Cache,
-                            cached: Ok(0),
-                        },
-                        sizes,
-                    )
-                })
+        let making = self.making.as_mut().unwrap();
+        let (zone, started) = (making.zone.clone(), making.started);
+        making.task = AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(async move {
+            let loaded = mesh.map(|mesh| {
+                (
+                    cache::Loaded {
+                        mesh,
+                        source: cache::Source::Cache,
+                        cached: Ok(0),
+                    },
+                    sizes,
+                )
             });
+            finished(&zone, (started, 1), loaded)
+        });
     }
 
     pub(super) const fn generation(&self) -> u64 {
@@ -205,19 +247,21 @@ impl ZoneNavMesh {
         if let Some(making) = self.making.take() {
             making.cancel.store(true, Ordering::Relaxed);
         }
-        self.mesh = None;
+        drop_off_frame(self.mesh.take());
         self.summary = None;
         self.failure = None;
         self.generation = self.generation.wrapping_add(1);
         let cancel = Arc::new(AtomicBool::new(false));
         let threads = navmesh::build_threads();
+        let started = Instant::now();
         let task = {
             let cancel = Arc::clone(&cancel);
             let source = source.clone();
             // One task that runs its own threads, so the tiles don't crowd
-            // out the pool's other work.
+            // out the pool's other work. It splits and logs the mesh too,
+            // so the frame that takes it does nothing heavy.
             AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(async move {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     cache::load_or_build(
                         source.directory.as_deref(),
                         &source.zone,
@@ -230,14 +274,18 @@ impl ZoneNavMesh {
                 }))
                 .ok()
                 .flatten()
-                .map(|loaded| (loaded, source.settings.sizes))
+                .map(|loaded| (loaded, source.settings.sizes));
+                // A zone left while it was read is nobody's: say nothing.
+                if cancel.load(Ordering::Relaxed) {
+                    return Finished::Failed("build failed or was cancelled");
+                }
+                finished(&source.zone, (started, threads), loaded)
             })
         };
         self.making = Some(Making {
             zone: source.zone,
             generation: self.generation,
-            threads,
-            started: Instant::now(),
+            started,
             cancel,
             task,
         });
@@ -248,7 +296,7 @@ impl ZoneNavMesh {
         if let Some(making) = self.making.take() {
             making.cancel.store(true, Ordering::Relaxed);
         }
-        self.mesh = None;
+        drop_off_frame(self.mesh.take());
         self.source = None;
         self.summary = None;
         self.failure = None;
@@ -428,50 +476,40 @@ pub(crate) fn settings(
     }
 }
 
-/// Takes the mesh once it is ready, and says so in the log.
+/// Frees `value` on the pool rather than the frame: a large zone's mesh
+/// takes a while to free.
+fn drop_off_frame<T: Send + 'static>(value: T) {
+    AsyncComputeTaskPool::get_or_init(TaskPool::new)
+        .spawn(async move { drop(value) })
+        .detach();
+}
+
+/// Takes the mesh once its task has split and logged it. A stale one,
+/// for a zone since left, is dropped off the frame too, by the pool.
 fn poll(mut navmesh: ResMut<ZoneNavMesh>) {
     let Some(making) = navmesh.making.as_mut() else {
         return;
     };
-    let Some(loaded) = block_on(poll_once(&mut making.task)) else {
+    let Some(finished) = block_on(poll_once(&mut making.task)) else {
         return;
     };
     let making = navmesh.making.take().expect("polled above");
-    if making.generation != navmesh.generation
-        || navmesh
+    let current = making.generation == navmesh.generation
+        && navmesh
             .source
             .as_ref()
-            .is_none_or(|source| source.zone != making.zone)
-    {
+            .is_some_and(|source| source.zone == making.zone);
+    if !current {
+        drop_off_frame(finished);
         return;
     }
-    let Some((loaded, sizes)) = loaded else {
-        navmesh.failure = Some("build failed or was cancelled");
-        warn!(zone = making.zone, "Navmesh failed");
-        return;
-    };
-    if loaded.mesh.polygon_count() == 0 {
-        navmesh.failure = Some("no walkable polygons");
-        warn!(zone = making.zone, "Navmesh failed: no walkable polygons");
-        return;
+    match finished {
+        Finished::Ready(mesh, summary) => {
+            navmesh.summary = Some(summary);
+            navmesh.mesh = Some(mesh);
+        }
+        Finished::Failed(why) => navmesh.failure = Some(why),
     }
-    report(
-        &making.zone,
-        (making.started, making.threads),
-        &loaded,
-        sizes,
-    );
-    navmesh.summary = Some(Summary {
-        source: if matches!(&loaded.source, cache::Source::Cache) {
-            "cache"
-        } else {
-            "built"
-        },
-        polygons: loaded.mesh.polygon_count(),
-        islands: loaded.mesh.island_count(),
-        incomplete: loaded.mesh.incomplete(),
-    });
-    navmesh.mesh = Some(loaded.mesh.split(sizes));
 }
 
 /// Logs a mesh ready for `zone`, read or built since `started` on
