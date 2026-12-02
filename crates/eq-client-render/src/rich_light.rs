@@ -878,11 +878,25 @@ pub(super) fn grade(
     } else {
         Tonemapping::None
     };
+    // The glow, and with it the camera's high dynamic range target, follows
+    // the options alone, not whether a zone is in: taken away at each zone
+    // change and given back after, the camera's target format changed
+    // under models drawn through the change, which the renderer then
+    // refused to draw with the pipelines built for the other format, and
+    // the client quit (review doc issue 1).
+    let glow = tuning.bloom
+        && options.as_deref().map_or(state.active, |options| {
+            let qol = &options.options.qol;
+            !qol.on(eq_client_core::qol::Fix::ClearView)
+                && qol.on(eq_client_core::qol::Fix::RichLighting)
+        });
     for (entity, mut tone, glowing) in &mut camera {
         if *tone != curve {
             *tone = curve;
         }
-        let glow = state.active && tuning.bloom;
+        if glow != glowing {
+            info!(glow, "Camera glow and high dynamic range");
+        }
         if glow && !glowing {
             commands.entity(entity).insert(Bloom {
                 intensity: tuning.glow,

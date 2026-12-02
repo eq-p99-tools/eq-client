@@ -559,3 +559,30 @@ fn a_water_surface_is_drawn_rich_unless_better_water_dresses_it() {
     )>();
     assert_eq!(drawn.iter(app.world()).count(), 1);
 }
+
+#[test]
+fn the_glow_stays_through_a_zone_change_and_goes_only_with_the_option() {
+    let (mut app, _, _) = palace();
+    set(&mut app, true);
+    app.update();
+    app.update();
+    let glowing = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Has<Bloom>, With<OrbitCamera>>()
+            .single(world)
+            .unwrap()
+    };
+    assert!(app.world().resource::<RichState>().active);
+    assert!(glowing(&mut app));
+    // The zone goes, as at a zone change: Rich Lighting draws nothing, but
+    // the camera keeps its glow, and so its target format.
+    app.world_mut().remove_resource::<SceneLights>();
+    app.update();
+    assert!(!app.world().resource::<RichState>().active);
+    assert!(glowing(&mut app));
+    // Only the option takes it away.
+    set(&mut app, false);
+    app.update();
+    assert!(!glowing(&mut app));
+}
