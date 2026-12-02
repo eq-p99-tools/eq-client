@@ -1043,6 +1043,82 @@ fn typed_departure_detaches_the_admission_before_login_input_or_exit() {
 }
 
 #[test]
+fn a_session_lost_in_the_world_returns_to_the_login_screen_with_its_reason() {
+    use crate::login::{
+        FrontEnd, Screen, Session,
+        testing::{Fake, Heard, server},
+    };
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::sync_channel,
+    };
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (_news, updates) = sync_channel(4);
+    let (commands, _queue) = sync_channel(4);
+    let (front, updates, commands) = FrontEnd::launched(
+        Box::new(Fake {
+            servers: vec![server("Example", "remembered")],
+            heard: Arc::new(Mutex::new(Heard::default())),
+        }),
+        Some(Session {
+            location_scope: None,
+            classic_npc_consider: false,
+            chat_link_expansion: Some(eq_client_core::chat::LinkExpansion::EQEMU_TITANIUM),
+            inventory_move_rules: None,
+            spell_provider: eq_client_core::spell_tables::Binding::new(
+                eq_client_core::spell_tables::Policy::Installed,
+            ),
+            updates,
+            commands,
+            worker: Box::new(Stopping(stopped.clone())),
+        }),
+    );
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::admit(&mut online, 4, crate::online::testing::player(12));
+    assert_eq!(front.screen(&online), Screen::World);
+
+    let mut app = crate::testing::app();
+    app.insert_resource(front)
+        .insert_resource(online)
+        .insert_resource(crate::online::Updates(Mutex::new(updates)))
+        .insert_resource(crate::outbox::Outbox::new(commands))
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .add_message::<KeyboardInput>()
+        .add_message::<AppExit>()
+        .add_systems(Update, (crate::login::watch, crate::login::depart).chain());
+    let old_scene = app.world_mut().spawn(crate::SceneEntity).id();
+    app.update();
+    // Nothing ended: the world stays.
+    assert!(app.world().get_entity(old_scene).is_ok());
+    assert!(!stopped.load(Ordering::SeqCst));
+
+    // The server or the connection ends the session in the world.
+    crate::online::testing::link(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        eq_client_core::world::Link::Ended,
+    );
+    app.update();
+
+    let world = app.world();
+    let online = world.resource::<crate::online::OnlineState>();
+    let front = world.resource::<FrontEnd>();
+    assert!(stopped.load(Ordering::SeqCst));
+    assert!(!front.running());
+    assert_eq!(front.screen(online), Screen::Login);
+    // The reason stays on the login screen.
+    assert_eq!(front.status, "The connection to the server ended");
+    assert_eq!(online.world().session_id(), None);
+    assert!(online.world().player().is_none());
+    assert!(world.get_entity(old_scene).is_err());
+    assert!(world.resource::<crate::keys::Typing>().logging_in);
+    // Back at the login screen, not out of the game.
+    assert_eq!(world.resource::<Messages<AppExit>>().len(), 0);
+}
+
+#[test]
 fn camp_sits_first_and_game_commands_never_become_chat() {
     let mut online = super::super::online::OnlineState::new(true);
     let (queue, _received) = std::sync::mpsc::sync_channel(4);
