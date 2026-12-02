@@ -162,6 +162,36 @@ fn a_local_underworld_return_clears_momentum_keeps_heading_and_accepts_a_later_s
 }
 
 #[test]
+fn an_underworld_return_drops_the_old_fall_speed_drift_and_carrier_link() {
+    let mut bench = Bench::new(
+        CollisionWorld::new(floor(0.)).unwrap(),
+        Vec3::Y * -80.,
+        128.,
+    );
+    let from = bench.world.player().unwrap().position;
+    let mut fall = AirborneController::default();
+    fall.carry_from_water(-36., Vec3::new(3., 0., 4.), 70.);
+    bench.controls.vertical.airborne = Some(fall);
+    bench.controls.carrier.riding = Some((80, bench.now, 38.));
+    bench.controls.sample.moving = true;
+    let landing = WorldPosition { z: 9., ..from };
+    bench.news([WorldEvent::ZoningAnswer(Admitted {
+        session_id: super::SESSION,
+        event: ZoningAnswer::UnderworldReturn {
+            spawn_id: super::PLAYER,
+            from,
+            landing,
+        },
+    })]);
+    let reset = bench.controls.vertical.airborne.as_ref().unwrap();
+    assert_eq!(reset.velocity().to_bits(), 0_f32.to_bits());
+    assert_eq!(reset.drift(), Vec3::ZERO);
+    assert_eq!(reset.peak(), None);
+    assert!(bench.controls.carrier.riding.is_none());
+    assert!(!bench.controls.sample.moving);
+}
+
+#[test]
 fn an_own_fall_stays_at_the_start_when_its_endpoint_has_no_region() {
     let start = Vec3::Y * 8.;
     for (regions, falls) in [
