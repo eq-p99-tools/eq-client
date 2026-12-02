@@ -275,6 +275,7 @@ fn own(
 ) -> Own {
     let Ready {
         focused,
+        melee_available,
         scripted_facing,
         mouse_aim,
         locked_camera,
@@ -285,7 +286,10 @@ fn own(
     } = reads;
     let InputWrites { controls, .. } = writes;
     let scripted = keys.scripted();
-    let orbit_side = if focused {
+    // The side keys melee positioning orbits by count wherever it may move
+    // the player, the window's keyboard or not: a background window's keys
+    // are let go already, so only a script's are read there.
+    let orbit_side = if melee_available {
         melee::side(ownership_keys, scripted)
     } else {
         0.
@@ -303,7 +307,7 @@ fn own(
     let look_held = look.as_ref().is_some_and(|look| look.held);
     let manual = frame::manual(frame::ManualFacts {
         broke_hold: break_lock,
-        script_active: keys.script_active(),
+        script_steers: keys.script_steers(),
         script_orbit_keys: keys.script_orbit_keys(),
         orbiting: orbit_active,
         focused,
@@ -351,7 +355,6 @@ fn yield_melee(
         flying, stunned, ..
     } = *entered;
     let Ready {
-        focused,
         melee_available,
         melee_enabled,
         standing,
@@ -412,7 +415,7 @@ fn yield_melee(
     }
     let melee_free = melee_turn == frame::MeleeTurn::Free;
     let orbit_eligible = orbit_active && melee_free && controls.melee.ready(now);
-    let observed_side = if focused {
+    let observed_side = if melee_available {
         melee::side(keyboard, scripted)
     } else {
         0.

@@ -565,12 +565,14 @@ fn melee_orbit_opposing_keys_and_released_taps_cannot_invent_a_held_interval() {
 
 #[test]
 fn melee_orbit_paused_or_idle_script_cannot_borrow_native_keys_as_authored_orbit() {
-    for paused in [false, true] {
+    // A run that holds no key, facing, route or look is not the player's
+    // input: the player's own key does what it does with no script at all
+    // (review doc issue 16), and the script's keys are never taken for it.
+    let run = |script: Option<crate::script::Script>| {
         let mut scene = scene(true, 0);
-        let script = crate::script::Script::new(Vec::new());
-        scene
-            .app
-            .insert_resource(if paused { script.paused() } else { script });
+        if let Some(script) = script {
+            scene.app.insert_resource(script);
+        }
         let before = scene
             .app
             .world()
@@ -582,16 +584,19 @@ fn melee_orbit_paused_or_idle_script_cannot_borrow_native_keys_as_authored_orbit
         for _ in 0..60 {
             scene.step(false);
         }
-        assert_eq!(status(&scene), "suspended");
-        assert_eq!(
-            scene
-                .app
-                .world()
-                .resource::<Controls>()
-                .test
-                .melee
-                .proposals,
-            before
-        );
+        let proposals = scene
+            .app
+            .world()
+            .resource::<Controls>()
+            .test
+            .melee
+            .proposals;
+        (status(&scene), proposals - before)
+    };
+    let alone = run(None);
+    for paused in [false, true] {
+        let script = crate::script::Script::new(Vec::new());
+        let script = if paused { script.paused() } else { script };
+        assert_eq!(run(Some(script)), alone, "paused {paused}");
     }
 }

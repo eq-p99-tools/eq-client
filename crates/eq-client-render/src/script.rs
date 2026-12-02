@@ -534,6 +534,28 @@ impl Script {
         self.route.is_some()
     }
 
+    /// Whether the run steers the player now: it holds a movement or turn
+    /// key or act, faces them, walks or chases a route, or holds a look.
+    /// Melee positioning stands down for these alone, as for a player's
+    /// own input; a run that only attacks and waits leaves it be (review
+    /// doc issue 16).
+    pub(crate) fn steers(&self, map: &crate::keys::KeyMap) -> bool {
+        let mut keys = ButtonInput::default();
+        for key in self.held.iter().chain(&self.latched) {
+            keys.press(*key);
+        }
+        let held = map.holding(&keys, &self.acts);
+        self.progress.phase.active()
+            && (eq_client_core::movement::keys::Act::ALL
+                .into_iter()
+                .any(|command| held.held(crate::keys::movement::act(command)))
+                || self.facing.is_some()
+                || self.guidance.is_some()
+                || self.route.is_some()
+                || self.following.is_some()
+                || self.world_gesture.is_some())
+    }
+
     /// Only explicit held-key actions may share the opt-in orbit controller.
     pub(crate) fn orbit_keys(&self, map: &crate::keys::KeyMap) -> bool {
         let mut keys = ButtonInput::default();

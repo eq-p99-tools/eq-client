@@ -824,6 +824,14 @@ impl Keys<'_, '_> {
             .is_some_and(|script| script.status().phase().active())
     }
 
+    /// Whether a running script steers the player now (see
+    /// [`crate::script::Script::steers`]).
+    pub(crate) fn script_steers(&self) -> bool {
+        self.script
+            .as_ref()
+            .is_some_and(|script| script.steers(&self.map))
+    }
+
     pub(crate) fn script_orbit_keys(&self) -> bool {
         self.script
             .as_ref()

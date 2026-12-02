@@ -2587,6 +2587,9 @@ pub struct KeyFacts {
     pub script_routing: bool,
     /// Whether a script run is queued, running or paused.
     pub script_active: bool,
+    /// Whether a running script steers the player now: holds a movement or
+    /// turn key, faces them, walks a route or holds a look.
+    pub script_steers: bool,
     /// Whether a running script holds keys the melee orbit may read.
     pub script_orbit_keys: bool,
     /// The heading a running script's `face` step turns the player to.
@@ -2634,6 +2637,11 @@ impl KeyFacts {
     /// melee positioning, even on frames when it holds no movement key.
     pub(crate) const fn script_active(&self) -> bool {
         self.script_active
+    }
+
+    /// Whether a running script steers the player now.
+    pub(crate) const fn script_steers(&self) -> bool {
+        self.script_steers
     }
 
     pub(crate) const fn script_orbit_keys(&self) -> bool {

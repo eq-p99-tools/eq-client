@@ -134,3 +134,52 @@ fn a_held_key_still_walks_into_the_line_and_the_crossing_is_asked_for() {
         "the crossing after the step's result: {after:?}"
     );
 }
+
+/// The same fight with no zone line between them.
+fn attacking_ahead() -> Bench {
+    let mut bench = attacking_across_a_line();
+    bench.regions = ZoneRegions::default();
+    bench
+}
+
+/// The first move melee positioning asks for, within a second.
+fn approach(
+    bench: &mut Bench,
+) -> Option<eq_client_core::stamp::Stamped<eq_client_core::MovementRequest>> {
+    (0..10).find_map(|_| {
+        bench
+            .frame(Duration::from_millis(100))
+            .into_iter()
+            .find_map(moved)
+    })
+}
+
+#[test]
+fn melee_positioning_approaches_in_a_background_window() {
+    let mut bench = attacking_ahead();
+    bench.focused = false;
+    let step = approach(&mut bench).expect("positioning moves with the window in the background");
+    assert!(
+        step.command.position.y > 0.0,
+        "it steps toward the target: {step:?}"
+    );
+}
+
+#[test]
+fn a_running_script_stands_positioning_down_only_while_it_steers() {
+    // A run that attacks and waits holds nothing: positioning goes on.
+    let mut bench = attacking_ahead();
+    bench.script.active = true;
+    assert!(
+        approach(&mut bench).is_some(),
+        "a script that only runs leaves positioning be"
+    );
+    // A run that steers takes the move, as the player's own keys do.
+    let mut bench = attacking_ahead();
+    bench.script.active = true;
+    bench.script.steers = true;
+    assert!(
+        approach(&mut bench).is_none(),
+        "a steering script owns the move"
+    );
+}

@@ -124,6 +124,19 @@ pub(crate) fn floor(height: f32) -> [[[f32; 3]; 3]; 2] {
     ]
 }
 
+/// What a running script holds on the bench.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BenchScript {
+    /// A run is under way.
+    pub active: bool,
+    /// It steers the player now.
+    pub steers: bool,
+    /// The movement acts it holds itself.
+    pub acts: ActSet,
+    /// Its keys are only those melee positioning orbits by.
+    pub orbit_keys: bool,
+}
+
 /// The movement of one admitted player, run a frame at a time.
 pub(crate) struct Bench {
     /// The world as the session has it.
@@ -161,6 +174,11 @@ pub(crate) struct Bench {
     pub auto_stand: bool,
     /// Every line the frames said.
     pub said: Vec<eq_client_core::chat::Notice>,
+    /// Whether the window has the keyboard; a background window's keys are
+    /// let go.
+    pub focused: bool,
+    /// What a running script holds, where a test runs one.
+    pub script: BenchScript,
     follow_asked: Option<FollowAsked>,
     told_wait: Option<u64>,
     input_trace: melee::InputTrace,
@@ -205,6 +223,8 @@ impl Bench {
             auto_duck: false,
             auto_stand: false,
             said: Vec::new(),
+            focused: true,
+            script: BenchScript::default(),
             follow_asked: None,
             told_wait: None,
             input_trace: melee::InputTrace::default(),
@@ -299,14 +319,15 @@ impl Bench {
         let inputs = InputReads {
             keys: KeyFacts {
                 board: self.keys.clone(),
-                scripted: ActSet::NONE,
+                scripted: self.script.acts,
                 pressed,
-                focused: true,
+                focused: self.focused,
                 automatic: true,
                 script_walk: false,
                 script_routing: false,
-                script_active: false,
-                script_orbit_keys: false,
+                script_active: self.script.active,
+                script_steers: self.script.steers,
+                script_orbit_keys: self.script.orbit_keys,
                 scripted_facing: None,
                 scripted_guidance: None,
                 script_drop_policy: None,
