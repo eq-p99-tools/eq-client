@@ -1220,7 +1220,6 @@ fn behave(
             }
         }
         Does::Main(action) => {
-            drawn.insert((Button, action, skin()));
             let binding = match action {
                 actions_main::Button::Invite => Some(hotbar::Action::Invite),
                 actions_main::Button::Follow => Some(hotbar::Action::AcceptGroup),
@@ -1236,7 +1235,7 @@ fn behave(
             ) {
                 drawn.insert(crate::outbox::Needs::Missing);
             }
-            drawn
+            drawn.insert((Button, action, skin()))
         }
         Does::Ability(place) => drawn.insert((
             Button,
