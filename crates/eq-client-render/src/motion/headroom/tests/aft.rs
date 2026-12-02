@@ -40,7 +40,13 @@ fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
     app.insert_resource(Collision(Some(ship)));
     let world = app.world_mut();
     let mut online = world.resource_mut::<online::OnlineState>();
-    testing::spawns(&mut online, vec![npc]);
+    let spawned = WorldEvent::Spawns(vec![npc]);
+    let changes = eq_client_core::movement::Carriers::default().observe(
+        &spawned,
+        GameDialect::Titanium,
+        Instant::now(),
+    );
+    testing::news(&mut online, [spawned, WorldEvent::Carriers(changes)]);
     testing::place(&mut online, start);
     let mut body = world.query_filtered::<&mut Transform, With<Player>>();
     let mut body = body.single_mut(world).unwrap();
@@ -57,8 +63,31 @@ fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
     let mut controls = world.resource_mut::<Controls>();
     controls.test.sampling.span = Some(0.05);
     controls.granted.speed = Some(12.8);
+    controls.granted.backward_speed = Some(8.0);
     controls.vertical.airborne = Some(AirborneController::default());
     (app, receiver)
+}
+
+// The short carrier-body ceiling sweep can already stop the proposal.
+// Independently test the intended ducked stride, including its actual
+// deck height, even when the move-end check saw only a stationary body.
+fn check_lower_opening(app: &App, at: eq_client_core::WorldPosition) {
+    let world = app.world().resource::<Collision>().0.as_ref().unwrap();
+    let feet = Vec3::from_array(eq_client_core::render_position(at)) - Vec3::Y * HUMAN.feet_offset;
+    let next = feet + Vec3::from_array(eq_client_core::render_vector([0.0, -0.64, 0.0]));
+    let (id, floor) = world.spawn_floor(next, 0.5, 0.5).unwrap();
+    assert_eq!(id, 96);
+    let one_step = (feet, next.with_y(floor));
+    let refusal = refused(
+        InstalledClient::Titanium,
+        world,
+        (&HUMAN, HUMAN.feet_offset),
+        one_step,
+        (true, false),
+    )
+    .expect("the intended ducked step also lacks room");
+    assert_eq!(refusal.room, 5.25);
+    assert!(refusal.ceiling.unwrap() - refusal.floor.unwrap() < refusal.room);
 }
 
 #[test]
@@ -79,9 +108,16 @@ fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_stands_back_on_open
         let requested = accepted_commands(&mut app, &receiver);
         let after = player(&app);
         let controls = app.world().resource::<Controls>();
-        println!(
-            "frame={frame} before={before:?} after={after:?} blocked={blocked} request={requested:?} held={:?} linked={:?}",
-            controls.sample.held, controls.carrier.boat
+        if !requested.is_empty() || matches!(frame, 0 | 10 | 60 | 119) {
+            println!(
+                "frame={frame} after={after:?} request={requested:?} held={:?} linked={:?}",
+                controls.sample.held,
+                controls.carrier.boat.map(|boat| boat.sample.spawn_id)
+            );
+        }
+        assert_eq!(
+            controls.carrier.boat.map(|boat| boat.sample.spawn_id),
+            Some(96)
         );
         let world = app.world_mut();
         let mut shown = world.query_filtered::<&mut Transform, With<Player>>();
@@ -91,11 +127,11 @@ fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_stands_back_on_open
             assert_eq!((after.x, after.y), (before.x, before.y));
             if ducked.is_none() {
                 first_refusal.get_or_insert(frame);
-            } else {
-                if after.y < ducked.unwrap() {
-                    deep_refusal.get_or_insert(after.y);
-                }
             }
+        }
+        if ducked.is_some_and(|y| after.y < y) && after.y == before.y && deep_refusal.is_none() {
+            check_lower_opening(&app, after);
+            deep_refusal = Some(after.y);
         }
         for request in requested {
             match request {
