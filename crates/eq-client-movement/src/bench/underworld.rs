@@ -122,7 +122,7 @@ fn a_local_underworld_return_clears_momentum_keeps_heading_and_accepts_a_later_s
     assert_eq!(
         arguments,
         &[
-            String::from("Example Heights"),
+            String::from("The Qeynos Hills"),
             format!("{:.3}", from.x),
             format!("{:.3}", from.y),
             format!("{:.3}", from.z)
@@ -139,7 +139,7 @@ fn a_local_underworld_return_clears_momentum_keeps_heading_and_accepts_a_later_s
     assert_eq!(bench.controls.vertical.underworld_floor, Some(landing));
     let _ = bench.frame(Duration::from_millis(50));
     assert_eq!(bench.controls.vertical.underworld_floor, None);
-    assert_eq!(bench.origin().y, landing.z);
+    assert_eq!(bench.world.player().unwrap().position, landing);
     let replay = bench.world.apply(
         &WorldUpdate::Game(answer(super::SESSION, super::PLAYER)),
         bench.now,
