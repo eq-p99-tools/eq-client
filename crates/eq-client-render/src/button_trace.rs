@@ -47,7 +47,14 @@ impl Frame {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct Drawn(HashMap<Entity, (&'static str, bool, bool)>);
+pub(crate) struct Drawn(HashMap<Entity, Art>);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Art {
+    role: &'static str,
+    on: bool,
+    disabled: bool,
+}
 
 impl Drawn {
     pub(crate) fn piece(
@@ -69,8 +76,14 @@ impl Drawn {
             .into_iter()
             .find_map(|(role, piece)| piece.filter(|p| std::ptr::eq(*p, chosen)).map(|_| role))
         });
-        self.0
-            .insert(entity, (role.unwrap_or("none"), on, disabled));
+        self.0.insert(
+            entity,
+            Art {
+                role: role.unwrap_or("none"),
+                on,
+                disabled,
+            },
+        );
     }
 }
 
@@ -80,13 +93,11 @@ pub(crate) struct Tip(pub(crate) Option<Entity>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Paint {
     interaction: Interaction,
-    selected: &'static str,
+    art: Art,
     image: AssetId<Image>,
     crop: Option<Rect>,
     alpha: f32,
     tip: bool,
-    on: bool,
-    disabled: bool,
     clicked: bool,
 }
 
@@ -141,7 +152,7 @@ fn observe(
         }
         present
     });
-    for (entity, (selected, on, disabled)) in drawn.0.drain() {
+    for (entity, art) in drawn.0.drain() {
         let Ok((skin, interaction, image)) = controls.get(entity) else {
             continue;
         };
@@ -158,13 +169,11 @@ fn observe(
         }
         let state = Paint {
             interaction: *interaction,
-            selected,
+            art,
             image: image.image.id(),
             crop: image.rect,
             alpha: image.color.alpha(),
             tip: shown_tip,
-            on,
-            disabled,
             clicked,
         };
         if recent
@@ -177,7 +186,7 @@ fn observe(
                 .rows
                 .lock()
                 .unwrap()
-                .push(Row::Button(entity, *interaction, selected, shown_tip));
+                .push(Row::Button(entity, *interaction, art.role, shown_tip));
             trace!(target: "eq_client_render::button_trace", frame = frame.number, ?entity, window = ?skin.window, screen_id = %skin.id, ?cursor, ?state, "Button presentation");
             if active {
                 recent
