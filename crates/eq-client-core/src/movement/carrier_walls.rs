@@ -200,6 +200,46 @@ fn carrier_walls_falling_rider_lands_on_raised_rigging_before_the_deck() {
 }
 
 #[test]
+fn carrier_walls_falling_past_an_unsupported_back_face_reaches_the_deck() {
+    let mut world = CollisionWorld::new(deck(-100.0)).unwrap();
+    let underside = deck(6.0).into_iter().map(|[a, b, c]| [a, c, b]);
+    let mesh = CollisionMesh::new(deck(0.0).into_iter().chain(underside)).unwrap();
+    world.set_spawn_instances(vec![(
+        8,
+        CollisionInstance::new(Arc::new(mesh), Vec3::ZERO, Quat::IDENTITY)
+            .unwrap()
+            .with_spawn_kind(SpawnKind::Npc),
+    )]);
+    let walking = world.with_titanium_walking(1.5);
+    let mut feet = Vec3::Y * 14.0;
+    assert!(
+        walking
+            .ground(feet, 0.0, 20.0)
+            .is_some_and(|floor| floor.abs() < 0.001)
+    );
+    let mut air = AirborneController::default();
+    for _ in 0..60 {
+        feet = air.step(
+            &walking,
+            feet,
+            PROVISIONAL_PHYSICS,
+            MotionStep {
+                horizontal: Vec3::ZERO,
+                height: 3.0,
+                seconds: 0.05,
+                jump: false,
+            },
+        );
+    }
+    assert!(
+        feet.y.abs() < 0.001,
+        "feet={feet:?} support={:?}",
+        walking.support(feet)
+    );
+    assert_eq!(walking.ground_spawn(feet, 0.01, 0.05), Some(8));
+}
+
+#[test]
 fn carrier_walls_ceiling_starts_at_actor_origin_and_keeps_the_boom_above_it() {
     for (origin, rotation) in [
         (Vec3::ZERO, Quat::IDENTITY),

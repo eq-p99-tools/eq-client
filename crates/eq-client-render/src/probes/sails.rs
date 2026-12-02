@@ -138,3 +138,76 @@ fn trace_grounded_steps_aft_through_the_reported_stall() {
         (other - start).dot(aft)
     );
 }
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL"]
+fn a_rider_dropped_over_a_sail_lands_on_its_authored_surface() {
+    let install = PathBuf::from(std::env::var("EQ_PROBE_INSTALL").unwrap());
+    let actor =
+        eq_client_assets::actors::load_installed_actor(&install, "erudsxing", "PRE").unwrap();
+    let (_, ship) = ship();
+    let world = ship.with_titanium_walking(HUMAN.feet_offset);
+    let draw = crate::entities::Drawn::by(InstalledClient::Titanium, None, (72, 2, 0.0));
+    let base = position(612.0, -1781.0, -17.25);
+    let sail = actor.model.primitives.iter().filter(|part| {
+        part.texture
+            .is_some_and(|i| actor.textures[i].name.eq_ignore_ascii_case("PRECH0002.BMP"))
+    });
+    for part in sail {
+        for &[i, j, k] in part.indices.as_chunks::<3>().0 {
+            let points = [i, j, k].map(|i| part.positions[i as usize]);
+            // A drawn triangle qualifies only if its three points also
+            // belong to one authored collision face.
+            if !actor
+                .model
+                .collision
+                .iter()
+                .any(|face| points.iter().all(|p| face.contains(p)))
+            {
+                continue;
+            }
+            let [a, b, c] = points.map(|p| base + Vec3::from_array(p) * draw.scale);
+            let centre = (a + b + c) / 3.0;
+            let start = centre + Vec3::Y * 8.0;
+            // The sail must be the first centre-ray floor under the drop,
+            // without a different part of the ship above it.
+            let Some(floor) = world.ground(start, 0.0, 9.0) else {
+                continue;
+            };
+            if (centre.y - floor).abs() > 0.01 {
+                continue;
+            }
+            let Some((96, support)) = world.spawn_floor(start, 0.0, 9.0) else {
+                continue;
+            };
+            let mut air = AirborneController::default();
+            let mut feet = start;
+            for _ in 0..80 {
+                feet = air.step(
+                    &world,
+                    feet,
+                    physics(),
+                    eq_client_core::movement::MotionStep {
+                        horizontal: Vec3::ZERO,
+                        jump: false,
+                        seconds: 0.05,
+                        height: HUMAN.height,
+                    },
+                );
+            }
+            println!(
+                "sail centre={:?} support={support} end={:?}",
+                eq_client_core::axes::to_world(centre),
+                eq_client_core::axes::to_world(feet)
+            );
+            assert!(
+                (support - feet.y).abs() < 0.05,
+                "expected sail support at {support}, got {feet:?}"
+            );
+            assert_eq!(world.ground_spawn(feet, 0.01, 0.05), Some(96));
+            assert!(air.take_landing().is_some());
+            return;
+        }
+    }
+    panic!("the installed ship has no qualified unobstructed sail floor sample");
+}
