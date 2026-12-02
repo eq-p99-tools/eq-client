@@ -118,6 +118,88 @@ fn carrier_walls_keep_boom_headroom_and_vertical_landing() {
 }
 
 #[test]
+fn carrier_walls_airborne_foot_travel_passes_only_a_titanium_npc_partition() {
+    let start = Vec3::new(-3.0, 5.0, 0.0);
+    for (kind, titanium, passes) in [
+        (Some(SpawnKind::Npc), true, true),
+        (Some(SpawnKind::Npc), false, false),
+        (Some(SpawnKind::Player), true, false),
+        (Some(SpawnKind::Unknown(9)), true, false),
+        (None, true, false),
+    ] {
+        let world = carrier(kind, Vec3::ZERO, Quat::IDENTITY);
+        let world = if titanium {
+            world.with_titanium_walking(1.5)
+        } else {
+            world
+        };
+        assert!(world.support(start).is_none());
+        let mut air = AirborneController::default();
+        let mut feet = start;
+        // Three short falling frames: the feet are still well above the deck
+        // on both sides of the partition.
+        for _ in 0..3 {
+            feet = air.step(
+                &world,
+                feet,
+                PROVISIONAL_PHYSICS,
+                MotionStep {
+                    horizontal: Vec3::X * 2.0,
+                    height: 3.0,
+                    seconds: 0.05,
+                    jump: false,
+                },
+            );
+        }
+        assert!(
+            feet.y > 3.0 && feet.y < start.y,
+            "{kind:?} {titanium}: {feet:?}"
+        );
+        if passes {
+            assert!(feet.x > 2.99, "{kind:?} {titanium}: {feet:?}");
+        } else {
+            assert!(feet.x < 0.0, "{kind:?} {titanium}: {feet:?}");
+        }
+    }
+}
+
+#[test]
+fn carrier_walls_falling_rider_lands_on_raised_rigging_before_the_deck() {
+    let mut world = CollisionWorld::new(deck(-100.0)).unwrap();
+    let rigging = deck(5.0)
+        .into_iter()
+        .map(|triangle| triangle.map(|[x, y, z]| [x / 3.0, y, z / 3.0]));
+    let mesh = CollisionMesh::new(deck(0.0).into_iter().chain(rigging)).unwrap();
+    world.set_spawn_instances(vec![(
+        8,
+        CollisionInstance::new(Arc::new(mesh), Vec3::ZERO, Quat::IDENTITY)
+            .unwrap()
+            .with_spawn_kind(SpawnKind::Npc),
+    )]);
+    let walking = world.with_titanium_walking(1.5);
+    for (x, expected) in [(0.0, 5.0), (7.0, 0.0)] {
+        let mut feet = Vec3::new(x, 14.0, 0.0);
+        let mut air = AirborneController::default();
+        for _ in 0..60 {
+            feet = air.step(
+                &walking,
+                feet,
+                PROVISIONAL_PHYSICS,
+                MotionStep {
+                    horizontal: Vec3::ZERO,
+                    height: 3.0,
+                    seconds: 0.05,
+                    jump: false,
+                },
+            );
+        }
+        assert!((feet.y - expected).abs() < 0.001, "{x}: {feet:?}");
+        assert_eq!(walking.ground_spawn(feet, 0.01, 0.05), Some(8));
+        assert!(air.take_landing().is_some());
+    }
+}
+
+#[test]
 fn carrier_walls_ceiling_starts_at_actor_origin_and_keeps_the_boom_above_it() {
     for (origin, rotation) in [
         (Vec3::ZERO, Quat::IDENTITY),
