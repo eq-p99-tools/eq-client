@@ -57,10 +57,17 @@ pub(super) fn physics() -> VerticalPhysics {
     )
 }
 
-fn travel(world: &CollisionWorld, feet: Vec3, forward: Vec3, jump: bool, frames: usize) -> Vec3 {
+fn travel(
+    world: &CollisionWorld,
+    feet: Vec3,
+    forward: Vec3,
+    jump: bool,
+    frames: usize,
+) -> (Vec3, usize) {
     let physics = physics();
     let mut air = AirborneController::default();
     let mut at = feet;
+    let mut airborne_stalls = 0;
     for frame in 0..frames {
         let next = motion::fall_step_with_water(
             &mut air,
@@ -75,6 +82,9 @@ fn travel(world: &CollisionWorld, feet: Vec3, forward: Vec3, jump: bool, frames:
             true,
         );
         let planar = (next - at).with_y(0.0).length();
+        if planar < 0.01 && world.support(at).is_none() && air.drift().length() > 1.0 {
+            airborne_stalls += 1;
+        }
         if frame == 0 || planar < 0.01 || frame + 1 == frames {
             let geometric_contact = world.first_contact(at, forward, HUMAN.height);
             let probe = at + forward;
@@ -90,7 +100,7 @@ fn travel(world: &CollisionWorld, feet: Vec3, forward: Vec3, jump: bool, frames:
         }
         at = next;
     }
-    at
+    (at, airborne_stalls)
 }
 
 fn deck(world: &CollisionWorld, x: f32, y: f32) -> Vec3 {
@@ -109,7 +119,12 @@ fn a_running_jump_continues_across_the_forward_rigging() {
     let world = ship.with_titanium_walking(HUMAN.feet_offset);
     let start = deck(&world, 611.2, -1709.9);
     let north = Vec3::from_array(eq_client_core::render_vector([0.0, 1.0, 0.0]));
-    let end = travel(&world, start, north * 1.6, true, 12);
+    let (end, stalls) = travel(&world, start, north * 1.6, true, 12);
+    // An eventual landing on deck can conceal several blocked airborne frames.
+    assert_eq!(
+        stalls, 0,
+        "the carrier arrested the rider's horizontal jump momentum"
+    );
     // The reported trap is 8.7 units ahead. Stay over the same ship.
     assert!(
         (end - start).dot(north) > 10.0,
@@ -126,12 +141,12 @@ fn trace_grounded_steps_aft_through_the_reported_stall() {
     let start = deck(&world, 611.2, -1781.0);
     let aft = Vec3::from_array(eq_client_core::render_vector([0.0, -1.0, 0.0]));
     println!("ordinary grounded travel");
-    let end = travel(&world, start, aft * 0.64, false, 32);
+    let (end, _) = travel(&world, start, aft * 0.64, false, 32);
     // Differential control: raising only the carrier ceiling probe's start
     // beyond its top bypasses that check, keeping wall and floor queries.
     println!("diagnostic with carrier headroom bypassed");
     let control = ship.with_titanium_walking(100.0);
-    let other = travel(&control, start, aft * 0.64, false, 32);
+    let (other, _) = travel(&control, start, aft * 0.64, false, 32);
     println!(
         "aft progress ordinary={} no_carrier_headroom={}",
         (end - start).dot(aft),
