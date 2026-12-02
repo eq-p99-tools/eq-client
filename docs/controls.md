@@ -68,6 +68,15 @@ guards prevent gameplay keys from firing while composing chat, searching the
 map, editing a script or changing a binding. Scripts using `press` use these
 same assignments; their semantic `move` command is independent of the key map.
 
+Type `/find <name>` to draw a route on your map to a visible character the
+client already knows about in the current zone. If several characters share
+a displayed name, use the full spawn name. You walk the route yourself.
+Choose **End Find** on the map or Actions window, or type `/find off`, to clear it.
+
+This local guide works on every server, including Project 1999, where local
+zone geometry can supply a walkable route. It sends no packets and uses no
+server Find window or destination list.
+
 Titanium sessions can combine forward or backward movement with a sidestep
 while grounded and holding a steady body heading. With mouse-look active,
 the turn keys supply the sidestep. Each component has its own speed budget.

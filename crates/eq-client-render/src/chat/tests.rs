@@ -3585,3 +3585,43 @@ fn a_boat_interaction_takes_its_own_script_scope_and_replaces_a_pending_boat_req
     assert_eq!(chat.script_requests.boat, Some(scope));
     assert_eq!(chat.boat_interacted, Some(9));
 }
+#[test]
+fn typed_local_find_never_uses_the_gm_alias_or_sends_a_session_command() {
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::admit(&mut online, 7, crate::online::testing::player(1));
+    let mut chat = ChatState::default();
+    let (send, receive) = std::sync::mpsc::sync_channel(2);
+    let outbox = crate::outbox::Outbox::new(Some(send));
+    let qol = Settings::default();
+    assert!(
+        submit_line(
+            "/FiNd Guard Alrik",
+            ChatTab::All,
+            &mut chat,
+            &mut online,
+            &outbox,
+            &qol
+        )
+        .is_ok()
+    );
+    let request = chat.find_asked.take().unwrap();
+    assert_eq!(request.admission, Some(7));
+    assert_eq!(request.words.trim(), "Guard Alrik");
+    assert!(
+        submit_line(
+            "/fin Guard Alrik",
+            ChatTab::All,
+            &mut chat,
+            &mut online,
+            &outbox,
+            &qol
+        )
+        .is_ok()
+    );
+    assert!(chat.find_asked.is_none());
+    assert_eq!(
+        receive.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+    assert_eq!(online.world().target().selected, None);
+}

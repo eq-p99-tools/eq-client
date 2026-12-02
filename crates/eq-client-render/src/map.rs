@@ -2,6 +2,7 @@
 //! known entities. Entity inspection never sends a game command.
 mod controls;
 mod entities;
+pub(crate) mod find;
 mod items;
 mod landmarks;
 mod motion;
@@ -226,6 +227,7 @@ struct Drawn {
     bounds: (Vec2, Vec2),
     inspecting: bool,
     plain: bool,
+    guide: u64,
 }
 
 /// How map units reach the canvas: its scale and the map point at its
@@ -428,7 +430,12 @@ pub(crate) fn buttons(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn draw(
     mut commands: Commands,
-    (online, motion, presentation): (Res<OnlineState>, Res<MapMotion>, Res<Presentation>),
+    (online, motion, presentation, guide): (
+        Res<OnlineState>,
+        Res<MapMotion>,
+        Res<Presentation>,
+        Option<Res<find::Guide>>,
+    ),
     mut view: ResMut<MapView>,
     mut images: ResMut<Assets<Image>>,
     mut canvases: Query<(Entity, &ComputedNode, &mut ImageNode), With<MapCanvas>>,
@@ -470,6 +477,7 @@ pub(crate) fn draw(
         bounds,
         inspecting: view.selected.is_some(),
         plain: presentation.plain(),
+        guide: guide.as_deref().map_or(0, find::Guide::revision),
     };
     if view.drawn.as_ref() != Some(&wanted) {
         image.image = images.add(picture(
@@ -478,6 +486,7 @@ pub(crate) fn draw(
             view.layers,
             wanted.size,
             wanted.plain,
+            guide.as_deref().map_or(&[], find::Guide::points),
         ));
         for label in &labels {
             commands.entity(label).despawn();
@@ -638,6 +647,7 @@ fn picture(
     layers: [bool; 3],
     size: UVec2,
     plain: bool,
+    guide: &[Vec2],
 ) -> Image {
     let (width, height) = (size.x.max(1), size.y.max(1));
     let mut pixels = vec![0u8; (width * height * 4) as usize];
@@ -649,6 +659,18 @@ fn picture(
         let to = projection.place(Vec2::new(line.to[0], line.to[1]));
         let [r, g, b] = presentation::ink(line.color, plain);
         stroke(&mut pixels, (width, height), from, to, [r, g, b, 255]);
+    }
+    for pair in guide.windows(2) {
+        let from = projection.place(pair[0]);
+        let to = projection.place(pair[1]);
+        stroke(&mut pixels, (width, height), from, to, [199, 126, 24, 255]);
+        stroke(
+            &mut pixels,
+            (width, height),
+            from + Vec2::ONE,
+            to + Vec2::ONE,
+            [255, 218, 75, 255],
+        );
     }
     Image::new(
         Extent3d {
@@ -696,6 +718,7 @@ pub(crate) fn state(app: &mut App) {
         .init_resource::<Presentation>()
         .init_resource::<WatchState>()
         .init_resource::<MapMotion>()
+        .init_resource::<find::Guide>()
         .init_resource::<Landmarks>();
 }
 
@@ -725,10 +748,12 @@ impl Plugin for MapPlugin {
                     (sample_movement, load).chain(),
                     (persist_watches, watch_alert).chain(),
                     persist_presentation,
+                    find::update,
                 )
                     .in_set(crate::Slot::Opening),
                 (
                     draw,
+                    find::present,
                     draw_landmarks,
                     update_entities,
                     update_items,
@@ -923,7 +948,7 @@ mod tests {
         )
         .unwrap();
         let drawn = |layers| {
-            picture(&square(), projection, layers, size, false)
+            picture(&square(), projection, layers, size, false, &[])
                 .data
                 .unwrap()
                 .chunks(4)
