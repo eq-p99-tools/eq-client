@@ -152,13 +152,17 @@ fn offscreen_display_gamma_and_sky_change_real_gpu_pixels() {
     assert_ne!(clear_sky[..3], neutral[..3]);
     assert_eq!(restored, neutral);
 
+    verify_curve_free_hdr(&mut app, camera, &image, neutral);
+}
+
+fn verify_curve_free_hdr(app: &mut App, camera: Entity, image: &Handle<Image>, neutral: [u8; 4]) {
     let mut night = ColorGrading::default();
     night.global.exposure = -2.0;
     night.global.post_saturation = 0.6;
     app.world_mut().entity_mut(camera).insert((Hdr, night));
-    let hdr_night = pixel(&mut app, &image);
+    let hdr_night = pixel(app, image);
     println!("Curve-free HDR with -2 stops RGBA {hdr_night:?}");
     assert!(hdr_night[0] > 15 && hdr_night[0] < neutral[0] - 20);
     app.world_mut().entity_mut(camera).remove::<Hdr>();
-    assert_eq!(pixel(&mut app, &image), neutral);
+    assert_eq!(pixel(app, image), neutral);
 }
