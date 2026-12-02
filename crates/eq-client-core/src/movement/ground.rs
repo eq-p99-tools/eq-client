@@ -219,8 +219,16 @@ impl GroundMotion {
         } else {
             world.step(feet, target - feet, height)
         };
-        if world.support(landed).is_none()
-            || static_ground && !world.plain_ground(landed, height, climb)
+        // Only a stationary, genuinely dry body can anchor its resolved height
+        // to the static face. Re-query support every frame, including real
+        // height changes and handovers to the ordinary carrier owner.
+        let landed = if static_ground && !forward && velocity == Vec3::ZERO && seconds > 0. {
+            landed.with_y(world.resting_support(landed)?)
+        } else {
+            world.support(landed)?;
+            landed
+        };
+        if static_ground && !world.plain_ground(landed, height, climb)
             || !world.plain_ground_segment(feet, landed, height)
         {
             return None;
@@ -235,6 +243,17 @@ impl GroundMotion {
 }
 
 impl CollisionWorld {
+    fn resting_support(&self, feet: Vec3) -> Option<f32> {
+        self.footprint_support(feet, |point| {
+            self.solid_ground_using(
+                point,
+                super::SUPPORT_UP,
+                super::SUPPORT_DOWN,
+                super::Surface::resting_floor,
+            )
+        })
+    }
+
     /// A received carrier floor met by the native frame's conservative
     /// static-ground lookahead, using the exact same geometry and footprint.
     /// This can select ordinary physics before the feet stand over the deck;

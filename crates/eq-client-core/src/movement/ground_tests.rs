@@ -392,3 +392,55 @@ fn native_ground_dry_endpoints_do_not_prove_a_dry_path_between_them() {
     );
     assert_eq!(initial.feet(), Vec3::ZERO);
 }
+
+#[test]
+fn an_idle_body_on_a_static_slope_settles_once_and_follows_a_changed_support() {
+    use crate::movement::PROVISIONAL_PHYSICS;
+
+    let slope = |rise: f32| {
+        let faces = [
+            [
+                [-180., -3.1, -120.],
+                [-180., 2.25, 120.],
+                [180., 11.83, -120.],
+            ],
+            [
+                [180., 11.83, -120.],
+                [-180., 2.25, 120.],
+                [180., 17.18, 120.],
+            ],
+        ];
+        CollisionWorld::new(faces.map(|face| face.map(|[x, y, z]| [x, y + rise, z])))
+            .unwrap()
+            .with_liquids(Dry)
+    };
+    let world = slope(0.);
+    let raised = slope(0.018);
+    let idle = |body: GroundMotion, scene: &CollisionWorld| {
+        body.frame_with_physics(
+            scene,
+            6.,
+            Vec3::X,
+            8.,
+            false,
+            Duration::from_millis(16),
+            PROVISIONAL_PHYSICS,
+        )
+        .unwrap()
+    };
+    for x in [-66.29, -58.41, -19.32, 27.39, 35.93] {
+        let point = Vec3::new(x, 6., -46.7);
+        let floor = world.support_height(point, 20., 20.).unwrap();
+        let motion = GroundMotion::new(point.with_y(floor + 0.02)).unwrap();
+        let settled = idle(motion, &world);
+        assert!(settled.feet().y < motion.feet().y);
+        let mut current = settled;
+        for _ in 0..64 {
+            current = idle(current, &world);
+            assert_eq!(current.feet(), settled.feet());
+        }
+        let lifted = idle(current, &raised);
+        assert!(lifted.feet().y > settled.feet().y + 0.017);
+        assert_eq!(idle(lifted, &raised).feet(), lifted.feet());
+    }
+}

@@ -112,6 +112,8 @@ pub const fn capsule_radius() -> f32 {
 const SKIN: f32 = 0.03;
 /// How far from the capsule's centre the ground under it is sampled.
 const SUPPORT_SPREAD: f32 = 0.4;
+const SUPPORT_UP: f32 = 0.01;
+const SUPPORT_DOWN: f32 = 0.05;
 const SUPPORT_OFFSETS: [(f32, f32); 9] = [
     (0.0, 0.0),
     (SUPPORT_SPREAD, 0.0),
@@ -710,18 +712,30 @@ impl CollisionWorld {
     }
 
     fn solid_ground(&self, position: Vec3, step_up: f32, drop: f32) -> Option<f32> {
+        self.solid_ground_using(position, step_up, drop, |surface, ray, reach| {
+            surface
+                .cast_floor(ray, reach)
+                .map(|time| ray.origin.y - time)
+        })
+    }
+
+    fn solid_ground_using<'world>(
+        &'world self,
+        position: Vec3,
+        step_up: f32,
+        drop: f32,
+        height: impl Fn(Surface<'world>, &Ray, f32) -> Option<f32>,
+    ) -> Option<f32> {
         // Both window edges are inclusive: the ray starts a hair above the top one,
         // since a ray starting on a surface can miss it, and runs a hair past the
         // bottom one, since mesh traversal can discard an endpoint contact.
         const EDGE: f32 = 0.000_1;
         let origin = Vector::from_array((position + Vec3::Y * (step_up + EDGE)).to_array());
-        let time = self
+        let ray = Ray::new(origin, -Vector::Y);
+        let floor = self
             .floor_meshes()
-            .filter_map(|mesh| {
-                mesh.cast_floor(&Ray::new(origin, -Vector::Y), step_up + drop + 2.0 * EDGE)
-            })
-            .min_by(f32::total_cmp)?;
-        let floor = origin.y - time;
+            .filter_map(|mesh| height(mesh, &ray, step_up + drop + 2.0 * EDGE))
+            .max_by(f32::total_cmp)?;
         (floor >= position.y - drop - EDGE && floor <= position.y + step_up + EDGE)
             .then(|| floor.clamp(position.y - drop, position.y + step_up))
     }
@@ -915,14 +929,22 @@ impl CollisionWorld {
     /// below them. None means the next step falls.
     #[must_use]
     pub fn support(&self, feet: Vec3) -> Option<f32> {
-        self.support_height(feet, 0.01, 0.05)
+        self.support_height(feet, SUPPORT_UP, SUPPORT_DOWN)
     }
 
     /// Samples support under the capsule footprint, including contact before its center reaches a stair.
     fn support_height(&self, position: Vec3, step_up: f32, drop: f32) -> Option<f32> {
+        self.footprint_support(position, |point| self.ground(point, step_up, drop))
+    }
+
+    fn footprint_support(
+        &self,
+        position: Vec3,
+        sample: impl Fn(Vec3) -> Option<f32>,
+    ) -> Option<f32> {
         let floor = SUPPORT_OFFSETS
             .into_iter()
-            .filter_map(|(x, z)| self.ground(position + Vec3::new(x, 0.0, z), step_up, drop))
+            .filter_map(|(x, z)| sample(position + Vec3::new(x, 0.0, z)))
             .max_by(f32::total_cmp);
         self.observe_support(floor.is_some());
         floor

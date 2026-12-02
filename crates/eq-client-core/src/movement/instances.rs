@@ -95,6 +95,29 @@ impl<'a> Surface<'a> {
     /// 0x10185790 / 0x10192400). The same rule on Mac is inferred.
     /// A two-sided render material still contributes only its authored front.
     pub(super) fn cast_floor(self, ray: &Ray, reach: f32) -> Option<f32> {
+        self.floor_face(ray, reach).map(|(_, distance)| distance)
+    }
+
+    /// Height at the stationary X/Z on this already selected supporting face.
+    /// Recovering the height by subtracting f32 ray travel from a changing ray
+    /// origin can cycle through several values on exactly the same triangle.
+    #[allow(clippy::cast_possible_truncation)] // Convert the final height back to scene precision.
+    pub(super) fn resting_floor(self, ray: &Ray, reach: f32) -> Option<f32> {
+        let (index, _) = self.floor_face(ray, reach)?;
+        let face = self.mesh.triangle(index);
+        let [a, b, c] = [face.a, face.b, face.c].map(|vertex| {
+            Vec3::from_array(self.pose.transform_point(vertex).to_array()).as_dvec3()
+        });
+        let normal = (b - a).cross(c - a);
+        if normal.y == 0. {
+            return None;
+        }
+        let delta_x = f64::from(ray.origin.x) - a.x;
+        let delta_z = f64::from(ray.origin.z) - a.z;
+        Some((a.y - (delta_x * normal.x + delta_z * normal.z) / normal.y) as f32)
+    }
+
+    fn floor_face(self, ray: &Ray, reach: f32) -> Option<(u32, f32)> {
         let local = ray.inverse_transform_by(&self.pose);
         let up = self.pose.rotation.inverse() * Vector::Y;
         self.mesh
@@ -108,7 +131,6 @@ impl<'a> Surface<'a> {
                     .flatten()
             })
             .filter(|(_, time)| *time < reach)
-            .map(|(_, time)| time)
     }
 
     /// The opposite face test for a ceiling: authored downward-facing faces,
