@@ -98,7 +98,9 @@ fn observe(
 }
 
 #[test]
-fn steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_down() {
+fn button_trace_steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_down()
+{
+    use crate::button_trace::{self, Row};
     let mut app = app(1., fixture().1);
     app.insert_resource(crate::online::OnlineState::new(false))
         .init_resource::<crate::options::OptionsState>()
@@ -124,6 +126,7 @@ fn steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_
             PrimaryWindow,
         ))
         .id();
+    button_trace::test_observer(&mut app);
     app.update();
     focus_stack(&mut app);
     for owner in [WindowId::ActionsWindow, WindowId::Inventory] {
@@ -139,6 +142,7 @@ fn steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_
             .get_mut::<Window>(window)
             .unwrap()
             .set_physical_cursor_position(Some(center));
+        button_trace::take(&app);
         for (ms, visible) in [
             (0, false),
             (499, false),
@@ -149,15 +153,38 @@ fn steady_hover_on_actions_and_inventory_keeps_help_and_flyby_until_real_button_
         ] {
             observe(&mut app, entity, ms, Interaction::Hovered, 24., visible);
         }
+        assert_eq!(
+            button_trace::take(&app)
+                .into_iter()
+                .filter(|row| matches!(row, Row::Button(target, ..) if *target == entity))
+                .collect::<Vec<_>>(),
+            [
+                Row::Button(entity, Interaction::Hovered, "flyby", false),
+                Row::Button(entity, Interaction::Hovered, "flyby", true),
+            ]
+        );
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Left);
         observe(&mut app, entity, 1, Interaction::Pressed, 72., true);
         observe(&mut app, entity, 500, Interaction::Pressed, 72., true);
+        assert_eq!(
+            button_trace::take(&app),
+            [Row::Button(
+                entity,
+                Interaction::Pressed,
+                "pressed_flyby",
+                true
+            )]
+        );
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .release(MouseButton::Left);
         observe(&mut app, entity, 1, Interaction::Hovered, 24., true);
+        assert_eq!(
+            button_trace::take(&app),
+            [Row::Button(entity, Interaction::Hovered, "flyby", true)]
+        );
         app.world_mut()
             .get_mut::<Window>(window)
             .unwrap()

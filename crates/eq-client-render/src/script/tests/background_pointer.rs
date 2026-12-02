@@ -767,3 +767,54 @@ fn an_empty_frame_over_a_control_takes_a_real_click_as_it_takes_a_scripts() {
     );
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
 }
+
+#[test]
+fn button_trace_distinguishes_passive_wait_from_authored_and_backend_edges() {
+    use crate::button_trace::{self, Row};
+    let (mut app, window, _, physical) = fixture(vec![Step::WaitText(
+        "fixture".into(),
+        Duration::from_secs(8),
+    )]);
+    button_trace::test_observer(&mut app);
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440., 360.)));
+    for ms in [0, 10, 260, 501, 2500] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(interaction(&app, physical), Interaction::Hovered);
+    assert_eq!(button_trace::take(&app), [Row::Owner(false)]);
+    let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
+    button_trace::test_observer(&mut app);
+    app.add_message::<bevy::window::WindowEvent>().add_systems(
+        PreUpdate,
+        crate::mouse::handedness.before(bevy::input::InputSystems),
+    );
+    for ms in [0, 10, 260, 270, 300] {
+        frame_at(&mut app, ms);
+    }
+    let rows = button_trace::take(&app);
+    assert!(rows.contains(&Row::Owner(true)));
+    assert_eq!(
+        rows.into_iter()
+            .filter(|row| matches!(row, Row::Edge(..)))
+            .collect::<Vec<_>>(),
+        [
+            Row::Edge("authored", true, Some(give)),
+            Row::Edge("authored", false, Some(give)),
+        ]
+    );
+    native_click(&mut app, window, Vec2::new(240., 360.), 400);
+    assert_eq!(
+        button_trace::take(&app)
+            .into_iter()
+            .filter(|row| matches!(row, Row::Edge(..)))
+            .collect::<Vec<_>>(),
+        [
+            Row::Edge("backend", true, None),
+            Row::Edge("backend", false, None),
+        ]
+    );
+}

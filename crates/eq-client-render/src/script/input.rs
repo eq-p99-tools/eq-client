@@ -172,8 +172,15 @@ pub(crate) fn install(app: &mut App, mode: InputMode) {
 
 /// Physical UI hit testing resumes before the frame that takes native input.
 #[allow(clippy::needless_pass_by_value)]
-fn native_focus(script: Option<Res<super::Script>>) -> bool {
-    !script.is_some_and(|script| owns_ui_focus(&script))
+fn native_focus(
+    script: Option<Res<super::Script>>,
+    trace: Option<Res<crate::button_trace::Frame>>,
+) -> bool {
+    let authored = script.is_some_and(|script| owns_ui_focus(&script));
+    if let Some(trace) = trace {
+        trace.focus(authored);
+    }
+    !authored
 }
 
 /// A passive poll has no pointer of its own. Leave the physical hover in place

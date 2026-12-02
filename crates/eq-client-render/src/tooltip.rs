@@ -95,12 +95,19 @@ pub(crate) fn show(
         Res<super::options::OptionsState>,
         Res<crate::ViewerSettings>,
     ),
-    (time, mut clock): (Res<Time<Real>>, Local<HoverClock>),
+    (time, mut clock, mut trace): (
+        Res<Time<Real>>,
+        Local<HoverClock>,
+        Option<ResMut<crate::button_trace::Tip>>,
+    ),
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Option<Res<UiScale>>,
     controls: Controls,
     mut boxes: Query<(&mut Text, &mut Node), With<TooltipBox>>,
 ) {
+    if let Some(trace) = &mut trace {
+        trace.0 = None;
+    }
     let Ok((mut text, mut node)) = boxes.single_mut() else {
         return;
     };
@@ -173,6 +180,9 @@ pub(crate) fn show(
         Val::Auto
     };
     node.display = Display::Flex;
+    if let Some(trace) = &mut trace {
+        trace.0 = Some(target);
+    }
     if text.0 != line {
         text.0 = line;
     }
@@ -185,6 +195,7 @@ pub(crate) struct TooltipPlugin;
 
 impl Plugin for TooltipPlugin {
     fn build(&self, app: &mut App) {
+        crate::button_trace::install(app);
         app.add_systems(
             Update,
             (end_scripted_presses, show)

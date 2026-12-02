@@ -853,7 +853,7 @@ impl Script {
         if let Some(button) = self.clicked.take() {
             // A genuine press of the same button belongs to the user now.
             if !keys.native_button(button) {
-                keys.mark_pointer(button, self.pressed);
+                keys.mark_pointer(button, self.pressed, false);
                 mouse.release(button);
             }
         }
@@ -1270,6 +1270,7 @@ type DriverContext<'w, 's> = (
 /// takes a real one.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Keyboard<'w, 's> {
+    trace: Option<Res<'w, crate::button_trace::Frame>>,
     state: ResMut<'w, ButtonInput<KeyCode>>,
     typed: MessageWriter<'w, bevy::input::keyboard::KeyboardInput>,
     window: Query<'w, 's, Entity, With<PrimaryWindow>>,
@@ -1331,7 +1332,10 @@ impl Keyboard<'_, '_> {
         }
     }
 
-    fn mark_pointer(&mut self, button: MouseButton, target: Option<Entity>) {
+    fn mark_pointer(&mut self, button: MouseButton, target: Option<Entity>, down: bool) {
+        if let Some(trace) = &self.trace {
+            trace.edge("authored", button, button, down, target);
+        }
         if let Some(authored) = &mut self.authored {
             authored.buttons.insert(button);
             authored.left_button |= button == MouseButton::Left;
@@ -2579,7 +2583,7 @@ pub(super) fn drive(
                     }
                     script.held.clone_from(modifiers);
                 }
-                keys.mark_pointer(button, Some(entity));
+                keys.mark_pointer(button, Some(entity), true);
                 mouse.press(button);
                 script.clicked = Some(button);
                 script.pressed = Some(entity);
@@ -2614,7 +2618,7 @@ pub(super) fn drive(
                         }
                     };
                     press(&mut commands, entity, *target, &mut buttons, &mut pointers);
-                    keys.mark_pointer(MouseButton::Left, Some(entity));
+                    keys.mark_pointer(MouseButton::Left, Some(entity), true);
                     mouse.press(MouseButton::Left);
                     script.clicked = Some(MouseButton::Left);
                     script.pressed = Some(entity);
@@ -4335,7 +4339,7 @@ fn scene_press(
         }
         script.held.clone_from(modifiers);
     }
-    keys.mark_pointer(button, None);
+    keys.mark_pointer(button, None, true);
     mouse.press(button);
     script.clicked = Some(button);
 }
