@@ -2,26 +2,69 @@
 use crate::{OrbitCamera, entities::RemoteEntity, online::OnlineState, options::OptionsState};
 use bevy::{
     asset::embedded_asset,
+    camera::Hdr,
     core_pipeline::{
         Core3dSystems,
         fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin},
-        tonemapping::tonemapping,
+        tonemapping::{Tonemapping, tonemapping},
     },
     ecs::schedule::ScheduleConfigs,
     ecs::system::BoxedSystem,
     prelude::*,
-    render::{extract_component::ExtractComponent, render_resource::ShaderType},
+    render::{
+        extract_component::ExtractComponent, render_resource::ShaderType, view::ColorGrading,
+    },
     shader::ShaderRef,
 };
 use eq_client_core::options::Presentation;
 
-/// Gamma runs once on the completed world image. It is neutral at 1.0.
-#[derive(Component, Clone, Copy, Default, ExtractComponent, ShaderType)]
-struct Gamma {
+/// The completed world image's display gamma and its missing view grading,
+/// when the HDR view deliberately has no tone curve.
+#[derive(Component, Clone, Copy, Debug, ExtractComponent, PartialEq, ShaderType)]
+struct DisplayGrade {
     exponent: f32,
+    exposure: f32,
+    saturation: f32,
 }
 
-impl FullscreenMaterial for Gamma {
+impl DisplayGrade {
+    const NEUTRAL: Self = Self {
+        exponent: 1.0,
+        exposure: 1.0,
+        saturation: 1.0,
+    };
+
+    fn for_view(
+        gamma: u16,
+        hdr: bool,
+        tone: Option<&Tonemapping>,
+        grade: Option<&ColorGrading>,
+    ) -> Self {
+        // In LDR, the materials already grade themselves. In HDR, Bevy's
+        // tonemapping pass normally grades the image, but it returns early
+        // for None. Rich Lighting's outdoor glow requires that HDR path.
+        let (exposure, saturation) = if hdr && matches!(tone, Some(Tonemapping::None)) {
+            grade.map_or((1.0, 1.0), |grade| {
+                (grade.global.exposure.exp2(), grade.global.post_saturation)
+            })
+        } else {
+            (1.0, 1.0)
+        };
+        Self {
+            exponent: gamma_exponent(gamma),
+            exposure,
+            saturation,
+        }
+    }
+}
+
+impl Default for DisplayGrade {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+
+impl FullscreenMaterial for DisplayGrade {
     fn fragment_shader() -> ShaderRef {
         "embedded://eq_client_render/display_gamma.wgsl".into()
     }
@@ -36,8 +79,8 @@ pub(super) use sky::{Sky, refresh_sky};
 
 fn install_gamma(app: &mut App) {
     embedded_asset!(app, "display_gamma.wgsl");
-    app.add_plugins(FullscreenMaterialPlugin::<Gamma>::default())
-        .add_systems(Update, apply_gamma.in_set(crate::Stage::Present));
+    app.add_plugins(FullscreenMaterialPlugin::<DisplayGrade>::default())
+        .add_systems(Update, apply_display_grade.in_set(crate::Stage::Present));
 }
 
 pub(super) fn install(app: &mut App) {
@@ -55,26 +98,37 @@ fn gamma_exponent(value: u16) -> f32 {
     100.0 / f32::from(value.clamp(50, 200))
 }
 
+/// The world camera and the state that owns its color grading.
+type DisplayViews<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Has<Hdr>,
+        Option<&'static Tonemapping>,
+        Option<&'static ColorGrading>,
+        Option<&'static mut DisplayGrade>,
+    ),
+    With<OrbitCamera>,
+>;
+
 #[allow(clippy::needless_pass_by_value)] // Systems take value wrappers.
-fn apply_gamma(
+fn apply_display_grade(
     mut commands: Commands,
     options: Res<OptionsState>,
-    mut view: Query<(Entity, Option<&mut Gamma>), With<OrbitCamera>>,
+    mut views: DisplayViews,
 ) {
-    let value = options.options.presentation.gamma;
-    for (entity, current) in &mut view {
-        let wanted = gamma_exponent(value);
-        match current {
-            Some(_) if value == 100 => {
-                commands.entity(entity).remove::<Gamma>();
+    let gamma = options.options.presentation.gamma;
+    for (entity, hdr, tone, grade, current) in &mut views {
+        let wanted = DisplayGrade::for_view(gamma, hdr, tone, grade);
+        if wanted == DisplayGrade::NEUTRAL {
+            if current.is_some() {
+                commands.entity(entity).remove::<DisplayGrade>();
             }
-            Some(mut gamma) if (gamma.exponent - wanted).abs() > f32::EPSILON => {
-                gamma.exponent = wanted;
-            }
-            None if value != 100 => {
-                commands.entity(entity).insert(Gamma { exponent: wanted });
-            }
-            _ => {}
+        } else if let Some(mut current) = current {
+            current.set_if_neq(wanted);
+        } else {
+            commands.entity(entity).insert(wanted);
         }
     }
 }
@@ -136,6 +190,31 @@ mod tests {
         assert!(pixel.powf(gamma_exponent(50)) < pixel);
         assert!((pixel.powf(gamma_exponent(100)) - pixel).abs() < f32::EPSILON);
         assert!(pixel.powf(gamma_exponent(200)) > pixel);
+    }
+
+    #[test]
+    fn only_curve_free_hdr_needs_the_display_pass_to_restore_scene_grading() {
+        let mut grade = ColorGrading::default();
+        grade.global.exposure = -2.0;
+        grade.global.post_saturation = 0.6;
+        for (hdr, tone) in [
+            (false, Tonemapping::None),
+            (true, Tonemapping::ReinhardLuminance),
+        ] {
+            assert_eq!(
+                DisplayGrade::for_view(100, hdr, Some(&tone), Some(&grade)),
+                DisplayGrade::NEUTRAL
+            );
+        }
+        let actual = DisplayGrade::for_view(200, true, Some(&Tonemapping::None), Some(&grade));
+        assert_eq!(
+            actual,
+            DisplayGrade {
+                exponent: 0.5,
+                exposure: 0.25,
+                saturation: 0.6
+            }
+        );
     }
 
     #[test]
