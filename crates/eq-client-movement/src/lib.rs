@@ -2504,6 +2504,14 @@ impl<'a> Online<'a> {
         self.world
     }
 
+    /// Titanium checks whether the moved origin lies inside the loaded region tree.
+    fn permits_endpoint(&self, position: Vec3) -> bool {
+        match self.world.generation() {
+            eq_client_core::GameDialect::Titanium => self.regions.inside(position.to_array()),
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => true,
+        }
+    }
+
     /// The server's last placement for this admission, while connected.
     pub(crate) const fn server_placement(&self) -> Option<ServerPlacement> {
         self.server_placement

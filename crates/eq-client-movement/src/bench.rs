@@ -35,6 +35,7 @@ mod boat;
 mod duck;
 mod lift;
 mod melee_gate;
+mod underworld;
 
 /// The session the bench admits the player in.
 pub(crate) const SESSION: u64 = 11;

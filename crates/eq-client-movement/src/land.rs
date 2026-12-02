@@ -507,10 +507,13 @@ fn probe(
         .flatten();
     controls.vertical.headroom_refused = refused.is_some();
     controls.vertical.headroom_retry = false;
-    let landing = if let Some(refused) = refused {
+    if let Some(refused) = refused {
         trace!(target: "eq_client_render::motion::land", ?client, ?posture, session = ?session_id, floor = ?refused.floor,
             ceiling = ?refused.ceiling, stand = refused.stand, room = refused.room,
             origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
+    }
+    let candidate = landing + Vec3::Y * body.feet_offset;
+    let landing = if refused.is_some() || !online.permits_endpoint(candidate) {
         controls.vertical.airborne.clone_from(previous_airborne);
         // A refused endpoint cannot own an unsubmitted surface frame.
         controls.restore_surface_trial();
