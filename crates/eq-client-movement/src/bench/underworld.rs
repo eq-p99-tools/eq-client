@@ -2,8 +2,164 @@
 use super::{Bench, floor, moved};
 use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::movement::{AirborneController, CollisionWorld};
+use eq_client_core::{
+    ClientCommand, WorldEvent, WorldPosition, WorldUpdate, ZoningCommand,
+    stamp::{Admitted, Stamped},
+    world::NoSpells,
+    zones::ZoneDescription,
+};
+use eq_network_game::zoning::ZoningAnswer;
 use glam::Vec3;
 use std::time::Duration;
+
+fn header(lowest: f32) -> WorldEvent {
+    WorldEvent::ZoneDescription(ZoneDescription {
+        long_name: "Example Heights".into(),
+        zone_type: 0,
+        gravity: 0.4,
+        safe_point: [1., 2., 33.],
+        max_z: 1000.,
+        underworld: lowest,
+        min_clip: 50.,
+        max_clip: 800.,
+        experience_multiplier: 1.,
+        weather: [eq_client_core::zones::WeatherOdds::default(); 4],
+        music: None,
+        sky_lock: None,
+        graveyard_minutes: None,
+        classic_model_scale_flag: Some(0),
+    })
+}
+
+#[test]
+fn a_titanium_server_placement_under_the_street_falls_then_requests_one_underworld_check() {
+    let mut bench = Bench::new(CollisionWorld::new(floor(0.)).unwrap(), Vec3::Y * -6., 128.);
+    bench.controls.vertical.airborne = Some(AirborneController::default());
+    let span = Duration::from_millis(50);
+    // Receive the scale before sampling its stand height.
+    bench.news([header(-1000.)]);
+    let stand = crate::stance::stand_height(bench.client, &bench.world, &bench.body);
+    let cutoff = bench.origin().y - stand;
+    bench.news([header(cutoff)]);
+    let mut fell = false;
+    for _ in 0..12 {
+        let commands = bench.frame(span);
+        if commands.iter().any(|command| {
+            matches!(
+                command,
+                ClientCommand::Zoning(Stamped {
+                    command: ZoningCommand::CheckUnderworld,
+                    ..
+                })
+            )
+        }) {
+            assert!(fell, "equality allowed the first fall below the street");
+            assert!(bench.origin().y - stand < cutoff);
+            assert_eq!(commands.len(), 1);
+            assert_eq!(bench.frame(span).len(), 0);
+            return;
+        }
+        for request in commands.into_iter().filter_map(moved) {
+            bench.accept(&request);
+            fell = true;
+        }
+    }
+    panic!("the first accepted fall should cross the threshold");
+}
+
+#[test]
+fn a_local_underworld_return_clears_momentum_keeps_heading_and_accepts_a_later_server_correction() {
+    let mut bench = Bench::new(
+        CollisionWorld::new(floor(0.)).unwrap(),
+        Vec3::Y * -65.,
+        128.,
+    );
+    bench.news([header(-50.)]);
+    let from = bench.world.player().unwrap().position;
+    let landing = WorldPosition {
+        x: 1.,
+        y: 2.,
+        z: 33.,
+        heading: from.heading,
+    };
+    let answer = |session_id, spawn_id| {
+        WorldEvent::ZoningAnswer(Admitted {
+            session_id,
+            event: ZoningAnswer::UnderworldReturn {
+                spawn_id,
+                from,
+                landing,
+            },
+        })
+    };
+    bench.news([answer(8, super::PLAYER), answer(super::SESSION, 9)]);
+    assert_eq!(bench.world.player().unwrap().position, from);
+    // Exercise the actual reducer separately to inspect its localized line
+    // before the bench applies this same answer to its movement controls.
+    let mut witness = Bench::new(
+        CollisionWorld::new(floor(0.)).unwrap(),
+        Vec3::Y * -65.,
+        128.,
+    );
+    witness.news([header(-50.)]);
+    let changes = witness.world.apply(
+        &WorldUpdate::Game(answer(super::SESSION, super::PLAYER)),
+        witness.now,
+        &NoSpells,
+    );
+    assert!(changes.placed.is_none());
+    assert_eq!(changes.underworld_return, Some(landing));
+    let [
+        eq_client_core::world::Notice::ProgramLine {
+            string_id: 1279,
+            arguments,
+            ..
+        },
+    ] = changes.notices.as_slice()
+    else {
+        panic!("one localized underworld notice");
+    };
+    assert_eq!(
+        arguments,
+        &[
+            String::from("Example Heights"),
+            format!("{:.3}", from.x),
+            format!("{:.3}", from.y),
+            format!("{:.3}", from.z)
+        ]
+    );
+    bench.controls.vertical.jump = Some(bench.now);
+    bench.controls.turn.mouse_heading = Some(256.);
+    bench.news([answer(super::SESSION, super::PLAYER)]);
+    assert_eq!(bench.world.player().unwrap().position, landing);
+    assert_eq!(bench.placements.last(&bench.world).unwrap().position, from);
+    assert!(bench.controls.vertical.jump.is_none());
+    assert!(bench.controls.turn.mouse_heading.is_none());
+    assert!(bench.controls.sample.pending.is_none());
+    assert_eq!(bench.controls.vertical.underworld_floor, Some(landing));
+    let _ = bench.frame(Duration::from_millis(50));
+    assert_eq!(bench.controls.vertical.underworld_floor, None);
+    assert_eq!(bench.origin().y, landing.z);
+    let replay = bench.world.apply(
+        &WorldUpdate::Game(answer(super::SESSION, super::PLAYER)),
+        bench.now,
+        &NoSpells,
+    );
+    assert!(replay.ignored);
+    assert!(replay.underworld_return.is_none());
+    let correction = WorldPosition { x: 88., ..landing };
+    bench.news([WorldEvent::Position {
+        spawn_id: super::PLAYER,
+        position: correction,
+        velocity: [0.; 3],
+        forward: 0.,
+    }]);
+    assert_eq!(bench.world.player().unwrap().position, correction);
+    assert_eq!(
+        bench.placements.last(&bench.world).unwrap().position,
+        correction
+    );
+}
 
 #[test]
 fn an_own_fall_stays_at_the_start_when_its_endpoint_has_no_region() {

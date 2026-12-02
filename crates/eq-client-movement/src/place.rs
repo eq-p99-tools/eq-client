@@ -154,11 +154,69 @@ pub(crate) fn place<'a>(
     })
 }
 
+/// Check the last accepted origin before an owner starts its next frame.
+pub(crate) fn underworld(
+    reads: &InputReads,
+    writes: &mut InputWrites,
+    entered: &Entered,
+    settled: &Ready,
+) -> bool {
+    let world = reads.online.world();
+    let titanium = match world.generation() {
+        eq_client_core::GameDialect::Titanium => true,
+        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+    };
+    let installed = match entered.client {
+        InstalledClient::Titanium => true,
+        InstalledClient::EqMac | InstalledClient::Rof2 => false,
+    };
+    if !(titanium && installed) {
+        return false;
+    }
+    let (Some(heights), Some(player), Some((body, _))) =
+        (world.zone_heights(), world.player(), reads.spawned.as_ref())
+    else {
+        return false;
+    };
+    let stand = super::stance::stand_height(entered.client, world, body);
+    if let Some(landing) = writes.controls.vertical.underworld_floor
+        && let Some(collision) = reads.collision
+    {
+        writes.controls.vertical.underworld_floor = None;
+        if player.position == landing {
+            // The safe origin stays verbatim. Query its floor from Z+1 with
+            // the same downward sphere as a same-zone placement (0x48a0fc).
+            let origin = Vec3::from_array(eq_client_core::render_position(landing));
+            let floor = collision
+                .pad_arrival(origin, stand)
+                .and_then(|arrival| arrival.floor());
+            tracing::debug!(
+                ?landing,
+                ?floor,
+                "Probed the floor at the Titanium underworld safe point"
+            );
+        }
+    }
+    if player.position.z - stand >= heights.underworld {
+        return false;
+    }
+    writes.controls.sample.held = Some(Held::Waiting);
+    if writes.controls.sample.pending.is_none() {
+        match writes.outbox.post(world, |s| {
+            ClientCommand::Zoning(s.on(ZoningCommand::CheckUnderworld))
+        }) {
+            Ok(()) => {
+                writes
+                    .controls
+                    .wait_for(entered.session_id, settled.now, PendingKind::Crossing)
+            }
+            Err(reason) => writes.controls.send_failed(reason),
+        }
+    }
+    true
+}
+
 /// Whether the server's placement holds a falling body where it is.
-#[expect(
-    clippy::match_same_arms,
-    reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
-)]
 fn held_in_place(
     reads: &InputReads,
     writes: &mut InputWrites,
@@ -172,12 +230,8 @@ fn held_in_place(
     let Ready { now, .. } = *settled;
     let InputReads { online, .. } = reads;
     let InputWrites { controls, said, .. } = writes;
-    (match client {
-        InstalledClient::Titanium => true,
-        // Titanium's, inferred for RoF2 (6.489).
-        InstalledClient::Rof2 => true,
-        InstalledClient::EqMac => false,
-    }) && !flying
+    super::placement::uses_hold(client)
+        && !flying
         && controls.vertical.airborne.is_some()
         && controls.sample.placement.holds(
             online.server_placement(),

@@ -8,6 +8,14 @@ use glam::Vec3;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
+/// The retained below-floor hold for the RoF2 movement policy.
+pub(crate) const fn uses_hold(client: super::InstalledClient) -> bool {
+    match client {
+        super::InstalledClient::Rof2 => true,
+        super::InstalledClient::Titanium | super::InstalledClient::EqMac => false,
+    }
+}
+
 /// Last server-sourced placement for the current admission, not a move receipt.
 #[derive(Clone, Copy, PartialEq)]
 pub struct ServerPlacement {
@@ -52,6 +60,7 @@ impl Placements {
             || changes.entered
             || changes.placed.is_some()
             || changes.local_pad.is_some()
+            || changes.underworld_return.is_some()
         {
             self.revision = self.revision.wrapping_add(1);
         }

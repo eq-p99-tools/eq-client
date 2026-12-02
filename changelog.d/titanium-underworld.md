@@ -1,0 +1,1 @@
+Titanium lets players fall below unsupported geometry while they remain inside the zone’s regions. Crossing the zone’s lowest height triggers the admission’s underworld check and local safe-point return.

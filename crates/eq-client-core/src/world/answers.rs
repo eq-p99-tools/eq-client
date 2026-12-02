@@ -961,6 +961,14 @@ impl ClientWorld {
             return;
         };
         match event {
+            ZoningAnswer::UnderworldReturn {
+                spawn_id,
+                from,
+                landing,
+            } => {
+                self.underworld_return(*spawn_id, *from, *landing, now, news);
+            }
+            ZoningAnswer::UnderworldRefused => news.replies.push(Reply::ZoneLineRefused),
             ZoningAnswer::DeathBind => {
                 if self.dying.dead() {
                     return;

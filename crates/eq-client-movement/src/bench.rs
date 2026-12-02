@@ -262,6 +262,9 @@ impl Bench {
                     self.world.carriers(),
                 );
             }
+            if let Some(landing) = changes.underworld_return {
+                self.controls.underworld_landed(landing);
+            }
             if changes.placed.is_some() {
                 if changes.same_zone_relocation {
                     self.controls.same_zone_landed();

@@ -1099,6 +1099,10 @@ pub(super) fn receive(
                     .motion
                     .swim_receipt(session, position, created, basis);
             }
+            if let Some(landing) = changes.underworld_return {
+                panels.motion.underworld_landed(landing);
+                scene.place(&mut commands, super::zone::placement(landing), None);
+            }
             if let Some(pad) = changes.local_pad {
                 info!(entry = ?pad.entry, landing = ?pad.landing, "Crossed a local WLD pad");
                 panels.motion.begin_pad(pad);

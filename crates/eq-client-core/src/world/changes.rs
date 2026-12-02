@@ -124,6 +124,8 @@ pub struct Changes {
     pub placed: Option<WorldPosition>,
     /// This placement was a received same-zone move.
     pub same_zone_relocation: bool,
+    /// Local underworld recovery placed the player here in this admission.
+    pub underworld_return: Option<WorldPosition>,
     /// A local WLD pad moved the player inside this admission.
     pub local_pad: Option<crate::LocalPadCrossing>,
     /// The movement owner completed this local pad first step.

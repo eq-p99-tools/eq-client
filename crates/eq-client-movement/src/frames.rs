@@ -141,14 +141,15 @@ fn swim(
             pitch,
         } = swim_aim(reads, controls, settled, steered, player, camera);
         let held = physical.holding(scripted);
-        let placement_blocked = controls.sample.placement.holds(
-            online.server_placement(),
-            player.position,
-            world,
-            body,
-            said,
-            now,
-        );
+        let placement_blocked = super::placement::uses_hold(entered.client)
+            && controls.sample.placement.holds(
+                online.server_placement(),
+                player.position,
+                world,
+                body,
+                said,
+                now,
+            );
         let at_line = online
             .regions
             .zone_line_at(eq_client_core::render_position(player.position))

@@ -3864,9 +3864,18 @@ fn titanium_recovers_a_floor_the_size_based_probe_missed_within_one_step() {
     );
 }
 
+fn rof2_placement_app() -> (App, mpsc::Receiver<ClientCommand>) {
+    let (mut app, receiver) = stationary_airborne_app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .installed_client = InstalledClient::Rof2;
+    (app, receiver)
+}
+
 #[test]
 fn an_unsupported_server_placement_holds_fall_until_a_fresh_correction() {
-    let (mut app, receiver) = stationary_airborne_app();
+    let (mut app, receiver) = rof2_placement_app();
     let mut player = online::testing::player(7);
     player.position = world_position([0.0, -5.25, 0.0], 0.0);
     online::testing::admit(
@@ -3942,7 +3951,7 @@ fn an_unsupported_server_placement_holds_fall_until_a_fresh_correction() {
 
 #[test]
 fn a_held_placement_turns_at_the_received_xyz_without_repeating_its_warning() {
-    let (mut app, receiver) = stationary_airborne_app();
+    let (mut app, receiver) = rof2_placement_app();
     let mut player = online::testing::player(7);
     let initial_placement = world_position([2.375, -5.25, -3.625], 0.0);
     player.position = initial_placement;
@@ -4046,7 +4055,7 @@ fn a_held_placement_turns_at_the_received_xyz_without_repeating_its_warning() {
 fn a_held_placement_rechecks_for_a_new_landing_surface() {
     use eq_client_core::movement::CollisionMesh;
 
-    let (mut app, receiver) = stationary_airborne_app();
+    let (mut app, receiver) = rof2_placement_app();
     let placed = world_position([0.0, -5.0, 0.0], 0.0);
     online::testing::place(
         &mut app.world_mut().resource_mut::<online::OnlineState>(),
@@ -4098,7 +4107,7 @@ fn a_held_placement_rechecks_for_a_new_landing_surface() {
 
 #[test]
 fn a_withdrawn_movement_grant_takes_precedence_over_a_placement_hold() {
-    let (mut app, receiver) = stationary_airborne_app();
+    let (mut app, receiver) = rof2_placement_app();
     let placed = world_position([0.0, -5.0, 0.0], 0.0);
     online::testing::place(
         &mut app.world_mut().resource_mut::<online::OnlineState>(),
