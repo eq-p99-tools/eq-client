@@ -2493,6 +2493,34 @@ fn background_native_activity_allows_new_observations_but_queues_aliases() {
 }
 
 #[test]
+fn background_single_step_executes_a_deferred_language_action_once() {
+    let source = "press(\"A\")\nif True:\n    report(\"later\")\n";
+    let program = Program::parse(source, std::path::Path::new(".")).unwrap();
+    let (mut app, window) = background(Vec::new());
+    let mut run = Script::from_program(program).input_mode(InputMode::Background);
+    assert!(run.language.is_some());
+    run.mode = RunMode::OneStep;
+    app.insert_resource(run);
+    native_key(&mut app, window, KeyCode::KeyD, true);
+    frame_at(&mut app, 0);
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::WaitingForInput
+    );
+    native_key(&mut app, window, KeyCode::KeyD, false);
+    frame_at(&mut app, 10);
+    frame_at(&mut app, 20);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyA)
+    );
+    frame_at(&mut app, 30);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Paused);
+    assert_eq!(app.world().resource::<RunStatus>().started_steps, 1);
+}
+
+#[test]
 fn passive_background_observation_keeps_wait_select_and_reports_running() {
     for (focused, pointer) in [(true, false), (false, true), (true, true)] {
         let (mut app, window) = background(vec![

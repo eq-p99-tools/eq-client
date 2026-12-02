@@ -2722,6 +2722,7 @@ pub(super) fn drive(
     {
         return;
     }
+    let skipped_breakpoint = script.debug.skip;
     if !script.advance(now) || script.breakpoint(now) {
         if matches!(script.mode, RunMode::Paused(_)) {
             script.release(&mut keys, &mut mouse);
@@ -2754,6 +2755,12 @@ pub(super) fn drive(
     // hand that movement exemption to a subsequent click or authored key step.
     if native_busy && !walking::is_step(&step) && !input::independent(&step) {
         script.steps.push_front(QueuedStep { step, line });
+        // The interpreter materialized this action after the debugger check,
+        // but it has not executed the line or used a single-step request yet.
+        script.debug.skip = skipped_breakpoint;
+        if single_step {
+            script.mode = RunMode::OneStep;
+        }
         script.owns_input = false;
         script.progress.phase = Phase::WaitingForInput;
         return;
