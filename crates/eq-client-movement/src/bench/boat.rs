@@ -17,7 +17,7 @@ use std::time::Duration;
 const BOAT: u16 = 8;
 
 /// A boat at the zone's origin.
-fn boat() -> SpawnState {
+pub(crate) fn boat() -> SpawnState {
     SpawnState {
         body_type: None,
         spawn_id: BOAT,

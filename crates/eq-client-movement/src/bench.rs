@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod boat;
+pub(crate) mod boat;
 mod duck;
 mod lift;
 mod melee_gate;
@@ -186,6 +186,12 @@ pub(crate) struct Bench {
 }
 
 impl Bench {
+    /// The normal command sink stamped at this bench's current time.
+    pub(crate) fn sender(&self) -> &Sent {
+        self.sent.now.set(Some(self.now));
+        &self.sent
+    }
+
     /// A Titanium player admitted on this collision with its origin at
     /// `origin` in render space, facing `heading`, granted a run of 6 units
     /// a second, at rest since two seconds ago.
