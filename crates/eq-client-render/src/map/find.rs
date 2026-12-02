@@ -46,11 +46,6 @@ pub(crate) struct Guide {
 #[derive(Component)]
 pub(crate) struct EndFind;
 
-/// The two overlapping stock Actions slots, where only End Find is usable
-/// for the separate, explicitly typed local guide.
-#[derive(Component)]
-pub(crate) struct ActionsSlot(pub(crate) bool);
-
 struct Target {
     admission: u64,
     zone: String,
@@ -374,19 +369,10 @@ fn start(
 pub(super) fn present(
     mut commands: Commands,
     canvases: Query<Entity, With<super::MapCanvas>>,
-    controls: Query<Entity, (With<EndFind>, Without<ActionsSlot>)>,
-    mut slots: Query<(&ActionsSlot, &mut Visibility)>,
+    controls: Query<Entity, With<EndFind>>,
     guide: Res<Guide>,
 ) {
-    let active = guide.active();
-    for (slot, mut visibility) in &mut slots {
-        visibility.set_if_neq(if slot.0 == active {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-    if !active {
+    if !guide.active() {
         for control in &controls {
             commands.entity(control).despawn();
         }

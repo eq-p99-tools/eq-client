@@ -1,6 +1,8 @@
 //! Actions main-page buttons. Titanium's installed alternatives occupy the
 //! same slots and are selected before painting or accepting a click.
-use crate::{chat::ChatState, motion::Controls, online::OnlineState, outbox::Outbox};
+use crate::{
+    chat::ChatState, map::find::Guide, motion::Controls, online::OnlineState, outbox::Outbox,
+};
 use bevy::prelude::*;
 use eq_client_core::{Capability, SpawnKind, world::ClientWorld};
 
@@ -15,25 +17,32 @@ pub(crate) enum Button {
 }
 
 impl Button {
-    pub(super) fn shown(self, world: &ClientWorld, walking: bool) -> bool {
+    pub(super) fn shown(self, world: &ClientWorld, walking: bool, finding: bool) -> bool {
         let invited = world.group_invitation().is_some();
         match self {
             Self::Invite => !invited,
             Self::Follow => invited,
             Self::Pace { walking: offered } => offered != walking,
-            // Until the stock Find window and its server replies are supported
-            // there can be no stock guide to end.
-            Self::EndFind => false,
-            Self::Disband | Self::Find => true,
+            Self::EndFind => finding,
+            Self::Find => !finding,
+            Self::Disband => true,
         }
     }
 
-    pub(super) fn enabled(self, world: &ClientWorld, controls: Option<&Controls>) -> bool {
-        if !world.in_world() || !self.shown(world, controls.is_some_and(|c| c.choices.walking)) {
+    pub(super) fn enabled(
+        self,
+        world: &ClientWorld,
+        controls: Option<&Controls>,
+        finding: bool,
+    ) -> bool {
+        if !world.in_world()
+            || !self.shown(world, controls.is_some_and(|c| c.choices.walking), finding)
+        {
             return false;
         }
         match self {
-            Self::Find | Self::EndFind => false,
+            Self::Find => false,
+            Self::EndFind => true,
             Self::Pace { .. } => controls.is_some_and(|c| c.granted.walk_speed.is_some()),
             Self::Invite => group_actions_available(world) && invites_target(world),
             Self::Follow => world.can(Capability::Grouping),
@@ -72,9 +81,13 @@ pub(super) fn activate(
     outbox: &Outbox,
     chat: &mut ChatState,
     qol: &eq_client_core::qol::Settings,
-    controls: Option<&mut Controls>,
+    (controls, guide): (Option<&mut Controls>, Option<&mut Guide>),
 ) {
-    if !button.enabled(online.world(), controls.as_deref()) {
+    if !button.enabled(
+        online.world(),
+        controls.as_deref(),
+        guide.as_deref().is_some_and(Guide::active),
+    ) {
         return;
     }
     match button {
@@ -86,7 +99,12 @@ pub(super) fn activate(
                 controls.choices.walking = walking;
             }
         }
-        Button::Find | Button::EndFind => {}
+        Button::Find => {}
+        Button::EndFind => {
+            if let Some(guide) = guide {
+                guide.end(chat);
+            }
+        }
     }
 }
 
@@ -95,12 +113,13 @@ pub(super) fn activate(
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show(
     online: Res<OnlineState>,
-    controls: Option<Res<Controls>>,
+    (controls, guide): (Option<Res<Controls>>, Option<Res<Guide>>),
     mut buttons: Query<(&Button, &mut Visibility)>,
 ) {
     let walking = controls.is_some_and(|controls| controls.choices.walking);
+    let finding = guide.as_deref().is_some_and(Guide::active);
     for (button, mut visibility) in &mut buttons {
-        visibility.set_if_neq(if button.shown(online.world(), walking) {
+        visibility.set_if_neq(if button.shown(online.world(), walking, finding) {
             Visibility::Inherited
         } else {
             Visibility::Hidden

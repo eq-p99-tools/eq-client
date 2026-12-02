@@ -1100,9 +1100,7 @@ fn button(
         drawn.insert(Visibility::Hidden);
     }
     let ink = match does {
-        Does::Nothing | Does::Main(actions_main::Button::Find | actions_main::Button::EndFind) => {
-            theme::INK_DIM
-        }
+        Does::Nothing | Does::Main(actions_main::Button::Find) => theme::INK_DIM,
         _ => button.text_color.map_or(theme::INK_BRIGHT, rgb),
     };
     drawn.with_children(|inner| {
@@ -1230,10 +1228,7 @@ fn behave(
             if let Some(binding) = binding {
                 drawn.insert(hotbar::Pickable(hotbar::Source::Fixed(binding)));
             }
-            if matches!(
-                action,
-                actions_main::Button::Find | actions_main::Button::EndFind
-            ) {
+            if action == actions_main::Button::Find {
                 drawn.insert(crate::outbox::Needs::Missing);
             }
             drawn.insert((Button, action, skin()))
@@ -1677,9 +1672,10 @@ pub(crate) fn slash(
         crate::clicks::Clicks<SlashButton>,
         crate::clicks::Clicks<actions_main::Button>,
     ),
-    (options, mut controls): (
+    (options, mut controls, mut guide): (
         Option<Res<crate::options::OptionsState>>,
         Option<ResMut<crate::motion::Controls>>,
+        Option<ResMut<crate::map::find::Guide>>,
     ),
     (script, authored): (
         Option<Res<crate::script::Script>>,
@@ -1713,7 +1709,7 @@ pub(crate) fn slash(
             &dispatch,
             &mut chat,
             &qol,
-            controls.as_deref_mut(),
+            (controls.as_deref_mut(), guide.as_deref_mut()),
         );
     }
 }
@@ -1755,15 +1751,19 @@ pub(crate) fn buttons(
         Res<super::options::OptionsState>,
         Res<super::online::OnlineState>,
     ),
-    (combat, reports, controls): (
+    (combat, reports, controls, guide): (
         Res<super::combat::CombatState>,
         Res<crate::report_windows::ReportWindows>,
         Option<Res<crate::motion::Controls>>,
+        Option<Res<crate::map::find::Guide>>,
     ),
     mut art: crate::sheets::Art,
     map: Res<crate::map::Presentation>,
     mut buttons: Stateful,
 ) {
+    let finding = guide
+        .as_deref()
+        .is_some_and(crate::map::find::Guide::active);
     let chosen = online
         .selection
         .as_ref()
@@ -1813,7 +1813,9 @@ pub(crate) fn buttons(
             (None, None, _) => latched || (attack && combat.auto_attack),
         };
         let greyed = greyed
-            || action.is_some_and(|action| !action.enabled(online.world(), controls.as_deref()));
+            || action.is_some_and(|action| {
+                !action.enabled(online.world(), controls.as_deref(), finding)
+            });
         let hovered = *interaction != Interaction::None;
         let piece = match (greyed, on, hovered) {
             (true, _, _) => look.disabled.as_ref(),

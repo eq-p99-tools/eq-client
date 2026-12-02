@@ -1,5 +1,6 @@
 use super::*;
 use crate::online::testing;
+use crate::skinned::actions_main::{Button as ActionsButton, show as show_actions};
 
 fn spawn(id: u16, name: &str) -> eq_client_core::SpawnState {
     eq_client_core::SpawnState {
@@ -117,14 +118,16 @@ fn a_find_guide_plans_supported_ground_without_a_fall_or_partial_route() {
 #[test]
 fn actions_show_end_find_only_for_the_local_guide() {
     let mut app = App::new();
-    app.init_resource::<Guide>().add_systems(Update, present);
+    app.insert_resource(admitted())
+        .init_resource::<Guide>()
+        .add_systems(Update, show_actions);
     let find = app
         .world_mut()
-        .spawn((ActionsSlot(false), Visibility::Hidden))
+        .spawn((ActionsButton::Find, Visibility::Hidden))
         .id();
     let end = app
         .world_mut()
-        .spawn((ActionsSlot(true), Visibility::Hidden, EndFind))
+        .spawn((ActionsButton::EndFind, Visibility::Hidden))
         .id();
     let visible =
         |app: &App, entity| app.world().get::<Visibility>(entity) == Some(&Visibility::Inherited);
@@ -159,11 +162,12 @@ fn typed_find_opens_the_map_and_the_actions_end_button_clears_its_route() {
     testing::spawns(&mut online, vec![target]);
     let mut chat = ChatState::default();
     let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let outbox = crate::outbox::Outbox::new(Some(tx));
     crate::chat::submit_typed_line(
         "/find Guard Alrik",
         &mut chat,
         &mut online,
-        &crate::outbox::Outbox::new(Some(tx.clone())),
+        &outbox,
         &eq_client_core::qol::Settings::default(),
     )
     .unwrap();
@@ -171,11 +175,15 @@ fn typed_find_opens_the_map_and_the_actions_end_button_clears_its_route() {
     crate::clicks::testing::install(&mut app);
     app.insert_resource(online)
         .insert_resource(chat)
+        .insert_resource(outbox)
         .insert_resource(Collision(Some(floor())))
         .init_resource::<ViewerSettings>()
         .init_resource::<Shown>()
         .init_resource::<Guide>()
-        .add_systems(Update, (update, present).chain());
+        .add_systems(
+            Update,
+            (crate::skinned::slash, update, show_actions).chain(),
+        );
     app.world_mut().spawn((
         Player,
         Transform::from_xyz(-10.0, 3.75, 0.0),
@@ -188,8 +196,7 @@ fn typed_find_opens_the_map_and_the_actions_end_button_clears_its_route() {
     let end = app
         .world_mut()
         .spawn((
-            ActionsSlot(true),
-            EndFind,
+            ActionsButton::EndFind,
             Visibility::Hidden,
             Interaction::None,
         ))

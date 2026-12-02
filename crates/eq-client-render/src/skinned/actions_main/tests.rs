@@ -24,9 +24,9 @@ fn admitted() -> OnlineState {
 #[test]
 fn invite_needs_another_player_and_a_group_leader_with_a_free_slot() {
     let mut online = admitted();
-    assert!(Button::Invite.shown(online.world(), false));
-    assert!(!Button::Follow.shown(online.world(), false));
-    assert!(!Button::Disband.enabled(online.world(), None));
+    assert!(Button::Invite.shown(online.world(), false, false));
+    assert!(!Button::Follow.shown(online.world(), false, false));
+    assert!(!Button::Disband.enabled(online.world(), None, false));
     for (target, wanted) in [
         (None, false),
         (Some(1), false),
@@ -34,7 +34,7 @@ fn invite_needs_another_player_and_a_group_leader_with_a_free_slot() {
         (Some(2), true),
     ] {
         online.select_target(target);
-        assert_eq!(Button::Invite.enabled(online.world(), None), wanted);
+        assert_eq!(Button::Invite.enabled(online.world(), None, false), wanted);
     }
     for (leader, groupsize, wanted) in [
         ("Friend", 1, false),
@@ -50,9 +50,9 @@ fn invite_needs_another_player_and_a_group_leader_with_a_free_slot() {
                     .collect(),
             })],
         );
-        assert_eq!(Button::Invite.enabled(online.world(), None), wanted);
-        assert!(Button::Disband.enabled(online.world(), None));
-        assert!(!Button::Follow.enabled(online.world(), None));
+        assert_eq!(Button::Invite.enabled(online.world(), None, false), wanted);
+        assert!(Button::Disband.enabled(online.world(), None, false));
+        assert!(!Button::Follow.enabled(online.world(), None, false));
     }
 }
 
@@ -75,18 +75,18 @@ fn a_waiting_invitation_selects_follow_and_binds_both_answers_to_the_inviter() {
     let qol = eq_client_core::qol::Settings::default();
     for target in [None, Some(2), Some(3)] {
         online.select_target(target);
-        assert!(!Button::Invite.shown(online.world(), false));
-        assert!(!Button::Invite.enabled(online.world(), None));
-        assert!(Button::Follow.shown(online.world(), false));
-        assert!(Button::Follow.enabled(online.world(), None));
-        assert!(Button::Disband.enabled(online.world(), None));
+        assert!(!Button::Invite.shown(online.world(), false, false));
+        assert!(!Button::Invite.enabled(online.world(), None, false));
+        assert!(Button::Follow.shown(online.world(), false, false));
+        assert!(Button::Follow.enabled(online.world(), None, false));
+        assert!(Button::Disband.enabled(online.world(), None, false));
     }
     assert_eq!(
         crate::hud::hotbar::command(eq_client_core::hotbar::Binding::Follow),
         Some("/follow")
     );
     for button in [Button::Invite, Button::Follow, Button::Disband] {
-        activate(button, &mut online, &outbox, &mut chat, &qol, None);
+        activate(button, &mut online, &outbox, &mut chat, &qol, (None, None));
     }
     let ClientCommand::Group(follow) = rx.try_recv().unwrap() else {
         panic!("expected a group acceptance");
@@ -134,18 +134,18 @@ fn the_actions_window_changes_the_existing_pace_while_seated_without_a_send() {
     let qol = eq_client_core::qol::Settings::default();
     for walking in [true, false] {
         let pace = Button::Pace { walking };
-        assert!(pace.shown(online.world(), controls.choices.walking));
-        assert!(pace.enabled(online.world(), Some(&controls)));
+        assert!(pace.shown(online.world(), controls.choices.walking, false));
+        assert!(pace.enabled(online.world(), Some(&controls), false));
         activate(
             pace,
             &mut online,
             &outbox,
             &mut chat,
             &qol,
-            Some(&mut controls),
+            (Some(&mut controls), None),
         );
         assert_eq!(controls.choices.walking, walking);
-        assert!(!pace.shown(online.world(), controls.choices.walking));
+        assert!(!pace.shown(online.world(), controls.choices.walking, false));
         assert_eq!(online.world().posture(1), Some(PostureState::Sitting));
     }
     assert_eq!(
