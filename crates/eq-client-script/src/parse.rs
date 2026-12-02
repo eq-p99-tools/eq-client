@@ -1226,18 +1226,11 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["enter_world"] => ClickTarget::CharacterList(CharacterClick::Enter),
         ["chat_tab", tab] => chat_tab(tab)?,
         ["quit_game"] => ClickTarget::CharacterList(CharacterClick::Quit),
-        ["actions"] | ["window", "actions"] => ClickTarget::ActionsWindow,
-        // The first hotbar's saved layout key is historically "actions".
-        ["window", "hotbar"] => ClickTarget::Toggle("actions"),
-        ["actions", "end_find"] => ClickTarget::Button("actions-window", "AMP_EndFindButton"),
-        ["map", "end_find"] => ClickTarget::MapEndFind,
-        ["window", key] => ClickTarget::Toggle(window_key(key)?),
-        ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
-        ["done", key] => ClickTarget::Done(window_key(key)?),
-        ["button", key, id] => ClickTarget::Button(window_key(key)?, screen_id(id)?),
-        ["minimize_box", key] => ClickTarget::TitleBox(window_key(key)?, false),
-        ["scroll_up", key] => ClickTarget::Scroll(window_key(key)?, true),
-        ["scroll_down", key] => ClickTarget::Scroll(window_key(key)?, false),
+        [
+            "actions" | "window" | "close_box" | "done" | "button" | "minimize_box" | "scroll_up"
+            | "scroll_down",
+            ..,
+        ] => window_click(words)?,
         [window @ ("pet" | "group" | "raid"), words @ ..] => slash_click(window, words)?,
         ["raid_row", list @ ("grouped" | "ungrouped"), row] => {
             ClickTarget::RaidRow(*list == "grouped", ordinal(row, "a row")?)
@@ -1259,6 +1252,7 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["answer", answer @ ("yes" | "no")] => ClickTarget::Answer(*answer == "yes"),
         ["page", way @ ("next" | "back")] => ClickTarget::Page(*way == "next"),
         ["combine", slot] => ClickTarget::Combine(number(slot, "a pack slot number")?),
+        ["map", "end_find"] => ClickTarget::MapEndFind,
         ["map", action] => ClickTarget::Map(map_button(action)?),
         [kind, ..] if kind.starts_with("map_") => ClickTarget::MapControl(map_control(words)?),
         ["slider", name, percent] => ClickTarget::Slider(
@@ -1300,6 +1294,24 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["book_page", way @ ("next" | "back")] => ClickTarget::BookPage(*way == "next"),
         ["book_edit", action] => ClickTarget::BookEdit(book_edit(action)?),
         ["world" | "spawn" | "object" | "door", ..] => world_target(words)?,
+        _ => return Err("unknown or malformed step".into()),
+    })
+}
+
+/// Window toggles and controls, including the aliases for the Actions window.
+fn window_click(words: &[&str]) -> Result<ClickTarget, String> {
+    Ok(match words {
+        ["actions"] | ["window", "actions"] => ClickTarget::ActionsWindow,
+        // The first hotbar's saved layout key is historically "actions".
+        ["window", "hotbar"] => ClickTarget::Toggle("actions"),
+        ["actions", "end_find"] => ClickTarget::Button("actions-window", "AMP_EndFindButton"),
+        ["window", key] => ClickTarget::Toggle(window_key(key)?),
+        ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
+        ["done", key] => ClickTarget::Done(window_key(key)?),
+        ["button", key, id] => ClickTarget::Button(window_key(key)?, screen_id(id)?),
+        ["minimize_box", key] => ClickTarget::TitleBox(window_key(key)?, false),
+        ["scroll_up", key] => ClickTarget::Scroll(window_key(key)?, true),
+        ["scroll_down", key] => ClickTarget::Scroll(window_key(key)?, false),
         _ => return Err("unknown or malformed step".into()),
     })
 }
