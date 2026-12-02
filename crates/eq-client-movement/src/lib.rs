@@ -240,7 +240,8 @@ pub struct TurnControls {
 /// Jumping, falling and headroom.
 #[derive(Default)]
 pub struct VerticalControls {
-    underworld_check: Option<place::UnderworldCheck>,
+    /// The latest underworld check, retained across frames for refusal back-off.
+    pub underworld_check: Option<place::UnderworldCheck>,
     /// A safe-point placement awaiting its first floor query in the installed scene.
     pub underworld_floor: Option<eq_client_core::WorldPosition>,
     /// Vertical momentum, present only when the session accepts falls; without it,

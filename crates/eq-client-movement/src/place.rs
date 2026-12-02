@@ -155,7 +155,7 @@ pub(crate) fn place<'a>(
 }
 
 /// Last submitted underworld check. Continued falling alone does not rearm a refusal.
-pub(super) struct UnderworldCheck {
+pub struct UnderworldCheck {
     lowest: f32,
     stand: f32,
     point_revision: u64,
