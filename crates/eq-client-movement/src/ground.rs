@@ -95,7 +95,42 @@ impl Frame {
         })
     }
     fn same_state(self, other: Self) -> bool {
-        self.position == other.position && self.state == other.state
+        let owner =
+            |sample: eq_client_core::movement::CarrierSample| (sample.spawn_id, sample.incarnation);
+        self.position == other.position
+            && self.state == other.state
+            && self.support.map(owner) == other.support.map(owner)
+            && self.carrier.map(|ride| owner(ride.sample))
+                == other.carrier.map(|ride| owner(ride.sample))
+    }
+
+    /// When an idle floor sweep only rounds the accepted origin to its
+    /// neighbouring height, keep that origin for reporting and drawing.
+    /// Collision keeps its own feet for the next frame.
+    #[allow(
+        clippy::float_cmp,
+        reason = "Only adjacent heights with unchanged position and heading are roundoff"
+    )]
+    fn retain_idle_height(&mut self, accepted: &Self) {
+        let from = accepted.position;
+        let to = self.position;
+        if self.state == accepted.state
+            && !self.state.forward()
+            && self.state.velocity() == [0.; 2]
+            && !self.follows
+            && self.support.is_none()
+            && accepted.support.is_none()
+            && self.carrier.is_none()
+            && accepted.carrier.is_none()
+            && to.x == from.x
+            && to.y == from.y
+            && to.heading == from.heading
+            && (to.z - from.z).abs() < 0.001
+            && (to.z == from.z.next_up() || to.z == from.z.next_down())
+        {
+            self.position.z = from.z;
+            self.drawn.translation.y = from.z;
+        }
     }
     fn request(self, session: u64) -> Stamped<MovementRequest> {
         let mut request = MovementRequest::new(MovementMode::Forward, self.position);
@@ -144,18 +179,39 @@ impl Control {
     // observation stamp is never treated as a new accepted worker time.
     /// Starts observing from a body at rest in this session.
     pub fn start(&mut self, session: u64, rest: &Frame) {
+        self.start_at(session, rest, rest.position);
+    }
+
+    fn start_at(&mut self, session: u64, rest: &Frame, position: WorldPosition) {
         if self.session != Some(session) {
             self.sent.clear();
         }
         self.session = Some(session);
-        self.accepted = Some(*rest);
-        self.current = Some(*rest);
+        let mut accepted = *rest;
+        accepted.position = position;
+        accepted.drawn.translation = Vec3::from_array(eq_client_core::render_position(position));
+        self.accepted = Some(accepted);
         self.last_posted = None;
         self.admitted = None;
         self.epoch = Some(rest.at);
         self.retired = None;
         self.cold_handback = false;
         self.ordinary = false;
+        self.observe(Some(rest));
+    }
+
+    fn observe(&mut self, frame: Option<&Frame>) {
+        self.current = frame.copied();
+        self.retain_idle_height();
+    }
+
+    fn retain_idle_height(&mut self) {
+        if !self.ordinary
+            && self.sent.is_empty()
+            && let (Some(current), Some(accepted)) = (self.current.as_mut(), self.accepted.as_ref())
+        {
+            current.retain_idle_height(accepted);
+        }
     }
 
     /// Retire presentation on a correction/control seam; pending identities
@@ -380,6 +436,7 @@ impl Control {
         } else {
             self.accepted = Some(sent.frame);
             self.admitted = Some(created);
+            self.retain_idle_height();
         }
         true
     }
@@ -544,7 +601,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         ) else {
             return false;
         };
-        controls.ground.start(session, &rest);
+        controls.ground.start_at(session, &rest, player.position);
     }
     // Only an established native owner publishes its body reach. A restored
     // grant on unsupported geometry must not manufacture a setup command.
@@ -746,8 +803,8 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                 "Static-ground scope handed its unconsumed frame to ordinary carrier physics"
             );
         }
-        controls.ground.current = Some(frame);
         controls.ground.ordinary = ordinary;
+        controls.ground.observe(Some(&frame));
         controls.sample.moving = forward || trial.velocity() != Vec3::ZERO;
         controls.display.visual = None;
         controls.display.preview = None;
@@ -779,7 +836,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     }
     // A genuine observation of a paused simulation. No old request is
     // restamped, no refused step is committed and no lost time is replayed.
-    controls.ground.current = Frame::observed(
+    let paused = Frame::observed(
         now,
         current.motion,
         body.feet_offset,
@@ -793,9 +850,13 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         frame.support = current.support;
         frame
     });
+    controls.ground.observe(paused.as_ref());
     controls.sample.held = Some(Held::Waiting);
     true
 }
+
+#[cfg(test)]
+mod height_tests;
 
 #[cfg(test)]
 mod walk_budget_tests {
@@ -816,7 +877,8 @@ mod walk_budget_tests {
     fn delayed_receipts_do_not_multiply_the_existing_per_sample_height_budget() {
         let start = Instant::now();
         let mut control = Control::default();
-        control.start(7, &frame(start, 0.));
+        let rest = frame(start, 0.);
+        control.start(7, &rest);
         let posted = start + Duration::from_millis(50);
         control.sent.push_back(Sent {
             session: 7,
@@ -830,7 +892,8 @@ mod walk_budget_tests {
         );
         assert!(!control.within_walk_budget(now, Vec3::Y * -2.01, 3.));
         control.retire();
-        control.start(7, &frame(now, 100.));
+        let rest = frame(now, 100.);
+        control.start(7, &rest);
         assert!(
             control.within_walk_budget(now + Duration::from_millis(50), Vec3::Y * 101., 3.),
             "a retained old receipt identity is not a new epoch's movement basis"
