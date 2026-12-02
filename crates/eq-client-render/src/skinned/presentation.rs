@@ -23,6 +23,13 @@ pub(super) fn shown_now(
                 == Some(eq_client_core::PostureState::Sitting);
             sits == pet_sits
         }
+        Shows::WhilePlayerSits(sits) => {
+            let seated = world
+                .player()
+                .and_then(|player| world.posture(player.spawn_id))
+                == Some(eq_client_core::PostureState::Sitting);
+            sits == seated
+        }
         Shows::WhileSelling(selling) => {
             matches!(trade.chosen(), Some(crate::trade::Chosen::Carried(_))) == selling
         }
@@ -202,6 +209,7 @@ fn show_labels(
             | Shows::LinesFill(_)
             | Shows::Attacking
             | Shows::WhilePetSits(_)
+            | Shows::WhilePlayerSits(_)
             | Shows::PetBuff(_)
             | Shows::Buff(..)
             | Shows::WhileSelling(_)

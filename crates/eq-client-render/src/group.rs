@@ -22,9 +22,14 @@ pub(super) fn join(
     if !buttons.any() {
         return;
     }
-    let world = online.world();
-    // The outbox and the session say a refusal themselves.
-    let _ = outbox.post(world, |stamp| joining(world, stamp.session_id));
+    accept(online.world(), &outbox);
+}
+
+/// Accepts the current invitation from a Group or Actions button or hotbutton.
+pub(crate) fn accept(world: &eq_client_core::world::ClientWorld, outbox: &crate::outbox::Outbox) {
+    if world.group_invitation().is_some() {
+        let _ = outbox.post(world, |stamp| joining(world, stamp.session_id));
+    }
 }
 
 /// Joining the group of whoever invited the player last, bound to the

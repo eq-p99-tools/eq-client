@@ -46,6 +46,16 @@ Unverified camera-relative movement defaults also stay unbound; W/A/S/D and
 Q/E are not supplied as substitute gameplay keys. F12 is the original client's
 mouse-look key, not its walk/run key.
 
+The Actions window's first page also switches pace with Walk or Run, including
+while seated. The button names the pace it will select. Its Invite slot uses
+the selected player when you can invite them. Follow replaces Invite while
+an invitation is waiting and accepts that invitation. Disband leaves your
+group or declines a waiting invitation. Typing `/follow` still moves behind the
+targeted group member.
+
+The original Titanium Find window uses routes supplied by a supporting
+server. This client currently leaves the stock Find button unavailable.
+
 EqMac's added map uses Titanium's Backspace/M defaults as a fallback, after
 checking all read native assignments for conflicts. Unsupported native commands
 still reserve their chords: Ctrl+M, F9, Page Up/Down and Ctrl+1…8 cannot become

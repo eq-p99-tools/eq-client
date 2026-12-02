@@ -605,6 +605,46 @@ fn a_hotbuttons_camp_and_group_kinds_send_what_their_buttons_send() {
 }
 
 #[test]
+fn the_actions_follow_hotbutton_accepts_an_invitation_without_starting_movement() {
+    use eq_client_core::group::{GroupUpdate, InvitationId, InvitationKind};
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let mut app = bar_app(tx);
+    app.world_mut().resource_mut::<hotbar::Bindings>().0[0] = Some(hotbar::Action::AcceptGroup);
+    tap(&mut app, KeyCode::Digit1);
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+    let id = InvitationId::new(2);
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        [eq_client_core::WorldEvent::Group(GroupUpdate::Invited {
+            inviter: "Leader".into(),
+            player: "Example".into(),
+            kind: InvitationKind::Initial,
+            id,
+        })],
+    );
+    tap(&mut app, KeyCode::Digit1);
+    let ClientCommand::Group(accepted) = rx.try_recv().unwrap() else {
+        panic!("expected a group acceptance");
+    };
+    assert_eq!(accepted.stamp.session_id, 7);
+    assert_eq!(
+        accepted.command,
+        GroupCommand::Follow {
+            inviter: "Leader".into(),
+            invitation_id: id,
+        }
+    );
+    assert!(app.world().resource::<ChatState>().follow_asked.is_none());
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+}
+
+#[test]
 fn keep_camping_when_hit_hotbutton_starts_the_normal_countdown_seated() {
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     let mut app = bar_app(tx);

@@ -703,10 +703,9 @@ pub(super) fn actions(
     if let Some(hotbar::Action::Discipline(spell)) = bar_action {
         chat.disciplines.push(super::disciplines::Asked::Use(spell));
     }
-    // Sit, Stand, Camp and the group's kinds run what their Actions window
-    // buttons run; melee attack toggles in `combat::input`.
+    // Reuse the group acceptance handler or the binding's slash route.
     run_hotbar_command(
-        bar_action.and_then(hotbar::command),
+        bar_action,
         (&keys, &bar_clicks),
         (script.as_deref(), authored.as_deref(), options.as_deref()),
         (&mut online, &outbox, &mut chat),
@@ -733,7 +732,7 @@ pub(super) fn actions(
 }
 
 fn run_hotbar_command(
-    command: Option<&str>,
+    action: Option<hotbar::Action>,
     (keys, clicks): (&super::keys::Keys, &crate::clicks::Clicks<hotbar::Slot>),
     (script, authored, options): (
         Option<&crate::script::Script>,
@@ -746,7 +745,11 @@ fn run_hotbar_command(
         &mut crate::chat::ChatState,
     ),
 ) {
-    let Some(command) = command else { return };
+    let Some(action) = action else { return };
+    let command = hotbar::command(action);
+    if command.is_none() && action != hotbar::Action::AcceptGroup {
+        return;
+    }
     let qol = options.map_or_else(Default::default, |options| options.options.qol);
     let synthetic = authored.is_some_and(|input| {
         hotbar::requested_slot(keys, clicks).is_some_and(|(_, key)| {
@@ -761,7 +764,11 @@ fn run_hotbar_command(
         None
     };
     let dispatch = outbox.for_script(admission);
-    super::chat::run_game_command(command, online, &dispatch, chat, &qol);
+    if let Some(command) = command {
+        super::chat::run_game_command(command, online, &dispatch, chat, &qol);
+    } else if admission.is_none_or(|id| online.world().session_id() == Some(id)) {
+        super::group::accept(online.world(), &dispatch);
+    }
 }
 
 /// The posture a key asks for. The sit toggle's choice comes back as an

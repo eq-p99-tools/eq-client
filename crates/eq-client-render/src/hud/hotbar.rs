@@ -152,6 +152,7 @@ impl Bindings {
             | Action::Camp
             | Action::Invite
             | Action::Follow
+            | Action::AcceptGroup
             | Action::Disband
             | Action::Social(_)
             | Action::Script(_) => None,
@@ -331,6 +332,7 @@ pub(crate) const fn command(action: Action) -> Option<&'static str> {
         | Action::Ability(_)
         | Action::Discipline(_)
         | Action::Attack
+        | Action::AcceptGroup
         | Action::Social(_)
         | Action::Script(_) => None,
     }
@@ -556,6 +558,7 @@ fn faces(
             | Action::Camp
             | Action::Invite
             | Action::Follow
+            | Action::AcceptGroup
             | Action::Disband
             | Action::Social(_)
             | Action::Script(_),
@@ -635,7 +638,7 @@ pub(crate) fn caption_text(
         Some(Action::RangedAttack) => "Ranged".into(),
         Some(Action::Camp) => "Camp".into(),
         Some(Action::Invite) => "Invite".into(),
-        Some(Action::Follow) => "Follow".into(),
+        Some(Action::Follow | Action::AcceptGroup) => "Follow".into(),
         Some(Action::Disband) => "Disband".into(),
         Some(Action::Social(_)) => "Social".into(),
         Some(Action::Script(_)) => "Script".into(),
@@ -683,6 +686,7 @@ fn hovered_detail(
         Some(Action::Camp) => "Camp\nSits down and leaves the world".into(),
         Some(Action::Invite) => "Invite\nInvites the target into your group".into(),
         Some(Action::Follow) => "Follow\nFollows your target, a member of your group".into(),
+        Some(Action::AcceptGroup) => "Follow\nAccepts a waiting group invitation".into(),
         Some(Action::Disband) => "Disband\nLeaves your group, or declines an invitation".into(),
         Some(Action::KnightAbility(ability)) => match world.casting().knight_wait(now) {
             Some(wait) if !wait.is_zero() => {
@@ -767,7 +771,7 @@ pub(crate) fn need(action: Option<Action>) -> crate::outbox::Needs {
         Some(Action::Attack) => Needs::Capability(Capability::Combat),
         Some(Action::RangedAttack) => Needs::Capability(Capability::RangedCombat),
         Some(Action::Camp) => Needs::Capability(Capability::Camping),
-        Some(Action::Invite | Action::Follow | Action::Disband) => {
+        Some(Action::Invite | Action::Follow | Action::AcceptGroup | Action::Disband) => {
             Needs::Capability(Capability::Grouping)
         }
     }

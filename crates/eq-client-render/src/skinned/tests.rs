@@ -360,9 +360,6 @@ fn the_actions_windows_buttons_run_what_their_hotbuttons_run_and_a_hold_picks_th
         ("AMP_SitButton", Binding::Sit),
         ("AMP_StandButton", Binding::Stand),
         ("AMP_CampButton", Binding::Camp),
-        ("AMP_InviteButton", Binding::Invite),
-        ("AMP_FollowButton", Binding::Follow),
-        ("AMP_DisbandButton", Binding::Disband),
     ];
     let button = |id: &str| {
         let area = Area {

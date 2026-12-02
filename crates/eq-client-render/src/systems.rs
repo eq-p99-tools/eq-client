@@ -448,7 +448,11 @@ pub(super) fn schedule(app: &mut App) {
                 )
                     .chain(),
                 (crate::breath::fallback, skinned::show).chain(),
-                skinned::buttons.after(hud::hotbar::scripts::presentation),
+                (
+                    skinned::actions_main::show,
+                    skinned::buttons.after(hud::hotbar::scripts::presentation),
+                )
+                    .chain(),
                 (
                     skinned::contents,
                     skinned::theirs,

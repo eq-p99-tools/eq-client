@@ -25,6 +25,7 @@ pub(crate) use presentation::show;
 #[cfg(test)]
 use presentation::{fraction, gauge_text, label_text, raid_text, shown_now};
 
+pub(crate) mod actions_main;
 mod bindings;
 use bindings::{Does, buff_label, does, pet_posture_button};
 #[cfg(test)]
@@ -167,6 +168,8 @@ pub(crate) enum Shows {
     /// skin keeps one under the other, and the one that does something
     /// shows.
     WhilePetSits(bool),
+    /// The Actions window shows Stand while seated and Sit otherwise.
+    WhilePlayerSits(bool),
     /// A pet buff slot, shown only while it holds a buff: the skin stacks
     /// slots 15 to 29 over slots 0 to 14, so an empty slot would hide the
     /// buff under it.
@@ -1093,8 +1096,13 @@ fn button(
     if let Some(shows) = paired(does, owner) {
         drawn.insert((shows, Visibility::Hidden));
     }
+    if matches!(does, Does::Main(_)) {
+        drawn.insert(Visibility::Hidden);
+    }
     let ink = match does {
-        Does::Nothing => theme::INK_DIM,
+        Does::Nothing | Does::Main(actions_main::Button::Find | actions_main::Button::EndFind) => {
+            theme::INK_DIM
+        }
         _ => button.text_color.map_or(theme::INK_BRIGHT, rgb),
     };
     drawn.with_children(|inner| {
@@ -1157,6 +1165,14 @@ fn paired(does: Does, owner: WindowId) -> Option<Shows> {
     use crate::raid::RaidAction;
     match does {
         Does::Slash(command) => pet_posture_button(command).map(Shows::WhilePetSits),
+        Does::Bound(hotbar::Action::Sit | hotbar::Action::Stand)
+            if owner == WindowId::ActionsWindow =>
+        {
+            Some(Shows::WhilePlayerSits(matches!(
+                does,
+                Does::Bound(hotbar::Action::Stand)
+            )))
+        }
         Does::Group(group) if owner == WindowId::Group => {
             Some(Shows::WhileInvited(group.answers()))
         }
@@ -1203,6 +1219,24 @@ fn behave(
                 Some(command) => drawn.insert(SlashButton(command)),
                 None => drawn.insert(AttackButton),
             }
+        }
+        Does::Main(action) => {
+            let binding = match action {
+                actions_main::Button::Invite => Some(hotbar::Action::Invite),
+                actions_main::Button::Follow => Some(hotbar::Action::AcceptGroup),
+                actions_main::Button::Disband => Some(hotbar::Action::Disband),
+                _ => None,
+            };
+            if let Some(binding) = binding {
+                drawn.insert(hotbar::Pickable(hotbar::Source::Fixed(binding)));
+            }
+            if matches!(
+                action,
+                actions_main::Button::Find | actions_main::Button::EndFind
+            ) {
+                drawn.insert(crate::outbox::Needs::Missing);
+            }
+            drawn.insert((Button, action, skin()))
         }
         Does::Ability(place) => drawn.insert((
             Button,
@@ -1554,6 +1588,7 @@ fn caption(
         | Does::Gives
         | Does::ChangesCoins
         | Does::Bound(_)
+        | Does::Main(_)
         | Does::Slash(_)
         | Does::Group(_)
         | Does::Raid(_)
@@ -1638,24 +1673,48 @@ pub(crate) fn slash(
     mut online: ResMut<super::online::OnlineState>,
     outbox: ResMut<crate::outbox::Outbox>,
     mut chat: ResMut<super::chat::ChatState>,
-    buttons: crate::clicks::Clicks<SlashButton>,
-    options: Option<Res<crate::options::OptionsState>>,
+    (buttons, actions): (
+        crate::clicks::Clicks<SlashButton>,
+        crate::clicks::Clicks<actions_main::Button>,
+    ),
+    (options, mut controls): (
+        Option<Res<crate::options::OptionsState>>,
+        Option<ResMut<crate::motion::Controls>>,
+    ),
     (script, authored): (
         Option<Res<crate::script::Script>>,
         Option<Res<crate::script::AuthoredInput>>,
     ),
 ) {
+    let mut buttons = buttons.iter().peekable();
+    let mut actions = actions.iter().peekable();
+    if buttons.peek().is_none() && actions.peek().is_none() {
+        return;
+    }
     let qol = options
         .as_ref()
         .map_or_else(Default::default, |options| options.options.qol);
-    for SlashButton(command) in buttons.iter() {
-        let admission = if authored.as_ref().is_some_and(|input| input.left_button) {
-            script.as_ref().and_then(|script| script.chat_admission())
-        } else {
-            None
-        };
-        let dispatch = outbox.for_script(admission);
+    let admission = if authored.as_ref().is_some_and(|input| input.left_button) {
+        script.as_ref().and_then(|script| script.chat_admission())
+    } else {
+        None
+    };
+    let dispatch = outbox.for_script(admission);
+    for SlashButton(command) in buttons {
         super::chat::run_game_command(command, &mut online, &dispatch, &mut chat, &qol);
+    }
+    for action in actions {
+        if admission.is_some_and(|id| online.world().session_id() != Some(id)) {
+            break;
+        }
+        actions_main::activate(
+            *action,
+            &mut online,
+            &dispatch,
+            &mut chat,
+            &qol,
+            controls.as_deref_mut(),
+        );
     }
 }
 
@@ -1678,6 +1737,7 @@ type Stateful<'w, 's> = Query<
             Has<scrollbar::ScrollArrow>,
             Option<&'static crate::character_select::Action>,
             Option<&'static crate::report_windows::ReportButton>,
+            Option<&'static actions_main::Button>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1695,9 +1755,10 @@ pub(crate) fn buttons(
         Res<super::options::OptionsState>,
         Res<super::online::OnlineState>,
     ),
-    (combat, reports): (
+    (combat, reports, controls): (
         Res<super::combat::CombatState>,
         Res<crate::report_windows::ReportWindows>,
+        Option<Res<crate::motion::Controls>>,
     ),
     mut art: crate::sheets::Art,
     map: Res<crate::map::Presentation>,
@@ -1713,7 +1774,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, arrow, character, report),
+        (slash, filter, consent, greyed, latched, arrow, character, report, action),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1751,6 +1812,8 @@ pub(crate) fn buttons(
             (None, None, _) if arrow => *interaction == Interaction::Pressed,
             (None, None, _) => latched || (attack && combat.auto_attack),
         };
+        let greyed = greyed
+            || action.is_some_and(|action| !action.enabled(online.world(), controls.as_deref()));
         let hovered = *interaction != Interaction::None;
         let piece = match (greyed, on, hovered) {
             (true, _, _) => look.disabled.as_ref(),
