@@ -122,8 +122,7 @@ pub(crate) fn show(
         .and_then(Window::cursor_position)
         .map(|at| at / factor)
         .or_else(|| hovered.as_ref().and_then(|(_, _, middle, _)| *middle));
-    let (Some((target, line, _, button)), Some(pointer), Some(window)) =
-        (hovered, pointer, window)
+    let (Some((target, line, _, button)), Some(pointer), Some(window)) = (hovered, pointer, window)
     else {
         clock.0 = None;
         if node.display != Display::None {

@@ -73,6 +73,59 @@ fn fixture(steps: Vec<Step>) -> (App, Entity, Entity, Entity) {
 }
 
 #[test]
+fn a_background_report_and_wait_loop_preserves_a_stationary_physical_hover() {
+    let wait = Step::Wait(Duration::from_millis(2500));
+    let (mut app, window, _, physical) =
+        fixture(vec![wait.clone(), Step::Report("poll".to_owned()), wait]);
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440., 360.)));
+    for ms in [0, 10, 500, 501, 1400, 2500, 2510, 2520, 3000, 4000] {
+        frame_at(&mut app, ms);
+        if ms > 0 {
+            assert_eq!(
+                interaction(&app, physical),
+                Interaction::Hovered,
+                "at {ms} ms"
+            );
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<MouseButton>>()
+                    .pressed(MouseButton::Left)
+            );
+        }
+    }
+    assert_eq!(
+        app.world().resource::<Recorded>().presses,
+        [] as [Entity; 0]
+    );
+}
+
+#[test]
+fn an_explicit_script_hover_stays_on_its_own_button_through_a_passive_wait() {
+    let (mut app, window, authored, other) = fixture(vec![
+        Step::Hover(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(4)),
+    ]);
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440., 360.)));
+    for ms in [0, 10, 260, 500, 800, 2000] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(interaction(&app, authored), Interaction::Hovered);
+    assert_eq!(interaction(&app, other), Interaction::None);
+    assert_eq!(
+        app.world().resource::<Recorded>().presses,
+        [] as [Entity; 0]
+    );
+}
+
+#[test]
 fn scripted_gem_clicks_and_hotkeys_send_nothing_during_post_memorize_refresh() {
     use crate::{hud, online::testing, outbox::Outbox};
     use eq_client_core::{
