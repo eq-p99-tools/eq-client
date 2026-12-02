@@ -2516,10 +2516,14 @@ impl<'a> Online<'a> {
         self.world
     }
 
-    /// Titanium checks whether the moved origin lies inside the loaded region tree.
-    fn permits_endpoint(&self, position: Vec3) -> bool {
+    /// Titanium refuses an endpoint beyond the region tree. For a body placed
+    /// outside it, allow movement to resume so gravity can reach the underworld.
+    fn permits_region_step(&self, from: Vec3, to: Vec3) -> bool {
         match self.world.generation() {
-            eq_client_core::GameDialect::Titanium => self.regions.inside(position.to_array()),
+            eq_client_core::GameDialect::Titanium => {
+                self.regions.inside(to.to_array())
+                    || (from.is_finite() && to.is_finite() && !self.regions.inside(from.to_array()))
+            }
             eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => true,
         }
     }

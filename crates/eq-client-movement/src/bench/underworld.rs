@@ -34,6 +34,7 @@ fn header(lowest: f32) -> WorldEvent {
 #[test]
 fn a_titanium_server_placement_under_the_street_falls_then_requests_one_underworld_check() {
     let mut bench = Bench::new(CollisionWorld::new(floor(0.)).unwrap(), Vec3::Y * -6., 128.);
+    bench.regions = ZoneRegions::test_region_above(0.);
     bench.controls.vertical.airborne = Some(AirborneController::default());
     let span = Duration::from_millis(50);
     // Receive the scale before sampling its stand height.
@@ -192,10 +193,12 @@ fn an_underworld_return_drops_the_old_fall_speed_drift_and_carrier_link() {
 }
 
 #[test]
-fn an_own_fall_stays_at_the_start_when_its_endpoint_has_no_region() {
+fn a_fall_cannot_leave_a_region_but_can_continue_after_an_outside_placement() {
     let start = Vec3::Y * 8.;
     for (regions, falls) in [
-        (ZoneRegions::test_region_above(8.), false),
+        (ZoneRegions::test_region_above(8_f32.next_down()), false),
+        (ZoneRegions::test_region_above(8.), true),
+        (ZoneRegions::test_region_above(9.), true),
         (ZoneRegions::test_region_above(-100.), true),
         (ZoneRegions::default(), true),
     ] {
