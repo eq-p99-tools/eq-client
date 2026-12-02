@@ -134,7 +134,7 @@ pub(crate) struct BenchScript {
     /// The movement acts it holds itself.
     pub acts: ActSet,
     /// Its keys are only those melee positioning orbits by.
-    pub orbit_keys: bool,
+    pub orbit_keys: ActSet,
 }
 
 /// The movement of one admitted player, run a frame at a time.

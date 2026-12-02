@@ -832,10 +832,12 @@ impl Keys<'_, '_> {
             .is_some_and(|script| script.steers(&self.map))
     }
 
-    pub(crate) fn script_orbit_keys(&self) -> bool {
+    pub(crate) fn script_orbit_keys(&self) -> eq_client_core::movement::keys::ActSet {
         self.script
             .as_ref()
-            .is_some_and(|script| script.orbit_keys(&self.map))
+            .map_or(eq_client_core::movement::keys::ActSet::NONE, |script| {
+                script.orbit_keys(&self.map)
+            })
     }
 
     /// The heading a running script's `face` step turns the player to.

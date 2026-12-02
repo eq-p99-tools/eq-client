@@ -87,6 +87,25 @@ fn authored_side_keys_resume_orbit_after_background_radius_recovery() {
 }
 
 #[test]
+fn a_background_script_holding_forward_and_turn_keeps_the_input_handoff() {
+    let mut scene = scene(true, 0);
+    focus(&mut scene, false);
+    scene.step(false);
+    let keys = [KeyCode::F7, KeyCode::ArrowUp];
+    scene
+        .app
+        .insert_resource(crate::script::Script::new(Vec::new()).latched_for_test(keys.to_vec()));
+    crate::script::Script::press_keys_for_test(&mut scene.app, &keys);
+    let start = scene.owner.position();
+    for _ in 0..90 {
+        scene.step(false);
+    }
+    let (state, reason, _) = scene.app.world().resource::<Controls>().melee_status();
+    assert_eq!((state, reason), ("suspended", "input_owner"));
+    assert_eq!(start, scene.owner.position());
+}
+
+#[test]
 fn held_turn_and_strafe_resume_orbit_after_radius_recovery() {
     for authored in [false, true] {
         for key in [KeyCode::F7, KeyCode::F8] {
