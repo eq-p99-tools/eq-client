@@ -20,7 +20,7 @@ use eq_client_core::options::Presentation;
 
 /// The completed world image's display gamma and its missing view grading,
 /// when the HDR view deliberately has no tone curve.
-#[derive(Component, Clone, Copy, Default, ExtractComponent, PartialEq, ShaderType)]
+#[derive(Component, Clone, Copy, Debug, ExtractComponent, PartialEq, ShaderType)]
 struct DisplayGrade {
     exponent: f32,
     exposure: f32,
@@ -55,6 +55,12 @@ impl DisplayGrade {
             exposure,
             saturation,
         }
+    }
+}
+
+impl Default for DisplayGrade {
+    fn default() -> Self {
+        Self::NEUTRAL
     }
 }
 
