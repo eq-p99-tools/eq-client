@@ -153,3 +153,42 @@ fn the_actions_window_changes_the_existing_pace_while_seated_without_a_send() {
         Some(std::sync::mpsc::TryRecvError::Empty)
     );
 }
+
+#[test]
+fn an_actions_invite_click_uses_the_ordinary_command_and_ineligible_clicks_send_nothing() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let mut app = App::new();
+    crate::clicks::testing::install(&mut app);
+    app.insert_resource(admitted())
+        .insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<ChatState>()
+        .add_systems(Update, (show, super::super::slash).chain());
+    let invite = app
+        .world_mut()
+        .spawn((Interaction::None, Visibility::Hidden, Button::Invite))
+        .id();
+    crate::clicks::testing::click(&mut app, invite);
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .select_target(Some(2));
+    crate::clicks::testing::click(&mut app, invite);
+    let ClientCommand::Group(invite) = rx.try_recv().unwrap() else {
+        panic!("expected an invitation");
+    };
+    assert_eq!(invite.stamp.session_id, 7);
+    assert_eq!(
+        invite.command,
+        GroupCommand::Invite {
+            name: "Friend".into()
+        }
+    );
+    assert_eq!(
+        rx.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+}

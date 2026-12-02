@@ -1164,9 +1164,14 @@ fn paired(does: Does, owner: WindowId) -> Option<Shows> {
     use crate::raid::RaidAction;
     match does {
         Does::Slash(command) => pet_posture_button(command).map(Shows::WhilePetSits),
-        Does::Bound(Binding::Sit | Binding::Stand) if owner == WindowId::ActionsWindow => Some(
-            Shows::WhilePlayerSits(matches!(does, Does::Bound(Binding::Stand))),
-        ),
+        Does::Bound(hotbar::Action::Sit | hotbar::Action::Stand)
+            if owner == WindowId::ActionsWindow =>
+        {
+            Some(Shows::WhilePlayerSits(matches!(
+                does,
+                Does::Bound(hotbar::Action::Stand)
+            )))
+        }
         Does::Group(group) if owner == WindowId::Group => {
             Some(Shows::WhileInvited(group.answers()))
         }
@@ -1217,9 +1222,9 @@ fn behave(
         Does::Main(action) => {
             drawn.insert((Button, action, skin()));
             let binding = match action {
-                actions_main::Button::Invite => Some(Binding::Invite),
-                actions_main::Button::Follow => Some(Binding::AcceptGroup),
-                actions_main::Button::Disband => Some(Binding::Disband),
+                actions_main::Button::Invite => Some(hotbar::Action::Invite),
+                actions_main::Button::Follow => Some(hotbar::Action::AcceptGroup),
+                actions_main::Button::Disband => Some(hotbar::Action::Disband),
                 _ => None,
             };
             if let Some(binding) = binding {
@@ -1231,6 +1236,7 @@ fn behave(
             ) {
                 drawn.insert(crate::outbox::Needs::Missing);
             }
+            drawn
         }
         Does::Ability(place) => drawn.insert((
             Button,
