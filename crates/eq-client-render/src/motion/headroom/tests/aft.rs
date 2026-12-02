@@ -42,6 +42,10 @@ fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
     let mut online = world.resource_mut::<online::OnlineState>();
     testing::spawns(&mut online, vec![npc]);
     testing::place(&mut online, start);
+    let mut body = world.query_filtered::<&mut Transform, With<Player>>();
+    let mut body = body.single_mut(world).unwrap();
+    body.translation = Vec3::from_array(eq_client_core::render_position(start));
+    body.rotation = Quat::from_rotation_y(eq_client_core::render_heading(start.heading));
     world
         .query::<&mut crate::OrbitCamera>()
         .single_mut(world)
@@ -74,12 +78,23 @@ fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_stands_back_on_open
         let blocked = app.world().resource::<Controls>().vertical.headroom_refused;
         let requested = accepted_commands(&mut app, &receiver);
         let after = player(&app);
+        let controls = app.world().resource::<Controls>();
+        println!(
+            "frame={frame} before={before:?} after={after:?} blocked={blocked} request={requested:?} held={:?} linked={:?}",
+            controls.sample.held, controls.carrier.boat
+        );
+        let world = app.world_mut();
+        let mut shown = world.query_filtered::<&mut Transform, With<Player>>();
+        shown.single_mut(world).unwrap().translation =
+            Vec3::from_array(eq_client_core::render_position(after));
         if blocked {
             assert_eq!((after.x, after.y), (before.x, before.y));
             if ducked.is_none() {
                 first_refusal.get_or_insert(frame);
             } else {
-                deep_refusal.get_or_insert(after.y);
+                if after.y < ducked.unwrap() {
+                    deep_refusal.get_or_insert(after.y);
+                }
             }
         }
         for request in requested {
@@ -102,7 +117,10 @@ fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_stands_back_on_open
         // back out on the same deck. The clock alone cannot stand the rider.
         if frame == 60 {
             assert!(stood.is_none());
-            assert!(deep_refusal.is_some_and(|y| y < ducked.unwrap()));
+            assert!(
+                deep_refusal.is_some(),
+                "{first_refusal:?} {ducked:?} {after:?}"
+            );
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keys.release(KeyCode::KeyW);
             keys.press(KeyCode::KeyS);

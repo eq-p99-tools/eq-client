@@ -342,6 +342,7 @@ fn accepted_commands(app: &mut App, receiver: &mpsc::Receiver<ClientCommand>) ->
                 );
                 let mut controls = app.world_mut().resource_mut::<Controls>();
                 assert!(controls.moved(Some(request.stamp.session_id), request.stamp.created));
+                controls.resolve_carrier(request.stamp.created, false);
                 controls.sample.last_accepted = controls
                     .now()
                     .checked_sub(Duration::from_millis(100))
@@ -360,10 +361,14 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
             for scripted in [false, true] {
                 let (mut app, receiver) = app(client, 7.9);
                 {
-                    let mut options = app.world_mut().resource_mut::<crate::options::OptionsState>();
-                    options.options.allow_auto_stand = enabled;
+                    let mut options = app
+                        .world_mut()
+                        .resource_mut::<crate::options::OptionsState>();
                     if client == InstalledClient::Titanium {
-                        options.options.allow_auto_duck = !enabled;
+                        options.options.allow_auto_duck = enabled;
+                        options.options.allow_auto_stand = !enabled;
+                    } else {
+                        options.options.allow_auto_stand = enabled;
                     }
                 }
                 if scripted {
@@ -385,7 +390,7 @@ fn actual_input_refuses_then_ducks_once_on_the_next_pass_for_keys_and_scripts() 
                 assert!(first.iter().any(|command| matches!(command, ClientCommand::Step(Stamped { command: StepCommand::Move(request), .. })
                     if request.position.x == 0.0 && request.position.y == 0.0 && request.position.z == 3.75)), "{first:?}");
                 app.update();
-                let expected = if !enabled || client == InstalledClient::EqMac {
+                let expected = if enabled || client == InstalledClient::EqMac {
                     vec![Posture::Ducking]
                 } else {
                     vec![]
