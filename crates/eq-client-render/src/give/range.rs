@@ -9,6 +9,8 @@ use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{ClientCommand, WorldPosition};
 use std::time::{Duration, Instant};
 
+// Titanium `eqgame.exe` trade update 0x569dcc adds 500 ms to its clock at
+// 0x569df2 before the next active-trade check.
 const PERIOD: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
@@ -34,6 +36,9 @@ impl Range {
     }
 }
 
+// Titanium's trade update calls 0x439d16 for 3D spawn-origin distance.
+// At 0x569e03–0x569e38 it closes above the partner's scaled origin height
+// (spawn +0x238) plus the 20.0 stored at 0x644368.
 fn beyond(own: WorldPosition, partner: WorldPosition, height: f32) -> bool {
     let distance = (own.x - partner.x)
         .hypot(own.y - partner.y)
