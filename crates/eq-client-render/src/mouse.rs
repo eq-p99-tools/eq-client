@@ -19,6 +19,7 @@ pub(super) struct Handedness {
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn handedness(
     options: Res<options::OptionsState>,
+    trace: Option<Res<crate::button_trace::Frame>>,
     window: Query<Entity, With<PrimaryWindow>>,
     mut focus: MessageReader<WindowFocused>,
     mut messages: ResMut<Messages<MouseButtonInput>>,
@@ -54,6 +55,15 @@ pub(super) fn handedness(
         let raw = *event;
         if *swapped {
             event.button = opposite;
+        }
+        if let Some(trace) = &trace {
+            trace.edge(
+                "backend",
+                raw.button,
+                event.button,
+                raw.state.is_pressed(),
+                None,
+            );
         }
         roles.push((raw, event.button));
     }

@@ -1719,6 +1719,7 @@ type Stateful<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         &'static SkinButton,
         Option<&'static super::windows::SelectorButton>,
         Has<AttackButton>,
@@ -1759,6 +1760,7 @@ pub(crate) fn buttons(
     mut art: crate::sheets::Art,
     map: Res<crate::map::Presentation>,
     mut buttons: Stateful,
+    mut trace: Option<ResMut<crate::button_trace::Drawn>>,
 ) {
     let finding = guide
         .as_deref()
@@ -1768,6 +1770,7 @@ pub(crate) fn buttons(
         .as_ref()
         .and_then(crate::character_select::Selection::chosen);
     for (
+        entity,
         SkinButton(look),
         selector,
         attack,
@@ -1823,6 +1826,9 @@ pub(crate) fn buttons(
             (false, false, false) => None,
         }
         .or(look.normal.as_ref());
+        if let Some(trace) = &mut trace {
+            trace.piece(entity, look, piece, on, greyed);
+        }
         match piece.and_then(|piece| art.cut(piece)) {
             Some(wanted) => {
                 if image.rect != wanted.rect {
