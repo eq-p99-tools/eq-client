@@ -700,7 +700,9 @@ fn prepare_liquid_in(app: &mut App, capabilities: Option<Vec<Capability>>, zone_
         })],
     );
     testing::buffs(&mut online, default());
-    let description = eq_client_core::zones::titanium_description(&[0; 700]).unwrap();
+    let mut description = eq_client_core::zones::titanium_description(&[0; 700]).unwrap();
+    // The synthetic pool extends below zero without reaching the underworld.
+    description.underworld = -100.0;
     testing::news(
         &mut online,
         [
