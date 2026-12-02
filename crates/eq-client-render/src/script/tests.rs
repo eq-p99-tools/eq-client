@@ -2404,6 +2404,12 @@ fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     app.insert_resource(online)
         .insert_resource(crate::outbox::Outbox::new(Some(tx)));
+    let expect_report = |id| {
+        assert!(matches!(rx.try_recv(), Ok(ClientCommand::Motion(Stamped {
+            command: MotionCommand::PacketSnapshot { request_id },
+            ..
+        })) if request_id == id));
+    };
     set_focus(&mut app, window, true);
     frame_at(&mut app, 0);
     native_key(&mut app, window, KeyCode::KeyD, true);
@@ -2425,6 +2431,7 @@ fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
         run.steps.front().map(|next| &next.step),
         Some(Step::Gm(_))
     ));
+    expect_report(1);
     frame_at(&mut app, 2501);
     assert_eq!(
         rx.try_recv().unwrap(),
@@ -2464,6 +2471,7 @@ fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
             .count(),
         1
     );
+    expect_report(2);
     assert!(rx.try_recv().is_err());
 }
 
