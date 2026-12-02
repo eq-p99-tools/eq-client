@@ -30,6 +30,61 @@ fn status(scene: &Scene) -> &'static str {
     scene.app.world().resource::<Controls>().melee_status().0
 }
 
+fn check_radius_recovery(mut scene: Scene, key: KeyCode, authored: bool, scale: f32, settle: u32) {
+    hold(&mut scene, key, authored);
+    let mut target = (0., 10.);
+    for recovery in 1..=3 {
+        for _ in 0..settle {
+            scene.step(false);
+        }
+        let me = scene.owner.position();
+        target = (
+            me.x + (target.0 - me.x) * scale,
+            me.y + (target.1 - me.y) * scale,
+        );
+        crate::online::testing::news(
+            &mut scene.app.world_mut().resource_mut::<online::OnlineState>(),
+            [WorldEvent::Position {
+                spawn_id: 5,
+                position: WorldPosition {
+                    x: target.0,
+                    y: target.1,
+                    z: 3.,
+                    heading: 0.,
+                },
+                velocity: [0.; 3],
+                forward: 0.,
+            }],
+        );
+        let mut previous = me;
+        let mut path = 0.;
+        for _ in 0..120 {
+            scene.step(false);
+            let next = scene.owner.position();
+            path += (next.x - previous.x).hypot(next.y - previous.y);
+            previous = next;
+        }
+        assert!(
+            path > 5.,
+            "key={key:?} authored={authored} scale={scale} settle={settle} recovery={recovery} path={path}"
+        );
+        assert_eq!(scene.refusals, 0);
+    }
+}
+
+const RECOVERIES: [(f32, u32); 4] = [(1.4, 90), (1.06, 90), (1.06, 45), (1.1, 130)];
+
+#[test]
+fn held_turn_and_strafe_resume_orbit_after_radius_recovery() {
+    for authored in [false, true] {
+        for key in [KeyCode::F7, KeyCode::F8] {
+            for (scale, settle) in RECOVERIES {
+                check_radius_recovery(scene(true, 0), key, authored, scale, settle);
+            }
+        }
+    }
+}
+
 fn measured_path(locked: bool, code: KeyCode, authored: bool, delay: u32) -> f32 {
     let mut scene = scene(locked, delay);
     let mut previous = scene.owner.position();

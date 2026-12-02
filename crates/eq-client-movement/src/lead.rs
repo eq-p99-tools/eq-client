@@ -352,9 +352,20 @@ fn steers(
     {
         controls.test.melee.decisions += 1;
     }
+    let achieved_turn = controls
+        .turn
+        .key_facing
+        .as_ref()
+        .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
+        .map(|facing| arc(accepted.position.heading, facing.heading));
     let orbit_input = melee::OrbitInput {
         observed_seconds: Some(controls.melee.orbit_seconds(now, span)),
-        side: orbit_side,
+        side: if achieved_turn.is_some() {
+            orbit_side
+        } else {
+            0.
+        },
+        achieved_turn,
         strafe: if controls.choices.walking {
             controls
                 .granted
@@ -386,28 +397,12 @@ fn steers(
             },
         ),
     };
-    let turn_budget = controls
-        .turn
-        .key_facing
-        .as_ref()
-        .filter(|facing| matches!(facing.source, Some(key_turn::Source::Melee { .. })))
-        .map_or(0., |facing| {
-            arc(accepted.position.heading, facing.heading).abs()
-        });
     controls.melee.steer(
         online.world(),
         world,
         online.regions,
         &body,
-        melee::OrbitInput {
-            turn_budget: Some(
-                orbit_input
-                    .turn_budget
-                    .unwrap_or(turn_budget)
-                    .min(turn_budget),
-            ),
-            ..orbit_input
-        },
+        orbit_input,
         now,
     )
 }
