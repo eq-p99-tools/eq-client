@@ -291,12 +291,20 @@ fn carrier_walls_ceiling_starts_at_actor_origin_and_keeps_the_boom_above_it() {
 #[test]
 fn carrier_walls_headroom_keeps_approaching_edges_and_authored_facing() {
     for (overhead, blocked) in [
-        // A vertical panel's lower edge is approached by the upward probe,
-        // unlike an overlap whose projection already lies inside its face.
+        // Even its lower edge cannot make an exactly vertical panel a ceiling.
         (
             vec![
                 [[0.0, 2.0, -8.0], [0.0, 8.0, -8.0], [0.0, 8.0, 8.0]],
                 [[0.0, 2.0, -8.0], [0.0, 8.0, 8.0], [0.0, 2.0, 8.0]],
+            ],
+            false,
+        ),
+        // A slight inward lean gives the face a real underside at the same
+        // edge. The vertical-face rule has no slope tolerance.
+        (
+            vec![
+                [[0.0, 2.0, -8.0], [0.01, 8.0, -8.0], [0.01, 8.0, 8.0]],
+                [[0.0, 2.0, -8.0], [0.01, 8.0, 8.0], [0.0, 2.0, 8.0]],
             ],
             true,
         ),
