@@ -818,3 +818,79 @@ fn button_trace_distinguishes_passive_wait_from_authored_and_backend_edges() {
         ]
     );
 }
+
+#[test]
+fn named_end_find_clicks_release_only_the_requested_window_button() {
+    use crate::{map::find::EndFind, skinned::SkinId, windows::WindowId};
+    for (window_name, click_map) in [("map", true), ("actions", false)] {
+        let line = format!(r#"click("{window_name}", "end_find")"#);
+        let steps = parse::parse(&line, Path::new("synthetic")).unwrap();
+        let (mut app, _, map, actions) = fixture(steps);
+        app.world_mut().entity_mut(map).insert(EndFind);
+        app.world_mut().entity_mut(actions).insert((
+            crate::skinned::actions_main::Button::EndFind,
+            SkinId {
+                window: WindowId::ActionsWindow,
+                id: "AMP_EndFindButton".into(),
+            },
+        ));
+        for ms in [0, 10, 260, 270, 300] {
+            frame_at(&mut app, ms);
+        }
+        let expected = if click_map { map } else { actions };
+        let seen = app.world().resource::<Recorded>();
+        assert_eq!(seen.presses, [expected]);
+        assert_eq!(seen.left_clicks, [expected]);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+    }
+}
+
+#[test]
+fn actions_window_alias_and_hotbar_click_their_own_menu_entries() {
+    use crate::windows::{SelectorButton, WindowId};
+    for (name, use_hotbar) in [
+        ("actions", false),
+        ("actions-window", false),
+        ("hotbar", true),
+    ] {
+        let steps = parse::parse(
+            &format!(r#"click("window","{name}")"#),
+            Path::new("synthetic"),
+        )
+        .unwrap();
+        let (mut app, _, actions, hotbar) = fixture(steps);
+        app.add_systems(Update, crate::windows::toggle);
+        app.world_mut()
+            .resource_mut::<crate::windows::menu::Menu>()
+            .open = true;
+        app.world_mut()
+            .entity_mut(actions)
+            .insert(SelectorButton(WindowId::ActionsWindow));
+        app.world_mut()
+            .entity_mut(hotbar)
+            .insert(SelectorButton(WindowId::Actions));
+        for ms in [0, 10, 260, 270, 300] {
+            frame_at(&mut app, ms);
+        }
+        let expected = if use_hotbar { hotbar } else { actions };
+        let seen = app.world().resource::<Recorded>();
+        assert_eq!(seen.left_clicks, [expected]);
+        let shown = app.world().resource::<crate::windows::Shown>();
+        assert_eq!(shown.displayed(WindowId::ActionsWindow), use_hotbar);
+        assert_eq!(shown.displayed(WindowId::Actions), !use_hotbar);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+    }
+    assert!(
+        parse::parse(
+            r#"click("window","no-such-window")"#,
+            Path::new("synthetic")
+        )
+        .is_err()
+    );
+}
