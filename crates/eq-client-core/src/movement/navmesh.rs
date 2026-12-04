@@ -402,7 +402,8 @@ impl NavMesh {
 
     /// The floor nearest `at`'s height among the polygons under it that
     /// `keep` takes, however far from that height.
-    pub(super) fn floor_among(&self, at: Vec3, keep: impl Fn(u32) -> bool) -> Option<f32> {
+    #[must_use]
+    pub fn floor_among(&self, at: Vec3, keep: impl Fn(u32) -> bool) -> Option<f32> {
         self.index
             .get(&cell_of(Vec2::new(at.x, at.z)))?
             .iter()

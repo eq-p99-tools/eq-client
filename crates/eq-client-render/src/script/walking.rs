@@ -321,8 +321,8 @@ pub(super) fn prepare(
     Ok(true)
 }
 
-/// Select a containing polygon near the player's floor; never snap sideways
-/// to an adjacent ledge or vertically onto a different deck.
+/// At the requested XY, prefer the floor closest in elevation to the player
+/// among the polygons connected to their standing surface.
 fn same_floor(
     mesh: &eq_client_core::movement::navmesh::NavMesh,
     from: Vec3,
@@ -332,10 +332,9 @@ fn same_floor(
         .locate(from)
         .ok_or("the player's feet are not on the navigation mesh")?;
     let endpoint = Vec3::new(goal.x, height, goal.z);
-    let (_, y) = mesh
-        .locate(endpoint)
-        .filter(|(polygon, _)| mesh.connected(source, *polygon))
-        .ok_or("no connected navmesh floor at that x/y near the player's height")?;
+    let y = mesh
+        .floor_among(endpoint, |polygon| mesh.connected(source, polygon))
+        .ok_or("no connected navmesh floor at that x/y")?;
     Ok(Vec3::new(goal.x, y, goal.z))
 }
 

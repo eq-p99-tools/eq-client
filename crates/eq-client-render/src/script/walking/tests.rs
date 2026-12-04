@@ -743,6 +743,37 @@ fn explicit_grid_only_walk_still_runs_for_a_body_outside_mesh_profiles() {
 mod movement_input;
 
 #[test]
+fn same_floor_follows_a_connected_slope_uphill_and_downhill() {
+    let mut slope: Vec<_> = floor()
+        .into_iter()
+        .map(|triangle| triangle.map(|[x, _, z]| [x, x * 0.4, z]))
+        .collect();
+    // Near the uphill goal a separate lower deck is closer to our starting
+    // elevation. It cannot be reached by walking along the slope.
+    slope.extend(
+        floor()
+            .into_iter()
+            .map(|triangle| triangle.map(|[x, _, z]| [15.0 + x * 0.25, -6.0, z * 0.5])),
+    );
+    let mesh = NavMesh::build(
+        &slope,
+        &eq_client_core::movement::navmesh::Settings::walker(6.0),
+        1,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .0;
+    let lower = Vec3::new(15.0, -6.0, 0.0);
+    let upper = Vec3::new(15.0, 6.0, 0.0);
+    assert!(!mesh.connected(mesh.locate(lower).unwrap().0, mesh.locate(upper).unwrap().0));
+    for x in [-15.0, 15.0] {
+        let from = Vec3::new(-x, -x * 0.4, 0.0);
+        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0)).unwrap();
+        assert!((goal.y - x * 0.4).abs() < 2.0);
+    }
+}
+
+#[test]
 fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
     let mut surfaces = floor();
     surfaces.extend(
