@@ -1,0 +1,1 @@
+- Scripted walks with an omitted height can follow a connected slope uphill or downhill.
