@@ -49,7 +49,7 @@ fn type_target(app: &mut App, query: &str) {
 
     let mut input: SystemState<(ResMut<ChatState>, ResMut<OnlineState>, Res<Outbox>)> =
         SystemState::new(app.world_mut());
-    let (mut chat, mut online, outbox) = input.get_mut(app.world_mut());
+    let (mut chat, mut online, outbox) = input.get_mut(app.world_mut()).unwrap();
     submit_typed_line(
         &format!("/target {query}"),
         &mut chat,
