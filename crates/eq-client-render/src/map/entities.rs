@@ -93,11 +93,21 @@ fn known(world: &ClientWorld) -> impl Iterator<Item = Known<'_>> {
         )
 }
 
-fn kind_name(kind: SpawnKind) -> &'static str {
-    match kind {
+fn kind_name(entity: Known<'_>, world: &ClientWorld) -> &'static str {
+    match entity.kind {
         SpawnKind::Player => "Player",
         SpawnKind::Npc => "NPC",
         SpawnKind::PlayerCorpse => "Player corpse",
+        SpawnKind::NpcCorpse
+            if world
+                .player()
+                .zip(world.spawn(entity.id))
+                .is_some_and(|(player, spawn)| {
+                    eq_client_core::entities::owns_corpse(&player.name, &spawn.state)
+                }) =>
+        {
+            "Player corpse"
+        }
         SpawnKind::NpcCorpse => "NPC corpse",
         SpawnKind::Unknown(_) => "Entity",
     }
@@ -198,7 +208,7 @@ fn describe(entity: Known<'_>, world: &ClientWorld, motion: &super::MapMotion) -
     format!(
         "{name}{}\n{} · Level {level}{class} · HP {health}\nX {:.1}   Y {:.1}   Z {:.1}{distance}\nEntity {}{} · {}",
         if entity.own { " (you)" } else { "" },
-        kind_name(entity.kind),
+        kind_name(entity, world),
         p.x,
         p.y,
         p.z,

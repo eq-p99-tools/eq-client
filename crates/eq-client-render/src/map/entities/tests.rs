@@ -3,6 +3,19 @@ use crate::{clicks::testing as clicks, online::testing as session};
 use eq_client_core::{SpawnState, WorldEvent};
 
 #[test]
+fn map_recognizes_own_corpse_even_when_advertised_as_an_npc_corpse() {
+    let mut online = online();
+    let mut own = spawn(2, 10.0, SpawnKind::NpcCorpse);
+    own.name = format!("{}`s_corpse00", online.world().player().unwrap().name);
+    let other = spawn(3, 20.0, SpawnKind::NpcCorpse);
+    session::spawns(&mut online, vec![own, other]);
+    let world = online.world();
+    assert_eq!(kind_name(entity(world, 2).unwrap(), world), "Player corpse");
+    assert_eq!(kind_name(entity(world, 3).unwrap(), world), "NPC corpse");
+    assert_eq!(world.spawn(2).unwrap().state.kind, SpawnKind::NpcCorpse);
+}
+
+#[test]
 fn eqmac_level_map_details_use_the_shown_level_without_changing_character_gates() {
     let mut online = OnlineState::new(true);
     let mut world = ClientWorld::default();
