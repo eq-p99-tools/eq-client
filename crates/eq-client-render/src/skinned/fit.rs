@@ -277,6 +277,33 @@ mod tests {
     }
 
     #[test]
+    fn a_four_slot_skin_gets_six_additional_bag_cells() {
+        use bevy::{ecs::system::RunSystemOnce, prelude::*};
+        let mut skin = anchored();
+        skin.pieces
+            .retain(|(_, p)| !matches!(p, Element::InvSlot(slot) if slot.slot >= Some(34)));
+        let mut app = crate::testing::app();
+        crate::sheets::testing::blank(&mut app);
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
+                let mut node = Node::default();
+                commands.spawn(Node::default()).with_children(|children| {
+                    bag_footer(children, &mut art, WindowId::Bag(22), &skin, &mut node);
+                });
+                assert_eq!(node.height, px(skin.area.height + 3.0 * 34.0));
+            })
+            .unwrap();
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query::<&crate::skinned::items::SkinSlot>()
+                .iter(world)
+                .count(),
+            6
+        );
+    }
+
+    #[test]
     fn a_window_that_anchors_its_pieces_fits_the_bag() {
         let skin = anchored();
         // Eight places: four rows, the last ending at 30 + 4 * 42; wide
