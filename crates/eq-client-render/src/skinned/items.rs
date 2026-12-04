@@ -459,6 +459,9 @@ pub(crate) fn contents(
                         },
                         crate::inventory::colors::warning_tint(options.options.bag_warning_color),
                     ));
+                if let Some(item) = items.get(&number) {
+                    draw(&mut commands, &mut art, cell, node, Some(item));
+                }
                 continue;
             }
         }
