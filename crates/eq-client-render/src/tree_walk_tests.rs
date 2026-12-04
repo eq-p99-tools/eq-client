@@ -94,6 +94,50 @@ fn a_walker_passes_through_a_no_hit_tree_and_is_never_stood_on_its_branch() {
 }
 
 #[test]
+fn changing_the_setting_or_session_changes_the_players_solid_floor_immediately() {
+    use crate::{online::OnlineState, options::OptionsState};
+    use bevy::ecs::system::RunSystemOnce;
+    use eq_client_core::{
+        movement::{CollisionWorld, ZoneTerrain},
+        qol::Fix,
+    };
+    let floor = |y| [[[-10.0, y, -10.0], [10.0, y, 10.0], [10.0, y, -10.0]]];
+    let world = CollisionWorld::new(floor(0.0).into_iter().chain(floor(4.0))).unwrap();
+    let mut app = App::new();
+    app.insert_resource(crate::Collision(Some(world)))
+        .insert_resource(BareTerrain(ZoneTerrain::new(&floor(0.0)).unwrap()))
+        .insert_resource(OnlineState::new(false))
+        .init_resource::<OptionsState>();
+    let height = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|collision: PlayerCollision, online: Res<OnlineState>| {
+                collision
+                    .view(&online)
+                    .unwrap()
+                    .ground(Vec3::new(1.0, 5.0, -1.0), 0.0, 8.0)
+                    .unwrap()
+            })
+            .unwrap()
+    };
+    let enable = |app: &mut App, on| {
+        app.world_mut()
+            .resource_mut::<OptionsState>()
+            .options
+            .qol
+            .set(Fix::WalkThroughObjects, on)
+    };
+    assert!((height(&mut app) - 4.0).abs() < 0.01);
+    enable(&mut app, true);
+    assert!(height(&mut app).abs() < 0.01);
+    // Before a connected session offers departures the full world still applies.
+    app.insert_resource(OnlineState::new(true));
+    assert!((height(&mut app) - 4.0).abs() < 0.01);
+    app.insert_resource(OnlineState::new(false));
+    enable(&mut app, false);
+    assert!((height(&mut app) - 4.0).abs() < 0.01);
+}
+
+#[test]
 #[ignore = "requires EQ_PROBE_INSTALL with Wakening Lands installed"]
 fn wakening_tree_blocks_an_ordinary_straight_walk_and_allows_passthrough() {
     let install = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());

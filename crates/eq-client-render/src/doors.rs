@@ -699,7 +699,6 @@ pub(super) fn reconcile(
     let now = real.now();
     let generation = state.world().generation();
     let doors = state.world().doors();
-    let rideable = |id: u8| doors.solidity(id).floor && doors.lifts().motion(id).is_some();
     let mut obstacles = Vec::new();
     let mut remaining = BTreeSet::new();
     if state.world().connected()
@@ -740,7 +739,7 @@ pub(super) fn reconcile(
                     .iter()
                     .map(|mesh| (door.id, Arc::clone(mesh), doors.solidity(door.id))),
             );
-            if rideable(door.id) {
+            if doors.is_rideable_lift(door.id) {
                 let model = models.as_ref().and_then(|models| models.0.get(&door.model));
                 reach.0.insert(
                     door.id,
@@ -783,7 +782,7 @@ pub(super) fn reconcile(
                 .iter()
                 .map(|mesh| (id, Arc::clone(mesh), doors.solidity(id))),
         );
-        if rideable(id) {
+        if doors.is_rideable_lift(id) {
             reach.0.insert(
                 id,
                 (

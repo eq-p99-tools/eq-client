@@ -33,7 +33,7 @@ impl PlayerCollision<'_> {
             let doors = online.world().doors();
             return Some(std::borrow::Cow::Owned(world.for_object_passthrough(
                 self.bare.as_deref().map(|bare| &bare.0),
-                |id| doors.solidity(id).floor && doors.lifts().motion(id).is_some(),
+                |id| doors.is_rideable_lift(id),
             )));
         }
         Some(std::borrow::Cow::Borrowed(world))
