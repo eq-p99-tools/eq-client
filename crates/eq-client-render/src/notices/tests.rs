@@ -1,6 +1,29 @@
 use super::*;
 use eq_client_core::Coins;
 
+#[test]
+fn partner_trade_item_uses_9028_and_fixed_message_type_ten() {
+    let notice = Notice::TradeItemOffered {
+        partner: "Peer".into(),
+        item: "Item".into(),
+    };
+    let messages = Messages::parse("EQST0002\n0 0\n9028 synthetic %2 from %1\n");
+    assert_eq!(
+        wording(&notice, Some(&messages)),
+        [(
+            Place::Chat,
+            Said::official("synthetic Item from Peer").typed(10)
+        )]
+    );
+    assert_eq!(
+        wording(&notice, None),
+        [(
+            Place::Chat,
+            Said::own("Peer has offered you a Item.").typed(10)
+        )]
+    );
+}
+
 fn melee_notice(generation: eq_client_core::GameDialect, source_id: u16, target_id: u16) -> Notice {
     Notice::Damage {
         generation,

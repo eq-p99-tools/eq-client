@@ -679,6 +679,17 @@ impl ClientWorld {
         }
     }
 
+    /// A queued Titanium player-trade content change clears readiness only.
+    /// Item and coin custody continue to follow their existing owners.
+    pub fn reset_trade_acceptance(&mut self) {
+        if self.generation == crate::GameDialect::Titanium
+            && let Some(exchange) = self.zone.trade.exchange.as_mut()
+            && exchange.partner == crate::exchange::Partner::Player
+        {
+            exchange.undo_clicks();
+        }
+    }
+
     /// The player closed the give window; what it held comes back as news.
     pub fn close_trade(&mut self) {
         self.zone.trade.exchange = None;

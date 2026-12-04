@@ -253,6 +253,9 @@ impl ClientWorld {
         });
         self.inventory_moves.projected = Some(projected);
         self.reconsider(&before);
+        if request.command.from.is_in_trade() || request.command.to.is_in_trade() {
+            self.reset_trade_acceptance();
+        }
         Ok(())
     }
 

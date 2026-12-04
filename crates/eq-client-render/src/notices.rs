@@ -842,6 +842,15 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         Notice::WhoList(list) => who_lines(list, messages),
         Notice::NothingToEat { food, water } => in_chat(nothing_to_eat(*food, *water, messages)),
         // "You are too far away to trade."
+        Notice::TradeItemOffered { partner, item } => chat(
+            official(
+                Some(9028),
+                &[partner.clone(), item.clone()],
+                &format!("{partner} has offered you a {item}."),
+                messages,
+            )
+            .typed(10),
+        ),
         Notice::GiveRefused(reason) | Notice::GroundRefused(reason) => {
             chat(super::ground::refusal(reason).into())
         }

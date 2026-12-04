@@ -1,1 +1,1 @@
-Keep the skinned Trade button visibly selected after accepting and clear it when the offer changes. Correct the network partner addressing and received peer-ready/reset handling for open player trades without replacing initial-offer or walked-away checks.
+Correct trade accept addressing and peer-ready/reset handling. Titanium readiness appears on red/green names, keeps the Trade button's ordinary press behavior, clears on either side's content changes, and reports the partner's offered item in the installed wording. Preserve initial-offer and walked-away checks.

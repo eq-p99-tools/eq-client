@@ -55,16 +55,23 @@ pub(crate) fn on_cursor(world: &ClientWorld) -> Option<(Coin, u32)> {
 
 /// Sends a coin move; the session says where the coins went, or why they
 /// did not go. The outbox says a refusal itself.
-pub(crate) fn send(transfer: CoinTransfer, online: &OnlineState, outbox: &Outbox) {
-    let _ = outbox.post(online.world(), |stamp| {
-        ClientCommand::Coins(
-            Stamp {
-                session_id: stamp.session_id,
-                created: stamp.created,
-            }
-            .on(CoinCommand::Move { transfer }),
-        )
-    });
+pub(crate) fn send(transfer: CoinTransfer, online: &mut OnlineState, outbox: &Outbox) {
+    if outbox
+        .post(online.world(), |stamp| {
+            ClientCommand::Coins(
+                Stamp {
+                    session_id: stamp.session_id,
+                    created: stamp.created,
+                }
+                .on(CoinCommand::Move { transfer }),
+            )
+        })
+        .is_ok()
+        && transfer.to == CoinPlace::Trade
+        && transfer.amount > 0
+    {
+        online.reset_trade_acceptance();
+    }
 }
 
 /// What a click on a coin box does: put down the cursor's coins, or pick
@@ -129,13 +136,13 @@ pub(crate) enum Click {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn input(
     keys: crate::keys::Keys,
-    online: Res<OnlineState>,
+    mut online: ResMut<OnlineState>,
     outbox: ResMut<Outbox>,
     mut inventory: ResMut<InventoryState>,
     boxes: Query<(&Interaction, &CoinBox), Changed<Interaction>>,
 ) {
     if let Some(transfer) = inventory.take_coins() {
-        send(transfer, &online, &outbox);
+        send(transfer, &mut online, &outbox);
     }
     let Some((_, target)) = boxes
         .iter()
@@ -147,7 +154,7 @@ pub(crate) fn input(
         .input
         .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     match click(*target, online.world(), inventory.bank_open(), all) {
-        Some(Click::Move(transfer)) => send(transfer, &online, &outbox),
+        Some(Click::Move(transfer)) => send(transfer, &mut online, &outbox),
         Some(Click::Pick(available)) => {
             inventory.select_coins(target.place, target.coin, available);
         }

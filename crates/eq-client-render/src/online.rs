@@ -423,6 +423,10 @@ impl OnlineState {
         self.world.give();
     }
 
+    pub(super) fn reset_trade_acceptance(&mut self) {
+        self.world.reset_trade_acceptance();
+    }
+
     /// The player closed the give window.
     /// Plays a motion the client starts itself on a spawn in view, at
     /// normal speed.
