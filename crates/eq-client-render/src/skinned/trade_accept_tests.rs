@@ -83,7 +83,6 @@ impl Host {
                 )
                     .chain(),
             );
-        crate::clicks::testing::install(&mut app);
         app.update();
         let mut controls = app.world_mut().query::<(Entity, &SkinId)>();
         let accept = controls
