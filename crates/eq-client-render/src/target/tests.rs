@@ -47,7 +47,7 @@ fn type_target(app: &mut App, query: &str) {
     use crate::chat::{ChatState, submit_typed_line};
     use bevy::ecs::system::SystemState;
 
-    let mut input: SystemState<(ResMut<ChatState>, ResMut<OnlineState>, Res<Outbox>)> =
+    let mut input: SystemState<(ResMut<ChatState>, ResMut<OnlineState>, ResMut<Outbox>)> =
         SystemState::new(app.world_mut());
     let (mut chat, mut online, outbox) = input.get_mut(app.world_mut()).unwrap();
     submit_typed_line(
