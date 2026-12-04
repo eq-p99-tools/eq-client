@@ -98,6 +98,22 @@ pub(crate) fn busy(
         .then(|| "Waiting for the server to acknowledge the cast".into())
 }
 
+fn empty_feedback(
+    world: &eq_client_core::world::ClientWorld,
+    request: &Request,
+    map: &crate::keys::KeyMap,
+) -> Option<Feedback> {
+    // Titanium's gem click (0x4ecb56) exits silently when its confirmed
+    // slot is empty. The book keeps the preparation destination separately.
+    let preparing_here = !request.forgetting
+        && crate::spellbook::titanium_memorizing(world)
+        && world
+            .memorization_progress()
+            .is_some_and(|progress| progress.gem == request.gem);
+    (!preparing_here)
+        .then(|| Feedback::from(crate::chat::Said::own(super::empty_gem(request.gem, map))))
+}
+
 /// The gem's spell, if the request can go now; otherwise the line that says
 /// why not, or None where the program says nothing. Mana is the server's to
 /// judge: the Titanium program compares none before it sends the cast (read
@@ -127,7 +143,7 @@ pub(super) fn check(
         .get(usize::from(gem))
         .copied()
         .flatten()
-        .ok_or_else(|| Feedback::from(crate::chat::Said::own(super::empty_gem(gem, map))))?;
+        .ok_or_else(|| empty_feedback(world, request, map))?;
     // A right click forgets a filled gem at once, with no confirm, while no
     // request is pending, even mid-cast; while one is, it does nothing and
     // says nothing (0x4eccc6, read R49-34 d).
