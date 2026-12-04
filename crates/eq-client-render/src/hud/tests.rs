@@ -475,6 +475,121 @@ fn titanium_locked_gem_clicks_each_print_once_without_casting_or_echoing_a_song_
     assert!(rx.try_recv().is_err());
 }
 
+fn prepare_empty_gem(app: &mut App, gem: u8, spell_id: u32) {
+    use eq_client_core::{BookActionStatus, MemorizationProgress};
+    let mut state = online(app);
+    testing::book_action(&mut state, BookActionStatus::Preparing);
+    testing::news(
+        &mut state,
+        [WorldEvent::CastAnswer(Admitted {
+            session_id: 7,
+            event: CastAnswer::Memorization {
+                progress: Some(MemorizationProgress {
+                    gem,
+                    spell_id,
+                    remaining: 69,
+                    approximate: false,
+                }),
+            },
+        })],
+    );
+}
+
+#[test]
+fn titanium_clicking_the_memorizing_empty_gem_is_silent_until_cancellation() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    prepare_empty_gem(&mut app, 2, 201);
+    let preparing = app.world_mut().spawn((SpellGem(2), Interaction::None)).id();
+    let other = app.world_mut().spawn((SpellGem(1), Interaction::None)).id();
+    let revision = |app: &App| app.world().resource::<ChatState>().history.revision();
+    let initial = revision(&app);
+    let progress = world(&app).memorization_progress().copied();
+    assert_eq!(world(&app).gem(2), None);
+    for _ in 0..2 {
+        crate::clicks::testing::click(&mut app, preparing);
+        assert_eq!(revision(&app), initial);
+        assert_eq!(world(&app).memorization_progress(), progress.as_ref());
+        assert!(world(&app).casting().pending.is_none());
+        assert!(rx.try_recv().is_err());
+    }
+
+    crate::clicks::testing::click(&mut app, other);
+    assert!(
+        app.world()
+            .resource::<ChatState>()
+            .newest()
+            .contains("Gem 2 is empty")
+    );
+    assert!(rx.try_recv().is_err());
+
+    testing::book_action(
+        &mut online(&mut app),
+        eq_client_core::BookActionStatus::Cancelled("Spellbook closed".into()),
+    );
+    assert!(world(&app).memorization_progress().is_none());
+    crate::clicks::testing::click(&mut app, preparing);
+    assert!(
+        app.world()
+            .resource::<ChatState>()
+            .newest()
+            .contains("Gem 3 is empty")
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn titanium_clicking_the_completed_gem_prints_its_typed_lock_without_casting() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    app.insert_resource(messages::Messages::parse(
+        "EQST0002\n0 0\n12029 Synthetic gem lock\n",
+    ));
+    let mut fields = ["0"; 120];
+    fields[0] = "201";
+    fields[1] = "Synthetic spell";
+    fields[15] = "30000";
+    app.insert_resource(crate::spellbook::SpellNames::parse(&fields.join("^")));
+    prepare_empty_gem(&mut app, 2, 201);
+    app.world_mut()
+        .resource_scope(|world, mut state: Mut<OnlineState>| {
+            testing::news_with(
+                &mut state,
+                [
+                    WorldEvent::Spell(SpellUpdate::Slot {
+                        slot: 2,
+                        spell_id: 201,
+                        mode: 1,
+                    }),
+                    WorldEvent::BookAction(eq_client_core::BookActionStatus::Confirmed),
+                ],
+                world.resource::<crate::spellbook::SpellNames>(),
+            );
+        });
+    app.add_systems(Update, crate::online::tick.before(actions));
+    let gem = app.world_mut().spawn((SpellGem(2), Interaction::None)).id();
+    crate::clicks::testing::click(&mut app, gem);
+    assert_eq!(world(&app).gem(2), Some(201));
+    assert!(world(&app).memorization_progress().is_none());
+    assert!(world(&app).casting().pending.is_none());
+    assert!(
+        world(&app)
+            .casting()
+            .gem_cast_wait(2, 201, None, std::time::Instant::now())
+            .is_some_and(|wait| !wait.is_zero())
+    );
+    let chat = app.world().resource::<ChatState>();
+    let lines = chat.history.lines(eq_client_core::chat::ChatTab::All);
+    assert_eq!(lines.len(), 1);
+    let (_, line) = &lines[0];
+    assert_eq!(line.message.text, "Synthetic gem lock");
+    assert_eq!(line.message_type, Some(0x108));
+    assert_eq!(line.source, eq_client_core::chat::Source::Official);
+    assert!(rx.try_recv().is_err());
+}
+
 #[test]
 fn titanium_memorizing_refuses_a_carried_spell_but_a_normal_gem_stands_and_casts() {
     use eq_client_core::{BookActionStatus, MemorizationProgress, Posture, PostureState};
