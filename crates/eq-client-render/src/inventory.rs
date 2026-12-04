@@ -1,6 +1,6 @@
 //! Compact inventory drawer with validated slot moves and local item inspection.
 pub(crate) mod auto;
-pub(super) mod colors;
+pub(crate) mod colors;
 pub(super) mod cursor;
 pub(crate) mod destruction;
 pub(super) mod ground_drop;
@@ -57,6 +57,7 @@ pub(super) struct InventoryState {
 pub(super) struct View<'a> {
     pub state: &'a InventoryState,
     pub inventory: &'a Inventory,
+    pub warning_color: [u8; 3],
 }
 
 impl InventoryState {
@@ -237,6 +238,7 @@ pub(super) struct RenderStamp {
     open: bool,
     bank_open: bool,
     root: Entity,
+    warning_color: [u8; 3],
     /// The world inventory's revision.
     inventory: u64,
 }
@@ -603,7 +605,11 @@ fn visible_slots(inventory: &Inventory, tab: Tab) -> Vec<InventorySlot> {
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub(super) fn update(
     mut commands: Commands,
-    (state, shown): (Res<InventoryState>, Res<super::windows::Shown>),
+    (state, shown, options): (
+        Res<InventoryState>,
+        Res<super::windows::Shown>,
+        Res<super::options::OptionsState>,
+    ),
     online: Res<super::online::OnlineState>,
     settings: Res<super::ViewerSettings>,
     mut art: super::sheets::Art,
@@ -639,6 +645,7 @@ pub(super) fn update(
         bank_open: state.bank_open,
         root,
         inventory: inventory.revision(),
+        warning_color: options.options.bag_warning_color,
     };
     if *previous == Some(stamp) {
         return;
@@ -686,6 +693,7 @@ pub(super) fn update(
             View {
                 state: &state,
                 inventory,
+                warning_color: stamp.warning_color,
             },
             skin_layout.layout.as_ref().map(|layout| layout::Paperdoll {
                 layout,

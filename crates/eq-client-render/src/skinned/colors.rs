@@ -1,5 +1,5 @@
 //! The Colors tab uses one compact swatch per setting. Page scrolling is shared with the quality-of-life tab.
-use super::color_picker::COMBAT_COLORS;
+use super::color_picker::CLIENT_COLORS;
 use crate::windows::WindowId;
 use eq_client_assets::{
     sidl::{Align, Button, Element, Label, Page},
@@ -65,7 +65,7 @@ pub(super) fn pages(pages: &[Page], owner: WindowId, width: f32) -> Cow<'_, [Pag
         y: start + 6.0,
         width,
     };
-    for (id, name, _) in COMBAT_COLORS {
+    for (id, name, _) in CLIENT_COLORS {
         if !super::extensions::contains(pages, id) {
             row.swatch(id, name);
         }
@@ -182,7 +182,7 @@ impl Rows<'_> {
         field.area.height = 18.0;
         field.area.width = 18.0;
         self.page.pieces.push((id.into(), Element::Label(field)));
-        if COMBAT_COLORS.iter().any(|(key, ..)| *key == id) {
+        if CLIENT_COLORS.iter().any(|(key, ..)| *key == id) {
             if let Some((_, Element::Label(caption))) = self.page.pieces.iter_mut().rev().nth(1) {
                 caption.area.x += 10.0;
             }
@@ -196,7 +196,7 @@ impl Rows<'_> {
         button.id = Some(id.into());
         button.text = Some("Reset Default Colors".into());
         button.tooltip =
-            Some("Restore chat and floating combat text colors for this profile.".into());
+            Some("Restore chat, combat text and bag warning colors for this profile.".into());
         button.anchors = None;
         button.placed = true;
         button.checkbox = false;
@@ -239,8 +239,8 @@ mod tests {
             "EQC_ChatColor_1",
             "EQC_ChatColor_72",
             "EQC_ChatColor_86",
-            COMBAT_COLORS[1].0,
-            COMBAT_COLORS[0].0,
+            CLIENT_COLORS[1].0,
+            CLIENT_COLORS[0].0,
         ] {
             let (_, Element::Label(field)) = rows.iter().find(|(name, _)| name == id).unwrap()
             else {

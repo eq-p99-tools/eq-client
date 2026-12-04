@@ -101,6 +101,7 @@ pub(crate) fn show_swatches(
     if reset.any() {
         let defaults = eq_client_core::options::Options::default();
         state.options.user_colors.fill(None);
+        state.options.bag_warning_color = defaults.bag_warning_color;
         state.options.combat_text_incoming = defaults.combat_text_incoming;
         state.options.combat_text_outgoing = defaults.combat_text_outgoing;
     }

@@ -166,9 +166,7 @@ fn carried(parent: &mut ChildSpawnerCommands, view: View<'_>, tab: Tab, art: &mu
         if slot.parent().is_some() {
             continue;
         }
-        let children: Vec<_> = (0..item.bag_slots)
-            .filter_map(|index| slot.child(index))
-            .collect();
+        let children: Vec<_> = (0..10).filter_map(|index| slot.child(index)).collect();
         remaining.retain(|other| *other != *slot && !children.contains(other));
         parent
             .spawn((
@@ -318,7 +316,26 @@ fn square(
     view: View<'_>,
     art: &mut Art<'_>,
 ) {
-    let item = view.inventory.items().get(&slot);
+    let items = view.inventory.items();
+    if slot
+        .parent()
+        .is_some_and(|(root, index)| items.get(&root).is_some_and(|bag| index >= bag.bag_slots))
+    {
+        parent.spawn((
+            Node {
+                width: px(CELL),
+                height: px(CELL),
+                border: UiRect::all(px(1)),
+                ..default()
+            },
+            BorderColor::all(theme::EDGE),
+            super::colors::warning_tint(view.warning_color),
+            crate::tooltip::Tooltip(super::colors::EXTRA_SLOT_HELP.into()),
+            Interaction::None,
+        ));
+        return;
+    }
+    let item = items.get(&slot);
     parent
         .spawn((
             Button,
@@ -417,6 +434,7 @@ mod tests {
                     let view = View {
                         state: &state,
                         inventory: online.world().inventory(),
+                        warning_color: [255, 0, 0],
                     };
                     commands.spawn(Node::default()).with_children(|parent| {
                         contents(
