@@ -6,6 +6,42 @@ use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 #[test]
+fn named_corpses_accept_either_possessive_spelling() {
+    use crate::online::testing;
+    let mut online = OnlineState::new(false);
+    testing::enter(&mut online, 1, testing::player(1), Some(325.0));
+    for (id, kind, spelling) in [
+        (2, SpawnKind::NpcCorpse, "Example`s_corpse00"),
+        (3, SpawnKind::PlayerCorpse, "Other's_corpse01"),
+    ] {
+        let mut corpse = testing::pet(id, 0);
+        corpse.kind = kind;
+        corpse.name = spelling.into();
+        testing::spawn_entry(&mut online, id, corpse);
+    }
+    for (query, id) in [
+        ("Example's corpse", 2),
+        ("Example`s corpse", 2),
+        ("Other's corpse01", 3),
+        ("Other`s corpse01", 3),
+    ] {
+        assert_eq!(nearest_named(&[2, 3], &online, query), Some(id));
+        assert_eq!(nearest_named(&[], &online, query), None);
+    }
+    let mut far = testing::pet(4, 0);
+    far.kind = SpawnKind::NpcCorpse;
+    far.name = "Distant's_corpse00".into();
+    far.position.x = 397.0;
+    testing::spawn_entry(&mut online, 4, far);
+    let eligible = targetable([2, 3, 4].into_iter(), &online);
+    assert_eq!(
+        nearest_named(&eligible, &online, "Example's corpse"),
+        Some(2)
+    );
+    assert_eq!(nearest_named(&eligible, &online, "Distant's corpse"), None);
+}
+
+#[test]
 fn named_targets_accept_the_shown_or_full_server_name() {
     let mut online = OnlineState::new(false);
     for (id, name) in [(2, "a_whiskered_bat002"), (3, "a_whiskered_bat005")] {

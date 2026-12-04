@@ -1218,6 +1218,7 @@ fn nearest_named(ids: &[u16], online: &OnlineState, query: &str) -> Option<u16> 
         return Some(exact);
     }
     let query = query.to_lowercase();
+    let corpse_query = query.replace('`', "'");
     let origin = online
         .world()
         .player()
@@ -1225,9 +1226,18 @@ fn nearest_named(ids: &[u16], online: &OnlineState, query: &str) -> Option<u16> 
     ids.iter()
         .filter_map(|id| {
             let spawn = &online.world().spawn(*id)?.state;
-            let shown = eq_client_core::entities::display_name(&spawn.name).to_lowercase();
-            let full = spawn.name.replace('_', " ").to_lowercase();
-            (shown.starts_with(&query) || full.starts_with(&query)).then(|| {
+            let (name, query) =
+                if matches!(spawn.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse) {
+                    (
+                        std::borrow::Cow::Owned(spawn.name.replace('`', "'")),
+                        &corpse_query,
+                    )
+                } else {
+                    (std::borrow::Cow::Borrowed(spawn.name.as_str()), &query)
+                };
+            let shown = eq_client_core::entities::display_name(&name).to_lowercase();
+            let full = name.replace('_', " ").to_lowercase();
+            (shown.starts_with(query) || full.starts_with(query)).then(|| {
                 let position = Vec3::from_array(eq_client_core::render_position(spawn.position));
                 (
                     *id,

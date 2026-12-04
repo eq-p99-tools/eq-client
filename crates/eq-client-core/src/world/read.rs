@@ -17,6 +17,21 @@ use crate::{
 use std::collections::BTreeMap;
 
 impl ClientWorld {
+    /// The kind shown for a received spawn, recognizing the player's own
+    /// named corpse even when the session reports it as an NPC corpse.
+    #[must_use]
+    pub fn displayed_spawn_kind(&self, spawn: &crate::SpawnState) -> crate::SpawnKind {
+        if spawn.kind == crate::SpawnKind::NpcCorpse
+            && self
+                .player()
+                .is_some_and(|player| crate::entities::owns_corpse(&player.name, spawn))
+        {
+            crate::SpawnKind::PlayerCorpse
+        } else {
+            spawn.kind
+        }
+    }
+
     /// The current received server dialog, if still open at this time.
     #[must_use]
     pub fn popup(&self, now: std::time::Instant) -> Option<&crate::popups::PopupOffer> {

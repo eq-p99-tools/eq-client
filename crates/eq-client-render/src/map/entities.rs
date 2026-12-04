@@ -93,7 +93,13 @@ fn known(world: &ClientWorld) -> impl Iterator<Item = Known<'_>> {
         )
 }
 
-fn kind_name(kind: SpawnKind) -> &'static str {
+fn kind_name(entity: Known<'_>, world: &ClientWorld) -> &'static str {
+    let kind = world
+        .spawn(entity.id)
+        .filter(|_| !entity.own)
+        .map_or(entity.kind, |spawn| {
+            world.displayed_spawn_kind(&spawn.state)
+        });
     match kind {
         SpawnKind::Player => "Player",
         SpawnKind::Npc => "NPC",
@@ -198,7 +204,7 @@ fn describe(entity: Known<'_>, world: &ClientWorld, motion: &super::MapMotion) -
     format!(
         "{name}{}\n{} · Level {level}{class} · HP {health}\nX {:.1}   Y {:.1}   Z {:.1}{distance}\nEntity {}{} · {}",
         if entity.own { " (you)" } else { "" },
-        kind_name(entity.kind),
+        kind_name(entity, world),
         p.x,
         p.y,
         p.z,
