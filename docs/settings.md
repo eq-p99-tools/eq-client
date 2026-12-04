@@ -515,4 +515,4 @@ described in [Controls](controls.md#keyboard).
 
 All three Fast Purchase options start off and are saved per character.
 
-The **Extra bag slots** swatch on the Colors tab sets the background of cells beyond a bag's reported capacity. These cells default to red and do not accept items.
+The **Extra bag slots** swatch on the Colors tab sets the background of the places past a bag's reported size. They default to red. On P99 and EQEmu these places still take items, as they do with the original client and a skin that names bag slots directly; TAKP and Quarm refuse them. Auto-inventory never picks them.

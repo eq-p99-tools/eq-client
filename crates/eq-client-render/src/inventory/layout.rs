@@ -342,17 +342,17 @@ fn square(
             theme::EDGE
         }),
     ));
-    if extra {
-        square.insert((
-            Interaction::None,
-            crate::tooltip::Tooltip(super::colors::EXTRA_SLOT_HELP.into()),
-        ));
-    } else {
-        square.insert((
-            Button,
-            SlotButton(slot),
-            crate::hud::hotbar::Pickable(crate::hud::hotbar::Source::Item(slot)),
-            crate::outbox::Needs::Capability(eq_client_core::Capability::Inventory),
+    // A place past the bag's size is tinted but works like the rest: the
+    // network rules say whether the server takes it (`bag_places`).
+    square.insert((
+        Button,
+        SlotButton(slot),
+        crate::hud::hotbar::Pickable(crate::hud::hotbar::Source::Item(slot)),
+        crate::outbox::Needs::Capability(eq_client_core::Capability::Inventory),
+    ));
+    if extra && item.is_none() {
+        square.insert(crate::tooltip::Tooltip(
+            super::colors::EXTRA_SLOT_HELP.into(),
         ));
     }
     square.with_children(|cell| {
@@ -390,7 +390,7 @@ fn square(
                         ..default()
                     },
                 ));
-                if count > 1 && slot != InventorySlot::CURSOR && !extra {
+                if count > 1 && slot != InventorySlot::CURSOR {
                     quantity.insert((Button, super::SplitStack(slot)));
                 }
             }
@@ -552,7 +552,8 @@ mod tests {
             .iter(world)
             .map(|button| button.0)
             .collect();
-        assert!(!slots.contains(&InventorySlot(259)));
+        // Extra places are tinted and usable like the rest.
+        assert!(slots.contains(&InventorySlot(259)));
         assert!(
             world
                 .query::<(
@@ -564,7 +565,7 @@ mod tests {
                 .filter(
                     |(tip, bg, action)| tip.0 == super::super::colors::EXTRA_SLOT_HELP
                         && **bg == super::super::colors::warning_tint([255, 0, 0])
-                        && action.is_none()
+                        && action.is_some()
                 )
                 .count()
                 >= 2

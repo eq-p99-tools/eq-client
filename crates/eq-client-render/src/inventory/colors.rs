@@ -5,7 +5,9 @@ use bevy::{prelude::*, window::PrimaryWindow};
 use eq_client_core::inventory::InventorySlot;
 use std::collections::BTreeMap;
 
-pub(crate) const EXTRA_SLOT_HELP: &str = "Outside this bag's capacity";
+/// The tip on an empty place past a bag's size. The place still takes items:
+/// the original client reaches it with skins that name bag slots directly.
+pub(crate) const EXTRA_SLOT_HELP: &str = "Past this bag's size";
 
 pub(crate) fn warning_tint([r, g, b]: [u8; 3]) -> BackgroundColor {
     BackgroundColor(Color::srgba_u8(r, g, b, 150))
