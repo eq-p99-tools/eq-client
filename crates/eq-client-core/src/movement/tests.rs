@@ -140,6 +140,30 @@ fn a_contact_names_the_nearest_door_carrier_or_nothing() {
 }
 
 #[test]
+fn object_passthrough_filters_closed_doors_while_preserving_lifts_carriers_and_terrain() {
+    let mut world = CollisionWorld::new(floor(0.0)).unwrap();
+    world.set_door_obstacles(vec![(1, wall(4.0)), (2, wall(9.0))]);
+    let first = |world: &CollisionWorld| {
+        world
+            .first_contact(Vec3::ZERO, Vec3::X * 15.0, 6.0)
+            .map(|c| c.obstacle)
+    };
+    let view = world.for_object_passthrough(None, |id| id == 2);
+    assert_eq!(first(&world), Some(Obstacle::Door(1)));
+    assert_eq!(first(&view), Some(Obstacle::Door(2)));
+    assert_eq!(
+        view.ground(Vec3::ZERO, 1.0, 1.0),
+        world.ground(Vec3::ZERO, 1.0, 1.0)
+    );
+    world.set_spawn_obstacles(vec![(3, wall(7.0))]);
+    let empty = ZoneTerrain::new(&[]).unwrap();
+    let view = world.for_object_passthrough(Some(&empty), |_| false);
+    assert!(view.ground(Vec3::ZERO, 1.0, 1.0).is_none());
+    assert_eq!(first(&view), Some(Obstacle::Carrier(3)));
+    assert_eq!(first(&world), Some(Obstacle::Door(1)));
+}
+
+#[test]
 fn placement_checks_require_a_nearby_surface_and_no_lower_floor() {
     let level = CollisionWorld::new(floor(0.0)).unwrap();
     let below = Vec3::Y * -5.0;

@@ -449,7 +449,14 @@ impl SurfaceClock {
         }
         // Original terrain domain bounds the query, not an invented water
         // height or a maximum distance from the body to the water.
-        let bottom = world.terrain.mesh.local_aabb().mins.y;
+        let bottom = world
+            .terrain
+            .as_ref()
+            .ok_or(SurfaceDecline::Region)?
+            .mesh
+            .local_aabb()
+            .mins
+            .y;
         let water = liquids
             .surface_water_below(origin, bottom, self.water, water_region)
             .ok_or(SurfaceDecline::Region)?;
@@ -505,7 +512,7 @@ impl CollisionWorld {
             (None, None) => true,
             _ => false,
         };
-        if !Arc::ptr_eq(&self.terrain, &other.terrain) {
+        if !self.same_terrain(other) {
             Some("terrain")
         } else if !(Arc::ptr_eq(&self.obstacles, &other.obstacles)
             || self.obstacles.len() == other.obstacles.len()

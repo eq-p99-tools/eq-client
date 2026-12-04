@@ -125,7 +125,7 @@ pub fn key(
     hash.write(&[u8::from(world.is_some())]);
     if let Some(world) = world {
         // Drops use this geometry, which need not equal the rasterized triangles.
-        let mesh = &world.terrain.mesh;
+        let mesh = &world.terrain.as_ref()?.mesh;
         hash.write(&(mesh.vertices().len() as u64).to_le_bytes());
         for point in mesh.vertices() {
             for value in [point.x, point.y, point.z] {

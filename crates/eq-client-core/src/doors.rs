@@ -203,6 +203,12 @@ impl DoorTable {
         &self.lifts
     }
 
+    /// Whether this door supplies a moving floor the player can ride.
+    #[must_use]
+    pub fn is_rideable_lift(&self, id: u8) -> bool {
+        self.solidity(id).floor && self.lifts.motion(id).is_some()
+    }
+
     /// Whether door `id` holds the player up and stops them walking: the
     /// program's rule on Titanium, and both on a generation whose rule is not
     /// read (`EQMac`, recording checklist 6.425, and `RoF2`).

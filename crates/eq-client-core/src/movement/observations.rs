@@ -134,7 +134,7 @@ mod tests {
     fn trial_tokens_are_isolated_and_share_the_original_geometry() {
         let original = floor(0.);
         let (observed, first) = original.observe_motion();
-        assert!(Arc::ptr_eq(&original.terrain, &observed.terrain));
+        assert!(original.same_terrain(&observed));
         assert!(Arc::ptr_eq(&original.obstacles, &observed.obstacles));
         assert!(Arc::ptr_eq(
             &original.spawn_obstacles,

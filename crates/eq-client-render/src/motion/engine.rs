@@ -6,7 +6,7 @@ use super::{
     boats, melee, step,
 };
 use crate::{
-    Collision, OrbitCamera, Player, PlayerBody,
+    OrbitCamera, Player, PlayerBody,
     camera::{MouseAim, MouseLook},
     online,
 };
@@ -22,7 +22,7 @@ pub(crate) struct InputParams<'w, 's> {
     time: Option<Res<'w, Time>>,
     navigation: Res<'w, crate::navigation::NavigationKeys>,
     online: Res<'w, online::OnlineState>,
-    collision: Res<'w, Collision>,
+    collision: crate::scene_collision::PlayerCollision<'w>,
     options: Res<'w, crate::options::OptionsState>,
     /// The movement sync choice.
     movement_sync: Option<Res<'w, crate::options::MovementSync>>,
@@ -110,7 +110,11 @@ fn key_facts(keys: &crate::keys::Keys, navigation: &crate::navigation::Navigatio
 }
 
 /// Reads the frame from the engine.
-fn reads<'a>(params: &'a InputParams, following: bool) -> InputReads<'a> {
+fn reads<'a>(
+    params: &'a InputParams,
+    following: bool,
+    collision: Option<&'a eq_client_core::movement::CollisionWorld>,
+) -> InputReads<'a> {
     let online = session(&params.online);
     let session = online.world().session_id();
     let qol = &params.options.options.qol;
@@ -119,7 +123,7 @@ fn reads<'a>(params: &'a InputParams, following: bool) -> InputReads<'a> {
         keys: key_facts(&params.keys, &params.navigation),
         delta: params.time.as_deref().map(Time::delta),
         online,
-        collision: params.collision.0.as_ref(),
+        collision,
         qol,
         auto_duck: params.options.options.allow_auto_duck,
         auto_stand: params.options.options.allow_auto_stand,
@@ -208,7 +212,12 @@ pub(crate) fn stop_autorun_after_failed_script(
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
-    let reads = reads(&params, changes.controls.following.is_some());
+    let collision = params.collision.view(&params.online);
+    let reads = reads(
+        &params,
+        changes.controls.following.is_some(),
+        collision.as_deref(),
+    );
     let chat = &mut *changes.chat;
     let output = step(
         &reads,

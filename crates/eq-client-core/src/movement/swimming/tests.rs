@@ -268,7 +268,7 @@ fn the_players_own_moves_fall_into_lava_and_swim_where_the_guarded_world_holds()
     let own = world.own_moves().unwrap();
     assert!(own.own_moves().is_none());
     // The view shares the world's geometry and obstacles (review L1).
-    assert!(std::sync::Arc::ptr_eq(&own.terrain, &world.terrain));
+    assert!(own.same_terrain(&world));
     assert!(std::sync::Arc::ptr_eq(&own.obstacles, &world.obstacles));
     assert!(std::sync::Arc::ptr_eq(
         &own.spawn_obstacles,

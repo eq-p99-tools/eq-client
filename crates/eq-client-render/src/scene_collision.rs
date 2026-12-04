@@ -5,6 +5,41 @@ use eq_client_core::movement::navmesh::{MainIsland, NavMesh};
 #[derive(Resource)]
 pub(super) struct TerrainSurface(pub(super) Vec<[Vec3; 3]>);
 
+/// Prepared on the zone loader thread when the solid mesh has object faces.
+#[derive(Resource)]
+pub(super) struct BareTerrain(pub(super) eq_client_core::movement::ZoneTerrain);
+
+/// Selects the player's movement world each frame, so changing profiles or
+/// toggling the option also restores the original collision immediately.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct PlayerCollision<'w> {
+    collision: Res<'w, super::Collision>,
+    bare: Option<Res<'w, BareTerrain>>,
+    options: Option<Res<'w, super::options::OptionsState>>,
+}
+
+impl PlayerCollision<'_> {
+    pub(super) fn view(
+        &self,
+        online: &super::online::OnlineState,
+    ) -> Option<std::borrow::Cow<'_, eq_client_core::movement::CollisionWorld>> {
+        use eq_client_core::{Capability, qol::Fix};
+        let world = self.collision.0.as_ref()?;
+        let enabled = self
+            .options
+            .as_deref()
+            .is_some_and(|options| options.options.qol.on(Fix::WalkThroughObjects));
+        if enabled && (!online.enabled || online.world().can(Capability::GameplayDepartures)) {
+            let doors = online.world().doors();
+            return Some(std::borrow::Cow::Owned(world.for_object_passthrough(
+                self.bare.as_deref().map(|bare| &bare.0),
+                |id| doors.is_rideable_lift(id),
+            )));
+        }
+        Some(std::borrow::Cow::Borrowed(world))
+    }
+}
+
 /// Where a zone object sits; the assets crate already placed it in the
 /// renderer's frame.
 pub(super) fn object_transform(object: &eq_client_assets::ZoneObject) -> Transform {
