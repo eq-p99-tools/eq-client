@@ -768,6 +768,36 @@ fn a_detour_keeps_a_later_door_on_the_kept_route_aligned_with_its_waypoint() {
 }
 
 #[test]
+fn the_detour_around_an_open_leaf_may_not_plan_to_open_it_again() {
+    let mut world = CollisionWorld::new(quad(
+        [-40., 0., -40.],
+        [-40., 0., 40.],
+        [40., 0., 40.],
+        [40., 0., -40.],
+    ))
+    .unwrap();
+    let leaf = crate::movement::CollisionMesh::new(quad(
+        [-18., 0., 0.],
+        [18., 0., 0.],
+        [18., 10., 0.],
+        [-18., 10., 0.],
+    ))
+    .unwrap();
+    world.set_door_obstacles(vec![(7, Arc::new(leaf))]);
+    let start = Vec3::new(0., 0., -5.);
+    let goal = Vec3::new(0., 0., 15.);
+    let mut route = Route::new(start, goal, 1., 6.).with_doors(vec![7]);
+    // The original plan had a passage here. Its open leaf now stands across
+    // the approach, with space to walk around either end.
+    route.waypoints.push_back(goal);
+    route.crossings.push_back(Some(7));
+    route.reroute(start, goal);
+    let (step, _) = follow_to_door(&mut route, &world, start, goal, 0);
+    assert_eq!(route.detoured(), Some(true));
+    assert_eq!(step, RouteStep::Arrived);
+}
+
+#[test]
 fn a_door_whose_open_leaf_still_blocks_the_doorway_is_asked_for_again() {
     let (world0, leaf) = wide_doorway((5.0, 15.0));
     for planner in planners(&world0) {
