@@ -3,7 +3,7 @@ use super::{background, frame_at};
 use crate::online::{OnlineState, testing};
 use crate::script::{InputMode, Phase, Program, RunStatus, Script};
 use bevy::prelude::*;
-use eq_client_core::{WorldEvent, WorldPosition, ZoneOffer};
+use eq_client_core::{PlayerState, WorldEvent, WorldPosition, ZoneOffer};
 use std::path::Path;
 
 fn enter(app: &mut App, admission: u64, zone: &str) {
@@ -13,6 +13,16 @@ fn enter(app: &mut App, admission: u64, zone: &str) {
 fn enter_with_health(app: &mut App, admission: u64, zone: &str, spawn_hp: u8) {
     let mut player = testing::player(7);
     player.hp_percent = Some(spawn_hp);
+    enter_with_player(app, admission, zone, player);
+}
+
+fn enter_at(app: &mut App, admission: u64, zone: &str, height: f32) {
+    let mut player = testing::player(7);
+    player.position.z = height;
+    enter_with_player(app, admission, zone, player);
+}
+
+fn enter_with_player(app: &mut App, admission: u64, zone: &str, player: PlayerState) {
     let mut online = app.world_mut().resource_mut::<OnlineState>();
     testing::news(
         &mut online,
@@ -187,6 +197,117 @@ fn guards_589_abort_a_held_action_on_observed_hp_height_popup_or_disconnect() {
                 .pressed(KeyCode::KeyW)
         );
     }
+}
+
+fn height_frame(app: &mut App, ms: u64, height: f32) {
+    testing::place_axis(&mut app.world_mut().resource_mut::<OnlineState>(), |pos| {
+        pos.z = height;
+    });
+    let now = app.world().resource::<Time<Real>>().startup() + std::time::Duration::from_millis(ms);
+    app.insert_resource(crate::real_clock::TestNow(now));
+    frame_at(app, ms);
+}
+
+#[test]
+fn height_guard_606_allows_long_slopes_and_releases_input_on_a_short_rise() {
+    let mut app = start("abort_if(\"height_rise\", 8)\nkey_down(\"w\")\nwait(10000)\n");
+    for ms in 0..10 {
+        height_frame(&mut app, ms, 24.18);
+    }
+    // The s194 false stop used a similar cadence and climbed over 8 units
+    // over the run. Its sub-half-second gains were much smaller.
+    for sample in 1_u16..=20 {
+        height_frame(&mut app, u64::from(sample) * 117, 24.18 + f32::from(sample));
+    }
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+
+    // Expire the earlier slope. Several individually small upward reports
+    // still count when they are all part of a single short rise.
+    height_frame(&mut app, 3000, 44.0);
+    height_frame(&mut app, 3100, 47.0);
+    height_frame(&mut app, 3200, 50.0);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+    height_frame(&mut app, 3500, 52.0);
+    frame_at(&mut app, 3501);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+}
+
+#[test]
+fn height_guard_606_does_not_compare_stale_or_prearm_samples() {
+    let mut app = start("wait(100)\nabort_if(\"height_rise\", 8)\nkey_down(\"w\")\nwait(3000)\n");
+    height_frame(&mut app, 0, 10.0);
+    for ms in 101..110 {
+        height_frame(&mut app, ms, 30.0);
+    }
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+
+    height_frame(&mut app, 610, 39.0);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+    height_frame(&mut app, 611, 47.0);
+    frame_at(&mut app, 612);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+}
+
+#[test]
+fn height_guard_606_restarts_only_after_the_expected_destination_is_admitted() {
+    let mut app = start(
+        "abort_if(\"height_rise\", 8)\ncross_zone(\"qeynos2\", 1000)\nkey_down(\"w\")\nwait(3000)\n",
+    );
+    for ms in 0..10 {
+        height_frame(&mut app, ms, 10.0);
+    }
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::ZoneTransfer(ZoneOffer {
+            zone_id: 2,
+            instance_id: 0,
+            position: WorldPosition::default(),
+            reason: 0,
+            to_bind: false,
+            solicited: true,
+        })],
+    );
+    height_frame(&mut app, 10, 50.0);
+    assert!(app.world().resource::<Script>().crossing.is_some());
+    enter_at(&mut app, 2, "qeynos2", 100.0);
+    for ms in 11..20 {
+        height_frame(&mut app, ms, 100.0);
+    }
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
+
+    height_frame(&mut app, 20, 108.0);
+    frame_at(&mut app, 21);
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::KeyW)
+    );
 }
 
 #[test]

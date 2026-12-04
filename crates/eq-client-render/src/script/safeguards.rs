@@ -1,6 +1,7 @@
 //! Admission-bound script operations and continuing observations.
 use super::{ExpectedWorld, parse::AbortGuard, scope};
 use crate::online::OnlineState;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// A source exit is the only step permitted to move during this operation.
@@ -100,9 +101,72 @@ impl Crossing {
 #[derive(Default)]
 pub(super) struct Guards {
     hp: Option<u8>,
-    rise: Option<(f32, f32, ExpectedWorld)>,
+    rise: Option<HeightRise>,
     connection: Option<u64>,
     popup: bool,
+}
+
+/// Detects abrupt increases in observed EQ Z, including rises spread across
+/// several movement reports. Gradual climbs age out of the comparison.
+struct HeightRise {
+    admission: u64,
+    limit: f32,
+    /// Increasing heights within the time window. A newer, lower sample
+    /// supersedes older values because they expire first and cannot be the min.
+    samples: VecDeque<(Instant, f32)>,
+}
+
+impl HeightRise {
+    const WINDOW: Duration = Duration::from_millis(500);
+
+    fn observe(&mut self, now: Instant, height: f32) -> bool {
+        if !height.is_finite() {
+            self.samples.clear();
+            return false;
+        }
+        if self.samples.back().is_some_and(|(at, _)| *at > now) {
+            self.samples.clear();
+        }
+        while self
+            .samples
+            .front()
+            .is_some_and(|(at, _)| now.duration_since(*at) > Self::WINDOW)
+        {
+            self.samples.pop_front();
+        }
+        if self
+            .samples
+            .front()
+            .is_some_and(|(_, low)| height - low >= self.limit)
+        {
+            return true;
+        }
+        while self
+            .samples
+            .back()
+            .is_some_and(|(_, older)| *older >= height)
+        {
+            self.samples.pop_back();
+        }
+        self.samples.push_back((now, height));
+        false
+    }
+
+    fn triggered(&mut self, online: &OnlineState, now: Instant) -> bool {
+        let world = online.world();
+        let player = world.player().filter(|_| {
+            online.enabled
+                && world.connected()
+                && world.pending_transfer().is_none()
+                && world.session_id() == Some(self.admission)
+        });
+        if let Some(player) = player {
+            self.observe(now, player.position.z)
+        } else {
+            self.samples.clear();
+            false
+        }
+    }
 }
 
 impl Guards {
@@ -113,7 +177,7 @@ impl Guards {
         now: Instant,
     ) -> Result<(), &'static str> {
         let scope = scope::current(online).ok_or("abort_if needs an admitted player")?;
-        let player = online
+        online
             .world()
             .player()
             .ok_or("abort_if needs an admitted player")?;
@@ -125,22 +189,29 @@ impl Guards {
                     .ok_or("abort_if needs the player's reported HP")?;
                 self.hp = Some(value);
             }
-            AbortGuard::HeightRise(value) => self.rise = Some((player.position.z, value, scope)),
+            AbortGuard::HeightRise(limit) => {
+                self.rise = Some(HeightRise {
+                    admission: scope.admission_id,
+                    limit,
+                    samples: VecDeque::new(),
+                });
+            }
             AbortGuard::Disconnect => self.connection = Some(online.connection_revision),
             AbortGuard::Popup => self.popup = true,
         }
         self.refusal(online, now, false).map_or(Ok(()), Err)
     }
 
-    pub(super) fn arrived(&mut self, scope: &ExpectedWorld, height: f32) {
-        if let Some((base, _, world)) = &mut self.rise {
-            *base = height;
-            world.clone_from(scope);
+    pub(super) fn arrived(&mut self, scope: &ExpectedWorld, height: f32, now: Instant) {
+        if let Some(rise) = &mut self.rise {
+            rise.admission = scope.admission_id;
+            rise.samples.clear();
+            rise.observe(now, height);
         }
     }
 
     pub(super) fn refusal(
-        &self,
+        &mut self,
         online: &OnlineState,
         now: Instant,
         crossing: bool,
@@ -156,18 +227,39 @@ impl Guards {
         if self.popup && world.popup(now).is_some() {
             return Some("abort_if: popup appeared");
         }
-        let player = world.player()?;
         if let Some(limit) = self.hp
             && world.observed_player_health().is_some_and(|hp| hp < limit)
         {
             return Some("abort_if: HP below threshold");
         }
-        if let Some((base, rise, expected)) = &self.rise
-            && world.session_id() == Some(expected.admission_id)
-            && player.position.z - base >= *rise
+        if self
+            .rise
+            .as_mut()
+            .is_some_and(|rise| rise.triggered(online, now))
         {
             return Some("abort_if: height rose by the configured distance");
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, HeightRise, Instant, VecDeque};
+
+    #[test]
+    fn height_guard_606_unknown_height_and_clock_rewind_drop_the_window() {
+        let mut rise = HeightRise {
+            admission: 1,
+            limit: 8.0,
+            samples: VecDeque::new(),
+        };
+        let start = Instant::now();
+        let later = start + Duration::from_millis(100);
+        assert!(!rise.observe(start, 10.0));
+        assert!(!rise.observe(later, f32::NAN));
+        assert!(!rise.observe(later, 30.0));
+        assert!(!rise.observe(start, 50.0));
+        assert!(rise.observe(later, 58.0));
     }
 }

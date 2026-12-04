@@ -1416,16 +1416,13 @@ pub(super) fn guard_scope(
     );
     let scope_error = scope.err();
     let reason = scope_error.clone().or_else(|| {
+        let transferring = script
+            .crossing
+            .as_ref()
+            .is_some_and(|crossing| crossing.transferring(&online));
         script
             .guards
-            .refusal(
-                &online,
-                real.now(),
-                script
-                    .crossing
-                    .as_ref()
-                    .is_some_and(|crossing| crossing.transferring(&online)),
-            )
+            .refusal(&online, real.now(), transferring)
             .map(str::to_owned)
     });
     if reason.is_none() && !changing {
@@ -1661,14 +1658,11 @@ pub(super) fn drive(
             return;
         }
     };
-    if let Some(reason) = script.guards.refusal(
-        &online,
-        real.now(),
-        script
-            .crossing
-            .as_ref()
-            .is_some_and(|crossing| crossing.transferring(&online)),
-    ) {
+    let transferring = script
+        .crossing
+        .as_ref()
+        .is_some_and(|crossing| crossing.transferring(&online));
+    if let Some(reason) = script.guards.refusal(&online, real.now(), transferring) {
         script.cancel_press(&mut buttons, &mut commands);
         script.stop(&mut keys, &mut mouse, reason);
         script.retire(&mut commands);
@@ -1714,7 +1708,7 @@ pub(super) fn drive(
                     && let Some(player) = online.world().player()
                     && !observed.5.as_ref().is_some_and(|loading| loading.covered())
                 {
-                    script.guards.arrived(&scope, player.position.z);
+                    script.guards.arrived(&scope, player.position.z, real.now());
                     script.progress.expected_world = Some(scope);
                     script.crossing = None;
                 }
