@@ -18,6 +18,7 @@ use tree::draw;
 use tree::{augment_section, text_box};
 
 mod presentation;
+pub(crate) use presentation::target_name;
 /// The skin's normal HP fill tint, restored after a negative-HP branch.
 #[derive(Component)]
 pub(crate) struct HpFillTint(Color);

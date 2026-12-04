@@ -1,0 +1,1 @@
+- Customize the desktop window title with character, server, target and live character statistics.

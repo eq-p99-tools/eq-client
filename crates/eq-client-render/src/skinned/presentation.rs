@@ -541,7 +541,7 @@ pub(super) fn gauge_text(
 
 /// The target's name: a spawn's as players see it, or the player's own
 /// while they target themselves; nothing without a target.
-pub(super) fn target_name(world: &eq_client_core::world::ClientWorld) -> String {
+pub(crate) fn target_name(world: &eq_client_core::world::ClientWorld) -> String {
     let target = world.target().selected;
     target
         .and_then(|id| world.spawn(id))

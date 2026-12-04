@@ -161,6 +161,7 @@ mod whereabouts;
 mod who;
 mod window_mode;
 mod window_size;
+mod window_title;
 mod windows;
 mod zone;
 mod zone_audio;
@@ -281,6 +282,8 @@ pub struct ViewerConfig {
     pub settings_directory: Option<PathBuf>,
     /// Optional top-left window corner in physical desktop pixels.
     pub window_position: Option<(i32, i32)>,
+    /// Optional desktop window title template.
+    pub window_title: Option<String>,
     /// Optional size of the window's drawing area in physical pixels.
     pub window_size: Option<(u32, u32)>,
     /// Add the developer's readings to the status box: the zone's short
@@ -487,7 +490,7 @@ pub fn run(
     let online = matches!(source, Source::Online { .. });
     let screenshot_after = config.screenshot_after.unwrap_or(2.0).max(0.1);
     let window_size = config.window_size;
-    let window = primary_window(
+    let mut window = primary_window(
         online,
         screenshot.is_none(),
         config.window_position,
@@ -495,6 +498,9 @@ pub fn run(
         script_input_mode,
     );
     let mut app = App::new();
+    if online || config.window_title.is_some() {
+        window_title::install(&mut app, &mut window, config.window_title.as_deref());
+    }
     let spell_definitions = match &source {
         Source::Online { logins, .. } => logins.installed_spell_definitions(),
         Source::Offline(_) => None,
