@@ -109,10 +109,19 @@ pub fn nearby_with_invisible<'a>(
 }
 
 /// A spawn's name as the official client shows it: the server's unique
-/// numeric suffix dropped and underscores read as spaces, so `a_rat003`
-/// shows as "a rat".
+/// numeric suffix dropped, underscores read as spaces and a leading NPC
+/// marker removed. A literal or internal `#` is preserved.
 #[must_use]
 pub fn display_name(raw: &str) -> String {
+    let name = raw
+        .strip_prefix('#')
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or(raw);
+    spaced_name(name)
+}
+
+// Corpse ownership compares names independently of NPC display markers.
+fn spaced_name(raw: &str) -> String {
     raw.trim_end_matches(|c: char| c.is_ascii_digit())
         .replace('_', " ")
         .trim()
@@ -126,8 +135,8 @@ pub fn display_name(raw: &str) -> String {
 #[must_use]
 pub fn owns_corpse(player: &str, corpse: &SpawnState) -> bool {
     matches!(corpse.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse)
-        && display_name(&corpse.name.replace('`', "'"))
-            .eq_ignore_ascii_case(&format!("{}'s corpse", display_name(player)))
+        && spaced_name(&corpse.name.replace('`', "'"))
+            .eq_ignore_ascii_case(&format!("{}'s corpse", spaced_name(player)))
 }
 
 /// Whether `to` lies within `range` of `from`, in three-dimensional EQ world units.
@@ -150,6 +159,14 @@ mod tests {
     }
 
     #[test]
+    fn display_names_hide_one_server_marker_and_preserve_literal_hashes() {
+        assert_eq!(display_name("#Galrun_Starforge00"), "Galrun Starforge");
+        assert_eq!(display_name("#Unit_#Two01"), "Unit #Two");
+        assert_eq!(display_name("Unit#Two"), "Unit#Two");
+        assert_eq!(display_name("#"), "#");
+    }
+
+    #[test]
     fn corpse_ownership_uses_the_name_independently_of_the_corpse_kind() {
         let mut corpse = spawn(9, 0.0);
         for kind in [SpawnKind::PlayerCorpse, SpawnKind::NpcCorpse] {
@@ -165,6 +182,8 @@ mod tests {
                 assert!(!owns_corpse("Other", &corpse));
             }
         }
+        corpse.name = "#Example`s_corpse679".into();
+        assert!(!owns_corpse("Example", &corpse));
         for kind in [SpawnKind::Player, SpawnKind::Npc, SpawnKind::Unknown(4)] {
             corpse.kind = kind;
             assert!(!owns_corpse("Example", &corpse));
