@@ -139,7 +139,7 @@ fn changing_the_setting_or_session_changes_the_players_solid_floor_immediately()
 
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with Wakening Lands installed"]
-fn wakening_tree_blocks_an_ordinary_straight_walk_and_allows_passthrough() {
+fn wakening_rock_blocks_an_ordinary_straight_walk_and_allows_passthrough() {
     let install = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     let zone = eq_client_assets::load_zone_collision(&install, "wakening").unwrap();
     let world = collision_world(&zone, collision_triangles(&zone), None).unwrap();
@@ -147,7 +147,7 @@ fn wakening_tree_blocks_an_ordinary_straight_walk_and_allows_passthrough() {
     let view = world.for_object_passthrough(Some(&bare), |_| false);
     for object in &zone.objects {
         let model = &zone.models[object.model];
-        if !model.name.contains("TREE") || model.collision.is_empty() {
+        if !model.name.contains("ROCK") || model.collision.is_empty() {
             continue;
         }
         let origin = Vec3::from_array(object.translation);
@@ -172,5 +172,5 @@ fn wakening_tree_blocks_an_ordinary_straight_walk_and_allows_passthrough() {
             return;
         }
     }
-    panic!("no straight walk through a solid placed Wakening Lands tree");
+    panic!("no straight walk through a solid placed Wakening Lands rock");
 }
