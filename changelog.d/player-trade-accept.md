@@ -1,0 +1,1 @@
+Keep the skinned Trade button visibly selected after accepting and clear it when the offer changes. Correct the network partner addressing and received peer-ready/reset handling for open player trades without replacing initial-offer or walked-away checks.

@@ -47,6 +47,8 @@ mod merchant_grid_tests;
 mod outline_checkbox_tests;
 mod perimeter;
 mod reflow;
+#[cfg(test)]
+mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
 mod pixel_edges;
 pub(crate) use pixel_edges::register as register_border_pixels;
@@ -1198,7 +1200,7 @@ fn behave(
             drawn.insert((Button, super::windows::SelectorButton(toggles), skin()))
         }
         Does::Closes => drawn.insert((Button, items::Closes(owner), skin())),
-        Does::Gives => drawn.insert((Button, super::give::GiveButton)),
+        Does::Gives => drawn.insert((Button, super::give::GiveButton, skin())),
         Does::ChangesCoins => drawn.insert((
             Button,
             super::coins::ChangeButton,
@@ -1733,6 +1735,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::options::AutoConsent>,
             Has<Greyed>,
             Has<crate::hud::hotbar::scripts::Latched>,
+            Has<crate::give::GiveButton>,
             Option<&'static crate::character_select::Action>,
             Option<&'static crate::report_windows::ReportButton>,
             Option<&'static actions_main::Button>,
@@ -1778,12 +1781,16 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, character, report, action),
+        (slash, filter, consent, greyed, latched, gives, character, report, action),
         interaction,
         mut image,
     ) in &mut buttons
     {
         let on = match (selector, checkbox, character) {
+            _ if gives => online
+                .world()
+                .exchange()
+                .is_some_and(|exchange| exchange.given),
             // The bug report's check boxes show what they carry.
             _ if let Some(report) = report => reports.checked(*report),
             _ if let Some(on) = slash.and_then(|slash| match slash.0 {

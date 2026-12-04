@@ -57,6 +57,11 @@ struct Art {
 }
 
 impl Drawn {
+    #[cfg(test)]
+    pub(crate) fn is_on(&self, entity: Entity) -> Option<bool> {
+        self.0.get(&entity).map(|art| art.on)
+    }
+
     pub(crate) fn piece(
         &mut self,
         entity: Entity,
