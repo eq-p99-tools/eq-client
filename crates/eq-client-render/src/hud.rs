@@ -657,8 +657,14 @@ pub(super) fn actions(
     let clicked = clicks.iter().next().map(|gem| gem.0);
     // A spell picked up from the skin's book goes into the gem clicked.
     if let Some(gem) = clicked
-        && let Some(held) = hand.held.take()
+        && let Some(held) = hand.held
     {
+        // Titanium's active memorize refuses the placer before changing
+        // the carried spell (0x4ecb56 -> 0x556fa1).
+        if super::spellbook::titanium_memorizing(online.world()) {
+            return;
+        }
+        hand.held = None;
         let (names, messages, _) = &definitions;
         let refusal = super::spellbook::memorize_held(
             held,

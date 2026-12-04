@@ -12,7 +12,7 @@ pub(crate) mod sets;
 mod skinned;
 pub(super) use lines::say as say_book_lines;
 pub(super) use scribe::presentation as scribe_presentation;
-pub(super) use seat::seat;
+pub(super) use seat::{cadence, seat};
 #[cfg(test)]
 pub(crate) use skinned::Entry;
 pub(crate) use skinned::{BookHand, BookPlace, ChosenMark, PLACES, TurnsPages};
@@ -862,6 +862,21 @@ pub(crate) fn action_pending(world: &ClientWorld) -> bool {
 /// song alone (R49-21c).
 pub(crate) fn memorize_pending(world: &ClientWorld) -> bool {
     world.casting().holds_actions() || book_answer_pending(world)
+}
+
+/// Titanium's update-driven memorization remains active while standing or
+/// casting another gem. The worker progress distinguishes it from scribing.
+pub(crate) fn titanium_memorizing(world: &ClientWorld) -> bool {
+    let titanium = match world.generation() {
+        eq_client_core::GameDialect::Titanium => true,
+        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+    };
+    titanium
+        && world.memorization_progress().is_some()
+        && matches!(
+            world.book_action(),
+            Some(eq_client_core::BookActionStatus::Preparing)
+        )
 }
 
 /// A book change the server hasn't settled yet.

@@ -475,6 +475,85 @@ fn titanium_locked_gem_clicks_each_print_once_without_casting_or_echoing_a_song_
     assert!(rx.try_recv().is_err());
 }
 
+#[test]
+fn titanium_memorizing_refuses_a_carried_spell_but_a_normal_gem_stands_and_casts() {
+    use eq_client_core::{BookActionStatus, MemorizationProgress, Posture, PostureState};
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    let carried = crate::spellbook::Entry {
+        slot: 2,
+        spell: 202,
+    };
+    app.world_mut()
+        .resource_mut::<crate::spellbook::BookHand>()
+        .held = Some(carried);
+    let initial = MemorizationProgress {
+        gem: 1,
+        spell_id: 201,
+        remaining: 69,
+        approximate: false,
+    };
+    testing::book_action(&mut online(&mut app), BookActionStatus::Preparing);
+    testing::news(
+        &mut online(&mut app),
+        [
+            WorldEvent::Posture {
+                spawn_id: 12,
+                posture: PostureState::Sitting,
+            },
+            WorldEvent::CastAnswer(Admitted {
+                session_id: 7,
+                event: CastAnswer::Memorization {
+                    progress: Some(initial),
+                },
+            }),
+        ],
+    );
+    let gem = app.world_mut().spawn((SpellGem(0), Interaction::None)).id();
+    let feedback = app.world().resource::<ChatState>().history.revision();
+    crate::clicks::testing::click(&mut app, gem);
+    assert_eq!(
+        app.world().resource::<ChatState>().history.revision(),
+        feedback
+    );
+    assert_eq!(
+        app.world().resource::<crate::spellbook::BookHand>().held,
+        Some(carried)
+    );
+    assert!(rx.try_recv().is_err());
+
+    app.world_mut()
+        .resource_mut::<crate::spellbook::BookHand>()
+        .held = None;
+    crate::clicks::testing::click(&mut app, gem);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                spawn_id: 12,
+                posture: Posture::Standing
+            },
+            ..
+        }))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+    assert_eq!(world(&app).memorization_progress(), Some(&initial));
+    assert!(world(&app).casting().pending.is_none());
+    assert_eq!(world(&app).posture(12), Some(PostureState::Sitting));
+}
+
 /// Presses one key alone.
 fn tap(app: &mut App, key: KeyCode) {
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();

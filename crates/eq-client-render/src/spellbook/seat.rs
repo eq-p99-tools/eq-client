@@ -5,6 +5,7 @@
 use crate::windows::{Shown, WindowId};
 use bevy::prelude::*;
 use eq_client_core::PostureCommand;
+use eq_client_core::{ClientCommand, SpellbookCommand, stamp::Stamp};
 use eq_client_core::{PostureState, world::ClientWorld};
 
 /// What the seat saw last frame: whether the book was open, and the
@@ -21,10 +22,10 @@ pub(crate) struct Seen {
 /// sit key sends, and closes the book once their reported posture changes
 /// to anything but sitting: standing, walking (the session stands them
 /// first), ducking, lying or looting, or the reset when they zone or camp.
+/// During Titanium memorization a normal stand keeps the book open.
 /// The sit it sends cannot close the book, since a change to sitting never
-/// does. Closing the book leaves the player sitting (inferred). Every
-/// official client does this (the Mac client's is inferred), so no server
-/// type changes it. The comfort setting lets the player read without the
+/// does. Closing the book leaves the player sitting (inferred).
+/// The comfort setting lets the player read without the
 /// seat: the book then neither sends the sit nor closes on standing, and
 /// nothing else goes out either way.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
@@ -47,10 +48,13 @@ pub(crate) fn seat(
     let mut open = shown.is_open(WindowId::Spellbook);
     let reset = seen.open
         && (seen.session != world.session_id() || (world.player().is_some() && !world.in_world()));
+    let standing_to_cast =
+        posture == Some(PostureState::Standing) && super::titanium_memorizing(world);
     let close = reset
         || (seen.open
             && !unseated
             && posture != seen.posture
+            && !standing_to_cast
             && posture != Some(PostureState::Sitting));
     if open && close {
         shown.close(WindowId::Spellbook);
@@ -64,6 +68,70 @@ pub(crate) fn seat(
         session: world.session_id(),
         unseated,
     };
+}
+
+/// Remembers the book's open admission and any close waiting for the local
+/// command queue. A late close keeps its original timestamp.
+#[derive(Default)]
+pub(crate) struct Cadence {
+    opened: Option<u64>,
+    close: Option<Stamp>,
+}
+
+impl Cadence {
+    fn update(
+        &mut self,
+        world: &ClientWorld,
+        open: bool,
+        outbox: &crate::outbox::Outbox,
+        now: std::time::Instant,
+    ) {
+        let titanium = match world.generation() {
+            eq_client_core::GameDialect::Titanium => true,
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+        };
+        let admission = world.session_id().filter(|_| titanium && world.in_world());
+        if self
+            .close
+            .is_some_and(|stamp| Some(stamp.session_id) != admission)
+        {
+            self.close = None;
+        }
+        if !open && let Some(session_id) = admission.filter(|id| Some(*id) == self.opened) {
+            self.close = Some(Stamp {
+                session_id,
+                created: now,
+            });
+        }
+        self.opened = if open { admission } else { None };
+        if let Some(stamp) = self.close {
+            if outbox.tell(
+                world,
+                ClientCommand::Spellbook(stamp.on(SpellbookCommand::Close)),
+            ) {
+                self.close = None;
+            }
+            return;
+        }
+        crate::online::poll_memorization(world, outbox, now);
+    }
+}
+
+/// Transfers the actual book-close edge before the next preparation poll.
+#[allow(clippy::needless_pass_by_value)]
+pub(crate) fn cadence(
+    online: Res<crate::online::OnlineState>,
+    shown: Res<Shown>,
+    outbox: Res<crate::outbox::Outbox>,
+    mut state: Local<Cadence>,
+    clock: crate::real_clock::RealClock,
+) {
+    state.update(
+        online.world(),
+        shown.is_open(WindowId::Spellbook),
+        &outbox,
+        clock.now(),
+    );
 }
 
 /// Sits the player in a session, alive, and standing, ducking or not yet
@@ -142,6 +210,99 @@ mod tests {
 
     fn is_open(app: &App) -> bool {
         app.world().resource::<Shown>().is_open(WindowId::Spellbook)
+    }
+
+    #[test]
+    fn titanium_memorizing_keeps_the_book_open_on_stand_and_closes_before_polling() {
+        use eq_client_core::{BookActionStatus, CastAnswer, MemorizationProgress, stamp::Admitted};
+        let (mut app, receiver) = seated_app();
+        app.add_systems(Update, cadence.after(seat));
+        report(&mut app, PostureState::Sitting);
+        open(&mut app, true);
+        app.update();
+        assert!(receiver.try_recv().is_err());
+        {
+            let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
+            testing::book_action(&mut online, BookActionStatus::Preparing);
+            testing::news(
+                &mut online,
+                [WorldEvent::CastAnswer(Admitted {
+                    session_id: 9,
+                    event: CastAnswer::Memorization {
+                        progress: Some(MemorizationProgress {
+                            gem: 1,
+                            spell_id: 73,
+                            remaining: 69,
+                            approximate: false,
+                        }),
+                    },
+                })],
+            );
+        }
+        report(&mut app, PostureState::Standing);
+        app.update();
+        assert!(is_open(&app));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Poll,
+                ..
+            }))
+        ));
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .dismiss(WindowId::Spellbook);
+        app.update();
+        assert!(!is_open(&app));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::Spellbook(Stamped {
+                stamp: Stamp { session_id: 9, .. },
+                command: SpellbookCommand::Close,
+            }))
+        ));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn titanium_book_close_retries_a_full_local_queue_with_its_original_stamp() {
+        use std::time::{Duration, Instant};
+        let mut online = crate::online::OnlineState::new(true);
+        testing::admit(&mut online, 9, testing::player(7));
+        let (sender, received) = std::sync::mpsc::sync_channel(1);
+        let outbox = crate::outbox::Outbox::new(Some(sender.clone()));
+        let time = Instant::now();
+        sender
+            .send(ClientCommand::Spellbook(
+                Stamp {
+                    session_id: 9,
+                    created: time,
+                }
+                .on(SpellbookCommand::Poll),
+            ))
+            .unwrap();
+        let mut cadence = Cadence::default();
+        cadence.update(online.world(), true, &outbox, time);
+        cadence.update(online.world(), false, &outbox, time);
+        received.try_recv().unwrap();
+        cadence.update(
+            online.world(),
+            false,
+            &outbox,
+            time + Duration::from_millis(25),
+        );
+        assert!(
+            matches!(received.try_recv(), Ok(ClientCommand::Spellbook(Stamped {
+            stamp: Stamp { session_id: 9, created }, command: SpellbookCommand::Close,
+        })) if created == time)
+        );
+        cadence.update(
+            online.world(),
+            false,
+            &outbox,
+            time + Duration::from_millis(50),
+        );
+        assert!(received.try_recv().is_err());
     }
 
     /// The postures the seat sent, in order.

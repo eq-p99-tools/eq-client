@@ -366,7 +366,7 @@ pub(super) fn schedule(app: &mut App) {
                 )
                     .chain(),
             ),
-            (chat::close_groups, windows::input).chain(),
+            (chat::close_groups, windows::input, spellbook::cadence).chain(),
             (
                 crate::camera::toggle_free,
                 crate::camera::turn,
