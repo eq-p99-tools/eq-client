@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 /// A slot drawn from the skin; a bag's slot knows its bag and its place in it.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct SkinSlot {
+    number: InventorySlot,
     in_bag: Option<(InventorySlot, u8)>,
 }
 
@@ -130,14 +131,21 @@ pub(super) fn slot(
         Some(index) if owner == WindowId::Trade && index < 8 => {
             window.spawn((Button, TheirSlot(index), node))
         }
-        _ => window.spawn((
-            Button,
-            SlotButton(number),
-            hotbar::Pickable(hotbar::Source::Item(number)),
-            SkinSlot { in_bag },
-            Outline::new(px(0.0), px(0.0), theme::FOCUS),
-            node,
-        )),
+        _ => {
+            let mut cell = window.spawn((
+                Button,
+                SkinSlot { number, in_bag },
+                Outline::new(px(0.0), px(0.0), theme::FOCUS),
+                node,
+            ));
+            if in_bag.is_none() {
+                cell.insert((
+                    SlotButton(number),
+                    hotbar::Pickable(hotbar::Source::Item(number)),
+                ));
+            }
+            cell
+        }
     };
     cell.with_children(|cell| {
         if let Some(piece) = &slot.background {
@@ -394,18 +402,19 @@ pub(crate) fn toggle_bag(shown: &mut Shown, slot: InventorySlot) {
 
 /// Draws each skinned slot's item when the inventory changes or a slot is
 /// drawn: its icon (or its initials without one) and its stack's count. A
-/// bag's slots beyond its size are hidden, and its window shows its name and
+/// bag's extra slots are tinted, and its window shows its name and
 /// picture.
 #[allow(clippy::needless_pass_by_value, clippy::type_complexity)] // Bevy system parameters.
 pub(crate) fn contents(
     mut commands: Commands,
-    (online, messages): (
+    (online, messages, options): (
         Res<crate::online::OnlineState>,
         Option<Res<crate::hud::messages::Messages>>,
+        Res<crate::options::OptionsState>,
     ),
     mut art: Art,
-    (mut last, added): (Local<Option<u64>>, Query<(), Added<SkinSlot>>),
-    mut slots: Query<(Entity, &SlotButton, &SkinSlot, &mut Node, Option<&Children>)>,
+    (mut last, added): (Local<Option<(u64, [u8; 3])>>, Query<(), Added<SkinSlot>>),
+    slots: Query<(Entity, &SkinSlot, &Node, Option<&Children>)>,
     old: Query<(), With<Content>>,
     (mut names, mut icons): (
         Query<(&BagPart, &mut Text)>,
@@ -413,26 +422,47 @@ pub(crate) fn contents(
     ),
 ) {
     let inventory = online.world().inventory();
-    let revision = inventory.revision();
+    let revision = (inventory.revision(), options.options.bag_warning_color);
     if *last == Some(revision) && added.is_empty() {
         return;
     }
     *last = Some(revision);
     let items = inventory.items();
-    for (cell, button, skin, mut node, children) in &mut slots {
+    for (cell, skin, node, children) in &slots {
         for child in children.into_iter().flatten() {
             if old.contains(*child) {
                 commands.entity(*child).despawn();
             }
         }
-        let fits = skin
-            .in_bag
-            .is_none_or(|(bag, index)| items.get(&bag).is_some_and(|bag| index < bag.bag_slots));
-        let display = if fits { Display::Flex } else { Display::None };
-        if node.display != display {
-            node.display = display;
+        if let Some((bag, index)) = skin.in_bag {
+            let number = skin.number;
+            if items.get(&bag).is_some_and(|bag| index < bag.bag_slots) {
+                commands.entity(cell).insert((
+                    SlotButton(number),
+                    hotbar::Pickable(hotbar::Source::Item(number)),
+                ));
+            } else {
+                commands
+                    .entity(cell)
+                    .remove::<(SlotButton, hotbar::Pickable)>()
+                    .insert(crate::tooltip::Tooltip(
+                        crate::inventory::colors::EXTRA_SLOT_HELP.into(),
+                    ))
+                    .with_child((
+                        Content,
+                        bevy::ui::FocusPolicy::Pass,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: percent(100),
+                            height: percent(100),
+                            ..default()
+                        },
+                        crate::inventory::colors::warning_tint(options.options.bag_warning_color),
+                    ));
+                continue;
+            }
         }
-        draw(&mut commands, &mut art, cell, &node, items.get(&button.0));
+        draw(&mut commands, &mut art, cell, node, items.get(&skin.number));
     }
     let container = online.world().container();
     for (part, mut text) in &mut names {
@@ -833,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bags_slots_beyond_its_size_are_hidden_and_items_are_named() {
+    fn extra_bag_slots_show_the_warning_color_and_have_no_item_actions() {
         let mut app = app();
         // The backpack holds eight; the window has places for ten.
         let bag = InventorySlot(22);
@@ -845,6 +875,7 @@ mod tests {
                         Button,
                         SlotButton(bag.child(index).unwrap()),
                         SkinSlot {
+                            number: bag.child(index).unwrap(),
                             in_bag: Some((bag, index)),
                         },
                         at(0.0, 0.0, 40.0, 40.0),
@@ -857,7 +888,10 @@ mod tests {
             .spawn((
                 Button,
                 SlotButton(InventorySlot(13)),
-                SkinSlot { in_bag: None },
+                SkinSlot {
+                    number: InventorySlot(13),
+                    in_bag: None,
+                },
                 at(0.0, 0.0, 40.0, 40.0),
             ))
             .id();
@@ -867,7 +901,29 @@ mod tests {
             .iter()
             .map(|slot| app.world().get::<Node>(*slot).unwrap().display != Display::None)
             .collect();
-        assert_eq!(shown, [true, true, false, false]);
+        assert_eq!(shown, [true; 4]);
+        let usable = |app: &App, slot| app.world().get::<SlotButton>(slot).is_some();
+        assert_eq!(
+            slots.iter().map(|s| usable(&app, *s)).collect::<Vec<_>>(),
+            [true, true, false, false]
+        );
+        for color in [[255, 0, 0], [12, 34, 56]] {
+            app.world_mut()
+                .resource_mut::<crate::options::OptionsState>()
+                .options
+                .bag_warning_color = color;
+            app.update();
+            for &slot in &slots[2..] {
+                assert!(app.world().get::<hotbar::Pickable>(slot).is_none());
+                let children = app.world().get::<Children>(slot).unwrap();
+                assert!(
+                    children
+                        .iter()
+                        .any(|c| app.world().get::<BackgroundColor>(c)
+                            == Some(&crate::inventory::colors::warning_tint(color)))
+                );
+            }
+        }
         assert_eq!(
             app.world().get::<crate::tooltip::Tooltip>(sword).unwrap().0,
             "Preview sword"

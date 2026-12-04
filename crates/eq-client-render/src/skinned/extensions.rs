@@ -300,7 +300,7 @@ fn annotate(pieces: &mut Vec<Piece>) {
                 (controls::UI_SCALE_SLIDER, s.area, None, None, false)
             }
             Element::Label(l)
-                if super::color_picker::COMBAT_COLORS
+                if super::color_picker::CLIENT_COLORS
                     .iter()
                     .any(|(id, ..)| *id == name) =>
             {
@@ -372,7 +372,7 @@ pub(super) fn options_pages(
     {
         let start = bottom(p) + 6.0;
         for (id, elem) in &color_page.pieces {
-            if super::color_picker::COMBAT_COLORS
+            if super::color_picker::CLIENT_COLORS
                 .iter()
                 .any(|(key, ..)| id.contains(key))
                 && let Element::Label(label) = elem
@@ -446,7 +446,7 @@ mod tests {
                     && matches!(e,Element::Label(l) if l.color==Some([255,92,92])))
         );
         let qol = pages.last().unwrap();
-        for (key, ..) in super::super::color_picker::COMBAT_COLORS {
+        for (key, ..) in super::super::color_picker::CLIENT_COLORS {
             assert!(contains(std::slice::from_ref(qol), key));
         }
         assert!(!pages.iter().any(|p| p.title.as_deref() == Some("Colors")));

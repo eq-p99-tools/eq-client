@@ -14,24 +14,29 @@ use bevy::{
 };
 use eq_client_core::options::{Level, Options};
 
-pub(super) const COMBAT_COLORS: [(&str, &str, [Level; 3]); 2] = [
+pub(super) const CLIENT_COLORS: [(&str, &str, Binding); 3] = [
     (
         "EQC_CombatOutgoingPicker",
         "Other damage",
-        [
+        Binding::Combat([
             Level::CombatTextOutgoingRed,
             Level::CombatTextOutgoingGreen,
             Level::CombatTextOutgoingBlue,
-        ],
+        ]),
     ),
     (
         "EQC_CombatIncomingPicker",
         "Damage to you",
-        [
+        Binding::Combat([
             Level::CombatTextIncomingRed,
             Level::CombatTextIncomingGreen,
             Level::CombatTextIncomingBlue,
-        ],
+        ]),
+    ),
+    (
+        "EQC_BagWarningColor",
+        "Extra bag slots",
+        Binding::BagWarning,
     ),
 ];
 
@@ -43,6 +48,7 @@ pub(crate) use popup::{manage, show_swatches};
 pub(crate) enum Binding {
     Combat([Level; 3]),
     Chat(u8),
+    BagWarning,
 }
 
 pub(super) fn binding(name: &str) -> Option<Binding> {
@@ -51,15 +57,19 @@ pub(super) fn binding(name: &str) -> Option<Binding> {
         return (kind > 0 && usize::from(kind) < eq_client_core::options::USER_COLOR_KINDS)
             .then_some(Binding::Chat(kind));
     }
-    COMBAT_COLORS
+    CLIENT_COLORS
         .iter()
         .find(|(id, ..)| *id == name)
-        .map(|(_, _, levels)| Binding::Combat(*levels))
+        .map(|(_, _, binding)| *binding)
 }
 
 impl Binding {
     fn read(self, options: &Options, look: Option<&crate::chat::ChatLook>) -> Srgba {
         match self {
+            Self::BagWarning => {
+                let [r, g, b] = options.bag_warning_color;
+                Srgba::rgb_u8(r, g, b)
+            }
             Self::Combat(levels) => color(levels.map(|level| options.level(level))),
             Self::Chat(kind) => {
                 let [r, g, b] = options.user_colors[usize::from(kind)]
@@ -72,6 +82,10 @@ impl Binding {
 
     fn write(self, options: &mut Options, rgb: Srgba) {
         match self {
+            Self::BagWarning => {
+                let [r, g, b, _] = rgb.to_u8_array();
+                options.bag_warning_color = [r, g, b];
+            }
             Self::Combat(levels) => {
                 for (level, fraction) in levels.into_iter().zip([rgb.red, rgb.green, rgb.blue]) {
                     options.set_level(level, level.at(fraction));
