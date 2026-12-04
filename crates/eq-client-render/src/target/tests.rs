@@ -41,6 +41,84 @@ fn named_corpses_accept_either_possessive_spelling() {
     assert_eq!(nearest_named(&eligible, &online, "Distant's corpse"), None);
 }
 
+/// Submit a name as the chat line and script slash step do, then run the target
+/// system so the test observes the command actually sent and the local choice.
+fn type_target(app: &mut App, query: &str) {
+    use crate::chat::{ChatState, submit_typed_line};
+    use bevy::ecs::system::SystemState;
+
+    let mut input: SystemState<(ResMut<ChatState>, ResMut<OnlineState>, Res<Outbox>)> =
+        SystemState::new(app.world_mut());
+    let (mut chat, mut online, outbox) = input.get_mut(app.world_mut());
+    submit_typed_line(
+        &format!("/target {query}"),
+        &mut chat,
+        &mut online,
+        &outbox,
+        &eq_client_core::qol::Settings::default(),
+    )
+    .unwrap();
+    app.update();
+}
+
+#[test]
+fn corpse_name_selection_observes_the_zone_range_before_matching_either_spelling() {
+    use crate::online::testing;
+
+    for (name, x, expected) in [
+        ("Example's corpse", 400., Some(8)),
+        ("Example`s corpse", 2399., Some(8)),
+        ("Example's corpse", 2400., Some(8)),
+        ("Example`s corpse", 2400., Some(8)),
+        ("Example's corpse", 2401., None),
+        ("Example`s corpse", 2401., None),
+        ("a bat's corpse", 2401., Some(9)),
+    ] {
+        let (mut app, commands, ..) = target_app();
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            testing::enter(&mut online, 1, testing::player(7), Some(2400.));
+            let mut own = testing::pet(8, 0);
+            own.kind = SpawnKind::NpcCorpse;
+            own.name = "Example`s_corpse00".into();
+            own.position.x = x;
+            let mut other = testing::pet(9, 0);
+            other.kind = SpawnKind::NpcCorpse;
+            other.name = "a_bat's_corpse01".into();
+            other.position.x = 5.;
+            testing::spawns(&mut online, vec![own, other]);
+            // A miss must actually clear an existing, different selection.
+            online.select_target(Some(7));
+        }
+        type_target(&mut app, name);
+        let ClientCommand::Target(Stamped {
+            command: TargetCommand::Select { spawn_id, .. },
+            ..
+        }) = commands.try_recv().unwrap()
+        else {
+            panic!("expected a target selection for {name} at {x}");
+        };
+        assert_eq!(spawn_id, expected, "{name} at {x}");
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected,
+            expected
+        );
+        assert!(commands.try_recv().is_err());
+        assert_eq!(
+            app.world()
+                .resource::<crate::chat::ChatState>()
+                .history
+                .lines(eq_client_core::chat::ChatTab::All)
+                .len(),
+            0
+        );
+    }
+}
+
 #[test]
 fn named_targets_accept_the_shown_or_full_server_name() {
     let mut online = OnlineState::new(false);
