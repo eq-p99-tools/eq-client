@@ -124,7 +124,7 @@ fn changing_the_setting_or_session_changes_the_players_solid_floor_immediately()
             .resource_mut::<OptionsState>()
             .options
             .qol
-            .set(Fix::WalkThroughObjects, on)
+            .set(Fix::WalkThroughObjects, on);
     };
     assert!((height(&mut app) - 4.0).abs() < 0.01);
     enable(&mut app, true);
