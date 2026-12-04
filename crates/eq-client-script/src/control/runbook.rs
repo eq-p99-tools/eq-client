@@ -268,19 +268,30 @@ fn object<'a>(
 }
 
 fn item_id(value: Option<&Value>) -> Result<String, &'static str> {
-    identifier(value, MAX_ID_BYTES)
+    value
+        .and_then(Value::as_str)
+        .filter(|text| valid_item_id(text))
+        .map(str::to_owned)
         .ok_or("Runbook item ID must be 1–48 ASCII letters, digits, hyphens or underscores")
+}
+
+/// Whether a script or producer can name a checklist item with this key.
+#[must_use]
+pub fn valid_item_id(text: &str) -> bool {
+    valid_identifier(text, MAX_ID_BYTES)
+}
+
+fn valid_identifier(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn identifier(value: Option<&Value>, max: usize) -> Option<String> {
     value
         .and_then(Value::as_str)
-        .filter(|text| {
-            (1..=max).contains(&text.len())
-                && text
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
+        .filter(|text| valid_identifier(text, max))
         .map(str::to_owned)
 }
 
@@ -415,7 +426,7 @@ impl Run {
             .iter()
             .find(|r| r.item.id == item)
             .ok_or("unknown_runbook_item")?;
-        if self.marks.len() >= 256 {
+        if self.marks.len() >= MAX_ITEMS {
             return Err("runbook_marks_full");
         }
         self.marks.push((row.item.id.clone(), admission));

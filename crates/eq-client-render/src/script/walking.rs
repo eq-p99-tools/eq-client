@@ -267,9 +267,14 @@ pub(super) fn prepare(
         }
     ) {
         let tolerance = range.min(eq_client_core::movement::MAX_GROUNDED_STEP);
-        if world.ground(goal, tolerance, tolerance).is_none()
-            && !world.in_swimmable_water(goal, body.height)
-        {
+        let water_goal = matches!(
+            step,
+            Step::WalkPlace {
+                destination: PlaceDestination::Coordinates(_),
+                ..
+            }
+        ) && world.in_swimmable_water(goal, body.height);
+        if world.ground(goal, tolerance, tolerance).is_none() && !water_goal {
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }

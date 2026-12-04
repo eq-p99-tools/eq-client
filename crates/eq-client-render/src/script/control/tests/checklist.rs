@@ -161,6 +161,14 @@ fn maximum_checklist_can_share_status_with_full_executor_history() {
         run.record(u64::MAX - 64 + id, &update, Some(u64::MAX))
             .unwrap();
     }
+    for id in 0..64 {
+        run.mark(1, &format!("{id:048}"), Some(u64::MAX)).unwrap();
+    }
+    assert_eq!(
+        run.mark(1, &format!("{:048}", 0), Some(1)),
+        Err("runbook_marks_full")
+    );
+    assert!(serde_json::to_vec(&json!({"version":1,"instance":"synthetic","request_id":u64::MAX,"admission_id":u64::MAX,"runbook":run.json()})).unwrap().len() <= 64*1024);
     bridge.runbook = Some(run);
     let snapshot = bridge.snapshot();
     assert!(snapshot.len() > 128 * 1024);
@@ -885,4 +893,24 @@ fn has_text(app: &mut App, expected: &str) -> bool {
         .query::<&Text>()
         .iter(world)
         .any(|text| text.0 == expected)
+}
+
+#[test]
+fn script_mark_589_reaches_the_active_runbook_through_the_normal_driver() {
+    let mut app = app();
+    assert_eq!(request(&mut app, 1, begin()).outcome, "accepted");
+    assert_eq!(
+        start(&mut app, 2, "runbook_mark(1,\"first\")\n").outcome,
+        "accepted"
+    );
+    for ms in 1..8 {
+        frame(&mut app, ms);
+    }
+    let snapshot = status(&app);
+    assert_eq!(snapshot["runbook"]["health"]["pending"], 2);
+    assert_eq!(snapshot["runbook"]["script_marks"][0]["item_id"], "first");
+    assert_eq!(
+        snapshot["runbook"]["items"][0]["report_request_id"],
+        Value::Null
+    );
 }

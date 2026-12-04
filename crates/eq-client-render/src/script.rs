@@ -1407,7 +1407,14 @@ pub(super) fn guard_scope(
     let reason = scope_error.clone().or_else(|| {
         script
             .guards
-            .refusal(&online, real.now())
+            .refusal(
+                &online,
+                real.now(),
+                script
+                    .crossing
+                    .as_ref()
+                    .is_some_and(|crossing| crossing.transferring(&online)),
+            )
             .map(str::to_owned)
     });
     let changing = script
@@ -1436,7 +1443,7 @@ pub(super) fn guard_scope(
         script.release(&mut keys, &mut mouse);
         script.clear_world_step();
         if let Some(crossing) = &mut script.crossing {
-            crossing.waiting = true;
+            crossing.release_source();
         }
     }
     if let Some(authored) = &keys.authored {
@@ -1641,11 +1648,38 @@ pub(super) fn drive(
         script.retire(&mut commands);
         return;
     }
-    if let Some(reason) = script.guards.refusal(&online, real.now()) {
+    if let Some(reason) = script.guards.refusal(
+        &online,
+        real.now(),
+        script
+            .crossing
+            .as_ref()
+            .is_some_and(|crossing| crossing.transferring(&online)),
+    ) {
         script.cancel_press(&mut buttons, &mut commands);
         script.stop(&mut keys, &mut mouse, reason);
         script.retire(&mut commands);
         return;
+    }
+    if !matches!(script.mode, RunMode::Paused(_)) {
+        if script.started.is_none() {
+            script.relocation_seen = online
+                .world()
+                .last_same_zone_relocation()
+                .map(|(revision, relocation)| (relocation.session_id, revision));
+        }
+        let started = *script.started.get_or_insert(now);
+        script.progress.elapsed = now.saturating_sub(started);
+        if script
+            .length
+            .runtime()
+            .is_some_and(|runtime| now.saturating_sub(started) > runtime)
+        {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.stop(&mut keys, &mut mouse, "maximum runtime reached");
+            script.retire(&mut commands);
+            return;
+        }
     }
     if let Some(crossing) = &script.crossing {
         if now >= crossing.deadline {
@@ -1661,7 +1695,7 @@ pub(super) fn drive(
                 script.release(&mut keys, &mut mouse);
                 script.clear_world_step();
                 if let Some(crossing) = &mut script.crossing {
-                    crossing.waiting = true;
+                    crossing.release_source();
                 }
                 if let safeguards::Stage::Destination(scope) = stage
                     && let Some(player) = online.world().player()
@@ -1709,24 +1743,6 @@ pub(super) fn drive(
         // with `searching` false, it was the frame that took the result.
         let search_frame = script.search_frames.map(|frames| frames.count);
         info!(ms, walking, searching, ?search_frame, "Script slow frame");
-    }
-    if script.started.is_none() {
-        script.relocation_seen = online
-            .world()
-            .last_same_zone_relocation()
-            .map(|(revision, relocation)| (relocation.session_id, revision));
-    }
-    let started = *script.started.get_or_insert(now);
-    script.progress.elapsed = now.saturating_sub(started);
-    if script
-        .length
-        .runtime()
-        .is_some_and(|runtime| now.saturating_sub(started) > runtime)
-    {
-        script.cancel_press(&mut buttons, &mut commands);
-        script.stop(&mut keys, &mut mouse, "maximum runtime reached");
-        script.retire(&mut commands);
-        return;
     }
     // A finished run only releases its own input. A native button may remain held.
     if script.current.is_none() && script.follow.is_none() && script.exhausted() {
@@ -2903,6 +2919,7 @@ pub(super) fn drive(
                 script.cancel_press(&mut buttons, &mut commands);
                 script.release(&mut keys, &mut mouse);
                 script.clear_world_step();
+                script.progress.expected_world = Some(crossing.source.clone());
                 script.crossing = Some(crossing);
                 let Some((reference, range)) = exit else {
                     return;

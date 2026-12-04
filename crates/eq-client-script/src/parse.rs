@@ -886,13 +886,15 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             ["popup"] => AbortGuard::Popup,
             _ => return Err("expected hp_below, height_rise, disconnect or popup".into()),
         }),
-        ("runbook_mark", [id, item]) => Step::RunbookMark(
-            id.parse::<u64>()
-                .ok()
-                .filter(|n| *n != 0)
-                .ok_or("expected a positive runbook ID")?,
-            item.to_string(),
-        ),
+        ("runbook_mark", [id, item]) if crate::control::runbook::valid_item_id(item) => {
+            Step::RunbookMark(
+                id.parse::<u64>()
+                    .ok()
+                    .filter(|n| *n != 0)
+                    .ok_or("expected a positive runbook ID")?,
+                item.to_string(),
+            )
+        }
         ("wait_zone", [zone]) => Step::WaitZone(zone.to_ascii_lowercase()),
         ("wait_relocation", [duration]) => Step::WaitRelocation(millis(duration, MAX_WAIT)?),
         ("wait_dead", [duration]) => Step::WaitDead(millis(duration, MAX_WAIT)?),

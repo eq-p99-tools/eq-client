@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 /// A source exit is the only step permitted to move during this operation.
 pub(super) struct Crossing {
-    source: ExpectedWorld,
+    pub(super) source: ExpectedWorld,
     destination: String,
+    player: String,
     connection: u64,
     pub(super) deadline: Duration,
     pub(super) waiting: bool,
+    departed: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -26,27 +28,63 @@ impl Crossing {
         deadline: Duration,
         waiting: bool,
     ) -> Result<Self, &'static str> {
-        let source = scope::current(online)
-            .filter(|_| online.world().player().is_some())
+        let player = online
+            .world()
+            .player()
             .ok_or("cross_zone needs an admitted player")?;
+        let source = scope::current(online).ok_or("cross_zone needs an admitted player")?;
         if source.zone.eq_ignore_ascii_case(destination) {
             return Err("cross_zone needs a destination different from the source zone");
         }
         Ok(Self {
             source,
             destination: destination.to_owned(),
+            player: player.name.clone(),
             connection: online.connection_revision,
             deadline,
             waiting,
+            departed: false,
         })
+    }
+
+    pub(super) const fn release_source(&mut self) {
+        self.waiting = true;
+        self.departed = true;
+    }
+
+    /// A server's offered handoff or a newly entering destination is expected.
+    pub(super) fn transferring(&self, online: &OnlineState) -> bool {
+        online.world().pending_transfer().is_some()
+            || self.departed
+            || online
+                .world()
+                .session_id()
+                .is_some_and(|id| id != self.source.admission_id)
     }
 
     pub(super) fn stage(&self, online: &OnlineState) -> Result<Stage, &'static str> {
         if online.connection_revision != self.connection || online.world().ended() {
             return Err("cross_zone lost its original connection");
         }
+        if online.world().characters().is_some()
+            || online.world().session_id().is_none()
+            || online.world().is_dead()
+            || online
+                .world()
+                .pending_transfer()
+                .is_some_and(|offer| offer.to_bind)
+            || online
+                .world()
+                .player()
+                .is_some_and(|player| !player.name.eq_ignore_ascii_case(&self.player))
+        {
+            return Err("cross_zone lost its original character");
+        }
         match scope::current(online) {
             None => Ok(Stage::Transfer),
+            Some(world) if world == self.source && self.departed => {
+                Err("cross_zone returned to the source admission")
+            }
             Some(world) if world == self.source => Ok(Stage::Source),
             Some(world)
                 if world.admission_id != self.source.admission_id
@@ -91,7 +129,7 @@ impl Guards {
             AbortGuard::Disconnect => self.connection = Some(online.connection_revision),
             AbortGuard::Popup => self.popup = true,
         }
-        self.refusal(online, now).map_or(Ok(()), Err)
+        self.refusal(online, now, false).map_or(Ok(()), Err)
     }
 
     pub(super) fn arrived(&mut self, scope: &ExpectedWorld, height: f32) {
@@ -101,12 +139,18 @@ impl Guards {
         }
     }
 
-    pub(super) fn refusal(&self, online: &OnlineState, now: Instant) -> Option<&'static str> {
+    pub(super) fn refusal(
+        &self,
+        online: &OnlineState,
+        now: Instant,
+        crossing: bool,
+    ) -> Option<&'static str> {
         let world = online.world();
-        if self
-            .connection
-            .is_some_and(|connection| connection != online.connection_revision || world.ended())
-        {
+        if self.connection.is_some_and(|connection| {
+            connection != online.connection_revision
+                || world.ended()
+                || (!world.connected() && !crossing && world.pending_transfer().is_none())
+        }) {
             return Some("abort_if: disconnected");
         }
         if self.popup && world.popup(now).is_some() {

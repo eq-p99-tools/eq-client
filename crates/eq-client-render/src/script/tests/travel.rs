@@ -3,7 +3,7 @@ use super::{background, frame_at};
 use crate::online::{OnlineState, testing};
 use crate::script::{InputMode, Phase, Program, RunStatus, Script};
 use bevy::prelude::*;
-use eq_client_core::WorldEvent;
+use eq_client_core::{WorldEvent, WorldPosition, ZoneOffer};
 use std::path::Path;
 
 fn enter(app: &mut App, admission: u64, zone: &str) {
@@ -35,7 +35,9 @@ fn start(source: &str) -> App {
 
 #[test]
 fn crossing_589_releases_a_latched_key_and_binds_only_the_new_destination() {
-    let mut app = start("key_down(\"w\")\ncross_zone(\"qeynos2\", 1000)\nwait(1000)\n");
+    let mut app = start(
+        "abort_if(\"disconnect\")\nkey_down(\"w\")\ncross_zone(\"qeynos2\", 1000)\nwait(1000)\n",
+    );
     for ms in 0..10 {
         frame_at(&mut app, ms);
     }
@@ -48,6 +50,17 @@ fn crossing_589_releases_a_latched_key_and_binds_only_the_new_destination() {
             .pressed(KeyCode::KeyW)
     );
     let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [WorldEvent::ZoneTransfer(ZoneOffer {
+            zone_id: 2,
+            instance_id: 0,
+            position: WorldPosition::default(),
+            reason: 0,
+            to_bind: false,
+            solicited: true,
+        })],
+    );
     testing::connect(&mut online, false);
     frame_at(&mut app, 12);
     assert!(app.world().resource::<Script>().crossing.is_some());
@@ -152,7 +165,7 @@ fn guards_589_abort_a_held_action_on_observed_hp_height_popup_or_disconnect() {
                     },
                 })],
             ),
-            _ => online.connection_revision += 1,
+            _ => testing::connect(&mut online, false),
         }
         for ms in 11..16 {
             frame_at(&mut app, ms);

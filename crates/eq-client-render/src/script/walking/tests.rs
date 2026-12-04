@@ -655,3 +655,69 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
         assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0)).is_err());
     }
 }
+
+#[test]
+fn crossing_589_drops_an_active_exit_walk_at_transfer_and_never_replays_it() {
+    let mut app = exit_app(PlaceDestination::ExitReference(3), true);
+    let program = crate::script::Program::parse(
+        "cross_zone(\"otherzone\",3,1,20000)\nwait(2000)\n",
+        std::path::Path::new("."),
+    )
+    .unwrap();
+    app.insert_resource(
+        Script::from_program(program)
+            .offline_preview(true)
+            .input_mode(InputMode::Background),
+    );
+    finish_lookup(&mut app, false);
+    let admission = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .session_id()
+        .unwrap();
+    let ms = u64::try_from(app.world().resource::<Time<Real>>().elapsed().as_millis()).unwrap() + 1;
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [eq_client_core::WorldEvent::ZoneTransfer(
+            eq_client_core::ZoneOffer {
+                zone_id: 12,
+                instance_id: 0,
+                position: WorldPosition::default(),
+                reason: 0,
+                to_bind: false,
+                solicited: true,
+            },
+        )],
+    );
+    frame_at(&mut app, ms);
+    let script = app.world().resource::<Script>();
+    assert!(script.route.is_none() && script.place.is_none() && script.current.is_none());
+    assert!(!script.acts.contains(&FORWARD));
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    testing::news(
+        &mut online,
+        [eq_client_core::WorldEvent::Entered {
+            capabilities: Vec::new(),
+            choices: Vec::new(),
+            session_id: admission + 1,
+            zone: "otherzone".into(),
+            player: Box::new(testing::player(7)),
+            far_clip: None,
+            spell_landing_flag: None,
+            zone_id: 12,
+        }],
+    );
+    testing::connect(&mut online, true);
+    for i in 1..5 {
+        frame_at(&mut app, ms + i);
+    }
+    let script = app.world().resource::<Script>();
+    assert_eq!(
+        script.progress.expected_world.as_ref().unwrap().zone,
+        "otherzone"
+    );
+    assert!(!script.acts.contains(&FORWARD));
+    assert!(matches!(script.current, Some((Step::Wait(_), _))));
+}
