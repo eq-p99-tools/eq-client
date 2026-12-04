@@ -108,9 +108,9 @@ pub fn nearby_with_invisible<'a>(
         .collect()
 }
 
-/// A spawn's name as the official client shows it: the server's unique
-/// numeric suffix dropped, underscores read as spaces and a leading NPC
-/// marker removed. A literal or internal `#` is preserved.
+/// A spawn's name for labels and messages. Hide the numeric spawn suffix
+/// and one leading NPC marker, and show underscores as spaces. A literal
+/// or internal `#` is preserved.
 #[must_use]
 pub fn display_name(raw: &str) -> String {
     let name = raw
