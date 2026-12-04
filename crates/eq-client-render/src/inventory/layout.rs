@@ -166,9 +166,7 @@ fn carried(parent: &mut ChildSpawnerCommands, view: View<'_>, tab: Tab, art: &mu
         if slot.parent().is_some() {
             continue;
         }
-        let children: Vec<_> = (0..item.bag_slots)
-            .filter_map(|index| slot.child(index))
-            .collect();
+        let children: Vec<_> = (0..10).filter_map(|index| slot.child(index)).collect();
         remaining.retain(|other| *other != *slot && !children.contains(other));
         parent
             .spawn((
@@ -318,82 +316,98 @@ fn square(
     view: View<'_>,
     art: &mut Art<'_>,
 ) {
-    let item = view.inventory.items().get(&slot);
-    parent
-        .spawn((
-            Button,
-            SlotButton(slot),
-            crate::hud::hotbar::Pickable(crate::hud::hotbar::Source::Item(slot)),
-            crate::outbox::Needs::Capability(eq_client_core::Capability::Inventory),
-            Node {
-                width: px(CELL),
-                height: px(CELL),
-                flex_shrink: 0.0,
-                border: UiRect::all(px(1)),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(theme::WELL),
-            BorderColor::all(if item.is_some() {
-                theme::EDGE_HELD
-            } else {
-                theme::EDGE
-            }),
-        ))
-        .with_children(|cell| {
-            if let Some(item) = item {
-                if let Some(icon) = item.details.icon.and_then(|icon| art.item(icon)) {
-                    cell.spawn((
-                        icon,
-                        Node {
-                            width: px(CELL - 2.0),
-                            height: px(CELL - 2.0),
-                            ..default()
-                        },
-                    ));
-                } else {
-                    let initials: String = item
-                        .details
-                        .name
-                        .split_whitespace()
-                        .filter_map(|w| w.chars().next())
-                        .take(2)
-                        .collect();
-                    theme::label(cell, &initials, Size::Label);
-                }
-                if let Some(count) = item.stack_count {
-                    let mut quantity = cell.spawn((
-                        Text::new(count.to_string()),
-                        theme::font(Size::Body),
-                        TextColor(theme::INK_BRIGHT),
-                        BackgroundColor(theme::SCRIM),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            right: px(1),
-                            bottom: px(0),
-                            padding: UiRect::axes(px(4), px(2)),
-                            ..default()
-                        },
-                    ));
-                    if count > 1 && slot != InventorySlot::CURSOR {
-                        quantity.insert((Button, super::SplitStack(slot)));
-                    }
-                }
-            } else if !view.inventory.received() || view.inventory.stale() {
-                theme::label(cell, "?", Size::Label);
-            } else if let Some(caption) = usize::try_from(slot.0)
-                .ok()
-                .and_then(|index| EQUIPMENT_CAPTIONS.get(index))
-            {
+    let items = view.inventory.items();
+    let extra = slot
+        .parent()
+        .is_some_and(|(root, index)| items.get(&root).is_some_and(|bag| index >= bag.bag_slots));
+    let item = items.get(&slot);
+    let mut square = parent.spawn((
+        Node {
+            width: px(CELL),
+            height: px(CELL),
+            flex_shrink: 0.0,
+            border: UiRect::all(px(1)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        if extra {
+            super::colors::warning_tint(view.warning_color)
+        } else {
+            BackgroundColor(theme::WELL)
+        },
+        BorderColor::all(if item.is_some() {
+            theme::EDGE_HELD
+        } else {
+            theme::EDGE
+        }),
+    ));
+    // A place past the bag's size is tinted but works like the rest: the
+    // network rules say whether the server takes it (`bag_places`).
+    square.insert((
+        Button,
+        SlotButton(slot),
+        crate::hud::hotbar::Pickable(crate::hud::hotbar::Source::Item(slot)),
+        crate::outbox::Needs::Capability(eq_client_core::Capability::Inventory),
+    ));
+    if extra && item.is_none() {
+        square.insert(crate::tooltip::Tooltip(
+            super::colors::EXTRA_SLOT_HELP.into(),
+        ));
+    }
+    square.with_children(|cell| {
+        if let Some(item) = item {
+            if let Some(icon) = item.details.icon.and_then(|icon| art.item(icon)) {
                 cell.spawn((
-                    Text::new(*caption),
-                    theme::font(Size::Caption),
-                    TextColor(theme::INK_DIM),
-                    TextLayout::justify(Justify::Center),
+                    icon,
+                    Node {
+                        width: px(CELL - 2.0),
+                        height: px(CELL - 2.0),
+                        ..default()
+                    },
                 ));
+            } else {
+                let initials: String = item
+                    .details
+                    .name
+                    .split_whitespace()
+                    .filter_map(|w| w.chars().next())
+                    .take(2)
+                    .collect();
+                theme::label(cell, &initials, Size::Label);
             }
-        });
+            if let Some(count) = item.stack_count {
+                let mut quantity = cell.spawn((
+                    Text::new(count.to_string()),
+                    theme::font(Size::Body),
+                    TextColor(theme::INK_BRIGHT),
+                    BackgroundColor(theme::SCRIM),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: px(1),
+                        bottom: px(0),
+                        padding: UiRect::axes(px(4), px(2)),
+                        ..default()
+                    },
+                ));
+                if count > 1 && slot != InventorySlot::CURSOR {
+                    quantity.insert((Button, super::SplitStack(slot)));
+                }
+            }
+        } else if !view.inventory.received() || view.inventory.stale() {
+            theme::label(cell, "?", Size::Label);
+        } else if let Some(caption) = usize::try_from(slot.0)
+            .ok()
+            .and_then(|index| EQUIPMENT_CAPTIONS.get(index))
+        {
+            cell.spawn((
+                Text::new(*caption),
+                theme::font(Size::Caption),
+                TextColor(theme::INK_DIM),
+                TextLayout::justify(Justify::Center),
+            ));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -417,6 +431,7 @@ mod tests {
                     let view = View {
                         state: &state,
                         inventory: online.world().inventory(),
+                        warning_color: [255, 0, 0],
                     };
                     commands.spawn(Node::default()).with_children(|parent| {
                         contents(
@@ -537,6 +552,24 @@ mod tests {
             .iter(world)
             .map(|button| button.0)
             .collect();
+        // Extra places are tinted and usable like the rest.
+        assert!(slots.contains(&InventorySlot(259)));
+        assert!(
+            world
+                .query::<(
+                    &crate::tooltip::Tooltip,
+                    &BackgroundColor,
+                    Option<&SlotButton>
+                )>()
+                .iter(world)
+                .filter(
+                    |(tip, bg, action)| tip.0 == super::super::colors::EXTRA_SLOT_HELP
+                        && **bg == super::super::colors::warning_tint([255, 0, 0])
+                        && action.is_some()
+                )
+                .count()
+                >= 2
+        );
         for slot in [0, 13, 22, 29, 30, 251, 254, 2000, 2007] {
             assert_eq!(
                 slots

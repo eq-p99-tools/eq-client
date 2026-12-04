@@ -888,6 +888,8 @@ pub struct Options {
     /// them as `User_<kind>_Red`, `_Green` and `_Blue` in `[TextColors]` of
     /// `eqclient.ini` (read R49-22c, 0x46b1b2), this client per character.
     pub user_colors: [Option<[u8; 3]>; USER_COLOR_KINDS],
+    /// Background tint for bag cells beyond the received capacity.
+    pub bag_warning_color: [u8; 3],
     /// Opacity of spell particles, in percent.
     pub spell_particle_opacity: u16,
     /// Environment particle opacity.
@@ -1002,6 +1004,7 @@ impl Default for Options {
             chat_font_size: None,
             mouse_pointer_speed: None,
             user_colors: [None; USER_COLOR_KINDS],
+            bag_warning_color: [255, 0, 0],
             spell_particle_opacity: 100,
             environment_particle_opacity: 100,
             actor_particle_opacity: 100,
@@ -1422,6 +1425,13 @@ impl Options {
             if let Some(speed) = value.parse::<f64>().ok().filter(|speed| speed.is_finite()) {
                 self.mouse_pointer_speed = Some(speed);
             }
+        } else if key == "bag_warning_color" {
+            let mut parts = value.split_whitespace().map(str::parse::<u8>);
+            if let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b)), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+            {
+                self.bag_warning_color = [r, g, b];
+            }
         } else if let Some(kind) = key.strip_prefix(USER_COLOR) {
             let rgb: Vec<u8> = value
                 .split_whitespace()
@@ -1501,6 +1511,8 @@ impl Options {
         if let Some(speed) = self.mouse_pointer_speed {
             let _ = writeln!(text, "{MOUSE_POINTER_SPEED} = {speed}");
         }
+        let [r, g, b] = self.bag_warning_color;
+        let _ = writeln!(text, "bag_warning_color = {r} {g} {b}");
         for (kind, color) in self.user_colors.iter().enumerate() {
             if let Some([red, green, blue]) = color {
                 let _ = writeln!(text, "{USER_COLOR}{kind} = {red} {green} {blue}");

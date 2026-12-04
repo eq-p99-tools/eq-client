@@ -1,6 +1,6 @@
 //! Real picker nodes, Bevy layout, cursor hit testing and keyboard messages.
 use super::{app, bounds, fixture};
-use crate::skinned::color_picker::{self, COMBAT_COLORS, HexEdit, Paint, Part};
+use crate::skinned::color_picker::{self, CLIENT_COLORS, HexEdit, Paint, Part};
 use crate::{
     keys::Typing,
     options::OptionsState,
@@ -50,7 +50,7 @@ fn draw_color_fields(app: &mut App) -> Entity {
                     color_picker::draw_swatch(
                         ui,
                         WindowId::Options,
-                        color_picker::Binding::Combat(COMBAT_COLORS[1].2),
+                        CLIENT_COLORS[1].2,
                         super::super::at(0.0, 0.0, 18.0, 18.0),
                         theme::Size::Label,
                     );

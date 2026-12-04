@@ -514,3 +514,5 @@ described in [Controls](controls.md#keyboard).
   are separate. The displayed rank and balance update from the server's reply.
 
 All three Fast Purchase options start off and are saved per character.
+
+The **Extra bag slots** swatch on the Colors tab sets the background of the places past a bag's reported size. They default to red. On P99 and EQEmu these places still take items, as they do with the original client and a skin that names bag slots directly; TAKP and Quarm refuse them. Auto-inventory never picks them. Moving or trading a bag keeps what these places hold, as the original client does. P99 keeps them; EQEmu deletes them when it next saves the bag, so empty them first there.

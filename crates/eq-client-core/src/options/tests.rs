@@ -407,3 +407,19 @@ fn fps_visibility_defaults_off_and_round_trips_with_the_other_options() {
     assert_eq!(Fix::from_key("show_fps"), Some(Fix::ShowFps));
     assert!(Fix::ShowFps.is_setting());
 }
+
+#[test]
+fn extra_bag_slot_warning_color_is_red_until_a_profile_changes_it() {
+    let defaults = Options::default();
+    assert_eq!(defaults.bag_warning_color, [255, 0, 0]);
+    let options = Options::read("bag_warning_color = 12 34 56", defaults);
+    assert_eq!(options.bag_warning_color, [12, 34, 56]);
+    assert_eq!(
+        Options::read(&options.text(), defaults).bag_warning_color,
+        [12, 34, 56]
+    );
+    assert_eq!(
+        Options::read("bag_warning_color = 256 1 2", options).bag_warning_color,
+        [12, 34, 56]
+    );
+}

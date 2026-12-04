@@ -597,6 +597,7 @@ pub(crate) fn apply(
                 tab_frame: screen.tab_frame.as_deref(),
             };
             title_bottom = draw(window, screen, &mut art, &context);
+            fit::bag_footer(window, &mut art, *id, screen, &mut node);
             draw_frame_controls(window, frame, *id, screen, sizing.is_some(), book_footer);
         });
         art.draw_in(None);

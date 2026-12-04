@@ -26,7 +26,8 @@ pub(super) fn places(world: &ClientWorld, id: WindowId) -> Option<u8> {
             .inventory()
             .items()
             .get(&InventorySlot(bag))
-            .map(|bag| bag.bag_slots),
+            .filter(|bag| bag.bag_slots > 0)
+            .map(|_| 10),
         WindowId::WorldContainer => world.container().map(|_| 10),
         _ => None,
     }
@@ -95,6 +96,84 @@ pub(super) fn fitted(screen: &Screen, places: u8) -> Option<Screen> {
         area,
         ..screen.clone()
     })
+}
+
+/// Keep authored positions and append only cells a partial bag skin omits.
+pub(super) fn bag_footer(
+    parent: &mut bevy::prelude::ChildSpawnerCommands,
+    art: &mut crate::sheets::Art,
+    owner: WindowId,
+    screen: &Screen,
+    node: &mut bevy::prelude::Node,
+) {
+    use bevy::prelude::*;
+    use eq_client_assets::{sidl::InvSlot, ui::Area};
+    if !matches!(owner, WindowId::Bag(_)) || screen.area.width <= 0.0 || screen.area.height <= 0.0 {
+        return;
+    }
+    let mut present = [false; 10];
+    mark_places(&screen.pieces, &mut present);
+    let size = (screen.area.width * 0.5).min(34.0);
+    let mut count = 0u8;
+    for (index, _) in (0..10u32).zip(present).filter(|(_, drawn)| !drawn) {
+        let x = f32::from(count % 2) * size;
+        let y = screen.area.height + f32::from(count / 2) * size;
+        let area = Area {
+            x,
+            y,
+            width: size,
+            height: size,
+        };
+        parent.spawn((
+            super::at(x, y, size, size),
+            BackgroundColor(crate::theme::WELL),
+            BorderColor::all(crate::theme::EDGE),
+        ));
+        let slot = InvSlot {
+            id: None,
+            area,
+            anchors: None,
+            slot: Some(FIRST_PLACE + index),
+            background: None,
+        };
+        super::items::slot(
+            parent,
+            art,
+            &slot,
+            &Area {
+                x: 0.0,
+                y: 0.0,
+                ..screen.area
+            },
+            owner,
+        );
+        count += 1;
+    }
+    if count > 0 {
+        node.height = px(screen.area.height + f32::from(count.div_ceil(2)) * size);
+    }
+}
+
+fn mark_places(pieces: &[(String, Element)], present: &mut [bool; 10]) {
+    for (_, piece) in pieces {
+        match piece {
+            Element::InvSlot(slot) => {
+                if let Some(index) = slot.slot.and_then(|id| id.checked_sub(FIRST_PLACE))
+                    && let Some(found) =
+                        usize::try_from(index).ok().and_then(|i| present.get_mut(i))
+                {
+                    *found = true;
+                }
+            }
+            Element::View(view) => mark_places(&view.pieces, present),
+            Element::Tabs(tabs) => {
+                for page in &tabs.pages {
+                    mark_places(&page.pieces, present);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -195,6 +274,33 @@ mod tests {
             pieces,
             tab_frame: None,
         }
+    }
+
+    #[test]
+    fn a_four_slot_skin_gets_six_additional_bag_cells() {
+        use bevy::{ecs::system::RunSystemOnce, prelude::*};
+        let mut skin = anchored();
+        skin.pieces
+            .retain(|(_, p)| !matches!(p, Element::InvSlot(slot) if slot.slot >= Some(34)));
+        let mut app = crate::testing::app();
+        crate::sheets::testing::blank(&mut app);
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
+                let mut node = Node::default();
+                commands.spawn(Node::default()).with_children(|children| {
+                    bag_footer(children, &mut art, WindowId::Bag(22), &skin, &mut node);
+                });
+                assert_eq!(node.height, px(skin.area.height + 3.0 * 34.0));
+            })
+            .unwrap();
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query::<&crate::skinned::items::SkinSlot>()
+                .iter(world)
+                .count(),
+            6
+        );
     }
 
     #[test]

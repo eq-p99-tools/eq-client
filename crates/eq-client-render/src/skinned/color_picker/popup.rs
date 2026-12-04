@@ -101,6 +101,7 @@ pub(crate) fn show_swatches(
     if reset.any() {
         let defaults = eq_client_core::options::Options::default();
         state.options.user_colors.fill(None);
+        state.options.bag_warning_color = defaults.bag_warning_color;
         state.options.combat_text_incoming = defaults.combat_text_incoming;
         state.options.combat_text_outgoing = defaults.combat_text_outgoing;
     }
@@ -271,6 +272,7 @@ mod tests {
         custom.user_colors[2] = Some([18, 64, 221]);
         custom.combat_text_outgoing = [0, 60, 15];
         custom.combat_text_incoming = [80, 0, 0];
+        custom.bag_warning_color = [30, 77, 130];
         custom.chat_font_size = Some(7);
         app.insert_resource(OptionsState::new(&custom))
             .add_systems(Update, show_swatches);
@@ -280,6 +282,7 @@ mod tests {
         assert_eq!(saved.user_colors, defaults.user_colors);
         assert_eq!(saved.combat_text_outgoing, defaults.combat_text_outgoing);
         assert_eq!(saved.combat_text_incoming, defaults.combat_text_incoming);
+        assert_eq!(saved.bag_warning_color, [255, 0, 0]);
         assert_eq!(saved.chat_font_size, Some(7));
     }
 }
