@@ -518,6 +518,34 @@ fn a_route_opens_a_closed_door_from_beside_it_and_walks_through_once_it_is_open(
 }
 
 #[test]
+fn a_loaded_passage_keeps_the_original_background_search() {
+    let (world, _) = doorway(false);
+    for planner in planners(&world) {
+        let start = Vec3::new(12., 0., -10.);
+        let goal = Vec3::new(12., 0., 10.);
+        let held = Arc::new(Held::default());
+        let mut route = planner
+            .route(start, goal, 1., 6.)
+            .with_doors(vec![7])
+            .with_background(held.clone());
+        assert_eq!(
+            route.next(&world, start, goal, 256, Duration::ZERO),
+            RouteStep::Searching
+        );
+        route.refresh_passages(&world, start, goal, |_| true);
+        assert_eq!(
+            route.next(&world, start, goal, 256, Duration::ZERO),
+            RouteStep::Searching
+        );
+        assert_eq!(held.run(), 1);
+        assert_eq!(
+            follow_to_door(&mut route, &world, start, goal, 1).0,
+            RouteStep::OpenDoor(7)
+        );
+    }
+}
+
+#[test]
 fn newly_streamed_door_geometry_preserves_a_refusal_and_does_not_reset_for_hinges() {
     let (mut world, leaf) = doorway(false);
     let start = Vec3::new(12., 0., -10.);

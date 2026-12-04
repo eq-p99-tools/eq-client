@@ -45,6 +45,11 @@ const DETOUR_REJOIN: f32 = 8.0;
 /// route still wants it.
 const BACKGROUND_CHUNK: usize = 500;
 
+/// Each received door ID occupies one bit in the route's passage snapshot.
+fn passage_bit(id: u8) -> (usize, u64) {
+    (usize::from(id / 64), 1u64 << (id % 64))
+}
+
 /// Runs a route's searches away from the caller, so a long search never holds
 /// up whoever steers the walker.
 pub trait Background: Send + Sync {
@@ -258,6 +263,7 @@ impl Search {
     fn poll(
         self,
         world: &CollisionWorld,
+        door_geometry: &mut [u64; 4],
         feet: (Vec3, f32),
         budget: usize,
         (navigator, background): (&dyn Navigator, Option<&dyn Background>),
@@ -265,7 +271,21 @@ impl Search {
         let Self { job, replaces } = self;
         let partial = replaces.is_none();
         let mut search = match job {
-            Job::Queued(request) => navigator.search(request),
+            Job::Queued(request) => {
+                if replaces.is_none() {
+                    // Record the same world the whole-route search starts on.
+                    // A local detour replaces only part of that route.
+                    *door_geometry = [0; 4];
+                    for id in world
+                        .door_collider_ids()
+                        .filter(|id| request.doors.contains(id))
+                    {
+                        let (index, bit) = passage_bit(id);
+                        door_geometry[index] |= bit;
+                    }
+                }
+                navigator.search(request)
+            }
             Job::Inline(search) => search,
             Job::Running(running) => {
                 return match running.poll() {
@@ -308,7 +328,7 @@ pub struct Route {
     reached: usize,
     /// Closed doors the route may pass by opening them.
     doors: Vec<u8>,
-    /// The passage colliders present at the last geometry refresh.
+    /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// A refused door remains a wall during the route's one recovery.
     refused_door: Option<u8>,
@@ -480,8 +500,7 @@ impl Route {
         let mut loaded = [0; 4];
         let mut added = false;
         for id in world.door_collider_ids() {
-            let index = usize::from(id / 64);
-            let bit = 1u64 << (id % 64);
+            let (index, bit) = passage_bit(id);
             if self.door_geometry[index] & bit != 0 {
                 loaded[index] |= bit;
             } else if Some(id) != self.refused_door && eligible(id) {
@@ -494,7 +513,15 @@ impl Route {
         }
         if added {
             self.door_geometry = loaded;
-            self.replan(feet, goal);
+            if let Some(Search {
+                job: Job::Queued(request),
+                replaces: None,
+            }) = &mut self.search
+            {
+                request.doors.clone_from(&self.doors);
+            } else {
+                self.replan(feet, goal);
+            }
         }
     }
 
@@ -740,14 +767,19 @@ impl Route {
         }
         if let Some(search) = self.search.take() {
             let planners = (&*self.navigator, self.background.as_deref());
-            let (finished, replaces) =
-                match search.poll(world, (feet, self.height), budget, planners) {
-                    Ok(done) => done,
-                    Err(search) => {
-                        self.search = Some(search);
-                        return RouteStep::Searching;
-                    }
-                };
+            let (finished, replaces) = match search.poll(
+                world,
+                &mut self.door_geometry,
+                (feet, self.height),
+                budget,
+                planners,
+            ) {
+                Ok(done) => done,
+                Err(search) => {
+                    self.search = Some(search);
+                    return RouteStep::Searching;
+                }
+            };
             self.searched = Some(finished.searched);
             self.planned = Some(finished.planned);
             self.timing = finished.timing;
