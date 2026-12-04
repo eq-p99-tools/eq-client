@@ -493,7 +493,7 @@ pub(super) fn schedule(app: &mut App) {
                     )
                         .in_set(Slot::Fill),
                 ),
-                skinned::close,
+                (skinned::close, spellbook::cadence).chain(),
             )
                 .chain(),
             (

@@ -77,6 +77,24 @@ fn fallback_hp_fill_uses_the_signed_purple_scale_and_restores_normal_tint() {
     );
 }
 
+#[test]
+fn fallback_titanium_hp_text_retains_the_signed_count_at_maximum_23() {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    for (current, text) in [(-1, "-1/23"), (-2, "-2/23"), (0, "0/23")] {
+        testing::news(
+            &mut online,
+            [WorldEvent::HitPoints {
+                spawn_id: 7,
+                current,
+                maximum: 23,
+                items: eq_client_core::ItemHitPoints::LeftOut,
+            }],
+        );
+        assert_eq!(Stat::Hp.text(online.world(), None).as_deref(), Some(text));
+    }
+}
+
 /// A cleric with spell 73 in its first gem, admitted in session 7 as spawn 12.
 pub(super) fn caster() -> PlayerState {
     let mut gems = [None; 8];
@@ -396,6 +414,144 @@ fn dimmed_normal_and_skinned_gems_still_print_the_normal_click_warning() {
             Display::Flex
         );
     }
+}
+
+#[test]
+fn titanium_locked_gem_clicks_each_print_once_without_casting_or_echoing_a_song_stop() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    app.insert_resource(messages::Messages::parse(
+        "EQST0002\n0 0\n12029 Synthetic gem lock\n",
+    ));
+    let mut player = caster();
+    player.class = Some(8);
+    player.spell_refresh_ms = Some([30_000; 8]);
+    {
+        let mut state = online(&mut app);
+        testing::generation(&mut state, eq_client_core::GameDialect::Titanium);
+        testing::admit(&mut state, 8, player);
+    }
+    let gem = app.world_mut().spawn((SpellGem(0), Interaction::None)).id();
+    let number_of_warnings = |app: &App| {
+        app.world()
+            .resource::<ChatState>()
+            .history
+            .lines(eq_client_core::chat::ChatTab::All)
+            .into_iter()
+            .filter(|(_, line)| {
+                line.message.text == "Synthetic gem lock"
+                    && line.message_type == Some(0x108)
+                    && line.source == eq_client_core::chat::Source::Official
+            })
+            .count()
+    };
+    for clicks in 1..=3 {
+        crate::clicks::testing::click(&mut app, gem);
+        assert_eq!(number_of_warnings(&app), clicks);
+        assert!(rx.try_recv().is_err());
+        assert!(world(&app).casting().pending.is_none());
+    }
+    testing::news(
+        &mut online(&mut app),
+        [WorldEvent::CastAnswer(Admitted {
+            session_id: 8,
+            event: CastAnswer::Singing { spell_id: Some(73) },
+        })],
+    );
+    crate::clicks::testing::click(&mut app, gem);
+    assert_eq!(number_of_warnings(&app), 3);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn titanium_memorizing_refuses_a_carried_spell_but_a_normal_gem_stands_and_casts() {
+    use eq_client_core::{BookActionStatus, MemorizationProgress, Posture, PostureState};
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    let carried = crate::spellbook::Entry {
+        slot: 2,
+        spell: 202,
+    };
+    app.world_mut()
+        .resource_mut::<crate::spellbook::BookHand>()
+        .held = Some(carried);
+    let initial = MemorizationProgress {
+        gem: 1,
+        spell_id: 201,
+        remaining: 69,
+        approximate: false,
+    };
+    testing::book_action(&mut online(&mut app), BookActionStatus::Preparing);
+    testing::news(
+        &mut online(&mut app),
+        [
+            WorldEvent::Posture {
+                spawn_id: 12,
+                posture: PostureState::Sitting,
+            },
+            WorldEvent::CastAnswer(Admitted {
+                session_id: 7,
+                event: CastAnswer::Memorization {
+                    progress: Some(initial),
+                },
+            }),
+        ],
+    );
+    let gem = app.world_mut().spawn((SpellGem(0), Interaction::None)).id();
+    let feedback = app.world().resource::<ChatState>().history.revision();
+    crate::clicks::testing::click(&mut app, gem);
+    assert_eq!(
+        app.world().resource::<ChatState>().history.revision(),
+        feedback
+    );
+    assert_eq!(
+        app.world().resource::<crate::spellbook::BookHand>().held,
+        Some(carried)
+    );
+    assert!(rx.try_recv().is_err());
+
+    app.world_mut()
+        .resource_mut::<crate::spellbook::BookHand>()
+        .held = None;
+    crate::clicks::testing::click(&mut app, gem);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Posture(Stamped {
+            command: PostureCommand::Set {
+                spawn_id: 12,
+                posture: Posture::Standing
+            },
+            ..
+        }))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Casting(Stamped {
+            command: CastCommand::Spell {
+                gem: 0,
+                spell_id: 73,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
+    assert_eq!(world(&app).memorization_progress(), Some(&initial));
+    assert!(world(&app).casting().pending.is_none());
+    assert_eq!(world(&app).posture(12), Some(PostureState::Sitting));
 }
 
 /// Presses one key alone.
@@ -1394,8 +1550,8 @@ fn a_gem_cast_meets_the_programs_checks_in_its_order() {
             std::time::Instant::now(),
         )
     };
-    let words = |result: Result<requests::Checked, Option<crate::chat::Said>>| {
-        result.map_err(|said| said.map(|said| said.words.text))
+    let words = |result: Result<requests::Checked, Option<requests::Feedback>>| {
+        result.map_err(|feedback| feedback.map(|feedback| feedback.said.words.text))
     };
     let plain = requests::CastChecks::default();
     let standing = requests::Checked {

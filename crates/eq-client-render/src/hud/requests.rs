@@ -50,6 +50,23 @@ const DUCKING: u32 = 0xd5;
 /// The colour of those lines.
 const CAST_COLOUR: u32 = 0x121;
 
+/// A gem click can print its lock warning on every attempt, unlike the
+/// ordinary refusals shared with held keys.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Feedback {
+    pub said: crate::chat::Said,
+    repeat: bool,
+}
+
+impl From<crate::chat::Said> for Feedback {
+    fn from(said: crate::chat::Said) -> Self {
+        Self {
+            said,
+            repeat: false,
+        }
+    }
+}
+
 /// What a gem press that passes does: cast this spell, standing first where
 /// the player sits and Allow Auto Stand is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +108,7 @@ pub(super) fn check(
     request: &Request,
     (messages, map): (&super::messages::Messages, &crate::keys::KeyMap),
     now: Instant,
-) -> Result<Checked, Option<crate::chat::Said>> {
+) -> Result<Checked, Option<Feedback>> {
     use eq_client_core::PostureState;
     let Request {
         gem,
@@ -110,7 +127,7 @@ pub(super) fn check(
         .get(usize::from(gem))
         .copied()
         .flatten()
-        .ok_or_else(|| crate::chat::Said::own(super::empty_gem(gem, map)))?;
+        .ok_or_else(|| Feedback::from(crate::chat::Said::own(super::empty_gem(gem, map))))?;
     // A right click forgets a filled gem at once, with no confirm, while no
     // request is pending, even mid-cast; while one is, it does nothing and
     // says nothing (0x4eccc6, read R49-34 d).
@@ -148,9 +165,14 @@ pub(super) fn check(
                 |remaining| format!("Spell available in {:.1}s", remaining.as_secs_f32()),
             )
         };
-        return Err(Some(
-            messages.said_text(GEM_WAIT, &ours).typed(GEM_WAIT_COLOUR),
-        ));
+        let repeat = match world.generation() {
+            eq_client_core::GameDialect::Titanium => remaining.is_some_and(|wait| !wait.is_zero()),
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+        };
+        return Err(Some(Feedback {
+            said: messages.said_text(GEM_WAIT, &ours).typed(GEM_WAIT_COLOUR),
+            repeat,
+        }));
     }
     // The program's cast start, in its order (0x411f3d, read R49-34 e).
     // 4: a sitting player stands first with Allow Auto Stand; lying is the
@@ -159,22 +181,23 @@ pub(super) fn check(
     let stand_first = checks.auto_stand && posture == Some(PostureState::Sitting);
     // 5: stunned.
     if world.is_stunned() {
-        return Err(Some(line(STUNNED, "You are stunned.")));
+        return Err(Some(line(STUNNED, "You are stunned.").into()));
     }
     // 9 (already casting) is the click's above.
     // 10: the player's level below the spell's for their class.
     if checks.spell_level.is_some_and(|level| player.level < level) {
-        return Err(Some(line(
-            LEVEL_TOO_LOW,
-            "Your level is too low for that spell.",
-        )));
+        return Err(Some(
+            line(LEVEL_TOO_LOW, "Your level is too low for that spell.").into(),
+        ));
     }
     // 16: a non-song cast while crouched. [I] Every non-song: the spell's
     // own "may cast unstanding" field (+0x1fc) isn't mapped here, so a spell
     // that has it is refused where the program would cast, never the other
     // way. A song while lying (0xd4) waits on that field too.
     if !checks.song && posture == Some(PostureState::Ducking) {
-        return Err(Some(line(DUCKING, "You must be standing to cast that.")));
+        return Err(Some(
+            line(DUCKING, "You must be standing to cast that.").into(),
+        ));
     }
     Ok(Checked {
         spell_id,
@@ -241,8 +264,12 @@ pub(super) fn spell_at(
         }
     }
     match check(world, player, request, wording, now) {
-        Err(Some(refusal)) => {
-            chat.refuse(refusal);
+        Err(Some(Feedback { said, repeat })) => {
+            if repeat {
+                chat.history.push(crate::chat::system_line(said));
+            } else {
+                chat.refuse(said);
+            }
             false
         }
         Err(None) => false,

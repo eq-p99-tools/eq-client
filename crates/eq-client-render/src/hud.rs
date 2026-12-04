@@ -103,8 +103,9 @@ impl Stat {
         let vitals = world.vitals();
         match self {
             Self::Hp => world
-                .hit_points()
+                .titanium_hit_points()
                 .map(|(a, b)| format!("{a}/{b}"))
+                .or_else(|| world.hit_points().map(|(a, b)| format!("{a}/{b}")))
                 // Without a report, the health the server gave in percent.
                 .or_else(|| {
                     world
@@ -656,8 +657,14 @@ pub(super) fn actions(
     let clicked = clicks.iter().next().map(|gem| gem.0);
     // A spell picked up from the skin's book goes into the gem clicked.
     if let Some(gem) = clicked
-        && let Some(held) = hand.held.take()
+        && let Some(held) = hand.held
     {
+        // Titanium's active memorize refuses the placer before changing
+        // the carried spell (0x4ecb56 -> 0x556fa1).
+        if super::spellbook::titanium_memorizing(online.world()) {
+            return;
+        }
+        hand.held = None;
         let (names, messages, _) = &definitions;
         let refusal = super::spellbook::memorize_held(
             held,

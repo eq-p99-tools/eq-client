@@ -604,9 +604,23 @@ pub(super) fn label_text(
         // official format for them is not yet found (inferred, 6.296).
         24 => number(load.map(|(weight, _)| u32::from(weight))),
         25 => number(load.and_then(|(_, capacity)| capacity)),
-        17 => number(world.hit_points().map(|(current, _)| current)),
+        // Titanium EQType 17 prints the signed HP getter, up to the maximum
+        // (0x55a592 -> 0x417e07).
+        17 => world.titanium_hit_points().map_or_else(
+            || number(world.hit_points().map(|(current, _)| current)),
+            |(current, maximum)| current.min(maximum).min(10_000_000).to_string(),
+        ),
         18 => number(world.hit_points().map(|(_, maximum)| maximum)),
-        19 => percent(hit_point_fraction(world, estimate)),
+        // EQType 19 uses current HP times 100 divided by maximum, clamps
+        // negative values to zero, and caps at 100 (0x55a63a). The purple
+        // portion of the gauge has its own independent fill scale.
+        19 => world
+            .titanium_hit_points()
+            .filter(|&(_, maximum)| maximum > 0)
+            .map_or_else(
+                || percent(hit_point_fraction(world, estimate)),
+                |(current, maximum)| (current * 100 / maximum).clamp(0, 100).to_string(),
+            ),
         // Mana and endurance as the program's label provider makes them
         // (0x559fb3, read R49-37b): current x 100 / maximum in whole numbers,
         // at most 100 (0x5593e8), "%d" with no sign, and 0 while the maximum

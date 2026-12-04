@@ -491,18 +491,13 @@ pub(super) fn world(online: Option<&OnlineState>) -> &ClientWorld {
 pub(super) fn tick(
     mut state: ResMut<OnlineState>,
     names: Option<Res<super::spellbook::SpellNames>>,
-    outbox: Option<ResMut<crate::outbox::Outbox>>,
     real: crate::real_clock::RealClock,
 ) {
     let spells: &dyn SpellCatalog = match names.as_deref() {
         Some(names) => names,
         None => &NoSpells,
     };
-    let now = real.now();
-    state.tick(now, spells);
-    if let Some(outbox) = outbox.as_deref() {
-        poll_memorization(state.world(), outbox, now);
-    }
+    state.tick(real.now(), spells);
 }
 
 /// Headless, script and drawn clients use the same update opportunity. No

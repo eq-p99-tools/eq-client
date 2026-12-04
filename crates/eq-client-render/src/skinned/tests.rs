@@ -169,6 +169,69 @@ fn skinned_hp_fill_uses_the_signed_purple_scale_and_restores_the_skin_tint() {
 }
 
 #[test]
+fn skinned_titanium_hp_labels_are_independent_of_the_negative_reserve_fill() {
+    let mut app = crate::testing::app();
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    testing::news(
+        &mut online,
+        [WorldEvent::Inventory(
+            eq_client_core::inventory::InventoryUpdate::Snapshot(Vec::new()),
+        )],
+    );
+    app.insert_resource(online).add_systems(Update, show);
+    let current_text = app
+        .world_mut()
+        .spawn((Shows::Label(17), Text::default()))
+        .id();
+    let percent_text = app
+        .world_mut()
+        .spawn((Shows::Label(19), Text::default()))
+        .id();
+    let fill = app
+        .world_mut()
+        .spawn((Shows::Fill(1), Node::default()))
+        .id();
+    let normal = Color::srgb_u8(20, 40, 60);
+    let image = app
+        .world_mut()
+        .spawn((HpFillTint(normal), ImageNode::default()))
+        .id();
+    for (current, width, percentage) in [
+        (-1, 67.0, "0"),
+        (-2, 24.0, "0"),
+        (0, 0.0, "0"),
+        (12, 52.1, "52"),
+    ] {
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::HitPoints {
+                spawn_id: 7,
+                current,
+                maximum: 23,
+                items: eq_client_core::ItemHitPoints::LeftOut,
+            }],
+        );
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(current_text).unwrap().0,
+            current.to_string()
+        );
+        assert_eq!(app.world().get::<Text>(percent_text).unwrap().0, percentage);
+        let Val::Percent(actual) = app.world().get::<Node>(fill).unwrap().width else {
+            panic!("expected a percentage width");
+        };
+        assert!((actual - width).abs() < 0.0001, "{current}: {actual}");
+        let wanted = if current < 0 {
+            Color::srgb_u8(128, 0, 128)
+        } else {
+            normal
+        };
+        assert_eq!(app.world().get::<ImageNode>(image).unwrap().color, wanted);
+    }
+}
+
+#[test]
 fn a_title_bar_shows_the_title_the_skin_gives_its_window() {
     let middle = Piece {
         texture: "title.tga".into(),
