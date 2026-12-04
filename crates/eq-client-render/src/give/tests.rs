@@ -194,12 +194,27 @@ fn another_players_request_opens_the_trade_window_with_nothing_moved() {
     );
     assert_eq!(
         ink(online(&mut app).world(), Side::Theirs),
-        crate::theme::AGREED
+        Color::srgb(0.0, 1.0, 0.0)
     );
     assert_eq!(
         ink(online(&mut app).world(), Side::Mine),
-        crate::theme::INK_BRIGHT
+        Color::srgb(1.0, 0.0, 0.0)
     );
+    for generation in [
+        eq_client_core::GameDialect::EqMac,
+        eq_client_core::GameDialect::Rof2,
+    ] {
+        testing::generation(&mut online(&mut app), generation);
+        assert_eq!(
+            ink(online(&mut app).world(), Side::Theirs),
+            crate::theme::AGREED
+        );
+        assert_eq!(
+            ink(online(&mut app).world(), Side::Mine),
+            crate::theme::INK_BRIGHT
+        );
+    }
+    testing::generation(&mut online(&mut app), eq_client_core::GameDialect::Titanium);
     // The other player closing it closes it here, without a cancel.
     testing::news(
         &mut online(&mut app),
