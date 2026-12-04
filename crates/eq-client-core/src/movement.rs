@@ -473,6 +473,12 @@ impl CollisionWorld {
             .collect()
     }
 
+    /// Door definitions whose geometry is present for route planning. Hinge motion
+    /// leaves membership unchanged, as do unrelated carriers.
+    fn door_collider_ids(&self) -> impl Iterator<Item = u8> + '_ {
+        self.obstacles.iter().filter_map(|(id, _, _)| *id)
+    }
+
     /// Each door collider's id and bounds, low corner then high.
     #[must_use]
     pub fn door_bounds(&self) -> Vec<(u8, Vec3, Vec3)> {

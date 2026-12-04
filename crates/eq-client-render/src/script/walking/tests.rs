@@ -119,6 +119,98 @@ fn a_supported_coordinate_still_walks_when_the_mesh_goal_needs_grid_fallback() {
     }
 }
 
+#[test]
+fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
+    use eq_client_core::doors::{Door, DoorUpdate};
+    use eq_client_core::movement::CollisionMesh;
+    let mut app = place_walk(true);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    let mesh = NavMesh::build(
+        &floor(),
+        &eq_client_core::movement::navmesh::Settings::walker(6.0),
+        1,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .0;
+    app.world_mut()
+        .resource_mut::<ZoneNavMesh>()
+        .complete_for_test(Some(mesh));
+    let began = Instant::now();
+    let mut tick = 0;
+    loop {
+        frame_at(&mut app, tick);
+        tick += 1;
+        if app.world().resource::<Script>().acts.contains(&FORWARD) {
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(30));
+        std::thread::yield_now();
+    }
+    let door = Door {
+        id: 26,
+        model: "TEST_DOOR".into(),
+        position: eq_client_core::world_position([-3., 0., 0.], 0.),
+        incline: 0,
+        size: 100,
+        open_type: 15,
+        state_at_spawn: 0,
+        invert_state: 0,
+        parameter: 0,
+        action: None,
+    };
+    let leaf = Arc::new(
+        CollisionMesh::new(vec![
+            [[-3., 0., -30.], [-3., 8., 30.], [-3., 0., 30.]],
+            [[-3., 0., -30.], [-3., 8., -30.], [-3., 8., 30.]],
+        ])
+        .unwrap(),
+    );
+    testing::doors(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        &DoorUpdate::Spawn(vec![door]),
+        Instant::now(),
+    );
+    app.world_mut()
+        .resource_mut::<crate::Collision>()
+        .0
+        .as_mut()
+        .unwrap()
+        .set_door_obstacles(vec![(26, Arc::clone(&leaf))]);
+    frame_at(&mut app, tick);
+    let script = app.world().resource::<Script>();
+    assert!(script.route.as_ref().unwrap().is_searching());
+    assert!(!script.acts.contains(&FORWARD));
+    for ms in tick + 1.. {
+        frame_at(&mut app, ms);
+        let script = app.world().resource::<Script>();
+        if script
+            .door_wait
+            .is_some_and(|wait| wait.id == 26 && wait.asked.is_some())
+        {
+            break;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "missing door request: {:?}",
+            script.status().events()
+        );
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
+            stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
+            command: eq_client_core::doors::DoorCommand::Click {
+                door_id: 26,
+                point: None
+            }
+        })
+    ));
+    assert!(receiver.try_recv().is_err());
+}
+
 fn pending_walk() -> App {
     place_walk(true)
 }

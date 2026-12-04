@@ -45,6 +45,40 @@ fn quad(a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]) -> [[[f32; 3]; 3]; 2
     [[a, b, c], [a, c, d]]
 }
 
+#[test]
+fn a_turning_route_waits_before_an_off_leg_climb_but_can_walk_its_planned_slope() {
+    let mut triangles = quad(
+        [-10., 0., -10.],
+        [-10., 0., 10.],
+        [10., 0., 10.],
+        [10., 0., -10.],
+    )
+    .to_vec();
+    // A thin, steep solid between floor samples beside the intended path.
+    triangles.extend(quad(
+        [1.2, 0., -5.],
+        [1.2, 0., 5.],
+        [1.7, 12., 5.],
+        [1.7, 12., -5.],
+    ));
+    let world = CollisionWorld::new(triangles).unwrap();
+    let feet = Vec3::ZERO;
+    let toward = Vec3::Z * 10.;
+    let route = Route::new(feet, toward, 1., 6.5);
+    let right = std::f32::consts::FRAC_PI_2;
+    assert!(!route.can_advance_facing(&world, feet, toward, right));
+    assert!(route.can_advance_facing(&world, feet, toward, 0.));
+    assert!(route.can_advance_facing(&world, feet, toward, -right));
+    let ramp = CollisionWorld::new(quad(
+        [-10., -5., -10.],
+        [-10., 5., 10.],
+        [10., 5., 10.],
+        [10., -5., -10.],
+    ))
+    .unwrap();
+    assert!(route.can_advance_facing(&ramp, feet, Vec3::new(0., 5., 10.), 0.));
+}
+
 /// What plans a test's routes: every route test runs once with each of
 /// [`planners`], so later tests inherit both.
 #[derive(Clone)]
@@ -481,6 +515,32 @@ fn a_route_opens_a_closed_door_from_beside_it_and_walks_through_once_it_is_open(
         assert_eq!(step, RouteStep::Arrived);
         assert!(feet.z > 8.0, "{feet:?}");
     }
+}
+
+#[test]
+fn newly_streamed_door_geometry_preserves_a_refusal_and_does_not_reset_for_hinges() {
+    let (mut world, leaf) = doorway(false);
+    let start = Vec3::new(12., 0., -10.);
+    let goal = Vec3::new(12., 0., 10.);
+    let mut route = Route::new(start, goal, 1., 6.).with_doors(vec![7]);
+    route.refresh_passages(&world, start, goal, |_| true);
+    route.refused(7, start, goal);
+    world.set_door_obstacles(vec![(26, Arc::clone(&leaf))]);
+    route.refresh_passages(&world, start, goal, |_| true);
+    assert_eq!(route.doors, [26]);
+    assert!(matches!(route.replan, Replan::Spent));
+    route.search = None;
+    world.set_door_obstacles(vec![
+        (26, Arc::clone(&leaf)),
+        (7, Arc::clone(&leaf)),
+        (9, leaf),
+    ]);
+    route.refresh_passages(&world, start, goal, |id| id != 9);
+    assert!(!route.is_searching());
+    assert_eq!(route.doors, [26]);
+    world.set_door_obstacles(Vec::new());
+    route.refresh_passages(&world, start, goal, |_| true);
+    assert!(!route.is_searching());
 }
 
 #[test]
