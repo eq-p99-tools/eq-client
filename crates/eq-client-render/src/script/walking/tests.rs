@@ -124,6 +124,8 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
     use eq_client_core::doors::{Door, DoorUpdate};
     use eq_client_core::movement::CollisionMesh;
     let mut app = place_walk(true);
+    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(crate::outbox::Outbox::new(Some(sender)));
     let mesh = NavMesh::build(
         &floor(),
         &eq_client_core::movement::navmesh::Settings::walker(6.0),
@@ -196,6 +198,17 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
         );
         std::thread::yield_now();
     }
+    assert!(matches!(
+        receiver.try_recv().unwrap(),
+        eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
+            stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
+            command: eq_client_core::doors::DoorCommand::Click {
+                door_id: 26,
+                point: None
+            }
+        })
+    ));
+    assert!(receiver.try_recv().is_err());
 }
 
 fn pending_walk() -> App {
