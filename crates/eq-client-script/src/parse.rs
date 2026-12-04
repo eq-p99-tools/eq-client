@@ -14,11 +14,26 @@ pub const MAX_WAIT: Duration = Duration::from_mins(2);
 const MAX_TRACE: Duration = Duration::from_secs(10);
 const MAX_WALK: Duration = Duration::from_mins(1);
 
+/// A continuing observation of values available to the player.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AbortGuard {
+    /// Abort below this received percentage.
+    HpBelow(u8),
+    /// Abort above the starting EQ height plus this amount.
+    HeightRise(f32),
+    /// Abort on loss of the admitted session.
+    Disconnect,
+    /// Abort while a received popup is open.
+    Popup,
+}
+
 /// A target-independent destination in the current zone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PlaceDestination {
     /// EQ x/y/z of the destination floor, not a character's origin.
     Coordinates([f32; 3]),
+    /// EQ x/y at the same navigable floor as the player.
+    SameFloor([f32; 2]),
     /// An authored source-region reference in the server's zone-point table.
     ExitReference(u32),
     /// Source regions with this embedded destination zone; arrival XYZ is ignored.
@@ -85,6 +100,19 @@ pub enum Step {
     WaitOnline,
     /// Waits until the named zone is admitted with a player present.
     WaitZone(String),
+    /// Wait across one transfer to the named zone, optionally walking to a source exit.
+    CrossZone {
+        /// Destination short name.
+        zone: String,
+        /// Optional authored source exit reference and approach range.
+        exit: Option<(u32, f32)>,
+        /// Time budget for walking and zoning together.
+        timeout: Duration,
+    },
+    /// Arm a guard for subsequent statements and held input.
+    AbortIf(AbortGuard),
+    /// Mark an existing item in the named local Runbook.
+    RunbookMark(u64, String),
     /// Waits for a fresh, received movement instruction within this admission.
     WaitRelocation(Duration),
     /// Waits, for a bounded duration, until the spawn targeted as the step
@@ -741,6 +769,9 @@ pub const COMMANDS: &[&str] = &[
     "create_refused",
     "wait_online",
     "wait_zone",
+    "cross_zone",
+    "abort_if",
+    "runbook_mark",
     "wait_relocation",
     "wait_dead",
     "wait_text",
@@ -802,21 +833,7 @@ pub const FREE_TEXT: &[&str] = &["server", "slash", "social", "gm", "chat", "rep
     reason = "one exhaustive command grammar keeps unknown-command rejection explicit"
 )]
 pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> {
-    let millis = |value: &str, limit: Duration| {
-        value
-            .parse::<u64>()
-            .ok()
-            .map(Duration::from_millis)
-            .filter(|duration| *duration <= limit)
-            .ok_or_else(|| format!("expected milliseconds up to {}", limit.as_millis()))
-    };
-    let number = |value: &str, low: f32, high: f32| {
-        value
-            .parse::<f32>()
-            .ok()
-            .filter(|value| (low..=high).contains(value))
-            .ok_or_else(|| format!("expected a number from {low} to {high}"))
-    };
+    let number = bounded_number;
     let chord = |keys: &str| keys_from(keys).ok_or_else(|| String::from("unknown key"));
     // An AA definition id; 0 names none.
     let rank_id = |id: &str| {
@@ -853,6 +870,31 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("create", arguments) => Step::Create(parse_create(arguments)?),
         ("create_refused", arguments) => Step::CreateRefused(parse_create(arguments)?),
         ("wait_online", []) => Step::WaitOnline,
+        ("cross_zone", [zone, args @ ..]) => parse_crossing(zone, args)?,
+        ("abort_if", args) => Step::AbortIf(match args {
+            ["hp_below", percent] => AbortGuard::HpBelow(
+                percent
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| *n <= 100)
+                    .ok_or("expected a percentage from 0 to 100")?,
+            ),
+            ["height_rise", distance] => {
+                AbortGuard::HeightRise(number(distance, 0.01, 1_000_000.0)?)
+            }
+            ["disconnect"] => AbortGuard::Disconnect,
+            ["popup"] => AbortGuard::Popup,
+            _ => return Err("expected hp_below, height_rise, disconnect or popup".into()),
+        }),
+        ("runbook_mark", [id, item]) if crate::control::runbook::valid_item_id(item) => {
+            Step::RunbookMark(
+                id.parse::<u64>()
+                    .ok()
+                    .filter(|n| *n != 0)
+                    .ok_or("expected a positive runbook ID")?,
+                item.to_string(),
+            )
+        }
         ("wait_zone", [zone]) => Step::WaitZone(zone.to_ascii_lowercase()),
         ("wait_relocation", [duration]) => Step::WaitRelocation(millis(duration, MAX_WAIT)?),
         ("wait_dead", [duration]) => Step::WaitDead(millis(duration, MAX_WAIT)?),
@@ -926,6 +968,14 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         }
         ("with_drops", ["True" | "true"]) => Step::WithDrops(true),
         ("with_drops", ["False" | "false"]) => Step::WithDrops(false),
+        ("walk_to", [x, y, range, duration]) => Step::WalkPlace {
+            destination: PlaceDestination::SameFloor([
+                number(x, -1_000_000.0, 1_000_000.0)?,
+                number(y, -1_000_000.0, 1_000_000.0)?,
+            ]),
+            range: number(range, 1.0, 200.0)?,
+            duration: millis(duration, MAX_WALK)?,
+        },
         ("walk_to", [x, y, z, range, duration]) => Step::WalkPlace {
             destination: PlaceDestination::Coordinates([
                 number(x, -1_000_000.0, 1_000_000.0)?,
@@ -1963,6 +2013,51 @@ pub fn typed(key: KeyCode, shift: bool, chorded: bool) -> (Key, Option<String>) 
         KeyCode::AltLeft => (Key::Alt, None),
         _ => (Key::Unidentified(NativeKey::Unidentified), None),
     }
+}
+
+fn millis(value: &str, limit: Duration) -> Result<Duration, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_millis)
+        .filter(|duration| *duration <= limit)
+        .ok_or_else(|| format!("expected milliseconds up to {}", limit.as_millis()))
+}
+
+fn bounded_number(value: &str, low: f32, high: f32) -> Result<f32, String> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|value| (low..=high).contains(value))
+        .ok_or_else(|| format!("expected a number from {low} to {high}"))
+}
+
+fn parse_crossing(zone: &str, args: &[&str]) -> Result<Step, String> {
+    if zone.is_empty()
+        || zone.len() > 128
+        || !zone.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("expected a destination zone short name".into());
+    }
+    let (exit, time) =
+        match args {
+            [time] => (None, *time),
+            [reference, range, time] => {
+                let reference = reference
+                    .parse()
+                    .map_err(|_| "expected a source zone-line reference")?;
+                (Some((reference, bounded_number(range, 1.0, 200.0)?)), *time)
+            }
+            _ => return Err(
+                "expected a destination and timeout, optionally with source reference and range"
+                    .into(),
+            ),
+        };
+    Ok(Step::CrossZone {
+        zone: zone.to_ascii_lowercase(),
+        exit,
+        timeout: millis(time, MAX_WAIT)?,
+    })
 }
 
 #[cfg(test)]

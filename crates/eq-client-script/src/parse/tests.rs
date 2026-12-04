@@ -1462,3 +1462,23 @@ fn chat_waits_and_keeping_away_take_their_words_and_limits() {
         assert!(parse_words(command, &words).is_err(), "{command} {words:?}");
     }
 }
+
+#[test]
+fn travel_and_guard_forms_589_are_bounded() {
+    assert!(matches!(
+        parse_words("walk_to", &["2", "3", "1", "50"]),
+        Ok(Step::WalkPlace {
+            destination: PlaceDestination::SameFloor(_),
+            ..
+        })
+    ));
+    assert!(
+        matches!(parse_words("cross_zone",&["QEYNOS","7","2","100"]),Ok(Step::CrossZone{zone,exit:Some((7,_)),..}) if zone=="qeynos")
+    );
+    assert!(parse_words("cross_zone", &["qeynos", "120001"]).is_err());
+    assert!(parse_words("cross_zone", &["?", "100"]).is_err());
+    assert!(parse_words("abort_if", &["hp_below", "101"]).is_err());
+    assert!(parse_words("abort_if", &["height_rise", "NaN"]).is_err());
+    assert!(parse_words("abort_if", &["popup", "1"]).is_err());
+    assert!(parse_words("runbook_mark", &["0", "x"]).is_err());
+}

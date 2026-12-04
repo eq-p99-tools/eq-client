@@ -28,6 +28,7 @@ mod chase_route;
 pub(super) use crate::motion::drops;
 pub(crate) mod pointer;
 mod report;
+mod safeguards;
 mod scope;
 mod screenshot;
 mod sight;
@@ -130,6 +131,8 @@ pub struct Script {
     started: Option<Duration>,
     /// Whether this run has entered a live session that must remain connected.
     session: RunSession,
+    crossing: Option<safeguards::Crossing>,
+    guards: safeguards::Guards,
     paused: bool,
     /// Newest chat line already included in a report.
     chat_seen: u64,
@@ -302,6 +305,8 @@ impl Script {
             scene: None,
             started: None,
             session: RunSession::BeforeAdmission,
+            crossing: None,
+            guards: safeguards::Guards::default(),
             paused: false,
             chat_seen: 0,
             text_mark: None,
@@ -860,7 +865,13 @@ impl Script {
         self.pressed = None;
     }
 
-    fn scope_refusal(&self, online: &crate::online::OnlineState) -> Option<String> {
+    fn checked_scope(
+        &self,
+        online: &crate::online::OnlineState,
+    ) -> Result<Option<safeguards::Stage>, String> {
+        if let Some(crossing) = &self.crossing {
+            return crossing.stage(online).map(Some).map_err(str::to_owned);
+        }
         self.progress
             .expected_world
             .as_ref()
@@ -870,6 +881,7 @@ impl Script {
                     .as_ref()
                     .and_then(|gesture| gesture.refusal(online))
             })
+            .map_or(Ok(None), Err)
     }
 
     /// Cancels a synthetic press before releasing it, so cancellation cannot click.
@@ -883,12 +895,28 @@ impl Script {
 
     fn stop(&mut self, keys: &mut Keyboard, mouse: &mut ButtonInput<MouseButton>, reason: &str) {
         self.release(keys, mouse);
-        self.owns_input = false;
-        self.allow_drops = false;
+        self.clear_world_step();
+        self.crossing = None;
         self.steps.clear();
         self.language = None;
-        self.current = None;
         self.follow = None;
+        self.progress.finish(Phase::Failed, reason);
+        info!("Script stopped: {reason}");
+    }
+
+    /// Forget only work and UI targets belonging to the previous world.
+    fn clear_world_step(&mut self) {
+        self.current = None;
+        self.hovering = None;
+        self.pointed = None;
+        self.menu_opening = None;
+        self.following = None;
+        self.door_wait = None;
+        self.quiet = None;
+        self.search_frames = None;
+        self.chase_seen = None;
+        self.owns_input = false;
+        self.allow_drops = false;
         self.route = None;
         self.walk_scope = None;
         self.walk_generation = None;
@@ -906,8 +934,6 @@ impl Script {
         self.chase_route_reason = None;
         self.drop_refusal_seen = None;
         self.approached = None;
-        self.progress.finish(Phase::Failed, reason);
-        info!("Script stopped: {reason}");
     }
 
     /// Retains the outcome after releasing the active executor resource.
@@ -1266,6 +1292,7 @@ type DriverContext<'w, 's> = (
     Option<ResMut<'w, RunControl>>,
     Query<'w, 's, Has<super::camera::FreeCamera>, With<super::OrbitCamera>>,
     crate::real_clock::RealClock<'w>,
+    Option<ResMut<'w, control::Bridge>>,
 );
 
 /// The keyboard as a script presses it: each press and release sets the
@@ -1377,11 +1404,33 @@ pub(super) fn guard_scope(
     online: Res<crate::online::OnlineState>,
     (mut keys, mut mouse): Input,
     mut buttons: Buttons,
+    real: crate::real_clock::RealClock,
 ) {
     let Some(mut script) = script else { return };
-    let Some(reason) = script.scope_refusal(&online) else {
+    let scope = script.checked_scope(&online);
+    let changing = matches!(
+        scope,
+        Ok(Some(
+            safeguards::Stage::Transfer | safeguards::Stage::Destination(_)
+        ))
+    );
+    let scope_error = scope.err();
+    let reason = scope_error.clone().or_else(|| {
+        script
+            .guards
+            .refusal(
+                &online,
+                real.now(),
+                script
+                    .crossing
+                    .as_ref()
+                    .is_some_and(|crossing| crossing.transferring(&online)),
+            )
+            .map(str::to_owned)
+    });
+    if reason.is_none() && !changing {
         return;
-    };
+    }
     let pointer_presses = script
         .clicked
         .zip(script.pressed)
@@ -1394,8 +1443,16 @@ pub(super) fn guard_scope(
         )
         .collect();
     cancel_pointer_presses(pointer_presses, &mut buttons, &mut commands);
-    script.progress.scope_refused = true;
-    script.stop(&mut keys, &mut mouse, &reason);
+    if let Some(reason) = &reason {
+        script.progress.scope_refused = scope_error.is_some();
+        script.stop(&mut keys, &mut mouse, reason);
+    } else {
+        script.release(&mut keys, &mut mouse);
+        script.clear_world_step();
+        if let Some(crossing) = &mut script.crossing {
+            crossing.release_source();
+        }
+    }
     if let Some(authored) = &keys.authored {
         for key in &authored.keys {
             keys.state.clear_just_pressed(*key);
@@ -1419,7 +1476,9 @@ pub(super) fn guard_scope(
             }
         });
     }
-    script.retire(&mut commands);
+    if reason.is_some() {
+        script.retire(&mut commands);
+    }
 }
 
 /// The click rules can also contain unrelated native input from `PreUpdate`.
@@ -1496,7 +1555,7 @@ pub(super) fn drive(
         pointer::Aim,
         Option<ResMut<crate::target::ScenePointer>>,
     ),
-    (windows, settings, mut control, detached_camera, real): DriverContext,
+    (windows, settings, mut control, detached_camera, real, mut bridge): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<AppExit>,
@@ -1592,12 +1651,76 @@ pub(super) fn drive(
     // Check the same world used by this dispatch, before restoring any held
     // input, releasing a click to its handler, or advancing a wait/loop. A
     // condition in script source cannot bind the action in a later frame.
-    if let Some(reason) = script.scope_refusal(&online) {
+    let crossing_stage = match script.checked_scope(&online) {
+        Ok(stage) => stage,
+        Err(reason) => {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.progress.scope_refused = true;
+            script.stop(&mut keys, &mut mouse, &reason);
+            script.retire(&mut commands);
+            return;
+        }
+    };
+    if let Some(reason) = script.guards.refusal(
+        &online,
+        real.now(),
+        script
+            .crossing
+            .as_ref()
+            .is_some_and(|crossing| crossing.transferring(&online)),
+    ) {
         script.cancel_press(&mut buttons, &mut commands);
-        script.progress.scope_refused = true;
-        script.stop(&mut keys, &mut mouse, &reason);
+        script.stop(&mut keys, &mut mouse, reason);
         script.retire(&mut commands);
         return;
+    }
+    if !matches!(script.mode, RunMode::Paused(_)) {
+        if script.started.is_none() {
+            script.relocation_seen = online
+                .world()
+                .last_same_zone_relocation()
+                .map(|(revision, relocation)| (relocation.session_id, revision));
+        }
+        let started = *script.started.get_or_insert(now);
+        script.progress.elapsed = now.saturating_sub(started);
+        if script
+            .length
+            .runtime()
+            .is_some_and(|runtime| now.saturating_sub(started) > runtime)
+        {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.stop(&mut keys, &mut mouse, "maximum runtime reached");
+            script.retire(&mut commands);
+            return;
+        }
+    }
+    if let (Some(crossing), Some(stage)) = (&script.crossing, crossing_stage) {
+        if now >= crossing.deadline {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.stop(&mut keys, &mut mouse, "cross_zone timed out");
+            return;
+        }
+        match stage {
+            safeguards::Stage::Source if !crossing.waiting => (),
+            safeguards::Stage::Source => return,
+            stage => {
+                script.cancel_press(&mut buttons, &mut commands);
+                script.release(&mut keys, &mut mouse);
+                script.clear_world_step();
+                if let Some(crossing) = &mut script.crossing {
+                    crossing.release_source();
+                }
+                if let safeguards::Stage::Destination(scope) = stage
+                    && let Some(player) = online.world().player()
+                    && !observed.5.as_ref().is_some_and(|loading| loading.covered())
+                {
+                    script.guards.arrived(&scope, player.position.z);
+                    script.progress.expected_world = Some(scope);
+                    script.crossing = None;
+                }
+                return;
+            }
+        }
     }
     // The session's chat pace held a line sent since this run last chatted:
     // that step failed, as a refused send does (6.523). The pace is the
@@ -1632,24 +1755,6 @@ pub(super) fn drive(
         // with `searching` false, it was the frame that took the result.
         let search_frame = script.search_frames.map(|frames| frames.count);
         info!(ms, walking, searching, ?search_frame, "Script slow frame");
-    }
-    if script.started.is_none() {
-        script.relocation_seen = online
-            .world()
-            .last_same_zone_relocation()
-            .map(|(revision, relocation)| (relocation.session_id, revision));
-    }
-    let started = *script.started.get_or_insert(now);
-    script.progress.elapsed = now.saturating_sub(started);
-    if script
-        .length
-        .runtime()
-        .is_some_and(|runtime| now.saturating_sub(started) > runtime)
-    {
-        script.cancel_press(&mut buttons, &mut commands);
-        script.stop(&mut keys, &mut mouse, "maximum runtime reached");
-        script.retire(&mut commands);
-        return;
     }
     // A finished run only releases its own input. A native button may remain held.
     if script.current.is_none() && script.follow.is_none() && script.exhausted() {
@@ -2739,6 +2844,10 @@ pub(super) fn drive(
         script.awaited = None;
         script.approached = None;
         script.deleting = None;
+        if let Some(crossing) = &mut script.crossing {
+            crossing.waiting = true;
+            return;
+        }
         if entry_target(&step).is_some() {
             // A held menu entry also closes the menu after this release.
             return;
@@ -2826,7 +2935,54 @@ pub(super) fn drive(
         script.progress.line = line;
     }
     screenshot::log_step(&step);
+    let step = if let Step::CrossZone {
+        zone,
+        exit,
+        timeout,
+    } = &step
+    {
+        match safeguards::Crossing::start(&online, zone, now + *timeout, exit.is_none()) {
+            Err(reason) => {
+                script.stop(&mut keys, &mut mouse, reason);
+                return;
+            }
+            Ok(crossing) => {
+                script.cancel_press(&mut buttons, &mut commands);
+                script.release(&mut keys, &mut mouse);
+                script.clear_world_step();
+                script.progress.expected_world = Some(crossing.source.clone());
+                script.crossing = Some(crossing);
+                let Some((reference, range)) = exit else {
+                    return;
+                };
+                Step::WalkPlace {
+                    destination: PlaceDestination::ExitReference(*reference),
+                    range: *range,
+                    duration: *timeout,
+                }
+            }
+        }
+    } else {
+        step
+    };
     match &step {
+        Step::CrossZone { .. } => unreachable!("cross_zone was expanded above"),
+        Step::AbortIf(guard) => {
+            if let Err(reason) = script.guards.arm(*guard, &online, real.now()) {
+                script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
+        Step::RunbookMark(id, item) => {
+            if let Err(reason) = bridge
+                .as_mut()
+                .ok_or("no active Runbook")
+                .and_then(|bridge| bridge.mark(*id, item, &online))
+            {
+                script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
         Step::DeleteCharacter { name, confirmation } => {
             match online.script_character_deletion(name, confirmation, &observed.1) {
                 Ok(request) => {

@@ -9,8 +9,8 @@ use std::{
 
 use super::protocol::MAX_REQUEST_BYTES;
 
-// Keep the original executor budget and allow a full checklist alongside it.
-const MAX_EXPORT_BYTES: usize = 64 * 1024;
+/// The full producer checklist (64 KiB) plus its 64 bounded script marks.
+pub const MAX_EXPORT_BYTES: usize = 72 * 1024;
 /// The largest status file published.
 pub const MAX_STATUS_BYTES: usize = 128 * 1024 + MAX_EXPORT_BYTES;
 /// The file a harness's export request writes.

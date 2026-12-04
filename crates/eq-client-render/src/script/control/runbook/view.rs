@@ -29,6 +29,9 @@ enum Heading {
 }
 #[derive(Component)]
 struct Rows;
+
+/// Run ID, producer revision and number of script checkpoints rendered.
+type DisplayedRun = (u64, u64, usize);
 #[derive(Component)]
 struct ExportButton {
     displayed_run: Option<u64>,
@@ -203,7 +206,7 @@ fn refresh(
         Res<Shown>,
         Query<&mut ExportButton>,
     ),
-    (wheel, mut previous): (Res<Wheel>, Local<Option<(u64, u64)>>),
+    (wheel, mut previous): (Res<Wheel>, Local<Option<DisplayedRun>>),
     mut root: Query<&mut Node, With<Root>>,
     mut headings: Query<(&Heading, &mut Text)>,
     mut list: Query<(Entity, &ComputedNode, &mut ScrollPosition), With<Rows>>,
@@ -258,11 +261,11 @@ fn refresh(
         }
     }
     let Some(run) = run else { return };
-    let key = (run.id, run.revision);
+    let key = (run.id, run.revision, run.marks().len());
     if *previous == Some(key) {
         return;
     }
-    if previous.is_none_or(|(id, _)| id != run.id) {
+    if previous.is_none_or(|(id, ..)| id != run.id) {
         *scroll = ScrollPosition::default();
     }
     *previous = Some(key);
@@ -295,12 +298,13 @@ fn refresh(
         .despawn_children()
         .with_children(|list| {
             for row in run.rows() {
-                draw_row(list, row);
+                let marked = run.marks().iter().any(|(item, _)| item == row.item.id());
+                draw_row(list, row, marked);
             }
         });
 }
 
-fn draw_row(list: &mut ChildSpawnerCommands, row: &Row) {
+fn draw_row(list: &mut ChildSpawnerCommands, row: &Row, marked: bool) {
     let report = row.report();
     let (status, ink) = match report.map(|report| report.state) {
         Some(State::Running) => ("[…] Running", theme::INK_BRIGHT),
@@ -326,6 +330,13 @@ fn draw_row(list: &mut ChildSpawnerCommands, row: &Row) {
             theme::text(format!("{status} · {}", row.item.label), Size::Body, ink),
             TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
         ));
+        if marked {
+            entry.spawn(theme::text(
+                "Script checkpoint reached",
+                Size::Small,
+                theme::INK,
+            ));
+        }
         if let Some(note) = report.and_then(|report| report.note.as_ref()) {
             entry.spawn((
                 theme::text(note.as_str(), Size::Small, theme::INK),

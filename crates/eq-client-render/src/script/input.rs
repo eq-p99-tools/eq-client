@@ -22,6 +22,9 @@ pub(super) fn independent(step: &super::Step) -> bool {
         | Step::WaitServers
         | Step::WaitSelect
         | Step::WaitOnline
+        | Step::CrossZone { exit: None, .. }
+        | Step::AbortIf(_)
+        | Step::RunbookMark(..)
         | Step::WaitZone(_)
         | Step::WaitRelocation(_)
         | Step::WaitDead(_)

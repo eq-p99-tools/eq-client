@@ -135,7 +135,9 @@ pub(super) fn prepare(
         if matches!(
             step,
             Step::WalkPlace {
-                destination: PlaceDestination::ExitReference(_) | PlaceDestination::ExitZone(_),
+                destination: PlaceDestination::ExitReference(_)
+                    | PlaceDestination::ExitZone(_)
+                    | PlaceDestination::SameFloor(_),
                 ..
             }
         ) {
@@ -176,6 +178,21 @@ pub(super) fn prepare(
                     z,
                     heading: 0.0,
                 }))
+            }
+            PlaceDestination::SameFloor([x, y]) => {
+                let mesh = mesh
+                    .as_deref()
+                    .ok_or("walk_to without height needs the current zone navigation mesh")?;
+                let player = online.world().player().ok_or("walk needs a player")?;
+                let from = Vec3::from_array(eq_client_core::render_position(player.position))
+                    - Vec3::Y * body.feet_offset;
+                let goal = Vec3::from_array(eq_client_core::render_position(WorldPosition {
+                    x,
+                    y,
+                    z: from.y,
+                    heading: 0.0,
+                }));
+                same_floor(mesh, from, goal)?
             }
             exit => {
                 if script.place_lookup.is_none() {
@@ -245,14 +262,19 @@ pub(super) fn prepare(
     if matches!(
         step,
         Step::WalkPlace {
-            destination: PlaceDestination::Coordinates(_),
+            destination: PlaceDestination::Coordinates(_) | PlaceDestination::SameFloor(_),
             ..
         }
     ) {
         let tolerance = range.min(eq_client_core::movement::MAX_GROUNDED_STEP);
-        if world.ground(goal, tolerance, tolerance).is_none()
-            && !world.in_swimmable_water(goal, body.height)
-        {
+        let water_goal = matches!(
+            step,
+            Step::WalkPlace {
+                destination: PlaceDestination::Coordinates(_),
+                ..
+            }
+        ) && world.in_swimmable_water(goal, body.height);
+        if world.ground(goal, tolerance, tolerance).is_none() && !water_goal {
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }
@@ -297,6 +319,24 @@ pub(super) fn prepare(
     script.following = None;
     script.quiet = None;
     Ok(true)
+}
+
+/// Select a containing polygon near the player's floor; never snap sideways
+/// to an adjacent ledge or vertically onto a different deck.
+fn same_floor(
+    mesh: &eq_client_core::movement::navmesh::NavMesh,
+    from: Vec3,
+    goal: Vec3,
+) -> Result<Vec3, &'static str> {
+    let (source, height) = mesh
+        .locate(from)
+        .ok_or("the player's feet are not on the navigation mesh")?;
+    let endpoint = Vec3::new(goal.x, height, goal.z);
+    let (_, y) = mesh
+        .locate(endpoint)
+        .filter(|(polygon, _)| mesh.connected(source, *polygon))
+        .ok_or("no connected navmesh floor at that x/y near the player's height")?;
+    Ok(Vec3::new(goal.x, y, goal.z))
 }
 
 fn matches_exit(

@@ -167,6 +167,19 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
+    pub(super) fn mark(
+        &mut self,
+        id: u64,
+        item: &str,
+        online: &crate::online::OnlineState,
+    ) -> Result<(), &'static str> {
+        self.runbook.as_mut().ok_or("no active Runbook")?.mark(
+            id,
+            item,
+            runbook::admission_id(online),
+        )
+    }
+
     /// An idle controller with the same receiver, without filesystem polling/UI.
     #[cfg(test)]
     pub(crate) fn install_idle_test_receiver(app: &mut App) {

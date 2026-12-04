@@ -169,6 +169,12 @@ impl Definition {
 }
 
 impl Item {
+    /// Stable key authored in the checklist definition.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     fn parse(value: &Value) -> Result<Self, &'static str> {
         let object = object(value, &["id", "label"])?;
         let id = item_id(object.get("id"))?;
@@ -262,19 +268,30 @@ fn object<'a>(
 }
 
 fn item_id(value: Option<&Value>) -> Result<String, &'static str> {
-    identifier(value, MAX_ID_BYTES)
+    value
+        .and_then(Value::as_str)
+        .filter(|text| valid_item_id(text))
+        .map(str::to_owned)
         .ok_or("Runbook item ID must be 1–48 ASCII letters, digits, hyphens or underscores")
+}
+
+/// Whether a script or producer can name a checklist item with this key.
+#[must_use]
+pub fn valid_item_id(text: &str) -> bool {
+    valid_identifier(text, MAX_ID_BYTES)
+}
+
+fn valid_identifier(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn identifier(value: Option<&Value>, max: usize) -> Option<String> {
     value
         .and_then(Value::as_str)
-        .filter(|text| {
-            (1..=max).contains(&text.len())
-                && text
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
+        .filter(|text| valid_identifier(text, max))
         .map(str::to_owned)
 }
 
@@ -307,6 +324,7 @@ pub struct Run {
     /// The request that last changed it.
     pub revision: u64,
     rows: Vec<Row>,
+    marks: Vec<(String, Option<u64>)>,
 }
 
 /// One item and the latest report for it.
@@ -371,6 +389,7 @@ impl Run {
         Self {
             id,
             title: definition.title,
+            marks: Vec::new(),
             revision: 0,
             rows: definition
                 .items
@@ -387,6 +406,37 @@ impl Run {
     #[must_use]
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// Records that script execution reached a named checklist item.
+    ///
+    /// # Errors
+    /// Refuses a replaced checklist, unknown item, or full mark history.
+    pub fn mark(
+        &mut self,
+        id: u64,
+        item: &str,
+        admission: Option<u64>,
+    ) -> Result<(), &'static str> {
+        if id != self.id {
+            return Err("runbook_changed");
+        }
+        let row = self
+            .rows
+            .iter()
+            .find(|r| r.item.id == item)
+            .ok_or("unknown_runbook_item")?;
+        if self.marks.len() >= MAX_ITEMS {
+            return Err("runbook_marks_full");
+        }
+        self.marks.push((row.item.id.clone(), admission));
+        Ok(())
+    }
+
+    /// Script checkpoints in capture order. A checkpoint does not change an item's result.
+    #[must_use]
+    pub fn marks(&self) -> &[(String, Option<u64>)] {
+        &self.marks
     }
 
     /// Its items in order, each with its latest report.
@@ -468,6 +518,29 @@ impl Run {
             })
             .collect();
         json!({"id":self.id,"title":self.title,"revision":self.revision,
-            "reported_by":"producer","health":self.counts().json(),"items":items})
+            "reported_by":"producer","health":self.counts().json(),"items":items,
+            "script_marks":self.marks.iter().map(|(id,admission)|json!({"item_id":id,"admission_id":admission})).collect::<Vec<_>>()})
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn runbook_mark_589_records_only_a_known_item_in_the_expected_run() {
+        let definition =
+            Definition::parse(&json!({"title":"Walk", "items":[{"id":"arrive","label":"Arrive"}]}))
+                .unwrap();
+        let mut run = Run::new(9, definition);
+        assert!(run.mark(8, "arrive", Some(7)).is_err());
+        assert!(run.mark(9, "missing", Some(7)).is_err());
+        run.mark(9, "arrive", Some(7)).unwrap();
+        assert_eq!(run.counts().pending, 1);
+        assert_eq!(run.revision, 0);
+        assert_eq!(
+            run.json()["script_marks"],
+            json!([{"item_id":"arrive","admission_id":7}])
+        );
     }
 }
