@@ -870,8 +870,18 @@ impl ClientWorld {
         self.vitals.hit_points(self.dying.dead())
     }
 
-    /// Titanium's signed own-HP gauge, separate from the text's clamped HP
-    /// and from unconscious/death state. Other generations remain unread.
+    /// Signed HP and maximum for Titanium's current HP text. Other
+    /// generations keep the existing display projection.
+    #[must_use]
+    pub fn titanium_hit_points(&self) -> Option<(i64, i64)> {
+        self.generation
+            .models_unconscious()
+            .then(|| self.vitals.signed_hit_points(self.is_dead()))
+            .flatten()
+    }
+
+    /// Titanium's signed own-HP gauge. Its purple fill scale is separate
+    /// from HP counts, health percentages and unconscious/death state.
     #[must_use]
     pub fn hit_point_gauge(&self) -> Option<super::HpGauge> {
         self.generation

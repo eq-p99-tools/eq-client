@@ -103,8 +103,9 @@ impl Stat {
         let vitals = world.vitals();
         match self {
             Self::Hp => world
-                .hit_points()
+                .titanium_hit_points()
                 .map(|(a, b)| format!("{a}/{b}"))
+                .or_else(|| world.hit_points().map(|(a, b)| format!("{a}/{b}")))
                 // Without a report, the health the server gave in percent.
                 .or_else(|| {
                     world

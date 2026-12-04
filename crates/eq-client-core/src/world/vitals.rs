@@ -86,7 +86,7 @@ impl Vitals {
         Some((shown(current), shown(maximum)))
     }
 
-    fn signed_hit_points(&self, dead: bool) -> Option<(i64, i64)> {
+    pub(super) fn signed_hit_points(&self, dead: bool) -> Option<(i64, i64)> {
         let report = self.reported_hp?;
         let items = self.item_hp.unwrap_or(0);
         let to_maximum = match report.items {
@@ -112,7 +112,7 @@ impl Vitals {
     }
 
     /// The native signed gauge, with no division when maximum is missing
-    /// or invalid. Text HP retains its existing nonnegative presentation.
+    /// or invalid. Labels can use the signed HP count independently.
     pub(super) fn gauge(&self, dead: bool) -> Option<HpGauge> {
         let (current, maximum) = self.signed_hit_points(dead)?;
         if maximum <= 0 {
