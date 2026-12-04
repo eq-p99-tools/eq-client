@@ -21,9 +21,20 @@ pub(super) struct LineZones {
     pub(super) staged: bool,
 }
 
+/// Whether the player's visible health still comes from the own-spawn packet.
+#[derive(Default)]
+pub(super) enum PlayerHealthSource {
+    /// Initial snapshot, which can contain a placeholder rather than health.
+    #[default]
+    ZoneEntry,
+    /// An explicit health update or death in this admission.
+    Update,
+}
+
 /// The zone's contents, as the server described them.
 #[derive(Default)]
 pub(super) struct Zone {
+    pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
     pub(super) titles: Option<Vec<eq_network_game::names::TitleChoice>>,
     pub(super) spawns: BTreeMap<u16, Spawn>,

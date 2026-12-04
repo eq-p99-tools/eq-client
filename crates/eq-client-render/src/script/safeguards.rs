@@ -121,7 +121,7 @@ impl Guards {
             AbortGuard::HpBelow(value) => {
                 online
                     .world()
-                    .health(player.spawn_id)
+                    .observed_player_health()
                     .ok_or("abort_if needs the player's reported HP")?;
                 self.hp = Some(value);
             }
@@ -158,7 +158,7 @@ impl Guards {
         }
         let player = world.player()?;
         if let Some(limit) = self.hp
-            && world.health(player.spawn_id).is_some_and(|hp| hp < limit)
+            && world.observed_player_health().is_some_and(|hp| hp < limit)
         {
             return Some("abort_if: HP below threshold");
         }
