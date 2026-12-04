@@ -33,9 +33,9 @@ const STALL: Duration = Duration::from_secs(3);
 /// calls is never mistaken for a stall.
 const MAX_TICK: Duration = Duration::from_millis(250);
 
-/// How far ahead a follower looks for a listed door shut across its way:
+/// How far a follower probes for a shut door or for room to turn:
 /// about one online movement sample.
-const DOOR_PROBE: f32 = 4.0;
+const STRIDE_PROBE: f32 = 4.0;
 /// How near the way a door's collider must come to be the one in the way.
 const DOOR_MARGIN: f32 = 2.0;
 /// A step round an opened door rejoins the route at its first waypoint at
@@ -308,6 +308,10 @@ pub struct Route {
     reached: usize,
     /// Closed doors the route may pass by opening them.
     doors: Vec<u8>,
+    /// The passage colliders present at the last geometry refresh.
+    door_geometry: [u64; 4],
+    /// A refused door remains a wall during the route's one recovery.
+    refused_door: Option<u8>,
     /// Where searches run when not a budget at a time in [`Route::next`].
     background: Option<Arc<dyn Background>>,
     /// Whether the last search of the whole way reached nothing beyond the start.
@@ -366,6 +370,8 @@ impl Route {
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
+            door_geometry: [0; 4],
+            refused_door: None,
             background: None,
             unreachable: false,
             detoured: None,
@@ -458,10 +464,45 @@ impl Route {
         }
     }
 
+    /// Include newly visible, usable passage geometry in an in-flight mesh
+    /// or grid plan. Receding doors and hinge motion cannot add an obstruction.
+    /// An existing door refusal and the route's stall budget survive the search.
+    pub fn refresh_passages(
+        &mut self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        goal: Vec3,
+        eligible: impl Fn(u8) -> bool,
+    ) {
+        if self.replan == Replan::Stalled {
+            return;
+        }
+        let mut loaded = [0; 4];
+        let mut added = false;
+        for id in world.door_collider_ids() {
+            let index = usize::from(id / 64);
+            let bit = 1u64 << (id % 64);
+            if self.door_geometry[index] & bit != 0 {
+                loaded[index] |= bit;
+            } else if Some(id) != self.refused_door && eligible(id) {
+                loaded[index] |= bit;
+                added = true;
+                if !self.doors.contains(&id) {
+                    self.doors.push(id);
+                }
+            }
+        }
+        if added {
+            self.door_geometry = loaded;
+            self.replan(feet, goal);
+        }
+    }
+
     /// A door the follower could not open: it is a wall from now on, and the
     /// route searches again once from `feet`, sharing the stall's one replan;
     /// with that already spent, the route reports [`RouteStep::Stalled`].
     pub fn refused(&mut self, door: u8, feet: Vec3, goal: Vec3) {
+        self.refused_door = Some(door);
         self.doors.retain(|open| *open != door);
         if self.spend_replan() {
             self.replan(feet, goal);
@@ -820,6 +861,41 @@ impl Route {
         }
     }
 
+    /// While capped turning is still in progress, Forward follows the actual
+    /// body rather than the waypoint bearing. Allow a wide turn on clear
+    /// ground, but wait to face the leg if the stride leaves its tested corridor
+    /// and would meet raised geometry or walk off support.
+    #[must_use]
+    pub fn can_advance_facing(
+        &self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        toward: Vec3,
+        yaw: f32,
+    ) -> bool {
+        let leg = (toward - feet).with_y(0.0);
+        let forward = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let stride = forward * STRIDE_PROBE;
+        let end = feet + stride;
+        if flat_to_segment(end, feet, feet + leg) <= path::CLEARANCE {
+            return true;
+        }
+        // The forward sweep may meet a thin, steep face then leave it again
+        // before the next floor sample. Test the full segment at step height.
+        if world
+            .ray_distance(feet + Vec3::Y * MAX_GROUNDED_STEP, forward, STRIDE_PROBE)
+            .is_some()
+        {
+            return false;
+        }
+        let along = leg.normalize_or_zero();
+        let projected = feet + along * stride.dot(along).clamp(0.0, leg.length());
+        let floor = |at| world.ground(at, self.height, self.height);
+        floor(end)
+            .zip(floor(projected))
+            .is_some_and(|(actual, route)| (actual - route).abs() <= MAX_GROUNDED_STEP)
+    }
+
     /// A listed door shut across the next few units of the way, which the
     /// search could not see: one too far away to be loaded when the route was
     /// planned, or one standing open then. Clicked where it blocks, so the
@@ -829,7 +905,7 @@ impl Route {
             return None;
         }
         let along =
-            Vec3::new(toward.x - feet.x, 0.0, toward.z - feet.z).clamp_length_max(DOOR_PROBE);
+            Vec3::new(toward.x - feet.x, 0.0, toward.z - feet.z).clamp_length_max(STRIDE_PROBE);
         let ahead = feet + along;
         if path::walk(world, feet, Vec2::new(ahead.x, ahead.z), self.height).is_some() {
             return None;

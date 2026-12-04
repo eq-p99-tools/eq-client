@@ -1483,7 +1483,10 @@ pub(super) fn drive(
     mut observed: Observed,
     players: Query<&Transform, With<super::Player>>,
     bodies: Query<&super::PlayerBody, With<super::Player>>,
-    collision: Option<Res<super::Collision>>,
+    (collision, bare_terrain): (
+        Option<Res<super::Collision>>,
+        Option<Res<crate::scene_collision::BareTerrain>>,
+    ),
     mut cameras: Query<&mut super::OrbitCamera>,
     (mut buttons, layout, mut pointers, needs, mut aim, mut scene): (
         Buttons,
@@ -2193,6 +2196,9 @@ pub(super) fn drive(
                     script.stop(&mut keys, &mut mouse, "walk lost its route");
                     return;
                 };
+                if script.door_wait.is_none() {
+                    route.refresh_passages(world, feet, goal, |id| route_door(&online, id));
+                }
                 let searching = route.is_searching();
                 route.movement_height(height, feet, goal);
                 let call = std::time::Instant::now();
@@ -2457,8 +2463,24 @@ pub(super) fn drive(
                         }
                         let to = next - feet;
                         script.guidance = Some(eq_client_core::world_heading(to.x.atan2(to.z)));
-                        if script.acts.is_empty() {
-                            script.acts = vec![Act::Forward];
+                        let advance = falling
+                            || online.world().player().is_some_and(|player| {
+                                route.can_advance_facing(
+                                    &crate::scene_collision::player_view(
+                                        world,
+                                        bare_terrain.as_deref(),
+                                        observed.9.as_deref(),
+                                        &online,
+                                    ),
+                                    feet,
+                                    next,
+                                    eq_client_core::render_heading(player.position.heading),
+                                )
+                            });
+                        if advance && script.acts.is_empty() {
+                            script.acts.push(Act::Forward);
+                        } else if !advance {
+                            script.acts.retain(|act| *act != Act::Forward);
                         }
                         (false, elapsed >= *duration)
                     }
@@ -4869,13 +4891,19 @@ fn openable_doors(online: &super::online::OnlineState) -> Vec<u8> {
         .world()
         .doors()
         .entries()
-        .values()
-        .filter(|door| {
-            online.world().doors().supports_use(door.id)
-                && super::doors::route_usable(door, online.world().generation())
-        })
-        .map(|door| door.id)
+        .keys()
+        .copied()
+        .filter(|id| route_door(online, *id))
         .collect()
+}
+
+fn route_door(online: &super::online::OnlineState, id: u8) -> bool {
+    let doors = online.world().doors();
+    doors.supports_use(id)
+        && doors
+            .entries()
+            .get(&id)
+            .is_some_and(|door| super::doors::route_usable(door, online.world().generation()))
 }
 
 /// The player's feet at its accepted position and the goal's position, in

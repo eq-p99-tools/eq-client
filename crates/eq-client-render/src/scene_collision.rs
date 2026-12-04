@@ -23,21 +23,32 @@ impl PlayerCollision<'_> {
         &self,
         online: &super::online::OnlineState,
     ) -> Option<std::borrow::Cow<'_, eq_client_core::movement::CollisionWorld>> {
-        use eq_client_core::{Capability, qol::Fix};
-        let world = self.collision.0.as_ref()?;
-        let enabled = self
-            .options
-            .as_deref()
-            .is_some_and(|options| options.options.qol.on(Fix::WalkThroughObjects));
-        if enabled && (!online.enabled || online.world().can(Capability::GameplayDepartures)) {
-            let doors = online.world().doors();
-            return Some(std::borrow::Cow::Owned(world.for_object_passthrough(
-                self.bare.as_deref().map(|bare| &bare.0),
-                |id| doors.is_rideable_lift(id),
-            )));
-        }
-        Some(std::borrow::Cow::Borrowed(world))
+        Some(player_view(
+            self.collision.0.as_ref()?,
+            self.bare.as_deref(),
+            self.options.as_deref(),
+            online,
+        ))
     }
+}
+
+/// The same profile- and capability-selected collision used for a player's stride.
+pub(super) fn player_view<'a>(
+    world: &'a eq_client_core::movement::CollisionWorld,
+    bare: Option<&BareTerrain>,
+    options: Option<&super::options::OptionsState>,
+    online: &super::online::OnlineState,
+) -> std::borrow::Cow<'a, eq_client_core::movement::CollisionWorld> {
+    use eq_client_core::{Capability, qol::Fix};
+    if options.is_some_and(|options| options.options.qol.on(Fix::WalkThroughObjects))
+        && (!online.enabled || online.world().can(Capability::GameplayDepartures))
+    {
+        let doors = online.world().doors();
+        return std::borrow::Cow::Owned(
+            world.for_object_passthrough(bare.map(|bare| &bare.0), |id| doors.is_rideable_lift(id)),
+        );
+    }
+    std::borrow::Cow::Borrowed(world)
 }
 
 /// Where a zone object sits; the assets crate already placed it in the
