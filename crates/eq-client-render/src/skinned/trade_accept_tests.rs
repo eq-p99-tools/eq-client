@@ -66,6 +66,12 @@ struct Host {
 impl Host {
     fn new() -> Self {
         let mut app = crate::testing::app();
+        // Art requires a configured root even for cached synthetic sheets;
+        // every texture used below is injected, with no installed files.
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(std::path::PathBuf::from("synthetic-trade-fixture"));
         crate::sheets::testing::sheet(&mut app, "trade.tga", image::RgbaImage::new(2, 1));
         let mut online = OnlineState::new(true);
         testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
