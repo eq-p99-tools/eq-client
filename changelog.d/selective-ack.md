@@ -1,1 +1,1 @@
-- Update the network library to avoid unnecessary retransmission after an out-of-order acknowledgment.
+- Update the network library to avoid unnecessary retransmissions and keep the session open when canceling a Give.
