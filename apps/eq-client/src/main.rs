@@ -291,6 +291,12 @@ struct Arguments {
     #[arg(long, value_parser = parse_window_position, allow_hyphen_values = true)]
     window_position: Option<(i32, i32)>,
 
+    /// Window title template. %c character, %s server, %z zone, %l level,
+    /// %k class, %x experience percentage, %h current/max HP, %m mana,
+    /// %t target name and %% a literal percent. Unknown values display as None.
+    #[arg(long, env = "EQ_CLIENT_WINDOW_TITLE")]
+    window_title: Option<String>,
+
     /// Size of the window's drawing area as `WIDTHxHEIGHT` in physical pixels,
     /// such as `1920x1080`. Without it, the window opens at 1280x720 in the
     /// desktop's scaled pixels.
@@ -835,6 +841,7 @@ fn viewer_config(
         ui_skin: arguments.ui_skin,
         settings_directory,
         window_position: arguments.window_position,
+        window_title: arguments.window_title,
         window_size: arguments.window_size,
         debug_overlay: arguments.debug_overlay,
         navmesh: !arguments.no_navmesh,
