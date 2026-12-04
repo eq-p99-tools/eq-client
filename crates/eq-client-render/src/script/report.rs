@@ -663,7 +663,7 @@ pub(super) fn surroundings(
             (
                 *id,
                 eq_client_core::entities::display_name(&spawn.name),
-                format!("{:?}", spawn.kind),
+                format!("{:?}", online.world().displayed_spawn_kind(spawn)),
                 spawn.class,
                 distance,
                 at,

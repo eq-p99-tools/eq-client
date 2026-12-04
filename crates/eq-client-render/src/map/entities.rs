@@ -94,20 +94,16 @@ fn known(world: &ClientWorld) -> impl Iterator<Item = Known<'_>> {
 }
 
 fn kind_name(entity: Known<'_>, world: &ClientWorld) -> &'static str {
-    match entity.kind {
+    let kind = world
+        .spawn(entity.id)
+        .filter(|_| !entity.own)
+        .map_or(entity.kind, |spawn| {
+            world.displayed_spawn_kind(&spawn.state)
+        });
+    match kind {
         SpawnKind::Player => "Player",
         SpawnKind::Npc => "NPC",
         SpawnKind::PlayerCorpse => "Player corpse",
-        SpawnKind::NpcCorpse
-            if world
-                .player()
-                .zip(world.spawn(entity.id))
-                .is_some_and(|(player, spawn)| {
-                    eq_client_core::entities::owns_corpse(&player.name, &spawn.state)
-                }) =>
-        {
-            "Player corpse"
-        }
         SpawnKind::NpcCorpse => "NPC corpse",
         SpawnKind::Unknown(_) => "Entity",
     }
