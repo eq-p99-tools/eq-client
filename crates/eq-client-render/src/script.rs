@@ -2538,7 +2538,7 @@ pub(super) fn drive(
                                 info!(id, ?hinge, "Script walk door open; searching around it");
                                 script.door_wait = Some(wait);
                                 if let Some(route) = script.route.as_mut() {
-                                    route.reroute(feet, goal);
+                                    route.reroute(feet, goal, id);
                                 }
                             }
                             DoorAction::Refuse(reason) => {

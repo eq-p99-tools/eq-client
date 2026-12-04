@@ -672,7 +672,7 @@ fn a_door_that_swings_toward_the_walker_is_passed_around_its_open_leaf() {
             route.next(&world, feet, goal, 256, Duration::from_secs(100)),
             RouteStep::OpenDoor(7)
         );
-        route.reroute(feet, goal);
+        route.reroute(feet, goal, 7);
         let (step, feet) = follow_to_door(&mut route, &world, feet, goal, 1000);
         assert_eq!(step, RouteStep::Arrived);
         assert!(feet.z > 8.0, "{feet:?}");
@@ -736,7 +736,7 @@ fn a_detour_keeps_a_later_door_on_the_kept_route_aligned_with_its_waypoint() {
         assert_eq!(step, RouteStep::OpenDoor(7));
         let leaf = Arc::new(crate::movement::CollisionMesh::new(leaf.clone()).unwrap());
         world.set_door_obstacles(vec![(7, leaf), (8, door8)]);
-        route.reroute(feet, goal);
+        route.reroute(feet, goal, 7);
         for tick in 0..50 {
             if route.next(
                 &world,
@@ -791,7 +791,7 @@ fn the_detour_around_an_open_leaf_may_not_plan_to_open_it_again() {
     // the approach, with space to walk around either end.
     route.waypoints.push_back(goal);
     route.crossings.push_back(Some(7));
-    route.reroute(start, goal);
+    route.reroute(start, goal, 7);
     let (step, _) = follow_to_door(&mut route, &world, start, goal, 0);
     assert_eq!(route.detoured(), Some(true));
     assert_eq!(step, RouteStep::Arrived);
@@ -808,7 +808,7 @@ fn a_door_whose_open_leaf_still_blocks_the_doorway_is_asked_for_again() {
         assert_eq!(step, RouteStep::OpenDoor(7));
         let leaf = crate::movement::CollisionMesh::new(leaf.clone()).unwrap();
         world.set_door_obstacles(vec![(7, Arc::new(leaf))]);
-        route.reroute(feet, goal);
+        route.reroute(feet, goal, 7);
         // The search around it still has to pass the same door, so the walk
         // refuses it ("it opened but still blocks the way").
         let (step, _) = follow_to_door(&mut route, &world, feet, goal, 1000);
