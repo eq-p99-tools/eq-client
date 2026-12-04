@@ -44,9 +44,14 @@ fn render(template: &str, world: Option<&ClientWorld>) -> String {
         let value = match chars.next() {
             Some('c') => player.map(|p| p.name.clone()),
             Some('s') => world.and_then(ClientWorld::world_name).map(str::to_owned),
-            Some('z') => world
-                .filter(|w| w.session_id().is_some())
-                .map(|w| w.zone().to_owned()),
+            Some(token @ ('z' | 'Z')) => world.filter(|w| w.session_id().is_some()).map(|w| {
+                if token == 'Z' {
+                    w.zone_long_name()
+                } else {
+                    w.zone()
+                }
+                .to_owned()
+            }),
             Some('l') => player.map(|p| p.level.to_string()),
             Some('k') => player
                 .and_then(|p| p.class)
@@ -86,6 +91,18 @@ mod tests {
             "Marginal Advantage: None (None)"
         );
         assert_eq!(render("é %% %q %l %", None), "é % %q None %");
+    }
+
+    #[test]
+    fn title_distinguishes_short_and_full_zone_names_after_entry() {
+        use crate::online::testing;
+        let mut online = OnlineState::new(true);
+        assert_eq!(render("%z | %Z", Some(online.world())), "None | None");
+        testing::admit(&mut online, 1, testing::player(9));
+        assert_eq!(
+            render("%z | %Z", Some(online.world())),
+            "qeytoqrg | The Qeynos Hills"
+        );
     }
 
     #[test]
