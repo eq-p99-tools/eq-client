@@ -548,12 +548,12 @@ impl Route {
     }
 
     /// A door the follower opened stands in the way as drawn: searches from
-    /// `feet`, in the world as it stands with the door still passable, for a
+    /// `feet`, with that open leaf treated as a solid obstacle, for a
     /// short way round to a waypoint beyond it, keeping the rest of the route,
     /// as a player steps round a door that swung toward them. Outside the
     /// stall's one replan. If no short way round exists the route is left as
     /// it was, so the same door is asked for again.
-    pub fn reroute(&mut self, feet: Vec3, goal: Vec3) {
+    pub fn reroute(&mut self, feet: Vec3, goal: Vec3, opened: u8) {
         let Some(last) = self.waypoints.len().checked_sub(1) else {
             self.replan(feet, goal);
             return;
@@ -568,7 +568,12 @@ impl Route {
             goal: self.waypoints[rejoin],
             reach: FINAL_REACH,
             height: self.height,
-            doors: self.doors.clone(),
+            doors: self
+                .doors
+                .iter()
+                .copied()
+                .filter(|id| *id != opened)
+                .collect(),
             drops: self.drops,
             scope: Scope::Local,
             goal_height: None,
