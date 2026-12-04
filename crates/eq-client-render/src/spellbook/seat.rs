@@ -122,7 +122,7 @@ impl Cadence {
 pub(crate) fn cadence(
     online: Res<crate::online::OnlineState>,
     shown: Res<Shown>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     mut state: Local<Cadence>,
     clock: crate::real_clock::RealClock,
 ) {
