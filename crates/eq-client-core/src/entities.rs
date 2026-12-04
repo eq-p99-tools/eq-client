@@ -110,7 +110,9 @@ pub fn nearby_with_invisible<'a>(
 
 /// A spawn's name for labels and messages. Hide the numeric spawn suffix
 /// and one leading NPC marker, and show underscores as spaces. A literal
-/// or internal `#` is preserved.
+/// or internal `#` is preserved. Titanium's name-tag builder (0x47d0b6),
+/// yell chat (0x45301f) and Tracking (0x5669c9) call the same filter,
+/// which skips the marker at 0x492f13.
 #[must_use]
 pub fn display_name(raw: &str) -> String {
     let name = raw
