@@ -330,6 +330,8 @@ fn trade_content_and_zero_reset_both_names_but_only_partner_items_speak() {
     let mut item = crate::preview::items().remove(0);
     item.details.name = "Synthetic item".into();
     item.slot = InventorySlot(3000);
+    let mut moved = item.clone();
+    moved.slot = InventorySlot(3001);
     let own_elsewhere = WorldEvent::CoinsElsewhere {
         cursor: Coins::default(),
         bank: Coins::default(),
@@ -346,6 +348,7 @@ fn trade_content_and_zero_reset_both_names_but_only_partner_items_speak() {
         }),
         WorldEvent::Exchange(ExchangeUpdate::Withdrawn { index: 0 }),
         WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![item])),
+        WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![moved])),
         WorldEvent::Inventory(InventoryUpdate::Snapshot(Vec::new())),
         own_elsewhere,
         WorldEvent::Exchange(ExchangeUpdate::AcceptsReset),

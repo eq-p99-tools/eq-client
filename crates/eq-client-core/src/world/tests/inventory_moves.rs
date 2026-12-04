@@ -21,7 +21,7 @@ fn setup() -> ClientWorld {
 }
 
 #[test]
-fn queued_trade_moves_in_out_and_within_clear_clicks_only_after_enqueue() {
+fn queued_trade_moves_reset_only_after_supported_enqueue() {
     use crate::exchange::ExchangeUpdate;
     for (from, to, same_item_swap) in [
         (30, 3000, false),
@@ -70,10 +70,19 @@ fn queued_trade_moves_in_out_and_within_clear_clicks_only_after_enqueue() {
         };
         assert_eq!(flags(&world), (true, true));
         let authoritative = world.worker_inventory().clone();
-        world
-            .queue_inventory_move(request, trade_actor(), |_, _| Ok(()))
-            .unwrap();
-        assert_eq!(flags(&world), (false, false));
+        let outcome = world.queue_inventory_move(request, trade_actor(), |_, _| Ok(()));
+        if from == 30 {
+            outcome.unwrap();
+            assert_eq!(flags(&world), (false, false));
+        } else {
+            // Current inventory policy requires Cancel for taking an item
+            // back. Do not invent custody to exercise a disallowed request.
+            assert_eq!(
+                outcome.unwrap_err().to_string(),
+                "Cancel the trade to take an item back"
+            );
+            assert_eq!(flags(&world), (true, true));
+        }
         assert_eq!(world.worker_inventory(), &authoritative);
     }
 }
