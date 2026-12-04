@@ -234,13 +234,14 @@ mod tests {
             .iter()
             .filter(|(id, _)| binding(id).is_some())
             .collect();
-        assert_eq!(swatches.len(), 86); // 86 kinds minus two unused, plus two combat colors.
+        assert_eq!(swatches.len(), 87); // 84 chat colors, two combat colors and the bag warning.
         for id in [
             "EQC_ChatColor_1",
             "EQC_ChatColor_72",
             "EQC_ChatColor_86",
             CLIENT_COLORS[1].0,
             CLIENT_COLORS[0].0,
+            "EQC_BagWarningColor",
         ] {
             let (_, Element::Label(field)) = rows.iter().find(|(name, _)| name == id).unwrap()
             else {
@@ -291,7 +292,7 @@ mod tests {
                     .iter()
                     .filter(|(id, _)| binding(id).is_some())
                     .count(),
-                2,
+                3,
                 "{skin}"
             );
             assert_eq!(chat_names().count(), 84);
