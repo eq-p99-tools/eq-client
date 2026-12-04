@@ -216,6 +216,7 @@ fn trade_skin_cancel_and_server_refusal_still_close_without_extra_cancels() {
             .resource::<crate::chat::ChatState>()
             .history
             .lines(eq_client_core::chat::ChatTab::System)
+            .into_iter()
             .any(|(_, line)| line.message.text.contains("Synthetic server refusal"))
     );
     let mut host = Host::new();
@@ -244,7 +245,7 @@ fn refused_trade_click_stays_open_unaccepted_and_reports_the_outbox_refusal() {
             .resource::<crate::chat::ChatState>()
             .history
             .lines(eq_client_core::chat::ChatTab::System)
-            .next()
-            .is_some()
+            .into_iter()
+            .any(|(_, line)| line.message.text == crate::outbox::Refusal::Offline.text())
     );
 }
