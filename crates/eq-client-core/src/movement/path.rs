@@ -21,7 +21,7 @@ const LEVEL: f32 = 4.0;
 /// Expansions after which a search gives up.
 const MAX_EXPANSIONS: usize = 60_000;
 /// How near its target a walk must end to count as reaching it.
-const LANDING: f32 = 0.25;
+pub(super) const LANDING: f32 = 0.25;
 /// How far above or below a goal's height feet still reach it: the most a
 /// search's end, or a walk to a mesh piece's end, may stand off the height
 /// it was given.

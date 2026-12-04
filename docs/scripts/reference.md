@@ -195,8 +195,9 @@ Key names are case-insensitive. Combine them with `+`, such as `alt+1`. Supporte
   stays direct on safe ground and searches for a safe route when needed.
 
 Walk, approach and chase guidance use the same keyboard turn owner. Forward
-travel follows the facing reached during each turn, including at waypoint
-corners; guidance does not snap the camera to a desired heading. Explicit
+travel follows the facing reached during each turn. A grounded route keeps
+its corner waypoint until reached or crossed, and waits for the body to face
+the next leg before moving forward. Explicit
 `camera(...)` and camera-only `face()` remain view controls. These script
 helpers are client features, not claims of native slash-command equivalents.
 - `give()`: queue an offer of the cursor item or coins to the current NPC or
