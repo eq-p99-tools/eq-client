@@ -490,7 +490,12 @@ fn finish_lookup(app: &mut App, failed: bool) {
                 return;
             }
         } else {
-            assert_eq!(script.status().phase(), Phase::Running);
+            assert_eq!(
+                script.status().phase(),
+                Phase::Running,
+                "{:?}",
+                script.status().events().back()
+            );
             if let Some(place) = &script.place {
                 assert!((8.0..=12.0).contains(&place.feet.x));
                 assert!(place.feet.y.abs() < 0.01);
@@ -659,6 +664,7 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
 #[test]
 fn crossing_589_drops_an_active_exit_walk_at_transfer_and_never_replays_it() {
     let mut app = exit_app(PlaceDestination::ExitReference(3), true);
+    app.world_mut().resource_mut::<OnlineState>().enabled = true;
     let program = crate::script::Program::parse(
         "cross_zone(\"otherzone\",3,1,20000)\nwait(2000)\n",
         std::path::Path::new("."),

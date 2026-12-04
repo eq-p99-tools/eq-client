@@ -2039,11 +2039,20 @@ fn parse_crossing(zone: &str, args: &[&str]) -> Result<Step, String> {
     {
         return Err("expected a destination zone short name".into());
     }
-    let (exit, time) = match args {
-        [time] => (None,*time),
-        [reference,range,time] => (Some((reference.parse().map_err(|_| "expected a source zone-line reference")?,bounded_number(range,1.0,200.0)?)),*time),
-        _ => return Err("cross_zone takes a destination and timeout, optionally a source reference and range before the timeout".into()),
-    };
+    let (exit, time) =
+        match args {
+            [time] => (None, *time),
+            [reference, range, time] => {
+                let reference = reference
+                    .parse()
+                    .map_err(|_| "expected a source zone-line reference")?;
+                (Some((reference, bounded_number(range, 1.0, 200.0)?)), *time)
+            }
+            _ => return Err(
+                "expected a destination and timeout, optionally with source reference and range"
+                    .into(),
+            ),
+        };
     Ok(Step::CrossZone {
         zone: zone.to_ascii_lowercase(),
         exit,
