@@ -182,3 +182,57 @@ fn guards_589_abort_a_held_action_on_observed_hp_height_popup_or_disconnect() {
         );
     }
 }
+
+#[test]
+fn crossing_scope_changed_after_guard_retires_in_drive_and_cancels_held_input() {
+    use crate::script::{drive, guard_scope};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let mut app = start("cross_zone(\"qeynos2\", 1000)\nkey_down(\"w\")\n");
+    for ms in 0..4 {
+        frame_at(&mut app, ms);
+    }
+    let button = app
+        .world_mut()
+        .spawn((Button, Interaction::Pressed, crate::tooltip::ScriptPressed))
+        .id();
+    {
+        let mut script = app.world_mut().resource_mut::<Script>();
+        assert!(script.crossing.is_some());
+        script.held.push(KeyCode::KeyA);
+        script.clicked = Some(MouseButton::Left);
+        script.pressed = Some(button);
+    }
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyA);
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.world_mut().run_system_once(guard_scope).unwrap();
+    assert!(app.world().contains_resource::<Script>());
+    // A different admission arrives after that system observed the valid source.
+    enter(&mut app, 2, "freportw");
+    app.world_mut().run_system_once(drive).unwrap();
+    assert!(!app.world().contains_resource::<Script>());
+    let status = app.world().resource::<RunStatus>();
+    assert!(status.scope_refused);
+    assert_eq!(status.phase(), Phase::Failed);
+    assert_eq!(
+        status.events().back().unwrap().message,
+        "cross_zone arrived in an unexpected admission or zone"
+    );
+    assert!(
+        app.world()
+            .get::<crate::tooltip::ScriptPressed>(button)
+            .is_none()
+    );
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .pressed(MouseButton::Left)
+    );
+    let keys = app.world().resource::<ButtonInput<KeyCode>>();
+    assert!(!keys.pressed(KeyCode::KeyA));
+    assert!(!keys.pressed(KeyCode::KeyW));
+}

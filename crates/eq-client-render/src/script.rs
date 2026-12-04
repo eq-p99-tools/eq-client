@@ -865,9 +865,12 @@ impl Script {
         self.pressed = None;
     }
 
-    fn scope_refusal(&self, online: &crate::online::OnlineState) -> Option<String> {
+    fn checked_scope(
+        &self,
+        online: &crate::online::OnlineState,
+    ) -> Result<Option<safeguards::Stage>, String> {
         if let Some(crossing) = &self.crossing {
-            return crossing.stage(online).err().map(str::to_owned);
+            return crossing.stage(online).map(Some).map_err(str::to_owned);
         }
         self.progress
             .expected_world
@@ -878,6 +881,7 @@ impl Script {
                     .as_ref()
                     .and_then(|gesture| gesture.refusal(online))
             })
+            .map_or(Ok(None), Err)
     }
 
     /// Cancels a synthetic press before releasing it, so cancellation cannot click.
@@ -1403,7 +1407,14 @@ pub(super) fn guard_scope(
     real: crate::real_clock::RealClock,
 ) {
     let Some(mut script) = script else { return };
-    let scope_error = script.scope_refusal(&online);
+    let scope = script.checked_scope(&online);
+    let changing = matches!(
+        scope,
+        Ok(Some(
+            safeguards::Stage::Transfer | safeguards::Stage::Destination(_)
+        ))
+    );
+    let scope_error = scope.err();
     let reason = scope_error.clone().or_else(|| {
         script
             .guards
@@ -1417,10 +1428,6 @@ pub(super) fn guard_scope(
             )
             .map(str::to_owned)
     });
-    let changing = script
-        .crossing
-        .as_ref()
-        .is_some_and(|crossing| !matches!(crossing.stage(&online), Ok(safeguards::Stage::Source)));
     if reason.is_none() && !changing {
         return;
     }
@@ -1641,13 +1648,16 @@ pub(super) fn drive(
     // Check the same world used by this dispatch, before restoring any held
     // input, releasing a click to its handler, or advancing a wait/loop. A
     // condition in script source cannot bind the action in a later frame.
-    if let Some(reason) = script.scope_refusal(&online) {
-        script.cancel_press(&mut buttons, &mut commands);
-        script.progress.scope_refused = true;
-        script.stop(&mut keys, &mut mouse, &reason);
-        script.retire(&mut commands);
-        return;
-    }
+    let crossing_stage = match script.checked_scope(&online) {
+        Ok(stage) => stage,
+        Err(reason) => {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.progress.scope_refused = true;
+            script.stop(&mut keys, &mut mouse, &reason);
+            script.retire(&mut commands);
+            return;
+        }
+    };
     if let Some(reason) = script.guards.refusal(
         &online,
         real.now(),
@@ -1681,16 +1691,16 @@ pub(super) fn drive(
             return;
         }
     }
-    if let Some(crossing) = &script.crossing {
+    if let (Some(crossing), Some(stage)) = (&script.crossing, crossing_stage) {
         if now >= crossing.deadline {
             script.cancel_press(&mut buttons, &mut commands);
             script.stop(&mut keys, &mut mouse, "cross_zone timed out");
             return;
         }
-        match crossing.stage(&online) {
-            Ok(safeguards::Stage::Source) if !crossing.waiting => (),
-            Ok(safeguards::Stage::Source) => return,
-            Ok(stage) => {
+        match stage {
+            safeguards::Stage::Source if !crossing.waiting => (),
+            safeguards::Stage::Source => return,
+            stage => {
                 script.cancel_press(&mut buttons, &mut commands);
                 script.release(&mut keys, &mut mouse);
                 script.clear_world_step();
@@ -1707,7 +1717,6 @@ pub(super) fn drive(
                 }
                 return;
             }
-            Err(_) => unreachable!("scope was checked before crossing"),
         }
     }
     // The session's chat pace held a line sent since this run last chatted:
