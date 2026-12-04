@@ -11,6 +11,7 @@ mod background_pointer;
 mod exchange_buttons;
 mod private;
 mod semantic;
+mod travel;
 mod world_input;
 use super::*;
 use eq_client_assets::ui::InstalledClient;

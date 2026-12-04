@@ -631,3 +631,27 @@ fn explicit_grid_only_walk_still_runs_for_a_body_outside_mesh_profiles() {
 }
 
 mod movement_input;
+
+#[test]
+fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
+    let mut surfaces = floor();
+    surfaces.extend(
+        floor()
+            .into_iter()
+            .map(|triangle| triangle.map(|[x, y, z]| [x, y + 24.0, z])),
+    );
+    let mesh = NavMesh::build(
+        &surfaces,
+        &eq_client_core::movement::navmesh::Settings::walker(6.0),
+        1,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .0;
+    for y in [0.0, 24.0] {
+        let from = Vec3::new(-8.0, y, 0.0);
+        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0)).unwrap();
+        assert!((goal.y - y).abs() < 2.0);
+        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0)).is_err());
+    }
+}

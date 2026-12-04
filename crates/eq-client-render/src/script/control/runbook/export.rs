@@ -17,6 +17,7 @@ struct Snapshot {
     target: files::RunbookExport,
     runbook_id: u64,
     revision: u64,
+    marks: usize,
     result: Option<Result<(), String>>,
 }
 
@@ -46,6 +47,7 @@ impl Export {
             target,
             runbook_id: run.id,
             revision: run.revision,
+            marks: run.marks().len(),
             result: None,
         });
         self.job
@@ -81,7 +83,9 @@ impl Export {
         };
         match last.result {
             None => "Writing export…",
-            Some(Ok(())) if last.revision == run.revision => "Saved runbook-ui-export.json",
+            Some(Ok(())) if last.revision == run.revision && last.marks == run.marks().len() => {
+                "Saved runbook-ui-export.json"
+            }
             Some(Ok(())) => "Export contains an earlier checklist revision",
             Some(Err(_)) => "Export failed",
         }

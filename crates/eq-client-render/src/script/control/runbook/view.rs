@@ -203,7 +203,7 @@ fn refresh(
         Res<Shown>,
         Query<&mut ExportButton>,
     ),
-    (wheel, mut previous): (Res<Wheel>, Local<Option<(u64, u64)>>),
+    (wheel, mut previous): (Res<Wheel>, Local<Option<(u64, u64, usize)>>),
     mut root: Query<&mut Node, With<Root>>,
     mut headings: Query<(&Heading, &mut Text)>,
     mut list: Query<(Entity, &ComputedNode, &mut ScrollPosition), With<Rows>>,
@@ -258,11 +258,11 @@ fn refresh(
         }
     }
     let Some(run) = run else { return };
-    let key = (run.id, run.revision);
+    let key = (run.id, run.revision, run.marks().len());
     if *previous == Some(key) {
         return;
     }
-    if previous.is_none_or(|(id, _)| id != run.id) {
+    if previous.is_none_or(|(id, ..)| id != run.id) {
         *scroll = ScrollPosition::default();
     }
     *previous = Some(key);
@@ -296,6 +296,13 @@ fn refresh(
         .with_children(|list| {
             for row in run.rows() {
                 draw_row(list, row);
+                if run.marks().iter().any(|(item, _)| item == row.item.id()) {
+                    list.spawn(theme::text(
+                        "Script checkpoint reached",
+                        theme::Size::Small,
+                        theme::INK,
+                    ));
+                }
             }
         });
 }
