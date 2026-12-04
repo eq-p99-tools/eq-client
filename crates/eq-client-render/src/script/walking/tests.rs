@@ -230,7 +230,8 @@ fn place_walk(mesh_pending: bool) -> App {
     let zone = {
         let mut online = app.world_mut().resource_mut::<OnlineState>();
         let mut player = testing::player(7);
-        player.position = eq_client_core::world_position([0.0, 3.75, 0.0], 0.0);
+        // This driver has no physical turn system. Start facing its negative-Y walk.
+        player.position = eq_client_core::world_position([0.0, 3.75, 0.0], 256.0);
         testing::admit(&mut online, 1, player);
         assert!(online.world().target().selected.is_none());
         online.world().zone().to_owned()
@@ -293,6 +294,11 @@ fn grid_and_navmesh_walk_entry_publish_guidance_without_writing_camera_yaw() {
     for mesh in [false, true] {
         let mut app = place_walk(mesh);
         let camera = authored_camera(&mut app);
+        let origin = [0.0, 3.75, 0.0];
+        testing::place(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            eq_client_core::world_position(origin, 0.0),
+        );
         frame_at(&mut app, 0);
         if mesh {
             let ready = NavMesh::build(
@@ -319,7 +325,14 @@ fn grid_and_navmesh_walk_entry_publish_guidance_without_writing_camera_yaw() {
             assert_eq!(script.status().phase(), Phase::Running);
             if let Some(goal) = script.guidance {
                 assert!((goal.rem_euclid(512.) - 256.).abs() < 0.001);
-                assert_eq!(script.acts(), &[crate::keys::Act::Forward]);
+                assert!(!script.acts.contains(&FORWARD));
+                // Supply the reached heading as the physical turn owner would.
+                testing::place(
+                    &mut app.world_mut().resource_mut::<OnlineState>(),
+                    eq_client_core::world_position(origin, goal),
+                );
+                frame_at(&mut app, ms + 1);
+                assert_eq!(app.world().resource::<Script>().acts(), &[FORWARD]);
                 assert!(
                     (app.world().get::<crate::OrbitCamera>(camera).unwrap().yaw - 0.83).abs()
                         < 1e-5
@@ -644,7 +657,7 @@ fn a_walk_with_body(body: PlayerBody) -> App {
         .translation
         .y = body.feet_offset;
     let mut player = testing::player(7);
-    player.position = eq_client_core::world_position([0.0, body.feet_offset, 0.0], 0.0);
+    player.position = eq_client_core::world_position([0.0, body.feet_offset, 0.0], 256.0);
     testing::admit(&mut world.resource_mut::<OnlineState>(), 1, player);
     app
 }

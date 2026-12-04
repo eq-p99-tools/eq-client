@@ -733,7 +733,11 @@ fn headroom_bank_route_waits_for_auto_duck_then_follows_with_ducked_height() {
     {
         let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
         let mut player = testing::player(7);
-        player.position = world_position((from + Vec3::Y * 3.75).to_array(), 0.0);
+        // This fixture observes Duck without running the physical turn owner.
+        player.position = world_position(
+            (from + Vec3::Y * 3.75).to_array(),
+            eq_client_core::world_heading(0.0),
+        );
         testing::admit(&mut online, 1, player);
         let mut banker = testing::pet(9, 0);
         banker.pet_owner = None;
