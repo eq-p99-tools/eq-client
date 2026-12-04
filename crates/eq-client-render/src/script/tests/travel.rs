@@ -7,6 +7,12 @@ use eq_client_core::{WorldEvent, WorldPosition, ZoneOffer};
 use std::path::Path;
 
 fn enter(app: &mut App, admission: u64, zone: &str) {
+    enter_with_health(app, admission, zone, 100);
+}
+
+fn enter_with_health(app: &mut App, admission: u64, zone: &str, spawn_hp: u8) {
+    let mut player = testing::player(7);
+    player.hp_percent = Some(spawn_hp);
     let mut online = app.world_mut().resource_mut::<OnlineState>();
     testing::news(
         &mut online,
@@ -15,7 +21,7 @@ fn enter(app: &mut App, admission: u64, zone: &str) {
             choices: Vec::new(),
             session_id: admission,
             zone: zone.to_owned(),
-            player: Box::new(testing::player(7)),
+            player: Box::new(player),
             far_clip: None,
             spell_landing_flag: None,
             zone_id: 0,
@@ -235,4 +241,118 @@ fn crossing_scope_changed_after_guard_retires_in_drive_and_cancels_held_input() 
     let keys = app.world().resource::<ButtonInput<KeyCode>>();
     assert!(!keys.pressed(KeyCode::KeyA));
     assert!(!keys.pressed(KeyCode::KeyW));
+}
+fn own_hp(current: i32) -> WorldEvent {
+    WorldEvent::HitPoints {
+        spawn_id: 7,
+        current,
+        maximum: 205,
+        items: eq_client_core::ItemHitPoints::LeftOut,
+    }
+}
+
+fn observe(app: &mut App, event: WorldEvent) {
+    testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [event]);
+}
+
+fn start_hp_guarded_crossing(source: &str) -> App {
+    let mut app = start(source);
+    observe(&mut app, own_hp(205));
+    for ms in 0..10 {
+        frame_at(&mut app, ms);
+    }
+    assert!(app.world().resource::<Script>().crossing.is_some());
+    app
+}
+
+#[test]
+fn hp_guard_603_ignores_own_spawn_placeholder_on_both_cross_zone_arrivals() {
+    let mut app = start_hp_guarded_crossing(
+        "abort_if(\"hp_below\", 50)\ncross_zone(\"qeynos2\", 1000)\nwait(100)\ncross_zone(\"qeynos\", 1000)\nwait(100)\n",
+    );
+    for (admission, zone, arrival) in [(2, "qeynos2", 10), (3, "qeynos", 140)] {
+        // EQEmu overwrites its own-spawn OP_ZoneEntry percentage with 1.
+        // The real 205/205 report reaches the driver in another batch.
+        enter_with_health(&mut app, admission, zone, 1);
+        let world = app.world().resource::<OnlineState>().world();
+        assert_eq!(world.health(7), Some(1));
+        assert_eq!(world.observed_player_health(), None);
+        assert_eq!(world.hit_points(), None);
+        frame_at(&mut app, arrival);
+        let script = app.world().resource::<Script>();
+        assert!(script.crossing.is_none());
+        assert_eq!(
+            script
+                .status()
+                .expected_world
+                .as_ref()
+                .unwrap()
+                .admission_id,
+            admission
+        );
+
+        observe(&mut app, own_hp(205));
+        let world = app.world().resource::<OnlineState>().world();
+        assert_eq!(world.observed_player_health(), Some(100));
+        for ms in arrival + 1..arrival + 130 {
+            frame_at(&mut app, ms);
+        }
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+}
+
+#[test]
+fn hp_guard_603_stops_on_first_live_low_zero_or_death_at_the_destination() {
+    use eq_client_core::{ZoningAnswer, stamp::Admitted};
+
+    for (event, reason) in [
+        (own_hp(100), "abort_if: HP below threshold"),
+        (own_hp(0), "abort_if: HP below threshold"),
+        (
+            WorldEvent::HealthPercent {
+                spawn_id: 7,
+                percent: 0,
+            },
+            "abort_if: HP below threshold",
+        ),
+        (
+            WorldEvent::ZoningAnswer(Admitted {
+                session_id: 2,
+                event: ZoningAnswer::DeathBind,
+            }),
+            "cross_zone lost its original character",
+        ),
+    ] {
+        let mut app = start_hp_guarded_crossing(
+            "abort_if(\"hp_below\", 50)\ncross_zone(\"qeynos2\", 1000)\nkey_down(\"w\")\nwait(1000)\n",
+        );
+        // A full-looking entry snapshot must not mask a worse own update
+        // in the first destination batch.
+        enter(&mut app, 2, "qeynos2");
+        observe(&mut app, event);
+        frame_at(&mut app, 10);
+        let status = app.world().resource::<RunStatus>();
+        assert_eq!(status.phase(), Phase::Failed);
+        assert_eq!(status.events().back().unwrap().message, reason);
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .pressed(KeyCode::KeyW)
+        );
+    }
+}
+
+#[test]
+fn hp_guard_603_cannot_arm_using_only_the_spawn_snapshot() {
+    let mut app = start("abort_if(\"hp_below\", 50)\nwait(1000)\n");
+    frame_at(&mut app, 0);
+    let status = app.world().resource::<RunStatus>();
+    assert_eq!(status.phase(), Phase::Failed);
+    assert_eq!(
+        status.events().back().unwrap().message,
+        "abort_if needs the player's reported HP"
+    );
 }

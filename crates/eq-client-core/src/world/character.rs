@@ -257,6 +257,7 @@ impl ClientWorld {
     pub(super) fn own_health(&mut self, percent: u8) {
         if let Some(player) = self.player.as_mut() {
             player.hp_percent = Some(percent);
+            self.zone.player_health_source = super::zone::PlayerHealthSource::Update;
         }
     }
 

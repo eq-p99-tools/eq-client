@@ -845,6 +845,23 @@ impl ClientWorld {
         }
     }
 
+    /// Own health in percent once explicitly observed in this admission.
+    /// The zone-entry spawn can give a placeholder (`EQEmu` sends 1), so
+    /// its display value is not evidence of low health. A reported death
+    /// remains zero until the world admits the player again.
+    #[must_use]
+    pub fn observed_player_health(&self) -> Option<u8> {
+        let player = self.player.as_ref()?;
+        self.session_id?;
+        if self.is_dead() {
+            return Some(0);
+        }
+        match self.zone.player_health_source {
+            super::zone::PlayerHealthSource::ZoneEntry => None,
+            super::zone::PlayerHealthSource::Update => player.hp_percent,
+        }
+    }
+
     /// The zone's doors.
     #[must_use]
     pub const fn doors(&self) -> &DoorTable {
