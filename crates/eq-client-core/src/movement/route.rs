@@ -812,7 +812,7 @@ impl Route {
         if self.unreachable {
             return RouteStep::Unreachable;
         }
-        self.advance_waypoints(world, feet, falling);
+        self.advance_waypoints(feet, falling);
         let toward = match (self.waypoints.front(), self.crossings.front()) {
             // A door still shut across the next leg is opened before going on.
             (Some(next), Some(Some(door)))
@@ -846,7 +846,7 @@ impl Route {
         }
     }
 
-    fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
+    fn advance_waypoints(&mut self, feet: Vec3, falling: bool) {
         // The last sample's path: from where the walker stood before its
         // last move to where it stands now.
         self.path = match self.path {
@@ -865,15 +865,9 @@ impl Route {
                 flat_to_segment(waypoint, from, feet) <= FINAL_REACH
                     && (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             };
-            // A waypoint behind a wall, or a level up a stair beside the feet, can
-            // be close without being reachable; cutting to the next one is only
-            // safe where the search's own edge test can walk straight there.
-            let shortcut = || {
-                self.waypoints.get(1).is_some_and(|&next| {
-                    path::walk(world, feet, Vec2::new(next.x, next.z), self.height)
-                        .is_some_and(|end| (end.y - next.y).abs() <= MAX_GROUNDED_STEP)
-                })
-            };
+            // Keep the corner until the body reaches or crosses it. Walking
+            // straight to the following point from this sample can clear the
+            // floor test yet cut under a low protrusion beside the planned leg.
             // From mid-air no walk test means anything, and the waypoint
             // may lie on the floor the fall is bringing the feet down to. A
             // sample is longer than the half-sample reach is wide, so it
@@ -882,7 +876,7 @@ impl Route {
             let passed = if falling {
                 flat(waypoint - feet) <= WAYPOINT_REACH && waypoint.y - feet.y <= MAX_GROUNDED_STEP
             } else {
-                near(FINAL_REACH) || crossed() || near(WAYPOINT_REACH) && shortcut()
+                near(FINAL_REACH) || crossed()
             };
             if !passed {
                 break;
@@ -894,9 +888,9 @@ impl Route {
     }
 
     /// While capped turning is still in progress, Forward follows the actual
-    /// body rather than the waypoint bearing. Allow a wide turn on clear
-    /// ground, but wait to face the leg if the stride leaves its tested corridor
-    /// and would meet raised geometry or walk off support.
+    /// body. Wait if its stride would miss the planned direction by more than
+    /// a search step can miss its endpoint. Each new sample then continues
+    /// along the leg instead of starting another off-route arc on clear ground.
     #[must_use]
     pub fn can_advance_facing(
         &self,
@@ -907,7 +901,11 @@ impl Route {
     ) -> bool {
         let leg = (toward - feet).with_y(0.0);
         let forward = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let along = leg.normalize_or_zero();
         let stride = forward * STRIDE_PROBE;
+        if stride.distance(along * STRIDE_PROBE) > path::LANDING {
+            return false;
+        }
         let end = feet + stride;
         if flat_to_segment(end, feet, feet + leg) <= path::CLEARANCE {
             return true;
@@ -920,7 +918,6 @@ impl Route {
         {
             return false;
         }
-        let along = leg.normalize_or_zero();
         let projected = feet + along * stride.dot(along).clamp(0.0, leg.length());
         let floor = |at| world.ground(at, self.height, self.height);
         floor(end)

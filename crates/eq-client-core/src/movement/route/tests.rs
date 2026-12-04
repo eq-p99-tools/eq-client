@@ -68,7 +68,7 @@ fn a_turning_route_waits_before_an_off_leg_climb_but_can_walk_its_planned_slope(
     let right = std::f32::consts::FRAC_PI_2;
     assert!(!route.can_advance_facing(&world, feet, toward, right));
     assert!(route.can_advance_facing(&world, feet, toward, 0.));
-    assert!(route.can_advance_facing(&world, feet, toward, -right));
+    assert!(!route.can_advance_facing(&world, feet, toward, -right));
     let ramp = CollisionWorld::new(quad(
         [-10., -5., -10.],
         [-10., 5., 10.],
@@ -77,6 +77,44 @@ fn a_turning_route_waits_before_an_off_leg_climb_but_can_walk_its_planned_slope(
     ))
     .unwrap();
     assert!(route.can_advance_facing(&ramp, feet, Vec3::new(0., 5., 10.), 0.));
+}
+
+#[test]
+fn a_routed_turn_keeps_forward_on_the_searched_leg_even_on_level_ground() {
+    let world = CollisionWorld::new(quad(
+        [-40., 0., -40.],
+        [-40., 0., 40.],
+        [40., 0., 40.],
+        [40., 0., -40.],
+    ))
+    .unwrap();
+    let feet = Vec3::ZERO;
+    let toward = Vec3::Z * 30.;
+    let route = Route::new(feet, toward, 1., 6.);
+    // A clear first stride in any of these directions can start an arc far
+    // from the ramp, or enter low headroom beside the route on the next tick.
+    for degrees in [180.0_f32, 90.0, -90.0, 15.0] {
+        assert!(!route.can_advance_facing(&world, feet, toward, degrees.to_radians()));
+    }
+    for degrees in [0.0_f32, 2.0, -2.0] {
+        assert!(route.can_advance_facing(&world, feet, toward, degrees.to_radians()));
+    }
+}
+
+#[test]
+fn a_grounded_route_reaches_the_corner_before_taking_the_next_leg() {
+    let feet = Vec3::ZERO;
+    let corner = Vec3::Z * 3.;
+    let goal = corner + Vec3::X * 10.;
+    let mut route = Route::new(feet, goal, 1., 6.);
+    route.waypoints.extend([corner, goal]);
+    // The next leg is walking distance across a flat floor, but starts at
+    // the corner. A nearby foot sample has not reached that corner yet.
+    route.advance_waypoints(feet, false);
+    assert_eq!(route.waypoints.front(), Some(&corner));
+    // A long movement sample can legitimately cross the corner between ticks.
+    route.advance_waypoints(Vec3::Z * 5., false);
+    assert_eq!(route.waypoints.front(), Some(&goal));
 }
 
 /// What plans a test's routes: every route test runs once with each of

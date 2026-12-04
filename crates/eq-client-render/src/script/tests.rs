@@ -725,15 +725,14 @@ fn headroom_bank_route_waits_for_auto_duck_then_follows_with_ducked_height() {
         [[-20.0, 2.0, 0.0], [20.0, 4.0, 0.0], [20.0, 2.0, 0.0]],
     ]);
     app.insert_resource(crate::Collision(Some(CollisionWorld::new(faces).unwrap())));
-    app.world_mut().spawn((
-        crate::Player,
-        body,
-        Transform::from_translation(from + Vec3::Y * 3.75),
-    ));
+    let origin = from + Vec3::Y * body.feet_offset;
+    app.world_mut()
+        .spawn((crate::Player, body, Transform::from_translation(origin)));
     {
         let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
         let mut player = testing::player(7);
-        player.position = world_position((from + Vec3::Y * 3.75).to_array(), 0.0);
+        // This fixture observes Duck without running the physical turn owner.
+        player.position = world_position(origin.to_array(), eq_client_core::world_heading(0.0));
         testing::admit(&mut online, 1, player);
         let mut banker = testing::pet(9, 0);
         banker.pet_owner = None;
