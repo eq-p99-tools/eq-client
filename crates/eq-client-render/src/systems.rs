@@ -366,7 +366,7 @@ pub(super) fn schedule(app: &mut App) {
                 )
                     .chain(),
             ),
-            (chat::close_groups, windows::input, spellbook::cadence).chain(),
+            (chat::close_groups, windows::input).chain(),
             (
                 crate::camera::toggle_free,
                 crate::camera::turn,
@@ -493,7 +493,7 @@ pub(super) fn schedule(app: &mut App) {
                     )
                         .in_set(Slot::Fill),
                 ),
-                skinned::close,
+                (skinned::close, spellbook::cadence).chain(),
             )
                 .chain(),
             (

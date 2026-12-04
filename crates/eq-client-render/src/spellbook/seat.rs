@@ -216,7 +216,16 @@ mod tests {
     fn titanium_memorizing_keeps_the_book_open_on_stand_and_closes_before_polling() {
         use eq_client_core::{BookActionStatus, CastAnswer, MemorizationProgress, stamp::Admitted};
         let (mut app, receiver) = seated_app();
-        app.add_systems(Update, cadence.after(seat));
+        crate::clicks::testing::install(&mut app);
+        app.init_resource::<crate::escape::Escape>()
+            .add_systems(Update, (crate::skinned::close, cadence).chain().after(seat));
+        let close = app
+            .world_mut()
+            .spawn((
+                crate::skinned::Closes(WindowId::Spellbook),
+                Interaction::None,
+            ))
+            .id();
         report(&mut app, PostureState::Sitting);
         open(&mut app, true);
         app.update();
@@ -249,10 +258,15 @@ mod tests {
                 ..
             }))
         ));
-        app.world_mut()
-            .resource_mut::<Shown>()
-            .dismiss(WindowId::Spellbook);
-        app.update();
+        crate::clicks::testing::press(&mut app, Some(close));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(ClientCommand::Spellbook(Stamped {
+                command: SpellbookCommand::Poll,
+                ..
+            }))
+        ));
+        crate::clicks::testing::release(&mut app, Some(close));
         assert!(!is_open(&app));
         assert!(matches!(
             receiver.try_recv(),
