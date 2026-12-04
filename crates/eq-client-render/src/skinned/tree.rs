@@ -989,6 +989,12 @@ pub(super) fn tab_cell(
     tab: SkinTab,
 ) {
     let mut cell = row.spawn((Button, tab.clone()));
+    if tab.window == WindowId::ActionsWindow && tab.depth == 0 {
+        cell.insert(super::SkinId {
+            window: tab.window,
+            id: page.name.clone(),
+        });
+    }
     if let Some(tooltip) = &page.tooltip {
         cell.insert(crate::tooltip::Tooltip(tooltip.clone()));
     }

@@ -1354,7 +1354,17 @@ fn window_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["actions"] | ["window", "actions"] => ClickTarget::ActionsWindow,
         // The first hotbar's saved layout key is historically "actions".
         ["window", "hotbar"] => ClickTarget::Toggle("actions"),
-        ["actions", "end_find"] => ClickTarget::Button("actions-window", "AMP_EndFindButton"),
+        ["actions", control] => ClickTarget::Button(
+            "actions-window",
+            match *control {
+                "main" => "ActionsMainPage",
+                "abilities" => "ActionsAbilitiesPage",
+                "combat" => "ActionsCombatPage",
+                "socials" => "ActionsSocialsPage",
+                "end_find" => "AMP_EndFindButton",
+                _ => return Err("expected main, abilities, combat, socials or end_find".into()),
+            },
+        ),
         ["window", key] => ClickTarget::Toggle(window_key(key)?),
         ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
         ["done", key] => ClickTarget::Done(window_key(key)?),

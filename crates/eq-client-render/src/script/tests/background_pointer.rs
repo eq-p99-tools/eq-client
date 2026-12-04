@@ -849,6 +849,61 @@ fn named_end_find_clicks_release_only_the_requested_window_button() {
 }
 
 #[test]
+fn named_actions_pages_click_the_authored_control_in_the_actions_window() {
+    use crate::{skinned::SkinId, windows::WindowId};
+    for (name, id) in [
+        ("main", "ActionsMainPage"),
+        ("abilities", "ActionsAbilitiesPage"),
+        ("combat", "ActionsCombatPage"),
+        ("socials", "ActionsSocialsPage"),
+    ] {
+        let line = format!(r#"click("actions", "{name}")"#);
+        let steps = parse::parse(&line, Path::new("synthetic")).unwrap();
+        let (mut app, _, actions, options) = fixture(steps);
+        for (entity, window) in [
+            (actions, WindowId::ActionsWindow),
+            (options, WindowId::Options),
+        ] {
+            app.world_mut().entity_mut(entity).insert(SkinId {
+                window,
+                id: id.into(),
+            });
+        }
+        for ms in [0, 10, 260, 270, 300] {
+            frame_at(&mut app, ms);
+        }
+        let seen = app.world().resource::<Recorded>();
+        assert_eq!(seen.presses, [actions]);
+        assert_eq!(seen.left_clicks, [actions]);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+    }
+    assert!(parse::parse(r#"click("actions", "missing")"#, Path::new("synthetic")).is_err());
+}
+
+#[test]
+fn named_actions_page_requires_an_exposed_tab() {
+    use crate::{skinned::SkinId, windows::WindowId};
+    let steps = parse::parse(r#"click("actions", "abilities")"#, Path::new("synthetic")).unwrap();
+    let (mut app, _, actions, cover) = fixture(steps);
+    app.world_mut().entity_mut(actions).insert(SkinId {
+        window: WindowId::ActionsWindow,
+        id: "ActionsAbilitiesPage".into(),
+    });
+    empty_frame_over_give(&mut app, actions, cover);
+    for ms in [0, 10, 260, 270, 300] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<Recorded>().presses,
+        [] as [Entity; 0]
+    );
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+}
+
+#[test]
 fn actions_window_alias_and_hotbar_click_their_own_menu_entries() {
     use crate::windows::{SelectorButton, WindowId};
     for (name, use_hotbar) in [

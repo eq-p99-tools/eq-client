@@ -133,13 +133,17 @@ fn actions_tabs_keep_their_single_row_and_authored_page_geometry() {
     let (_, pixels) = fixture();
     let mut app = app(1.0, pixels);
     app.init_resource::<Tabs>().add_systems(Update, tabs);
+    crate::clicks::testing::install(&mut app);
     let (root, controls) = spawn_tabs(&mut app, WindowId::ActionsWindow, 3);
     app.update();
     app.update();
     let window = bounds(app.world(), root);
     let first = bounds(app.world(), controls[0].1);
-    for (_, control) in controls {
+    for &(index, control) in &controls {
         assert_eq!(bounds(app.world(), control).min.y, first.min.y);
+        let id = app.world().get::<SkinId>(control).unwrap();
+        assert_eq!(id.window, WindowId::ActionsWindow);
+        assert_eq!(id.id, format!("page{index}"));
     }
     let mut query = app.world_mut().query::<(Entity, &SkinPage)>();
     let page = query
@@ -151,6 +155,17 @@ fn actions_tabs_keep_their_single_row_and_authored_page_geometry() {
     assert_eq!(shown.min.y - window.min.y, 20.0);
     assert_eq!(shown.max, window.max);
     assert!(app.world().get::<ScrolledView>(page).is_none());
+    for (index, control) in controls {
+        crate::clicks::testing::click(&mut app, control);
+        let visible: Vec<_> = query
+            .iter(app.world())
+            .filter(|(entity, _)| {
+                app.world().get::<Node>(*entity).unwrap().display != Display::None
+            })
+            .map(|(_, page)| page.0.index)
+            .collect();
+        assert_eq!(visible, [index]);
+    }
 }
 
 /// Synthetic controls with the geometry that matters for the default
