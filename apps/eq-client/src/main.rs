@@ -291,7 +291,8 @@ struct Arguments {
     #[arg(long, value_parser = parse_window_position, allow_hyphen_values = true)]
     window_position: Option<(i32, i32)>,
 
-    /// Window title template. %c character, %s server, %z zone, %l level,
+    /// Window title template. %c character, %s server, %z short zone name,
+    /// %Z full zone name, %l level,
     /// %k class, %x experience percentage, %h current/max HP, %m mana,
     /// %t target name and %% a literal percent. Unknown values display as None.
     #[arg(long, env = "EQ_CLIENT_WINDOW_TITLE")]
