@@ -189,6 +189,7 @@ fn dangerous_section_groups_the_existing_choices_and_run_speed() {
         Fix::StandWhenHit,
         Fix::KeepCampingWhenHit,
         Fix::MeleePositioning,
+        Fix::WalkThroughObjects,
         Fix::MemorizeWhileStanding,
         Fix::TakeEnvironmentalDamage,
         Fix::GillsForDays,

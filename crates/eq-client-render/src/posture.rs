@@ -4,7 +4,7 @@ pub(super) use crate::motion::stance::headroom_dimensions;
 #[cfg(test)]
 pub(super) use crate::motion::stance::jump_posture;
 pub(super) use crate::motion::stance::{headroom_probe, movement_height, stand_height};
-use crate::{Collision, Player, PlayerBody, ViewerSettings, online::OnlineState, outbox::Outbox};
+use crate::{Player, PlayerBody, ViewerSettings, online::OnlineState, outbox::Outbox};
 use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::{Posture, PostureState, world::ClientWorld};
@@ -73,17 +73,18 @@ impl Context {
 pub(super) fn refresh(
     online: Res<OnlineState>,
     settings: Res<ViewerSettings>,
-    collision: Res<Collision>,
+    collision: crate::scene_collision::PlayerCollision,
     players: Query<&PlayerBody, With<Player>>,
     outbox: ResMut<Outbox>,
     spells: Option<Res<crate::spellbook::SpellNames>>,
 ) {
     let mounted = on_mount(online.world(), spells.as_deref());
+    let view = collision.view(&online);
     let context = online
         .world()
         .session_id()
         .zip(players.single().ok())
-        .zip(collision.0.as_ref())
+        .zip(view.as_deref())
         .map(|((admission, body), collision)| Context {
             admission,
             client: settings.0.installed_client,

@@ -122,6 +122,8 @@ pub enum Fix {
     /// While auto-attack is requested, faces the current valid target and
     /// approaches ordinary melee reach, yielding to the player's input.
     MeleePositioning,
+    /// Walk through static object placements and ordinary door leaves.
+    WalkThroughObjects,
     /// Draws received positive damage above known targets without changing chat.
     FloatingCombatText,
     /// Reads the spellbook without automatically sitting.
@@ -210,7 +212,7 @@ pub enum Fix {
 impl Fix {
     /// Every fix: the settings in the order the quality-of-life page lists
     /// them, then the fixes that are always on.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::SkipModifiedFood,
         Self::HiddenWindows,
         Self::AskBeforeDeletingSpells,
@@ -229,6 +231,7 @@ impl Fix {
         Self::KeepCampingWhenHit,
         Self::AutoLoot,
         Self::MeleePositioning,
+        Self::WalkThroughObjects,
         Self::FloatingCombatText,
         Self::ReadWhileStanding,
         Self::MemorizeWhileStanding,
@@ -281,6 +284,7 @@ impl Fix {
             Self::StandWhenHit => "stand_when_hit",
             Self::KeepCampingWhenHit => "keep_camping_when_hit",
             Self::AutoLoot => "auto_loot",
+            Self::WalkThroughObjects => "walk_through_objects",
             Self::MeleePositioning => "melee_positioning",
             Self::FloatingCombatText => "floating_combat_text",
             Self::ReadWhileStanding => "read_while_standing",
@@ -336,6 +340,7 @@ impl Fix {
             Self::StandWhenHit => "Stand When Hit",
             Self::KeepCampingWhenHit => "Keep Camping When Hit",
             Self::AutoLoot => "Loot Corpses Automatically",
+            Self::WalkThroughObjects => "Walk Through Objects and Doors",
             Self::MeleePositioning => "Stay in Melee Range",
             Self::FloatingCombatText => "Floating Combat Text",
             Self::ReadWhileStanding => "Read the Spellbook Standing",
@@ -429,6 +434,9 @@ impl Fix {
             Self::AutoLoot => {
                 "Open newly slain NPC corpses naming you as killer within 20 units and use Loot All. Leave NO DROP items for manual looting. Stop on refusal; supported item results are required."
             }
+            Self::WalkThroughObjects => {
+                "Pass through placed trees, rocks, structures and closed doors. Placed objects also stop supporting your feet. Zone terrain, lifts and ships stay solid."
+            }
             Self::MeleePositioning => {
                 "While auto-attack is on, approach and face the current target on clear ground, then use strafe/turn keys to circle it. RMB turns only the camera while locked. Forward/back or autorun releases follow; attack on, a new target choice or toggling this setting rearms it. Jump suspends until landing. Typing, casting, questions and other steering keep priority. Stops at obstacles and zone/carrier boundaries; never selects a target or enables attack."
             }
@@ -509,6 +517,7 @@ impl Fix {
             | Self::StandWhenHit
             | Self::KeepCampingWhenHit
             | Self::AutoLoot
+            | Self::WalkThroughObjects
             | Self::MeleePositioning
             | Self::Fly
             | Self::JesusMode
@@ -571,6 +580,7 @@ impl Fix {
             | Self::GillsForDays
             | Self::MemorizeWhileStanding
             | Self::ZoneAnywhere
+            | Self::WalkThroughObjects
             | Self::MeleePositioning => Some(Capability::GameplayDepartures),
             // A server with no looting has no corpse to open by itself.
             Self::AutoLoot => Some(Capability::Looting),
@@ -639,6 +649,7 @@ impl Fix {
             | Self::MoveWhileFeigned
             | Self::KeepCampingWhenHit
             | Self::AutoLoot
+            | Self::WalkThroughObjects
             | Self::MeleePositioning
             | Self::ReadWhileStanding
             | Self::MemorizeWhileStanding
@@ -680,6 +691,7 @@ impl Fix {
         matches!(
             self,
             Self::WalkWhileWinded
+                | Self::WalkThroughObjects
                 | Self::MeleePositioning
                 | Self::MoveWhileFeigned
                 | Self::StandWhenHit
@@ -806,6 +818,7 @@ mod tests {
                 Fix::KeepCampingWhenHit,
                 Fix::AutoLoot,
                 Fix::MeleePositioning,
+                Fix::WalkThroughObjects,
                 Fix::FloatingCombatText,
                 Fix::ReadWhileStanding,
                 Fix::MemorizeWhileStanding,
@@ -841,6 +854,7 @@ mod tests {
             Fix::KeepCampingWhenHit,
             Fix::AutoLoot,
             Fix::MeleePositioning,
+            Fix::WalkThroughObjects,
             Fix::ReadWhileStanding,
             Fix::MemorizeWhileStanding,
             Fix::ShowInvisible,
@@ -897,6 +911,7 @@ mod tests {
                 Fix::StandWhenHit,
                 Fix::KeepCampingWhenHit,
                 Fix::MeleePositioning,
+                Fix::WalkThroughObjects,
                 Fix::MemorizeWhileStanding,
                 Fix::TakeEnvironmentalDamage,
                 Fix::GillsForDays,

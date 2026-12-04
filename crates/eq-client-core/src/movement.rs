@@ -225,6 +225,26 @@ pub struct Contact {
 /// solid it is.
 type Obstruction = (Option<u8>, Arc<CollisionMesh>, Solidity);
 
+/// Zone geometry without the models separately placed in it. An object-only
+/// zone has no terrain triangles, but can still contain doors or carriers.
+#[derive(Clone)]
+pub struct ZoneTerrain(Option<Arc<CollisionMesh>>);
+
+impl ZoneTerrain {
+    /// Indexes the zone's own solid triangles for player movement.
+    ///
+    /// # Errors
+    /// Returns an error if the supplied nonempty geometry cannot be indexed.
+    pub fn new(triangles: &[[[f32; 3]; 3]]) -> Result<Self, String> {
+        if triangles.is_empty() {
+            return Ok(Self(None));
+        }
+        Ok(Self(Some(Arc::new(CollisionMesh::new(
+            triangles.iter().copied(),
+        )?))))
+    }
+}
+
 /// Static zone geometry plus replaceable nearby obstacles, and the zone's
 /// water and lava where they are known. A clone shares all of it, so a
 /// snapshot for another thread costs a few reference counts.
@@ -232,7 +252,7 @@ type Obstruction = (Option<u8>, Arc<CollisionMesh>, Solidity);
 pub struct CollisionWorld {
     /// Optional, per-trial observations; never part of geometry or movement rules.
     observation: Option<MotionObservation>,
-    terrain: Arc<CollisionMesh>,
+    terrain: Option<Arc<CollisionMesh>>,
     /// Each obstacle with the door it belongs to, if any, and whether it
     /// holds the player up and stops them walking.
     obstacles: Arc<[Obstruction]>,
@@ -259,7 +279,7 @@ impl CollisionWorld {
     /// Rejects empty geometry, excessive vertex counts, and invalid meshes.
     pub fn new(triangles: impl IntoIterator<Item = [[f32; 3]; 3]>) -> Result<Self, String> {
         Ok(Self {
-            terrain: Arc::new(CollisionMesh::new(triangles)?),
+            terrain: Some(Arc::new(CollisionMesh::new(triangles)?)),
             obstacles: Arc::new([]),
             spawn_obstacles: Arc::new([]),
             liquids: None,
@@ -270,6 +290,46 @@ impl CollisionWorld {
             titanium_walking_origin: None,
             observation: None,
         })
+    }
+
+    /// A movement snapshot with the selected static geometry and only the
+    /// doors that should still collide (such as lifts). Dynamic carriers and
+    /// liquid regions retain their ordinary geometry and identity.
+    #[must_use]
+    pub fn for_object_passthrough(
+        &self,
+        terrain: Option<&ZoneTerrain>,
+        keep_door: impl Fn(u8) -> bool,
+    ) -> Self {
+        let mut view = self.clone();
+        if let Some(terrain) = terrain {
+            view.terrain.clone_from(&terrain.0);
+        }
+        if self
+            .obstacles
+            .iter()
+            .any(|(id, ..)| id.is_some_and(|id| !keep_door(id)))
+        {
+            view.obstacles = self
+                .obstacles
+                .iter()
+                .filter(|(id, ..)| id.is_none_or(&keep_door))
+                .cloned()
+                .collect();
+        }
+        view
+    }
+
+    fn same_terrain(&self, other: &Self) -> bool {
+        match (&self.terrain, &other.terrain) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    fn terrain_surface(&self) -> Option<Surface<'_>> {
+        self.terrain.as_deref().map(Surface::identity)
     }
 
     /// Uses a posture's collision height without changing liquid/head probes,
@@ -349,7 +409,7 @@ impl CollisionWorld {
     #[must_use]
     pub fn without_doors(&self, doors: &[u8]) -> Self {
         Self {
-            terrain: Arc::clone(&self.terrain),
+            terrain: self.terrain.clone(),
             obstacles: self
                 .obstacles
                 .iter()
@@ -374,7 +434,7 @@ impl CollisionWorld {
     #[must_use]
     pub fn near(&self, center: Vec3, reach: f32) -> Self {
         Self {
-            terrain: Arc::clone(&self.terrain),
+            terrain: self.terrain.clone(),
             obstacles: self
                 .obstacles
                 .iter()
@@ -402,7 +462,10 @@ impl CollisionWorld {
     /// built from them.
     #[must_use]
     pub fn terrain_triangles(&self) -> Vec<[[f32; 3]; 3]> {
-        let mesh = &self.terrain.mesh;
+        let Some(terrain) = &self.terrain else {
+            return Vec::new();
+        };
+        let mesh = &terrain.mesh;
         let vertices = mesh.vertices();
         mesh.indices()
             .iter()
@@ -452,7 +515,8 @@ impl CollisionWorld {
     }
 
     fn meshes(&self) -> impl Iterator<Item = Surface<'_>> {
-        std::iter::once(Surface::identity(&self.terrain))
+        self.terrain_surface()
+            .into_iter()
             .chain(
                 self.obstacles
                     .iter()
@@ -467,7 +531,8 @@ impl CollisionWorld {
 
     /// The zone and the obstacles that hold the player up.
     fn floor_meshes(&self) -> impl Iterator<Item = Surface<'_>> {
-        std::iter::once(Surface::identity(&self.terrain))
+        self.terrain_surface()
+            .into_iter()
             .chain(
                 self.obstacles
                     .iter()
@@ -546,7 +611,9 @@ impl CollisionWorld {
         &self,
         purpose: SweepPurpose,
     ) -> impl Iterator<Item = (Obstacle, Surface<'_>)> {
-        std::iter::once((Obstacle::Terrain, Surface::identity(&self.terrain)))
+        self.terrain_surface()
+            .into_iter()
+            .map(|surface| (Obstacle::Terrain, surface))
             .chain(
                 self.obstacles
                     .iter()
@@ -595,7 +662,9 @@ impl CollisionWorld {
         let origin = Vector::from_array((position + Vec3::Y * (step_up + EDGE)).to_array());
         let ray = Ray::new(origin, -Vector::Y);
         let reach = step_up + drop + 2.0 * EDGE;
-        let terrain = Surface::identity(&self.terrain).cast_floor(&ray, reach);
+        let terrain = self
+            .terrain_surface()
+            .and_then(|surface| surface.cast_floor(&ray, reach));
         let (door, time) = self
             .obstacles
             .iter()
@@ -909,7 +978,7 @@ impl CollisionWorld {
         for (x, z) in SUPPORT_OFFSETS {
             let sample = probe + Vec3::new(x, 0.0, z);
             let ray = Ray::new(Vector::from_array(sample.to_array()), Vector::Y);
-            let height = sample.y + Surface::identity(&self.terrain).cast_floor(&ray, range)?;
+            let height = sample.y + self.terrain_surface()?.cast_floor(&ray, range)?;
             // A lower floor can be a tunnel or the landing of an ordinary fall.
             if self.ground(sample, 0.0, drop).is_some() {
                 return None;

@@ -35,6 +35,7 @@ pub(super) struct Entry {
 pub(super) struct PreparedEntry {
     entry: Entry,
     collision: Collision,
+    bare: Option<super::scene_collision::BareTerrain>,
     terrain: TerrainSurface,
     /// What rain and snow stop on.
     cover: super::weather::Cover,
@@ -236,6 +237,14 @@ impl Entry {
     /// with `navmesh`, gathers the triangles the zone's mesh is built over.
     pub(super) fn prepare(self, navmesh: bool, titanium_swimming: bool) -> PreparedEntry {
         let triangles = collision_triangles(&self.zone);
+        let bare = if triangles.len() > self.zone.collision.len() {
+            eq_client_core::movement::ZoneTerrain::new(&self.zone.collision)
+                .map(super::scene_collision::BareTerrain)
+                .inspect_err(|error| warn!("Could not index zone terrain: {error}"))
+                .ok()
+        } else {
+            None
+        };
         let navmesh = navmesh.then(|| triangles.clone());
         let swim_origin = titanium_swimming.then_some(self.body.feet_offset);
         let collision = Collision(collision_world(&self.zone, triangles, swim_origin));
@@ -244,6 +253,7 @@ impl Entry {
         PreparedEntry {
             entry: self,
             collision,
+            bare,
             terrain,
             cover,
             navmesh,
@@ -352,6 +362,7 @@ impl Scene<'_, '_> {
             commands.entity(entity).despawn();
         }
         commands.insert_resource(Collision(None));
+        commands.remove_resource::<super::scene_collision::BareTerrain>();
         commands.insert_resource(TerrainSurface(Vec::new()));
         commands.insert_resource(super::weather::Cover::default());
         commands.remove_resource::<super::lighting::SceneLights>();
@@ -377,6 +388,7 @@ impl Scene<'_, '_> {
         let PreparedEntry {
             entry,
             collision,
+            bare,
             terrain,
             cover,
             navmesh,
@@ -393,6 +405,11 @@ impl Scene<'_, '_> {
         // A clone shares the world's geometry.
         let world = collision.0.clone();
         commands.insert_resource(collision);
+        if let Some(bare) = bare {
+            commands.insert_resource(bare);
+        } else {
+            commands.remove_resource::<super::scene_collision::BareTerrain>();
+        }
         commands.insert_resource(terrain);
         commands.insert_resource(cover);
         commands.insert_resource(SceneInfo {

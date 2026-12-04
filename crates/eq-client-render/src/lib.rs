@@ -1384,7 +1384,7 @@ fn move_player(
     keys: keys::Keys,
     online: Res<online::OnlineState>,
     time: Res<Time>,
-    collision: Res<Collision>,
+    collision: scene_collision::PlayerCollision,
     mut airborne: Local<eq_client_core::movement::AirborneController>,
     mut players: Query<(&mut Transform, &PlayerBody), With<Player>>,
     mut cameras: Query<(&mut OrbitCamera, Has<camera::FreeCamera>)>,
@@ -1416,7 +1416,8 @@ fn move_player(
     if direction != Vec3::ZERO {
         player.rotation = Quat::from_rotation_y(direction.x.atan2(direction.z));
     }
-    let Some(world) = &collision.0 else {
+    let view = collision.view(&online);
+    let Some(world) = view.as_deref() else {
         return;
     };
     let feet = player.translation - Vec3::Y * body.feet_offset;

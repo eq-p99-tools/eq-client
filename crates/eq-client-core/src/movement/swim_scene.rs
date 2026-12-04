@@ -61,7 +61,7 @@ impl SwimCollision {
             && !world.liquid_support
             && world.collision_height == self.world.collision_height
             && world.swim_origin == self.world.swim_origin
-            && Arc::ptr_eq(&self.world.terrain, &next.terrain)
+            && self.world.same_terrain(&next)
             && same_liquids
             && self.world.obstacles.len() == next.obstacles.len()
             && self
