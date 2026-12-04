@@ -298,6 +298,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tracking_lines_use_the_display_name_without_changing_the_followed_spawn_or_side() {
+        use crate::tracking::lines;
+        let mut world = ClientWorld::default();
+        let mut changes = Changes::default();
+        let raw = String::from("#Galrun_Starforge00");
+        world.tracking_news(
+            &TrackingUpdate::Following {
+                spawn_id: 42,
+                string_id: lines::FOLLOWING,
+                arguments: vec![raw.clone()],
+            },
+            &mut changes,
+        );
+        let side = lines::SIDES[0].to_string();
+        world.tracking_news(
+            &TrackingUpdate::Bearing {
+                string_id: lines::BEARINGS[1],
+                arguments: vec![raw, side.clone()],
+            },
+            &mut changes,
+        );
+        assert_eq!(world.track_window().following, Some(42));
+        assert_eq!(
+            changes.notices,
+            [
+                Notice::ProgramLine {
+                    string_id: lines::FOLLOWING,
+                    arguments: vec!["Galrun Starforge".into()],
+                    lines: vec![],
+                    said: "Tracking: following Galrun Starforge".into()
+                },
+                Notice::ProgramLine {
+                    string_id: lines::BEARINGS[1],
+                    arguments: vec!["Galrun Starforge".into(), side],
+                    lines: vec![1],
+                    said: "Tracking: Galrun Starforge ahead to one side".into()
+                },
+            ]
+        );
+        changes.notices.clear();
+        world.tracking_news(
+            &TrackingUpdate::Ended {
+                string_id: Some(lines::EXPIRED),
+            },
+            &mut changes,
+        );
+        assert_eq!(world.track_window().following, None);
+        assert!(matches!(
+            changes.notices.as_slice(),
+            [Notice::ProgramLine {
+                string_id: lines::EXPIRED,
+                ..
+            }]
+        ));
+        changes.notices.clear();
+        world.tracking_news(&TrackingUpdate::Ended { string_id: None }, &mut changes);
+        assert_eq!(changes.notices, []);
+    }
+
+    #[test]
     fn the_track_colours_follow_the_programs_level_rule() {
         // Level 20: the green threshold is 15, and the edge takes 3 off.
         assert_eq!(track_color(20, 12), ConColor::Green);
