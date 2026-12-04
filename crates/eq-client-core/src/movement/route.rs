@@ -713,15 +713,17 @@ impl Route {
             return RouteStep::Stalled;
         }
         let step = self.steer(world, (feet, falling), goal, budget);
-        if !matches!(step, RouteStep::Toward(_)) {
+        let RouteStep::Toward(toward) = step else {
             return step;
-        }
+        };
         self.steering += tick;
         let left = self.left(feet, goal);
         match self.best {
             Some((best, since)) if left > best - PROGRESS => {
                 if self.steering.saturating_sub(since) < STALL {
                     step
+                } else if !falling && let Some(door) = self.stalled_passage(world, feet, toward) {
+                    RouteStep::OpenDoor(door)
                 } else if self.spend_replan() {
                     self.replan(feet, goal);
                     RouteStep::Searching
@@ -943,6 +945,37 @@ impl Route {
             return None;
         }
         world.door_between(&self.doors, feet, ahead, DOOR_MARGIN)
+    }
+
+    // Forward may be held for a closed panel beyond a short approach leg.
+    // Only on a grounded stall, check the unused part of the stride along the
+    // continuation before spending a replan on the same approach waypoint.
+    fn stalled_passage(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<u8> {
+        let next = *self.waypoints.get(1)?;
+        let along = (toward - feet).with_y(0.0);
+        let left = STRIDE_PROBE - along.length();
+        if self.doors.is_empty() || left <= path::CLEARANCE {
+            return None;
+        }
+        let reached = path::walk(world, feet, Vec2::new(toward.x, toward.z), self.height)?;
+        if (reached.y - toward.y).abs() > MAX_GROUNDED_STEP {
+            return None;
+        }
+        let direction = along.normalize_or_zero();
+        let hit =
+            world.ray_distance(feet + Vec3::Y * MAX_GROUNDED_STEP, direction, STRIDE_PROBE)?;
+        if hit <= along.length() || hit >= STRIDE_PROBE {
+            return None;
+        }
+        let end = reached + (next - reached).with_y(0.0).clamp_length_max(left);
+        let door = world.door_between(&self.doors, reached, end, DOOR_MARGIN)?;
+        let to = Vec2::new(end.x, end.z);
+        if path::walk(world, reached, to, self.height).is_some() {
+            return None;
+        }
+        // A nearby eligible door must actually account for the blockage.
+        let opened = world.without_doors(&[door]);
+        path::walk(&opened, reached, to, self.height).map(|_| door)
     }
 }
 
