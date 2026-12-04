@@ -168,7 +168,11 @@ fn maximum_checklist_can_share_status_with_full_executor_history() {
         run.mark(1, &format!("{:048}", 0), Some(1)),
         Err("runbook_marks_full")
     );
-    assert!(serde_json::to_vec(&json!({"version":1,"instance":"synthetic","request_id":u64::MAX,"admission_id":u64::MAX,"runbook":run.json()})).unwrap().len() <= 64*1024);
+    let export = json!({
+        "version": 1, "instance": "synthetic", "request_id": u64::MAX,
+        "admission_id": u64::MAX, "runbook": run.json(),
+    });
+    assert!(serde_json::to_vec(&export).unwrap().len() <= files::MAX_EXPORT_BYTES);
     bridge.runbook = Some(run);
     let snapshot = bridge.snapshot();
     assert!(snapshot.len() > 128 * 1024);
