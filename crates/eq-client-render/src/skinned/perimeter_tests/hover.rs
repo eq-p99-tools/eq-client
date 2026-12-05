@@ -66,7 +66,7 @@ fn controls(mut commands: Commands, mut art: crate::sheets::Art) {
                     decal_grid: None,
                     tooltip: Some(format!("Help for {id}")),
                 };
-                skinned::button(ui, &mut art, &button, &inside, owner);
+                skinned::button(ui, &mut art, &button, &inside, owner, &[]);
             }
         });
 }

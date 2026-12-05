@@ -139,7 +139,7 @@ fn options_skin_browser_lists_selects_and_loads_through_the_session_loader() {
 
     let root = std::env::temp_dir().join(format!("eq-options-skin-browser-{}", std::process::id()));
     let ui = root.join("uifiles");
-    for name in ["velious", "default"] {
+    for name in ["velious", "Default"] {
         std::fs::create_dir_all(ui.join(name)).unwrap();
     }
     std::fs::write(ui.join("unrelated.txt"), "").unwrap();
@@ -175,7 +175,7 @@ fn options_skin_browser_lists_selects_and_loads_through_the_session_loader() {
         rows.iter()
             .map(|(_, name)| name.as_str())
             .collect::<Vec<_>>(),
-        ["default", "velious"]
+        ["Default", "velious"]
     );
     let selected = |app: &App, index: usize| {
         let row = rows[index].0;

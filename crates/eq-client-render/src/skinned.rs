@@ -1901,22 +1901,24 @@ pub(crate) fn buttons(
         } else {
             piece.and_then(|piece| art.cut(piece))
         };
-        match wanted {
-            Some(wanted) => {
-                if empty_face.is_some() && image.image != wanted.image {
-                    image.image = wanted.image;
-                }
-                if image.rect != wanted.rect {
-                    image.rect = wanted.rect;
-                }
-                if image.color.alpha() == 0.0 {
-                    image.color.set_alpha(1.0);
-                }
-            }
-            // A button the skin draws only under the pointer.
-            None if image.color.alpha() != 0.0 => image.color.set_alpha(0.0),
-            None => (),
+        paint_button(&mut image, wanted, empty_face.is_some());
+    }
+}
+
+fn paint_button(image: &mut ImageNode, wanted: Option<ImageNode>, swap_sheet: bool) {
+    if let Some(wanted) = wanted {
+        if swap_sheet && image.image != wanted.image {
+            image.image = wanted.image;
         }
+        if image.rect != wanted.rect {
+            image.rect = wanted.rect;
+        }
+        if image.color.alpha() == 0.0 {
+            image.color.set_alpha(1.0);
+        }
+    } else if image.color.alpha() != 0.0 {
+        // A button the skin draws only under the pointer.
+        image.color.set_alpha(0.0);
     }
 }
 
