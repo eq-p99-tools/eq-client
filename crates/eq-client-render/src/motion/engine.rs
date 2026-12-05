@@ -212,18 +212,30 @@ pub(crate) fn stop_autorun_after_failed_script(
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
-    if changes.outbox.take_seat_request(params.online.world()) {
+    let seated = changes.outbox.take_seat_request(params.online.world());
+    if seated {
         changes.controls.choices.autorun = false;
         // Sitting also zeros native forward speed (0x483720..0x48379c).
         // Retire the old ground/playback tail, keeping held keys and gravity.
         changes.controls.pause_prediction();
     }
     let collision = params.collision.view(&params.online);
-    let reads = reads(
+    let mut reads = reads(
         &params,
         changes.controls.following.is_some(),
         collision.as_deref(),
     );
+    if seated {
+        // The accepted seat follows this frame's earlier key edges. Do not
+        // replay an autorun toggle against the still-standing observed world.
+        let mut pressed = ActSet::NONE;
+        for act in Act::ALL {
+            if act != Act::Autorun && reads.keys.pressed.contains(act) {
+                pressed.insert(act);
+            }
+        }
+        reads.keys.pressed = pressed;
+    }
     let chat = &mut *changes.chat;
     let output = step(
         &reads,

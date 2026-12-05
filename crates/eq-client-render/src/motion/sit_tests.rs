@@ -141,6 +141,11 @@ fn ordinary_sit_key_toggle_and_hotbutton_stop_autorun_before_the_answer() {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(key);
+        if key == KeyCode::KeyX {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::NumLock);
+        }
         app.update();
         assert!(
             matches!(
@@ -185,6 +190,21 @@ fn sitting_does_not_release_a_physically_held_forward_key() {
         .position;
     app.update();
     assert!(!app.world().resource::<Controls>().choices.autorun);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<KeyCode>>()
+            .pressed(KeyCode::ArrowUp)
+    );
+    assert!(
+        receiver.try_recv().is_err(),
+        "the ordinary sample interval still applies"
+    );
+    let next = Instant::now() + Duration::from_millis(100);
+    app.world_mut().resource_mut::<Controls>().test.now = Some(next);
+    app.world_mut()
+        .resource_mut::<crate::outbox::Outbox>()
+        .set_test_time(next);
+    app.update();
     let ClientCommand::Step(Stamped {
         stamp,
         command: StepCommand::Move(request),
