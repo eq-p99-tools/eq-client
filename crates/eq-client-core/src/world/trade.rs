@@ -9,6 +9,17 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whether the verified Titanium player-trade readiness and item-notice
+/// rules apply. Other generations retain their existing behavior.
+pub const fn uses_titanium_trade_rules(generation: crate::GameDialect) -> bool {
+    // Titanium eqgame.exe: send 0x569e4e, receive 0x454380;
+    // 0x454384 compares byte +4, leaving the remaining padding unchecked.
+    match generation {
+        crate::GameDialect::Titanium => true,
+        crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+    }
+}
+
 /// A corpse the player is looting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Loot {

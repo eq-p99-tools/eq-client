@@ -128,7 +128,7 @@ impl ClientWorld {
     pub(super) fn exchange_news(&mut self, update: &ExchangeUpdate, changes: &mut Changes) {
         if self.zone.trade.exchange(update) {
             changes.trade = true;
-            if self.generation == crate::GameDialect::Titanium
+            if trade::uses_titanium_trade_rules(self.generation)
                 && let ExchangeUpdate::Offered { item, .. } = update
                 && let Some(exchange) = self.zone.trade.exchange.as_ref()
                 && exchange.partner == crate::exchange::Partner::Player

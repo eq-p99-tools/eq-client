@@ -69,7 +69,7 @@ pub use raid::{Raid, RaidNotice, RaidRank};
 pub use spell_impact::{SpellImpact, SpellImpactFilter, SpellImpactLine};
 pub use target::Target;
 pub use tracking::{TrackWindow, track_color};
-pub use trade::{Asker, Exchange, Loot, LootContinuation, Merchant};
+pub use trade::{Asker, Exchange, Loot, LootContinuation, Merchant, uses_titanium_trade_rules};
 pub use vitals::{HpGauge, ReportedHp, Vitals};
 pub use who::{GuildStatus, ZonePlayer};
 
@@ -682,7 +682,7 @@ impl ClientWorld {
     /// A queued Titanium player-trade content change clears readiness only.
     /// Item and coin custody continue to follow their existing owners.
     pub fn reset_trade_acceptance(&mut self) {
-        if self.generation == crate::GameDialect::Titanium
+        if uses_titanium_trade_rules(self.generation)
             && let Some(exchange) = self.zone.trade.exchange.as_mut()
             && exchange.partner == crate::exchange::Partner::Player
         {

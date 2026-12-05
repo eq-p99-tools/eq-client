@@ -112,7 +112,7 @@ pub(crate) fn ink(world: &ClientWorld, side: Side) -> Color {
         Side::Mine => exchange.given,
         Side::Theirs => exchange.partner_accepted,
     });
-    if world.generation() == eq_client_core::GameDialect::Titanium
+    if eq_client_core::world::uses_titanium_trade_rules(world.generation())
         && world
             .exchange()
             .is_some_and(|exchange| exchange.partner == Partner::Player)
