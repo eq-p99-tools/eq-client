@@ -1852,6 +1852,44 @@ impl Scene {
 }
 
 #[test]
+fn native_ground_sit_drops_autorun_and_owned_release_velocity_before_the_answer() {
+    for delay in [0, 2, 6] {
+        let mut scene = Scene::new(delay, true);
+        scene
+            .app
+            .world_mut()
+            .resource_mut::<Controls>()
+            .choices
+            .autorun = true;
+        let mut running = scene.step(false);
+        for _ in 0..20 {
+            running = scene.step(false);
+        }
+        assert!(running.forward && running.owned.length() > 0.);
+        scene
+            .app
+            .world_mut()
+            .resource_scope(|world, mut online: Mut<online::OnlineState>| {
+                crate::chat::submit_game_command(
+                    "/sit",
+                    &mut online,
+                    world.resource::<crate::outbox::Outbox>(),
+                    &eq_client_core::qol::Settings::default(),
+                )
+                .unwrap();
+            });
+        // No posture answer is injected here. Motion receipts from earlier
+        // frames cannot re-arm the latch or its owned horizontal momentum.
+        for _ in 0..12 {
+            let row = scene.step(false);
+            assert!(!scene.app.world().resource::<Controls>().choices.autorun);
+            assert!(!row.forward);
+            assert_eq!(row.owned, Vec3::ZERO);
+        }
+    }
+}
+
+#[test]
 fn native_ground_release_uses_the_release_frame_and_receipts_never_replay_distance() {
     for delay in [0, 2, 6] {
         for held in [1_u16, 2, 5, 7, 13] {

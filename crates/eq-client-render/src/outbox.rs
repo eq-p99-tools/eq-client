@@ -89,6 +89,9 @@ pub(crate) struct Outbox {
     /// the step's.
     sent_chat: Arc<AtomicBool>,
     posture: Arc<Mutex<Option<crate::posture::Context>>>,
+    /// A queued local seat ends autorun before the worker's posture answer.
+    /// This changes input intent only, never the observed posture.
+    seat_requested: Arc<Mutex<Option<u64>>>,
     #[cfg(test)]
     test_now: Option<Instant>,
 }
@@ -134,6 +137,33 @@ fn interrupts_apply(command: &ClientCommand) -> bool {
     )
 }
 
+/// Only Titanium's local sit/autorun transition is established by read R19.
+/// A refused, redundant or non-player request must not change this input latch.
+fn requested_seat(world: &ClientWorld, command: &ClientCommand) -> Option<u64> {
+    use eq_client_core::{GameDialect, Posture, PostureState};
+    match world.generation() {
+        GameDialect::EqMac | GameDialect::Rof2 => return None,
+        GameDialect::Titanium => (),
+    }
+    let ClientCommand::Posture(Stamped {
+        stamp,
+        command:
+            PostureCommand::Set {
+                spawn_id,
+                posture: Posture::Sitting,
+            },
+    }) = command
+    else {
+        return None;
+    };
+    (Some(stamp.session_id) == world.session_id()
+        && world
+            .player()
+            .is_some_and(|player| player.spawn_id == *spawn_id)
+        && world.posture(*spawn_id) != Some(PostureState::Sitting))
+    .then_some(stamp.session_id)
+}
+
 impl Outbox {
     #[cfg(test)]
     pub(crate) fn set_test_time(&mut self, now: Instant) {
@@ -164,6 +194,7 @@ impl Outbox {
             language: Arc::default(),
             sent_chat: Arc::default(),
             posture: Arc::default(),
+            seat_requested: Arc::default(),
             #[cfg(test)]
             test_now: None,
         }
@@ -183,6 +214,7 @@ impl Outbox {
             language: self.language.clone(),
             sent_chat: Arc::default(),
             posture: self.posture.clone(),
+            seat_requested: self.seat_requested.clone(),
             #[cfg(test)]
             test_now: self.test_now,
         }
@@ -242,7 +274,17 @@ impl Outbox {
     pub(crate) fn connect(&mut self, queue: Option<SyncSender<ClientCommand>>) {
         self.queue = queue;
         self.book = Arc::default();
+        self.seat_requested = Arc::default();
         self.set_posture_context(None);
+    }
+
+    /// Consume only the current admission's accepted seat request. The native
+    /// posture setter clears autorun immediately (Titanium 0x4835be); waiting
+    /// for its worker answer can queue another autorun move after the sit.
+    pub(super) fn take_seat_request(&self, world: &ClientWorld) -> bool {
+        lock(&self.seat_requested)
+            .take()
+            .is_some_and(|session| Some(session) == world.session_id())
     }
 
     pub(super) fn set_posture_context(&self, context: Option<crate::posture::Context>) {
@@ -412,6 +454,7 @@ impl Outbox {
             (command, _) => command,
         };
         let edit = Expected::from_command(&command);
+        let seat = requested_seat(world, &command);
         let interrupt = interrupts_apply(&command);
         let chat = is_chat(&command);
         self.check(world, &command).and_then(|queue| {
@@ -438,6 +481,9 @@ impl Outbox {
                 TrySendError::Full(_) => Refusal::Busy,
                 TrySendError::Disconnected(_) => Refusal::Ended,
             })?;
+            if let Some(session) = seat {
+                *lock(&self.seat_requested) = Some(session);
+            }
             if chat {
                 self.sent_chat.store(true, Ordering::Relaxed);
             }
