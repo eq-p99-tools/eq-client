@@ -629,8 +629,9 @@ fn draw(
 
 /// The vertical speed a spawn's latest report gave it, in units a 50 ms
 /// step, for [`eq_client_core::reported_soles`]. An ordinary Titanium player
-/// in mode 0 has gravity even when the report sets speed to zero (0x4bfe0f,
-/// read 12-01). Other zero-speed cases keep their existing conservative rule;
+/// or player corpse in mode 0 has gravity even when the report sets speed to
+/// zero. The corpse step stops lateral movement but still integrates vertical
+/// speed and checks the floor. Other zero-speed cases keep their conservative rule;
 /// this does not newly classify NPC, carrier, zone 0x47 or other-generation gravity.
 #[allow(
     clippy::float_cmp,
@@ -655,7 +656,7 @@ fn rise(
     let speed = reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS;
     let ordinary = match dialect {
         eq_client_core::GameDialect::Titanium => {
-            spawn.kind == SpawnKind::Player
+            matches!(spawn.kind, SpawnKind::Player | SpawnKind::PlayerCorpse)
                 && !matches!(spawn.race, 0x48 | 0x49 | 0x8d | 0x194)
                 && zone != Some(0x47)
         }

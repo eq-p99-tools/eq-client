@@ -291,6 +291,18 @@ impl Zone {
         }
     }
 
+    /// The server placed the actor at death. This can arrive on either
+    /// side of the death event, which owns the change to corpse kind.
+    pub(super) fn corpse_placed(&mut self, id: u16, [x, y, z]: [f32; 3], now: Instant) {
+        if let Some(spawn) = self.spawns.get_mut(&id) {
+            let position = &mut spawn.state.position;
+            (position.x, position.y, position.z) = (x, y, z);
+            spawn.state.velocity = [0.0; 3];
+            spawn.state.forward = 0.0;
+            spawn.reported = now;
+        }
+    }
+
     /// A spawn died: it becomes a corpse, drawn anew, under the name the
     /// death gives it (the session's, by the client generation's rule) or
     /// its living name where the death gives none. Titanium corpses keep the
