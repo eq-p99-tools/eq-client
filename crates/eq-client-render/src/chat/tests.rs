@@ -505,6 +505,27 @@ fn target_requests_are_names_not_chat() {
 }
 
 #[test]
+fn typed_follow_dispatches_npc_pursuit_without_chat_or_a_group() {
+    let (mut app, receiver) = slash_app(true);
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        crate::online::testing::spawn_entry(&mut online, 5, crate::online::testing::pet(5, 0));
+        online.select_target(Some(5));
+    }
+    send_typed(&mut app, "/follow");
+    assert!(
+        app.world_mut()
+            .resource_mut::<ChatState>()
+            .follow_asked
+            .take()
+            .is_some()
+    );
+    let online = app.world().resource::<OnlineState>();
+    assert!(eq_client_movement::follow::start(online.world(), true).is_ok());
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
 fn deferred_gameplay_requests_keep_scope_and_native_replacements_clear_it() {
     use bevy::ecs::system::RunSystemOnce;
     let mut app = crate::testing::app();

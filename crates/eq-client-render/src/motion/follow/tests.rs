@@ -189,3 +189,90 @@ fn the_turn_steps_as_the_program_steps_it() {
         9.0 + 9.0 + 4.0 + 4.0 + 4.0 + 4.0
     );
 }
+
+#[test]
+fn npc_follow_accepts_only_live_targets_and_keeps_player_group_rules() {
+    for (kind, permitted) in [
+        (SpawnKind::Npc, true),
+        (SpawnKind::Player, false),
+        (SpawnKind::NpcCorpse, false),
+        (SpawnKind::PlayerCorpse, false),
+    ] {
+        let mut online = world(44.0, false);
+        testing::spawn_entry(
+            &mut online,
+            5,
+            SpawnState {
+                kind,
+                ..friend(5, 44.0)
+            },
+        );
+        assert_eq!(start(online.world(), true).is_ok(), permitted, "{kind:?}");
+    }
+}
+
+#[test]
+fn npc_follow_stops_on_death_loss_replacement_or_another_admission() {
+    let now = std::time::Instant::now();
+    let bodies = Bodies {
+        own: WorldPosition::default(),
+        own_height: 3.75,
+        speeds: (30.0, 10.0),
+    };
+    let mut online = world(87.0, false);
+    testing::spawn_entry(
+        &mut online,
+        5,
+        SpawnState {
+            kind: SpawnKind::Npc,
+            ..friend(5, 87.0)
+        },
+    );
+    let following = start(online.world(), true).unwrap();
+    assert!(
+        following
+            .clone()
+            .step(online.world(), &bodies, (0.1, None, now))
+            .unwrap()
+            .forward
+    );
+    testing::news(
+        &mut online,
+        [WorldEvent::Death(eq_client_core::Death {
+            spawn_id: 5,
+            killer_id: 1,
+            corpse_id: 5,
+            bind_zone_id: 0,
+            corpse_name: None,
+        })],
+    );
+    assert_eq!(
+        following
+            .clone()
+            .step(online.world(), &bodies, (0.1, None, now)),
+        Err(End::Died)
+    );
+    testing::news(&mut online, [WorldEvent::Despawn(5)]);
+    assert_eq!(
+        following
+            .clone()
+            .step(online.world(), &bodies, (0.1, None, now)),
+        Err(End::Stopped)
+    );
+    testing::spawn_entry(
+        &mut online,
+        5,
+        SpawnState {
+            kind: SpawnKind::Npc,
+            ..friend(5, 87.0)
+        },
+    );
+    assert_eq!(
+        following
+            .clone()
+            .step(online.world(), &bodies, (0.1, None, now)),
+        Err(End::Stopped)
+    );
+    testing::admit(&mut online, 2, testing::player(1));
+    assert!(!following.here(online.world()));
+}

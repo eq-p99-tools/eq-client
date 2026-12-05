@@ -48,7 +48,7 @@ pub enum Binding {
     Camp,
     /// Invites the target into the player's group.
     Invite,
-    /// Follows a targeted group member on foot.
+    /// Follows a targeted group member or NPC on foot.
     Follow,
     /// Accepts the group invitation currently waiting for the player.
     AcceptGroup,

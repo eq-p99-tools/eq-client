@@ -33,6 +33,7 @@ use std::{
 
 pub(crate) mod boat;
 mod duck;
+mod follow;
 mod lift;
 mod melee_gate;
 mod underworld;

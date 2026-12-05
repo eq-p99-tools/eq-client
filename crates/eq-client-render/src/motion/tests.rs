@@ -5041,6 +5041,10 @@ pub(crate) fn liquid_pool(liquid: Liquid) -> CollisionWorld {
 /// Starts real follow input toward a grouped player to the right of
 /// the fixture's camera-relative forward direction.
 fn follow_to(app: &mut App, origin: Vec3, distance: f32) {
+    follow_kind_to(app, origin, distance, eq_client_core::SpawnKind::Player);
+}
+
+fn follow_kind_to(app: &mut App, origin: Vec3, distance: f32, kind: eq_client_core::SpawnKind) {
     use eq_client_core::{SpawnKind, SpawnState, WorldEvent, group::GroupUpdate};
 
     app.world_mut()
@@ -5061,7 +5065,7 @@ fn follow_to(app: &mut App, origin: Vec3, distance: f32) {
             SpawnState {
                 body_type: None,
                 name: "Friend".into(),
-                kind: SpawnKind::Player,
+                kind,
                 race: 1,
                 size: 6.0,
                 pet_owner: None,
@@ -5069,13 +5073,15 @@ fn follow_to(app: &mut App, origin: Vec3, distance: f32) {
                 ..online::testing::pet(5, 0)
             },
         );
-        online::testing::news(
-            &mut online,
-            [WorldEvent::Group(GroupUpdate::Members {
-                leader: "Friend".into(),
-                members: vec!["Friend".into()],
-            })],
-        );
+        if kind == SpawnKind::Player {
+            online::testing::news(
+                &mut online,
+                [WorldEvent::Group(GroupUpdate::Members {
+                    leader: "Friend".into(),
+                    members: vec!["Friend".into()],
+                })],
+            );
+        }
         online.select_target(Some(5));
     }
     app.world_mut()
@@ -5091,6 +5097,15 @@ fn unfocus(app: &mut App) {
 
 #[test]
 fn water_follow_crosses_from_land_and_keeps_swimming_while_unfocused() {
+    check_water_follow(eq_client_core::SpawnKind::Player);
+}
+
+#[test]
+fn npc_follow_crosses_water_and_keeps_swimming_while_unfocused() {
+    check_water_follow(eq_client_core::SpawnKind::Npc);
+}
+
+fn check_water_follow(kind: eq_client_core::SpawnKind) {
     let (mut app, receiver) = stationary_airborne_app();
     // A short dry shelf ends above a deep pool. Follow must walk off,
     // fall into the mapped water, and retain its horizontal input.
@@ -5106,7 +5121,7 @@ fn water_follow_crosses_from_land_and_keeps_swimming_while_unfocused() {
                 liquid: Liquid::Water,
             }),
     )));
-    follow_to(&mut app, Vec3::Y * 3.0, 60.0);
+    follow_kind_to(&mut app, Vec3::Y * 3.0, 60.0, kind);
     unfocus(&mut app);
     let mut saw_land = false;
     let mut saw_fall = false;

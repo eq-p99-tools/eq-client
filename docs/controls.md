@@ -56,7 +56,9 @@ while seated. The button names the pace it will select. Its Invite slot uses
 the selected player when you can invite them. Follow replaces Invite while
 an invitation is waiting and accepts that invitation. Disband leaves your
 group or declines a waiting invitation. Typing `/follow` still moves behind the
-targeted group member.
+targeted group member. As an extension to the original client, `/follow` also
+follows a targeted living NPC on every server, without an option. It uses
+the same movement, collision, stop-distance and manual-cancellation rules.
 
 The original Titanium Find window uses routes supplied by a supporting
 server. This client currently leaves the stock Find button unavailable.
