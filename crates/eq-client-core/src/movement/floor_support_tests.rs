@@ -219,3 +219,48 @@ fn floor_support_removes_only_the_downward_bevel_route_to_a_four_unit_sill() {
         }
     }
 }
+
+#[test]
+fn titanium_airborne_recovers_from_the_back_of_a_ceiling_and_lands_on_the_roof_below() {
+    let world = CollisionWorld::new(
+        plane(80.0, false)
+            .into_iter()
+            .chain(plane(25.0, true))
+            .chain(plane(0.0, true)),
+    )
+    .unwrap()
+    .with_titanium_walking(3.75);
+    for start in [150.0, 80.0 - LIFT + SKIN + 0.005] {
+        let mut air = AirborneController::default();
+        let mut feet = Vec3::new(2., start, 1.);
+        for _ in 0..300 {
+            feet = air.step(
+                &world,
+                feet,
+                PROVISIONAL_PHYSICS,
+                MotionStep {
+                    horizontal: Vec3::ZERO,
+                    jump: false,
+                    seconds: 0.05,
+                    height: 6.7,
+                },
+            );
+        }
+        assert!(
+            (feet.y - 25.0).abs() < 0.001,
+            "start {start}, feet {feet:?}"
+        );
+    }
+}
+
+#[test]
+fn titanium_vertical_sweeps_keep_the_authored_top_of_a_roof_and_its_underside_on_ascent() {
+    let world = CollisionWorld::new(plane(10.0, false).into_iter().chain(plane(11.0, true)))
+        .unwrap()
+        .with_titanium_walking(3.75);
+    let start = Vec3::new(2., 15., 1.);
+    let landed = world.fall_sweep(start, -10., 3.).unwrap().unwrap();
+    assert!((landed.witness2.y - 11.).abs() < 0.001);
+    let up = world.fall_sweep(start.with_y(5.), 8., 3.).unwrap().unwrap();
+    assert!((up.witness2.y - 10.).abs() < 0.001);
+}

@@ -13,6 +13,7 @@ use parry3d::{
 pub(super) enum SweepPurpose {
     Body,
     Walking,
+    Descending,
 }
 
 impl CollisionWorld {
@@ -25,7 +26,7 @@ impl CollisionWorld {
         // a ship: +0x158 is the boat link, not the +0x160 mount/rider link.
         // Preserve player/unknown/unclassified carriers (separate gap 6.665).
         !(self.titanium_walking_origin.is_some()
-            && matches!(purpose, SweepPurpose::Walking)
+            && matches!(purpose, SweepPurpose::Walking | SweepPurpose::Descending)
             && instance.spawn_kind == Some(SpawnKind::Npc))
     }
 

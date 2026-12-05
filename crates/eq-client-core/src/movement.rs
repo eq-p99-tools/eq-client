@@ -1367,7 +1367,9 @@ impl CollisionWorld {
         // first supporting floor. A general capsule hit on the back of a
         // carrier face must not manufacture a second floor. A rise still
         // checks the overhead geometry.
-        let purpose = if drop < 0.0 {
+        let purpose = if drop < 0.0 && self.titanium_walking_origin.is_some() {
+            SweepPurpose::Descending
+        } else if drop < 0.0 {
             SweepPurpose::Walking
         } else {
             SweepPurpose::Body
@@ -1449,15 +1451,20 @@ impl CollisionWorld {
         let (pose, capsule) = body(feet, self.collision_height.unwrap_or(height));
         let mut nearest: Option<(Obstacle, parry3d::query::ShapeCastHit)> = None;
         for (obstacle, mesh) in self.labelled_wall_meshes_for(purpose) {
-            let hit = cast_shapes(
-                &pose,
-                Vector::from_array(delta.to_array()),
-                &capsule,
-                &mesh.pose,
-                Vector::ZERO,
-                mesh.mesh,
-                options,
-            )?
+            let velocity = Vector::from_array(delta.to_array());
+            let hit = if matches!(purpose, SweepPurpose::Descending) {
+                mesh.cast_descent(&pose, velocity, &capsule, options)?
+            } else {
+                cast_shapes(
+                    &pose,
+                    velocity,
+                    &capsule,
+                    &mesh.pose,
+                    Vector::ZERO,
+                    mesh.mesh,
+                    options,
+                )?
+            }
             .map(|mut hit| {
                 // Keep the world-mesh witness/normal convention used before
                 // placements: Parry reports shape 2 in its own local frame.
