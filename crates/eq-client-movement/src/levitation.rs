@@ -47,9 +47,13 @@ pub(super) fn physics(
     origin: Vec3,
     moving: bool,
 ) -> VerticalPhysics {
+    // Titanium eqgame.exe 0x4c059d uses a 70-unit floor probe.
     let clearance = world
         .ground(origin, 0.0, 70.0)
         .map_or(70.0, |floor| origin.y - floor);
+    // eqgame.exe 0x4c0617 supplies the moving bonus. The height comparison
+    // and pull instructions are 0x4c061e/0x4c0630 (60, 0.3),
+    // 0x4c063b/0x4c064b (30, 0.2), and 0x4c05f3/0x4c066f (15, 0.1).
     let movement = if moving { 0.05 } else { 0.0 };
     let pull = if clearance > 60.0 {
         0.3 + movement
@@ -62,6 +66,7 @@ pub(super) fn physics(
     };
     VerticalPhysics {
         gravity: pull / eq_client_assets::falls::STEP_SECONDS.powi(2),
+        // eqgame.exe 0x4c04cd loads the dry vertical damping factor.
         air_factor: 0.625,
         steers_in_air: true,
         ..walk
