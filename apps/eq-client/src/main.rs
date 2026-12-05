@@ -293,7 +293,7 @@ struct Arguments {
 
     /// Window title template. %c character, %s server, %z short zone name,
     /// %Z full zone name, %l level,
-    /// %k class, %x experience percentage, %h current/max HP, %m mana,
+    /// %k class, %x experience including %, %h current/max HP, %m current/max mana (~ estimated, ? unknown),
     /// %t target name and %% a literal percent. Unknown values display as None.
     #[arg(long, env = "EQ_CLIENT_WINDOW_TITLE")]
     window_title: Option<String>,
