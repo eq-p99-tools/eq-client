@@ -113,6 +113,10 @@ nearest rule until its key is read.
 
 ## Pets
 
+On Project 1999 and Titanium EQEmu, `/consider` requests an assessment of your
+selected target. With no target it shows the installed client's Consider prompt.
+A selected target's assessment appears when the server replies.
+
 On Project 1999 and Titanium EQEmu, `/pet target` selects your visible pet
 through ordinary targeting. Select an opponent before using `/pet attack`.
 The Pet Info window and `/pet` also offer back off, follow, guard, sit,

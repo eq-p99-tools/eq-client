@@ -276,6 +276,8 @@ pub(super) struct ChatState {
     pub(crate) slash: Option<super::slash::Asked>,
     /// Explicit attack requests retain the admission and time they were made.
     pub(crate) attack_asked: Vec<(crate::outbox::Stamp, bool)>,
+    /// Argument-free Consider requests retain their admission, time and target.
+    pub(crate) consider_asked: Vec<(crate::outbox::Stamp, Option<u16>)>,
     pub(crate) cast_loot: Vec<crate::cast_loot::Asked>,
     /// A `/hidecorpses`'s words, waiting for its answer.
     pub(crate) hide_corpses: Option<String>,
@@ -694,6 +696,7 @@ impl ChatState {
             away_tells,
             slash,
             attack_asked,
+            consider_asked,
             cast_loot,
             hide_corpses,
             autoinventory,
@@ -765,6 +768,7 @@ impl ChatState {
         away_tells.clear();
         *slash = None;
         attack_asked.clear();
+        consider_asked.clear();
         cast_loot.clear();
         *hide_corpses = None;
         *autoinventory = None;
@@ -777,11 +781,9 @@ impl ChatState {
         disciplines.clear();
         *motd_asked = None;
         *fastdrop_asked = None;
-        *assist_words = None;
-        *shield_words = None;
+        (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
-        *report_echo = None;
-        *report_window = None;
+        (*report_echo, *report_window) = (None, None);
     }
 
     /// Links can follow a known profile through zoning on the same connection.
