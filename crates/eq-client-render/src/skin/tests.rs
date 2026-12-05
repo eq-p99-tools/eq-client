@@ -177,6 +177,13 @@ fn options_skin_browser_lists_selects_and_loads_through_the_session_loader() {
             .collect::<Vec<_>>(),
         ["default", "velious"]
     );
+    let selected = |app: &App, index: usize| {
+        let row = rows[index].0;
+        app.world().get::<BackgroundColor>(row) == Some(&BackgroundColor(crate::theme::BUTTON_ON))
+            && app.world().get::<BorderColor>(row) == Some(&BorderColor::all(crate::theme::FOCUS))
+    };
+    assert!(selected(&app, 0));
+    assert!(!selected(&app, 1));
     let frame = app
         .world_mut()
         .spawn((
@@ -189,6 +196,8 @@ fn options_skin_browser_lists_selects_and_loads_through_the_session_loader() {
         ))
         .id();
     testing::click(&mut app, rows[1].0);
+    assert!(!selected(&app, 0));
+    assert!(selected(&app, 1));
     assert_eq!(skin(&app), "default");
     testing::click(&mut app, apply);
     assert_eq!(skin(&app), "velious");

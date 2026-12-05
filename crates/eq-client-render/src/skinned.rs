@@ -1035,6 +1035,50 @@ fn gem_name(
         .map_or_else(String::new, |spell| names.label(spell))
 }
 
+/// Artwork paired with a hotbutton for its unbound state, from the same skin.
+#[derive(Component)]
+struct EmptyHotbutton {
+    index: usize,
+    image: ImageNode,
+    skin: Option<String>,
+}
+
+impl EmptyHotbutton {
+    fn from_pieces(
+        index: usize,
+        pieces: &[(String, Element)],
+        art: &mut crate::sheets::Art,
+    ) -> Option<Self> {
+        let id = format!("HB_InvSlot{}", index + 1);
+        let piece = pieces.iter().find_map(|(_, element)| match element {
+            Element::InvSlot(slot) if slot.id.as_deref() == Some(id.as_str()) => {
+                slot.background.as_ref()
+            }
+            _ => None,
+        })?;
+        Some(Self {
+            index,
+            image: art.cut(piece)?,
+            skin: art.drawing_skin(),
+        })
+    }
+
+    fn draw(
+        &self,
+        bound: bool,
+        piece: Option<&Piece>,
+        art: &mut crate::sheets::Art,
+    ) -> Option<ImageNode> {
+        if !bound {
+            return Some(self.image.clone());
+        }
+        art.draw_in(self.skin.clone());
+        let image = piece.and_then(|piece| art.cut(piece));
+        art.draw_in(None);
+        image
+    }
+}
+
 /// A skin's button: what the client does with it, or greyed out where it
 /// does nothing yet.
 fn button(
@@ -1043,6 +1087,7 @@ fn button(
     button: &eq_client_assets::sidl::Button,
     inside: &Area,
     owner: WindowId,
+    pieces: &[(String, Element)],
 ) {
     let Some(does) = does(button.id.as_deref().unwrap_or_default(), owner) else {
         return;
@@ -1076,6 +1121,11 @@ fn button(
     } else {
         look.and_then(|piece| art.cut(piece))
     };
+    let empty = match does {
+        Does::HotButton(index) => EmptyHotbutton::from_pieces(index, pieces, art),
+        _ => None,
+    };
+    let image = image.or_else(|| empty.as_ref().map(|face| face.image.clone()));
     let mut drawn = match image {
         Some(mut image) => {
             if unseen {
@@ -1089,6 +1139,9 @@ fn button(
         && let Some(anchors) = button.anchors
     {
         drawn.insert(reflow::Geometry(anchors));
+    }
+    if let Some(empty) = empty {
+        drawn.insert(empty);
     }
     behave(&mut drawn, does, (button, area), owner);
     if let Some(id) = &button.id {
@@ -1738,6 +1791,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::character_select::Action>,
             Option<&'static crate::report_windows::ReportButton>,
             Option<&'static actions_main::Button>,
+            Option<&'static EmptyHotbutton>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1760,7 +1814,10 @@ pub(crate) fn buttons(
         Res<crate::report_windows::ReportWindows>,
         Option<Res<crate::motion::Controls>>,
     ),
-    guide: Option<Res<crate::map::find::Guide>>,
+    (guide, bindings): (
+        Option<Res<crate::map::find::Guide>>,
+        Option<Res<hotbar::Bindings>>,
+    ),
     mut art: crate::sheets::Art,
     map: Res<crate::map::Presentation>,
     mut buttons: Stateful,
@@ -1780,7 +1837,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, character, report, action),
+        (slash, filter, consent, greyed, latched, character, report, action, empty_face),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1833,8 +1890,22 @@ pub(crate) fn buttons(
         if let Some(trace) = &mut trace {
             trace.piece(entity, look, piece, on, greyed);
         }
-        match piece.and_then(|piece| art.cut(piece)) {
+        let wanted = if let Some(face) = empty_face {
+            face.draw(
+                bindings
+                    .as_ref()
+                    .is_some_and(|bar| bar.0[face.index].is_some()),
+                piece,
+                &mut art,
+            )
+        } else {
+            piece.and_then(|piece| art.cut(piece))
+        };
+        match wanted {
             Some(wanted) => {
+                if empty_face.is_some() && image.image != wanted.image {
+                    image.image = wanted.image;
+                }
                 if image.rect != wanted.rect {
                     image.rect = wanted.rect;
                 }

@@ -24,6 +24,23 @@ pub(crate) struct Folder(pub(super) String);
 #[derive(Resource, Default)]
 pub(crate) struct Selection(Option<String>);
 
+impl Selection {
+    fn row_colors(&self, name: &str) -> (BackgroundColor, BorderColor) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|chosen| chosen.eq_ignore_ascii_case(name))
+        {
+            (
+                BackgroundColor(theme::BUTTON_ON),
+                BorderColor::all(theme::FOCUS),
+            )
+        } else {
+            (BackgroundColor(Color::NONE), BorderColor::all(Color::NONE))
+        }
+    }
+}
+
 pub(super) fn folders(root: &std::path::Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root.join("uifiles")) else {
         return Vec::new();
@@ -44,7 +61,7 @@ pub(super) fn fill(
     lists: Query<Entity, Added<List>>,
     settings: Res<ViewerSettings>,
     selected: Res<Selection>,
-    mut rows: Query<(&Folder, &mut BackgroundColor)>,
+    mut rows: Query<(&Folder, &mut BackgroundColor, &mut BorderColor)>,
 ) {
     for list in &lists {
         if let Some(root) = settings.0.eq_directory.as_deref() {
@@ -56,14 +73,12 @@ pub(super) fn fill(
                         Node {
                             width: percent(100),
                             min_height: px(18),
+                            border: UiRect::left(px(3)),
+                            padding: UiRect::left(px(3)),
                             flex_shrink: 0.0,
                             ..default()
                         },
-                        BackgroundColor(if selected.0.as_ref() == Some(&name) {
-                            theme::INSET
-                        } else {
-                            Color::NONE
-                        }),
+                        selected.row_colors(&name),
                     ))
                     .with_child((
                         theme::text(name, theme::Size::Small, theme::INK_BRIGHT),
@@ -74,12 +89,10 @@ pub(super) fn fill(
         }
     }
     if selected.is_changed() {
-        for (folder, mut bg) in &mut rows {
-            bg.set_if_neq(BackgroundColor(if selected.0.as_ref() == Some(&folder.0) {
-                theme::INSET
-            } else {
-                Color::NONE
-            }));
+        for (folder, mut bg, mut border) in &mut rows {
+            let (fill, edge) = selected.row_colors(&folder.0);
+            bg.set_if_neq(fill);
+            border.set_if_neq(edge);
         }
     }
 }
