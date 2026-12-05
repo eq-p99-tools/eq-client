@@ -433,12 +433,14 @@ pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) ->
     {
         let goal = Vec3::new(to.x, from.y, to.y);
         let mut delta = goal - from;
+        let mut budget = 2.0 * std::f32::consts::SQRT_2 * CELL;
         // A full grid substep can leave one face and cut through a second
         // face on the same model. Restore ordinary collision at the first
         // clear position, sampling no farther apart than the contact skin.
         loop {
             let part = delta.clamp_length_max(super::SKIN);
-            if !exit.near(feet + part) || delta.length_squared() <= f32::EPSILON {
+            budget -= part.length();
+            if budget < 0.0 || !exit.near(feet + part) || delta.length_squared() <= f32::EPSILON {
                 return None;
             }
             let next = released.step(feet, part, height);

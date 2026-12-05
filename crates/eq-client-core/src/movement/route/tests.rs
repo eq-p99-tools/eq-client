@@ -1408,3 +1408,21 @@ fn an_overlap_exit_cannot_follow_the_leaf_or_release_a_second_door() {
     world.set_door_obstacles(vec![(7, Arc::clone(&leaf)), (8, leaf)]);
     assert!(path::walk(&world, start, Vec2::new(12., 0.), 6.).is_none());
 }
+
+#[test]
+fn leaving_one_face_cannot_cross_a_second_face_of_the_same_open_leaf() {
+    let (mut world, _) = wide_doorway((10., 14.));
+    let face = |z| quad([6., 0., z], [18., 0., z], [18., 9., z], [6., 9., z]);
+    let leaf = Arc::new(
+        crate::movement::CollisionMesh::new(face(-2.).into_iter().chain(face(-1.05))).unwrap(),
+    );
+    world.set_door_obstacles(vec![(7, leaf)]);
+    let start = Vec3::new(12., 0., -1.64);
+    let blocked = Vec3::new(12., 0., 0.);
+    let mut route = Route::new(start, blocked, 0.8, 6.);
+    route.reroute(&world, start, blocked, 7);
+    assert!(route.leaf_exit.is_some());
+    world.route_exit = route.leaf_exit;
+    assert!(path::walk(&world, start, Vec2::new(blocked.x, blocked.z), 6.).is_none());
+    assert!(path::walk(&world, start, Vec2::new(12., -4.), 6.).is_some());
+}
