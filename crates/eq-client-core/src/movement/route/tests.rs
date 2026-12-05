@@ -584,6 +584,26 @@ fn a_loaded_passage_keeps_the_original_background_search() {
 }
 
 #[test]
+fn streaming_a_door_only_replans_a_complete_walk_if_a_remaining_leg_can_touch_it() {
+    let (world, _) = doorway(false);
+    let feet = Vec3::new(-12., 0., -10.);
+    for (corner, goal, obstructed) in [
+        (Vec3::new(-12., 0., 10.), Vec3::new(-10., 0., 12.), false),
+        (Vec3::new(12., 0., -10.), Vec3::new(12., 0., 10.), true),
+    ] {
+        let mut route = Route::new(feet, goal, 1., 6.);
+        route.search = None;
+        route.waypoints.push_back(corner);
+        route.refresh_passages(&world, feet, goal, |_| true);
+        assert_eq!(route.doors, [7]);
+        assert_eq!(route.is_searching(), obstructed);
+        if !obstructed {
+            assert_eq!(route.waypoints.front(), Some(&corner));
+        }
+    }
+}
+
+#[test]
 fn newly_streamed_door_geometry_preserves_a_refusal_and_does_not_reset_for_hinges() {
     let (mut world, leaf) = doorway(false);
     let start = Vec3::new(12., 0., -10.);
