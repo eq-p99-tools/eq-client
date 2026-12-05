@@ -450,7 +450,7 @@ pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) ->
         && world
             .route_exit
             .as_ref()
-            .is_some_and(|exit| exit.released(world, feet, height).is_some())
+            .is_some_and(|exit| exit.overlaps(world, feet, height))
     {
         // Only an exit is a valid waypoint, never another point inside.
         return None;

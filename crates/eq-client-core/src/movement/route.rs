@@ -556,7 +556,7 @@ impl Route {
     /// stall's one replan. If no short way round exists the route is left as
     /// it was, so the same door is asked for again.
     pub fn reroute(&mut self, world: &CollisionWorld, feet: Vec3, goal: Vec3, opened: u8) {
-        self.leaf_exit = world.obstacles.iter().find_map(|(id, mesh, solid)| {
+        let leaf_exit = world.obstacles.iter().find_map(|(id, mesh, solid)| {
             if *id != Some(opened) || !solid.wall {
                 return None;
             }
@@ -565,13 +565,17 @@ impl Route {
                 origin: feet,
                 mesh: Arc::clone(mesh),
             };
-            exit.released(world, feet, self.height)?;
-            Some(exit)
+            exit.overlaps(world, feet, self.height).then_some(exit)
         });
         let Some(last) = self.waypoints.len().checked_sub(1) else {
             self.replan(feet, goal);
+            if leaf_exit.is_some() {
+                self.leaf_exit = leaf_exit;
+                self.restart(|request| request.doors.retain(|id| *id != opened));
+            }
             return;
         };
+        self.leaf_exit = leaf_exit;
         let rejoin = self
             .waypoints
             .iter()
@@ -733,10 +737,9 @@ impl Route {
             return RouteStep::Stalled;
         }
         let exit_world = self.leaf_exit.as_ref().and_then(|exit| {
-            if falling || !exit.near(feet) {
+            if falling || !exit.near(feet) || !exit.overlaps(world, feet, self.height) {
                 return None;
             }
-            exit.released(world, feet, self.height)?;
             Some(CollisionWorld {
                 route_exit: Some(exit.clone()),
                 ..world.clone()

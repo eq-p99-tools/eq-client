@@ -173,6 +173,14 @@ pub struct CollisionMesh {
 }
 
 impl CollisionMesh {
+    fn overlaps(&self, pose: &Pose, capsule: &Capsule) -> bool {
+        contact(pose, capsule, &Pose::IDENTITY, &self.mesh, 0.0)
+            .ok()
+            .flatten()
+            .is_some_and(|contact| contact.dist < 0.0)
+            || intersection_test(pose, capsule, &Pose::IDENTITY, &self.mesh).unwrap_or(false)
+    }
+
     /// Builds reusable geometry from already transformed, Y-up solid triangles.
     ///
     /// # Errors
@@ -234,6 +242,20 @@ struct LeafExit {
 }
 
 impl LeafExit {
+    fn overlaps(&self, world: &CollisionWorld, feet: Vec3, height: f32) -> bool {
+        if !feet.is_finite() || !height.is_finite() || height < 1.0 {
+            return false;
+        }
+        // An updated pose or replacement under the same door ID ends the exit.
+        if !world.obstacles.iter().any(|(id, mesh, solid)| {
+            *id == Some(self.id) && solid.wall && Arc::ptr_eq(mesh, &self.mesh)
+        }) {
+            return false;
+        }
+        let (pose, capsule) = body(feet, world.collision_height.unwrap_or(height));
+        self.mesh.overlaps(&pose, &capsule)
+    }
+
     fn released(&self, world: &CollisionWorld, feet: Vec3, height: f32) -> Option<CollisionWorld> {
         world.releasing_doors(feet, height, |id, mesh| {
             id == self.id && Arc::ptr_eq(mesh, &self.mesh)
@@ -611,22 +633,16 @@ impl CollisionWorld {
             return None;
         }
         let (pose, capsule) = body(feet, self.collision_height.unwrap_or(height));
-        // Inside a closed door, or crossing a thin one's faces (a
-        // portcullis's bars, one plane, come down through the body).
-        let inside = |mesh: &CollisionMesh| {
-            contact(&pose, &capsule, &Pose::IDENTITY, &mesh.mesh, 0.0)
-                .ok()
-                .flatten()
-                .is_some_and(|contact| contact.dist < 0.0)
-                || intersection_test(&pose, &capsule, &Pose::IDENTITY, &mesh.mesh).unwrap_or(false)
-        };
         let mut released = false;
         let obstacles = self
             .obstacles
             .iter()
             .map(|(door, mesh, solidity)| {
                 let mut solidity = *solidity;
-                if door.is_some_and(|id| eligible(id, mesh)) && solidity.wall && inside(mesh) {
+                if door.is_some_and(|id| eligible(id, mesh))
+                    && solidity.wall
+                    && mesh.overlaps(&pose, &capsule)
+                {
                     solidity.wall = false;
                     released = true;
                 }

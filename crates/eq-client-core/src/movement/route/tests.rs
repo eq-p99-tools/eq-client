@@ -1342,36 +1342,43 @@ fn a_walker_inside_the_leaf_it_opened_can_leave_and_finish_the_detour() {
     .unwrap();
     world.set_door_obstacles(vec![(7, Arc::new(open))]);
     for planner in planners(&world) {
-        let mut route = planner.route(start, goal, 1., 6.).with_doors(vec![7]);
-        route.waypoints.push_back(goal);
-        route.crossings.push_back(Some(7));
-        route.reroute(&world, start, goal, 7);
-        let mut feet = start;
-        let mut left = false;
-        let mut arrived = false;
-        for tick in 0..500 {
-            match route.next(&world, feet, goal, 256, Duration::from_millis(tick * 50)) {
-                RouteStep::Searching => (),
-                RouteStep::Toward(next) => {
-                    let view = world.releasing_overlapped_doors(feet, 6.);
-                    if view.is_none() {
-                        left = true;
-                    }
-                    assert!(!(left && view.is_some()), "reentered the leaf at {feet:?}");
-                    feet = view.as_ref().unwrap_or(&world).step(
-                        feet,
-                        (next - feet).with_y(0.).clamp_length_max(0.3),
-                        6.,
-                    );
-                }
-                RouteStep::Arrived => {
-                    arrived = true;
-                    break;
-                }
-                other => panic!("unexpected {other:?} at {feet:?}"),
+        for has_waypoint in [true, false] {
+            let mut route = planner.route(start, goal, 1., 6.).with_doors(vec![7]);
+            if has_waypoint {
+                route.waypoints.push_back(goal);
+                route.crossings.push_back(Some(7));
             }
+            route.reroute(&world, start, goal, 7);
+            let mut feet = start;
+            let mut left = false;
+            let mut arrived = false;
+            for tick in 0..500 {
+                match route.next(&world, feet, goal, 256, Duration::from_millis(tick * 50)) {
+                    RouteStep::Searching => (),
+                    RouteStep::Toward(next) => {
+                        let view = world.releasing_overlapped_doors(feet, 6.);
+                        if view.is_none() {
+                            left = true;
+                        }
+                        assert!(!(left && view.is_some()), "reentered the leaf at {feet:?}");
+                        feet = view.as_ref().unwrap_or(&world).step(
+                            feet,
+                            (next - feet).with_y(0.).clamp_length_max(0.3),
+                            6.,
+                        );
+                    }
+                    RouteStep::Arrived => {
+                        arrived = true;
+                        break;
+                    }
+                    other => panic!("unexpected {other:?} at {feet:?}"),
+                }
+            }
+            assert!(
+                left && arrived,
+                "{planner:?} prior waypoint={has_waypoint} feet={feet:?}"
+            );
         }
-        assert!(left && arrived, "{feet:?}");
     }
 }
 
