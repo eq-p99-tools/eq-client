@@ -624,12 +624,21 @@ fn draw(
 }
 
 /// The vertical speed a spawn's latest report gave it, in units a 50 ms
-/// step, for [`eq_client_core::reported_soles`]: none for one the server
-/// keeps out of gravity (any fly mode but off), nor for a race whose
-/// vertical motion the generation's program drops.
-fn rise(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> f32 {
+/// step, for [`eq_client_core::reported_soles`]. An ordinary Titanium player
+/// in mode 0 has gravity even when the report sets speed to zero (0x4bfe0f,
+/// read 12-01). Other zero-speed cases keep their existing conservative rule;
+/// this does not newly classify NPC, carrier, zone 0x47 or other-generation gravity.
+#[allow(
+    clippy::float_cmp,
+    reason = "exact zero is the received no-motion value"
+)]
+fn rise(
+    dialect: eq_client_core::GameDialect,
+    spawn: &eq_client_core::SpawnState,
+    zone: Option<u16>,
+) -> Option<f32> {
     if spawn.appearance.fly_mode != eq_client_core::outfit::FlyMode::Off {
-        return 0.0;
+        return None;
     }
     let reported = eq_client_core::movement::Carried::reported(
         dialect,
@@ -639,7 +648,16 @@ fn rise(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState
         spawn.velocity,
         spawn.forward,
     );
-    reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS
+    let speed = reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS;
+    let ordinary = match dialect {
+        eq_client_core::GameDialect::Titanium => {
+            spawn.kind == SpawnKind::Player
+                && !matches!(spawn.race, 0x48 | 0x49 | 0x8d | 0x194)
+                && zone != Some(0x47)
+        }
+        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+    };
+    (speed != 0.0 || ordinary).then_some(speed)
 }
 
 /// Draws each spawn where the installed client's program carries it on from
@@ -785,7 +803,12 @@ pub(super) fn interpolate(
                 Some(_) => {
                     eq_client_core::carried_soles(world, entity.soles, soles, feet, fall, steps)
                 }
-                None => eq_client_core::reported_soles(world, soles, feet, rise(dialect, spawn)),
+                None => eq_client_core::reported_soles(
+                    world,
+                    soles,
+                    feet,
+                    rise(dialect, spawn, state.world().zone_number()),
+                ),
             };
             entity.soles = Some(drawn);
             let height = drawn.height;

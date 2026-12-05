@@ -23,8 +23,10 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
         [[-500., 0., -500.], [-500., 0., 500.], [500., 0., 500.]],
     ])
     .unwrap();
-    let mut config = crate::ViewerConfig::default();
-    config.installed_client = client;
+    let config = crate::ViewerConfig {
+        installed_client: client,
+        ..default()
+    };
     let mut app = App::new();
     app.insert_resource(online)
         .insert_resource(crate::Collision(Some(floor)))
@@ -96,9 +98,8 @@ fn a_remote_player_teleported_high_with_zero_speed_falls_before_another_report()
     }
     assert!(height(&app, entity).abs() < 0.001);
     let world = app.world().resource::<OnlineState>().world();
-    assert_eq!(
-        world.spawn(5).unwrap().state.position.z,
-        FEET + 40.,
+    assert!(
+        (world.spawn(5).unwrap().state.position.z - (FEET + 40.)).abs() < 0.001,
         "drawn gravity cannot rewrite the received position"
     );
     assert_eq!(
@@ -144,6 +145,22 @@ fn zero_speed_keeps_legitimate_fly_modes_and_existing_nonplayer_policy() {
             "{client:?} {kind:?} race={race}"
         );
     }
+}
+
+#[test]
+fn zero_speed_keeps_the_known_zone_gravity_exception_on_its_existing_path() {
+    let mut remote = testing::pet(5, 0);
+    remote.kind = SpawnKind::Player;
+    remote.race = 1;
+    remote.velocity = [0.; 3];
+    assert_eq!(
+        rise(eq_client_core::GameDialect::Titanium, &remote, Some(0x47)),
+        None
+    );
+    assert_eq!(
+        rise(eq_client_core::GameDialect::Titanium, &remote, Some(0)),
+        Some(0.)
+    );
 }
 
 #[test]

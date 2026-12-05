@@ -319,6 +319,29 @@ fn a_carried_flyer_stays_at_its_reported_height() {
     );
 }
 
+#[test]
+fn a_reported_zero_speed_is_distinct_from_unknown_gravity() {
+    let world = ramp(0.0);
+    let soles = glam::Vec3::Y * 40.0;
+    let unknown = super::reported_soles(&world, soles, 3.75, None);
+    assert_eq!((unknown.height, unknown.fall), (40.0, None));
+    for speed in [f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            super::reported_soles(&world, soles, 3.75, Some(speed)),
+            unknown
+        );
+    }
+    for fps in [10_u16, 60] {
+        let mut at = super::reported_soles(&world, soles, 3.75, Some(0.0));
+        assert_eq!((at.height, at.fall), (40.0, Some(0.0)));
+        for _ in 0..fps * 2 {
+            at = super::carried_soles(&world, Some(at), soles, 3.75, FALL, 20.0 / f32::from(fps));
+        }
+        assert!(at.height.abs() < 0.001);
+        assert_eq!(at.fall, Some(0.0));
+    }
+}
+
 /// A jumper's soles over a flat floor at height 0, drawn at 60 frames a
 /// second from reports of (frame, height over the floor, vertical speed in
 /// units a second), for `frames`: the height drawn each frame, and at each
@@ -332,7 +355,7 @@ fn jumper(reports: &[(u16, f32, f32)], frames: u16) -> (Vec<f32>, Vec<f32>) {
     for frame in 0..frames {
         let next = if let Some((_, height, speed)) = reports.next_if(|report| report.0 == frame) {
             moved.push(height - drawn.map_or(height, |drawn| drawn.height));
-            super::reported_soles(&world, glam::Vec3::Y * height, stand, speed * 0.05)
+            super::reported_soles(&world, glam::Vec3::Y * height, stand, Some(speed * 0.05))
         } else {
             let soles = glam::Vec3::Y * drawn.unwrap().height;
             super::carried_soles(&world, drawn, soles, stand, FALL, 1.0 / 3.0)
@@ -400,9 +423,9 @@ fn a_spawn_reported_leaving_the_floor_leaves_it() {
     // there if it is going up.
     let world = ramp(0.0);
     let under = glam::Vec3::Y * -0.5;
-    let up = super::reported_soles(&world, under, 3.75, 1.0);
+    let up = super::reported_soles(&world, under, 3.75, Some(1.0));
     assert_eq!((up.height, up.fall), (0.0, Some(1.0)));
-    let down = super::reported_soles(&world, under, 3.75, -1.0);
+    let down = super::reported_soles(&world, under, 3.75, Some(-1.0));
     assert_eq!((down.height, down.fall), (0.0, Some(0.0)));
 }
 
@@ -421,7 +444,7 @@ fn a_jumper_under_a_floor_above_is_stopped_by_it_and_comes_back_down() {
     };
     let world =
         crate::movement::CollisionWorld::new(level(0.0).into_iter().chain(level(8.0))).unwrap();
-    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 3.2, 3.75, 26.2 * 0.05);
+    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 3.2, 3.75, Some(26.2 * 0.05));
     let mut top = drawn.height;
     for _ in 0..60 {
         let soles = glam::Vec3::Y * drawn.height;
@@ -455,7 +478,7 @@ fn a_runner_reported_climbing_with_its_slope_keeps_to_the_floor() {
                 }))
             };
             let next = if frame % 18 == 0 {
-                super::reported_soles(&world, soles(floor), 3.75, grade * 30.0 * 0.05)
+                super::reported_soles(&world, soles(floor), 3.75, Some(grade * 30.0 * 0.05))
             } else {
                 let at = soles(drawn.unwrap().height);
                 super::carried_soles(&world, drawn, at, 3.75, FALL, 1.0 / 3.0)
@@ -489,13 +512,14 @@ fn a_swimmer_reported_going_up_is_not_thrown_as_a_jumper_is() {
     // carried height.
     let world = ramp(0.0).with_liquids(Sea);
     let soles = glam::Vec3::Y * 9.0;
-    let wet = super::reported_soles(&world, soles, 3.75, 1.3);
+    let wet = super::reported_soles(&world, soles, 3.75, Some(1.3));
     assert_eq!((wet.height, wet.fall), (9.0, None));
+    assert_eq!(super::reported_soles(&world, soles, 3.75, Some(0.0)), wet);
     // Over the water the same report is a jumper's.
-    let dry = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, 1.3);
+    let dry = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, Some(1.3));
     assert_eq!((dry.height, dry.fall), (30.0, Some(1.3)));
-    // And one reported with no vertical speed hangs there as before.
-    let still = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, 0.0);
+    // An unestablished gravity mode retains the conservative old behavior.
+    let still = super::reported_soles(&world, glam::Vec3::Y * 30.0, 3.75, None);
     assert_eq!((still.height, still.fall), (30.0, None));
 }
 
@@ -509,7 +533,7 @@ fn a_spawn_that_falls_into_water_stops_under_the_surface() {
     // takes.
     let world = ramp(0.0).with_liquids(Sea);
     let stand = 3.75;
-    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 40.0, stand, -0.5);
+    let mut drawn = super::reported_soles(&world, glam::Vec3::Y * 40.0, stand, Some(-0.5));
     assert_eq!((drawn.height, drawn.fall), (40.0, Some(-0.5)));
     let mut lowest = f32::MAX;
     for _ in 0..240 {
@@ -524,14 +548,14 @@ fn a_spawn_that_falls_into_water_stops_under_the_surface() {
     assert!((lowest - drawn.height).abs() < 1e-6, "{lowest} {drawn:?}");
     // Over a dry floor the same fall lands on it.
     let dry = ramp(0.0);
-    let mut drawn = super::reported_soles(&dry, glam::Vec3::Y * 40.0, stand, -0.5);
+    let mut drawn = super::reported_soles(&dry, glam::Vec3::Y * 40.0, stand, Some(-0.5));
     for _ in 0..240 {
         let soles = glam::Vec3::Y * drawn.height;
         drawn = super::carried_soles(&dry, Some(drawn), soles, stand, FALL, 1.0 / 3.0);
     }
     assert!(drawn.height.abs() < 1e-3, "{drawn:?}");
     // And one wading on the bed, its origin under water, keeps to the bed.
-    let mut wading = super::reported_soles(&world, glam::Vec3::Y * 0.5, stand, 0.0);
+    let mut wading = super::reported_soles(&world, glam::Vec3::Y * 0.5, stand, None);
     for _ in 0..10 {
         let soles = glam::Vec3::Y * wading.height;
         wading = super::carried_soles(&world, Some(wading), soles, stand, FALL, 1.0 / 3.0);
