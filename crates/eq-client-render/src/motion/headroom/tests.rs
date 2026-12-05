@@ -21,6 +21,8 @@ use std::{
 };
 
 mod aft;
+mod forward;
+mod ship_fixture;
 
 const HUMAN: PlayerBody = PlayerBody {
     feet_offset: 3.75,
