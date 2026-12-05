@@ -20,6 +20,73 @@ fn setup() -> ClientWorld {
     world
 }
 
+#[test]
+fn queued_trade_moves_reset_only_after_supported_enqueue() {
+    use crate::exchange::ExchangeUpdate;
+    for (from, to, same_item_swap) in [
+        (30, 3000, false),
+        (3000, 30, false),
+        (3000, 3001, false),
+        (3000, 3001, true),
+    ] {
+        let mut world = admitted();
+        world.carry_as(crate::GameDialect::Titanium);
+        world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
+        let mut item = chest();
+        item.slot = InventorySlot(from);
+        let mut contents = vec![item.clone()];
+        if same_item_swap {
+            item.slot = InventorySlot(to);
+            contents.push(item);
+        }
+        game(
+            &mut world,
+            WorldEvent::Inventory(InventoryUpdate::Snapshot(contents)),
+        );
+        game(
+            &mut world,
+            WorldEvent::Exchange(ExchangeUpdate::Taken { from: 50 }),
+        );
+        game(
+            &mut world,
+            WorldEvent::Exchange(ExchangeUpdate::Accepted { by: 50 }),
+        );
+        world.give();
+        let request = request(&world, from, to);
+        let trade_actor = || InventoryActor {
+            trade_slots: 8,
+            ..actor()
+        };
+        assert!(
+            world
+                .queue_inventory_move(request.clone(), trade_actor(), |_, _| anyhow::bail!(
+                    "queue refused"
+                ))
+                .is_err()
+        );
+        let flags = |world: &ClientWorld| {
+            let exchange = world.exchange().unwrap();
+            (exchange.given, exchange.partner_accepted)
+        };
+        assert_eq!(flags(&world), (true, true));
+        let authoritative = world.worker_inventory().clone();
+        let outcome = world.queue_inventory_move(request, trade_actor(), |_, _| Ok(()));
+        if from == 30 {
+            outcome.unwrap();
+            assert_eq!(flags(&world), (false, false));
+        } else {
+            // Current inventory policy requires Cancel for taking an item
+            // back. Do not invent custody to exercise a disallowed request.
+            assert_eq!(
+                outcome.unwrap_err().to_string(),
+                "Cancel the trade to take an item back"
+            );
+            assert_eq!(flags(&world), (true, true));
+        }
+        assert_eq!(world.worker_inventory(), &authoritative);
+    }
+}
+
 fn actor() -> InventoryActor {
     InventoryActor {
         bank_access: false,

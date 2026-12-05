@@ -128,6 +128,17 @@ impl ClientWorld {
     pub(super) fn exchange_news(&mut self, update: &ExchangeUpdate, changes: &mut Changes) {
         if self.zone.trade.exchange(update) {
             changes.trade = true;
+            if trade::uses_titanium_trade_rules(self.generation)
+                && let ExchangeUpdate::Offered { item, .. } = update
+                && let Some(exchange) = self.zone.trade.exchange.as_ref()
+                && exchange.partner == crate::exchange::Partner::Player
+                && let Some(partner) = self.spawn(exchange.with)
+            {
+                changes.notices.push(Notice::TradeItemOffered {
+                    partner: crate::entities::display_name(&partner.state.name),
+                    item: item.details.name.clone(),
+                });
+            }
             // Policy reasons are reported once by the exchange owner.
             if let ExchangeUpdate::Busy { reason, .. } = update
                 && !matches!(reason, Some(0x62 | 0x63))

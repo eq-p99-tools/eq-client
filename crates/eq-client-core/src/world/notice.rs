@@ -338,6 +338,13 @@ pub enum Notice {
     },
     /// No give window opened, or it closed, and why.
     GiveRefused(String),
+    /// Titanium reports a readable item arriving in the partner's trade slots.
+    TradeItemOffered {
+        /// The current partner's name.
+        partner: String,
+        /// The received item's name.
+        item: String,
+    },
     /// An item on the ground could not be picked up, and why.
     GroundRefused(String),
     /// A door request went to the server, or was refused and why.

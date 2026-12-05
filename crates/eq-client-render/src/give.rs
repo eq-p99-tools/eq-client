@@ -112,6 +112,17 @@ pub(crate) fn ink(world: &ClientWorld, side: Side) -> Color {
         Side::Mine => exchange.given,
         Side::Theirs => exchange.partner_accepted,
     });
+    if eq_client_core::world::uses_titanium_trade_rules(world.generation())
+        && world
+            .exchange()
+            .is_some_and(|exchange| exchange.partner == Partner::Player)
+    {
+        return if clicked {
+            Color::srgb(0.0, 1.0, 0.0)
+        } else {
+            Color::srgb(1.0, 0.0, 0.0)
+        };
+    }
     if clicked {
         crate::theme::AGREED
     } else {
@@ -190,7 +201,7 @@ pub(crate) fn window(
                     into: coin,
                     amount,
                 };
-                crate::coins::send(transfer, &online, &outbox);
+                crate::coins::send(transfer, &mut online, &outbox);
             } else {
                 let rule = settings.0.installed_client.give_at_open();
                 let handed = inventory.hand_over_cursor(&mut online, &outbox, rule);

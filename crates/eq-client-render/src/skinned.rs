@@ -47,6 +47,8 @@ mod merchant_grid_tests;
 mod outline_checkbox_tests;
 mod perimeter;
 mod reflow;
+#[cfg(test)]
+mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
 mod pixel_edges;
 pub(crate) use pixel_edges::register as register_border_pixels;
@@ -1198,7 +1200,7 @@ fn behave(
             drawn.insert((Button, super::windows::SelectorButton(toggles), skin()))
         }
         Does::Closes => drawn.insert((Button, items::Closes(owner), skin())),
-        Does::Gives => drawn.insert((Button, super::give::GiveButton)),
+        Does::Gives => drawn.insert((Button, super::give::GiveButton, skin())),
         Does::ChangesCoins => drawn.insert((
             Button,
             super::coins::ChangeButton,

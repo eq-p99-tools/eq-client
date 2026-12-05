@@ -52,6 +52,7 @@ use eq_network_game::vision::SightAnswer;
 use eq_network_game::zoning::ZoningAnswer;
 use eq_network_game::{stamp::Admitted, targets::TargetAnswer};
 mod inventory_moves;
+mod trade_acceptance;
 use crate::{
     CampStatus, Coins, SpawnKind, SpellUpdate, WorldPosition, ZoneRejection,
     camp::CampTo,
