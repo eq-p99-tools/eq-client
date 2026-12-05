@@ -290,6 +290,118 @@ pub(crate) fn capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eq_client_core::qol::Fix;
+
+    #[test]
+    fn configurable_qol_settings_have_two_empty_cells_in_every_key_table() {
+        use eq_client_assets::ui::InstalledClient;
+        for client in [
+            InstalledClient::Titanium,
+            InstalledClient::EqMac,
+            InstalledClient::Rof2,
+        ] {
+            let mut map = KeyMap::for_client(client);
+            for fix in Fix::ALL {
+                let act = Act::ToggleQol(fix);
+                assert_eq!(map.0.get(&act), fix.is_setting().then_some(&[None; 2]));
+                assert_eq!(act.group(), super::super::KeyGroup::Ui);
+            }
+            let act = Act::ToggleQol(Fix::FreeCamera);
+            assert_ne!(act.command(), Act::FreeCamera.command());
+            let chords = [Chord::key(KeyCode::F11), Chord::ctrl(KeyCode::KeyK)];
+            for (slot, chord) in chords.into_iter().enumerate() {
+                map.assign(Assignment { act, slot }, Some(chord));
+            }
+            let loaded = KeyMap::read(&map.text(), KeyMap::for_client(client)).unwrap();
+            assert_eq!(loaded.chords(act), chords);
+            assert_eq!(loaded.chords(Act::FreeCamera), []);
+        }
+    }
+
+    #[test]
+    fn a_bound_qol_key_toggles_on_fresh_gameplay_presses_after_capture() {
+        use crate::options::{OptionsState, toggle};
+        let mut app = crate::testing::app();
+        app.add_systems(Update, (capture, toggle).chain());
+        app.world_mut()
+            .resource_mut::<crate::windows::Shown>()
+            .open(crate::windows::WindowId::Options);
+        let cell = Assignment {
+            act: Act::ToggleQol(Fix::ShowFps),
+            slot: 1,
+        };
+        let button = app.world_mut().spawn((Interaction::None, cell)).id();
+        let on = |app: &App| {
+            app.world()
+                .resource::<OptionsState>()
+                .options
+                .qol
+                .on(Fix::ShowFps)
+        };
+        let press = |app: &mut App| {
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.reset_all();
+            input.press(KeyCode::F12);
+            app.update();
+        };
+        crate::clicks::testing::click(&mut app, button);
+        press(&mut app);
+        assert_eq!(
+            app.world().resource::<KeyMap>().chords(cell.act),
+            [Chord::key(KeyCode::F12)]
+        );
+        assert!(!on(&app));
+        press(&mut app);
+        assert!(on(&app));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.update();
+        assert!(on(&app));
+        app.world_mut().resource_mut::<Typing>().composing = true;
+        press(&mut app);
+        assert!(on(&app));
+        app.world_mut().resource_mut::<Typing>().composing = false;
+        let window = {
+            let world = app.world_mut();
+            world
+                .query_filtered::<Entity, With<PrimaryWindow>>()
+                .single(world)
+                .unwrap()
+        };
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        press(&mut app);
+        assert!(on(&app));
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
+        press(&mut app);
+        assert!(!on(&app));
+    }
+
+    #[test]
+    fn qol_shortcuts_respect_unavailable_and_launch_forced_settings() {
+        use crate::options::{OptionsState, toggle};
+        let mut app = crate::testing::app();
+        app.insert_resource(OptionsState::default().forcing(&[Fix::ShowFps]))
+            .add_systems(Update, toggle);
+        for (fix, key) in [(Fix::AutoLoot, KeyCode::F11), (Fix::ShowFps, KeyCode::F12)] {
+            let before = app.world().resource::<OptionsState>().options.qol.on(fix);
+            app.world_mut().resource_mut::<KeyMap>().assign(
+                Assignment {
+                    act: Act::ToggleQol(fix),
+                    slot: 0,
+                },
+                Some(Chord::key(key)),
+            );
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(key);
+            app.update();
+            assert_eq!(
+                app.world().resource::<OptionsState>().options.qol.on(fix),
+                before
+            );
+        }
+    }
 
     #[test]
     fn fullscreen_has_an_editable_saved_desktop_binding() {

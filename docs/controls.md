@@ -9,6 +9,11 @@ or alternate cell, then press the new key/chord. Escape cancels; Delete clears.
 Assigning an already-used chord moves it to the chosen action. Bindings are
 saved per character; `keys.txt` seeds characters without their own file.
 
+Under the UI filter, each configurable quality-of-life setting has a **QoL:**
+action with two empty binding cells. Assign either cell to toggle the setting
+with a keypress. **QoL: Free Camera** changes the setting that allows detached
+camera use. **Toggle Free Camera** enters or leaves that camera view.
+
 Supported commands start from the installed generation's built-in key table.
 Offline startup without a generation uses the same Titanium table as a fallback.
 Saved assignments in this client's shared or character key file take precedence,

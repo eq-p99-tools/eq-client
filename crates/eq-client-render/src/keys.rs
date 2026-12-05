@@ -10,6 +10,7 @@ use super::windows::WindowId;
 use bevy::{
     ecs::message::MessageId, input::keyboard::KeyboardInput, prelude::*, window::PrimaryWindow,
 };
+use eq_client_core::qol::Fix;
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) mod bindings;
@@ -89,6 +90,8 @@ pub(crate) enum Act {
     /// Runs forward until a forward or back key, this key again or a
     /// posture change stops it.
     Autorun,
+    /// Flips the player's saved choice for a configurable quality-of-life setting.
+    ToggleQol(Fix),
 }
 
 /// The groups the Options window's key list filters by, as the official
@@ -121,6 +124,7 @@ impl Act {
             Self::Toggle(WindowId::Selector) => "Window Selector",
             Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
+            Self::ToggleQol(fix) => return format!("QoL: {}", fix.label()),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
             Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
@@ -179,7 +183,9 @@ impl Act {
     /// The key list's group for it.
     pub(crate) const fn group(self) -> KeyGroup {
         match self {
-            Self::Toggle(_) | Self::Fullscreen | Self::CloseTopWindow => KeyGroup::Ui,
+            Self::Toggle(_) | Self::ToggleQol(_) | Self::Fullscreen | Self::CloseTopWindow => {
+                KeyGroup::Ui
+            }
             Self::TargetSelf
             | Self::TargetParty(_)
             | Self::NearestPlayer
@@ -545,6 +551,9 @@ impl KeyMap {
         let mut read = BTreeMap::<Act, [Option<Chord>; 2]>::new();
         for act in UNBOUND {
             read.insert(act, [None; 2]);
+        }
+        for fix in Fix::settings() {
+            read.insert(Act::ToggleQol(fix), [None; 2]);
         }
         for index in 0..10 {
             read.insert(Act::BindSlot(index), [None; 2]);
