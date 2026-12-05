@@ -1,9 +1,12 @@
 //! Following a group member on foot, as the Titanium client does (program
 //! read R6: `/follow` 0x472313, each frame 0x47c4fc, the end 0x479482).
 //!
-//! `/follow` follows the target, who must be another player in the group,
-//! while the player may move and stands. Each frame the player turns toward
-//! them, by the program's steps at 60 frames a second, and goes forward
+//! `/follow` follows another player in the group or, as this client's
+//! non-native extension on every server, a living NPC. It uses the same
+//! movement controller for both. The original requires a grouped player.
+//! Following begins while the player can move and is standing. Each frame
+//! the player turns toward them, by the program's steps at 60 frames a
+//! second, and goes forward
 //! until within both bodies' stand heights and 15 units, walking until 30;
 //! following ends when the one followed dies, goes further than 200 units or
 //! leaves, or when a movement key is pressed.
@@ -60,6 +63,9 @@ pub struct Following {
     /// someone else.
     session_id: Option<u64>,
     spawn_id: u16,
+    /// The NPC extension must not transfer to another actor reusing its ID.
+    /// Player targets retain the original follow identity rules.
+    incarnation: Option<u64>,
     name: String,
     /// How fast the player went at the last step, in units a second.
     speed: f32,
@@ -141,8 +147,14 @@ pub(crate) fn ended(end: End, name: &str) -> Notice {
     }
 }
 
-/// Starts following the target, as `/follow` does, or says why not. The
-/// program says nothing for no target or one that is not a player.
+/// Target kinds accepted both when starting and while following. NPCs are
+/// this client's extension; corpses are never eligible.
+fn eligible(kind: SpawnKind) -> bool {
+    matches!(kind, SpawnKind::Player | SpawnKind::Npc)
+}
+
+/// Starts following the target, or says why not. Unlike the original's
+/// grouped-player-only command, NPCs do not need group membership.
 ///
 /// # Errors
 ///
@@ -158,7 +170,7 @@ pub fn start(world: &ClientWorld, can_move: bool) -> Result<Following, Option<No
     }
     let spawn = world
         .spawn(id)
-        .filter(|spawn| spawn.state.kind == SpawnKind::Player)
+        .filter(|spawn| eligible(spawn.state.kind))
         .ok_or(None)?;
     let name = spawn.state.name.clone();
     let grouped = world.group().is_some_and(|group| {
@@ -167,7 +179,7 @@ pub fn start(world: &ClientWorld, can_move: bool) -> Result<Following, Option<No
             .iter()
             .any(|member| member.eq_ignore_ascii_case(&name))
     });
-    if !grouped {
+    if spawn.state.kind == SpawnKind::Player && !grouped {
         return Err(Some(Notice::TextOr {
             id: lines::NOT_GROUPED,
             fallback: "You can only follow a member of your group.".into(),
@@ -192,6 +204,7 @@ pub fn start(world: &ClientWorld, can_move: bool) -> Result<Following, Option<No
     Ok(Following {
         session_id: world.session_id(),
         spawn_id: id,
+        incarnation: (spawn.state.kind == SpawnKind::Npc).then_some(spawn.incarnation),
         name,
         speed: 0.0,
     })
@@ -261,9 +274,16 @@ impl Following {
     ) -> Result<Step, End> {
         let spawn = world.spawn(self.spawn_id).ok_or(End::Stopped)?;
         match spawn.state.kind {
-            SpawnKind::Player => (),
             SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse => return Err(End::Died),
-            _ => return Err(End::Stopped),
+            kind if !eligible(kind) => return Err(End::Stopped),
+            _ => (),
+        }
+        if !self.here(world)
+            || self
+                .incarnation
+                .is_some_and(|incarnation| spawn.incarnation != incarnation)
+        {
+            return Err(End::Stopped);
         }
         let generation = world.generation();
         let there = spawn.carried(generation, now);
