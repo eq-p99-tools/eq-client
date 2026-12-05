@@ -781,11 +781,9 @@ impl ChatState {
         disciplines.clear();
         *motd_asked = None;
         *fastdrop_asked = None;
-        *assist_words = None;
-        *shield_words = None;
+        (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
-        *report_echo = None;
-        *report_window = None;
+        (*report_echo, *report_window) = (None, None);
     }
 
     /// Links can follow a known profile through zoning on the same connection.
