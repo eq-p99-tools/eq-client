@@ -173,6 +173,14 @@ pub struct CollisionMesh {
 }
 
 impl CollisionMesh {
+    fn overlaps(&self, pose: &Pose, capsule: &Capsule) -> bool {
+        contact(pose, capsule, &Pose::IDENTITY, &self.mesh, 0.0)
+            .ok()
+            .flatten()
+            .is_some_and(|contact| contact.dist < 0.0)
+            || intersection_test(pose, capsule, &Pose::IDENTITY, &self.mesh).unwrap_or(false)
+    }
+
     /// Builds reusable geometry from already transformed, Y-up solid triangles.
     ///
     /// # Errors
@@ -225,6 +233,42 @@ pub struct Contact {
 /// solid it is.
 type Obstruction = (Option<u8>, Arc<CollisionMesh>, Solidity);
 
+/// Only the pose that actually swung into this route's starting capsule.
+#[derive(Clone)]
+struct LeafExit {
+    id: u8,
+    origin: Vec3,
+    mesh: Arc<CollisionMesh>,
+}
+
+impl LeafExit {
+    fn overlaps(&self, world: &CollisionWorld, feet: Vec3, height: f32) -> bool {
+        if !feet.is_finite() || !height.is_finite() || height < 1.0 {
+            return false;
+        }
+        // An updated pose or replacement under the same door ID ends the exit.
+        if !world.obstacles.iter().any(|(id, mesh, solid)| {
+            *id == Some(self.id) && solid.wall && Arc::ptr_eq(mesh, &self.mesh)
+        }) {
+            return false;
+        }
+        let (pose, capsule) = body(feet, world.collision_height.unwrap_or(height));
+        self.mesh.overlaps(&pose, &capsule)
+    }
+
+    fn released(&self, world: &CollisionWorld, feet: Vec3, height: f32) -> Option<CollisionWorld> {
+        world.releasing_doors(feet, height, |id, mesh| {
+            id == self.id && Arc::ptr_eq(mesh, &self.mesh)
+        })
+    }
+
+    fn near(&self, feet: Vec3) -> bool {
+        // The first grid edge can be diagonal. Never borrow the release to
+        // travel along the inside of a leaf beyond that first neighbourhood.
+        (feet - self.origin).with_y(0.0).length_squared() <= 2.0 * path::CELL.powi(2)
+    }
+}
+
 /// Zone geometry without the models separately placed in it. An object-only
 /// zone has no terrain triangles, but can still contain doors or carriers.
 #[derive(Clone)]
@@ -253,6 +297,7 @@ pub struct CollisionWorld {
     /// Optional, per-trial observations; never part of geometry or movement rules.
     observation: Option<MotionObservation>,
     terrain: Option<Arc<CollisionMesh>>,
+    route_exit: Option<LeafExit>,
     /// Each obstacle with the door it belongs to, if any, and whether it
     /// holds the player up and stops them walking.
     obstacles: Arc<[Obstruction]>,
@@ -289,6 +334,7 @@ impl CollisionWorld {
             collision_height: None,
             titanium_walking_origin: None,
             observation: None,
+            route_exit: None,
         })
     }
 
@@ -424,6 +470,7 @@ impl CollisionWorld {
             collision_height: self.collision_height,
             titanium_walking_origin: self.titanium_walking_origin,
             observation: self.observation.clone(),
+            route_exit: self.route_exit.clone(),
         }
     }
 
@@ -455,6 +502,7 @@ impl CollisionWorld {
             collision_height: self.collision_height,
             titanium_walking_origin: self.titanium_walking_origin,
             observation: self.observation.clone(),
+            route_exit: self.route_exit.clone(),
         }
     }
 
@@ -572,26 +620,29 @@ impl CollisionWorld {
     /// (recording checklist 6.439, inferred).
     #[must_use]
     pub fn releasing_overlapped_doors(&self, feet: Vec3, height: f32) -> Option<Self> {
+        self.releasing_doors(feet, height, |_, _| true)
+    }
+
+    fn releasing_doors(
+        &self,
+        feet: Vec3,
+        height: f32,
+        eligible: impl Fn(u8, &Arc<CollisionMesh>) -> bool,
+    ) -> Option<Self> {
         if !feet.is_finite() || !height.is_finite() || height < 1.0 {
             return None;
         }
         let (pose, capsule) = body(feet, self.collision_height.unwrap_or(height));
-        // Inside a closed door, or crossing a thin one's faces (a
-        // portcullis's bars, one plane, come down through the body).
-        let inside = |mesh: &CollisionMesh| {
-            contact(&pose, &capsule, &Pose::IDENTITY, &mesh.mesh, 0.0)
-                .ok()
-                .flatten()
-                .is_some_and(|contact| contact.dist < 0.0)
-                || intersection_test(&pose, &capsule, &Pose::IDENTITY, &mesh.mesh).unwrap_or(false)
-        };
         let mut released = false;
         let obstacles = self
             .obstacles
             .iter()
             .map(|(door, mesh, solidity)| {
                 let mut solidity = *solidity;
-                if door.is_some() && solidity.wall && inside(mesh) {
+                if door.is_some_and(|id| eligible(id, mesh))
+                    && solidity.wall
+                    && mesh.overlaps(&pose, &capsule)
+                {
                     solidity.wall = false;
                     released = true;
                 }

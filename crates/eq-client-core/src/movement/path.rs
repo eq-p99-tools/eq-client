@@ -426,14 +426,41 @@ fn level(y: f32) -> i16 {
 /// Walks toward a horizontal position in short collision steps; None when a wall,
 /// ledge or steep slope stops the character short of it.
 pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) -> Option<Vec3> {
-    let delta = Vec3::new(to.x - from.x, 0.0, to.y - from.z);
+    let mut feet = from;
+    if let Some(exit) = &world.route_exit
+        && exit.near(feet)
+        && let Some(released) = exit.released(world, feet, height)
+    {
+        let goal = Vec3::new(to.x, from.y, to.y);
+        let mut delta = goal - from;
+        let mut budget = 2.0 * std::f32::consts::SQRT_2 * CELL;
+        // A full grid substep can leave one face and cut through a second
+        // face on the same model. Restore ordinary collision at the first
+        // clear position, sampling no farther apart than the contact skin.
+        loop {
+            let part = delta.clamp_length_max(super::SKIN);
+            budget -= part.length();
+            if budget < 0.0 || !exit.near(feet + part) || delta.length_squared() <= f32::EPSILON {
+                return None;
+            }
+            let next = released.step(feet, part, height);
+            if (next - feet).with_y(0.0).dot(part) < 0.5 * part.length_squared() {
+                return None;
+            }
+            feet = next;
+            if !exit.overlaps(world, feet, height) {
+                break;
+            }
+            delta = (goal - feet).with_y(0.0);
+        }
+    }
+    let delta = Vec3::new(to.x - feet.x, 0.0, to.y - feet.z);
     // Counted wide enough for a mesh leg across a zone, so no step is ever
     // longer than SUBSTEP.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // A zone's width.
     let steps = (delta.length() / SUBSTEP).ceil().max(1.0) as u32;
     #[allow(clippy::cast_precision_loss)] // Far inside f32's whole numbers.
     let part = delta / steps as f32;
-    let mut feet = from;
     for _ in 0..steps {
         feet = world.step(feet, part, height);
     }

@@ -710,7 +710,7 @@ fn a_door_that_swings_toward_the_walker_is_passed_around_its_open_leaf() {
             route.next(&world, feet, goal, 256, Duration::from_secs(100)),
             RouteStep::OpenDoor(7)
         );
-        route.reroute(feet, goal, 7);
+        route.reroute(&world, feet, goal, 7);
         let (step, feet) = follow_to_door(&mut route, &world, feet, goal, 1000);
         assert_eq!(step, RouteStep::Arrived);
         assert!(feet.z > 8.0, "{feet:?}");
@@ -774,7 +774,7 @@ fn a_detour_keeps_a_later_door_on_the_kept_route_aligned_with_its_waypoint() {
         assert_eq!(step, RouteStep::OpenDoor(7));
         let leaf = Arc::new(crate::movement::CollisionMesh::new(leaf.clone()).unwrap());
         world.set_door_obstacles(vec![(7, leaf), (8, door8)]);
-        route.reroute(feet, goal, 7);
+        route.reroute(&world, feet, goal, 7);
         for tick in 0..50 {
             if route.next(
                 &world,
@@ -829,7 +829,7 @@ fn the_detour_around_an_open_leaf_may_not_plan_to_open_it_again() {
     // the approach, with space to walk around either end.
     route.waypoints.push_back(goal);
     route.crossings.push_back(Some(7));
-    route.reroute(start, goal, 7);
+    route.reroute(&world, start, goal, 7);
     let (step, _) = follow_to_door(&mut route, &world, start, goal, 0);
     assert_eq!(route.detoured(), Some(true));
     assert_eq!(step, RouteStep::Arrived);
@@ -846,7 +846,7 @@ fn a_door_whose_open_leaf_still_blocks_the_doorway_is_asked_for_again() {
         assert_eq!(step, RouteStep::OpenDoor(7));
         let leaf = crate::movement::CollisionMesh::new(leaf.clone()).unwrap();
         world.set_door_obstacles(vec![(7, Arc::new(leaf))]);
-        route.reroute(feet, goal, 7);
+        route.reroute(&world, feet, goal, 7);
         // The search around it still has to pass the same door, so the walk
         // refuses it ("it opened but still blocks the way").
         let (step, _) = follow_to_door(&mut route, &world, feet, goal, 1000);
@@ -1325,4 +1325,104 @@ fn a_short_approach_waypoint_does_not_hide_the_door_on_the_next_stride() {
     assert_eq!(route.stalled_passage(&world, feet, corner), None);
     world.set_door_obstacles(Vec::new());
     assert_eq!(route.stalled_passage(&world, feet, corner), None);
+}
+
+#[test]
+fn a_walker_inside_the_leaf_it_opened_can_leave_and_finish_the_detour() {
+    let (mut world, _) = wide_doorway((10., 14.));
+    let start = Vec3::new(12., 0., -2.);
+    let goal = Vec3::new(12., 0., 10.);
+    // A hinge has turned the face through the standing capsule.
+    let open = crate::movement::CollisionMesh::new(quad(
+        [9., 0., -5.],
+        [15., 0., 1.],
+        [15., 9., 1.],
+        [9., 9., -5.],
+    ))
+    .unwrap();
+    world.set_door_obstacles(vec![(7, Arc::new(open))]);
+    for planner in planners(&world) {
+        for has_waypoint in [true, false] {
+            let mut route = planner.route(start, goal, 1., 6.).with_doors(vec![7]);
+            if has_waypoint {
+                route.waypoints.push_back(goal);
+                route.crossings.push_back(Some(7));
+            }
+            route.reroute(&world, start, goal, 7);
+            let mut feet = start;
+            let mut left = false;
+            let mut arrived = false;
+            for tick in 0..500 {
+                match route.next(&world, feet, goal, 256, Duration::from_millis(tick * 50)) {
+                    RouteStep::Searching => (),
+                    RouteStep::Toward(next) => {
+                        let view = world.releasing_overlapped_doors(feet, 6.);
+                        if view.is_none() {
+                            left = true;
+                        }
+                        assert!(!(left && view.is_some()), "reentered the leaf at {feet:?}");
+                        feet = view.as_ref().unwrap_or(&world).step(
+                            feet,
+                            (next - feet).with_y(0.).clamp_length_max(0.3),
+                            6.,
+                        );
+                    }
+                    RouteStep::Arrived => {
+                        arrived = true;
+                        break;
+                    }
+                    other => panic!("unexpected {other:?} at {feet:?}"),
+                }
+            }
+            assert!(
+                left && arrived,
+                "{planner:?} prior waypoint={has_waypoint} feet={feet:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_overlap_exit_cannot_follow_the_leaf_or_release_a_second_door() {
+    let (mut world, _) = wide_doorway((10., 14.));
+    let start = Vec3::new(12., 0., -2.);
+    let goal = Vec3::new(12., 0., 10.);
+    let leaf = Arc::new(
+        crate::movement::CollisionMesh::new(quad(
+            [2., 0., -2.],
+            [22., 0., -2.],
+            [22., 9., -2.],
+            [2., 9., -2.],
+        ))
+        .unwrap(),
+    );
+    world.set_door_obstacles(vec![(7, Arc::clone(&leaf))]);
+    let mut route = Route::new(start, goal, 1., 6.).with_doors(vec![7]);
+    route.waypoints.push_back(goal);
+    route.reroute(&world, start, goal, 7);
+    world.route_exit.clone_from(&route.leaf_exit);
+    assert!(path::walk(&world, start, Vec2::new(12., 0.), 6.).is_some());
+    assert!(path::walk(&world, start, Vec2::new(14., -2.), 6.).is_none());
+    assert!(path::walk(&world, Vec3::new(12., 0., -3.), Vec2::new(12., 0.), 6.).is_none());
+    // Even a coincident closed leaf with shared geometry remains solid.
+    world.set_door_obstacles(vec![(7, Arc::clone(&leaf)), (8, leaf)]);
+    assert!(path::walk(&world, start, Vec2::new(12., 0.), 6.).is_none());
+}
+
+#[test]
+fn leaving_one_face_cannot_cross_a_second_face_of_the_same_open_leaf() {
+    let (mut world, _) = wide_doorway((10., 14.));
+    let face = |z| quad([6., 0., z], [18., 0., z], [18., 9., z], [6., 9., z]);
+    let leaf = Arc::new(
+        crate::movement::CollisionMesh::new(face(-2.).into_iter().chain(face(-1.05))).unwrap(),
+    );
+    world.set_door_obstacles(vec![(7, leaf)]);
+    let start = Vec3::new(12., 0., -1.64);
+    let blocked = Vec3::new(12., 0., 0.);
+    let mut route = Route::new(start, blocked, 0.8, 6.);
+    route.reroute(&world, start, blocked, 7);
+    assert!(route.leaf_exit.is_some());
+    world.route_exit = route.leaf_exit;
+    assert!(path::walk(&world, start, Vec2::new(blocked.x, blocked.z), 6.).is_none());
+    assert!(path::walk(&world, start, Vec2::new(12., -4.), 6.).is_some());
 }
