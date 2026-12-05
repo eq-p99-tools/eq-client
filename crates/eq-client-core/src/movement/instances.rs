@@ -2,9 +2,10 @@
 use super::CollisionMesh;
 use glam::{Quat, Vec3};
 use parry3d::{
+    bounding_volume::Aabb,
     math::{Pose, Rotation, Vector},
-    query::{Ray, RayCast},
-    shape::TriMesh,
+    query::{Ray, RayCast, ShapeCastHit, ShapeCastOptions, Unsupported, cast_shapes},
+    shape::{Capsule, Shape, TriMesh},
 };
 use std::sync::Arc;
 
@@ -150,6 +151,46 @@ impl<'a> Surface<'a> {
             .map(|(_, time)| time)
     }
 
+    /// A descending body must use the floor query's authored face direction.
+    /// Search all candidates so a rejected ceiling cannot hide a lower landing.
+    pub(super) fn cast_descent(
+        self,
+        pose: &Pose,
+        velocity: Vector,
+        capsule: &Capsule,
+        options: ShapeCastOptions,
+    ) -> Result<Option<ShapeCastHit>, Unsupported> {
+        let local_pose = self.pose.inverse() * *pose;
+        let local_velocity = self.pose.rotation.inverse() * velocity;
+        let start = capsule.compute_aabb(&local_pose);
+        let margin = Vector::splat(options.target_distance);
+        let bounds = Aabb::new(
+            start.mins + local_velocity.min(Vector::ZERO) - margin,
+            start.maxs + local_velocity.max(Vector::ZERO) + margin,
+        );
+        let mut nearest: Option<ShapeCastHit> = None;
+        for index in self.mesh.bvh().intersect_aabb(&bounds) {
+            let triangle = self.mesh.triangle(index);
+            if triangle.scaled_normal().dot(local_velocity) > 0.0 {
+                continue;
+            }
+            if let Some(hit) = cast_shapes(
+                pose,
+                velocity,
+                capsule,
+                &self.pose,
+                Vector::ZERO,
+                &triangle,
+                options,
+            )? && nearest
+                .as_ref()
+                .is_none_or(|prior| hit.time_of_impact < prior.time_of_impact)
+            {
+                nearest = Some(hit);
+            }
+        }
+        Ok(nearest)
+    }
     pub(super) fn minimum_y(self) -> f32 {
         if self.pose == Pose::IDENTITY {
             return self.mesh.local_aabb().mins.y;
