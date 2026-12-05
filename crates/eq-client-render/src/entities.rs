@@ -91,6 +91,9 @@ pub(super) struct RemoteEntity {
     /// Where its soles were drawn the frame before, since that report, and
     /// how it falls ([`eq_client_core::carried_soles`]).
     soles: Option<eq_client_core::DrawnSoles>,
+    /// This report started ordinary gravity from explicit rest. A later
+    /// fly-mode appearance change can stop that fall without a new position.
+    rest_report: bool,
     /// What is left of the latest report's correction to the drawn model.
     correction: eq_client_core::Correction,
     /// How far under the reported position a drawn model's soles hang, in
@@ -121,6 +124,7 @@ impl RemoteEntity {
             id,
             seen: None,
             soles: None,
+            rest_report: false,
             correction: eq_client_core::Correction::NONE,
             feet,
             size,
@@ -721,6 +725,7 @@ pub(super) fn interpolate(
                 Quat::from_rotation_y(eq_client_core::render_heading(pose.heading));
             entity.seen = Some(spawn.reported);
             entity.soles = None;
+            entity.rest_report = false;
             entity.carried = None;
             continue;
         }
@@ -731,6 +736,7 @@ pub(super) fn interpolate(
         if fresh {
             entity.seen = Some(spawn.reported);
             entity.soles = None;
+            entity.rest_report = false;
             entity.carried = None;
             let current = entity.ride.map(|(sample, ..)| sample.spawn_id);
             let linked = world.zip(entity.feet).and_then(|(world, feet)| {
@@ -799,16 +805,36 @@ pub(super) fn interpolate(
         );
         if let (true, Some(feet), Some(world)) = (on_floor, entity.feet, world) {
             let soles = target - Vec3::Y * feet;
+            let speed = rise(dialect, spawn, state.world().zone_number());
             let drawn = match entity.soles {
+                Some(previous) if entity.rest_report && speed.is_none() => {
+                    // Appearance can turn flight on between position reports.
+                    // Stop only this new rest-started fall at its carried height;
+                    // never turn the old reported position into a fresh placement.
+                    let height = if previous.fall.is_some() {
+                        if let Some(carried) = entity.carried.as_mut() {
+                            carried.position.z = previous.height + feet - boat.map_or(0.0, |p| p.z);
+                        }
+                        previous.height
+                    } else {
+                        soles.y
+                    };
+                    eq_client_core::DrawnSoles {
+                        height,
+                        spot: Vec2::new(soles.x, soles.z),
+                        fall: None,
+                    }
+                }
+                Some(previous) if entity.rest_report && previous.fall.is_none() => {
+                    eq_client_core::reported_soles(world, soles, feet, speed)
+                }
                 Some(_) => {
                     eq_client_core::carried_soles(world, entity.soles, soles, feet, fall, steps)
                 }
-                None => eq_client_core::reported_soles(
-                    world,
-                    soles,
-                    feet,
-                    rise(dialect, spawn, state.world().zone_number()),
-                ),
+                None => {
+                    entity.rest_report = speed == Some(0.0);
+                    eq_client_core::reported_soles(world, soles, feet, speed)
+                }
             };
             entity.soles = Some(drawn);
             let height = drawn.height;

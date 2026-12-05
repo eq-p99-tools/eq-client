@@ -164,6 +164,62 @@ fn zero_speed_keeps_the_known_zone_gravity_exception_on_its_existing_path() {
 }
 
 #[test]
+fn flight_appearance_stops_a_zero_speed_fall_without_replaying_the_position() {
+    use eq_network_game::appearance::AppearanceChange;
+    for mode in [FlyMode::Flying, FlyMode::Levitating] {
+        let (mut app, entity) = scene(
+            InstalledClient::Titanium,
+            FlyMode::Off,
+            SpawnKind::Player,
+            1,
+        );
+        position(&mut app, 0., 40.);
+        for _ in 0..20 {
+            frame(&mut app);
+        }
+        let before = height(&app, entity);
+        assert!(before < 38.);
+        let reported = app
+            .world()
+            .resource::<OnlineState>()
+            .world()
+            .spawn(5)
+            .unwrap()
+            .reported;
+        let appearance = |app: &mut App, mode| {
+            testing::news(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                [WorldEvent::Appearance {
+                    spawn_id: 5,
+                    change: AppearanceChange::FlyMode(mode),
+                }],
+            );
+            frame(app);
+        };
+        appearance(&mut app, mode);
+        for _ in 0..120 {
+            frame(&mut app);
+            assert!((height(&app, entity) - before).abs() < 0.001, "{mode:?}");
+        }
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .spawn(5)
+                .unwrap()
+                .reported,
+            reported
+        );
+        appearance(&mut app, FlyMode::Off);
+        assert!(height(&app, entity) <= before + 0.001);
+        for _ in 0..30 {
+            frame(&mut app);
+        }
+        assert!(height(&app, entity) < before - 1.);
+    }
+}
+
+#[test]
 fn a_new_remote_position_replaces_the_old_fall_and_a_landing_stays_put() {
     let (mut app, entity) = scene(
         InstalledClient::Titanium,
