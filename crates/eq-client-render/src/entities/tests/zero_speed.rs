@@ -1,0 +1,188 @@
+//! Received remote positions through the actual presentation system. No game,
+//! renderer, local-player physics or transport is driven by this fixture.
+use super::*;
+use eq_client_assets::ui::InstalledClient;
+use eq_client_core::{WorldEvent, WorldPosition, outfit::FlyMode};
+use std::time::Duration;
+
+const FEET: f32 = 3.75;
+
+fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> (App, Entity) {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    let mut remote = testing::pet(5, 0);
+    remote.pet_owner = None;
+    remote.kind = kind;
+    remote.race = race;
+    remote.size = 6.;
+    remote.position.z = FEET;
+    remote.appearance.fly_mode = mode;
+    testing::spawns(&mut online, vec![remote]);
+    let floor = eq_client_core::movement::CollisionWorld::new([
+        [[-500., 0., -500.], [500., 0., 500.], [500., 0., -500.]],
+        [[-500., 0., -500.], [-500., 0., 500.], [500., 0., 500.]],
+    ])
+    .unwrap();
+    let mut config = crate::ViewerConfig::default();
+    config.installed_client = client;
+    let mut app = App::new();
+    app.insert_resource(online)
+        .insert_resource(crate::Collision(Some(floor)))
+        .insert_resource(crate::ViewerSettings(config))
+        .init_resource::<Time>()
+        .add_systems(Update, interpolate);
+    let entity = app
+        .world_mut()
+        .spawn((RemoteEntity::new(5, Some(FEET), 6.), Transform::default()))
+        .id();
+    frame(&mut app);
+    (app, entity)
+}
+
+fn frame(app: &mut App) {
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(Duration::from_secs_f32(1. / 60.));
+    app.update();
+}
+
+fn position(app: &mut App, x: f32, height: f32) {
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Position {
+            spawn_id: 5,
+            position: WorldPosition {
+                x,
+                z: height + FEET,
+                ..WorldPosition::default()
+            },
+            velocity: [0.; 3],
+            forward: 0.,
+        }],
+    );
+    frame(app);
+}
+
+fn height(app: &App, entity: Entity) -> f32 {
+    app.world().get::<Transform>(entity).unwrap().translation.y - FEET
+}
+
+#[test]
+fn a_remote_player_teleported_high_with_zero_speed_falls_before_another_report() {
+    let (mut app, entity) = scene(
+        InstalledClient::Titanium,
+        FlyMode::Off,
+        SpawnKind::Player,
+        1,
+    );
+    let before = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .player()
+        .unwrap()
+        .clone();
+    position(&mut app, 0., 40.);
+    for _ in 0..30 {
+        frame(&mut app);
+    }
+    assert!(
+        height(&app, entity) < 35.,
+        "zero-speed report still hangs at {}",
+        height(&app, entity)
+    );
+    for _ in 0..120 {
+        frame(&mut app);
+    }
+    assert!(height(&app, entity).abs() < 0.001);
+    let world = app.world().resource::<OnlineState>().world();
+    assert_eq!(
+        world.spawn(5).unwrap().state.position.z,
+        FEET + 40.,
+        "drawn gravity cannot rewrite the received position"
+    );
+    assert_eq!(
+        world.player().unwrap(),
+        &before,
+        "remote presentation cannot move the local player"
+    );
+}
+
+#[test]
+fn zero_speed_keeps_legitimate_fly_modes_and_existing_nonplayer_policy() {
+    for mode in [
+        FlyMode::Flying,
+        FlyMode::Levitating,
+        FlyMode::Water,
+        FlyMode::Floating,
+        FlyMode::LevitatingWhileRunning,
+        FlyMode::Other(9),
+    ] {
+        let (mut app, entity) = scene(InstalledClient::Titanium, mode, SpawnKind::Player, 1);
+        position(&mut app, 0., 40.);
+        for _ in 0..120 {
+            frame(&mut app);
+        }
+        assert!((height(&app, entity) - 40.).abs() < 0.001, "{mode:?}");
+    }
+    for (client, kind, race) in [
+        (InstalledClient::Titanium, SpawnKind::Npc, 1),
+        (InstalledClient::Titanium, SpawnKind::Player, 72),
+        (InstalledClient::Titanium, SpawnKind::Player, 73),
+        (InstalledClient::Titanium, SpawnKind::Player, 141),
+        (InstalledClient::Titanium, SpawnKind::Player, 404),
+        (InstalledClient::EqMac, SpawnKind::Player, 1),
+        (InstalledClient::Rof2, SpawnKind::Player, 1),
+    ] {
+        let (mut app, entity) = scene(client, FlyMode::Off, kind, race);
+        position(&mut app, 0., 40.);
+        for _ in 0..120 {
+            frame(&mut app);
+        }
+        assert!(
+            (height(&app, entity) - 40.).abs() < 0.001,
+            "{client:?} {kind:?} race={race}"
+        );
+    }
+}
+
+#[test]
+fn a_new_remote_position_replaces_the_old_fall_and_a_landing_stays_put() {
+    let (mut app, entity) = scene(
+        InstalledClient::Titanium,
+        FlyMode::Off,
+        SpawnKind::Player,
+        1,
+    );
+    position(&mut app, 0., 40.);
+    for _ in 0..20 {
+        frame(&mut app);
+    }
+    position(&mut app, 200., 20.);
+    let soles = app
+        .world()
+        .get::<RemoteEntity>(entity)
+        .unwrap()
+        .soles
+        .unwrap();
+    assert!((soles.height - 20.).abs() < 0.001);
+    assert_eq!(soles.fall, Some(0.));
+    for _ in 0..30 {
+        frame(&mut app);
+    }
+    assert!(height(&app, entity) < 18.);
+    position(&mut app, 200., 0.);
+    for _ in 0..120 {
+        frame(&mut app);
+    }
+    assert!(height(&app, entity).abs() < 0.001);
+    let transform = app.world().get::<Transform>(entity).unwrap();
+    assert!(transform.translation.abs_diff_eq(
+        Vec3::from_array(render_position(WorldPosition {
+            x: 200.,
+            z: FEET,
+            ..WorldPosition::default()
+        })),
+        0.001
+    ));
+}

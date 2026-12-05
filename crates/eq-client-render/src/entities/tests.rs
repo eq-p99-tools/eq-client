@@ -1,6 +1,8 @@
 use super::*;
 use crate::online::testing;
 
+mod zero_speed;
+
 #[test]
 fn a_frozen_remote_spawn_still_plays_its_authoritative_death_pose() {
     use bevy::{ecs::system::RunSystemOnce, mesh::skinning::SkinnedMesh};
