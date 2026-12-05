@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod aft;
+mod ship;
 
 const HUMAN: PlayerBody = PlayerBody {
     feet_offset: 3.75,

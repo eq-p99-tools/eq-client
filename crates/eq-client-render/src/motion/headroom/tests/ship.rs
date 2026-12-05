@@ -1,4 +1,4 @@
-//! Actual movement input on the installed Erud's Crossing aft deck.
+//! Actual movement input on the installed Erud's Crossing ship.
 use super::*;
 
 fn player(app: &App) -> eq_client_core::WorldPosition {
@@ -10,7 +10,7 @@ fn player(app: &App) -> eq_client_core::WorldPosition {
         .position
 }
 
-fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
+fn prepare(x: f32, y: f32, heading: f32, speed: f32) -> (App, mpsc::Receiver<ClientCommand>) {
     let (mut app, receiver) = app(InstalledClient::Titanium, 100.0);
     let (_, ship) = crate::probes::sails::ship();
     let pose = eq_client_core::WorldPosition {
@@ -24,10 +24,10 @@ fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
     npc.pet_owner = None;
     npc.position = pose;
     let mut start = eq_client_core::WorldPosition {
-        x: 611.2,
-        y: -1792.0,
+        x,
+        y,
         z: 5.0,
-        heading: 256.0,
+        heading,
     };
     let (_, deck) = ship
         .spawn_floor(
@@ -62,7 +62,7 @@ fn prepare() -> (App, mpsc::Receiver<ClientCommand>) {
     options.options.allow_auto_stand = false;
     let mut controls = world.resource_mut::<Controls>();
     controls.test.sampling.span = Some(0.05);
-    controls.granted.speed = Some(12.8);
+    controls.granted.speed = Some(speed);
     controls.vertical.airborne = Some(AirborneController::default());
     (app, receiver)
 }
@@ -92,7 +92,7 @@ fn check_lower_opening(app: &App, at: eq_client_core::WorldPosition) {
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL"]
 fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_can_stand_on_open_deck() {
-    let (mut app, receiver) = prepare();
+    let (mut app, receiver) = prepare(611.2, -1792.0, 256.0, 12.8);
     let clear_deck = player(&app);
     let start = Instant::now();
     let mut first_refusal = None;
@@ -180,4 +180,83 @@ fn the_aft_refusal_ducks_then_holds_in_the_lower_rigging_and_can_stand_on_open_d
         "{first_refusal:?} {ducked:?} {deep_refusal:?} end={:?}",
         player(&app)
     );
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL"]
+fn holding_forward_through_a_bow_jump_never_strands_the_rider_without_support() {
+    let (mut app, receiver) = prepare(618.75, -1703.5, 0.0, 29.87);
+    let initial = player(&app);
+    let start = Instant::now();
+    let mut in_flight = false;
+    let mut descended = false;
+    let mut landed = false;
+    let mut stop = None;
+    let mut previous = initial;
+    for frame in 0..60 {
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            if frame == 2 {
+                keys.press(KeyCode::Space);
+            } else if frame == 3 {
+                keys.release(KeyCode::Space);
+            } else if frame == 42 {
+                keys.release(KeyCode::KeyW);
+            } else if frame == 50 {
+                keys.press(KeyCode::KeyS);
+            }
+        }
+        app.world_mut().resource_mut::<Controls>().test.now =
+            Some(start + Duration::from_millis(frame * 50));
+        app.update();
+        for requested in accepted_commands(&mut app, &receiver) {
+            match requested {
+                Posture::Ducking => posture(&mut app, PostureState::Ducking),
+                Posture::Standing => posture(&mut app, PostureState::Standing),
+                Posture::Sitting => panic!("unexpected sit"),
+            }
+        }
+        let at = player(&app);
+        let world = app.world_mut();
+        let origin = Vec3::from_array(eq_client_core::render_position(at));
+        let feet = origin - Vec3::Y * HUMAN.feet_offset;
+        let supported = world
+            .resource::<Collision>()
+            .0
+            .as_ref()
+            .unwrap()
+            .support(feet)
+            .is_some_and(|z| (z - feet.y).abs() < 0.05);
+        world
+            .query_filtered::<&mut Transform, With<Player>>()
+            .single_mut(world)
+            .unwrap()
+            .translation = origin;
+        if frame >= 2 && !supported {
+            assert!(
+                at.y != previous.y || (at.z - previous.z).abs() > 0.001,
+                "held input froze unsupported feet at {at:?}"
+            );
+            in_flight = true;
+            descended |= at.z < previous.z - 0.01;
+        } else if in_flight && supported {
+            landed = true;
+        }
+        if frame == 41 {
+            assert!(
+                landed && supported,
+                "expected a supported stop near the bow, got {at:?}"
+            );
+            assert!(at.y > initial.y + 20.);
+            stop = Some(at);
+        }
+        if (42..50).contains(&frame) {
+            let stop = stop.unwrap();
+            assert!((at.z - stop.z).abs() < 0.05 && (at.y - stop.y).abs() < 0.05);
+        }
+        previous = at;
+    }
+    assert!(in_flight && descended && landed);
+    let stop = stop.unwrap();
+    assert!(previous.y < stop.y - 2. && previous.z < stop.z);
 }
