@@ -212,6 +212,9 @@ pub(crate) fn stop_autorun_after_failed_script(
 /// Produces at most one in-flight proposal; renderer stalls never accumulate distance.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn input(params: InputParams, mut changes: InputChanges) {
+    if changes.outbox.take_seat_request(params.online.world()) {
+        changes.controls.choices.autorun = false;
+    }
     let collision = params.collision.view(&params.online);
     let reads = reads(
         &params,
