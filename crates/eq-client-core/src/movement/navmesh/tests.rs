@@ -949,6 +949,64 @@ mod routes {
         }
     }
 
+    fn split_floor(gap: f32, rise: f32) -> NavMesh {
+        let rectangle = |low, high, y| super::Polygon {
+            vertices: vec![
+                Vec3::new(low, y, -12.0),
+                Vec3::new(high, y, -12.0),
+                Vec3::new(high, y, 12.0),
+                Vec3::new(low, y, 12.0),
+            ],
+            links: Vec::new(),
+            size: 2,
+        };
+        NavMesh::from_parts(
+            vec![
+                rectangle(-24.0, -gap / 2.0, 0.0),
+                rectangle(gap / 2.0, 24.0, rise),
+            ],
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn walkable_ground_across_an_eroded_strip_stays_on_the_mesh_in_both_directions() {
+        let world = CollisionWorld::new(floor(0.0, -25.0, 25.0)).unwrap();
+        let mesh = MeshNavigator::new(Arc::new(split_floor(2.0, 0.0)));
+        for x in [-18.0, 18.0] {
+            let start = Vec3::X * x;
+            let goal = -start;
+            let mut search = mesh.search(request(start, goal, Vec::new()));
+            let path = found(run(&mut *search, &world, 64).0);
+            assert!(path.last().unwrap().distance(goal) < 1.0);
+            assert_eq!(mesh_planned(&*search).2, None);
+        }
+    }
+
+    #[test]
+    fn ordinary_ground_links_require_support_headroom_and_an_unobstructed_walk() {
+        let mesh = split_floor(2.0, 0.0);
+        let ground = floor(0.0, -25.0, 25.0);
+        let crosses = |mesh: &NavMesh, world: &CollisionWorld| {
+            super::seams::crossing(mesh, world, 0, 1, 6.0).is_some()
+        };
+        let world = CollisionWorld::new(ground.clone()).unwrap();
+        assert!(crosses(&mesh, &world));
+        assert!(!crosses(&split_floor(8.0, 0.0), &world));
+        assert!(!crosses(&split_floor(2.0, 12.0), &world));
+        let pit = CollisionWorld::new(floor(-30.0, -25.0, 25.0)).unwrap();
+        assert!(!crosses(&mesh, &pit));
+        let wall = block([-0.25, 0.0, -25.0], [0.25, 9.0, 25.0]);
+        let blocked = CollisionWorld::new([ground.clone(), wall.clone()].concat()).unwrap();
+        assert!(!crosses(&mesh, &blocked));
+        let ceiling = block([-8.0, 3.0, -25.0], [8.0, 5.0, 25.0]);
+        let low_room = CollisionWorld::new([ground, ceiling].concat()).unwrap();
+        assert!(!crosses(&mesh, &low_room));
+        let mut doorway = world;
+        doorway.set_door_obstacles(vec![(7, Arc::new(CollisionMesh::new(wall).unwrap()))]);
+        assert!(!crosses(&mesh, &doorway));
+    }
+
     /// Runs `search` to its end, `budget` at a time; what it found, and the
     /// most work any one call did.
     fn run(

@@ -9,6 +9,9 @@ use glam::{Vec2, Vec3};
 /// Probe only a few grid cells at a boundary. Ordinary grid planning still
 /// handles islands without a demonstrable grounded crossing.
 const REACH: f32 = 2.0 * CELL;
+// A long shared wall can produce many nearby edge pairs but no crossing.
+// Bound the physics probes before handing the request to the ordinary grid.
+const MAX_PROBES: usize = 64;
 
 pub(super) fn crossing(
     mesh: &NavMesh,
@@ -18,6 +21,8 @@ pub(super) fn crossing(
     height: f32,
 ) -> Option<GroundLink> {
     let doors: Vec<_> = world.door_collider_ids().collect();
+    let mut probes = 0;
+    let mut seen = std::collections::HashSet::new();
     for edge in mesh
         .outline
         .iter()
@@ -28,14 +33,29 @@ pub(super) fn crossing(
             let xz = Vec2::new(at.x, at.z);
             let low = cell_of(xz - Vec2::splat(REACH));
             let high = cell_of(xz + Vec2::splat(REACH));
+            seen.clear();
             for x in low.0..=high.0 {
                 for z in low.1..=high.1 {
                     for &i in mesh.walls.get(&(x, z)).into_iter().flatten() {
                         let other = &mesh.outline[i as usize];
-                        if mesh.connected(other.polygon, to)
-                            && let Some((start, end)) =
-                                grounded(mesh, world, (edge, at), other, height, &doors)
-                        {
+                        if !mesh.connected(other.polygon, to) || !seen.insert(i) {
+                            continue;
+                        }
+                        let Some(near) = nearby(at, other) else {
+                            continue;
+                        };
+                        if probes == MAX_PROBES {
+                            return None;
+                        }
+                        probes += 1;
+                        if let Some((start, end)) = grounded(
+                            mesh,
+                            world,
+                            (at, edge.polygon),
+                            (near, other.polygon),
+                            height,
+                            &doors,
+                        ) {
                             return Some(GroundLink {
                                 door: None,
                                 from: edge.polygon,
@@ -52,14 +72,7 @@ pub(super) fn crossing(
     None
 }
 
-fn grounded(
-    mesh: &NavMesh,
-    world: &CollisionWorld,
-    (edge, at): (&Outline, Vec3),
-    other: &Outline,
-    height: f32,
-    doors: &[u8],
-) -> Option<(Vec3, Vec3)> {
+fn nearby(at: Vec3, other: &Outline) -> Option<Vec3> {
     let span = (other.b - other.a).with_y(0.);
     let t = (at - other.a).dot(span) / span.length_squared();
     let near = other.a.lerp(other.b, t.clamp(0., 1.));
@@ -69,15 +82,32 @@ fn grounded(
     {
         return None;
     }
-    let inside = |at: Vec3, polygon| {
+    Some(near)
+}
+
+fn grounded(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    from: (Vec3, u32),
+    to: (Vec3, u32),
+    height: f32,
+    doors: &[u8],
+) -> Option<(Vec3, Vec3)> {
+    let inside = |(at, polygon): (Vec3, u32)| {
         let toward = (mesh.polygon_point(polygon)? - at).with_y(0.);
         let mut p = at + toward.clamp_length_max(0.2);
         p.y = world.nearest_ground(p, MAX_GROUNDED_STEP, MAX_GROUNDED_STEP)?;
         world.support(p)?;
+        if world
+            .clearance(p, height, 0.0)
+            .is_some_and(|distance| distance < 0.0)
+        {
+            return None;
+        }
         Some(p)
     };
-    let a = inside(at, edge.polygon)?;
-    let b = inside(near, other.polygon)?;
+    let a = inside(from)?;
+    let b = inside(to)?;
     if world
         .door_between(
             doors,
