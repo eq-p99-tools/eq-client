@@ -500,20 +500,20 @@ impl Route {
             return;
         }
         let mut loaded = [0; 4];
-        let mut added = false;
+        let mut added = Vec::new();
         for id in world.door_collider_ids() {
             let (index, bit) = passage_bit(id);
             if self.door_geometry[index] & bit != 0 {
                 loaded[index] |= bit;
             } else if Some(id) != self.refused_door && eligible(id) {
                 loaded[index] |= bit;
-                added = true;
+                added.push(id);
                 if !self.doors.contains(&id) {
                     self.doors.push(id);
                 }
             }
         }
-        if added {
+        if !added.is_empty() {
             self.door_geometry = loaded;
             if let Some(Search {
                 job: Job::Queued(request),
@@ -521,10 +521,34 @@ impl Route {
             }) = &mut self.search
             {
                 request.doors.clone_from(&self.doors);
-            } else {
+            } else if self.search.is_some()
+                || self.partial
+                || self.unreachable
+                || self.passes_new_doors(world, &added, feet, goal)
+            {
                 self.replan(feet, goal);
             }
         }
+    }
+
+    /// A completed route only needs a new search if a newly loaded door can
+    /// obstruct one of its remaining legs, including the final approach.
+    fn passes_new_doors(
+        &self,
+        world: &CollisionWorld,
+        doors: &[u8],
+        mut from: Vec3,
+        goal: Vec3,
+    ) -> bool {
+        for to in self.waypoints.iter().copied().chain([goal]) {
+            let low = from.min(to);
+            let high = from.max(to) + Vec3::Y * self.height;
+            if world.door_between(doors, low, high, DOOR_MARGIN).is_some() {
+                return true;
+            }
+            from = to;
+        }
+        false
     }
 
     /// A door the follower could not open: it is a wall from now on, and the
