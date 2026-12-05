@@ -873,8 +873,7 @@ impl ClientWorld {
             // hiding's end. Berserk remains informational; raw stun durations
             // are interpreted by the session's OwnStun. The target
             // the server sets and whom it targets, a quest's ding, a
-            // sacrifice offer and a player becoming a corpse (pending
-            // R49-6e, checklist 6.492) wait for their front ends too; until
+            // sacrifice offer wait for their front ends too; until
             // one answers, an offer goes unanswered, as it did unread. A
             // skill's button ready again is not shown yet either, nor the
             // effects the server plays besides sound and flight: a spell's
@@ -902,7 +901,6 @@ impl ClientWorld {
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
-            | WorldEvent::BecameCorpse { .. }
             | WorldEvent::SkillReset(_)
             | WorldEvent::Effect(_)
             | WorldEvent::Popup(_)
@@ -1013,6 +1011,9 @@ impl ClientWorld {
             } => self.zone.rename(*spawn_id, new_name),
             WorldEvent::CorpseMoved { spawn_id, position } => {
                 self.zone.corpse_moved(*spawn_id, *position);
+            }
+            WorldEvent::BecameCorpse { spawn_id, position } => {
+                self.zone.corpse_placed(*spawn_id, *position, now);
             }
             WorldEvent::TitleChanged { spawn_id, change } => self.retitle(*spawn_id, change),
             // How /who lists a player, and the guilds it names.

@@ -641,6 +641,71 @@ fn camping_forgets_the_admission_and_its_zone() {
 }
 
 #[test]
+fn corpse_placement_stops_the_actor_before_or_after_the_death() {
+    use std::time::Duration;
+
+    for (id, placement_first) in [(9, true), (17, false)] {
+        let mut world = admitted();
+        let old = WorldPosition {
+            z: 160.0,
+            heading: 64.0,
+            ..WorldPosition::default()
+        };
+        let placed = WorldPosition {
+            x: -12.0,
+            y: 33.0,
+            z: 117.0,
+            ..old
+        };
+        game(
+            &mut world,
+            WorldEvent::Spawns(vec![SpawnState {
+                kind: SpawnKind::Player,
+                position: old,
+                velocity: [1.0, 2.0, -3.0],
+                forward: 4.0,
+                ..spawn(id)
+            }]),
+        );
+        let death = WorldEvent::Death(Death {
+            spawn_id: u32::from(id),
+            killer_id: 0,
+            corpse_id: u32::from(id),
+            bind_zone_id: 0,
+            corpse_name: None,
+        });
+        let position = WorldEvent::BecameCorpse {
+            spawn_id: id,
+            position: [placed.x, placed.y, placed.z],
+        };
+        let start = Instant::now();
+        let (first, second) = if placement_first {
+            (position, death)
+        } else {
+            (death, position)
+        };
+        world.apply(&WorldUpdate::Game(first), start, &NoSpells);
+        if placement_first {
+            let actor = world.spawn(id).unwrap();
+            assert_eq!(actor.state.kind, SpawnKind::Player);
+            assert_eq!(actor.state.position, placed);
+            assert_eq!(actor.state.velocity, [0.0; 3]);
+            assert_eq!(actor.state.forward, 0.0);
+        }
+        let end = start + Duration::from_millis(500);
+        world.apply(&WorldUpdate::Game(second), end, &NoSpells);
+        let corpse = world.spawn(id).unwrap();
+        assert_eq!(corpse.state.kind, SpawnKind::PlayerCorpse);
+        assert_eq!(corpse.state.position, placed);
+        assert_eq!(corpse.reported, end);
+        assert_eq!(
+            corpse.carried(world.generation(), end + Duration::from_secs(1)),
+            placed
+        );
+    }
+}
+
+#[test]
 fn only_the_player_dying_holds_them_and_every_death_leaves_a_corpse() {
     let mut world = admitted();
     let revision = world.spawn(5).unwrap().revision;
