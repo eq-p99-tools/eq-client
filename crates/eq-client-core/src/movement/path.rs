@@ -434,8 +434,26 @@ pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) ->
     #[allow(clippy::cast_precision_loss)] // Far inside f32's whole numbers.
     let part = delta / steps as f32;
     let mut feet = from;
+    let mut released = false;
     for _ in 0..steps {
-        feet = world.step(feet, part, height);
+        // Match the grounded mover only while the starting body intersects
+        // the specific opened leaf. Every other wall and floor stays solid.
+        let view = world
+            .route_exit
+            .as_ref()
+            .filter(|exit| exit.near(feet + part))
+            .and_then(|exit| exit.released(world, feet, height));
+        released |= view.is_some();
+        feet = view.as_ref().unwrap_or(world).step(feet, part, height);
+    }
+    if released
+        && world
+            .route_exit
+            .as_ref()
+            .is_some_and(|exit| exit.released(world, feet, height).is_some())
+    {
+        // Only an exit is a valid waypoint, never another point inside.
+        return None;
     }
     (Vec2::new(feet.x - to.x, feet.z - to.y).length() < LANDING).then_some(feet)
 }

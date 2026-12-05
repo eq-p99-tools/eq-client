@@ -319,6 +319,7 @@ impl Search {
 /// An incremental search, then the waypoints still ahead.
 pub struct Route {
     search: Option<Search>,
+    leaf_exit: Option<super::LeafExit>,
     /// Where the route's searches come from.
     navigator: Box<dyn Navigator>,
     waypoints: VecDeque<Vec3>,
@@ -385,6 +386,7 @@ impl Route {
                 },
                 None,
             )),
+            leaf_exit: None,
             navigator: Box::new(GridNavigator),
             drops: false,
             waypoints: VecDeque::new(),
@@ -553,7 +555,19 @@ impl Route {
     /// as a player steps round a door that swung toward them. Outside the
     /// stall's one replan. If no short way round exists the route is left as
     /// it was, so the same door is asked for again.
-    pub fn reroute(&mut self, feet: Vec3, goal: Vec3, opened: u8) {
+    pub fn reroute(&mut self, world: &CollisionWorld, feet: Vec3, goal: Vec3, opened: u8) {
+        self.leaf_exit = world.obstacles.iter().find_map(|(id, mesh, solid)| {
+            if *id != Some(opened) || !solid.wall {
+                return None;
+            }
+            let exit = super::LeafExit {
+                id: opened,
+                origin: feet,
+                mesh: Arc::clone(mesh),
+            };
+            exit.released(world, feet, self.height)?;
+            Some(exit)
+        });
         let Some(last) = self.waypoints.len().checked_sub(1) else {
             self.replan(feet, goal);
             return;
@@ -583,6 +597,7 @@ impl Route {
     }
 
     fn replan(&mut self, feet: Vec3, goal: Vec3) {
+        self.leaf_exit = None;
         let request = SearchRequest {
             start: feet,
             goal,
@@ -717,6 +732,20 @@ impl Route {
         if self.replan == Replan::Stalled {
             return RouteStep::Stalled;
         }
+        let exit_world = self.leaf_exit.as_ref().and_then(|exit| {
+            if falling || !exit.near(feet) {
+                return None;
+            }
+            exit.released(world, feet, self.height)?;
+            Some(CollisionWorld {
+                route_exit: Some(exit.clone()),
+                ..world.clone()
+            })
+        });
+        if exit_world.is_none() {
+            self.leaf_exit = None;
+        }
+        let world = exit_world.as_ref().unwrap_or(world);
         let step = self.steer(world, (feet, falling), goal, budget);
         let RouteStep::Toward(toward) = step else {
             return step;
