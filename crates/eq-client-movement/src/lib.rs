@@ -21,6 +21,7 @@ pub mod headroom;
 pub mod idle;
 pub mod key_turn;
 pub mod land;
+pub mod levitation;
 pub mod melee;
 pub mod owned_swim;
 pub mod pad;
@@ -2759,6 +2760,8 @@ pub struct InputReads<'a> {
     pub aim: Option<Pointer>,
     /// A summon-mount buff is on the player.
     pub mounted: bool,
+    /// The local actor has the Titanium levitation effect or appearance.
+    pub levitating: bool,
     /// A root holds the player. Worked out only while following, which is
     /// all that asks.
     pub rooted: bool,

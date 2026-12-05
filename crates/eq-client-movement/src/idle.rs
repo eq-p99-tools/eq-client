@@ -49,6 +49,12 @@ pub(crate) fn idle(
     let world = before.placed.world();
     let InputWrites { controls, .. } = writes;
     let (raised, physics) = vertical(reads, controls, before);
+    let physics = if reads.levitating && !swimming && !flying {
+        let origin = feet + Vec3::Y * before.placed.body.feet_offset;
+        super::levitation::physics(physics, world, origin, swum.moved.direction != Vec3::ZERO)
+    } else {
+        physics
+    };
     climb(reads, writes, before, physics)?;
     let InputWrites { controls, .. } = writes;
     // A jump or fall keeps going after the keys are released, and a player

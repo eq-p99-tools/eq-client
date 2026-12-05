@@ -154,6 +154,11 @@ fn reads<'a>(
         look: params.look.as_deref().copied().map(look),
         aim: params.aim.as_deref().map(pointer),
         mounted: crate::posture::on_mount(online.world(), spells),
+        levitating: eq_client_movement::levitation::active(
+            params.settings.0.installed_client,
+            online.world(),
+            spells.map(|book| book as &dyn eq_client_core::world::SpellCatalog),
+        ),
         rooted: following
             && spells.is_some_and(|spells| {
                 crate::speed::rooted(

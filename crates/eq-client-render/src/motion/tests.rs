@@ -1,4 +1,6 @@
 use crate::keys::Act;
+#[path = "levitation_tests.rs"]
+mod levitation_tests;
 #[path = "sit_tests.rs"]
 mod sit_tests;
 use eq_client_core::control::ControlAnswer;

@@ -376,6 +376,7 @@ impl Bench {
             look: Some(Look::default()),
             aim: Some(Pointer::default()),
             mounted: false,
+            levitating: false,
             rooted: false,
         };
         let StepOutput { said } = step(

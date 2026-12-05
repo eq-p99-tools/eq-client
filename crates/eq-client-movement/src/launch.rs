@@ -138,6 +138,9 @@ fn crouch(
     if crouched {
         controls.vertical.crouch = None;
     }
+    if reads.levitating && !before.settled.swimming && !before.entered.flying {
+        return Some(false);
+    }
     // Where the installed client crouches before a jump from standing still,
     // that jump ducks now and goes once the crouch is over; backing up
     // cancels it. The jump a finished crouch hands on goes as it is. A

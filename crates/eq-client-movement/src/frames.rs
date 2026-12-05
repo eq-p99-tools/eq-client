@@ -514,7 +514,8 @@ fn ground_eligible(
     frame::ground_frame(frame::GroundFrameFacts {
         melee_waiting,
         timed: delta.is_some(),
-        read: client.owns_ground_frames()
+        read: !reads.levitating
+            && client.owns_ground_frames()
             && match online.world().generation() {
                 eq_client_core::GameDialect::Titanium => true,
                 eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
