@@ -322,21 +322,33 @@ pub(crate) fn show_filters(
     }
 }
 
-/// Turns an option the other way when its checkbox is clicked.
+/// Checkbox clicks and bound shortcuts change the same character option.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn toggle(
     clicks: crate::clicks::Clicks<OptionCheckbox>,
+    keys: crate::keys::Keys,
     online: Res<crate::online::OnlineState>,
     mut state: ResMut<OptionsState>,
 ) {
+    let mut flip = |toggle| {
+        if let Toggle::Qol(fix) = toggle
+            && state.forced_qol.contains(&fix)
+        {
+            return;
+        }
+        if crate::outbox::Needs::of(toggle).is_none_or(|needs| needs.offered(online.world())) {
+            let on = state.on(toggle);
+            state.options.set(toggle, !on);
+        }
+    };
     for OptionCheckbox(toggle) in clicks.iter() {
-        // A greyed checkbox, for what the session does not offer, stays
-        // as it is.
-        let offered =
-            crate::outbox::Needs::of(*toggle).is_none_or(|needs| needs.offered(online.world()));
-        if offered {
-            let on = state.on(*toggle);
-            state.options.set(*toggle, !on);
+        flip(*toggle);
+    }
+    if keys.input.get_just_pressed().next().is_some() {
+        for fix in eq_client_core::qol::Fix::settings() {
+            if keys.pressed(crate::keys::Act::ToggleQol(fix)) {
+                flip(Toggle::Qol(fix));
+            }
         }
     }
 }
