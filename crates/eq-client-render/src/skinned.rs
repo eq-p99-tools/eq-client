@@ -1037,7 +1037,7 @@ fn gem_name(
 
 /// Artwork paired with a hotbutton for its unbound state, from the same skin.
 #[derive(Component)]
-struct EmptyHotbutton {
+pub(crate) struct EmptyHotbutton {
     index: usize,
     image: ImageNode,
     skin: Option<String>,

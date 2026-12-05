@@ -162,7 +162,7 @@ pub(super) fn pieces(
             }
             Element::SpellGem(gem) => spell_gem(window, art, gem, &inside),
             Element::Button(button) => {
-                self::button(window, art, button, &inside, context.id, pieces)
+                self::button(window, art, button, &inside, context.id, pieces);
             }
             Element::InvSlot(slot) => items::slot(window, art, slot, &inside, context.id),
             Element::Slider(slider) => controls::slider(window, art, slider, &inside, context.id),
