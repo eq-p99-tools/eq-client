@@ -943,3 +943,5 @@ fn the_off_after_receive_retries_a_full_queue_in_the_new_admission() {
     app.update();
     assert_eq!(toggles(&rx, 8), Vec::<bool>::new());
 }
+
+mod consider_feedback;

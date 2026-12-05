@@ -40,19 +40,39 @@ pub(super) fn request(
     world: &eq_client_core::world::ClientWorld,
     outbox: &crate::outbox::Outbox,
 ) -> Option<Result<(), String>> {
-    Some(explicit_attack(input)?.and_then(|enabled| {
-        if outbox
-            .script_world(world)
-            .is_some_and(|expected| Some(expected.admission_id) != world.session_id())
-        {
-            return Err(crate::outbox::Refusal::Away.text().into());
+    // The argument-free native /consider uses the current target, or its
+    // local 0x3307 line when there is none (eqgame.exe 0x466a73). Keep
+    // the request ahead of native-key focus, as the typed attack forms are.
+    if input.trim().eq_ignore_ascii_case("/consider")
+        && match world.generation() {
+            eq_client_core::GameDialect::Titanium => true,
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
         }
-        let stamp = outbox
-            .stamp(world)
-            .map_err(|reason| reason.text().to_owned())?;
+    {
+        return Some(request_stamp(world, outbox).map(|stamp| {
+            chat.consider_asked.push((stamp, world.target().selected));
+        }));
+    }
+    Some(explicit_attack(input)?.and_then(|enabled| {
+        let stamp = request_stamp(world, outbox)?;
         chat.attack_asked.push((stamp, enabled));
         Ok(())
     }))
+}
+
+fn request_stamp(
+    world: &eq_client_core::world::ClientWorld,
+    outbox: &crate::outbox::Outbox,
+) -> Result<crate::outbox::Stamp, String> {
+    if outbox
+        .script_world(world)
+        .is_some_and(|expected| Some(expected.admission_id) != world.session_id())
+    {
+        return Err(crate::outbox::Refusal::Away.text().into());
+    }
+    outbox
+        .stamp(world)
+        .map_err(|reason| reason.text().to_owned())
 }
 
 /// Capture the current target and loadout for a single Actions, hotbar or
@@ -289,6 +309,7 @@ pub(super) fn input(
     use super::keys::Act;
     let world = online.world();
     let requests = std::mem::take(&mut chat.attack_asked);
+    let considerations = std::mem::take(&mut chat.consider_asked);
     combat.follow_session(
         world.session_id(),
         match world.generation() {
@@ -378,6 +399,30 @@ pub(super) fn input(
                     &messages,
                     toggle,
                 );
+            }
+        }
+    }
+    if live {
+        for (stamp, target_id) in considerations {
+            if Some(stamp.session_id) != world.session_id() {
+                continue;
+            }
+            if let Some(target_id) = target_id {
+                let _ = outbox.send(
+                    world,
+                    ClientCommand::Combat(stamp.on(CombatCommand::Consider {
+                        own_id: player.spawn_id,
+                        target_id,
+                    })),
+                );
+            } else {
+                // Each typed command gets its local answer; a selected target's
+                // assessment remains the server reply's to supply.
+                chat.history.push(super::chat::system_line(messages.said_or(
+                    0x3307,
+                    &[],
+                    "Consider whom?",
+                )));
             }
         }
     }
