@@ -99,7 +99,7 @@ ones:
 | `--ui-skin NAME` | A UI skin under the installation's `uifiles` |
 | `--max-fps N` | Frame cap; `0` leaves pacing to vsync |
 | `--window-size WxH`, `--window-position X,Y` | Window size and placement in physical pixels |
-| `--window-title TEMPLATE` or `EQ_CLIENT_WINDOW_TITLE` | Desktop title, refreshed once per second. The online default is `Marginal Advantage: %c (%s)`. Use `%c` for character, `%s` for server, `%z` for the short zone name, `%Z` for the full zone name, `%l` for level, `%k` for class, `%x` for experience percentage, `%h` for current/max HP, `%m` for mana, `%t` for the target name and `%%` for a percent sign. Missing values show as `None`. |
+| `--window-title TEMPLATE` or `EQ_CLIENT_WINDOW_TITLE` | Desktop title, refreshed once per second. The online default is `Marginal Advantage: %c (%s)`. Use `%c` for character, `%s` for server, `%z` for the short zone name, `%Z` for the full zone name, `%l` for level, `%k` for class, `%x` for experience percentage including the percent sign, `%h` for current/max HP, `%m` for current / maximum mana (`~` marks a HUD estimate and `?` an unknown maximum), `%t` for the target name and `%%` for a percent sign. Missing values show as `None`. |
 | `--no-navmesh` | Turns off the zone navigation meshes that script walks use |
 | `--script-editor` | Opens the Scripts window at launch |
 | `--gap-report [PATH...]` | Prints the server messages past sessions dropped or could not read; `--samples` adds body samples |

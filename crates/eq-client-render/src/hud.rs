@@ -95,7 +95,7 @@ impl Stat {
 
     /// The bar's figure: what the server reported, with calculated maxima
     /// marked as such.
-    fn text(
+    pub(super) fn text(
         self,
         world: &eq_client_core::world::ClientWorld,
         estimate: Option<(u32, u32)>,
