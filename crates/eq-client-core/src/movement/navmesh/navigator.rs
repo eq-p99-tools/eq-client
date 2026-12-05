@@ -166,12 +166,12 @@ fn legs(start: Vec3, goal: Vec3, corridor: &[Crossing]) -> Vec<Leg> {
     for crossing in corridor {
         match *crossing {
             Crossing::Edge(portal) => portals.push(portal),
-            Crossing::Door { id, start, end } => {
+            Crossing::Ground { door, start, end } => {
                 legs.extend(stretch(from, start, &portals));
                 legs.push(Leg {
                     to: end,
                     drop: false,
-                    door: Some(id),
+                    door,
                     piece: false,
                     mid: false,
                 });
@@ -247,10 +247,16 @@ impl MeshSearch {
         else {
             return self.fall_back(Fallback::OffMesh);
         };
-        let doors =
+        let mut links =
             super::doors::links(&self.mesh, world, &self.request.doors, self.request.height);
-        if doors.is_empty() && !self.mesh.reaches(from, to, self.request.drops) {
-            return self.fall_back(Fallback::OtherIsland);
+        if !self.mesh.reaches(from, to, self.request.drops) {
+            if let Some(link) =
+                super::seams::crossing(&self.mesh, world, from, to, self.request.height)
+            {
+                links.push(link);
+            } else if links.is_empty() {
+                return self.fall_back(Fallback::OtherIsland);
+            }
         }
         Stage::Polygons(
             PolygonSearch::new(
@@ -260,7 +266,7 @@ impl MeshSearch {
                 self.areas(world),
                 self.request.drops,
             )
-            .with_doors(doors),
+            .with_ground_links(links),
         )
     }
 

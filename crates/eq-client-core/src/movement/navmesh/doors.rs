@@ -1,6 +1,6 @@
 //! Per-search connections across usable doors. The cached mesh stays static;
 //! only the existing walk test may bridge its missing doorway floor.
-use super::{NavMesh, cell_of};
+use super::{NavMesh, cell_of, route::GroundLink};
 use crate::movement::{
     CollisionWorld, MAX_GROUNDED_STEP,
     path::{CELL, walk},
@@ -13,15 +13,6 @@ use std::collections::{BTreeMap, HashSet};
 const REACH: f32 = 2.0 * CELL;
 const INSIDE: f32 = 0.05;
 const PER_ISLAND: usize = 4;
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DoorLink {
-    pub id: u8,
-    pub from: u32,
-    pub to: u32,
-    pub start: Vec3,
-    pub end: Vec3,
-}
 
 #[derive(Clone, Copy)]
 struct Candidate {
@@ -38,7 +29,7 @@ pub(super) fn links(
     world: &CollisionWorld,
     allowed: &[u8],
     height: f32,
-) -> Vec<DoorLink> {
+) -> Vec<GroundLink> {
     let mut links = Vec::new();
     for (id, low, high) in world
         .door_bounds()
@@ -64,8 +55,8 @@ pub(super) fn links(
                     if walk(&opened, from.at, Vec2::new(to.at.x, to.at.z), height)
                         .is_some_and(|end| (end.y - to.at.y).abs() <= MAX_GROUNDED_STEP)
                     {
-                        links.push(DoorLink {
-                            id,
+                        links.push(GroundLink {
+                            door: Some(id),
                             from: from.polygon,
                             to: to.polygon,
                             start: from.at,

@@ -15,6 +15,7 @@ mod drops;
 mod holes;
 mod navigator;
 mod route;
+mod seams;
 
 use super::CollisionWorld;
 pub use build::{BuildReport, RefusedTile};

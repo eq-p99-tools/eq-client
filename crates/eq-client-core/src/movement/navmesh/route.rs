@@ -16,6 +16,15 @@ pub(super) struct Portal {
     pub left_wall: bool,
     pub right_wall: bool,
 }
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GroundLink {
+    pub door: Option<u8>,
+    pub from: u32,
+    pub to: u32,
+    pub start: Vec3,
+    pub end: Vec3,
+}
+
 /// A polygon's best cost, where it was entered, and the polygon and way it
 /// was entered by.
 type Reached = (f32, Vec3, Option<(u32, Via)>);
@@ -27,8 +36,8 @@ enum Via {
     Link(usize),
     /// Off a ledge by the mesh's drop.
     Drop(u32),
-    /// A collision-checked walk across a usable doorway omitted by the mesh.
-    Door(usize),
+    /// A collision-checked walk between separate mesh polygons.
+    Ground(usize),
 }
 
 /// A step along a corridor.
@@ -38,8 +47,12 @@ pub(super) enum Crossing {
     Edge(Portal),
     /// Off a ledge: walk to `top`, then step off and land at `landing`.
     Drop { top: Vec3, landing: Vec3 },
-    /// A grounded walk through a listed doorway between islands.
-    Door { id: u8, start: Vec3, end: Vec3 },
+    /// A grounded walk between islands, possibly through a listed doorway.
+    Ground {
+        door: Option<u8>,
+        start: Vec3,
+        end: Vec3,
+    },
 }
 
 /// Boxes a request treats apart from the rest: doors. A move across the
@@ -115,7 +128,7 @@ pub(super) struct PolygonSearch {
     areas: Areas,
     /// Whether the search takes the mesh's drops.
     drops: bool,
-    doors: Vec<super::doors::DoorLink>,
+    ground_links: Vec<GroundLink>,
     best: HashMap<u32, Reached>,
     done: HashSet<u32>,
     open: BinaryHeap<Open>,
@@ -175,7 +188,7 @@ impl PolygonSearch {
             weight,
             areas,
             drops,
-            doors: Vec::new(),
+            ground_links: Vec::new(),
             best: HashMap::from([(from, (0.0, start, None))]),
             done: HashSet::new(),
             open: BinaryHeap::from([Open(weight * start.distance(goal), from)]),
@@ -183,8 +196,8 @@ impl PolygonSearch {
         }
     }
 
-    pub fn with_doors(mut self, doors: Vec<super::doors::DoorLink>) -> Self {
-        self.doors = doors;
+    pub fn with_ground_links(mut self, ground_links: Vec<GroundLink>) -> Self {
+        self.ground_links = ground_links;
         self
     }
 
@@ -230,8 +243,8 @@ impl PolygonSearch {
                         Via::Drop(d),
                     )
                 });
-            let doors = self
-                .doors
+            let ground = self
+                .ground_links
                 .iter()
                 .enumerate()
                 .filter(|(_, link)| link.from == at)
@@ -239,18 +252,23 @@ impl PolygonSearch {
                     (
                         link.to,
                         link.end,
-                        link.start.distance(link.end) + crate::movement::path::DOOR_TOLL,
-                        Via::Door(index),
+                        link.start.distance(link.end)
+                            + if link.door.is_some() {
+                                crate::movement::path::DOOR_TOLL
+                            } else {
+                                0.0
+                            },
+                        Via::Ground(index),
                     )
                 });
-            for (to, entry, extra, via) in links.chain(drops).chain(doors) {
+            for (to, entry, extra, via) in links.chain(drops).chain(ground) {
                 if self.done.contains(&to) {
                     continue;
                 }
                 let walked_to = match via {
                     Via::Link(_) => entry,
                     Via::Drop(d) => mesh.drops[d as usize].top,
-                    Via::Door(index) => self.doors[index].start,
+                    Via::Ground(index) => self.ground_links[index].start,
                 };
                 // The last polygon adds the way on to the goal.
                 let onward = if to == self.to {
@@ -293,10 +311,10 @@ impl PolygonSearch {
             at = parent;
             let k = match via {
                 Via::Link(k) => k,
-                Via::Door(index) => {
-                    let link = &self.doors[index];
-                    edges.push(Crossing::Door {
-                        id: link.id,
+                Via::Ground(index) => {
+                    let link = &self.ground_links[index];
+                    edges.push(Crossing::Ground {
+                        door: link.door,
                         start: link.start,
                         end: link.end,
                     });
