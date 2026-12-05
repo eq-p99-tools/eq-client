@@ -690,7 +690,7 @@ fn corpse_placement_stops_the_actor_before_or_after_the_death() {
             assert_eq!(actor.state.kind, SpawnKind::Player);
             assert_eq!(actor.state.position, placed);
             assert_eq!(actor.state.velocity, [0.0; 3]);
-            assert_eq!(actor.state.forward, 0.0);
+            assert_eq!(actor.state.forward.to_bits(), 0.0f32.to_bits());
         }
         let end = start + Duration::from_millis(500);
         world.apply(&WorldUpdate::Game(second), end, &NoSpells);

@@ -110,6 +110,40 @@ fn a_remote_player_teleported_high_with_zero_speed_falls_before_another_report()
 }
 
 #[test]
+fn a_remote_player_corpse_settles_below_its_received_position() {
+    let (mut app, entity) = scene(
+        InstalledClient::Titanium,
+        FlyMode::Off,
+        SpawnKind::Player,
+        1,
+    );
+    position(&mut app, 0., 140.);
+    let death = WorldEvent::Death(eq_client_core::Death {
+        spawn_id: 5,
+        killer_id: 0,
+        corpse_id: 5,
+        bind_zone_id: 0,
+        corpse_name: None,
+    });
+    let placed = WorldEvent::BecameCorpse {
+        spawn_id: 5,
+        position: [7., 0., 90. + FEET],
+    };
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [death, placed],
+    );
+    for _ in 0..300 {
+        frame(&mut app);
+    }
+    assert!(height(&app, entity).abs() < 0.001);
+    let state = app.world().resource::<OnlineState>().world();
+    let corpse = state.spawn(5).unwrap();
+    assert_eq!(corpse.state.kind, SpawnKind::PlayerCorpse);
+    assert_eq!(corpse.state.position.z.to_bits(), (90. + FEET).to_bits());
+}
+
+#[test]
 fn zero_speed_keeps_legitimate_fly_modes_and_existing_nonplayer_policy() {
     for mode in [
         FlyMode::Flying,
