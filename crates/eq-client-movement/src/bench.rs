@@ -34,6 +34,7 @@ use std::{
 pub(crate) mod boat;
 mod duck;
 mod follow;
+mod levitation;
 mod lift;
 mod melee_gate;
 mod underworld;
@@ -376,7 +377,7 @@ impl Bench {
             look: Some(Look::default()),
             aim: Some(Pointer::default()),
             mounted: false,
-            levitating: false,
+            levitating: crate::levitation::active(self.client, &self.world, None),
             rooted: false,
         };
         let StepOutput { said } = step(
