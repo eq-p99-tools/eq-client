@@ -379,9 +379,13 @@ mod tests {
 
     #[test]
     fn qol_shortcuts_respect_unavailable_and_launch_forced_settings() {
+        use crate::online::{OnlineState, testing};
         use crate::options::{OptionsState, toggle};
         let mut app = crate::testing::app();
-        app.insert_resource(OptionsState::default().forcing(&[Fix::ShowFps]))
+        let mut online = OnlineState::new(true);
+        testing::enter_with(&mut online, 1, testing::player(7), None, Vec::new());
+        app.insert_resource(online)
+            .insert_resource(OptionsState::default().forcing(&[Fix::ShowFps]))
             .add_systems(Update, toggle);
         for (fix, key) in [(Fix::AutoLoot, KeyCode::F11), (Fix::ShowFps, KeyCode::F12)] {
             let before = app.world().resource::<OptionsState>().options.qol.on(fix);
