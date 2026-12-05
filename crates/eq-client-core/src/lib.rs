@@ -427,13 +427,12 @@ pub struct DrawnSoles {
 /// It falls only once a floor has come within that stand height of its
 /// carried soles, above or below, since its latest report: at the report it stands
 /// on such a floor above them, or falls from them onto one below, as the
-/// program falls from a reported height. One reported further off the floor
-/// keeps its carried height (`soles`), as a flyer does, until a floor comes
-/// within that reach. The program leaves a levitating or flying spawn out of
-/// gravity by its movement mode, which this client reads only for a
-/// report's own vertical speed ([`reported_soles`]): for a spawn reported
-/// with none, this is still the only way a flyer and a spawn reported in
-/// mid-air are told apart (checklist 6.337), and inferred, the stand
+/// program falls from a reported height. Without an established gravity mode,
+/// one reported further off the floor keeps its carried height (`soles`), as
+/// a flyer does, until a floor comes within that reach. A caller that knows
+/// the report belongs to a gravity-enabled spawn starts it with
+/// [`reported_soles`], including a speed of zero. The fallback remains inferred
+/// for spawns whose gravity mode is not established (checklist 6.337), the stand
 /// height's reach down included. A P99 player running downhill is reported up to 1.4 over our
 /// floor at a 0.625 × size feet offset (pair 967 of the 11-01 sitting).
 #[must_use]
@@ -526,14 +525,16 @@ pub fn carried_soles(
             fall: Some(speed),
         };
     }
-    reported_soles(world, soles, stand, 0.0)
+    reported_soles(world, soles, stand, None)
 }
 
 /// Where a remote model's soles are drawn as a report puts them, or while no
 /// floor has come within its stand height since ([`carried_soles`], which
 /// carries them on from here). `rise` is the vertical speed the report gave
-/// the spawn, in units a 50 ms step, upward positive: 0 for one the server
-/// keeps out of gravity (any fly mode but off) or reported with none.
+/// a gravity-enabled spawn, in units a 50 ms step, upward positive.
+/// `Some(0.0)` starts an ordinary fall from rest even far above the floor;
+/// `None` retains the conservative floor-based behavior for an unknown mode
+/// or one the server keeps out of gravity.
 ///
 /// A report sets a spawn's speed outright, its vertical speed too (TAKP
 /// read R1 (b); Titanium: the decoder 0x465304 writes the same field the
@@ -547,7 +548,8 @@ pub fn carried_soles(
 /// vertical speed of its own, as a jumping player is, goes on from the
 /// reported height at that speed: up, over and down onto the floor,
 /// however far under it the floor is ([`carried_soles`] carries it, with
-/// `fall.gravity` and `fall.kept`). Without it a jumper is drawn falling
+/// `fall.gravity` and `fall.kept`). Zero speed does not disable gravity in
+/// mode 0. Without a speed/mode distinction a jumper is drawn falling
 /// from rest at each report, or hanging at the report's height when the
 /// floor is more than its stand height under it.
 ///
@@ -570,33 +572,32 @@ pub fn reported_soles(
     world: &movement::CollisionWorld,
     soles: glam::Vec3,
     stand: f32,
-    rise: f32,
+    rise: Option<f32>,
 ) -> DrawnSoles {
     let reach = stand;
     let spot = glam::Vec2::new(soles.x, soles.z);
-    // Exactly zero is what a report with no vertical motion sends.
-    #[allow(clippy::float_cmp)]
-    let rising =
-        rise.is_finite() && rise != 0.0 && world.liquid_at(soles + glam::Vec3::Y * stand).is_none();
-    let rise = if rising { rise } else { 0.0 };
+    let rise = rise.filter(|speed| {
+        speed.is_finite() && world.liquid_at(soles + glam::Vec3::Y * stand).is_none()
+    });
+    let speed = rise.unwrap_or(0.0);
     match world.ground(soles, reach, reach) {
         // A floor above the soles, or at them, it stands on at once, and
         // leaves if it is on its way up.
         Some(floor) if floor >= soles.y => DrawnSoles {
             height: floor,
             spot,
-            fall: Some(rise.max(0.0)),
+            fall: Some(speed.max(0.0)),
         },
         // One under them it falls onto from there, or rises from there.
         Some(_) => DrawnSoles {
             height: soles.y,
             spot,
-            fall: Some(rise),
+            fall: Some(speed),
         },
-        None if rising => DrawnSoles {
+        None if rise.is_some() => DrawnSoles {
             height: soles.y,
             spot,
-            fall: Some(rise),
+            fall: Some(speed),
         },
         None => DrawnSoles {
             height: soles.y,

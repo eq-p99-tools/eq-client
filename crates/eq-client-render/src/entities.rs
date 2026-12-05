@@ -91,6 +91,9 @@ pub(super) struct RemoteEntity {
     /// Where its soles were drawn the frame before, since that report, and
     /// how it falls ([`eq_client_core::carried_soles`]).
     soles: Option<eq_client_core::DrawnSoles>,
+    /// This report started ordinary gravity from explicit rest. A later
+    /// fly-mode appearance change can stop that fall without a new position.
+    rest_report: bool,
     /// What is left of the latest report's correction to the drawn model.
     correction: eq_client_core::Correction,
     /// How far under the reported position a drawn model's soles hang, in
@@ -121,6 +124,7 @@ impl RemoteEntity {
             id,
             seen: None,
             soles: None,
+            rest_report: false,
             correction: eq_client_core::Correction::NONE,
             feet,
             size,
@@ -624,12 +628,21 @@ fn draw(
 }
 
 /// The vertical speed a spawn's latest report gave it, in units a 50 ms
-/// step, for [`eq_client_core::reported_soles`]: none for one the server
-/// keeps out of gravity (any fly mode but off), nor for a race whose
-/// vertical motion the generation's program drops.
-fn rise(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState) -> f32 {
+/// step, for [`eq_client_core::reported_soles`]. An ordinary Titanium player
+/// in mode 0 has gravity even when the report sets speed to zero (0x4bfe0f,
+/// read 12-01). Other zero-speed cases keep their existing conservative rule;
+/// this does not newly classify NPC, carrier, zone 0x47 or other-generation gravity.
+#[allow(
+    clippy::float_cmp,
+    reason = "exact zero is the received no-motion value"
+)]
+fn rise(
+    dialect: eq_client_core::GameDialect,
+    spawn: &eq_client_core::SpawnState,
+    zone: Option<u16>,
+) -> Option<f32> {
     if spawn.appearance.fly_mode != eq_client_core::outfit::FlyMode::Off {
-        return 0.0;
+        return None;
     }
     let reported = eq_client_core::movement::Carried::reported(
         dialect,
@@ -639,7 +652,16 @@ fn rise(dialect: eq_client_core::GameDialect, spawn: &eq_client_core::SpawnState
         spawn.velocity,
         spawn.forward,
     );
-    reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS
+    let speed = reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS;
+    let ordinary = match dialect {
+        eq_client_core::GameDialect::Titanium => {
+            spawn.kind == SpawnKind::Player
+                && !matches!(spawn.race, 0x48 | 0x49 | 0x8d | 0x194)
+                && zone != Some(0x47)
+        }
+        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+    };
+    (speed != 0.0 || ordinary).then_some(speed)
 }
 
 /// Draws each spawn where the installed client's program carries it on from
@@ -703,6 +725,7 @@ pub(super) fn interpolate(
                 Quat::from_rotation_y(eq_client_core::render_heading(pose.heading));
             entity.seen = Some(spawn.reported);
             entity.soles = None;
+            entity.rest_report = false;
             entity.carried = None;
             continue;
         }
@@ -713,6 +736,7 @@ pub(super) fn interpolate(
         if fresh {
             entity.seen = Some(spawn.reported);
             entity.soles = None;
+            entity.rest_report = false;
             entity.carried = None;
             let current = entity.ride.map(|(sample, ..)| sample.spawn_id);
             let linked = world.zip(entity.feet).and_then(|(world, feet)| {
@@ -781,11 +805,36 @@ pub(super) fn interpolate(
         );
         if let (true, Some(feet), Some(world)) = (on_floor, entity.feet, world) {
             let soles = target - Vec3::Y * feet;
+            let speed = rise(dialect, spawn, state.world().zone_number());
             let drawn = match entity.soles {
+                Some(previous) if entity.rest_report && speed.is_none() => {
+                    // Appearance can turn flight on between position reports.
+                    // Stop only this new rest-started fall at its carried height;
+                    // never turn the old reported position into a fresh placement.
+                    let height = if previous.fall.is_some() {
+                        if let Some(carried) = entity.carried.as_mut() {
+                            carried.position.z = previous.height + feet - boat.map_or(0.0, |p| p.z);
+                        }
+                        previous.height
+                    } else {
+                        soles.y
+                    };
+                    eq_client_core::DrawnSoles {
+                        height,
+                        spot: Vec2::new(soles.x, soles.z),
+                        fall: None,
+                    }
+                }
+                Some(previous) if entity.rest_report && previous.fall.is_none() => {
+                    eq_client_core::reported_soles(world, soles, feet, speed)
+                }
                 Some(_) => {
                     eq_client_core::carried_soles(world, entity.soles, soles, feet, fall, steps)
                 }
-                None => eq_client_core::reported_soles(world, soles, feet, rise(dialect, spawn)),
+                None => {
+                    entity.rest_report = speed == Some(0.0);
+                    eq_client_core::reported_soles(world, soles, feet, speed)
+                }
             };
             entity.soles = Some(drawn);
             let height = drawn.height;
