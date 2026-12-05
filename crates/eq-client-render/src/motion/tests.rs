@@ -1,4 +1,6 @@
 use crate::keys::Act;
+#[path = "sit_tests.rs"]
+mod sit_tests;
 use eq_client_core::control::ControlAnswer;
 use eq_client_core::money::CoinAnswer;
 use eq_client_core::movement::MotionAnswer;
