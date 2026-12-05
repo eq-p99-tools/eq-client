@@ -71,6 +71,7 @@ fn controls(directory: &Path) -> (App, Entity, Entity) {
                     checkbox,
                     &checkbox.area,
                     WindowId::Options,
+                    &[],
                 );
             });
             commands

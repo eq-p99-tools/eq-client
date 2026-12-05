@@ -137,3 +137,80 @@ fn skinned_holds_cannot_cross_identical_pages_or_an_away_and_back_replacement() 
         }
     }
 }
+
+#[test]
+fn empty_hotbutton_uses_the_paired_skin_background_until_bound() {
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some(".".into());
+    let sheet = |app: &mut App, file: &str| {
+        crate::sheets::testing::sheet(app, file, image::RgbaImage::new(8, 8))
+    };
+    let filled = sheet(&mut app, "button.png");
+    let blank = sheet(&mut app, "slot.png");
+    let area = Area {
+        x: 0.,
+        y: 0.,
+        width: 8.,
+        height: 8.,
+    };
+    let piece = |texture: &str| Piece {
+        texture: texture.into(),
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+    };
+    let mut entries = Vec::new();
+    for n in 1..=2 {
+        let id = format!("HB_Button{n}");
+        let mut element = button(id.clone(), area);
+        if let Element::Button(b) = &mut element {
+            b.look.normal = Some(piece("button.png"));
+        }
+        entries.push((id, element));
+    }
+    entries.push((
+        "alternate".into(),
+        Element::InvSlot(eq_client_assets::sidl::InvSlot {
+            id: Some("HB_InvSlot1".into()),
+            area,
+            anchors: None,
+            slot: None,
+            background: Some(piece("slot.png")),
+        }),
+    ));
+    app.add_systems(
+        Startup,
+        move |mut commands: Commands, mut art: crate::sheets::Art| {
+            let context = Context {
+                id: WindowId::Actions,
+                paperdoll: None,
+                depth: 0,
+                tab_frame: None,
+            };
+            commands.spawn(Node::default()).with_children(|ui| {
+                tree::pieces(ui, &mut art, &entries, &area, &context);
+            });
+        },
+    )
+    .add_systems(Update, buttons);
+    for (binding, expected) in [
+        (None, &blank),
+        (Some(hotbar::Action::Sit), &filled),
+        (None, &blank),
+    ] {
+        app.world_mut().resource_mut::<hotbar::Bindings>().0[0] = binding;
+        app.update();
+        let world = app.world_mut();
+        let mut slots = world.query::<(&hotbar::Slot, &ImageNode)>();
+        let mut drawn: Vec<_> = slots
+            .iter(world)
+            .map(|(slot, image)| (slot.0, image.image.id()))
+            .collect();
+        drawn.sort_by_key(|(slot, _)| *slot);
+        assert_eq!(drawn, [(0, expected.id()), (1, filled.id())]);
+    }
+}
