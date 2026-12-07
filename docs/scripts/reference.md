@@ -237,6 +237,10 @@ the selected player's equipment report. Use the values from `report([label])`.
 A queued step records submission to the client queue. A later report
 includes the inspection spawn and slot count when received.
 
+`inspect_note(admission, "text")` changes the editable message on your own
+open inspection. Close the report to save the change. The message accepts up
+to 255 UTF-8 bytes. An empty string clears it.
+
 The projectile line from `report([label])` includes the current admission, the
 number of received flight records since the last world reset, the flights still
 tracked, the number of scene spawns queued, and the scene instances from the

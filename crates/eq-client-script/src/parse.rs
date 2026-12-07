@@ -273,6 +273,13 @@ pub enum Step {
         /// The worker-confirmed target revision from a report.
         revision: u64,
     },
+    /// Replaces the editable note on the player's open self-inspection.
+    InspectNote {
+        /// Admission in which the own report was received.
+        admission: u64,
+        /// The new message, including an empty string to clear it.
+        text: String,
+    },
     /// Inspects a received item link from the current admission.
     InspectLink {
         /// Admission in which the message arrived.
@@ -807,6 +814,7 @@ pub const COMMANDS: &[&str] = &[
     "interact",
     "popup",
     "inspect_player",
+    "inspect_note",
     "inspect_link",
     "compose_link",
     "compose_owned_link",
@@ -1030,6 +1038,10 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
             spawn: spawn.parse().map_err(|_| "expected a spawn ID")?,
             revision: revision.parse().map_err(|_| "expected a target revision")?,
+        },
+        ("inspect_note", [admission, text]) => Step::InspectNote {
+            admission: admission.parse().map_err(|_| "expected an admission ID")?,
+            text: (*text).to_owned(),
         },
         ("inspect_link", [admission, message, ordinal]) => Step::InspectLink {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,

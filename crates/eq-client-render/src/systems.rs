@@ -673,9 +673,15 @@ pub(super) fn install_overlays(app: &mut App) {
     );
     app.add_systems(
         Update,
-        crate::dialogs::sync_note
+        crate::dialogs::note::sync
             .after(profile_files::follow)
             .before(Stage::Scene),
+    );
+    app.add_systems(
+        Update,
+        crate::dialogs::note::focus
+            .before(chat::input)
+            .in_set(Stage::Typing),
     );
     skin::register(app);
     crate::local_settings::register(app);

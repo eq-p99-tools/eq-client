@@ -3,26 +3,31 @@ use eq_client_core::{
     stamp::{Stamp, Stamped},
 };
 
-#[test]
-fn the_note_is_told_once_each_admission_whatever_inspect_others_says() {
-    let mut sync = NoteSync::default();
-    // Without a known note there is nothing to tell.
-    sync.load(1, || None);
-    assert_eq!(sync.due(), None);
-    // A new admission reads the note again, and it is told once.
-    sync.load(2, || Some("Hello".into()));
-    assert_eq!(sync.due(), Some("Hello".into()));
-    sync.told();
-    assert_eq!(sync.due(), None);
-    sync.load(2, || Some("Other".into()));
-    assert_eq!(sync.due(), None);
-    sync.load(3, || Some("Hello".into()));
-    assert_eq!(sync.due(), Some("Hello".into()));
-}
-
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
 use eq_client_core::inspection::{Equipment, Inspection};
+
+#[test]
+fn a_titanium_character_without_a_settings_file_sends_an_empty_inspect_note() {
+    let mut app = crate::testing::app();
+    let (tx, rx) = std::sync::mpsc::sync_channel(3);
+    app.insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<crate::profile_files::Profile>()
+        .add_systems(Update, (crate::profile_files::follow, note::sync).chain());
+    let player = crate::online::testing::player(7);
+    crate::online::testing::admit(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        5,
+        player,
+    );
+    app.update();
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::Inspect(Stamped {
+        stamp: Stamp { session_id: 5, .. },
+        command: InspectCommand::SetNote { note: Some(text) },
+    })) if text.is_empty()));
+    app.update();
+    assert!(rx.try_recv().is_err());
+}
 
 fn receive_self_inspection(app: &mut App) {
     let mut online = app.world_mut().resource_mut::<OnlineState>();
@@ -52,6 +57,43 @@ fn receive_self_inspection(app: &mut App) {
                 },
             },
         )],
+    );
+}
+
+#[test]
+fn another_players_inspect_message_is_read_only() {
+    let mut app = crate::testing::app();
+    app.add_systems(Update, present);
+    receive_self_inspection(&mut app);
+    app.update();
+    let mut online = app.world_mut().resource_mut::<OnlineState>();
+    let mut remote = crate::online::testing::pet(9, 0);
+    remote.kind = SpawnKind::Player;
+    let name = remote.name.clone();
+    crate::online::testing::spawn_entry(&mut online, 9, remote);
+    crate::online::testing::news(
+        &mut online,
+        [eq_client_core::WorldEvent::PlayerInspection(
+            PlayerInspection {
+                session_id: 5,
+                name,
+                report: Inspection {
+                    recipient_id: 7,
+                    player_id: 9,
+                    equipment: Vec::new(),
+                    text: "Their message".into(),
+                },
+            },
+        )],
+    );
+    app.update();
+    let world = app.world_mut();
+    assert_eq!(world.query::<&note::Field>().iter(world).count(), 0);
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|line| line.0 == "Their message")
     );
 }
 
@@ -125,7 +167,11 @@ fn a_received_player_report_draws_its_contents_above_an_overlapping_item_window(
         panic!("expected the note followed by two received rows");
     };
     assert_eq!(
-        world.get::<Text>(*note).unwrap().0,
+        world
+            .get::<bevy::text::EditableText>(*note)
+            .unwrap()
+            .value()
+            .to_string(),
         "Synthetic inspection note"
     );
     let row_text = |row| {

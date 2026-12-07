@@ -281,6 +281,12 @@ It decides only whether your own right-click on a player inspects them
 stop others inspecting you: the original answers their inspections
 whatever it says, and so does this client.
 
+Inspect yourself to edit the message at the top of your equipment report.
+Closing the report saves the message for that character and server. An empty
+message clears it. The first inspection uses the character's installed
+`[InspectText] Text` when available. Subsequent edits live in this client's
+settings directory. Another player's report is read-only.
+
 ## Attack On Assist
 
 Titanium installations keep `attack_on_assist` in the character's options file.
