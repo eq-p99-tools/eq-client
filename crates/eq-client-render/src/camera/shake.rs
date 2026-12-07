@@ -89,8 +89,7 @@ impl Shake {
 // resting pose even in detached mode. Build the global draw pose afresh;
 // neither input nor the next camera sample integrates the last offset.
 fn draw(
-    mut shake: ResMut<Shake>,
-    clock: crate::real_clock::RealClock,
+    (mut shake, clock): (ResMut<Shake>, crate::real_clock::RealClock),
     mut cameras: Query<(&Transform, &mut GlobalTransform), With<OrbitCamera>>,
     mut restore: Local<bool>,
 ) {
