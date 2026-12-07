@@ -790,6 +790,13 @@ pub enum Notice {
         /// Why.
         reason: String,
     },
+    /// The world restored character selection after refusing entry to a zone.
+    EntryRefused {
+        /// Fresh local list identity on the retained world connection.
+        selection_id: u64,
+        /// Server-listed character whose attempted entry was refused.
+        slot: u8,
+    },
     /// A character the player asked for was not created.
     CreationRefused {
         /// The name asked for.

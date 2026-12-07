@@ -620,7 +620,7 @@ impl Panels<'_> {
         }
         if let Some(selection) = state.selection.as_mut() {
             for notice in &changes.notices {
-                selection.hear(notice);
+                selection.hear(notice, wording.0, now);
             }
         }
         if changes.motion

@@ -8982,3 +8982,31 @@ fn memorization_progress_does_not_confirm_a_pending_cast() {
     assert!(changes.reset.is_none());
     assert_eq!(world.casting().pending, Some(42));
 }
+
+#[test]
+fn zone_unavailable_creates_a_selection_dialog_only_for_a_restored_titanium_list() {
+    let mut world = ClientWorld::default();
+    for (generation, shows) in [
+        (crate::GameDialect::Titanium, true),
+        (crate::GameDialect::EqMac, false),
+        (crate::GameDialect::Rof2, false),
+    ] {
+        world.carry_as(generation);
+        let event = |restored_selection| WorldEvent::ZoneUnavailable {
+            zone: Some("example".into()),
+            restored_selection,
+        };
+        assert_eq!(game(&mut world, event(None)).notices.len(), 0);
+        let news = game(&mut world, event(Some((12, 5))));
+        assert_eq!(
+            matches!(
+                news.notices.as_slice(),
+                [Notice::EntryRefused {
+                    selection_id: 12,
+                    slot: 5
+                }]
+            ),
+            shows
+        );
+    }
+}
