@@ -90,6 +90,15 @@ impl Titles {
         Self(folder.and_then(|folder| DbStrings::read(folder, client).ok()))
     }
 
+    #[cfg(test)]
+    pub(crate) fn parse(text: &str) -> Self {
+        Self(Some(DbStrings::parse(text)))
+    }
+
+    pub(crate) fn spell_description(&self, id: u32) -> Option<&str> {
+        self.0.as_ref()?.text(6, id)
+    }
+
     fn aa(&self, rank: &eq_client_core::alternate_advancement::Rank) -> String {
         self.0
             .as_ref()

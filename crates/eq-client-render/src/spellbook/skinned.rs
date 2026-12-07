@@ -149,7 +149,7 @@ pub(crate) fn clicks(
         ResMut<Asked>,
         Res<crate::options::OptionsState>,
     ),
-    (places, arrows): (Places, Arrows),
+    (places, arrows, inspection): (Places, Arrows, Option<Res<crate::spell_info::Gesture>>),
 ) {
     let world = online.world();
     let book = world.spell_book();
@@ -193,7 +193,12 @@ pub(crate) fn clicks(
     };
     let old_page = *page;
     *page = (*page).min(spreads - 1);
-    if !keys.focused() || view.search.changed {
+    if !keys.focused()
+        || view.search.changed
+        || inspection
+            .as_deref()
+            .is_some_and(|gesture| gesture.left || gesture.right)
+    {
         return;
     }
     for TurnsPages(forward) in arrows.iter() {
@@ -224,12 +229,18 @@ pub(crate) fn clicks(
         );
     }
     // A right click lands on the place under the pointer.
-    if mouse.just_pressed(MouseButton::Right)
-        && let Some((_, place)) = places
+    let right_place = if let Some(gesture) = inspection.as_deref().filter(|g| g.handles_book) {
+        gesture.book_tap
+    } else {
+        places
             .iter()
-            .find(|(interaction, _)| **interaction != Interaction::None)
-    {
-        let entry = (view.slot(place.0), view.spell(book, place.0));
+            .find(|(interaction, _)| {
+                mouse.just_pressed(MouseButton::Right) && **interaction != Interaction::None
+            })
+            .map(|(_, place)| place.0)
+    };
+    if let Some(place) = right_place {
+        let entry = (view.slot(place), view.spell(book, place));
         let said = choose(
             entry,
             &mut hand,

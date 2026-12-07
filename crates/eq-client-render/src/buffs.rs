@@ -96,7 +96,7 @@ impl Selection {
     }
 }
 
-fn shown_buff<'a>(
+pub(super) fn shown_buff<'a>(
     buffs: &'a BuffTracker,
     entry: Option<&Entry>,
     unplaced: Option<&Unplaced>,
@@ -142,10 +142,14 @@ pub(super) fn cancel(
         Option<&Unplaced>,
         Option<&Shows>,
     )>,
-    mut selected: ResMut<BuffPress>,
+    (mut selected, inspection): (ResMut<BuffPress>, Option<Res<crate::spell_info::Gesture>>),
     mut chat: ResMut<crate::chat::ChatState>,
 ) {
     let world = online.world();
+    if inspection.as_deref().is_some_and(|gesture| gesture.right) {
+        selected.cancel();
+        return;
+    }
     if mouse.just_pressed(MouseButton::Right) {
         selected.cancel();
         for (entity, interaction, entry, unplaced, shows) in &buttons {

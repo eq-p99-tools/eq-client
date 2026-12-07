@@ -911,7 +911,15 @@ pub(super) fn item_links(
             .map(|(message, ordinal, link)| (message, ordinal, link.text.as_str()))
             .collect();
         let inspection = item.inspection();
-        info!(label, admission, ?links, ?inspection, "Script item links");
+        let spell_information = item.spell.as_ref().map(|spell| (spell.id, spell.transient));
+        info!(
+            label,
+            admission,
+            ?links,
+            ?inspection,
+            ?spell_information,
+            "Script item links"
+        );
     }
 }
 
