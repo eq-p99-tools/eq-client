@@ -409,14 +409,24 @@ impl ClientWorld {
                 string_id,
                 arguments,
                 message_type,
-            } => Changes {
-                notices: vec![Notice::ServerString {
-                    id: *string_id,
-                    arguments: arguments.clone(),
-                    message_type: *message_type,
-                }],
-                ..Changes::default()
-            },
+            } => {
+                if self.in_world() && self.displays_stealth() {
+                    // An explicit personal Hide result can correct the local button.
+                    match *string_id {
+                        345 => self.abilities.hide_selected = false,
+                        346 => self.abilities.hide_selected = true,
+                        _ => {}
+                    }
+                }
+                Changes {
+                    notices: vec![Notice::ServerString {
+                        id: *string_id,
+                        arguments: arguments.clone(),
+                        message_type: *message_type,
+                    }],
+                    ..Changes::default()
+                }
+            }
             WorldUpdate::Chat(_)
             | WorldUpdate::SpellTable(_)
             | WorldUpdate::CheckingFiles(_)
@@ -876,8 +886,7 @@ impl ClientWorld {
 
             // Nothing here shows the world's other rules, its chat server,
             // a zone it says is down, or the rest of the zone header. Nor
-            // does it apply charm or other server control, spin players or show their
-            // hiding's end. Berserk remains informational; raw stun durations
+            // does it apply charm or other server control, spin players. Berserk remains informational; raw stun durations
             // are interpreted by the session's OwnStun. The target
             // the server sets and whom it targets, a quest's ding, a
             // sacrifice offer wait for their front ends too; until
@@ -904,7 +913,6 @@ impl ClientWorld {
             | WorldEvent::Controlled(_)
             | WorldEvent::Berserk(_)
             | WorldEvent::Spun
-            | WorldEvent::HideAndSneakEnded
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
@@ -990,6 +998,10 @@ impl ClientWorld {
                 spawn_id,
                 state,
             } => self.zone.visibility(*spawn_id, *state),
+            WorldEvent::HideAndSneakEnded => {
+                if self.displays_stealth() { self.end_stealth(news); }
+                else { news.unshown = Some("HideAndSneakEnded"); }
+            }
             WorldEvent::SightAnswer(answer) => self.sight_answer(answer, news),
             // How a spawn shows, its name and where a corpse lies are kept
             // in the zone's table, as the session keeps them; a spawn already
@@ -1838,6 +1850,7 @@ impl ClientWorld {
     /// Forgets the zone's contents: its spawns, doors and objects, and the
     /// corpse and merchant, which were the zone's.
     fn forget_zone(&mut self) {
+        self.abilities.hide_selected = false;
         self.zone = zone::Zone::default();
     }
 }

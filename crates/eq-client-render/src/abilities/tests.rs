@@ -308,3 +308,68 @@ fn queued_abilities_name_the_displayed_authority_and_pending_choices_have_no_tok
     assert!(matches!(receive.try_recv().unwrap(),
         ClientCommand::Skill(Stamped { command: SkillCommand::Use { target: Some(actual), .. }, .. }) if actual == target));
 }
+
+#[test]
+fn a_received_stealth_cancel_releases_the_assigned_actions_button() {
+    use crate::outbox::Needs;
+    use eq_client_core::abilities::AbilityAnswer;
+    use eq_client_core::{Capability, WorldEvent};
+    let mut online = OnlineState::new(true);
+    let mut player = testing::player(9);
+    let mut skills = vec![0; 100];
+    skills[29] = 100;
+    skills[42] = 100;
+    player.skills = Some(skills);
+    testing::admit(&mut online, 1, player);
+    testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+    let mut choices = Choices::default();
+    let hide = AbilityButton {
+        page: Page::Abilities,
+        index: 0,
+    };
+    let sneak = AbilityButton {
+        page: Page::Abilities,
+        index: 1,
+    };
+    for (button, skill) in [(hide, 29), (sneak, 42)] {
+        choices.choose(online.world(), button, choices::Slot::Skill(skill));
+    }
+    testing::news(
+        &mut online,
+        [
+            WorldEvent::AbilityAnswer(Admitted {
+                session_id: 1,
+                event: AbilityAnswer::Used {
+                    ability: Ability::Hide,
+                    ready_in: std::time::Duration::from_secs(30),
+                    string_id: None,
+                },
+            }),
+            WorldEvent::Appearance {
+                spawn_id: 9,
+                change: eq_network_game::appearance::AppearanceChange::Sneaking(true),
+            },
+        ],
+    );
+    let mut app = crate::testing::app();
+    app.insert_resource(online)
+        .insert_resource(choices)
+        .add_systems(Update, needs);
+    let ids = [hide, sneak].map(|button| {
+        app.world_mut()
+            .spawn((button, Needs::Capability(Capability::Abilities)))
+            .id()
+    });
+    app.update();
+    for id in ids {
+        assert!(app.world().get::<StealthSelected>(id).is_some());
+    }
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::HideAndSneakEnded],
+    );
+    app.update();
+    for id in ids {
+        assert!(app.world().get::<StealthSelected>(id).is_none());
+    }
+}

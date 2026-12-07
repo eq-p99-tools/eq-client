@@ -1,0 +1,1 @@
+The Titanium Actions window releases Hide and Sneak when the server ends them. The chat shows the installed cancellation line for each active skill. Ability recovery and spell invisibility are preserved.
