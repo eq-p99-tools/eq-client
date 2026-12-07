@@ -697,8 +697,19 @@ impl super::ClientWorld {
         change: &eq_network_game::appearance::AppearanceChange,
     ) {
         use eq_network_game::appearance::AppearanceChange;
+        // The Titanium illusion record leaves the actor's current gender intact at 0xff.
+        let keep_gender = match self.generation() {
+            crate::GameDialect::Titanium => {
+                matches!(change, AppearanceChange::Illusion(look) if look.gender == u8::MAX)
+            }
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+        };
         if let Some(spawn) = self.zone.spawns.get_mut(&id) {
+            let gender = spawn.state.gender;
             spawn.state.apply_appearance(change);
+            if keep_gender {
+                spawn.state.gender = gender;
+            }
         }
         let Some(player) = self.player.as_mut().filter(|p| p.spawn_id == id) else {
             return;
@@ -710,7 +721,15 @@ impl super::ClientWorld {
             .unwrap_or((player.race, player.gender, player.size));
         let form = match change {
             AppearanceChange::Size(size) => (old.0, old.1, *size),
-            AppearanceChange::Illusion(look) => (look.race, u32::from(look.gender), look.size),
+            AppearanceChange::Illusion(look) => (
+                look.race,
+                if keep_gender {
+                    old.1
+                } else {
+                    u32::from(look.gender)
+                },
+                look.size,
+            ),
             _ => return,
         };
         self.liquid_hazards.own_model_changed |= form != old;

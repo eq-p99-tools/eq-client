@@ -175,3 +175,19 @@ fn face_and_wear_updates_restyle_visible_actors_without_reloading_their_rigs() {
         assert_eq!(look.material(TextureSlot::Primary), 44);
     }
 }
+
+#[test]
+fn titanium_illusion_can_change_race_without_changing_the_current_gender() {
+    let (mut ecs, _) = scene();
+    let AppearanceChange::Illusion(mut look) = illusion() else {
+        unreachable!()
+    };
+    look.gender = u8::MAX;
+    for id in [7, 9] {
+        send(&mut ecs, id, AppearanceChange::Illusion(look));
+    }
+    let world = ecs.resource::<OnlineState>().world();
+    assert_eq!(world.player_form(), Some((2, 0, 8.0)));
+    let spawn = &world.spawn(9).unwrap().state;
+    assert_eq!((spawn.race, spawn.gender), (2, 0));
+}
