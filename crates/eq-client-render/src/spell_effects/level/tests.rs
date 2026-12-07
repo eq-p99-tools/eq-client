@@ -250,3 +250,25 @@ fn level_appearance_admitted_before_connected_waits_for_the_rig_without_restarti
     step(&mut world, later + Duration::from_millis(300));
     assert_eq!(world.resource::<LevelParticles>().effects.len(), 0);
 }
+#[test]
+fn spawn_effect_trace_distinguishes_visible_mesh_from_absent_actor_definition() {
+    let (mut world, _, at) = setup();
+    let text = super::super::trace::capture("level", || {
+        receive(
+            &mut world,
+            12,
+            &[
+                row(1, 0),
+                Particle {
+                    effect: 77,
+                    ..row(1, 0)
+                },
+            ],
+            at,
+        );
+        step(&mut world, at);
+        step(&mut world, at + Duration::from_millis(50));
+    });
+    assert!(text.contains("effect=77 decision=\"missing_emitter\""));
+    assert_eq!(text.matches("decision=\"mesh_visible\"").count(), 1);
+}
