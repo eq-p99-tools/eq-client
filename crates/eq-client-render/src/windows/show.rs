@@ -230,6 +230,9 @@ mod tests {
                 WindowId::Raid,
                 WindowId::CombatAbilities,
                 WindowId::Map,
+                // Kept as the other toggled HUD windows are; the compass
+                // constructor's mask at eqgame.exe 0x5a3670 is not read yet.
+                WindowId::Compass,
             ]
         );
     }

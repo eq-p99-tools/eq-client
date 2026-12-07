@@ -195,7 +195,7 @@ impl Shown {
 pub(crate) struct SelectorButton(pub WindowId);
 
 impl SelectorButton {
-    pub(crate) fn offered(&self, world: &eq_client_core::world::ClientWorld) -> bool {
+    pub(crate) fn offered(self, world: &eq_client_core::world::ClientWorld) -> bool {
         super::selector::allowed(self.0, world)
     }
 }

@@ -356,7 +356,7 @@ fn input(
     mut state: ResMut<WindowState>,
     mut chat: ResMut<ChatState>,
     mut online: ResMut<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     mut typing: ResMut<Typing>,
 ) {
     if !shown.displayed(WindowId::Friends) {

@@ -137,7 +137,9 @@ impl State {
             };
         } else if received != self.editor.received.as_deref() {
             self.editor.received = received.map(str::to_owned);
-            self.editor.public = received.unwrap_or_default().to_owned();
+            received
+                .unwrap_or_default()
+                .clone_into(&mut self.editor.public);
             if self.editor.focus == Some(Field::Public) {
                 self.editor.focus = None;
             }

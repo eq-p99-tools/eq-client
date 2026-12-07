@@ -1,4 +1,4 @@
-//! Titanium's gem, spellbook and buff controls present spells through ItemDisplayWindow.
+//! Titanium's gem, spellbook and buff controls present spells through `ItemDisplayWindow`.
 mod description;
 mod gestures;
 #[cfg(test)]
@@ -76,15 +76,17 @@ pub(super) fn effect_text(spell: &Definition, titles: &Titles, level: u16) -> Op
 }
 
 fn line(strings: &Messages, id: u32, label: &str, value: String) -> String {
+    let arguments = [value];
     strings
-        .formatted(id, std::slice::from_ref(&value))
-        .unwrap_or_else(|| format!("{label}: {value}"))
+        .formatted(id, &arguments)
+        .unwrap_or_else(|| format!("{label}: {}", arguments[0]))
 }
 
 fn pair(strings: &Messages, label: &str, value: String) -> String {
+    let arguments = [label.to_owned(), value];
     strings
-        .formatted(5855, &[label.to_owned(), value.clone()])
-        .unwrap_or_else(|| format!("{label}: {value}"))
+        .formatted(5855, &arguments)
+        .unwrap_or_else(|| format!("{label}: {}", arguments[1]))
 }
 
 fn labels(spell: &Definition, level: u16, rows: &mut Vec<String>, strings: &Messages) {
@@ -110,7 +112,7 @@ fn labels(spell: &Definition, level: u16, rows: &mut Vec<String>, strings: &Mess
             ),
             BaseDuration::Aura => rows.push("Spell duration: aura".into()),
             BaseDuration::Ticks(ticks) => {
-                rows.push(line(strings, 3102, "Spell duration", clock(ticks)))
+                rows.push(line(strings, 3102, "Spell duration", clock(ticks)));
             }
         }
     }

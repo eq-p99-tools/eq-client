@@ -455,7 +455,7 @@ fn selector_guild_and_combat_controls_follow_received_state_at_release() {
         news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
             [WorldEvent::Expansions(Expansions(bits))],
-        )
+        );
     };
     mask(&mut app, 16);
     press(&mut app, Some(guild));

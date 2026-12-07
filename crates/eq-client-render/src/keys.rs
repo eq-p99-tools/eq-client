@@ -349,8 +349,7 @@ impl Default for KeyMap {
 /// separate sit/stand are extensions. Camera-relative native commands use
 /// modifiers that this client's held movement currently ignores, so their
 /// equivalence is not established and no substitute W/A/S/D keys are added.
-const UNBOUND: [Act; 23] = [
-    Act::Toggle(WindowId::Compass),
+const UNBOUND: [Act; 22] = [
     Act::CyclePlayers,
     Act::CycleNpcs,
     Act::LastTarget,

@@ -71,7 +71,7 @@ pub(crate) struct Member {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Selection {
+pub(crate) struct Selection {
     pub(super) session: u64,
     pub(super) guild: u32,
     actor: String,

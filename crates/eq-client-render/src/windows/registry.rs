@@ -408,7 +408,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 50] = [
+    pub(crate) const ALL: [Self; 51] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -916,6 +916,8 @@ impl WindowId {
             Self::SocialEdit => floating("", Placement::TopLeft(200.0, 100.0), false, &[]),
             Self::Feedback => floating("", Placement::TopLeft(50.0, 50.0), false, &[]),
             Self::Book => floating("", Placement::TopLeft(120.0, 20.0), false, &[]),
+            // Its Show is kept like the other toggled HUD windows; its
+            // constructor's mask (eqgame.exe 0x5a3670) is still to be read.
             Self::Compass => Description {
                 keeps_show: true,
                 closes_on_escape: false,

@@ -297,11 +297,11 @@ pub(super) fn input(
     mut state: ResMut<ItemState>,
     real: crate::real_clock::RealClock,
 ) {
-    if close.any() || *escape == super::escape::Escape::Close(super::windows::WindowId::Item) {
-        if state.spell.take().is_none() {
-            state.selected = None;
-            state.shown = None;
-        }
+    if (close.any() || *escape == super::escape::Escape::Close(super::windows::WindowId::Item))
+        && state.spell.take().is_none()
+    {
+        state.selected = None;
+        state.shown = None;
     }
     if state
         .spell

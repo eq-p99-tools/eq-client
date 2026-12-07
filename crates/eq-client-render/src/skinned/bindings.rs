@@ -243,6 +243,15 @@ fn window_button(id: &str, owner: WindowId) -> Option<Does> {
     crate::report_windows::ReportButton::of(id, owner).map(Does::Report)
 }
 
+/// The social editor's controls, and the Actions window's Socials page.
+fn social_button(id: &str, owner: WindowId) -> Option<Does> {
+    match owner {
+        WindowId::SocialEdit => crate::socials::editor::Control::of(id).map(Does::SocialEdit),
+        WindowId::ActionsWindow => crate::socials::page::Control::of(id).map(Does::Social),
+        _ => None,
+    }
+}
+
 /// What the client does with a skin's button; None for one it leaves out.
 pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     if let Some((place, coin)) = coin_box(id) {
@@ -251,15 +260,8 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     if let Some(coin) = their_coin_box(id) {
         return Some(Does::Offered(coin));
     }
-    if owner == WindowId::SocialEdit
-        && let Some(control) = crate::socials::editor::Control::of(id)
-    {
-        return Some(Does::SocialEdit(control));
-    }
-    if owner == WindowId::ActionsWindow
-        && let Some(button) = crate::socials::page::Control::of(id)
-    {
-        return Some(Does::Social(button));
+    if let Some(does) = social_button(id, owner) {
+        return Some(does);
     }
     if let Some(button) = ability_button(id) {
         return Some(Does::Ability(button));

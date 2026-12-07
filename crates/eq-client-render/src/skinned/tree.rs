@@ -333,38 +333,57 @@ pub(super) fn text_box(
                     ..default()
                 },
             ));
-            match (owner, text.id.as_deref()) {
-                (WindowId::Confirmation, _) => {
-                    words.insert(crate::confirm::QuestionText);
-                }
-                (WindowId::Note, _) => {
-                    words.insert(crate::reading::Text::Note);
-                }
-                (WindowId::Book, Some("Page0")) => {
-                    words.insert(crate::reading::Text::Page(0));
-                }
-                (WindowId::Book, Some("Page1")) => {
-                    words.insert(crate::reading::Text::Page(1));
-                }
-                (WindowId::Item, Some("ItemDescription")) => {
-                    words.insert(crate::items::ItemText);
-                }
-                _ if let Some(field) = social_field => {
-                    words.insert(crate::socials::editor::Words(field));
-                }
-                _ if let Some(page) = contact => {
-                    words.insert(crate::contacts::window::Draft(page));
-                }
-                _ if let Some(crate::report_windows::ReportBox(report)) = report => {
-                    words.insert(crate::report_windows::ReportWords(report));
-                }
-                _ => (),
-            }
+            fill_words(
+                &mut words,
+                (owner, text.id.as_deref()),
+                (social_field, contact, report),
+            );
         });
         if let Some(look) = bar {
             scrollbar::spawn(frame, art, look, &client, (words_box, Some(owner)));
         }
     });
+}
+
+/// Marks a client-filled box's words with what fills them: the dialog's
+/// question, a note or book page, the item's description, or the words of a
+/// box the player types in.
+fn fill_words(
+    words: &mut EntityCommands,
+    (owner, id): (WindowId, Option<&str>),
+    (social, contact, report): (
+        Option<crate::socials::editor::Field>,
+        Option<crate::contacts::window::Page>,
+        Option<crate::report_windows::ReportBox>,
+    ),
+) {
+    match (owner, id) {
+        (WindowId::Confirmation, _) => {
+            words.insert(crate::confirm::QuestionText);
+        }
+        (WindowId::Note, _) => {
+            words.insert(crate::reading::Text::Note);
+        }
+        (WindowId::Book, Some("Page0")) => {
+            words.insert(crate::reading::Text::Page(0));
+        }
+        (WindowId::Book, Some("Page1")) => {
+            words.insert(crate::reading::Text::Page(1));
+        }
+        (WindowId::Item, Some("ItemDescription")) => {
+            words.insert(crate::items::ItemText);
+        }
+        _ if let Some(field) = social => {
+            words.insert(crate::socials::editor::Words(field));
+        }
+        _ if let Some(page) = contact => {
+            words.insert(crate::contacts::window::Draft(page));
+        }
+        _ if let Some(crate::report_windows::ReportBox(report)) = report => {
+            words.insert(crate::report_windows::ReportWords(report));
+        }
+        _ => (),
+    }
 }
 
 /// A skin's input top or adjacent transcript bottom already separates the

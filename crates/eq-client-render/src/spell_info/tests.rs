@@ -68,7 +68,9 @@ fn spell_information_item_effect_uses_the_received_id_and_type_six_text() {
         .insert_resource(Titles::parse(
             "801^6^wrong identity\n199^4^wrong type\n199^6^Restores #1",
         ))
-        .insert_resource(Messages::parse("EQST0002\n0 0\n8507 Effect %1"));
+        .insert_resource(crate::hud::messages::Messages::parse(
+            "EQST0002\n0 0\n8507 Effect %1",
+        ));
     let rows = app
         .world_mut()
         .run_system_once(|info: super::ItemEffects| {

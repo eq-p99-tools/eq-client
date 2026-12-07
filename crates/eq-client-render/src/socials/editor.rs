@@ -203,15 +203,14 @@ fn open(
     if mouse.just_pressed(MouseButton::Right) {
         *held = hovered;
     }
-    if mouse.just_released(MouseButton::Right) {
-        if let Some((_, slot, _)) = held.take().filter(|target| Some(*target) == hovered)
-            && state.require_profile().is_ok()
-            && let Some(draft) = Draft::open(&state, slot, admission)
-        {
-            editor.0 = Some(draft);
-            shown.open(WINDOW);
-            stack.raise(WINDOW);
-        }
+    if mouse.just_released(MouseButton::Right)
+        && let Some((_, slot, _)) = held.take().filter(|target| Some(*target) == hovered)
+        && state.require_profile().is_ok()
+        && let Some(draft) = Draft::open(&state, slot, admission)
+    {
+        editor.0 = Some(draft);
+        shown.open(WINDOW);
+        stack.raise(WINDOW);
     }
 }
 

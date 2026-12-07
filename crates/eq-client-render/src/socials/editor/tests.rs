@@ -60,12 +60,12 @@ fn clearing_the_social_editor_changes_only_the_draft_until_accepted_and_retires_
     draft.fields.name.clear();
     draft.accept(&mut state, Instant::now()).unwrap();
     assert_eq!(state.catalog.at(0), None);
-    let new = state.catalog.edit(0, fields("Next")).unwrap().unwrap();
-    assert_ne!(old, new);
-    let stale = Draft::open(&state, 0, 1).unwrap();
+    let next = state.catalog.edit(0, fields("Next")).unwrap().unwrap();
+    assert_ne!(old, next);
+    let outdated = Draft::open(&state, 0, 1).unwrap();
     state.catalog.edit(0, fields("External")).unwrap();
-    assert!(stale.accept(&mut state, Instant::now()).is_err());
-    assert_eq!(state.catalog.at(0), Some((new, "External", 6)));
+    assert!(outdated.accept(&mut state, Instant::now()).is_err());
+    assert_eq!(state.catalog.at(0), Some((next, "External", 6)));
 }
 
 #[test]
