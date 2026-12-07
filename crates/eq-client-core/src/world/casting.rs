@@ -25,6 +25,11 @@ pub struct SpellTiming {
 /// What the world needs from the installed client's spell data. The data is
 /// the user's own, read where it is installed; the world never guesses it.
 pub trait SpellCatalog {
+    /// Installed fields selecting another caster's begin message on Titanium.
+    fn begin_spell(&self, _spell: u32) -> Option<super::BeginSpell<'_>> {
+        None
+    }
+
     /// Installed impact descriptions. Known empty fields differ from unavailable data.
     fn impact(&self, _spell: u32) -> Option<super::SpellImpact<'_>> {
         None

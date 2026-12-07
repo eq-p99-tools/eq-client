@@ -13,6 +13,7 @@ mod answers;
 mod assist;
 mod belongings;
 mod camping;
+mod cast_begin;
 mod casting;
 mod changes;
 mod channels;
@@ -52,6 +53,7 @@ mod vitals;
 mod who;
 mod zone;
 
+pub use cast_begin::{BeginSpell, OtherCastBegin};
 pub use casting::{CastNews, Casting, Cooldowns, NoSpells, SpellCatalog, SpellTiming};
 pub use changes::{Changes, Moved, Reply, Reset};
 pub use group::{Group, GroupNotice};
@@ -1429,7 +1431,13 @@ impl ClientWorld {
             }
 
             // The player's spells.
-            WorldEvent::Spell(update) => self.spell(update, now, news),
+            WorldEvent::Spell(update) => {
+                if let crate::SpellUpdate::Began { caster_id, spell_id, .. } = update
+                    && let Some(line) = self.other_cast_begin(*caster_id, *spell_id, spells) {
+                    news.notices.push(line);
+                }
+                self.spell(update, now, news);
+            }
             WorldEvent::BuffSnapshot(buffs) => self.buff_snapshot(buffs, now, news),
             WorldEvent::Buff(update) => {
                 if match self.generation {

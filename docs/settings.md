@@ -95,6 +95,12 @@ Open Options → Colors. In a Titanium skin, select a chat color and click Chang
 
 ## Server filters
 
+On Titanium, another visible caster’s spell beginning uses **PC Spells** for players,
+**NPC Spells** for NPCs, **Pet Spells** for an NPC with an owner, or **Bard Songs**
+for a Bard. **Group only** includes a caster in your current group. The caster can
+be visible without being your target. The ordinary line names the caster. A Bard’s
+song uses the wording in your installed spell table when present.
+
 Options → Filters lists the original Titanium client's filter rows, in its
 order: the chat channels, bad words, players' and creatures' spells, bard
 songs, critical hits, spell damage, misses and hits, damage shields, damage
