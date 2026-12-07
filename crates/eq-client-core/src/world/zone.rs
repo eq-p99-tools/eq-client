@@ -388,6 +388,7 @@ impl super::ClientWorld {
                     damage: *damage,
                     own_id: player.spawn_id,
                     own_pet: false,
+                    reflexive: None,
                     source: self.zone.name(damage.source_id),
                     target: self.zone.name(damage.target_id),
                 });
@@ -441,11 +442,23 @@ impl super::ClientWorld {
                 .zone
                 .own_pet
                 .is_some_and(|pet| pet.spawn_id == damage.source_id);
+        if target.state.class == Some(62)
+            && matches!(damage.outcome, crate::combat::DamageOutcome::Hit(amount) if amount > 1_000_000)
+        {
+            return None;
+        }
+        let reflexive =
+            (damage.source_id == damage.target_id).then_some(match source.state.gender {
+                0 => 12188,
+                1 => 12189,
+                _ => 12190,
+            });
         Some(Notice::Damage {
             generation: self.generation(),
             damage: *damage,
             own_id,
             own_pet,
+            reflexive,
             source: Some(source.state.name.clone()),
             target: Some(target.state.name.clone()),
         })

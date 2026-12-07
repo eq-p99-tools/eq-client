@@ -4439,6 +4439,7 @@ fn news_for_the_player_comes_with_notices_and_others_news_without() {
             damage,
             own_id: 9,
             own_pet: false,
+            reflexive: None,
             source: None,
             target: Some("a_rat".into()),
         }]

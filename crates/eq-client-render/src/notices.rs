@@ -2,7 +2,7 @@
 //! shows. The server's strings come from the installed client's table.
 use super::chat::Said;
 use super::{
-    combat::{consideration_text, damage_text},
+    combat::{capitalized, consideration_text, damage_text},
     hud::messages::Messages,
 };
 use eq_client_assets::skills::SkillRules;
@@ -538,6 +538,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             own_id,
             source,
             target,
+            reflexive,
             ..
         } => messages
             .and_then(|messages| {
@@ -545,6 +546,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
                     messages,
                     *generation,
                     *own_id,
+                    *reflexive,
                     |id| {
                         let name = if id == damage.source_id {
                             source
@@ -558,15 +560,15 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
                 )
             })
             .map_or_else(Vec::new, chat),
-        Notice::Stun(state) => messages.map_or_else(Vec::new, |messages| {
+        Notice::Stun(state) => {
             let id = match state {
                 eq_client_core::control::StunState::Stunned => 12479,
                 eq_client_core::control::StunState::Clear => 12498,
             };
-            chat(messages.said(id, &[]))
-        }),
+            chat(messages.unwrap_or(&Messages::default()).linked(id, &[]))
+        }
         Notice::OtherHazard { line, target, .. } => messages.map_or_else(Vec::new, |messages| {
-            chat(messages.said(*line, &[display_name(target)]))
+            chat(messages.said(*line, &[capitalized(&display_name(target))]))
         }),
         Notice::SpellImpact { line, .. } => {
             super::combat::spell_impact_text(line, messages).map_or_else(Vec::new, chat)

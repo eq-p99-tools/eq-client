@@ -139,7 +139,7 @@ third-person melee. A miss includes blocks, parries, ripostes, dodges,
 invulnerability and rune absorption. Your own pet uses **Pet attacks** and
 **Pet misses**. **Missed me** covers attacks that miss you. **Stun** controls
 the stun and recovery lines without changing movement or the stun itself.
-**Damage shields** also hides nearby heat and cold hazard lines. Drowning,
+**Damage shields** hides nearby shield, burning and freezing lines. Drowning,
 falling and trap lines remain visible. Critical and damage-over-time reports
 retain their separate server filters. Mac-era clients rely on the server’s
 filters. The packet's

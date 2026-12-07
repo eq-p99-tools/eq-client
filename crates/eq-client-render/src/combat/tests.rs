@@ -86,6 +86,7 @@ fn melee_text_follows_the_titanium_templates() {
             &messages,
             eq_client_core::GameDialect::Titanium,
             7,
+            None,
             names,
             &damage,
         )
@@ -130,7 +131,7 @@ fn melee_text_follows_the_titanium_templates() {
         eq_client_core::GameDialect::Rof2,
     ] {
         assert_eq!(
-            damage_text(&messages, generation, 7, names, &spell)
+            damage_text(&messages, generation, 7, None, names, &spell)
                 .unwrap()
                 .words
                 .text,

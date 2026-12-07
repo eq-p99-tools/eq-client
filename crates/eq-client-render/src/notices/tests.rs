@@ -37,6 +37,7 @@ fn melee_notice(generation: eq_client_core::GameDialect, source_id: u16, target_
         },
         own_id: 7,
         own_pet: false,
+        reflexive: None,
         source: Some("a_rat".into()),
         target: Some("a_rat".into()),
     }
@@ -1443,4 +1444,35 @@ fn native_spell_description_and_server_numeric_message_are_independent_rows() {
             .iter()
             .any(|(_, row)| row.message.text.contains("MUST-NOT-BE-USED"))
     );
+}
+
+#[test]
+fn bystander_reflexive_hazard_and_stun_use_the_installed_strings() {
+    use eq_client_core::{GameDialect, control::StunState};
+    let messages = Messages::parse(
+        "EQST0002\n0 0\n12184 strikes\n12160 for %1\n12162 %1 %2 %3 %4\n12189 herself-local\n12119 %1 fell-local\n12479 stun-local\n12498 clear-local\n",
+    );
+    let mut notice = melee_notice(GameDialect::Titanium, 8, 8);
+    if let Notice::Damage { reflexive, .. } = &mut notice {
+        *reflexive = Some(12189);
+    }
+    for (notice, expected) in [
+        (notice, "A rat strikes herself-local for 33"),
+        (
+            Notice::OtherHazard {
+                kind: 252,
+                line: 12119,
+                color: 279,
+                target: "a_rat".into(),
+            },
+            "A rat fell-local",
+        ),
+        (Notice::Stun(StunState::Stunned), "stun-local"),
+        (Notice::Stun(StunState::Clear), "clear-local"),
+    ] {
+        assert_eq!(
+            wording(&notice, Some(&messages)),
+            [(Place::Chat, Said::official(expected))]
+        );
+    }
 }

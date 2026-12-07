@@ -252,7 +252,7 @@ fn swing_delays(
     [Some(delay(13).unwrap_or(bare)), delay(14)]
 }
 
-fn capitalized(text: &str) -> String {
+pub(super) fn capitalized(text: &str) -> String {
     let mut characters = text.chars();
     characters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(characters).collect()
@@ -672,6 +672,7 @@ pub(super) fn damage_text(
     messages: &Messages,
     generation: eq_client_core::GameDialect,
     own_id: u16,
+    reflexive: Option<u32>,
     names: impl Fn(u16) -> String,
     damage: &Damage,
 ) -> Option<super::chat::Said> {
@@ -713,6 +714,8 @@ pub(super) fn damage_text(
         } else {
             12187
         };
+        messages.format(word, &[])
+    } else if let Some(word) = reflexive {
         messages.format(word, &[])
     } else {
         names(damage.target_id)

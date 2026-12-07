@@ -414,7 +414,8 @@ fn bystander_melee_uses_the_received_target_range_and_own_pet_filters() {
 }
 
 #[test]
-fn bystander_hazards_use_their_own_lines_and_only_heat_checks_damage_shields() {
+fn bystander_hazards_use_their_own_lines_and_only_shield_and_elemental_kinds_check_damage_shields()
+{
     use crate::chat_filters::{ChatFilters, hidden_locally};
     use eq_network_game::filters::{FilterCategory, FilterMode};
     let mut world = fixture();
@@ -444,4 +445,55 @@ fn bystander_hazards_use_their_own_lines_and_only_heat_checks_damage_shields() {
         assert_eq!(hidden_locally(&hidden, GameDialect::Titanium, line), hides);
     }
     assert_eq!(world.drowning_records(), 0);
+}
+
+#[test]
+fn bystander_group_member_and_attacking_npc_have_independent_received_rows() {
+    let mut world = fixture();
+    world.groups.list(Group {
+        members: vec!["Caster".into()],
+        ..Group::default()
+    });
+    for (source, target) in [(6, 5), (5, 6)] {
+        let mut record = damage(source, target, 3);
+        record.kind = 4;
+        let shown = receive(&mut world, record, &Catalog::default());
+        assert!(matches!(
+            shown.notices.as_slice(),
+            [Notice::Damage {
+                source: Some(_),
+                target: Some(_),
+                ..
+            }]
+        ));
+    }
+    let mut record = damage(6, 6, 3);
+    record.kind = 4;
+    for (gender, word) in [(0, 12188), (1, 12189), (2, 12190)] {
+        world.zone.spawns.get_mut(&6).unwrap().state.gender = gender;
+        let shown = receive(&mut world, record, &Catalog::default());
+        assert!(
+            matches!(shown.notices.as_slice(), [Notice::Damage { reflexive: Some(actual), .. }] if *actual == word)
+        );
+    }
+    record.source_id = 5;
+    record.target_id = 5;
+    assert_eq!(
+        receive(&mut world, record, &Catalog::default()).notices,
+        [] as [Notice; 0]
+    );
+    record.target_id = 6;
+    world.zone.spawns.get_mut(&6).unwrap().state.class = Some(62);
+    record.outcome = DamageOutcome::Hit(1_000_001);
+    assert_eq!(
+        receive(&mut world, record, &Catalog::default()).notices,
+        [] as [Notice; 0]
+    );
+    record.outcome = DamageOutcome::Hit(1_000_000);
+    assert_eq!(
+        receive(&mut world, record, &Catalog::default())
+            .notices
+            .len(),
+        1
+    );
 }

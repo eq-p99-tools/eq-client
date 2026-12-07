@@ -298,6 +298,8 @@ pub enum Notice {
         own_id: u16,
         /// Whether this bystander attack was made by the player's pet.
         own_pet: bool,
+        /// Installed reflexive target word when another player strikes themself.
+        reflexive: Option<u32>,
         /// The attacker's server name, when known.
         source: Option<String>,
         /// The defender's server name, when known.
