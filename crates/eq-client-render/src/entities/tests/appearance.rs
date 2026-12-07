@@ -1,0 +1,133 @@
+use super::*;
+use crate::{Player, PlayerBody, ViewerConfig, options::OptionsState};
+use bevy::ecs::system::RunSystemOnce;
+use eq_client_core::{WorldEvent, outfit::Features};
+use eq_network_game::appearance::{AppearanceChange, Illusion};
+use std::time::Duration;
+
+fn scene() -> (World, Entity) {
+    let mut ecs = World::new();
+    character::testing::stores(&mut ecs);
+    ecs.init_resource::<Time>();
+    ecs.init_resource::<OptionsState>();
+    ecs.insert_resource(ViewerSettings(ViewerConfig {
+        eq_directory: Some("synthetic".into()),
+        ..Default::default()
+    }));
+    ecs.init_resource::<NearbyEntities>();
+    let model = character::testing::prepared(&mut ecs);
+    for race in [1, 2] {
+        let name = races::model(race, 0).unwrap();
+        for generation in [Generation::Classic, Generation::Luclin] {
+            ecs.resource_mut::<NearbyEntities>()
+                .models
+                .insert((name, generation), Some(model.clone()));
+        }
+    }
+    let mut state = OnlineState::new(true);
+    let mut player = testing::player(7);
+    player.race = 1;
+    player.gender = 0;
+    player.size = 6.0;
+    testing::enter(&mut state, 11, player, None);
+    let mut spawn = testing::pet(9, 0);
+    spawn.race = 1;
+    spawn.gender = 0;
+    spawn.size = 6.0;
+    testing::spawns(&mut state, vec![spawn]);
+    ecs.insert_resource(state);
+    let root = ecs
+        .run_system_once(move |mut commands: Commands| {
+            let root = commands
+                .spawn((
+                    Player,
+                    PlayerBody {
+                        feet_offset: 3.0,
+                        size: 6.0,
+                        height: 6.0,
+                    },
+                    Transform::from_xyz(2., 4., 3.),
+                    Visibility::Inherited,
+                ))
+                .id();
+            character::spawn(&mut commands, root, model, 3., 1.);
+            root
+        })
+        .unwrap();
+    frame(&mut ecs);
+    (ecs, root)
+}
+
+fn frame(ecs: &mut World) {
+    ecs.resource_mut::<Time>()
+        .advance_by(Duration::from_millis(120));
+    ecs.run_system_once(reconcile).unwrap();
+}
+fn send(ecs: &mut World, id: u16, change: AppearanceChange) {
+    testing::news(
+        &mut ecs.resource_mut::<OnlineState>(),
+        [WorldEvent::Appearance {
+            spawn_id: id,
+            change,
+        }],
+    );
+    frame(ecs);
+}
+fn illusion() -> AppearanceChange {
+    AppearanceChange::Illusion(Illusion {
+        race: 2,
+        gender: 0,
+        size: 8.,
+        texture: None,
+        helm_texture: None,
+        features: Features::default(),
+    })
+}
+
+#[test]
+fn already_drawn_remote_changes_form_and_size_without_replacing_the_game_spawn() {
+    let (mut ecs, _) = scene();
+    let id = 9;
+    let rendered = |w: &World| w.resource::<NearbyEntities>().rendered[&id];
+    let identity = |w: &World| {
+        let spawn = w.resource::<OnlineState>().world().spawn(id).unwrap();
+        (spawn.revision, spawn.incarnation)
+    };
+    let before = rendered(&ecs);
+    let original = identity(&ecs);
+    send(&mut ecs, id, illusion());
+    let after = rendered(&ecs);
+    assert_ne!(before, after);
+    assert_eq!(identity(&ecs), original);
+    send(&mut ecs, id, illusion());
+    assert_eq!(rendered(&ecs), after);
+    let scale = ecs.get::<Transform>(after).unwrap().scale;
+    send(&mut ecs, id, AppearanceChange::Size(3.0));
+    let shrunk = rendered(&ecs);
+    assert!(ecs.get::<Transform>(shrunk).unwrap().scale.x < scale.x);
+    send(&mut ecs, id, AppearanceChange::Size(3.0));
+    assert_eq!(rendered(&ecs), shrunk);
+    assert_eq!(identity(&ecs), original);
+}
+
+#[test]
+fn already_drawn_player_changes_model_without_replacing_or_scaling_the_movement_root() {
+    let (mut ecs, root) = scene();
+    let model = |w: &World| w.get::<character::AnimatedCharacter>(root).unwrap().model;
+    let original = model(&ecs);
+    let placement = *ecs.get::<Transform>(root).unwrap();
+    send(&mut ecs, 7, illusion());
+    let changed = model(&ecs);
+    assert_ne!(original, changed);
+    assert!(ecs.get_entity(original).is_err());
+    let scale = ecs.get::<Transform>(changed).unwrap().scale;
+    send(&mut ecs, 7, AppearanceChange::Size(3.));
+    let shrunk = model(&ecs);
+    assert!(ecs.get::<Transform>(shrunk).unwrap().scale.x < scale.x);
+    send(&mut ecs, 7, AppearanceChange::Size(3.));
+    assert_eq!(model(&ecs), shrunk);
+    assert_eq!(ecs.get::<Transform>(root), Some(&placement));
+    let world = ecs.resource::<OnlineState>().world();
+    assert_eq!(world.player().unwrap().race, 1);
+    assert_eq!(world.player_form(), Some((2, 0, 3.0)));
+}

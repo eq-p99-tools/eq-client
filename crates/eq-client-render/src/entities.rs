@@ -1,6 +1,8 @@
 //! Nearby spawn presentation. Distant entities retain state but own no render objects.
 
+mod appearance;
 pub(super) mod outline;
+use appearance::DrawnSpawn;
 
 use super::{ViewerSettings, character, online::OnlineState};
 use bevy::prelude::*;
@@ -18,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Resource, Default)]
 pub(super) struct NearbyEntities {
     pub(super) rendered: BTreeMap<u16, Entity>,
-    revisions: BTreeMap<u16, u64>,
+    revisions: BTreeMap<u16, DrawnSpawn>,
     /// Which ordinary roots were prepared for a canonical carrier report.
     carrier_roots: BTreeSet<u16>,
     /// Each model read for this zone, by code and look; None where neither
@@ -274,7 +276,10 @@ pub(super) fn reconcile(
         Res<crate::options::OptionsState>,
         Option<Res<crate::loading::Loading>>,
     ),
-    hidden: Option<Res<crate::corpses::HiddenCorpses>>,
+    (hidden, own): (
+        Option<Res<crate::corpses::HiddenCorpses>>,
+        appearance::OwnBody,
+    ),
     time: Res<Time>,
     mut nearby_state: ResMut<NearbyEntities>,
     mut images: ResMut<Assets<Image>>,
@@ -344,7 +349,7 @@ pub(super) fn reconcile(
                 || nearby_state.carrier_roots.contains(id)
                     != state.world().carriers().latest(*id).is_some()
                 || nearby_state.revisions.get(id).copied()
-                    != state.world().spawn(*id).map(|spawn| spawn.revision)
+                    != state.world().spawn(*id).map(DrawnSpawn::of)
         })
         .collect();
     for id in replaced {
@@ -378,6 +383,16 @@ pub(super) fn reconcile(
     let luclin = *nearby_state
         .luclin
         .get_or_insert(options.options.luclin_models);
+    if let Ok(body) = own.single() {
+        appearance::refresh(
+            &mut commands,
+            state.world(),
+            body,
+            (&mut nearby_state, directory, luclin),
+            settings.0.installed_client,
+            (&mut meshes, &mut materials),
+        );
+    }
     let reveal = options
         .options
         .qol
@@ -444,6 +459,75 @@ pub(super) fn reconcile(
     nearby_state.settled = drawn == missing.len();
 }
 
+impl NearbyEntities {
+    /// Resolves the same installed appearance for local and nearby bodies. An outer None
+    /// means a background read is pending; a missing prepared model uses a marker.
+    fn resolve(
+        &mut self,
+        world: &eq_client_core::world::ClientWorld,
+        directory: &std::path::Path,
+        (race, gender, kind): (u32, u32, SpawnKind),
+        chosen: LuclinModels,
+        carrier: bool,
+    ) -> Option<(Option<character::PreparedCharacter>, u32)> {
+        let own = if carrier {
+            None
+        } else {
+            races::model(race, gender)
+        };
+        // The look changes only which model is drawn: the size, feet and name
+        // height below come from the race and size as for a classic model.
+        // Only a key the viewer never set reads the server's mask (R49-44 a).
+        let offered = player_models::offered(world.expansions());
+        let own_generation = player_models::generation((race, gender, kind), chosen, offered);
+        // A spawn whose own model the installation lacks is drawn as the
+        // program draws it (0x43c84b, read R49-37a): a Human of its gender,
+        // taken as race 1 for its size and feet unless its race is 216 or 472.
+        // A carrier keeps its marker, and a race that draws nothing still draws
+        // nothing. A race this client has no model name for yet keeps the
+        // marker: that gap is ours, not the installation's.
+        let unavailable =
+            own.is_some_and(|code| matches!(self.models.get(&(code, own_generation)), Some(None)));
+        let (model, race, generation) = if unavailable && !carrier && races::drawn(race) {
+            let (code, race) = races::stand_in(race, gender);
+            let generation = player_models::generation((race, gender, kind), chosen, offered);
+            (Some(code), race, generation)
+        } else {
+            (own, race, own_generation)
+        };
+        if let Some(code) = model
+            && !self.models.contains_key(&(code, generation))
+        {
+            if self.loading.is_none() {
+                let directory = directory.to_path_buf();
+                let zone = world.zone().to_owned();
+                let donors = self.donors.clone();
+
+                let mut job = super::background::Background::default();
+                job.start(world.session_id().unwrap_or_default(), move || {
+                    load_model(
+                        generation,
+                        || load_luclin_character(&directory, code, (race, gender), &donors),
+                        || {
+                            // Read once per model and zone: a failure draws the
+                            // Human stand-in for the rest of the zone, so it is
+                            // said once.
+                            load_installed_character(&directory, &zone, code, &donors).inspect_err(
+                                |error| warn!("Model {code} unavailable in {zone}: {error}"),
+                            )
+                        },
+                    )
+                });
+                self.loading = Some(((code, generation), job));
+            }
+            return None;
+        }
+        // Cache failures too, avoiding repeated reads for unsupported models.
+        let asset = model.and_then(|code| self.models.get(&(code, generation)).cloned().flatten());
+        Some((asset, race))
+    }
+}
+
 /// Draws one spawn near the player: its race's model, or a marker. The
 /// first time the zone shows a race, its model is read from the
 /// installation in the background and the spawn waits for it; says whether
@@ -459,68 +543,15 @@ fn draw(
 ) -> bool {
     let spawn = &state.world().spawns()[&id].state;
     let carrier = state.world().carriers().latest(id).is_some();
-    let own = if carrier {
-        None
-    } else {
-        races::model(spawn.race, spawn.gender)
-    };
-    // The look changes only which model is drawn: the size, feet and name
-    // height below come from the race and size as for a classic model.
-    // Only a key the viewer never set reads the server's mask (R49-44 a).
-    let offered = player_models::offered(state.world().expansions());
-    let own_generation =
-        player_models::generation((spawn.race, spawn.gender, spawn.kind), chosen, offered);
-    // A spawn whose own model the installation lacks is drawn as the
-    // program draws it (0x43c84b, read R49-37a): a Human of its gender,
-    // taken as race 1 for its size and feet unless its race is 216 or 472.
-    // A carrier keeps its marker, and a race that draws nothing still draws
-    // nothing. A race this client has no model name for yet keeps the
-    // marker: that gap is ours, not the installation's.
-    let unavailable = own
-        .is_some_and(|code| matches!(nearby_state.models.get(&(code, own_generation)), Some(None)));
-    let (model, race, generation) = if unavailable && !carrier && races::drawn(spawn.race) {
-        let (code, race) = races::stand_in(spawn.race, spawn.gender);
-        let generation =
-            player_models::generation((race, spawn.gender, spawn.kind), chosen, offered);
-        (Some(code), race, generation)
-    } else {
-        (own, spawn.race, own_generation)
-    };
-    if let Some(code) = model
-        && !nearby_state.models.contains_key(&(code, generation))
-    {
-        if nearby_state.loading.is_none() {
-            let directory = directory.to_path_buf();
-            let zone = state.world().zone().to_owned();
-            let donors = nearby_state.donors.clone();
-            let gender = spawn.gender;
-            let mut job = super::background::Background::default();
-            job.start(state.world().session_id().unwrap_or_default(), move || {
-                load_model(
-                    generation,
-                    || load_luclin_character(&directory, code, (race, gender), &donors),
-                    || {
-                        // Read once per model and zone: a failure draws the
-                        // Human stand-in for the rest of the zone, so it is
-                        // said once.
-                        load_installed_character(&directory, &zone, code, &donors).inspect_err(
-                            |error| warn!("Model {code} unavailable in {zone}: {error}"),
-                        )
-                    },
-                )
-            });
-            nearby_state.loading = Some(((code, generation), job));
-        }
+    let Some((asset, race)) = nearby_state.resolve(
+        state.world(),
+        directory,
+        (spawn.race, spawn.gender, spawn.kind),
+        chosen,
+        carrier,
+    ) else {
         return false;
-    }
-    // Cache failures too, avoiding repeated reads for unsupported models.
-    let asset = model.and_then(|code| {
-        nearby_state
-            .models
-            .get(&(code, generation))
-            .cloned()
-            .flatten()
-    });
+    };
     let corpse = matches!(spawn.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse);
     let position = Vec3::from_array(render_position(spawn.position));
     let entity = commands
@@ -623,7 +654,7 @@ fn draw(
     }
     nearby_state
         .revisions
-        .insert(id, state.world().spawns()[&id].revision);
+        .insert(id, DrawnSpawn::of(&state.world().spawns()[&id]));
     true
 }
 

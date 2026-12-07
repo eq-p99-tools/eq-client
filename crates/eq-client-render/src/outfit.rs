@@ -298,7 +298,7 @@ fn worn(
                         look.materials[slot.index()] = u32::from(estimate.material());
                     }
                 }
-                (player.race, look)
+                (world.player_form().map_or(player.race, |form| form.0), look)
             }),
             show_helm,
         ),
