@@ -1783,8 +1783,10 @@ impl ChatLook {
 }
 
 /// Display default for an editable chat kind when the installation supplies no color.
-pub(crate) fn user_color_fallback(kind: u8) -> [u8; 3] {
-    palette::rgb(255 + u16::from(kind)).unwrap_or([255; 3])
+pub(crate) fn user_color_fallback(kind: u16) -> [u8; 3] {
+    kind.checked_add(255)
+        .and_then(palette::rgb)
+        .unwrap_or([255; 3])
 }
 
 /// Titanium's fixed chat colors for the types used by consider summaries.
