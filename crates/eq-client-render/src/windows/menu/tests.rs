@@ -412,3 +412,69 @@ fn menu_opens_scripts_through_the_shared_toggle_and_dismisses() {
     assert!(!app.world().resource::<Menu>().open);
     assert!(app.world().resource::<Shown>().displayed(WindowId::Scripts));
 }
+
+/// The shipped corner menu exposes the same selector identities as the skin.
+#[test]
+fn selector_guild_and_combat_controls_follow_received_state_at_release() {
+    use crate::{
+        clicks::testing::{click, press, release},
+        online::{
+            OnlineState,
+            testing::{admit, news, player},
+        },
+        skinned::SkinId,
+    };
+    use eq_client_core::{WorldEvent, rules::Expansions};
+    let mut app = crate::testing::app();
+    app.add_systems(Startup, spawn).add_systems(
+        Update,
+        (super::super::stack::toggle, input, present).chain(),
+    );
+    let mut online = OnlineState::new(true);
+    crate::online::testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+    admit(&mut online, 11, player(7));
+    app.insert_resource(online);
+    app.update();
+    let control = |app: &mut App, id: &str| {
+        let world = app.world_mut();
+        world
+            .query::<(Entity, &SkinId)>()
+            .iter(world)
+            .find_map(|(entity, skin)| {
+                (skin.window == WindowId::Selector && skin.id == id).then_some(entity)
+            })
+            .unwrap()
+    };
+    let guild = control(&mut app, "SELW_GuildToggleButton");
+    let combat = control(&mut app, "SELW_CombatSkillsToggleButton");
+    app.world_mut().resource_mut::<Menu>().open = true;
+    click(&mut app, guild);
+    assert!(!app.world().resource::<Shown>().displayed(WindowId::Guild));
+    assert!(app.world().resource::<Menu>().open);
+    let mask = |app: &mut App, bits| {
+        news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::Expansions(Expansions(bits))],
+        )
+    };
+    mask(&mut app, 16);
+    press(&mut app, Some(guild));
+    mask(&mut app, 0);
+    release(&mut app, Some(guild));
+    assert!(!app.world().resource::<Shown>().displayed(WindowId::Guild));
+    assert!(app.world().resource::<Menu>().open);
+    mask(&mut app, 16);
+    click(&mut app, guild);
+    assert!(app.world().resource::<Shown>().displayed(WindowId::Guild));
+    assert!(!app.world().resource::<Menu>().open);
+    for expected in [true, false] {
+        app.world_mut().resource_mut::<Menu>().open = true;
+        click(&mut app, combat);
+        assert_eq!(
+            app.world()
+                .resource::<Shown>()
+                .displayed(WindowId::CombatAbilities),
+            expected
+        );
+    }
+}
