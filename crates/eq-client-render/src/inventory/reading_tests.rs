@@ -17,7 +17,11 @@ fn online(reading: bool) -> OnlineState {
         &mut online,
         [WorldEvent::Entered {
             capabilities: if reading {
-                vec![Capability::Reading, Capability::Inventory]
+                vec![
+                    Capability::Reading,
+                    Capability::Inventory,
+                    Capability::Meals,
+                ]
             } else {
                 Vec::new()
             },
@@ -48,9 +52,8 @@ fn click(online: &OnlineState, sender: &Outbox, shown: &mut Shown) {
         online,
         sender,
         shown,
-        &crate::skinned::Skinned::default(),
-        &mut crate::items::ItemState::default(),
         &mut InventoryState::default(),
+        |_| panic!("unexpected click effect"),
     );
 }
 
@@ -168,9 +171,8 @@ fn queued_readable_projection_and_stale_inventory_do_not_submit_reads() {
         &online,
         &sender,
         &mut Shown::default(),
-        &crate::skinned::Skinned::default(),
-        &mut crate::items::ItemState::default(),
         &mut state,
+        |_| panic!("unexpected click effect"),
     );
     assert!(rx.try_recv().is_err());
     assert_eq!(
@@ -296,9 +298,8 @@ fn a_poison_in_a_bag_falls_to_the_ordinary_item_use() {
         &online,
         &sender,
         &mut Shown::default(),
-        &crate::skinned::Skinned::default(),
-        &mut crate::items::ItemState::default(),
         &mut InventoryState::default(),
+        |_| panic!("unexpected click effect"),
     );
     assert!(
         !matches!(
@@ -310,4 +311,70 @@ fn a_poison_in_a_bag_falls_to_the_ordinary_item_use() {
         ),
         "a bag slot is not the program's item use"
     );
+}
+
+#[test]
+fn right_tap_does_nothing_during_a_non_song_cast() {
+    let mut source = online(true);
+    testing::news(
+        &mut source,
+        [WorldEvent::Spell(eq_client_core::SpellUpdate::Began {
+            caster_id: 9,
+            spell_id: 10,
+            duration_ms: 1000,
+        })],
+    );
+    assert!(source.world().casting().holds_actions());
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    click(&source, &Outbox::new(Some(tx)), &mut Shown::default());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn right_tap_routes_a_meal_and_click_effect_only_from_top_level_slots() {
+    use eq_client_core::inventory::{ClickEffect, ClickKind};
+    let mut source = online(true);
+    let mut item = crate::preview::items().remove(0);
+    item.slot = InventorySlot(23);
+    item.bag_slots = 0;
+    item.book = None;
+    item.rules.item_type = 14;
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    let sender = Outbox::new(Some(tx));
+    testing::inventory(&mut source, InventoryUpdate::Snapshot(vec![item.clone()]));
+    click(&source, &sender, &mut Shown::default());
+    assert!(matches!(
+        rx.try_recv().unwrap(),
+        ClientCommand::Food(Stamped {
+            stamp: Stamp { session_id: 7, .. },
+            command: FoodCommand::Consume {
+                slot: InventorySlot(23)
+            }
+        })
+    ));
+    assert!(rx.try_recv().is_err());
+    item.rules.item_type = 0;
+    item.activation.effect = Some(ClickEffect {
+        spell_id: 45,
+        kind: ClickKind::Click,
+        required_level: 1,
+        effect_level: 1,
+        cast_time_ms: 1000,
+        recast_delay_seconds: 0,
+        recast_type: 0,
+    });
+    for (slot, expected) in [(InventorySlot(23), true), (InventorySlot(251), false)] {
+        item.slot = slot;
+        testing::inventory(&mut source, InventoryUpdate::Snapshot(vec![item.clone()]));
+        let mut used = false;
+        right_click(
+            slot,
+            &source,
+            &sender,
+            &mut Shown::default(),
+            &mut InventoryState::default(),
+            |_| used = true,
+        );
+        assert_eq!(used, expected);
+    }
 }

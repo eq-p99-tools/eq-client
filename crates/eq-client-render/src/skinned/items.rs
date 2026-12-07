@@ -1,8 +1,7 @@
 //! The windows that hold items, drawn from the skin: the inventory's page of
 //! slots, purse and figure; each open bag; and the bank. A player slot is the
 //! inventory's own slot button, so a click moves an item, a shifted click
-//! splits a stack, a right click inspects it (or opens a bag) and an Alt
-//! right click uses it, as in the client's own inventory window. Corpse and
+//! moves a whole stack, and a right tap uses it while a hold inspects it, as in the client's own inventory window. Corpse and
 //! merchant cells retain their separate loot and catalog actions.
 use super::{Skinned, at, picture};
 use crate::{
@@ -28,7 +27,7 @@ pub(crate) struct SkinSlot {
 }
 
 /// One of the other player's trade slots (0 to 7), which shows what they
-/// put in; a right click inspects it.
+/// put in; holding the right button inspects it.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct TheirSlot(pub(crate) u8);
 

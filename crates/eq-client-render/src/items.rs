@@ -145,6 +145,14 @@ impl ItemState {
         self.status = "";
     }
 
+    pub(super) fn close_held(&mut self, id: u32) {
+        if self.selected() == Some(id) {
+            self.selected = None;
+            self.shown = None;
+            self.raise_on_present = false;
+        }
+    }
+
     fn retire(&mut self, id: u32, body: String) {
         self.retired
             .entry(id)

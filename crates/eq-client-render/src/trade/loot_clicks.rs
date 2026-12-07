@@ -17,13 +17,11 @@ struct Target {
 
 /// Right release belongs to this original control, admission, corpse and item.
 #[derive(Default)]
-pub(super) struct Press(Option<Target>);
+pub(super) struct Press(crate::inventory::right_button::Press<Target>);
 
 impl Press {
     pub(super) fn cancel_target(&mut self, entity: Entity) {
-        if self.0.is_some_and(|target| target.entity == entity) {
-            self.0 = None;
-        }
+        self.0.cancel_if(|target| target.entity == entity);
     }
 }
 
@@ -53,6 +51,8 @@ fn target(world: &ClientWorld, entity: Entity, action: Action) -> Option<Target>
 /// Reads the same hit-tested controls for ordinary and skinned loot windows.
 #[derive(SystemParam)]
 pub(crate) struct Buttons<'w, 's> {
+    items: Option<ResMut<'w, crate::items::ItemState>>,
+    keys: Option<Res<'w, ButtonInput<KeyCode>>>,
     mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
     controls: Query<
         'w,
@@ -67,13 +67,18 @@ pub(crate) struct Buttons<'w, 's> {
 }
 
 impl Buttons<'_, '_> {
-    pub(super) fn actions(&self, world: &ClientWorld, pressed: &mut Press) -> Vec<Action> {
+    pub(super) fn actions(
+        &mut self,
+        world: &ClientWorld,
+        pressed: &mut Press,
+        now: std::time::Instant,
+    ) -> Vec<Action> {
         let Some(mouse) = self.mouse.as_deref() else {
-            pressed.0 = None;
+            pressed.0.cancel_if(|_| true);
             return Vec::new();
         };
         if mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left) {
-            pressed.0 = None;
+            pressed.0.cancel_if(|_| true);
             return if mouse.just_pressed(MouseButton::Left) {
                 self.controls
                     .iter()
@@ -91,12 +96,14 @@ impl Buttons<'_, '_> {
                 Vec::new()
             };
         }
-        let press = mouse.just_pressed(MouseButton::Right);
-        if press {
-            // A script owns the pressed control even if the native pointer
-            // still hovers another cell. Query order must not choose its item.
-            let over = self
-                .controls
+        let hovered = if !mouse.just_pressed(MouseButton::Right) {
+            pressed
+                .0
+                .started()
+                .and_then(|start| self.controls.get(start.entity).ok())
+                .filter(|(_, _, i, _)| **i != Interaction::None)
+        } else {
+            self.controls
                 .iter()
                 .find(|(_, action, interaction, scripted)| {
                     matches!(action, Action::Take { .. })
@@ -108,32 +115,42 @@ impl Buttons<'_, '_> {
                         matches!(action, Action::Take { .. })
                             && **interaction == Interaction::Hovered
                     })
-                });
-            pressed.0 = over.and_then(|(entity, action, ..)| target(world, entity, *action));
-        }
-        if mouse.just_released(MouseButton::Right) {
-            return pressed
-                .0
-                .take()
-                .filter(|start| {
-                    self.controls
-                        .get(start.entity)
-                        .ok()
-                        .filter(|(_, _, interaction, _)| **interaction == Interaction::Hovered)
-                        .and_then(|(entity, action, ..)| target(world, entity, *action))
-                        .as_ref()
-                        == Some(start)
                 })
-                .map(|start| {
-                    vec![Action::Take {
-                        place: start.place,
-                        auto: true,
-                    }]
-                })
-                .unwrap_or_default();
-        }
-        if !mouse.pressed(MouseButton::Right) {
-            pressed.0 = None;
+        };
+        let over = hovered.and_then(|(entity, action, ..)| target(world, entity, *action));
+        use crate::inventory::right_button::Action as Right;
+        match pressed.0.action(mouse, now, over) {
+            Some(Right::Tap(start))
+                if !world.casting().holds_actions()
+                    && !self.keys.as_deref().is_some_and(|keys| {
+                        keys.any_pressed([
+                            KeyCode::ShiftLeft,
+                            KeyCode::ShiftRight,
+                            KeyCode::AltLeft,
+                            KeyCode::AltRight,
+                            KeyCode::ControlLeft,
+                            KeyCode::ControlRight,
+                        ])
+                    }) =>
+            {
+                return vec![Action::Take {
+                    place: start.place,
+                    auto: true,
+                }];
+            }
+            Some(Right::Inspect(start)) => {
+                if let Some(items) = self.items.as_deref_mut()
+                    && let Some(item) = world.loot().and_then(|loot| loot.items.get(&start.place))
+                {
+                    items.open_received(item.details.clone());
+                }
+            }
+            Some(Right::Close(start)) => {
+                if let Some(items) = self.items.as_deref_mut() {
+                    items.close_held(start.item);
+                }
+            }
+            _ => {}
         }
         Vec::new()
     }

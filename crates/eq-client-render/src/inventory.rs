@@ -8,6 +8,7 @@ mod interaction;
 mod layout;
 #[cfg(test)]
 mod reading_tests;
+pub(crate) mod right_button;
 
 pub(crate) use interaction::{Handed, SplitAction};
 
@@ -42,6 +43,7 @@ pub(super) struct InventoryState {
     actions: interaction::Actions,
     destruction: destruction::Destruction,
     ground_drop: ground_drop::State,
+    right_button: right_button::SlotPress,
     /// Refusals of the player's actions, on their way to the chat.
     refused: Vec<String>,
     /// What the player's actions said besides, such as a buff's fade, on
@@ -61,6 +63,11 @@ pub(super) struct View<'a> {
 }
 
 impl InventoryState {
+    pub(crate) fn cancel_right_press(&mut self, entity: Entity) {
+        self.right_button
+            .cancel_if(|target| target.entity == entity);
+    }
+
     /// Shows the offline preview's inventory, on the bank's tab if asked.
     pub(crate) fn preview(&mut self, bank: bool) {
         self.demo = true;
@@ -167,6 +174,7 @@ impl InventoryState {
     /// Forgets the window's state along with the inventory the world forgot.
     pub fn forget(&mut self) {
         self.cancel_actions();
+        self.right_button = right_button::Press::default();
         self.destruction = destruction::Destruction::default();
         self.ground_drop = ground_drop::State::default();
         self.demo_news.clear();
@@ -309,7 +317,7 @@ pub(super) fn spawn(commands: &mut Commands) {
 }
 
 /// What the inventory's mouse does, shown until a slot is hovered.
-const SLOT_HELP: &str = "Click a stack: quantity | Shift-click: whole stack | Ctrl-click: one | Right-click: inspect | Alt+right-click: use | Ctrl+right-click: link to chat";
+const SLOT_HELP: &str = "Click a stack: quantity | Shift-click: whole stack | Ctrl-click: one | Right-click: use | Hold right: inspect | Ctrl+right-click: client chat link";
 
 /// Says the inventory's refusals in the chat, where the official client
 /// says them; a skinned window has no line of its own for them.
@@ -353,11 +361,11 @@ fn put_away(
     }
 }
 
-/// Left-click chooses a stack quantity or moves through the cursor; right-click inspects.
+/// Left-click moves items. Right-tap uses an item and a hold inspects it.
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub(super) fn input(
     mut keys: ParamSet<(crate::keys::Keys, ResMut<super::keys::Typing>)>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    right: right_button::Buttons,
     mut online: ResMut<super::online::OnlineState>,
     sender: ResMut<crate::outbox::Outbox>,
     (mut shown, skinned, mut trade): (
@@ -370,10 +378,7 @@ pub(super) fn input(
         Res<crate::ViewerSettings>,
     ),
     tabs: crate::clicks::Clicks<TabButton>,
-    (slots, clicks): (
-        Query<(&Interaction, &SlotButton)>,
-        crate::clicks::Clicks<SlotButton>,
-    ),
+    clicks: crate::clicks::Clicks<SlotButton>,
     (store, split_buttons): (
         crate::clicks::Clicks<StoreCursor>,
         crate::clicks::Clicks<interaction::SplitAction>,
@@ -388,6 +393,7 @@ pub(super) fn input(
     let (alt, ctrl, shift, focused) = {
         let keys = keys.p0();
         if !keys.window_focused() {
+            state.right_button = right_button::Press::default();
             state.actions.auto_store = false;
             return;
         }
@@ -444,29 +450,32 @@ pub(super) fn input(
             state.tab = tab.0;
         }
     }
-    for (interaction, slot) in &slots {
-        if *interaction == Interaction::None {
-            continue;
-        }
-        if mouse.just_pressed(MouseButton::Right) {
-            if alt {
-                if focused {
-                    use_clicked(&mut state, slot.0, (&online, &sender), &spells, &settings);
-                }
-            } else if ctrl {
-                if let Some(chat) = chat.as_deref_mut() {
-                    match chat.compose_owned_link(slot.0, &online) {
-                        Ok(()) => keys.p1().composing = true,
-                        Err(reason) => chat.refuse(reason),
-                    }
-                }
-                return;
-            } else {
-                right_click(
-                    slot.0, &online, &sender, &mut shown, &skinned, &mut items, &mut state,
-                );
+    match right.action(&mut state.right_button, &online) {
+        Some(right_button::Action::Inspect(slot)) => {
+            if let Some(item) = online.world().inventory().items().get(&slot.slot) {
+                items.open_received(item.details.clone());
             }
         }
+        Some(right_button::Action::Close(id)) => items.close_held(id.item),
+        Some(right_button::Action::Tap(slot)) if ctrl && !shift && !alt => {
+            if let Some(chat) = chat.as_deref_mut() {
+                match chat.compose_owned_link(slot.slot, &online) {
+                    Ok(()) => keys.p1().composing = true,
+                    Err(reason) => chat.refuse(reason),
+                }
+            }
+        }
+        Some(right_button::Action::Tap(slot)) if focused && !alt && !ctrl && !shift => {
+            right_click(
+                slot.slot,
+                &online,
+                &sender,
+                &mut shown,
+                &mut state,
+                |state| use_clicked(state, slot.slot, (&online, &sender), &spells, &settings),
+            );
+        }
+        _ => {}
     }
     // A slot a hold picks up from is clicked when its quick press is let go
     // (`crate::clicks::Clicks`).
@@ -491,7 +500,7 @@ pub(super) fn input(
     }
 }
 
-/// Uses the item in a slot, as Alt+right-click does, on the target.
+/// Uses the item in a slot, on right-button release, on the target.
 fn use_clicked(
     state: &mut InventoryState,
     slot: InventorySlot,
@@ -518,22 +527,23 @@ fn use_clicked(
 }
 
 /// Right-clicking a carried item: with the skin's bag windows, a bag opens
-/// as in the official client; a book or note asks for its text, a poison
-/// goes on the weapon, food and drink are eaten or drunk, and anything else
-/// shows what it is.
+/// a book or note requests its text. Top-level items can activate their
+/// poison, meal or click effect.
 fn right_click(
     slot: InventorySlot,
     online: &super::online::OnlineState,
     sender: &crate::outbox::Outbox,
     shown: &mut super::windows::Shown,
-    skinned: &crate::skinned::Skinned,
-    items: &mut super::items::ItemState,
     state: &mut InventoryState,
+    click_effect: impl FnOnce(&mut InventoryState),
 ) {
     let Some(item) = online.world().inventory().items().get(&slot) else {
         return;
     };
-    if item.bag_slots > 0 && skinned.has(super::windows::WindowId::Inventory) {
+    if online.world().casting().holds_actions() || (8000..=8031).contains(&slot.0) {
+        return;
+    }
+    if item.bag_slots > 0 {
         crate::skinned::toggle_bag(shown, slot);
     } else if item.book.is_some() {
         // Outbox owns posting refusals and shows them in chat. A successful
@@ -550,12 +560,14 @@ fn right_click(
         let _ = sender.post(online.world(), |stamp| {
             eq_client_core::ClientCommand::Poison(stamp.on(PoisonCommand::Apply { slot }))
         });
-    } else if eq_client_core::food::Meal::of_item_type(item.rules.item_type).is_some() {
+    } else if (0..32).contains(&slot.0)
+        && eq_client_core::food::Meal::of_item_type(item.rules.item_type).is_some()
+    {
         let _ = sender.post(online.world(), |stamp| {
             eq_client_core::ClientCommand::Food(stamp.on(FoodCommand::Consume { slot }))
         });
-    } else {
-        items.open_received(item.details.clone());
+    } else if (0..32).contains(&slot.0) && item.activation.effect.is_some() {
+        click_effect(state);
     }
 }
 
@@ -756,11 +768,13 @@ pub(super) fn feedback(
             } else {
                 format!("{}: {value}", slot.0.label())
             };
-            if let Some(effect) = item.and_then(|item| item.activation.effect.as_ref()) {
+            if (0..32).contains(&slot.0.0)
+                && let Some(effect) = item.and_then(|item| item.activation.effect.as_ref())
+            {
                 use std::fmt::Write;
                 let _ = write!(
                     description,
-                    "\nAlt+right-click: use spell {} (level {})",
+                    "\nRight-click: use spell {} (level {})",
                     effect.spell_id, effect.required_level
                 );
             }

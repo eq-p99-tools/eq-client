@@ -485,3 +485,27 @@ fn no_drop_yes_retains_the_original_button_and_no_never_sends() {
         }
     }
 }
+
+#[test]
+fn holding_a_corpse_cell_shows_its_details_without_looting_on_release() {
+    let (mut app, rx, cells) = fixture(true, false);
+    let since = std::time::Instant::now();
+    app.insert_resource(crate::real_clock::TestNow(since));
+    right_press(&mut app, cells[1], false);
+    app.insert_resource(crate::real_clock::TestNow(
+        since + std::time::Duration::from_millis(751),
+    ));
+    app.update();
+    assert!(
+        app.world()
+            .resource::<crate::items::ItemState>()
+            .selected()
+            .is_some()
+    );
+    right_release(&mut app, Some(cells[1]));
+    assert_eq!(
+        app.world().resource::<crate::items::ItemState>().selected(),
+        None
+    );
+    assert!(rx.try_recv().is_err());
+}
