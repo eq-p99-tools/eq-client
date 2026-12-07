@@ -10,7 +10,7 @@ use bevy::{
     audio::{AudioSink, PlaybackMode, SpatialAudioSink, SpatialScale, Volume},
     prelude::*,
 };
-use eq_client_assets::sounds::{SoundBank, SoundError, SoundFormat, SoundNumbers};
+use eq_client_assets::sounds::{RaceSounds, SoundBank, SoundError, SoundFormat, SoundNumbers};
 use rodio::Source;
 use std::{
     collections::HashMap,
@@ -21,6 +21,7 @@ use std::{
 
 use super::background::Background;
 
+mod combat;
 pub(super) mod realism;
 use realism::{Realism, SpatialSound};
 
@@ -65,12 +66,13 @@ pub(super) struct Sounds {
     /// The installation, once its sounds are asked for.
     directory: Option<PathBuf>,
     /// The bank's opening, under way.
-    open: Background<Option<(SoundBank, SoundNumbers)>>,
+    open: Background<Option<(SoundBank, SoundNumbers, RaceSounds)>>,
     /// The bank, once open; None while opening, or when this client has no
     /// sound files checked or they could not be read.
     bank: Option<Arc<Mutex<SoundBank>>>,
     /// Each sound's file name by its number; empty until the bank is open.
     numbers: SoundNumbers,
+    combat: combat::CombatSounds,
     /// Each file asked for, by its lower-cased name.
     clips: HashMap<String, Clip>,
     /// The bytes of the files kept ready.
@@ -96,6 +98,7 @@ impl Default for Sounds {
             open: Background::default(),
             bank: None,
             numbers: SoundNumbers::default(),
+            combat: combat::CombatSounds::default(),
             clips: HashMap::new(),
             kept: 0,
             plays: 0,
@@ -135,8 +138,26 @@ struct Asked {
     name: String,
     /// Where in the world it sounds; None for on the listener.
     at: Option<Vec3>,
+    acoustics: Acoustics,
     /// When it was first looked at, in seconds since the app started.
     when: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Acoustics {
+    near: f32,
+    far: f32,
+    gain: f32,
+}
+
+impl Default for Acoustics {
+    fn default() -> Self {
+        Self {
+            near: FULL_VOLUME,
+            far: FARTHEST,
+            gain: 1.0,
+        }
+    }
 }
 
 impl Asked {
@@ -161,6 +182,10 @@ impl Sounds {
     /// world or, with None, on the listener. It plays as soon as its file is
     /// read, or not at all if that takes too long.
     pub(super) fn play(&mut self, name: &str, at: Option<Vec3>) {
+        self.play_at(name, at, Acoustics::default());
+    }
+
+    fn play_at(&mut self, name: &str, at: Option<Vec3>, acoustics: Acoustics) {
         let opening_mp3 = self.open.pending(Some(0)) && at.is_none() && is_mp3(name);
         if (self.bank.is_some() || opening_mp3)
             && self.volume > 0.0
@@ -171,6 +196,7 @@ impl Sounds {
             self.asked.push(Asked {
                 name: name.to_ascii_lowercase(),
                 at,
+                acoustics,
                 when: None,
             });
         }
@@ -311,6 +337,11 @@ pub(super) fn load(settings: Res<super::ViewerSettings>, mut sounds: ResMut<Soun
             return;
         };
         if let Some(files) = config.installed_client.sound_files() {
+            let titanium = match config.installed_client {
+                eq_client_assets::ui::InstalledClient::Titanium => true,
+                eq_client_assets::ui::InstalledClient::EqMac
+                | eq_client_assets::ui::InstalledClient::Rof2 => false,
+            };
             let path = directory.clone();
             sounds
                 .open
@@ -322,7 +353,15 @@ pub(super) fn load(settings: Res<super::ViewerSettings>, mut sounds: ResMut<Soun
                             warn!("sounds named by number are off: {error}");
                             SoundNumbers::default()
                         });
-                        Some((bank, numbers))
+                        let races = if titanium {
+                            RaceSounds::read(&path).unwrap_or_else(|error| {
+                                warn!("race-specific sounds unavailable: {error}");
+                                RaceSounds::default()
+                            })
+                        } else {
+                            RaceSounds::default()
+                        };
+                        Some((bank, numbers, races))
                     }
                     Err(error) => {
                         warn!("sounds are off: {error}");
@@ -332,10 +371,11 @@ pub(super) fn load(settings: Res<super::ViewerSettings>, mut sounds: ResMut<Soun
         }
         sounds.directory = Some(directory);
     }
-    if let Some(Some((bank, numbers))) = sounds.open.poll(Some(0)) {
+    if let Some(Some((bank, numbers, races))) = sounds.open.poll(Some(0)) {
         info!(files = bank.len(), numbered = numbers.len(), "Sound files");
         sounds.bank = Some(Arc::new(Mutex::new(bank)));
         sounds.numbers = numbers;
+        sounds.combat.races = races;
     }
 }
 
@@ -455,7 +495,7 @@ pub(super) fn update(
         }
         // A sound too far away, or with no listener to hear it, is not heard.
         if let Some(at) = asked.at
-            && ears.is_none_or(|ears| ears.distance(at) > FARTHEST)
+            && ears.is_none_or(|ears| ears.distance(at) > asked.acoustics.far)
         {
             continue;
         }
@@ -482,7 +522,7 @@ pub(super) fn update(
                         started_by: now + SILENT,
                         until: now + *seconds + SILENT,
                     },
-                    settings(asked.at.is_some(), sounds.volume),
+                    settings(asked.at.is_some(), sounds.volume, asked.acoustics),
                     Transform::from_translation(asked.at.unwrap_or_default()),
                 ));
                 if asked.at.is_none()
@@ -557,12 +597,12 @@ fn reap_voices(
 
 /// How a sound plays: once, gone when done, at the volume chosen, and placed
 /// in the world when it has a place.
-fn settings(spatial: bool, volume: f32) -> PlaybackSettings {
+fn settings(spatial: bool, volume: f32, acoustics: Acoustics) -> PlaybackSettings {
     PlaybackSettings {
         mode: PlaybackMode::Despawn,
-        volume: Volume::Linear(volume),
+        volume: Volume::Linear(volume * acoustics.gain),
         spatial,
-        spatial_scale: Some(SpatialScale::new(1.0 / FULL_VOLUME)),
+        spatial_scale: Some(SpatialScale::new(1.0 / acoustics.near)),
         ..PlaybackSettings::ONCE
     }
 }
@@ -586,7 +626,8 @@ impl Plugin for SoundsPlugin {
         )
         .add_systems(
             Update,
-            update
+            (update, combat::ambient::update)
+                .chain()
                 .after(crate::spell_effects::actor::update)
                 .before(crate::zone_audio::update)
                 .in_set(crate::Stage::Present),
