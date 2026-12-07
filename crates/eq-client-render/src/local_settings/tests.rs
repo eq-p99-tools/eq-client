@@ -386,3 +386,12 @@ fn a_script_or_a_typed_line_reaches_the_commands_locally() {
         Some((LocalSetting::ClearChat, ChatTab::All))
     );
 }
+
+#[test]
+fn titanium_defaults_fill_untouched_components_in_a_partial_usercolor_command() {
+    let mut app = app();
+    assert_eq!(run(&mut app, "/usercolor 35 x 77"), NO_LINES);
+    assert_eq!(options(&app).user_colors[35], Some([215, 77, 66]));
+    assert_eq!(run(&mut app, "/usercolor 35 reset"), NO_LINES);
+    assert_eq!(options(&app).user_colors[35], None);
+}

@@ -2500,17 +2500,20 @@ fn the_skinned_chat_takes_the_players_colour_for_a_kind_of_text() {
         look.color(&line(ChannelName::System, Some(15))),
         Color::srgb_u8(240, 240, 0),
     );
-    // A type without a configured or fixed colour takes its channel's.
-    for message_type in [290, 42] {
-        assert_eq!(
-            look.color(&line(ChannelName::Say, Some(message_type))),
-            Color::srgb_u8(1, 2, 3)
-        );
-        assert_eq!(
-            look.color(&line(ChannelName::System, Some(message_type))),
-            client(ChannelName::System)
-        );
-    }
+    assert_eq!(
+        look.color(&line(ChannelName::Say, Some(290))),
+        Color::srgb_u8(215, 154, 66)
+    );
+    // A type without a configurable or fixed color takes its channel's.
+    let message_type = 42;
+    assert_eq!(
+        look.color(&line(ChannelName::Say, Some(message_type))),
+        Color::srgb_u8(1, 2, 3)
+    );
+    assert_eq!(
+        look.color(&line(ChannelName::System, Some(message_type))),
+        client(ChannelName::System)
+    );
 }
 
 #[test]
@@ -3645,4 +3648,94 @@ fn typed_local_find_never_uses_the_gm_alias_or_sends_a_session_command() {
         Some(std::sync::mpsc::TryRecvError::Empty)
     );
     assert_eq!(online.world().target().selected, None);
+}
+
+#[test]
+fn titanium_defaults_draw_received_chat_types_and_restyle_when_an_override_is_set_or_reset() {
+    use eq_client_core::WorldUpdate;
+    let cases = [
+        (0x148, [255, 255, 255]),
+        (0x117, [255, 255, 255]),
+        (0x118, [255, 255, 255]),
+        (0x149, [255, 255, 255]),
+        (0x10e, [90, 90, 255]),
+        (0x122, [215, 154, 66]),
+        (0x123, [110, 143, 176]),
+    ];
+    for bare in [true, false] {
+        let (mut app, tx) = received_chat_app();
+        app.init_resource::<crate::profile_files::Profile>()
+            .init_resource::<crate::ViewerSettings>()
+            .add_systems(Update, look.before(refresh));
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = None;
+        app.world_mut()
+            .query::<&mut Content>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .bare = bare;
+        for (raw, _) in cases {
+            tx.send(WorldUpdate::ServerMessage {
+                string_id: 60001,
+                arguments: Vec::new(),
+                message_type: Some(raw),
+            })
+            .unwrap();
+        }
+        let drawn = |app: &mut App| {
+            column(app)
+                .into_iter()
+                .map(|id| app.world().get::<TextColor>(id).unwrap().0)
+                .collect::<Vec<_>>()
+        };
+        app.update();
+        assert_eq!(
+            drawn(&mut app),
+            cases.map(|(_, [r, g, b])| Color::srgb_u8(r, g, b))
+        );
+        // User_73 addresses raw 0x148. An intentional black is a valid override.
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .user_colors[73] = Some([0, 0, 0]);
+        app.update();
+        assert_eq!(drawn(&mut app)[0], Color::srgb_u8(0, 0, 0));
+        app.world_mut()
+            .resource_mut::<crate::options::OptionsState>()
+            .options
+            .user_colors[73] = None;
+        app.update();
+        assert_eq!(
+            drawn(&mut app),
+            cases.map(|(_, [r, g, b])| Color::srgb_u8(r, g, b))
+        );
+    }
+}
+
+#[test]
+fn titanium_defaults_match_settings_slot_numbers_channel_kinds_and_upper_bound() {
+    let look = ChatLook::default();
+    for kind in 1..=86 {
+        assert_eq!(
+            look.message_color(255 + u32::from(kind)),
+            Some(user_color_fallback(kind))
+        );
+    }
+    assert_eq!(user_color_fallback(5), [0, 128, 0]);
+    assert_eq!(look.message_color(0x155), Some([255, 155, 155]));
+    let customized = ChatLook {
+        colors: [(0x100, [12, 34, 56])].into(),
+        font: None,
+    };
+    assert_eq!(customized.message_color(0x156), Some([12, 34, 56]));
+    assert_eq!(customized.message_color(0xffff_ffff), None);
+    assert_eq!(
+        look.color(&ChatLine {
+            channel: ChannelName::Ooc,
+            ..system_line("Message")
+        }),
+        Color::srgb_u8(0, 128, 0)
+    );
 }

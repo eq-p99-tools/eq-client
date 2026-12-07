@@ -74,7 +74,7 @@ impl Binding {
             Self::Chat(kind) => {
                 let [r, g, b] = options.user_colors[usize::from(kind)]
                     .or_else(|| look.and_then(|l| l.message_color(255 + u32::from(kind))))
-                    .unwrap_or_else(|| crate::chat::user_color_fallback(kind));
+                    .unwrap_or_else(|| crate::chat::user_color_fallback(u16::from(kind)));
                 Srgba::rgb_u8(r, g, b)
             }
         }

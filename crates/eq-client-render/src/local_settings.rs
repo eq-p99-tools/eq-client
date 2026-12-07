@@ -450,7 +450,7 @@ fn user_color_lines(
             // A channel left as it was keeps the colour the kind shows now.
             let mut color = slot
                 .or_else(|| look.and_then(|look| look.message_color(u32::from(kind) + 255)))
-                .unwrap_or([255, 255, 255]);
+                .unwrap_or_else(|| crate::chat::user_color_fallback(kind));
             for (channel, value) in color.iter_mut().zip(rgb) {
                 if let Some(value) = value {
                     *channel = value;
