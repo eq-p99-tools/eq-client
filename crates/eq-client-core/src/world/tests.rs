@@ -53,6 +53,7 @@ use eq_network_game::vision::SightAnswer;
 use eq_network_game::zoning::ZoningAnswer;
 use eq_network_game::{stamp::Admitted, targets::TargetAnswer};
 mod inventory_moves;
+mod local_notices;
 mod trade_acceptance;
 use crate::{
     CampStatus, Coins, SpawnKind, SpellUpdate, WorldPosition, ZoneRejection,
@@ -7540,20 +7541,12 @@ fn titles_and_suffixes_change_the_spawn_and_the_players_own() {
 }
 
 #[test]
-fn new_titles_and_game_masters_notices_change_nothing_yet() {
+fn new_titles_and_unshown_game_master_events_are_still_counted() {
     use eq_network_game::gm::GmNotice;
     let mut world = admitted();
     let spawns = world.spawns().len();
     let events = [
         WorldEvent::NewTitles,
-        WorldEvent::Gm(GmNotice::Kicked {
-            name: "Example".into(),
-            gm_name: Some("Guide".into()),
-        }),
-        WorldEvent::Gm(GmNotice::Killed {
-            name: "Example".into(),
-            gm_name: None,
-        }),
         WorldEvent::Gm(GmNotice::BecameNpc { max_level: 50 }),
         WorldEvent::Gm(GmNotice::Petition(None)),
     ];
