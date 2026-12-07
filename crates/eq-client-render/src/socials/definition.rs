@@ -1,6 +1,8 @@
 //! Named social definitions and the supported five-line pause syntax.
 use std::{collections::BTreeMap, fmt::Write as _, time::Duration};
 
+mod editor;
+
 const HEADER: &str = "# eq-client socials v1";
 const IMPORT_HEADER: &str = "# eq-client socials v2";
 // Titanium's saved socials occupy ten pages of twelve records.
@@ -26,6 +28,7 @@ pub(crate) struct Definition {
     pub(super) lines: Vec<String>,
     /// An imported ID still resolves the matching native hotbutton index.
     imported: bool,
+    edited: bool,
     color: Option<u8>,
 }
 
@@ -47,6 +50,7 @@ impl Definition {
             name: name.into(),
             lines,
             imported: false,
+            edited: false,
             color: None,
         };
         social.program()?;
@@ -56,8 +60,8 @@ impl Definition {
     pub(super) fn program(&self) -> Result<Vec<Line>, String> {
         self.lines
             .iter()
-            .filter(|line| !self.imported || !line.is_empty())
-            .map(|line| Line::parse_input(line, self.imported))
+            .filter(|line| !(self.imported || self.edited) || !line.is_empty())
+            .map(|line| Line::parse_input(line, self.imported || self.edited))
             .collect()
     }
 }
@@ -161,6 +165,7 @@ impl Catalog {
                     name: record.name,
                     lines: Vec::from(record.lines),
                     imported: true,
+                    edited: false,
                     color: record.color,
                 },
             );
@@ -255,20 +260,16 @@ impl Catalog {
             serial,
             ..Self::default()
         };
+        let mut command_names = std::collections::BTreeSet::new();
         for row in lines {
             let (id_text, value) = row.split_once('\t').ok_or("Incomplete saved social")?;
-            let (native, id_text) = id_text
-                .strip_prefix("native:")
-                .map_or((false, id_text), |id| (true, id));
-            let (placed, id_text) = id_text
-                .strip_prefix("placed:")
-                .map_or((false, id_text), |id| (true, id));
+            let (kind, id_text) = id_text.split_once(':').unwrap_or(("", id_text));
             let id = id_text
                 .parse::<u32>()
                 .ok()
                 .filter(|id| (1..=serial).contains(id))
                 .ok_or("Invalid saved social ID")?;
-            let mut entry = if native {
+            let mut entry = if kind == "native" {
                 let (color, name, lines): (Option<u8>, String, Vec<String>) =
                     serde_json::from_str(value).map_err(|_| "Invalid imported social")?;
                 if !imports_allowed
@@ -283,25 +284,30 @@ impl Catalog {
                     lines,
                     slot: u8::try_from(id - 1).ok(),
                     imported: true,
+                    edited: false,
                     color,
                 }
-            } else if placed && imports_allowed {
+            } else if kind == "editor" && imports_allowed {
+                editor::read(value)?
+            } else if kind == "placed" && imports_allowed {
                 let (slot, color, name, lines): (u8, Option<u8>, String, Vec<String>) =
                     serde_json::from_str(value).map_err(|_| "Invalid placed social")?;
-                if slot >= 120 || catalog.named(&name).is_some() {
+                if slot >= 120 || !command_names.insert(name.to_ascii_lowercase()) {
                     return Err("Invalid saved social place".into());
                 }
                 let mut entry = Definition::new(&name, lines.into_iter())?;
                 entry.slot = Some(slot);
                 entry.color = color;
                 entry
-            } else {
+            } else if kind.is_empty() {
                 let mut fields = value.split('\t');
                 let name = fields.next().ok_or("A saved social has no name")?;
-                if catalog.named(name).is_some() {
+                if !command_names.insert(name.to_ascii_lowercase()) {
                     return Err("Duplicate social settings entry".into());
                 }
                 Definition::new(name, fields.map(str::to_owned))?
+            } else {
+                return Err("Unrecognized saved social entry".into());
             };
             if catalog.entries.len() >= MAX_SOCIALS || catalog.entries.contains_key(&id) {
                 return Err("Duplicate or excessive social settings entries".into());
@@ -331,7 +337,10 @@ impl Catalog {
 
     pub(super) fn text(&self) -> String {
         let header = if self.entries.iter().any(|(id, entry)| {
-            entry.imported || entry.color.is_some() || entry.slot.map(u32::from) != Some(id - 1)
+            entry.imported
+                || entry.edited
+                || entry.color.is_some()
+                || entry.slot.map(u32::from) != Some(id - 1)
         }) {
             IMPORT_HEADER
         } else {
@@ -346,11 +355,12 @@ impl Catalog {
                 continue;
             }
             if let Some(slot) = entry.slot
-                && (entry.color.is_some() || u32::from(slot) != id - 1)
+                && (entry.edited || entry.color.is_some() || u32::from(slot) != id - 1)
             {
                 let data = serde_json::to_string(&(slot, entry.color, &entry.name, &entry.lines))
                     .expect("social fields serialize to JSON");
-                let _ = writeln!(text, "placed:{id}\t{data}");
+                let kind = if entry.edited { "editor" } else { "placed" };
+                let _ = writeln!(text, "{kind}:{id}\t{data}");
             } else {
                 let _ = writeln!(text, "{id}\t{}\t{}", entry.name, entry.lines.join("\t"));
             }

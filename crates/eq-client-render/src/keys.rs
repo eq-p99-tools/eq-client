@@ -716,6 +716,8 @@ pub(crate) struct Typing {
     pub color_hex: bool,
     /// The bug report or feedback window's box owns text input.
     pub reporting: bool,
+    /// A social editor name or command has keyboard focus.
+    pub editing_social: bool,
     /// The spellbook's local search owns text input.
     pub spell_search: bool,
     /// The saved spell set name owns text input.
@@ -751,6 +753,7 @@ impl Typing {
             && !self.color_hex
             && !self.map_search
             && !self.reporting
+            && !self.editing_social
             && !self.spell_search
             && !self.spell_set_name
             && !self.rebinding
