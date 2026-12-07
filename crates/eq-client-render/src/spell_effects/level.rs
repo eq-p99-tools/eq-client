@@ -33,9 +33,21 @@ struct Appearance {
     ground: bool,
     received: Instant,
     running: Option<Running>,
+    report: super::EffectReport,
 }
 
 impl Appearance {
+    fn remove_mesh(&self, commands: &mut Commands) {
+        if let Some(mesh) = self.running.as_ref().and_then(|r| r.spray.drawn.as_ref()) {
+            commands.entity(mesh.entity).try_despawn();
+        }
+    }
+
+    fn decision(&mut self, state: &'static str) {
+        self.report
+            .record("level", self.actor.id, self.effect, state);
+    }
+
     fn visible(&self, world: &ClientWorld, filter: u16) -> bool {
         self.zone.as_ref() == world.zone()
             && self.actor.current(world)
@@ -59,7 +71,9 @@ impl LevelParticles {
         now: Instant,
     ) {
         let own = world.player().is_some_and(|p| p.spawn_id == spawn_id);
-        let Some(actor) = Actor::of(world, spawn_id, own) else {
+        let actor = Actor::of(world, spawn_id, own);
+        debug!(target: "eq_spawn_effect", phase = "lookup", kind = "level", spawn_id, found = actor.is_some(), rows = rows.len());
+        let Some(actor) = actor else {
             return;
         };
         for row in rows.iter().take(5) {
@@ -77,6 +91,7 @@ impl LevelParticles {
                 ground: row.ground.to_le_bytes()[0] != 0,
                 received: now,
                 running: None,
+                report: super::EffectReport::default(),
             });
         }
     }
@@ -220,6 +235,7 @@ pub(crate) fn update(
             .sum(),
     );
     effects.retain_mut(|effect| {
+        let mut state = "culled";
         let keep = (|| {
             if !supported
                 || rate == 0.0
@@ -229,8 +245,14 @@ pub(crate) fn update(
                 return None;
             }
             let Some(definitions) = catalog.as_ref() else {
+                state = if *finished {
+                    "catalog_unavailable"
+                } else {
+                    "waiting_catalog"
+                };
                 return (!*finished).then_some(());
             };
+            state = "missing_emitter";
             let (emitter, emission) = definitions.get(effect.effect)?;
             let running = effect.running.get_or_insert_with(|| {
                 Running::new(
@@ -240,6 +262,7 @@ pub(crate) fn update(
                 )
             });
             let elapsed = now.saturating_duration_since(effect.received).as_secs_f32();
+            state = "expired";
             if elapsed >= running.end + emitter.life {
                 return None;
             }
@@ -251,12 +274,19 @@ pub(crate) fn update(
                 // Admission, the camera and the render rig can become ready in
                 // different frames. Keep an unstarted stage only until its own
                 // birth deadline; it must never flash later on a fresh clock.
+                state = if model.is_none() {
+                    "waiting_model"
+                } else {
+                    "waiting_view"
+                };
                 return (elapsed < running.end && running.spray.drawn.is_none()).then_some(());
             };
             if effect.ground && terrain.is_none() && running.spray.floor.is_none() {
+                state = "waiting_terrain";
                 return (elapsed < running.end).then_some(());
             }
             let spray = &mut running.spray;
+            state = "missing_attachment_or_floor";
             let origin = placement(
                 spray,
                 effect.slot,
@@ -269,6 +299,7 @@ pub(crate) fn update(
             spray.particles.step(emitter, origin, dt, 0.0, &mut room);
             let births = running.window.births(elapsed, dt, running.emission, rate);
             spray.particles.burst(emitter, origin, births, &mut room);
+            state = "expired";
             if elapsed >= running.end && spray.particles.len() == 0 {
                 return None;
             }
@@ -280,17 +311,13 @@ pub(crate) fn update(
                 ((eye.right().into(), eye.up().into()), &character.layers),
                 (opacity, Some((eye.translation(), near * near))),
             );
+            state = super::trace::draw_decision(spray.drawn.as_ref(), spray.particles.len());
             Some(())
         })()
         .is_some();
-        if !keep
-            && let Some(entity) = effect
-                .running
-                .as_ref()
-                .and_then(|r| r.spray.drawn.as_ref())
-                .map(|d| d.entity)
-        {
-            commands.entity(entity).try_despawn();
+        effect.decision(state);
+        if !keep {
+            effect.remove_mesh(&mut commands);
         }
         keep
     });
