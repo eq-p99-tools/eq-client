@@ -732,15 +732,23 @@ fn a_refused_creation_shows_on_the_list_until_the_next_key() {
     let browse = "Select a character | Up/Down: browse | Enter: connect";
     assert_eq!(guidance(Some(&selection), "Connected"), browse);
     // Other news leaves the line alone.
-    selection.hear(&Notice::Connection {
-        link: eq_client_core::world::Link::Connected,
-        dead: false,
-    });
+    selection.hear(
+        &Notice::Connection {
+            link: eq_client_core::world::Link::Connected,
+            dead: false,
+        },
+        None,
+        std::time::Instant::now(),
+    );
     assert_eq!(guidance(Some(&selection), "Connected"), browse);
-    selection.hear(&Notice::CreationRefused {
-        name: "Newname".into(),
-        outcome: CreationOutcome::NameRefused,
-    });
+    selection.hear(
+        &Notice::CreationRefused {
+            name: "Newname".into(),
+            outcome: CreationOutcome::NameRefused,
+        },
+        None,
+        std::time::Instant::now(),
+    );
     let refused = crate::notices::creation_refusal("Newname", CreationOutcome::NameRefused);
     assert_eq!(guidance(Some(&selection), "Connected"), refused);
     state.selection = Some(selection);
@@ -782,4 +790,50 @@ fn a_refused_creation_shows_on_the_list_until_the_next_key() {
         .press(KeyCode::ArrowDown);
     app.update();
     assert_eq!(shown(&app), browse);
+}
+
+#[test]
+fn zone_unavailable_dialog_uses_the_refused_slot_localized_strings_and_native_deadlines() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let messages = crate::hud::messages::Messages::parse(
+        "EQST0002\n0\n1954 Ordinary\n6113 Hall\n5866 Tutorial\n",
+    );
+    for (zone, start, after_four) in [
+        (None, vec!["Ordinary"], Vec::new()),
+        (Some(33), vec!["Ordinary"], Vec::new()),
+        (Some(188), vec!["Tutorial", "Ordinary"], vec!["Tutorial"]),
+        (
+            Some(0x0003_00bd),
+            vec!["Tutorial", "Ordinary"],
+            vec!["Tutorial"],
+        ),
+        (Some(345), vec!["Hall"], vec!["Hall"]),
+    ] {
+        let mut selection = Selection::new(
+            7,
+            vec![listed(1, "Other", None), listed(4, "Entered", zone)],
+        );
+        selection.refused_entry(6, 4, Some(&messages), now);
+        selection.refused_entry(7, 2, Some(&messages), now);
+        assert_eq!(selection.chosen(), Some(1));
+        assert_eq!(selection.unavailable.len(), 0);
+        selection.refused_entry(7, 4, Some(&messages), now);
+        assert_eq!(selection.chosen(), Some(4));
+        assert!(!selection.entering());
+        let lines = |selection: &Selection| {
+            selection
+                .unavailable
+                .iter()
+                .map(|(s, _)| s.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&selection), start);
+        selection.expire_refusal(now + Duration::from_millis(3999));
+        assert_eq!(lines(&selection), start);
+        selection.expire_refusal(now + Duration::from_secs(4));
+        assert_eq!(lines(&selection), after_four);
+        selection.expire_refusal(now + Duration::from_secs(6));
+        assert_eq!(selection.unavailable.len(), 0);
+    }
 }

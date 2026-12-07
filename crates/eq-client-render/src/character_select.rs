@@ -11,6 +11,7 @@ pub(super) struct Selection {
     connection_id: u64,
     deletion: Option<eq_client_core::deletion::Rules>,
     held: bool,
+    unavailable: Vec<(String, std::time::Instant)>,
     entries: Vec<CharacterChoice>,
     selected: Option<u8>,
     submitted: bool,
@@ -29,6 +30,7 @@ impl Selection {
             connection_id: 0,
             deletion: None,
             held: false,
+            unavailable: Vec::new(),
             selected: entries.first().map(|entry| entry.slot),
             entries,
             submitted: false,
@@ -186,10 +188,55 @@ impl Selection {
     /// line, where the player looks: a refused character creation, in the
     /// status line's words, until the next key or click on the list or the
     /// world's next answer (inferred, 6.278).
-    pub(super) fn hear(&mut self, notice: &eq_client_core::world::Notice) {
+    pub(super) fn hear(
+        &mut self,
+        notice: &eq_client_core::world::Notice,
+        messages: Option<&crate::hud::messages::Messages>,
+        now: std::time::Instant,
+    ) {
+        if let eq_client_core::world::Notice::EntryRefused { selection_id, slot } = notice {
+            self.refused_entry(*selection_id, *slot, messages, now);
+        }
         if let eq_client_core::world::Notice::CreationRefused { name, outcome } = notice {
             self.message = crate::notices::creation_refusal(name, *outcome);
         }
+    }
+
+    /// The program shows installed strings in a timed character-select dialog.
+    /// Its type is a window code, so these lines have no in-world chat colour.
+    pub(super) fn refused_entry(
+        &mut self,
+        selection_id: u64,
+        slot: u8,
+        messages: Option<&crate::hud::messages::Messages>,
+        now: std::time::Instant,
+    ) {
+        let Some(entry) = self.entry(slot).filter(|_| self.id == selection_id) else {
+            return;
+        };
+        let zone = entry.zone_id.map(|id| id & 0xffff);
+        self.selected = Some(slot);
+        self.unavailable.clear();
+        let mut show = |id, seconds| {
+            if let Some(text) = messages.and_then(|messages| messages.argument_free(id)) {
+                self.unavailable.push((
+                    text.to_owned(),
+                    now + std::time::Duration::from_secs(seconds),
+                ));
+            }
+        };
+        if matches!(zone, Some(188 | 189)) {
+            show(5866, 6);
+        }
+        if zone == Some(345) {
+            show(6113, 6);
+        } else {
+            show(1954, 4);
+        }
+    }
+
+    fn expire_refusal(&mut self, now: std::time::Instant) {
+        self.unavailable.retain(|(_, until)| now < *until);
     }
 
     /// Asks once; a refused request leaves the choice available for another
@@ -309,9 +356,10 @@ pub(super) fn update(
         Res<crate::login::FrontEnd>,
         Res<crate::loading::Screen>,
     ),
-    (preview, messages): (
+    (preview, messages, clock): (
         Res<crate::select_preview::Preview>,
         Res<crate::hud::messages::Messages>,
+        crate::real_clock::RealClock,
     ),
     (mut options, settings): (
         ResMut<crate::options::OptionsState>,
@@ -365,6 +413,7 @@ pub(super) fn update(
     let blocked = online.deletion.blocked();
     let deletion_message = online.deletion.message();
     if let Some(selection) = online.selection.as_mut() {
+        selection.expire_refusal(clock.now());
         selection.held = blocked;
         if let Some(message) = deletion_message {
             selection.message = message;
@@ -478,6 +527,7 @@ pub(super) fn update(
             s.selected,
             s.submitted,
             &s.message,
+            &s.unavailable,
             s.creation,
             s.deletion,
             s.held,
@@ -507,6 +557,13 @@ pub(super) fn update(
     if online.selection.as_ref().is_none_or(Selection::entering) {
         crate::loading::cover(&mut commands, &screen, Root, Display::Flex, mode);
     } else {
+        if let Some(selection) = online
+            .selection
+            .as_ref()
+            .filter(|s| !s.unavailable.is_empty())
+        {
+            unavailable_dialog(&mut commands, selection);
+        }
         let line = character_line(online.selection.as_ref(), &messages);
         spawn(
             &mut commands,
@@ -751,6 +808,36 @@ fn spawn(
             theme::label(panel, guidance(Some(selection), status), Size::Label);
         });
     });
+}
+
+fn unavailable_dialog(commands: &mut Commands, selection: &Selection) {
+    commands
+        .spawn((
+            Root,
+            GlobalZIndex(super::windows::Layer::Tool.base() + 100),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                margin: UiRect::all(auto()),
+                width: px(440),
+                max_width: percent(95),
+                height: Val::Auto,
+                max_height: px(140),
+                padding: UiRect::all(px(16)),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(theme::TITLE_BAR),
+        ))
+        .with_children(|panel| {
+            for (line, _) in &selection.unavailable {
+                theme::label(panel, line, Size::Large);
+            }
+        });
 }
 
 /// A skin without the confirmation window still offers the same explicit

@@ -882,11 +882,22 @@ impl ClientWorld {
             WorldEvent::NameSuggestion { selection_id, request_id, name } => {
                 self.login.suggested(*selection_id, *request_id, name.clone());
             }
+            WorldEvent::ZoneUnavailable { restored_selection, .. } => {
+                if let Some((selection_id, slot)) = restored_selection {
+                    match self.generation {
+                        crate::GameDialect::Titanium => news.notices.push(Notice::EntryRefused {
+                            selection_id: *selection_id,
+                            slot: *slot,
+                        }),
+                        crate::GameDialect::EqMac | crate::GameDialect::Rof2 => (),
+                    }
+                }
+            }
             WorldEvent::Expansions(expansions) => self.rules.expansions_reported(*expansions),
 
             // Nothing here shows the world's other rules, its chat server,
-            // a zone it says is down, or the rest of the zone header. Nor
-            // does it apply charm or other server control, spin players. Berserk remains informational; raw stun durations
+            // or the rest of the zone header. Nor does it apply charm or other server
+            // control or spin players. Berserk remains informational; raw stun durations
             // are interpreted by the session's OwnStun. The target
             // the server sets and whom it targets, a quest's ding, a
             // sacrifice offer wait for their front ends too; until
@@ -907,7 +918,6 @@ impl ClientWorld {
             // Installed spell providers consume table facts before admission staging.
             unshown @ (WorldEvent::SpellTable(_)
             | WorldEvent::ChatServer(_)
-            | WorldEvent::ZoneUnavailable { .. }
             | WorldEvent::ServerTick(_)
             | WorldEvent::Stun(_)
             | WorldEvent::Controlled(_)
