@@ -118,7 +118,7 @@ fn self_to_other_melee_keeps_the_received_name_in_every_dialect() {
                 )]
             ),
             GameDialect::EqMac | GameDialect::Rof2 => {
-                assert_eq!(bystander, [] as [(Place, Said); 0])
+                assert_eq!(bystander, [] as [(Place, Said); 0]);
             }
         }
     }
