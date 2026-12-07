@@ -13,7 +13,7 @@ pub(crate) fn install(app: &mut App) {
 
 #[derive(Resource)]
 pub(crate) struct Shake {
-    epoch: Instant,
+    epoch: Option<Instant>,
     previous_tick: u128,
     remaining_ms: u128,
     intensity: f32,
@@ -23,7 +23,7 @@ pub(crate) struct Shake {
 impl Default for Shake {
     fn default() -> Self {
         Self {
-            epoch: Instant::now(),
+            epoch: None,
             previous_tick: 0,
             remaining_ms: 0,
             intensity: 0.,
@@ -46,9 +46,14 @@ impl Shake {
         }
         if duration.as_millis() > self.remaining_ms {
             self.remaining_ms = duration.as_millis();
-            self.previous_tick = now.saturating_duration_since(self.epoch).as_millis();
+            self.previous_tick = self.tick(now);
         }
         self.intensity = intensity;
+    }
+
+    fn tick(&mut self, now: Instant) -> u128 {
+        now.saturating_duration_since(*self.epoch.get_or_insert(now))
+            .as_millis()
     }
 
     // eqgame.exe 0x60f5eb, 0x56fcd8: each axis consumes its own 15-bit
@@ -68,7 +73,7 @@ impl Shake {
         // its elapsed milliseconds. Exact equality leaves the amplitude
         // register alone; overshoot clears it as well as the timer.
         let vector = [self.axis(), self.axis(), self.axis()];
-        let tick = now.saturating_duration_since(self.epoch).as_millis();
+        let tick = self.tick(now);
         let elapsed = tick.saturating_sub(self.previous_tick);
         self.previous_tick = tick;
         if elapsed > self.remaining_ms {
@@ -85,13 +90,14 @@ impl Shake {
 // neither input nor the next camera sample integrates the last offset.
 fn draw(
     mut shake: ResMut<Shake>,
+    clock: crate::real_clock::RealClock,
     mut cameras: Query<(&Transform, &mut GlobalTransform), With<OrbitCamera>>,
     mut restore: Local<bool>,
 ) {
     let Ok((base, mut view)) = cameras.single_mut() else {
         return;
     };
-    let offset = shake.offset(Instant::now());
+    let offset = shake.offset(clock.now());
     if offset.is_some() || *restore {
         *view = GlobalTransform::from(
             base.with_translation(base.translation + offset.unwrap_or_default()),

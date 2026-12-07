@@ -587,20 +587,13 @@ impl Panels<'_> {
         // Capture received facts here; action/draw systems apply the current
         // character's options after its profile has loaded for this frame.
         self.trade.killed(state.world(), &changes.kills, now);
-        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
-        {
-            shake.receive(duration, intensity, now);
-        }
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
         }
         if changes.attack_ended {
             self.combat.end_quietly();
         }
-        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
-        {
-            flights.receive(state.world(), flight, now);
-        }
+        self.visual_effects(changes, state.world(), now);
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
         }
@@ -689,6 +682,17 @@ impl Panels<'_> {
                     self.motion.refuse_move(state.world(), *created, reason);
                 }
             }
+        }
+    }
+
+    fn visual_effects(&mut self, changes: &Changes, world: &ClientWorld, now: std::time::Instant) {
+        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
+        {
+            shake.receive(duration, intensity, now);
+        }
+        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
+        {
+            flights.receive(world, flight, now);
         }
     }
 
