@@ -20,7 +20,7 @@ guild in the same known world. Location/status remain last-received values;
 the transfer does not refresh them. Membership changes, disband, removal of the
 player, world changes, character selection, terminal or unoffered connection
 loss, camping and other admissions discard roster evidence. Death retains it.
-There are no note edits, polling or refresh request.
+The **Show offline** control initially includes offline members. Clearing it hides them immediately. The filter and personal notes are saved for the viewing character on the current world.
 The current network API has no established Titanium roster-refresh operation;
 opening the window sends nothing. A session without guild roster capability
 reports that availability separately from a guilded session awaiting its list.
@@ -33,7 +33,7 @@ Unknown ranks remain readable but do not grant management authority. These
 controls do not remove oneself, remove a Guild Master or transfer leadership.
 The server remains responsible for its guild permission settings and acceptance.
 
-Every action asks Yes or No with the exact canonical member name and proposed
+Every rank or removal action asks Yes or No with the exact canonical member name and proposed
 change. No cancels without sending. The ticket binds the character, admission,
 guild, actor rank and received membership revision: replacement, removal/rejoin,
 rank changes, leaving the window or another admission withdraw stale intent.
@@ -48,6 +48,8 @@ Scripts click the same controls with `click button guild Member_Name`, where
 `Name` is the roster's exact character name, then `click button guild Remove`,
 `Promote` or `Demote` and the ordinary confirmation dialog's Yes or No. No
 script path bypasses member identity, rank, capability or stale-ticket checks.
+
+Select a member and click the public or personal note field to edit its text. Delete clears the line. Enter or Escape leaves the field. **Update public note** sends the selected member and text if you are an officer or guild leader. The public roster changes only when the server supplies a replacement list or note. **Save personal note** writes the viewing character’s private copy. An empty note clears it. Scripts use the same `PublicInput`, `UpdatePublicButton`, `PersonalInput`, `UpdatePersonalButton` and `ShowOfflineButton` controls.
 
 EQEmu supplies the full list on an ordinary fresh character login and guild
 join. Its initial-login marker is server lifecycle state, separate from the

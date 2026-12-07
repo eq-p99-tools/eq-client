@@ -35,6 +35,7 @@ use eq_client_core::{guild::GuildCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 pub(crate) mod management;
+pub(crate) mod notes;
 pub(crate) mod roster;
 
 /// How long the official client's invitation dialog waits: 10000 ms from
@@ -492,7 +493,8 @@ pub(crate) fn commands(
 /// The guild's state, without its systems.
 pub(crate) fn state(app: &mut App) {
     app.init_resource::<Invitations>()
-        .init_resource::<management::State>();
+        .init_resource::<management::State>()
+        .init_resource::<notes::State>();
 }
 
 /// Registers the guild: invitations, the chat's guild commands, and the roster
@@ -505,9 +507,14 @@ impl Plugin for GuildPlugin {
         app.add_systems(
             Update,
             (
-                (invitations, commands, management::input).in_set(crate::Slot::Answers),
+                (
+                    invitations,
+                    commands,
+                    (management::input, notes::update).chain(),
+                )
+                    .in_set(crate::Slot::Answers),
                 roster::window.in_set(crate::Slot::Frames),
-                (roster::fill, management::present).in_set(crate::Slot::Fill),
+                (roster::fill, management::present, notes::present).in_set(crate::Slot::Fill),
             ),
         );
     }

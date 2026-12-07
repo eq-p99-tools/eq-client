@@ -14,7 +14,7 @@ use eq_client_core::{guild::GuildCommand, stamp::Stamp};
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// These controls do not transfer the guild's leadership or remove oneself.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,18 +71,18 @@ pub(crate) struct Member {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Selection {
-    session: u64,
-    guild: u32,
+pub(super) struct Selection {
+    pub(super) session: u64,
+    pub(super) guild: u32,
     actor: String,
-    actor_rank: GuildRank,
+    pub(super) actor_rank: GuildRank,
     revision: u64,
-    member: String,
+    pub(super) member: String,
     rank: GuildRank,
 }
 
 impl Selection {
-    fn new(world: &ClientWorld, name: &str) -> Option<Self> {
+    pub(super) fn new(world: &ClientWorld, name: &str) -> Option<Self> {
         if !world.connected() {
             return None;
         }
@@ -102,7 +102,7 @@ impl Selection {
         })
     }
 
-    fn current(&self, world: &ClientWorld) -> bool {
+    pub(super) fn current(&self, world: &ClientWorld) -> bool {
         Self::new(world, &self.member).as_ref() == Some(self)
     }
 
@@ -129,7 +129,7 @@ struct Pending {
 
 #[derive(Resource, Default)]
 pub(crate) struct State {
-    selected: Option<Selection>,
+    pub(super) selected: Option<Selection>,
     asking: Option<Ticket>,
     pending: Option<Pending>,
     serial: u64,

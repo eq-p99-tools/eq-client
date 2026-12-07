@@ -98,7 +98,7 @@ fn row(world: &ClientWorld, member: &GuildMember) -> Row {
     ]
 }
 
-fn rows(world: &ClientWorld) -> Vec<Row> {
+fn rows(world: &ClientWorld, show_offline: bool) -> Vec<Row> {
     if !world.connected()
         || world
             .player()
@@ -116,6 +116,7 @@ fn rows(world: &ClientWorld) -> Vec<Row> {
     });
     members
         .into_iter()
+        .filter(|member| show_offline || member.zone_id.is_some())
         .map(|member| row(world, member))
         .collect()
 }
@@ -171,7 +172,7 @@ pub(crate) fn adapt(screen: &mut Screen) -> bool {
         x: 0.0,
         y: 24.0,
         width: (screen.area.width - 16.0).max(1.0),
-        height: (screen.area.height - 154.0).max(1.0),
+        height: (screen.area.height - 204.0).max(1.0),
     });
     let scale = ((screen.area.width - 48.0).max(1.0) / WIDTHS.iter().sum::<f32>()).min(1.0);
     list.columns = HEADINGS
@@ -191,6 +192,7 @@ pub(crate) fn adapt(screen: &mut Screen) -> bool {
 /// Dynamic labels shared by the authored and fallback frame.
 pub(crate) fn labels(parent: &mut ChildSpawnerCommands, width: f32, height: f32) {
     super::management::controls(parent, width, height);
+    super::notes::controls(parent, width, height);
     for (summary, y) in [(false, 24.0), (true, height - 24.0)] {
         let mut label = parent.spawn((
             theme::text("", Size::Small, theme::INK_BRIGHT),
@@ -261,7 +263,7 @@ pub(crate) fn window(
                 Node {
                     overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
-                    ..crate::skinned::at(8.0, 68.0, width - 16.0, height - 170.0)
+                    ..crate::skinned::at(8.0, 68.0, width - 16.0, height - 220.0)
                 },
                 BackgroundColor(theme::INSET),
             ));
@@ -287,12 +289,19 @@ fn cell(parent: &mut ChildSpawnerCommands, words: &str, width: f32, ink: Color) 
 pub(crate) fn fill(
     mut commands: Commands,
     online: Res<OnlineState>,
+    notes: Option<Res<super::notes::State>>,
     mut lists: Query<(Entity, &mut GuildRows, Option<&Children>)>,
     mut labels: Query<(&mut Text, Has<Heading>), Or<(With<Heading>, With<Summary>)>>,
 ) {
     let world = online.world();
-    let wanted = rows(world);
-    let (heading, summary) = words(world);
+    let wanted = rows(
+        world,
+        notes.as_ref().is_none_or(|notes| notes.show_offline()),
+    );
+    let (heading, mut summary) = words(world);
+    if let Some(status) = notes.as_ref().map(|n| n.status()).filter(|s| !s.is_empty()) {
+        status.clone_into(&mut summary);
+    }
     for (mut text, is_heading) in &mut labels {
         let wanted = if is_heading { &heading } else { &summary };
         if text.0 != *wanted {
