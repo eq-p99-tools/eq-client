@@ -927,7 +927,6 @@ impl ClientWorld {
             | WorldEvent::TargetOfTarget(_)
             | WorldEvent::SacrificeOffer(_)
             | WorldEvent::SkillReset(_)
-            | WorldEvent::Effect(_)
             | WorldEvent::Popup(_)
             | WorldEvent::VoiceMacro(_)
             | WorldEvent::InspectRequest { .. }
