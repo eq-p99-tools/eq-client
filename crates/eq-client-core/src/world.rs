@@ -808,6 +808,13 @@ impl ClientWorld {
             WorldEvent::Camp(status) => return self.camp_news(status, now),
             // A sound the server names, for the front end to play.
             WorldEvent::Effect(crate::effects::Effect::Sound(cue)) => news.sounds.push(cue.clone()),
+            shake @ WorldEvent::Effect(crate::effects::Effect::CameraShake { duration, intensity }) => {
+                match self.generation {
+                    crate::GameDialect::Titanium if self.in_world() => news.camera_shake = Some((*duration, *intensity)),
+                    crate::GameDialect::Titanium => news.ignored = true,
+                    crate::GameDialect::EqMac | crate::GameDialect::Rof2 => news.unshown = crate::gaps::variant_name(shake),
+                }
+            }
 
             // The worker sends this untagged update on the ordered zone stream.
             WorldEvent::Marquee(marquee) => {
@@ -877,7 +884,7 @@ impl ClientWorld {
             // one answers, an offer goes unanswered, as it did unread. A
             // skill's button ready again is not shown yet either, nor the
             // effects the server plays besides sound and flight: a spell's
-            // nimbus, particles and camera shake. The official client's
+            // nimbus and particles. The official client's
             // sound for a quest's ding is
             // not known, so it stays silent (inferred, item 6.273). A voice
             // macro waits for its front end.

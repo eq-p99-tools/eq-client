@@ -167,6 +167,8 @@ pub struct Changes {
     /// The sounds the server asks the player's client to play, in the order
     /// sent.
     pub sounds: Vec<crate::effects::Cue>,
+    /// Duration and intensity of a received Titanium camera shake.
+    pub camera_shake: Option<(std::time::Duration, f32)>,
     /// A timed banner received from the current admission.
     pub marquee: Option<crate::Marquee>,
     /// Received flight record, independent of combat outcomes and inventory.

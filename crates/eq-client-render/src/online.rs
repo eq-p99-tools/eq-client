@@ -549,6 +549,7 @@ pub(super) struct Panels<'w> {
     spell_sets: Option<ResMut<'w, super::spellbook::sets::Sets>>,
     sounds: ResMut<'w, super::sounds::Sounds>,
     marquee: Option<ResMut<'w, super::marquee::Banners>>,
+    shake: Option<ResMut<'w, crate::camera::shake::Shake>>,
     combat_text: Option<ResMut<'w, super::combat_text::CombatText>>,
     weather: Option<ResMut<'w, super::weather::Field>>,
     projectiles: Option<ResMut<'w, super::projectiles::Flights>>,
@@ -592,10 +593,7 @@ impl Panels<'_> {
         if changes.attack_ended {
             self.combat.end_quietly();
         }
-        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
-        {
-            flights.receive(state.world(), flight, now);
-        }
+        self.visual_effects(changes, state.world(), now);
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
         }
@@ -687,6 +685,17 @@ impl Panels<'_> {
         }
     }
 
+    fn visual_effects(&mut self, changes: &Changes, world: &ClientWorld, now: std::time::Instant) {
+        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
+        {
+            shake.receive(duration, intensity, now);
+        }
+        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
+        {
+            flights.receive(world, flight, now);
+        }
+    }
+
     /// The worker's local result for the player's move.
     fn moved(
         &mut self,
@@ -769,6 +778,9 @@ impl Panels<'_> {
         // already queued in this batch still play.
         if !matches!(reason, Reset::Died) {
             self.sounds.reset();
+            if let Some(shake) = self.shake.as_mut() {
+                shake.clear();
+            }
             if let Some(banners) = self.marquee.as_mut() {
                 banners.clear();
             }
