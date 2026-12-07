@@ -75,6 +75,8 @@ pub enum Command {
     ShortEffects,
     /// Toggles the guild management window.
     Guild,
+    /// Toggles the friends and ignore lists.
+    Friends,
     /// Toggles the player window.
     Player,
     /// Toggles the group window.
@@ -378,7 +380,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(164, false, 0x2f, 0),
     reserved(165, false, 0x17, 4),
     reserved(166, false, 0x14, 1),
-    reserved(167, false, 0x21, 4),
+    modified(Command::Friends, ScanKey::alt(0x21)),
     modified(Command::PetInfo, ScanKey::alt(0x3b)),
     modified(Command::Selector, ScanKey::alt(0x11)),
     reserved(173, false, 0x1e, 4),

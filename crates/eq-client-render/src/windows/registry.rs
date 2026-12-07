@@ -70,6 +70,8 @@ pub(crate) enum WindowId {
     Raid,
     /// The received guild roster, with no membership or rank controls.
     Guild,
+    /// The local Friends and Ignore lists.
+    Friends,
     /// The skin's Options window: the options the player sets, on its pages,
     /// and a page of the options only this client has.
     Options,
@@ -402,7 +404,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 48] = [
+    pub(crate) const ALL: [Self; 49] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -427,6 +429,7 @@ impl WindowId {
         Self::Group,
         Self::Raid,
         Self::Guild,
+        Self::Friends,
         Self::Options,
         Self::AdvancedDisplay,
         Self::LoadSkin,
@@ -488,6 +491,7 @@ impl WindowId {
             Self::Group => Some("GroupWindow"),
             Self::Raid => Some("RaidWindow"),
             Self::Guild => Some("GuildManagementWnd"),
+            Self::Friends => Some("FriendsWindow"),
             Self::Options => Some("OptionsWindow"),
             Self::AdvancedDisplay => Some("AdvancedDisplayOptionsWindow"),
             Self::Training => Some("TrainWindow"),
@@ -572,6 +576,7 @@ impl WindowId {
             Self::Group => "group",
             Self::Raid => "raid",
             Self::Guild => "guild",
+            Self::Friends => "friends",
             Self::Options => "options",
             Self::AdvancedDisplay => "advanced_display",
             Self::Training => "training",
@@ -797,6 +802,7 @@ impl WindowId {
                 keeps_show: true,
                 ..floating("RAID", Placement::TopLeft(100.0, 78.0), true, &[])
             },
+            Self::Friends => floating("FRIENDS", Placement::TopLeft(196.0, 50.0), true, &[]),
             Self::Guild => floating("GUILD", Placement::TopLeft(100.0, 80.0), true, &[]),
             // Where the skin places it; Alt+O opens and closes it, as in the
             // official client.

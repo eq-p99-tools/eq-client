@@ -481,7 +481,7 @@ impl ChatState {
             "composition_window": typing.composing.then_some(&owner_window),
             "owner_window": owner_window,
             "tell_recipient": self.groups.conversation(owner).map(|(peer, _)| peer),
-            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting
+            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting || typing.contacts
                 || typing.spell_search || typing.spell_search_claimed || typing.spell_set_name
                 || typing.rebinding || typing.editing_script || typing.creating_character,
         })
@@ -915,6 +915,11 @@ impl ChatState {
                     .map(move |(ordinal, link)| (id, ordinal, link))
             })
             .filter(|(_, _, link)| !link.body.is_empty() && !matches!(link.item_id, 0 | 0xfffff))
+    }
+
+    /// Start an unsent tell in the active chat edit field.
+    pub(crate) fn contact_draft(&mut self, command: &str, name: &str) {
+        self.draft.replace(&format!("{command} {name} "));
     }
 
     /// The line being typed, for tests outside the chat.
@@ -1513,6 +1518,7 @@ pub(super) fn input(
         || typing.counting
         || typing.map_search
         || typing.reporting
+        || typing.contacts
         || typing.spell_search_claimed
     {
         keyboard.clear();

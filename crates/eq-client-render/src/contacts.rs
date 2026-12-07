@@ -16,6 +16,8 @@
 //! from the 20-name defaults in its
 //! `eqclient.ini`, as it starts a new character (R8). The installation's
 //! files are only read.
+pub(crate) mod window;
+
 use crate::chat::{ChatState, Said, system_line};
 use crate::hud::messages::Messages;
 use crate::profile_files::Store;
@@ -342,6 +344,7 @@ pub(crate) struct ContactsPlugin;
 impl Plugin for ContactsPlugin {
     fn build(&self, app: &mut App) {
         state(app);
+        window::install(app);
         app.add_systems(
             Update,
             (answers, persist).chain().in_set(crate::Slot::Answers),

@@ -121,6 +121,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Confirmation => "EQUI_ConfirmationDialog.xml",
         WindowId::Note => "EQUI_NoteWindow.xml",
         WindowId::BugReport => "EQUI_BugReportWnd.xml",
+        WindowId::Friends => "EQUI_FriendsWnd.xml",
         WindowId::Feedback => "EQUI_FeedbackWnd.xml",
         WindowId::Book => "EQUI_BookWindow.xml",
         WindowId::Map => "EQUI_MapViewWnd.xml",
@@ -818,7 +819,11 @@ pub(crate) struct ScrolledView;
 pub(crate) const WORD_TAB_HEIGHT: f32 = 18.0;
 
 /// Windows whose tab boxes show every page, a tab for each.
-const TABBED: [WindowId; 2] = [WindowId::ActionsWindow, WindowId::Options];
+const TABBED: [WindowId; 3] = [
+    WindowId::ActionsWindow,
+    WindowId::Options,
+    WindowId::Friends,
+];
 
 /// A tab of a skinned window's tab box: the page it shows. Each tab box
 /// keeps its own choice, by the name the skin gives it; one on another's
@@ -1395,6 +1400,7 @@ fn behave(
         Does::Report(button @ crate::report_windows::ReportButton::Location) => {
             drawn.insert((Button, button, skin(), ZIndex(1)))
         }
+        Does::Contact(action) => drawn.insert((Button, action, skin())),
         Does::Report(button) => drawn.insert((Button, button, skin())),
         Does::TurnsPage(forward) => {
             drawn.insert((Button, super::reading::PageButton(forward), skin()))
@@ -1661,6 +1667,7 @@ fn caption(
         | Does::Tracks
         | Does::StopsTracking
         | Does::Answers(_)
+        | Does::Contact(_)
         | Does::Report(_)
         | Does::TurnsPage(_)
         | Does::Combines(_)
