@@ -35,6 +35,7 @@ mod groups;
 #[cfg(test)]
 mod input_tests;
 pub(super) mod links;
+mod palette;
 mod paste;
 mod recall;
 
@@ -1739,8 +1740,7 @@ fn compose(
     }
 }
 
-/// The chat's colours for its kinds of text, and its font, as the player
-/// set them in the official client: drawn in the skinned chat only.
+/// The player's chat color overrides and the font used by the skinned chat.
 #[derive(Resource, Default)]
 pub(super) struct ChatLook {
     /// Each kind of text's colour, by the kind's number
@@ -1753,11 +1753,18 @@ pub(super) struct ChatLook {
 impl ChatLook {
     /// The local colour for a server-supplied message type, where known.
     pub(super) fn message_color(&self, message_type: u32) -> Option<[u8; 3]> {
-        let kind = u16::try_from(message_type).ok()?;
-        self.colors
-            .get(&kind)
-            .copied()
-            .or_else(|| consider_rgb(kind))
+        let raw = u16::try_from(message_type).ok();
+        if let Some(&color) = raw.and_then(|raw| self.colors.get(&raw)) {
+            return Some(color);
+        }
+        if let Some(slot) = palette::user_type(message_type) {
+            return self
+                .colors
+                .get(&slot)
+                .copied()
+                .or_else(|| palette::rgb(slot));
+        }
+        raw.and_then(consider_rgb)
     }
 
     /// A line's colour comes from its type or, where that has no colour,
@@ -1768,7 +1775,7 @@ impl ChatLook {
             .and_then(|kind| self.message_color(kind))
             .or_else(|| {
                 eq_client_core::chat::color_kind(line.channel)
-                    .and_then(|kind| self.colors.get(&kind).copied())
+                    .and_then(|kind| self.message_color(u32::from(kind)))
             })
             .unwrap_or_else(|| channel_rgb(line.channel));
         Color::srgb_u8(red, green, blue)
@@ -1777,15 +1784,7 @@ impl ChatLook {
 
 /// Display default for an editable chat kind when the installation supplies no color.
 pub(crate) fn user_color_fallback(kind: u8) -> [u8; 3] {
-    use ChannelName::{
-        Auction, Broadcast, Emote, Group, Guild, Ooc, Raid, Say, Shout, Tell, TellEcho,
-    };
-    [
-        Say, Tell, Group, Guild, Ooc, Auction, Shout, Emote, Broadcast, TellEcho, Raid,
-    ]
-    .into_iter()
-    .find(|&channel| eq_client_core::chat::color_kind(channel) == Some(u16::from(kind) + 255))
-    .map_or([255; 3], channel_rgb)
+    palette::rgb(255 + u16::from(kind)).unwrap_or([255; 3])
 }
 
 /// Titanium's fixed chat colors for the types used by consider summaries.
@@ -2012,8 +2011,7 @@ pub(super) fn refresh(
         );
     }
     // Each group only lays out its active tab's lines.
-    // The skinned chat's lines take the player's colours and font, which
-    // can arrive after its first lines: those are drawn again.
+    // Color overrides and the skinned font may arrive after the first lines.
     let restyled = look.as_ref().is_some_and(Res::is_changed);
     // Lines drawn with their times, or without, are drawn again once the
     // player turns the times on or off.
@@ -2025,7 +2023,7 @@ pub(super) fn refresh(
             }
             continue;
         };
-        if restyled && content.bare {
+        if restyled {
             content.tab = None;
         }
         if content.times != times {
@@ -2069,7 +2067,7 @@ pub(super) fn refresh(
             &mut commands,
             (column, content.bare),
             children,
-            (&lines, look.as_deref().filter(|_| content.bare), times),
+            (&lines, look.as_deref(), times),
             (player, messages.as_deref()),
             &rendered,
         );
@@ -2109,10 +2107,14 @@ fn sync_lines(
         }
         _ => (),
     }
+    let size = look
+        .filter(|_| bare)
+        .and_then(|look| look.font)
+        .map_or(Size::Label, |font| super::skinned::font(Some(font)));
     // History ids only grow, so every line newer than the last one shown is new.
     commands.entity(column).with_children(|parent| {
         for arrival in lines.iter().filter(|arrival| arrival.id > newest) {
-            spawn_line(parent, arrival, (look, times), reading);
+            spawn_line(parent, arrival, (look, times, size), reading);
         }
     });
 }
@@ -2125,13 +2127,10 @@ fn sync_lines(
 fn spawn_line(
     parent: &mut ChildSpawnerCommands,
     &Arrival { id, at, line }: &Arrival,
-    (look, times): (Option<&ChatLook>, bool),
+    (look, times, size): (Option<&ChatLook>, bool, Size),
     (player, messages): (&str, Option<&crate::hud::messages::Messages>),
 ) {
     let color = look.map_or_else(|| ChatLook::default().color(line), |look| look.color(line));
-    let size = look
-        .and_then(|look| look.font)
-        .map_or(Size::Label, |font| super::skinned::font(Some(font)));
     let mut message = crate::logs::shown(line, player, messages);
     if times {
         stamp(&mut message, at);

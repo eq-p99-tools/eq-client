@@ -151,7 +151,7 @@ mod tests {
                         at: jiff::civil::date(1970, 1, 1).at(0, 0, 0, 0),
                         line: &line,
                     },
-                    (None, times),
+                    (None, times, crate::theme::Size::Label),
                     ("", None),
                 );
             });
