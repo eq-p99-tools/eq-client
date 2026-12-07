@@ -152,17 +152,7 @@ pub(super) fn pieces(
                 // other, checklist 6.464).
                 if let Some(image) = piece.as_ref().and_then(|piece| art.cut(piece)) {
                     let mut picture = window.spawn((image, node));
-                    if context.id == WindowId::Compass
-                        && let Some(strip) = crate::compass::Strip::for_id(id.as_deref())
-                    {
-                        picture.insert((strip, Visibility::Hidden));
-                    }
-                    if context.id == WindowId::Map {
-                        picture.insert(crate::map::Backdrop::Artwork);
-                    }
-                    if id.as_deref() == Some("A_AttackIndicatorAnim") {
-                        picture.insert((Shows::Attacking, Visibility::Hidden));
-                    }
+                    tag_picture(&mut picture, context.id, id.as_deref());
                 }
             }
             Element::SpellGem(gem) => spell_gem(window, art, gem, &inside),
@@ -239,6 +229,20 @@ pub(super) fn pieces(
             }
             Element::View(_) | Element::Other(_) => (),
         }
+    }
+}
+
+fn tag_picture(picture: &mut EntityCommands, owner: WindowId, id: Option<&str>) {
+    if owner == WindowId::Compass
+        && let Some(strip) = crate::compass::Strip::for_id(id)
+    {
+        picture.insert((strip, Visibility::Hidden));
+    }
+    if owner == WindowId::Map {
+        picture.insert(crate::map::Backdrop::Artwork);
+    }
+    if id == Some("A_AttackIndicatorAnim") {
+        picture.insert((Shows::Attacking, Visibility::Hidden));
     }
 }
 
