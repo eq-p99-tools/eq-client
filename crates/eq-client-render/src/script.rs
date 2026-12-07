@@ -478,6 +478,10 @@ impl Script {
         }
     }
 
+    pub(crate) fn social_click_owner(&self) -> std::sync::Arc<()> {
+        self.progress.identity.clone()
+    }
+
     /// Check this script's executor and its authority for this frame.
     pub(crate) fn social_dispatch(
         &self,
@@ -1931,8 +1935,20 @@ pub(super) fn drive(
             script.current = Some((Step::Press(script.held.clone()), now));
             return;
         }
+        let social_button = matches!(
+            script.current,
+            Some((Step::Click(ClickTarget::Button("actions-window", id))
+                | Step::ClickWith {target: ClickTarget::Button("actions-window",id), ..}, _))
+                if id.starts_with("ASP_SocialButton")
+        );
         script.release_step(&mut keys, &mut mouse);
         script.current = None;
+        if social_button {
+            // Deliver the release before another instruction retires this executor.
+            script.stepped_social =
+                matches!(script.mode, RunMode::PauseRequested | RunMode::OneStep);
+            return;
+        }
         if menu_entry {
             // The entry's release reaches its handler later this frame.
             // Dispatching another entry now would see the old open menu.

@@ -949,3 +949,39 @@ fn actions_window_alias_and_hotbar_click_their_own_menu_entries() {
         .is_err()
     );
 }
+
+#[test]
+fn named_social_slots_and_page_arrows_click_only_the_matching_actions_window_piece() {
+    use crate::{skinned::SkinId, windows::WindowId};
+    for (name, id) in [
+        ("Social_1", "ASP_SocialButton1"),
+        ("Social_12", "ASP_SocialButton12"),
+        ("Social_Left", "ASP_SocialPageLeftButton"),
+        ("Social_Right", "ASP_SocialPageRightButton"),
+    ] {
+        let line = format!(r#"click("button", "actions", "{name}")"#);
+        let steps = parse::parse(&line, Path::new("synthetic")).unwrap();
+        let (mut app, _, wanted, other) = fixture(steps);
+        for (entity, window) in [
+            (wanted, WindowId::ActionsWindow),
+            (other, WindowId::Actions),
+        ] {
+            app.world_mut().entity_mut(entity).insert(SkinId {
+                window,
+                id: id.to_owned(),
+            });
+        }
+        for ms in [0, 10, 260, 270, 300, 350] {
+            frame_at(&mut app, ms);
+        }
+        assert_eq!(app.world().resource::<Recorded>().left_clicks, [wanted]);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+    }
+    for name in ["Social_0", "Social_13", "Social_A"] {
+        let line = format!(r#"click("button", "actions", "{name}")"#);
+        assert!(parse::parse(&line, Path::new("synthetic")).is_err());
+    }
+}

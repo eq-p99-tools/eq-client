@@ -1368,6 +1368,21 @@ fn window_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["window", key] => ClickTarget::Toggle(window_key(key)?),
         ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
         ["done", key] => ClickTarget::Done(window_key(key)?),
+        ["button", "actions", id] if id.starts_with("Social_") => {
+            let name = match *id {
+                "Social_Left" => "ASP_SocialPageLeftButton",
+                "Social_Right" => "ASP_SocialPageRightButton",
+                _ => {
+                    let n = id["Social_".len()..]
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|n| (1..=12).contains(n))
+                        .ok_or("expected Social_1 through Social_12")?;
+                    screen_id(&format!("ASP_SocialButton{n}"))?
+                }
+            };
+            ClickTarget::Button("actions-window", name)
+        }
         ["button", key, id] => ClickTarget::Button(window_key(key)?, screen_id(id)?),
         ["minimize_box", key] => ClickTarget::TitleBox(window_key(key)?, false),
         ["scroll_up", key] => ClickTarget::Scroll(window_key(key)?, true),

@@ -281,7 +281,12 @@ pub(super) fn schedule(app: &mut App) {
                 .chain()
                 .in_set(Stage::Typing),
             (
-                crate::socials::prepare,
+                (
+                    crate::socials::prepare,
+                    crate::socials::page::turn,
+                    crate::socials::page::pickables,
+                )
+                    .chain(),
                 hud::hotbar::prepare,
                 hud::hotbar::page::input,
                 escape::route,
@@ -335,7 +340,8 @@ pub(super) fn schedule(app: &mut App) {
             (
                 hud::hotbar::update,
                 hud::hotbar::scripts::input,
-                crate::socials::update
+                (crate::socials::page::press, crate::socials::update)
+                    .chain()
                     .after(hud::actions)
                     .after(skinned::slash),
                 hud::hotbar::persist,
@@ -628,8 +634,10 @@ pub(super) fn liquid_and_movement()
 
 /// Registers the startup work of the overlays and the windows' shared systems.
 pub(super) fn install_overlays(app: &mut App) {
-    app.init_resource::<chat::TabDrag>()
-        .add_systems(Update, chat::paint_drag.in_set(Stage::Present));
+    app.init_resource::<chat::TabDrag>().add_systems(
+        Update,
+        (crate::socials::page::present, chat::paint_drag).in_set(Stage::Present),
+    );
     app.add_systems(Startup, tooltip::spawn);
     // Text spans need their shaped-run hit test before the click tracker,
     // just as controls need Bevy's focus and the script's pointer first.

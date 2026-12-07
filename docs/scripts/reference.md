@@ -431,6 +431,9 @@ The typed parser and normal client capability checks decide which commands and c
   or sending chat. A stale admission, empty slot or incomplete item metadata
   stops the script.
 
+- Open the Socials tab with `click("actions", "socials")`. On its visible page,
+  `click("button", "actions", "Social_1")` through `Social_12` press the
+  corresponding social. `Social_Left` and `Social_Right` press the page arrows.
 - `social("set Name | /command | /pause 10,/command")`, `social("bind 1 Name")`,
   `social("play Name")` and `social("cancel")` use the same social controls as
   chat, on any server. `social("list")`, `social("show Name")` and

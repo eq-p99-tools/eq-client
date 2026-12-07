@@ -832,6 +832,11 @@ hotbar page. Click the named button, press its hotbar key, or type
 or use `/social delete Greet`. Editing keeps the same hotbar bindings.
 Deleting leaves any existing bindings inactive.
 
+Open **Actions → Socials** to see twelve buttons on each of ten pages.
+The arrows wrap between pages 1 and 10. A click runs the named social. Hold
+the left button on its name and release over a hotbar slot to place a shortcut.
+Empty cells stay blank. The active skin supplies the button colors.
+
 Each character can save up to 120 socials. A social has one to five lines.
 Separate them with a pipe surrounded by
 spaces when you enter them in chat. A standalone `/pause 10` waits one second. On a combined line such
