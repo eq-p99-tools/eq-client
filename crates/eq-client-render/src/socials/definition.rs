@@ -2,6 +2,7 @@
 use std::{collections::BTreeMap, fmt::Write as _, time::Duration};
 
 const HEADER: &str = "# eq-client socials v1";
+const IMPORT_HEADER: &str = "# eq-client socials v2";
 // Titanium's saved socials occupy ten pages of twelve records.
 const MAX_SOCIALS: usize = 120;
 const MAX_LINES: usize = 5;
@@ -57,7 +58,7 @@ impl Definition {
         self.lines
             .iter()
             .filter(|line| self.imported.is_none() || !line.is_empty())
-            .map(|line| Line::parse(line))
+            .map(|line| Line::parse_input(line, self.imported.is_some()))
             .collect()
     }
 }
@@ -67,8 +68,18 @@ impl Line {
     /// steps, clamped to 1-600, and a command after its comma runs at once,
     /// before the wait (R45b).
     fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_input(text, false)
+    }
+
+    fn parse_input(text: &str, native: bool) -> Result<Self, String> {
         if text.len() > MAX_LINE_BYTES || text.chars().any(char::is_control) {
             return Err("A social line contains invalid text".into());
+        }
+        if native && !text.trim_start().starts_with('/') {
+            return Ok(Self {
+                command: Some(text.to_owned()),
+                pause: STEP,
+            });
         }
         let (name, rest) = command(text)?;
         if !name.eq_ignore_ascii_case("pause") {
@@ -214,9 +225,11 @@ impl Catalog {
     /// drop an entry. Tab separators are reserved by the command validation.
     pub(super) fn read(text: &str) -> Result<Self, String> {
         let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
-            return Err("Unrecognized social settings format".into());
-        }
+        let imports_allowed = match lines.next() {
+            Some(HEADER) => false,
+            Some(IMPORT_HEADER) => true,
+            _ => return Err("Unrecognized social settings format".into()),
+        };
         let serial: u32 = lines
             .next()
             .and_then(|line| line.strip_prefix("serial "))
@@ -239,7 +252,11 @@ impl Catalog {
             let entry = if native {
                 let (color, name, lines): (Option<u8>, String, Vec<String>) =
                     serde_json::from_str(value).map_err(|_| "Invalid imported social")?;
-                if id > 120 || name.is_empty() || !(1..=MAX_LINES).contains(&lines.len()) {
+                if !imports_allowed
+                    || id > 120
+                    || name.is_empty()
+                    || !(1..=MAX_LINES).contains(&lines.len())
+                {
                     return Err("Invalid imported social".into());
                 }
                 Definition {
@@ -264,7 +281,12 @@ impl Catalog {
     }
 
     pub(super) fn text(&self) -> String {
-        let mut text = format!("{HEADER}\nserial {}\n", self.serial);
+        let header = if self.entries.values().any(|entry| entry.imported.is_some()) {
+            IMPORT_HEADER
+        } else {
+            HEADER
+        };
+        let mut text = format!("{header}\nserial {}\n", self.serial);
         for (id, entry) in &self.entries {
             if let Some(imported) = entry.imported {
                 let data = serde_json::to_string(&(imported.color, &entry.name, &entry.lines))
@@ -473,6 +495,35 @@ mod tests {
             Err(HotButtonRefusal::Full)
         );
         assert_eq!(catalog.hot_button(&asked("rest", "/stand")), Ok(new));
+    }
+
+    #[test]
+    fn native_socials_keep_the_palette_and_plain_chat_through_local_edits() {
+        let record = eq_client_assets::ui::CharacterSocial {
+            slot: 12,
+            name: "Pull".into(),
+            color: Some(14),
+            lines: [
+                "Incoming!".into(),
+                String::new(),
+                "/assist".into(),
+                String::new(),
+                String::new(),
+            ],
+        };
+        let mut catalog = Catalog::from_native(vec![record]);
+        assert_eq!(
+            catalog.entries[&13].program().unwrap()[0]
+                .command
+                .as_deref(),
+            Some("Incoming!")
+        );
+        set(&mut catalog, "/social set Pull | /stand");
+        let loaded = Catalog::read(&catalog.text()).unwrap();
+        assert_eq!(loaded.imported_id(12), Some(13));
+        let entry = &loaded.entries[&13];
+        assert_eq!(entry.imported.unwrap().color, Some(14));
+        assert_eq!(entry.lines, ["/stand"]);
     }
 
     #[test]

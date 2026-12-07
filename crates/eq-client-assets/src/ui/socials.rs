@@ -52,7 +52,8 @@ pub(super) fn read(directory: &Path, character: &str, world: &str) -> Vec<Charac
                 name: name.to_owned(),
                 color: fields
                     .get(&format!("{prefix}color"))
-                    .and_then(|s| s.parse().ok()),
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .map(|index| index.to_le_bytes()[0]),
                 lines: std::array::from_fn(|i| {
                     fields
                         .get(&format!("{prefix}line{}", i + 1))
@@ -74,7 +75,7 @@ mod tests {
     fn native_socials_read_the_scoped_ansi_file_and_keep_five_line_positions() {
         let dir = std::env::temp_dir().join(format!("eq-social-input-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ini = b"[Socials]\r\nPage1Button1Name=First\r\npage2button1name=Caf\xe9!\r\nPage2Button1Line1=/say ready\r\nPage2Button1Line4=/say \x93yes\x94\r\nPage2Button1Color=7\r\nPage10Button12Name=Last\r\nPage11Button1Name=Outside\r\nPage1Button13Name=Outside\r\nPage1Button3Line1=/stop\r\nPage1Button4Name=*\r\n[Different]\r\nPage1Button2Name=Other\r\n";
+        let ini = b"[Socials]\r\nPage1Button1Name=First\r\npage2button1name=Caf\xe9!\r\nPage2Button1Line1=/say ready\r\nPage2Button1Line4=/say \x93yes\x94\r\nPage2Button1Color=7\r\nPage10Button12Name=Last\r\nPage10Button12Color=-1\r\nPage11Button1Name=Outside\r\nPage1Button13Name=Outside\r\nPage1Button3Line1=/stop\r\nPage1Button4Name=*\r\n[Different]\r\nPage1Button2Name=Other\r\n";
         std::fs::write(dir.join("Tester_One.ini"), ini).unwrap();
         std::fs::write(dir.join("UI_Tester_Two.ini"), ini).unwrap();
         let settings = InstalledClient::Titanium.settings(&dir);
@@ -85,6 +86,7 @@ mod tests {
         );
         assert_eq!(records[1].name, "Caf\u{e9}!");
         assert_eq!(records[1].color, Some(7));
+        assert_eq!(records[2].color, Some(255));
         assert_eq!(
             records[1].lines,
             ["/say ready", "", "", "/say \u{201c}yes\u{201d}", ""]
