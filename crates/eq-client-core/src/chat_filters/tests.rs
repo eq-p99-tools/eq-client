@@ -146,6 +146,7 @@ fn titanium_hides_attacks_that_miss_the_player_while_missed_me_is_hidden() {
             push: None,
         },
         own_id: 5,
+        own_pet: false,
         source: None,
         target: None,
     };

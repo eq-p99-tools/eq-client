@@ -127,6 +127,27 @@ pub fn record_line(kind: u8, spell_field: Option<u16>, zone_id: u16) -> Option<(
     Some(line)
 }
 
+/// Titanium's third-person hazard string and chat color (0x4a5c9f–0x4a63ce).
+#[must_use]
+pub const fn other_record_line(kind: u8, zone_id: u16) -> Option<(u32, u32)> {
+    let line = match kind {
+        0xf3 => 0x2379,
+        0xf4 => 0x165b,
+        0xf5 => 0x2f6c,
+        0xf6 => 0x2f6e,
+        0xf7 => 0x2f6a,
+        0xf8 => 0x2f68,
+        0xf9 => 0x2f66,
+        0xfa => 0x2f64,
+        0xfb if zone_id == 0xab => 0x2f61,
+        0xfb => 0x2f62,
+        0xfc => 0x2f57,
+        0xfd => 0x2f58,
+        _ => return None,
+    };
+    Some((line, if kind <= 0xfa { 0x149 } else { 0x117 }))
+}
+
 /// The program's type for a hazard this client reports: the record's
 /// type byte, as the session encodes it (read R49-3 b).
 #[must_use]

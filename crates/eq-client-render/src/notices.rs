@@ -538,6 +538,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             own_id,
             source,
             target,
+            ..
         } => messages
             .and_then(|messages| {
                 damage_text(
@@ -557,6 +558,16 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
                 )
             })
             .map_or_else(Vec::new, chat),
+        Notice::Stun(state) => messages.map_or_else(Vec::new, |messages| {
+            let id = match state {
+                eq_client_core::control::StunState::Stunned => 12479,
+                eq_client_core::control::StunState::Clear => 12498,
+            };
+            chat(messages.said(id, &[]))
+        }),
+        Notice::OtherHazard { line, target, .. } => messages.map_or_else(Vec::new, |messages| {
+            chat(messages.said(*line, &[display_name(target)]))
+        }),
         Notice::SpellImpact { line, .. } => {
             super::combat::spell_impact_text(line, messages).map_or_else(Vec::new, chat)
         }

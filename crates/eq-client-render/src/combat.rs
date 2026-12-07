@@ -667,7 +667,7 @@ pub(super) fn consideration_text(
     }
 }
 
-/// Titanium-style melee text for fights involving the player; None for other fights.
+/// Installed melee text for the participants, and for nearby Titanium bystanders.
 pub(super) fn damage_text(
     messages: &Messages,
     generation: eq_client_core::GameDialect,
@@ -695,7 +695,7 @@ pub(super) fn damage_text(
             _ => None,
         };
     }
-    if !own_attack && !own_defense {
+    if !own_attack && !own_defense && (!titanium || damage.kind >= SPELL_DAMAGE_KIND) {
         return None;
     }
     let (base, third) = verbs(damage.kind);

@@ -36,6 +36,7 @@ fn melee_notice(generation: eq_client_core::GameDialect, source_id: u16, target_
             push: None,
         },
         own_id: 7,
+        own_pet: false,
         source: Some("a_rat".into()),
         target: Some("a_rat".into()),
     }
@@ -106,10 +107,19 @@ fn self_to_other_melee_keeps_the_received_name_in_every_dialect() {
                 Said::official("LocalSubject localhit a rat amount33")
             )]
         );
-        assert_eq!(
-            wording(&melee_notice(generation, 8, 9), Some(&messages)),
-            [] as [(Place, Said); 0]
-        );
+        let bystander = wording(&melee_notice(generation, 8, 9), Some(&messages));
+        match generation {
+            GameDialect::Titanium => assert_eq!(
+                bystander,
+                [(
+                    Place::Chat,
+                    Said::official("A rat localhits a rat amount33")
+                )]
+            ),
+            GameDialect::EqMac | GameDialect::Rof2 => {
+                assert_eq!(bystander, [] as [(Place, Said); 0])
+            }
+        }
     }
 }
 

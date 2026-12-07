@@ -354,3 +354,94 @@ fn other_dialects_and_ordinary_melee_keep_their_existing_damage_notices() {
         [] as [Notice; 0]
     );
 }
+
+#[test]
+fn bystander_melee_uses_the_received_target_range_and_own_pet_filters() {
+    use crate::chat_filters::{ChatFilters, hidden_locally};
+    use eq_network_game::filters::{FilterCategory as Row, FilterMode};
+    let mut world = fixture();
+    let mut record = damage(6, 5, 3);
+    record.kind = 4;
+    record.spell_id = None;
+    let mut filters = ChatFilters::default();
+    for row in [
+        Row::OthersHits,
+        Row::OthersMisses,
+        Row::PetHits,
+        Row::PetMisses,
+    ] {
+        filters.set(row, FilterMode::Show);
+    }
+    for (owner, target, outcome, row, color) in [
+        (None, 5, DamageOutcome::Hit(3), Row::OthersHits, 0x117),
+        (Some(18), 5, DamageOutcome::Dodge, Row::OthersMisses, 0x118),
+        (Some(9), 5, DamageOutcome::Miss, Row::PetMisses, 0x148),
+        (Some(9), 5, DamageOutcome::Hit(3), Row::PetHits, 0x148),
+    ] {
+        world.zone.spawns.get_mut(&6).unwrap().state.pet_owner = owner;
+        record.target_id = target;
+        record.outcome = outcome;
+        let changes = receive(&mut world, record, &Catalog::default());
+        let [line] = changes.notices.as_slice() else {
+            panic!("expected one bystander line");
+        };
+        assert_eq!(line.message_type(), Some(color));
+        assert!(!hidden_locally(&filters, GameDialect::Titanium, line));
+        let mut hidden = filters;
+        hidden.set(row, FilterMode::Hide);
+        assert!(hidden_locally(&hidden, GameDialect::Titanium, line));
+        assert!(!hidden_locally(&hidden, GameDialect::EqMac, line));
+    }
+    world.player.as_mut().unwrap().position = position(0.0, 0.0, 0.0);
+    for (xyz, expected) in [
+        (position(50.0, 0.0, 25.0), 1),
+        (position(50.0, 0.0, 26.0), 0),
+    ] {
+        world.zone.spawns.get_mut(&5).unwrap().state.position = xyz;
+        assert_eq!(
+            receive(&mut world, record, &Catalog::default())
+                .notices
+                .len(),
+            expected
+        );
+    }
+    world.carry_as(GameDialect::EqMac);
+    world.zone.spawns.get_mut(&5).unwrap().state.position = WorldPosition::default();
+    assert_eq!(
+        receive(&mut world, record, &Catalog::default()).notices,
+        [] as [Notice; 0]
+    );
+}
+
+#[test]
+fn bystander_hazards_use_their_own_lines_and_only_heat_checks_damage_shields() {
+    use crate::chat_filters::{ChatFilters, hidden_locally};
+    use eq_network_game::filters::{FilterCategory, FilterMode};
+    let mut world = fixture();
+    let mut hidden = ChatFilters::default();
+    hidden.set(FilterCategory::DamageShields, FilterMode::Hide);
+    for (kind, id, color, hides) in [
+        (0xfa, 0x2f64, 0x149, true),
+        (0xfb, 0x2f62, 0x117, false),
+        (0xfc, 0x2f57, 0x117, false),
+        (0xfd, 0x2f58, 0x117, false),
+    ] {
+        let mut record = damage(0, 6, 1);
+        record.kind = kind;
+        let changes = receive(&mut world, record, &Catalog::default());
+        let [line] = changes.notices.as_slice() else {
+            panic!("expected hazard line");
+        };
+        assert_eq!(
+            line,
+            &Notice::OtherHazard {
+                kind,
+                line: id,
+                color,
+                target: "Caster".into()
+            }
+        );
+        assert_eq!(hidden_locally(&hidden, GameDialect::Titanium, line), hides);
+    }
+    assert_eq!(world.drowning_records(), 0);
+}

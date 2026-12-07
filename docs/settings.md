@@ -133,13 +133,16 @@ enters.
 lines, so it hides them only where the server honours that row (stock EQEmu
 sends some lines, such as creatures' shouts, without checking). On Titanium
 the original also hides some kinds itself, and so does this client for the
-lines it prints: with **Missed me** hidden, another's melee attack on you
-that does not land (a miss, block, parry, riposte, dodge, invulnerable or
-rune) is not shown, whatever the server sends. Which of those outcomes the
-original's test covers is inferred. Its other local tests cover lines this
-client does not print yet (stuns, other players' environmental damage,
-others' fights, others' spells), and apply when they are added. Mac-era
-servers hide nothing locally: that program is unread. The packet's
+lines it prints. Within 75 units of a fight’s target (sum of the absolute
+X, Y and Z distances), **Others’ hits** and **Others’ misses** control
+third-person melee. A miss includes blocks, parries, ripostes, dodges,
+invulnerability and rune absorption. Your own pet uses **Pet attacks** and
+**Pet misses**. **Missed me** covers attacks that miss you. **Stun** controls
+the stun and recovery lines without changing movement or the stun itself.
+**Damage shields** also hides nearby heat and cold hazard lines. Drowning,
+falling and trap lines remain visible. Critical and damage-over-time reports
+retain their separate server filters. Mac-era clients rely on the server’s
+filters. The packet's
 first word, an ini-only switch, is sent as 0, the original's default.
 
 Scripts read a row with `filter.<kind>` (`show`, `hide`, `mine` or `group`)

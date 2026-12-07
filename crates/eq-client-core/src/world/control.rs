@@ -108,17 +108,8 @@ impl Control {
         }
         let previous = self.stun_state();
         self.stun = Some((revision, state));
-        let id = match (previous, state) {
-            (Some(StunState::Stunned), StunState::Clear) => Some(12498),
-            (Some(StunState::Stunned), StunState::Stunned) | (_, StunState::Clear) => None,
-            (_, StunState::Stunned) => Some(12479),
-        };
-        if let Some(id) = id {
-            news.notices.push(Notice::ServerString {
-                id,
-                arguments: Vec::new(),
-                message_type: Some(340),
-            });
+        if previous != Some(state) && (previous.is_some() || state == StunState::Stunned) {
+            news.notices.push(Notice::Stun(state));
         }
     }
 }

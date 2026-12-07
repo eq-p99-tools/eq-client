@@ -353,7 +353,7 @@ fn still_if_corpse(state: &mut SpawnState) {
 }
 
 impl super::ClientWorld {
-    /// Damage the player dealt or took; only that is theirs to read.
+    /// Records damage and projects the chat visible to this player.
     pub(super) fn damage(
         &mut self,
         damage: &crate::combat::Damage,
@@ -387,12 +387,68 @@ impl super::ClientWorld {
                     generation: self.generation(),
                     damage: *damage,
                     own_id: player.spawn_id,
+                    own_pet: false,
                     source: self.zone.name(damage.source_id),
                     target: self.zone.name(damage.target_id),
                 });
             }
+            Some(player) if describes_spell_impacts => {
+                if let Some(notice) = self.bystander_damage(damage, player.spawn_id, now) {
+                    changes.notices.push(notice);
+                } else {
+                    changes.ignored = true;
+                }
+            }
             _ => changes.ignored = true,
         }
+    }
+
+    fn bystander_damage(
+        &self,
+        damage: &crate::combat::Damage,
+        own_id: u16,
+        now: Instant,
+    ) -> Option<Notice> {
+        let target = self.zone.spawns.get(&damage.target_id)?;
+        let position = target.carried(self.generation(), now);
+        if !super::spell_impact::within_impact_range(self.player.as_ref()?.position, position) {
+            return None;
+        }
+        let source = self.zone.spawns.get(&damage.source_id);
+        if damage.source_id != 0 && source.is_none() {
+            return None;
+        }
+        if let Some((line, color)) =
+            crate::environment::other_record_line(damage.kind, self.zone.doors.zone_id())
+        {
+            // The other-target buffer is printed only when the reported amount is nonzero.
+            return matches!(damage.outcome, crate::combat::DamageOutcome::Hit(amount) if amount > 0)
+                .then(|| Notice::OtherHazard {
+                    kind: damage.kind,
+                    line,
+                    color,
+                    target: target.state.name.clone(),
+                });
+        }
+        let source = source?;
+        if damage.kind >= crate::combat::SPELL_DAMAGE_KIND
+            || (damage.source_id == damage.target_id && target.state.kind == SpawnKind::Npc)
+        {
+            return None;
+        }
+        let own_pet = source.state.pet_owner == Some(own_id)
+            || self
+                .zone
+                .own_pet
+                .is_some_and(|pet| pet.spawn_id == damage.source_id);
+        Some(Notice::Damage {
+            generation: self.generation(),
+            damage: *damage,
+            own_id,
+            own_pet,
+            source: Some(source.state.name.clone()),
+            target: Some(target.state.name.clone()),
+        })
     }
 
     /// The line of an environmental record aimed at the player from
@@ -404,9 +460,7 @@ impl super::ClientWorld {
     /// its local HP a second time; this client keeps HP the server's, so it
     /// does not. A record whose source is the player keeps the combat line,
     /// where the program prints the type line too: inferred unreached, as
-    /// neither server sends the player such a record (6.491f). Other players'
-    /// records, and the Mac-era program's, whose lines are unread, keep
-    /// the combat line (recording checklist 6.491g).
+    /// neither server sends the player such a record (6.491f).
     fn environmental_record(&mut self, damage: &crate::combat::Damage) -> Option<(u32, u32)> {
         let player = self.player.as_ref()?.spawn_id;
         if !prints_hazard_lines(self.generation)
