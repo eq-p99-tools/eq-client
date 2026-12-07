@@ -113,3 +113,50 @@ fn other_generations_preserve_their_own_visibility_and_feedback() {
         assert!(world.player.as_ref().unwrap().appearance.sneaking);
     }
 }
+
+#[test]
+fn stealth_cancel_uses_the_own_sneak_state_at_receipt() {
+    use crate::combat::{Damage, DamageOutcome};
+    // On EQEmu a damaging swing broadcasts Sneak off before sending its cancel.
+    // A separate cancel can arrive while Sneak is still on. The hit itself
+    // is not a reason to clear Sneak, and another spawn cannot clear ours.
+    for (off_spawn, expected) in [(9, vec![12337]), (5, vec![12337, 12338])] {
+        let mut world = admitted();
+        world.carry_as(crate::GameDialect::Titanium);
+        game(&mut world, sneaking(9, true));
+        game(&mut world, sneaking(5, true));
+        game(&mut world, used(1));
+        result(&mut world, 346);
+        assert_eq!(game(&mut world, sneaking(off_spawn, false)).notices, []);
+        let damage = Damage {
+            target_id: 5,
+            source_id: 9,
+            kind: 1,
+            spell_id: None,
+            outcome: DamageOutcome::Hit(5),
+            push: None,
+        };
+        assert!(matches!(
+            game(&mut world, WorldEvent::Damage(damage))
+                .notices
+                .as_slice(),
+            [Notice::Damage { .. }]
+        ));
+        let notices = game(&mut world, WorldEvent::HideAndSneakEnded).notices;
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|id| Notice::ServerString {
+                id,
+                arguments: Vec::new(),
+                message_type: Some(273),
+            })
+            .collect();
+        assert_eq!(notices, expected);
+        assert!(!world.player().unwrap().appearance.sneaking);
+        assert_eq!(
+            world.spawn(5).unwrap().state.appearance.sneaking,
+            off_spawn != 5
+        );
+        assert_eq!(game(&mut world, WorldEvent::HideAndSneakEnded).notices, []);
+    }
+}
