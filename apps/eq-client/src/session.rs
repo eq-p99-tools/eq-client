@@ -1,5 +1,6 @@
 //! The sessions the graphical client runs, each on its own thread: what one
 //! logs in with, and the thread's ownership.
+mod effect_trace;
 mod machine;
 mod relay;
 
@@ -249,6 +250,7 @@ impl SessionWorker {
                         // A spell table is taken above.
                         ClientEvent::World(WorldEvent::SpellTable(_)) => None,
                         ClientEvent::World(event) => {
+                            effect_trace::decoded(protocol, &event);
                             observe_world(&event, settings.as_deref());
                             Some(WorldUpdate::Game(event))
                         }
@@ -278,6 +280,7 @@ impl SessionWorker {
                         // What the session dropped or could not read goes to
                         // the session's gap file.
                         ClientEvent::Gap(gap) => {
+                            effect_trace::gap(&gap);
                             crate::gaps::record(&*gap);
                             None
                         }
