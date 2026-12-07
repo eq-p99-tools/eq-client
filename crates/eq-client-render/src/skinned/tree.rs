@@ -152,17 +152,7 @@ pub(super) fn pieces(
                 // other, checklist 6.464).
                 if let Some(image) = piece.as_ref().and_then(|piece| art.cut(piece)) {
                     let mut picture = window.spawn((image, node));
-                    if context.id == WindowId::Compass
-                        && let Some(strip) = crate::compass::Strip::for_id(id.as_deref())
-                    {
-                        picture.insert((strip, Visibility::Hidden));
-                    }
-                    if context.id == WindowId::Map {
-                        picture.insert(crate::map::Backdrop::Artwork);
-                    }
-                    if id.as_deref() == Some("A_AttackIndicatorAnim") {
-                        picture.insert((Shows::Attacking, Visibility::Hidden));
-                    }
+                    tag_picture(&mut picture, context.id, id.as_deref());
                 }
             }
             Element::SpellGem(gem) => spell_gem(window, art, gem, &inside),
@@ -242,6 +232,20 @@ pub(super) fn pieces(
     }
 }
 
+fn tag_picture(picture: &mut EntityCommands, owner: WindowId, id: Option<&str>) {
+    if owner == WindowId::Compass
+        && let Some(strip) = crate::compass::Strip::for_id(id)
+    {
+        picture.insert((strip, Visibility::Hidden));
+    }
+    if owner == WindowId::Map {
+        picture.insert(crate::map::Backdrop::Artwork);
+    }
+    if id == Some("A_AttackIndicatorAnim") {
+        picture.insert((Shows::Attacking, Visibility::Hidden));
+    }
+}
+
 /// A box of text the client fills: the confirmation dialog's question,
 /// wrapped inside the box's frame, or the quantity window's number, which a
 /// click on the box lets the player type. Words longer than the box scroll
@@ -272,6 +276,7 @@ pub(super) fn text_box(
     if let Some(report) = report {
         boxed.insert((Button, report));
     }
+    let contact = crate::contacts::window::bind_field(&mut boxed, owner, text.id.as_deref());
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -346,6 +351,9 @@ pub(super) fn text_box(
                 }
                 _ if let Some(field) = social_field => {
                     words.insert(crate::socials::editor::Words(field));
+                }
+                _ if let Some(page) = contact => {
+                    words.insert(crate::contacts::window::Draft(page));
                 }
                 _ if let Some(crate::report_windows::ReportBox(report)) = report => {
                     words.insert(crate::report_windows::ReportWords(report));
@@ -1000,7 +1008,7 @@ pub(super) fn tab_cell(
     tab: SkinTab,
 ) {
     let mut cell = row.spawn((Button, tab.clone()));
-    if tab.window == WindowId::ActionsWindow && tab.depth == 0 {
+    if matches!(tab.window, WindowId::ActionsWindow | WindowId::Friends) && tab.depth == 0 {
         cell.insert(super::SkinId {
             window: tab.window,
             id: page.name.clone(),

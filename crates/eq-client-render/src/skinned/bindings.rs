@@ -137,6 +137,7 @@ pub(super) enum Does {
     Answers(bool),
     /// A button of the bug report or feedback window.
     Report(crate::report_windows::ReportButton),
+    Contact(crate::contacts::window::Action),
     /// Turns a book's pages forward (true) or back.
     TurnsPage(bool),
     /// Combines what the tradeskill container in this pack slot holds.
@@ -235,6 +236,9 @@ fn closing_button(id: &str, owner: WindowId) -> Option<Does> {
 fn window_button(id: &str, owner: WindowId) -> Option<Does> {
     if owner == WindowId::Inventory && id == "IW_Destroy" {
         return Some(Does::Destroys);
+    }
+    if owner == WindowId::Friends {
+        return crate::contacts::window::Action::named(id).map(Does::Contact);
     }
     crate::report_windows::ReportButton::of(id, owner).map(Does::Report)
 }
@@ -563,6 +567,7 @@ pub(super) fn selector_button(id: &str) -> Option<WindowId> {
     Some(match id {
         "SELW_ActionsToggleButton" => WindowId::ActionsWindow,
         "SELW_InventoryToggleButton" => WindowId::Inventory,
+        "SELW_FriendsToggleButton" => WindowId::Friends,
         "SELW_OptionsToggleButton" => WindowId::Options,
         "SELW_BuffToggleButton" => WindowId::Effects,
         "SELW_MapToggleButton" => WindowId::Map,

@@ -386,6 +386,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::PetInfo => Act::Toggle(WindowId::PetInfo),
         Command::Selector => Act::Toggle(WindowId::Selector),
         Command::ShortEffects => Act::Toggle(WindowId::ShortEffects),
+        Command::Friends => Act::Toggle(WindowId::Friends),
         Command::Guild => Act::Toggle(WindowId::Guild),
         Command::CombatAbilities => Act::Toggle(WindowId::CombatAbilities),
         Command::Hotbar => Act::Toggle(WindowId::Actions),
@@ -731,6 +732,8 @@ pub(crate) struct Typing {
     pub reporting: bool,
     /// A social editor name or command has keyboard focus.
     pub editing_social: bool,
+    /// The Friends window owns the keyboard.
+    pub contacts: bool,
     /// The spellbook's local search owns text input.
     pub spell_search: bool,
     /// The saved spell set name owns text input.
@@ -770,6 +773,7 @@ impl Typing {
             && !self.map_search
             && !self.reporting
             && !self.editing_social
+            && !self.contacts
             && !self.spell_search
             && !self.spell_set_name
             && !self.rebinding

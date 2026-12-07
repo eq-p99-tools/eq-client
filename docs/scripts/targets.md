@@ -94,6 +94,15 @@ merchant action.
   (100/30/25) and gold (100/90/30); floating combat text starts on.
 - `dropdown key_filter`: the options key-binding filter.
 - `dropdown bug_type`: the bug report window's category drop-down.
+- `window friends` toggles the Friends window. Titanium also has `press("ALT+F")`.
+  Use `click("button", "friends", id)` for its installed controls. The default
+  skin names the tabs `FW_FriendsPage` and `FW_IgnorePage`. Click `NameInput`
+  or `IgnoreNameInput`, type the name with `press(...)`, then press Enter or
+  click `AddButton` or `IgnoreAddButton`. Select a displayed row with
+  `FriendRow_1` or `IgnoreRow_1` (numbered from one). `WhoButton` looks up
+  one selected friend, or all friends when zero or multiple rows are selected.
+  `ContactButton` opens a tell draft to the first selected friend.
+  `DeleteButton` and `IgnoreDeleteButton` remove the selected names.
 - `report bug_text` or `report feedback_text`: the bug report or feedback window's text box, which then takes `press(...)` keys as a player's click does. The windows' buttons are `button bug-report ScreenID` (`LocationButton`, `DupButton`, `CrashButton`, `FlagsButton`, `TargetButton`, `CancelButton`, `SendButton`) and `button feedback FBKW_SendButton` or `FBKW_CancelButton`.
 - `choice number`: a dropdown choice counted from 1.
 - `chat_tab label`: a chat tab by its displayed label, ignoring case.
