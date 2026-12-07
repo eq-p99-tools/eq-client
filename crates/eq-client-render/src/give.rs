@@ -9,7 +9,7 @@
 //! the window (its Cancel button or Escape) takes everything back. The
 //! session decides what may be asked and moved; this module keeps the
 //! window with the world's exchange.
-use crate::inventory::Handed;
+use crate::inventory::{Handed, right_button::Action as Right};
 use crate::{
     online::OnlineState,
     outbox::{Outbox, Refusal},
@@ -274,14 +274,13 @@ pub(crate) fn inspect_theirs(
                 item.details.id,
             ))
         });
-    use crate::inventory::right_button::Action;
     match press.action(&mouse, clock.now(), over) {
-        Some(Action::Inspect((_, _, _, slot, _))) => {
+        Some(Right::Inspect((_, _, _, slot, _))) => {
             if let Some(item) = world.exchange().and_then(|x| x.theirs.get(&slot)) {
                 items.open_received(item.details.clone());
             }
         }
-        Some(Action::Close((_, _, _, _, id))) => items.close_held(id),
+        Some(Right::Close((_, _, _, _, id))) => items.close_held(id),
         _ => {}
     }
 }

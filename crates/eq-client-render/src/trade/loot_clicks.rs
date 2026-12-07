@@ -1,5 +1,6 @@
 //! Loot cells retain which button chose the destination until submission.
 use super::Action;
+use crate::inventory::right_button::Action as Right;
 use bevy::{ecs::system::SystemParam, prelude::*};
 use eq_client_core::{inventory::InventorySlot, world::ClientWorld};
 
@@ -96,13 +97,7 @@ impl Buttons<'_, '_> {
                 Vec::new()
             };
         }
-        let hovered = if !mouse.just_pressed(MouseButton::Right) {
-            pressed
-                .0
-                .started()
-                .and_then(|start| self.controls.get(start.entity).ok())
-                .filter(|(_, _, i, _)| **i != Interaction::None)
-        } else {
+        let hovered = if mouse.just_pressed(MouseButton::Right) {
             self.controls
                 .iter()
                 .find(|(_, action, interaction, scripted)| {
@@ -116,9 +111,14 @@ impl Buttons<'_, '_> {
                             && **interaction == Interaction::Hovered
                     })
                 })
+        } else {
+            pressed
+                .0
+                .started()
+                .and_then(|start| self.controls.get(start.entity).ok())
+                .filter(|(_, _, i, _)| **i != Interaction::None)
         };
         let over = hovered.and_then(|(entity, action, ..)| target(world, entity, *action));
-        use crate::inventory::right_button::Action as Right;
         match pressed.0.action(mouse, now, over) {
             Some(Right::Tap(start))
                 if !world.casting().holds_actions()

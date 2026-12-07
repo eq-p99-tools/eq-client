@@ -75,7 +75,7 @@ impl<T: Copy + Eq> Press<T> {
 
 pub(super) type SlotPress = Press<Target>;
 #[derive(SystemParam)]
-pub(super) struct Buttons<'w, 's> {
+pub(crate) struct Buttons<'w, 's> {
     clock: crate::real_clock::RealClock<'w>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     controls: Query<
@@ -97,12 +97,7 @@ impl Buttons<'_, '_> {
         online: &OnlineState,
     ) -> Option<Action<Target>> {
         let inventory = online.world().inventory();
-        let hovered = if !self.mouse.just_pressed(MouseButton::Right) {
-            press
-                .started()
-                .and_then(|start| self.controls.get(start.entity).ok())
-                .filter(|(_, i, ..)| **i != Interaction::None)
-        } else {
+        let hovered = if self.mouse.just_pressed(MouseButton::Right) {
             self.controls
                 .iter()
                 .find(|(_, i, _, scripted)| *scripted && **i == Interaction::Pressed)
@@ -111,6 +106,11 @@ impl Buttons<'_, '_> {
                         .iter()
                         .find(|(_, i, ..)| **i == Interaction::Hovered)
                 })
+        } else {
+            press
+                .started()
+                .and_then(|start| self.controls.get(start.entity).ok())
+                .filter(|(_, i, ..)| **i != Interaction::None)
         };
         let over = hovered.and_then(|(entity, _, slot, _)| {
             inventory.items().get(&slot.0).map(|item| Target {
