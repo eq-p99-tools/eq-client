@@ -157,6 +157,14 @@ Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of 
 
 Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the owner of the emitting model or equipped item. On Titanium, supported installed EQG models can start continuous effects and effects attached to the animation they draw. The latter start after their authored delay and stop starting particles at their deadline. Character settings take precedence over installed particle preferences.
 
+To trace Titanium spell and actor appearances, start the client with
+`RUST_LOG=info,eq_spawn_effect=debug`. The `decoded` phase identifies the
+application event delivered to the client. `network_gap` reports the network
+worker's rejected-record counts for those opcodes. Later phases show whether the
+world accepted the event, the renderer found its actor and installed definition,
+and the particle mesh became visible. A missing trace line alone cannot establish
+what the server sent.
+
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
 
 General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
