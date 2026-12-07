@@ -117,7 +117,7 @@ fn chunk(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
     None
 }
 
-/// Body-specific sound numbers in the installed Titanium RaceData table.
+/// Body-specific sound numbers in the installed Titanium `RaceData` table.
 #[derive(Debug, Default)]
 pub struct RaceSounds(HashMap<u32, [u32; 36]>);
 
