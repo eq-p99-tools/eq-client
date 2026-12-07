@@ -1002,7 +1002,7 @@ fn book_label(
         if entries.is_empty() {
             "No matching spells".into()
         } else {
-            format!("{} matches Â· Page {} / {}", entries.len(), page + 1, pages)
+            format!("{} matches · Page {} / {}", entries.len(), page + 1, pages)
         }
     } else if entries.is_empty() {
         "No scribed spells".into()

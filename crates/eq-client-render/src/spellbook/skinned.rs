@@ -302,7 +302,7 @@ pub(crate) fn present(
         let wanted = entry.map_or_else(String::new, |Entry { slot, spell }| {
             if searching {
                 return format!(
-                    "{} Â· Book slot {}\n{}",
+                    "{} · Book slot {}\n{}",
                     names.label(spell),
                     slot + 1,
                     names.details(spell)
