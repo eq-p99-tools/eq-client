@@ -159,9 +159,30 @@ fn inventory_toggle_tabs_and_local_inspection_work_without_a_network_sender() {
         .find(|(slot, _)| slot.0 == InventorySlot(251))
         .unwrap();
     *interaction = Interaction::Hovered;
+    let since = std::time::Instant::now();
+    app.insert_resource(crate::real_clock::TestNow(since));
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .press(MouseButton::Right);
+    app.update();
+    assert_eq!(
+        app.world().resource::<crate::items::ItemState>().selected(),
+        None
+    );
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+    app.insert_resource(crate::real_clock::TestNow(
+        since + crate::hud::hotbar::carry::HOLD,
+    ));
+    app.update();
+    assert_eq!(
+        app.world().resource::<crate::items::ItemState>().selected(),
+        None
+    );
+    app.insert_resource(crate::real_clock::TestNow(
+        since + std::time::Duration::from_millis(751),
+    ));
     app.update();
     assert_eq!(
         app.world()
@@ -172,6 +193,14 @@ fn inventory_toggle_tabs_and_local_inspection_work_without_a_network_sender() {
     let world = app.world_mut();
     let mut text = world.query_filtered::<&Text, With<super::super::items::ItemText>>();
     assert!(text.single(world).unwrap().0.contains("Preview rations"));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(MouseButton::Right);
+    app.update();
+    assert_eq!(
+        app.world().resource::<crate::items::ItemState>().selected(),
+        None
+    );
     // The world forgets the inventory, as when the player camps.
     *app.world_mut()
         .resource_mut::<super::super::online::OnlineState>() =
@@ -331,4 +360,60 @@ fn press_slot(app: &mut App, slot: i32) {
     app.world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .reset_all();
+}
+
+#[test]
+fn right_tapping_a_bag_waits_for_the_same_slot_and_ignores_modified_releases() {
+    use crate::windows::{Shown, WindowId};
+    let mut app = crate::testing::app();
+    app.add_systems(Update, input);
+    crate::online::testing::inventory(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        InventoryUpdate::Snapshot(crate::preview::items()),
+    );
+    let id = WindowId::Bag(22);
+    let bag = app
+        .world_mut()
+        .spawn((SlotButton(InventorySlot(22)), Interaction::Hovered))
+        .id();
+    let mut gesture = |modifier: Option<KeyCode>, release_over: bool, expected: bool| {
+        app.world_mut()
+            .resource_mut::<crate::keys::Typing>()
+            .composing = false;
+        if let Some(m) = modifier {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(m);
+        }
+        *app.world_mut().get_mut::<Interaction>(bag).unwrap() = Interaction::Hovered;
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+        assert!(!app.world().resource::<Shown>().is_open(id));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        if !release_over {
+            *app.world_mut().get_mut::<Interaction>(bag).unwrap() = Interaction::None;
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Right);
+        app.update();
+        assert_eq!(app.world().resource::<Shown>().is_open(id), expected);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        if let Some(m) = modifier {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(m);
+        }
+    };
+    gesture(Some(KeyCode::ShiftLeft), true, false);
+    gesture(Some(KeyCode::AltRight), true, false);
+    gesture(None, false, false);
+    gesture(Some(KeyCode::ControlLeft), true, false);
+    gesture(None, true, true);
 }

@@ -9,7 +9,7 @@
 //! the window (its Cancel button or Escape) takes everything back. The
 //! session decides what may be asked and moved; this module keeps the
 //! window with the world's exchange.
-use crate::inventory::Handed;
+use crate::inventory::{Handed, right_button::Action as Right};
 use crate::{
     online::OnlineState,
     outbox::{Outbox, Refusal},
@@ -242,27 +242,46 @@ fn no_room(messages: &crate::hud::messages::Messages, chat: &mut crate::chat::Ch
     ));
 }
 
-/// Shows what an item the other player put in is, on a right click, as the
-/// player's own items show.
+type OtherItem = (Entity, u64, u16, u8, u32);
+
+/// Holding the right button shows the other player's offered item.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn inspect_theirs(
     mouse: Res<ButtonInput<MouseButton>>,
     online: Res<OnlineState>,
-    slots: Query<(&Interaction, &crate::skinned::TheirSlot)>,
+    slots: Query<(Entity, &Interaction, &crate::skinned::TheirSlot)>,
     mut items: ResMut<crate::items::ItemState>,
+    mut press: Local<crate::inventory::right_button::Press<OtherItem>>,
+    clock: crate::real_clock::RealClock,
+    keys: crate::keys::Keys,
 ) {
-    if !mouse.just_pressed(MouseButton::Right) {
+    if !keys.window_focused() {
+        press.cancel_if(|_| true);
         return;
     }
-    let Some(exchange) = online.world().exchange() else {
-        return;
-    };
-    for (interaction, slot) in &slots {
-        if *interaction != Interaction::None
-            && let Some(item) = exchange.theirs.get(&slot.0)
-        {
-            items.open_received(item.details.clone());
+    let world = online.world();
+    let over = slots
+        .iter()
+        .find(|(_, over, _)| **over != Interaction::None)
+        .and_then(|(entity, _, slot)| {
+            let exchange = world.exchange()?;
+            let item = exchange.theirs.get(&slot.0)?;
+            Some((
+                entity,
+                world.session_id()?,
+                exchange.with,
+                slot.0,
+                item.details.id,
+            ))
+        });
+    match press.action(&mouse, clock.now(), over) {
+        Some(Right::Inspect((_, _, _, slot, _))) => {
+            if let Some(item) = world.exchange().and_then(|x| x.theirs.get(&slot)) {
+                items.open_received(item.details.clone());
+            }
         }
+        Some(Right::Close((_, _, _, _, id))) => items.close_held(id),
+        _ => {}
     }
 }
 

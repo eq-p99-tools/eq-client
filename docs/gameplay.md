@@ -419,9 +419,10 @@ presentation only, not item data sent to the server.
 - **Auto inventory** fills compatible stacks and then empty carried slots. It
   waits between requests and stops on manual intervention or an error.
 - Right-click a note or book to request its text where reading is offered;
-  the reading window opens when the server replies. Other items show their
-  received details. **Alt+right-click** requests a
-  click effect where available; a selected target is used, otherwise self.
+  the reading window opens when the server replies. A right-button tap on a
+  worn or top-level carried item uses its click effect where available, on the
+  selected target or yourself. Hold the right button over an item for more
+  than 750 ms to inspect it. Releasing over that slot closes the inspection.
 - Filled bags carry their contents. Equipment eligibility, bag capacity/size,
   quivers, dual-wield requirements and two-handed conflicts are checked.
 
@@ -510,7 +511,7 @@ Right-click a poison (item type 42) in a top-level slot, the cursor included, to
 - A click while one is going on or waiting for the server's answer is ignored, as the program ignores it.
 - The server decides whether it takes (class, weapon, level) and removes the poison either way. Its answer prints the program's line for success or failure.
 
-The lines come from your installation's `eqstr_us.txt`: the start, the refusals and the stop in the program's colour 0x111, and the answer in colour 0x10e. A poison inside a bag isn't applied by a right-click, because the program only uses top-level slots this way. Alt+right-click and hotkeys keep their ordinary item use.
+The lines come from your installation's `eqstr_us.txt`: the start, the refusals and the stop in the program's colour 0x111, and the answer in colour 0x10e. A poison inside a bag isn't applied by a right-click, because the program only uses top-level slots this way. Item hotkeys keep their ordinary item use.
 
 The program's wait is effect 234's total in ms, from your buffs (a type-4 record's taken away) and the AAs your class may use at your level, when that isn't 0; worn items don't count (read R49-1f, 6.493b). This client sums the same and tells the session, which then waits that long. Where it can't know the total (a buff whose spell your installation lacks, a formula or bard modifier it doesn't evaluate, an AA not yet described, or a spell that landed without a slot), the wait stays 10 s. A total below 0 never ends the wait, as in the program. The EQMac servers (Quarm, TAKP) take the same flow; that is inferred, because their program isn't read.
 
@@ -982,7 +983,7 @@ list gets none.
 
 ## Item links in chat
 
-On Titanium, Ctrl+right-click a displayed inventory item to insert a link into
+Our Titanium chat shortcut, Ctrl+right-click, inserts the displayed item into
 the chat draft. The selected item supplies the link metadata, including while
 an item move is pending. Items with incomplete or unsupported link metadata
 can still be linked by forwarding a received tag.

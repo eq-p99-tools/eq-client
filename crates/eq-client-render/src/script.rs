@@ -1509,6 +1509,11 @@ fn cancel_pointer_presses(
                     presses.cancel_target(target);
                 }
             } else if button == MouseButton::Right {
+                if let Some(mut inventory) =
+                    world.get_resource_mut::<crate::inventory::InventoryState>()
+                {
+                    inventory.cancel_right_press(target);
+                }
                 if let Some(mut trade) = world.get_resource_mut::<crate::trade::TradeState>() {
                     trade.cancel_loot_press(target);
                 }

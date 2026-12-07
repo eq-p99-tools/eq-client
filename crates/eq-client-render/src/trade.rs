@@ -526,7 +526,7 @@ pub(super) fn input(
     outbox: ResMut<crate::outbox::Outbox>,
     mut trade: ResMut<TradeState>,
     (mut chat, mut shown): (ResMut<super::chat::ChatState>, ResMut<windows::Shown>),
-    (buttons, loot_buttons): (crate::clicks::Clicks<Action>, loot_clicks::Buttons),
+    (buttons, mut loot_buttons): (crate::clicks::Clicks<Action>, loot_clicks::Buttons),
     escape: Res<super::escape::Escape>,
     (settings, messages, mut inventory, skinned): (
         Res<crate::ViewerSettings>,
@@ -623,7 +623,7 @@ pub(super) fn input(
         .filter(|action| !matches!(action, Action::Take { .. }))
         .copied()
         .collect();
-    clicked.extend(loot_buttons.actions(online.world(), &mut trade.loot_press));
+    clicked.extend(loot_buttons.actions(online.world(), &mut trade.loot_press, real.now()));
     match *escape {
         super::escape::Escape::Close(windows::WindowId::Loot) => clicked.push(Action::EndLoot),
         super::escape::Escape::Close(windows::WindowId::Merchant) => {

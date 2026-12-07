@@ -308,3 +308,7 @@ Explicit `http://` and `https://` URLs appear underlined and open the default
 system browser on release over the pressed link. Bare domains and other schemes
 stay plain text. Browser startup runs outside rendering; a launch failure appears
 in System chat. Item links keep their own inspection behavior.
+
+## Inventory mouse controls
+
+Tap and release the right mouse button over the same slot to open a bag, read a book or use a worn or top-level carried item. Hold it over the item for more than 750 ms to show its details. Release over the slot to close the display. Shift, Ctrl and Alt suppress item use. Ctrl+right-tap is the client shortcut for inserting an owned item link into chat.
