@@ -70,6 +70,8 @@ pub(crate) enum WindowId {
     Raid,
     /// The received guild roster, with no membership or rank controls.
     Guild,
+    /// The local Friends and Ignore lists.
+    Friends,
     /// The skin's Options window: the options the player sets, on its pages,
     /// and a page of the options only this client has.
     Options,
@@ -112,6 +114,8 @@ pub(crate) enum WindowId {
     BugReport,
     /// The skin's feedback window, which `/feedback` opens (read R49-23).
     Feedback,
+    /// Edits the social selected from the Actions window.
+    SocialEdit,
     /// The skin's book window: a book being read, two pages at a time.
     Book,
     /// The skin's container window for the world container open for the
@@ -119,6 +123,8 @@ pub(crate) enum WindowId {
     WorldContainer,
     /// The local map and known entities, available on every server.
     Map,
+    /// The compass showing the player’s current heading.
+    Compass,
     /// The corner EQ menu that opens the other windows.
     Selector,
     /// The character list.
@@ -402,7 +408,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 48] = [
+    pub(crate) const ALL: [Self; 51] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -427,6 +433,7 @@ impl WindowId {
         Self::Group,
         Self::Raid,
         Self::Guild,
+        Self::Friends,
         Self::Options,
         Self::AdvancedDisplay,
         Self::LoadSkin,
@@ -444,9 +451,11 @@ impl WindowId {
         Self::Note,
         Self::BugReport,
         Self::Feedback,
+        Self::SocialEdit,
         Self::Book,
         Self::WorldContainer,
         Self::Map,
+        Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
         Self::Scripts,
@@ -488,6 +497,7 @@ impl WindowId {
             Self::Group => Some("GroupWindow"),
             Self::Raid => Some("RaidWindow"),
             Self::Guild => Some("GuildManagementWnd"),
+            Self::Friends => Some("FriendsWindow"),
             Self::Options => Some("OptionsWindow"),
             Self::AdvancedDisplay => Some("AdvancedDisplayOptionsWindow"),
             Self::Training => Some("TrainWindow"),
@@ -502,7 +512,9 @@ impl WindowId {
             Self::Note => Some("NoteWindow"),
             Self::BugReport => Some("BugReportWindow"),
             Self::Feedback => Some("FeedbackWindow"),
+            Self::SocialEdit => Some("SocialEditWnd"),
             Self::Book => Some("BookWindow"),
+            Self::Compass => Some("CompassWindow"),
             Self::Map => Some("MapViewWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
@@ -572,6 +584,7 @@ impl WindowId {
             Self::Group => "group",
             Self::Raid => "raid",
             Self::Guild => "guild",
+            Self::Friends => "friends",
             Self::Options => "options",
             Self::AdvancedDisplay => "advanced_display",
             Self::Training => "training",
@@ -589,8 +602,10 @@ impl WindowId {
             Self::Note => "note",
             Self::BugReport => "bug-report",
             Self::Feedback => "feedback",
+            Self::SocialEdit => "social-edit",
             Self::Book => "book",
             Self::WorldContainer => "world-container",
+            Self::Compass => "compass",
             Self::Map => "map",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
@@ -797,6 +812,7 @@ impl WindowId {
                 keeps_show: true,
                 ..floating("RAID", Placement::TopLeft(100.0, 78.0), true, &[])
             },
+            Self::Friends => floating("FRIENDS", Placement::TopLeft(196.0, 50.0), true, &[]),
             Self::Guild => floating("GUILD", Placement::TopLeft(100.0, 80.0), true, &[]),
             // Where the skin places it; Alt+O opens and closes it, as in the
             // official client.
@@ -897,8 +913,16 @@ impl WindowId {
             // Where the skin places them (EQUI_BugReportWnd.xml,
             // EQUI_FeedbackWnd.xml); they open by their commands.
             Self::BugReport => floating("", Placement::TopLeft(70.0, 70.0), false, &[]),
+            Self::SocialEdit => floating("", Placement::TopLeft(200.0, 100.0), false, &[]),
             Self::Feedback => floating("", Placement::TopLeft(50.0, 50.0), false, &[]),
             Self::Book => floating("", Placement::TopLeft(120.0, 20.0), false, &[]),
+            // Its Show is kept like the other toggled HUD windows; its
+            // constructor's mask (eqgame.exe 0x5a3670) is still to be read.
+            Self::Compass => Description {
+                keeps_show: true,
+                closes_on_escape: false,
+                ..floating("COMPASS", Placement::TopLeft(0.0, 24.0), true, &["COMPASS"])
+            },
             // Where the skin places it (EQUI_MapViewWnd.xml).
             // Its Show is kept; it starts hidden (mask 0xfffffdff).
             Self::Map => Description {

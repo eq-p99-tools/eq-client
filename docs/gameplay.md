@@ -837,6 +837,14 @@ The arrows wrap between pages 1 and 10. A click runs the named social. Hold
 the left button on its name and release over a hotbar slot to place a shortcut.
 Empty cells stay blank. The active skin supplies the button colors.
 
+Right-click a populated or empty Actions social button to edit that slot.
+Click the name or one of the five command fields to type. Clicking a color
+changes the name preview. **Clear** empties the six text fields and keeps
+the selected color. **Accept** saves the slot and closes the editor. Accepting
+a blank name deletes the slot. Closing the editor discards unsaved changes.
+Renaming keeps existing hotbar shortcuts. A newly created social receives
+its own binding ID, even when it occupies a previously deleted slot.
+
 Each character can save up to 120 socials. A social has one to five lines.
 Separate them with a pipe surrounded by
 spaces when you enter them in chat. A standalone `/pause 10` waits one second. On a combined line such

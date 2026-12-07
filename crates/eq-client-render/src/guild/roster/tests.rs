@@ -55,13 +55,20 @@ fn list(online: &mut OnlineState) {
 #[test]
 fn deterministic_roster_snapshot_keeps_unknowns_and_received_offline_distinct() {
     let mut online = online();
-    assert_eq!(rows(online.world()), Vec::<Row>::new());
+    assert_eq!(rows(online.world(), true), Vec::<Row>::new());
     assert_eq!(
         words(online.world()).1,
         "Waiting for the server's member list."
     );
     list(&mut online);
-    let snapshot = rows(online.world())
+    assert_eq!(
+        rows(online.world(), false)
+            .iter()
+            .map(|row| row[0].as_str())
+            .collect::<Vec<_>>(),
+        ["Zed"]
+    );
+    let snapshot = rows(online.world(), true)
         .into_iter()
         .map(|row| row.join(" | "))
         .collect::<Vec<_>>()
@@ -82,7 +89,7 @@ fn deterministic_roster_snapshot_keeps_unknowns_and_received_offline_distinct() 
             last_on: 0,
         })],
     );
-    assert_eq!(rows(online.world())[1][6], "Unknown");
+    assert_eq!(rows(online.world(), true)[1][6], "Unknown");
     assert_eq!(words(online.world()).0, "Synthetic Guild — 3 members");
     testing::news(
         &mut online,
@@ -93,7 +100,7 @@ fn deterministic_roster_snapshot_keeps_unknowns_and_received_offline_distinct() 
             last_on: 1,
         })],
     );
-    assert_eq!(rows(online.world())[1][4], "Offline");
+    assert_eq!(rows(online.world(), true)[1][4], "Offline");
 }
 
 #[test]
@@ -109,9 +116,9 @@ fn received_empty_unavailable_and_disconnected_rosters_are_different() {
         &mut online,
         [WorldEvent::Guild(GuildUpdate::Disbanded { guild_id: 3 })],
     );
-    assert_eq!(rows(online.world()), Vec::<Row>::new());
+    assert_eq!(rows(online.world(), true), Vec::<Row>::new());
     testing::apply(&mut online, &WorldUpdate::Connection(Link::Offline));
-    assert_eq!(rows(online.world()), Vec::<Row>::new());
+    assert_eq!(rows(online.world(), true), Vec::<Row>::new());
     assert_eq!(
         words(online.world()).1,
         "Enter the world to view your guild."

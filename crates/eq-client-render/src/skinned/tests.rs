@@ -2112,9 +2112,12 @@ fn the_skins_selector_toggles_the_windows_the_player_opens_and_closes() {
         does("SELW_MapToggleButton", WindowId::Selector),
         Some(Does::Toggles(WindowId::Map))
     ));
-    // A window this client does not have.
     assert!(matches!(
         does("SELW_FriendsToggleButton", WindowId::Selector),
+        Some(Does::Toggles(WindowId::Friends))
+    ));
+    assert!(matches!(
+        does("SELW_UnknownToggleButton", WindowId::Selector),
         Some(Does::Nothing)
     ));
     // Each button it maps opens a window the player toggles, or hides
@@ -2123,8 +2126,11 @@ fn the_skins_selector_toggles_the_windows_the_player_opens_and_closes() {
         ("SELW_ActionsToggleButton", Toggle::Opens),
         ("SELW_InventoryToggleButton", Toggle::Opens),
         ("SELW_OptionsToggleButton", Toggle::Opens),
+        ("SELW_FriendsToggleButton", Toggle::Opens),
         ("SELW_BuffToggleButton", Toggle::Opens),
         ("SELW_MapToggleButton", Toggle::Opens),
+        ("SELW_GuildToggleButton", Toggle::Opens),
+        ("SELW_CombatSkillsToggleButton", Toggle::Opens),
         ("SELW_HotboxToggleButton", Toggle::Hides),
         ("SELW_CastSpellToggleButton", Toggle::Hides),
         ("SELW_PetInfoToggleButton", Toggle::Opens),

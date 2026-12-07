@@ -1493,3 +1493,29 @@ fn pending_asks_worker_feedback_suppresses_only_the_skill_hold_and_names_a_sale(
     assert_eq!(sale[0].1.words.text, "Wait for Lysa");
     assert_eq!(sale[0].1.message_type, Some(273));
 }
+
+#[test]
+fn other_cast_begin_formats_installed_ordinary_and_bard_text_and_gm_suffix() {
+    use eq_client_core::filters::FilterCategory;
+    use eq_client_core::world::OtherCastBegin;
+    let messages = Messages::parse("EQST0002\n0 0\n12206 normal [%1]\n12207 [%1]%2\n");
+    for (bard_text, gm_spell, expected) in [
+        (None, None, "normal [a rat]"),
+        (None, Some("Test"), "normal [a rat] (Test)"),
+        (Some(" hums."), None, "[a rat] hums."),
+    ] {
+        let notice = Notice::OtherCastBegan(OtherCastBegin {
+            caster: "a_rat01".into(),
+            bard_text: bard_text.map(str::to_owned),
+            gm_spell: gm_spell.map(str::to_owned),
+            filter: FilterCategory::NpcSpells,
+            grouped: false,
+            color: 288,
+        });
+        assert_eq!(
+            wording(&notice, Some(&messages)),
+            [(Place::Chat, Said::official(expected).typed(288))]
+        );
+        assert_eq!(wording(&notice, None), Vec::<(Place, Said)>::new());
+    }
+}

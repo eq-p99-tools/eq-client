@@ -1,5 +1,6 @@
 //! Per-character social hotbuttons. Each due line uses ordinary chat input.
 mod definition;
+pub(crate) mod editor;
 #[cfg(test)]
 mod import_tests;
 pub(crate) mod page;

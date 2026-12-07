@@ -41,6 +41,7 @@ pub struct Layout {
     /// A discipline's reuse timer slot, 0 or more (program spell +0x1c0,
     /// read R48b c).
     discipline_timer: Option<usize>,
+    information: Option<(usize, usize, usize)>,
 }
 
 impl Layout {
@@ -72,6 +73,7 @@ impl Layout {
         buff_band: Some((154, 168)),
         target_type: Some(98),
         discipline_timer: Some(167),
+        information: Some((155, 100, 85)),
     };
 
     /// The Mac-era client's `spells_en.txt` (147 fields a row, a few rows
@@ -106,6 +108,7 @@ impl Layout {
         buff_band: None,
         target_type: None,
         discipline_timer: None,
+        information: None,
     };
 }
 

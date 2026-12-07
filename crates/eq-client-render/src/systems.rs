@@ -40,6 +40,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<hud::HudState>()
         .init_resource::<hud::GemPress>()
         .init_resource::<buffs::BuffPress>()
+        .init_resource::<crate::spell_info::Gesture>()
         .init_resource::<hud::action_bar::ActionRequests>()
         .init_resource::<combat::CombatState>()
         .init_resource::<combat_text::CombatText>()
@@ -262,12 +263,12 @@ pub(super) fn schedule(app: &mut App) {
                 skinned::scrollbar::scroll,
                 (map::search_focus, skinned::color_picker::focus).chain(),
                 spellbook::sets::follow,
-                spellbook::search::focus,
+                (spellbook::search::focus, crate::guild::notes::focus).chain(),
                 spellbook::search::capture,
                 chat::drag_tabs,
                 chat::input,
                 chat::capture,
-                spellbook::search::input,
+                (spellbook::search::input, crate::guild::notes::edit).chain(),
                 spellbook::search::refresh,
                 login::depart,
                 skinned::type_amount,
@@ -292,6 +293,7 @@ pub(super) fn schedule(app: &mut App) {
                 escape::route,
                 hud::hotbar::carry::route,
                 map::navigate,
+                crate::spell_info::input,
             )
                 .chain()
                 .in_set(Stage::Route),
@@ -634,6 +636,7 @@ pub(super) fn liquid_and_movement()
 
 /// Registers the startup work of the overlays and the windows' shared systems.
 pub(super) fn install_overlays(app: &mut App) {
+    crate::socials::editor::install(app);
     app.init_resource::<chat::TabDrag>().add_systems(
         Update,
         (crate::socials::page::present, chat::paint_drag).in_set(Stage::Present),
@@ -660,6 +663,7 @@ pub(super) fn install_overlays(app: &mut App) {
             .before(crate::script::drive)
             .before(bevy::ui::UiSystems::Focus),
     );
+    app.add_systems(Update, crate::compass::draw.in_set(crate::Slot::Fill));
     windows::register_layout(app);
     paperdoll::register(app);
     crate::creation_preview::register(app);

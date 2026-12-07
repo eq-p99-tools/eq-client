@@ -1177,6 +1177,8 @@ pub(crate) enum Listing {
     Raid(crate::raid::RaidList),
     /// The received guild roster.
     Guild,
+    /// Friends or Ignore names in native list order.
+    Contacts(crate::contacts::window::Page),
 }
 
 /// A list's rows, which the client fills and the wheel scrolls.
@@ -1206,6 +1208,12 @@ fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
         (WindowId::SkillSelect, Some("SKSW_SkillSelectorList")) => Some(Listing::SkillSelect),
         (WindowId::LoadSkin, Some("SkinList")) => Some(Listing::InstalledSkins),
         (WindowId::Skills, Some("SkillList")) => Some(Listing::Skills),
+        (WindowId::Friends, Some("FriendsList")) => {
+            Some(Listing::Contacts(crate::contacts::window::Page::Friends))
+        }
+        (WindowId::Friends, Some("IgnoreList")) => {
+            Some(Listing::Contacts(crate::contacts::window::Page::Ignore))
+        }
         (WindowId::Guild, Some("MemberList")) => Some(Listing::Guild),
         (WindowId::Merchant, Some("ItemList")) => Some(Listing::Merchant),
         (WindowId::Raid, Some("RAID_PlayerList")) => {
@@ -1351,6 +1359,7 @@ fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
         Listing::Skills => rows.insert((crate::skills::SkillsList::new(columns), wheel)),
         Listing::Merchant => rows.insert((crate::trade::MerchantRows::new(columns), wheel)),
         Listing::Raid(list) => rows.insert((crate::raid::RaidRows::new(list, columns), wheel)),
+        Listing::Contacts(page) => rows.insert((crate::contacts::window::Rows::new(page), wheel)),
         Listing::Guild => rows.insert((crate::guild::roster::GuildRows::new(columns), wheel)),
     };
 }
@@ -1417,6 +1426,7 @@ pub(crate) fn fill_lists(
     filter: Res<KeyFilter>,
     keys: Res<KeyMap>,
     bindings: Res<crate::keys::bindings::Bindings>,
+    messages: Option<Res<crate::hud::messages::Messages>>,
     mut lists: Query<(Entity, &mut ListRows, Option<&Children>)>,
 ) {
     for (entity, mut rows, children) in &mut lists {
@@ -1432,6 +1442,7 @@ pub(crate) fn fill_lists(
             | Listing::Skills
             | Listing::InstalledSkins
             | Listing::Merchant
+            | Listing::Contacts(_)
             | Listing::Guild
             | Listing::Raid(_) => continue,
         };
@@ -1449,7 +1460,7 @@ pub(crate) fn fill_lists(
                 continue;
             }
             let cells = [
-                act.command(),
+                act.command_label(messages.as_deref()),
                 chords[0].map(Chord::label).unwrap_or_default(),
                 chords[1].map(Chord::label).unwrap_or_default(),
             ];

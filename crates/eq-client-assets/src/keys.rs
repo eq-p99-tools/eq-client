@@ -59,6 +59,8 @@ pub enum Command {
     Raid,
     /// Opens or closes the map window.
     Map,
+    /// Opens or closes the compass window.
+    Compass,
     /// Brings the chase view closer while held.
     ZoomIn,
     /// Moves the chase view back while held.
@@ -75,6 +77,8 @@ pub enum Command {
     ShortEffects,
     /// Toggles the guild management window.
     Guild,
+    /// Toggles the friends and ignore lists.
+    Friends,
     /// Toggles the player window.
     Player,
     /// Toggles the group window.
@@ -378,11 +382,11 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(164, false, 0x2f, 0),
     reserved(165, false, 0x17, 4),
     reserved(166, false, 0x14, 1),
-    reserved(167, false, 0x21, 4),
+    modified(Command::Friends, ScanKey::alt(0x21)),
     modified(Command::PetInfo, ScanKey::alt(0x3b)),
     modified(Command::Selector, ScanKey::alt(0x11)),
     reserved(173, false, 0x1e, 4),
-    reserved(174, false, 0x20, 4),
+    modified(Command::Compass, ScanKey::alt(0x20)),
     reserved(176, false, 0x25, 4),
     reserved(177, false, 0x48, 4),
     reserved(177, true, 0xc8, 4),

@@ -12,6 +12,7 @@ pub(super) mod menu;
 pub(super) mod pointer;
 mod registry;
 mod resize;
+pub(crate) mod selector;
 mod show;
 mod stack;
 mod store;

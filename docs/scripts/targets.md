@@ -23,6 +23,7 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 - `book_page next` or `book_page back`: turn a spellbook page.
 - `book_edit earlier`, `book_edit later`, `book_edit delete`, `book_edit confirm` or `book_edit cancel`: the spellbook's ordering and deletion buttons, for the spell chosen with `book row`. `delete` asks first, and `confirm` or `cancel` answers. A button the session doesn't offer is refused with its reason, as its greyed look tells a person: P99 holds deletion back.
 - `memorize gem`: choose gem 1 to 8 when memorizing.
+- On Titanium, `click_with("alt", "spell_gem", 1)`, `click_with("alt", "book_place", 0)` (or `"book"` for a list row), and `click_with("alt", "buff", 1)` open the spell in the skin’s item display. Song buttons work the same way. The item-links report includes the displayed spell ID. An item’s received spell effect is shown when inspecting the item itself.
 - `spell_gem gem`: a gem from 1 to 8. `click` casts its spell and
   `right_click` forgets it.
 - `button spellbook Spellbook_Search`: focus the Search field in either
@@ -73,6 +74,12 @@ merchant action.
 ## Windows and lists
 
 - `window key`: click a window toggle, such as `inventory`, `spellbook`, `options` or `scripts`. The toggles live in the EQ menu; while it is closed the step first clicks the menu's own button (`button selector EQButton`), waits for the menu to open (up to a second), then clicks the entry; the script ends if the menu stays closed. Keyboard shortcuts such as the map's starting `press("M")` do not require the menu; saved bindings still apply.
+- In the open EQ menu, `click("button", "selector", "SELW_GuildToggleButton")`
+  and `click("button", "selector", "SELW_CombatSkillsToggleButton")` select
+  Guild and Combat Abilities. The window shortcuts `click("window", "guild")`
+  and `click("window", "combat-abilities")` open the menu first. On Titanium,
+  Guild needs expansion-mask bit `0x10`. Combat Skills is available to warriors,
+  paladins, rangers, shadow knights, monks, bards, rogues, beastlords and berserkers.
 - `click("window", "actions")` and `click("window", "actions-window")` both toggle the Actions window. Use `click("window", "hotbar")` for the first hotbar.
 - `close_box key` or `minimize_box key`: the window's titlebar control.
 - `done key`: a window's Done button, or Give/Trade's Cancel button.
@@ -93,6 +100,15 @@ merchant action.
   (100/30/25) and gold (100/90/30); floating combat text starts on.
 - `dropdown key_filter`: the options key-binding filter.
 - `dropdown bug_type`: the bug report window's category drop-down.
+- `window friends` toggles the Friends window. Titanium also has `press("ALT+F")`.
+  Use `click("button", "friends", id)` for its installed controls. The default
+  skin names the tabs `FW_FriendsPage` and `FW_IgnorePage`. Click `NameInput`
+  or `IgnoreNameInput`, type the name with `press(...)`, then press Enter or
+  click `AddButton` or `IgnoreAddButton`. Select a displayed row with
+  `FriendRow_1` or `IgnoreRow_1` (numbered from one). `WhoButton` looks up
+  one selected friend, or all friends when zero or multiple rows are selected.
+  `ContactButton` opens a tell draft to the first selected friend.
+  `DeleteButton` and `IgnoreDeleteButton` remove the selected names.
 - `report bug_text` or `report feedback_text`: the bug report or feedback window's text box, which then takes `press(...)` keys as a player's click does. The windows' buttons are `button bug-report ScreenID` (`LocationButton`, `DupButton`, `CrashButton`, `FlagsButton`, `TargetButton`, `CancelButton`, `SendButton`) and `button feedback FBKW_SendButton` or `FBKW_CancelButton`.
 - `choice number`: a dropdown choice counted from 1.
 - `chat_tab label`: a chat tab by its displayed label, ignoring case.

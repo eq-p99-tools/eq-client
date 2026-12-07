@@ -1,3 +1,4 @@
+mod local_notices;
 mod target_end;
 use super::*;
 use eq_client_core::stamp::Stamped;

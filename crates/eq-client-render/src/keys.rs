@@ -110,6 +110,16 @@ pub(crate) enum KeyGroup {
 }
 
 impl Act {
+    /// The installed command name where its string ID is known.
+    pub(crate) fn command_label(self, messages: Option<&crate::hud::messages::Messages>) -> String {
+        if self == Self::Toggle(WindowId::Compass)
+            && let Some(messages) = messages
+        {
+            return messages.text(3144, "Toggle Compass");
+        }
+        self.command()
+    }
+
     /// What the Options window's key list calls it.
     pub(crate) fn command(self) -> String {
         let fixed = match self {
@@ -121,6 +131,7 @@ impl Act {
             Self::Toggle(WindowId::Effects) => "Buffs Window",
             Self::Toggle(WindowId::ShortEffects) => "Short Duration Buffs Window",
             Self::Toggle(WindowId::PetInfo) => "Pet Information Window",
+            Self::Toggle(WindowId::Compass) => "Toggle Compass",
             Self::Toggle(WindowId::Selector) => "Window Selector",
             Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
@@ -374,6 +385,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::PetInfo => Act::Toggle(WindowId::PetInfo),
         Command::Selector => Act::Toggle(WindowId::Selector),
         Command::ShortEffects => Act::Toggle(WindowId::ShortEffects),
+        Command::Friends => Act::Toggle(WindowId::Friends),
         Command::Guild => Act::Toggle(WindowId::Guild),
         Command::CombatAbilities => Act::Toggle(WindowId::CombatAbilities),
         Command::Hotbar => Act::Toggle(WindowId::Actions),
@@ -402,6 +414,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Spellbook => Act::Toggle(WindowId::Spellbook),
         Command::Options => Act::Toggle(WindowId::Options),
         Command::Raid => Act::Toggle(WindowId::Raid),
+        Command::Compass => Act::Toggle(WindowId::Compass),
         Command::Map => Act::Toggle(WindowId::Map),
         Command::SitStand => Act::SitStand,
         Command::Use => Act::Use,
@@ -716,10 +729,16 @@ pub(crate) struct Typing {
     pub color_hex: bool,
     /// The bug report or feedback window's box owns text input.
     pub reporting: bool,
+    /// A social editor name or command has keyboard focus.
+    pub editing_social: bool,
+    /// The Friends window owns the keyboard.
+    pub contacts: bool,
     /// The spellbook's local search owns text input.
     pub spell_search: bool,
     /// The saved spell set name owns text input.
     pub spell_set_name: bool,
+    /// A guild member note owns keyboard input.
+    pub guild_note: bool,
     /// Whether a spellbook text field consumed this frame's keyboard events.
     pub spell_search_claimed: bool,
     /// Keys pressed in the editor stay there through their native repeats.
@@ -754,8 +773,11 @@ impl Typing {
             && !self.color_hex
             && !self.map_search
             && !self.reporting
+            && !self.editing_social
+            && !self.contacts
             && !self.spell_search
             && !self.spell_set_name
+            && !self.guild_note
             && !self.rebinding
     }
 

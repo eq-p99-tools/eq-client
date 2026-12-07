@@ -152,12 +152,7 @@ pub(super) fn pieces(
                 // other, checklist 6.464).
                 if let Some(image) = piece.as_ref().and_then(|piece| art.cut(piece)) {
                     let mut picture = window.spawn((image, node));
-                    if context.id == WindowId::Map {
-                        picture.insert(crate::map::Backdrop::Artwork);
-                    }
-                    if id.as_deref() == Some("A_AttackIndicatorAnim") {
-                        picture.insert((Shows::Attacking, Visibility::Hidden));
-                    }
+                    tag_picture(&mut picture, context.id, id.as_deref());
                 }
             }
             Element::SpellGem(gem) => spell_gem(window, art, gem, &inside),
@@ -237,6 +232,20 @@ pub(super) fn pieces(
     }
 }
 
+fn tag_picture(picture: &mut EntityCommands, owner: WindowId, id: Option<&str>) {
+    if owner == WindowId::Compass
+        && let Some(strip) = crate::compass::Strip::for_id(id)
+    {
+        picture.insert((strip, Visibility::Hidden));
+    }
+    if owner == WindowId::Map {
+        picture.insert(crate::map::Backdrop::Artwork);
+    }
+    if id == Some("A_AttackIndicatorAnim") {
+        picture.insert((Shows::Attacking, Visibility::Hidden));
+    }
+}
+
 /// A box of text the client fills: the confirmation dialog's question,
 /// wrapped inside the box's frame, or the quantity window's number, which a
 /// click on the box lets the player type. Words longer than the box scroll
@@ -263,9 +272,11 @@ pub(super) fn text_box(
     }
     // A report window's box takes the keyboard when clicked.
     let report = crate::report_windows::ReportBox::of(text.id.as_deref(), owner);
+    let social_field = crate::socials::editor::bind_field(owner, text.id.as_deref(), &mut boxed);
     if let Some(report) = report {
         boxed.insert((Button, report));
     }
+    let contact = crate::contacts::window::bind_field(&mut boxed, owner, text.id.as_deref());
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -322,32 +333,57 @@ pub(super) fn text_box(
                     ..default()
                 },
             ));
-            match (owner, text.id.as_deref()) {
-                (WindowId::Confirmation, _) => {
-                    words.insert(crate::confirm::QuestionText);
-                }
-                (WindowId::Note, _) => {
-                    words.insert(crate::reading::Text::Note);
-                }
-                (WindowId::Book, Some("Page0")) => {
-                    words.insert(crate::reading::Text::Page(0));
-                }
-                (WindowId::Book, Some("Page1")) => {
-                    words.insert(crate::reading::Text::Page(1));
-                }
-                (WindowId::Item, Some("ItemDescription")) => {
-                    words.insert(crate::items::ItemText);
-                }
-                _ if let Some(crate::report_windows::ReportBox(report)) = report => {
-                    words.insert(crate::report_windows::ReportWords(report));
-                }
-                _ => (),
-            }
+            fill_words(
+                &mut words,
+                (owner, text.id.as_deref()),
+                (social_field, contact, report),
+            );
         });
         if let Some(look) = bar {
             scrollbar::spawn(frame, art, look, &client, (words_box, Some(owner)));
         }
     });
+}
+
+/// Marks a client-filled box's words with what fills them: the dialog's
+/// question, a note or book page, the item's description, or the words of a
+/// box the player types in.
+fn fill_words(
+    words: &mut EntityCommands,
+    (owner, id): (WindowId, Option<&str>),
+    (social, contact, report): (
+        Option<crate::socials::editor::Field>,
+        Option<crate::contacts::window::Page>,
+        Option<crate::report_windows::ReportBox>,
+    ),
+) {
+    match (owner, id) {
+        (WindowId::Confirmation, _) => {
+            words.insert(crate::confirm::QuestionText);
+        }
+        (WindowId::Note, _) => {
+            words.insert(crate::reading::Text::Note);
+        }
+        (WindowId::Book, Some("Page0")) => {
+            words.insert(crate::reading::Text::Page(0));
+        }
+        (WindowId::Book, Some("Page1")) => {
+            words.insert(crate::reading::Text::Page(1));
+        }
+        (WindowId::Item, Some("ItemDescription")) => {
+            words.insert(crate::items::ItemText);
+        }
+        _ if let Some(field) = social => {
+            words.insert(crate::socials::editor::Words(field));
+        }
+        _ if let Some(page) = contact => {
+            words.insert(crate::contacts::window::Draft(page));
+        }
+        _ if let Some(crate::report_windows::ReportBox(report)) = report => {
+            words.insert(crate::report_windows::ReportWords(report));
+        }
+        _ => (),
+    }
 }
 
 /// A skin's input top or adjacent transcript bottom already separates the
@@ -991,7 +1027,7 @@ pub(super) fn tab_cell(
     tab: SkinTab,
 ) {
     let mut cell = row.spawn((Button, tab.clone()));
-    if tab.window == WindowId::ActionsWindow && tab.depth == 0 {
+    if matches!(tab.window, WindowId::ActionsWindow | WindowId::Friends) && tab.depth == 0 {
         cell.insert(super::SkinId {
             window: tab.window,
             id: page.name.clone(),

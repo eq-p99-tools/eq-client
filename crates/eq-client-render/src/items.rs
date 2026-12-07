@@ -52,6 +52,7 @@ pub(crate) struct ItemIconPicture;
 #[derive(Resource, Default)]
 pub(super) struct ItemState {
     pub hovered: bool,
+    pub(super) spell: Option<crate::spell_info::DisplaySpell>,
     selected: Option<(u32, String)>,
     shown: Option<ItemDetails>,
     raise_on_present: bool,
@@ -117,6 +118,7 @@ impl ItemState {
             })
             .map_err(crate::outbox::Refusal::text)?;
         debug!("Item inspection requested: ID {}", link.item_id);
+        self.spell = None;
         self.selected = Some((link.item_id, link.text.clone()));
         self.shown = None;
         self.raise_on_present = true;
@@ -139,6 +141,7 @@ impl ItemState {
 
     /// Opens a received inventory definition without making an inspection request.
     pub(super) fn open_received(&mut self, item: ItemDetails) {
+        self.spell = None;
         self.selected = Some((item.id, item.name.clone()));
         self.shown = Some(item);
         self.raise_on_present = true;
@@ -151,6 +154,11 @@ impl ItemState {
             self.shown = None;
             self.raise_on_present = false;
         }
+    }
+
+    pub(super) fn show_spell(&mut self, spell: crate::spell_info::DisplaySpell) {
+        self.spell = Some(spell);
+        self.raise_on_present = true;
     }
 
     fn retire(&mut self, id: u32, body: String) {
@@ -224,7 +232,7 @@ impl ItemState {
     }
 
     /// The definition the panel shows, when it has one for the chosen item.
-    fn definition(&self) -> Option<&ItemDetails> {
+    pub(super) fn definition(&self) -> Option<&ItemDetails> {
         self.shown
             .as_ref()
             .filter(|item| Some(item.id) == self.selected())
@@ -289,9 +297,18 @@ pub(super) fn input(
     mut state: ResMut<ItemState>,
     real: crate::real_clock::RealClock,
 ) {
-    if close.any() || *escape == super::escape::Escape::Close(super::windows::WindowId::Item) {
+    if (close.any() || *escape == super::escape::Escape::Close(super::windows::WindowId::Item))
+        && state.spell.take().is_none()
+    {
         state.selected = None;
         state.shown = None;
+    }
+    if state
+        .spell
+        .as_ref()
+        .is_some_and(|spell| Some(spell.session) != online.world().session_id())
+    {
+        state.spell = None;
     }
     state.observe(online.world(), real.now());
     let automatic = if !*attempted
@@ -339,7 +356,7 @@ pub(super) fn raise(mut state: ResMut<ItemState>, mut stack: ResMut<super::windo
         return;
     }
     state.raise_on_present = false;
-    if state.selected.is_some() {
+    if state.selected.is_some() || state.spell.is_some() {
         stack.raise(super::windows::WindowId::Item);
     }
 }
@@ -348,16 +365,30 @@ pub(super) fn raise(mut state: ResMut<ItemState>, mut stack: ResMut<super::windo
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn update(
     (state, options): (Res<ItemState>, Res<super::options::OptionsState>),
+    info: super::spell_info::ItemEffects,
     mut panels: Query<&mut Node, With<ItemPanel>>,
     mut texts: Query<&mut Text, With<ItemText>>,
     mut titles: Query<&mut Text, (With<ItemTitle>, Without<ItemText>)>,
 ) {
     for mut panel in &mut panels {
-        panel.display = if state.selected.is_some() {
+        panel.display = if state.selected.is_some() || state.spell.is_some() {
             Display::Flex
         } else {
             Display::None
         };
+    }
+    if let Some(spell) = &state.spell {
+        for mut title in &mut titles {
+            if title.0 != spell.name {
+                title.0.clone_from(&spell.name);
+            }
+        }
+        for mut label in &mut texts {
+            if label.0 != spell.text {
+                label.0.clone_from(&spell.text);
+            }
+        }
+        return;
     }
     let Some((_, name)) = &state.selected else {
         return;
@@ -371,68 +402,7 @@ pub(super) fn update(
     }
     let text = state.definition().map_or_else(
         || format!("{name}\n\n{}", state.status),
-        |item| {
-            let mut properties = item
-                .stats
-                .iter()
-                .map(|s| format!("{}: {}", s.label, s.value))
-                .collect::<Vec<_>>();
-            if options.options.qol.on(Fix::WeaponRatio)
-                && let Some((under, ratio)) = weapon_ratio(item)
-            {
-                properties.insert(under, ratio);
-            }
-            let properties = properties.join("\n");
-            format!(
-                "{}\n{}\nWeight: {}.{}\n\n{}\n\nClasses: {}\nRaces: {}\nSlots: {}",
-                item.name,
-                item.flags.join(" / "),
-                item.weight_tenths / 10,
-                item.weight_tenths % 10,
-                properties,
-                mask(
-                    item.classes,
-                    &[
-                        "WAR", "CLR", "PAL", "RNG", "SHD", "DRU", "MNK", "BRD", "ROG", "SHM",
-                        "NEC", "WIZ", "MAG", "ENC", "BST", "BER"
-                    ]
-                ),
-                mask(
-                    item.races,
-                    &[
-                        "HUM", "BAR", "ERU", "ELF", "HIE", "DEF", "HEF", "DWF", "TRL", "OGR",
-                        "HFL", "GNM", "IKS", "VAH", "FRG", "DRK"
-                    ]
-                ),
-                mask(
-                    item.slots,
-                    &[
-                        "Charm",
-                        "Ear",
-                        "Head",
-                        "Face",
-                        "Ear",
-                        "Neck",
-                        "Shoulders",
-                        "Arms",
-                        "Back",
-                        "Wrist",
-                        "Wrist",
-                        "Ranged",
-                        "Hands",
-                        "Primary",
-                        "Secondary",
-                        "Finger",
-                        "Finger",
-                        "Chest",
-                        "Legs",
-                        "Feet",
-                        "Waist",
-                        "Ammo"
-                    ]
-                )
-            )
-        },
+        |item| item_text(item, options.options.qol.on(Fix::WeaponRatio), &info),
     );
     for mut label in &mut texts {
         if label.0 != text {
@@ -440,6 +410,71 @@ pub(super) fn update(
         }
     }
 }
+fn item_text(
+    item: &ItemDetails,
+    show_ratio: bool,
+    info: &super::spell_info::ItemEffects,
+) -> String {
+    let mut properties = item
+        .stats
+        .iter()
+        .map(|s| info.property(&s.label, s.value))
+        .collect::<Vec<_>>();
+    if show_ratio && let Some((under, ratio)) = weapon_ratio(item) {
+        properties.insert(under, ratio);
+    }
+    let properties = properties.join("\n");
+    format!(
+        "{}\n{}\nWeight: {}.{}\n\n{}\n\nClasses: {}\nRaces: {}\nSlots: {}",
+        item.name,
+        item.flags.join(" / "),
+        item.weight_tenths / 10,
+        item.weight_tenths % 10,
+        properties,
+        mask(
+            item.classes,
+            &[
+                "WAR", "CLR", "PAL", "RNG", "SHD", "DRU", "MNK", "BRD", "ROG", "SHM", "NEC", "WIZ",
+                "MAG", "ENC", "BST", "BER"
+            ]
+        ),
+        mask(
+            item.races,
+            &[
+                "HUM", "BAR", "ERU", "ELF", "HIE", "DEF", "HEF", "DWF", "TRL", "OGR", "HFL", "GNM",
+                "IKS", "VAH", "FRG", "DRK"
+            ]
+        ),
+        mask(
+            item.slots,
+            &[
+                "Charm",
+                "Ear",
+                "Head",
+                "Face",
+                "Ear",
+                "Neck",
+                "Shoulders",
+                "Arms",
+                "Back",
+                "Wrist",
+                "Wrist",
+                "Ranged",
+                "Hands",
+                "Primary",
+                "Secondary",
+                "Finger",
+                "Finger",
+                "Chest",
+                "Legs",
+                "Feet",
+                "Waist",
+                "Ammo"
+            ]
+        )
+    )
+}
+
 /// A weapon's damage over its delay, the ratio players weigh weapons by, and
 /// the line of its statistics it goes under: the later of those two
 /// ([`Fix::WeaponRatio`]).
@@ -454,7 +489,7 @@ fn weapon_ratio(item: &ItemDetails) -> Option<(usize, String)> {
 }
 
 /// The picture the item's box last showed, if any.
-type Shown<'s> = Local<'s, Option<Option<u32>>>;
+type Shown<'s> = Local<'s, Option<(bool, Option<u32>)>>;
 
 /// Draws the shown item's picture in the skin's box, when the item or its
 /// picture changes.
@@ -467,7 +502,10 @@ pub(crate) fn icon(
     boxes: Query<(Entity, &ItemIcon, Option<&Children>)>,
     old: Query<(), With<ItemIconPicture>>,
 ) {
-    let shown = state.icon();
+    let shown = state
+        .spell
+        .as_ref()
+        .map_or_else(|| (false, state.icon()), |spell| (true, spell.icon));
     if *last == Some(shown) && added.is_empty() {
         return;
     }
@@ -478,7 +516,13 @@ pub(crate) fn icon(
                 commands.entity(*child).despawn();
             }
         }
-        if let Some(image) = shown.and_then(|icon| art.item(icon)) {
+        if let Some(image) = shown.1.and_then(|icon| {
+            if shown.0 {
+                art.spell(icon)
+            } else {
+                art.item(icon)
+            }
+        }) {
             commands.spawn((
                 ItemIconPicture,
                 image,

@@ -121,8 +121,11 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Confirmation => "EQUI_ConfirmationDialog.xml",
         WindowId::Note => "EQUI_NoteWindow.xml",
         WindowId::BugReport => "EQUI_BugReportWnd.xml",
+        WindowId::Friends => "EQUI_FriendsWnd.xml",
         WindowId::Feedback => "EQUI_FeedbackWnd.xml",
+        WindowId::SocialEdit => "EQUI_SocialEditWnd.xml",
         WindowId::Book => "EQUI_BookWindow.xml",
+        WindowId::Compass => "EQUI_CompassWnd.xml",
         WindowId::Map => "EQUI_MapViewWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
@@ -818,7 +821,11 @@ pub(crate) struct ScrolledView;
 pub(crate) const WORD_TAB_HEIGHT: f32 = 18.0;
 
 /// Windows whose tab boxes show every page, a tab for each.
-const TABBED: [WindowId; 2] = [WindowId::ActionsWindow, WindowId::Options];
+const TABBED: [WindowId; 3] = [
+    WindowId::ActionsWindow,
+    WindowId::Options,
+    WindowId::Friends,
+];
 
 /// A tab of a skinned window's tab box: the page it shows. Each tab box
 /// keeps its own choice, by the name the skin gives it; one on another's
@@ -1250,6 +1257,9 @@ fn behave(
     let skin = || SkinButton(button.look.clone());
     match does {
         Does::Toggles(toggles) => {
+            if let Some(gate) = crate::windows::selector::Gate::for_target(toggles) {
+                drawn.insert(crate::outbox::Needs::Selector(gate));
+            }
             drawn.insert((Button, super::windows::SelectorButton(toggles), skin()))
         }
         Does::Closes => drawn.insert((Button, items::Closes(owner), skin())),
@@ -1290,6 +1300,12 @@ fn behave(
             }
             drawn.insert((Button, action, skin()))
         }
+        Does::SocialEdit(control) => drawn.insert((
+            Button,
+            control,
+            skin(),
+            crate::socials::editor::Ink(button.text_color.map_or(theme::INK_BRIGHT, rgb)),
+        )),
         Does::Social(control) => {
             drawn.insert((Button, control, skin(), crate::outbox::Needs::Nothing))
         }
@@ -1398,6 +1414,7 @@ fn behave(
         Does::Report(button @ crate::report_windows::ReportButton::Location) => {
             drawn.insert((Button, button, skin(), ZIndex(1)))
         }
+        Does::Contact(action) => drawn.insert((Button, action, skin())),
         Does::Report(button) => drawn.insert((Button, button, skin())),
         Does::TurnsPage(forward) => {
             drawn.insert((Button, super::reading::PageButton(forward), skin()))
@@ -1667,11 +1684,13 @@ fn caption(
         | Does::Tracks
         | Does::StopsTracking
         | Does::Answers(_)
+        | Does::Contact(_)
         | Does::Report(_)
         | Does::TurnsPage(_)
         | Does::Combines(_)
         | Does::Maps(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
+        | Does::SocialEdit(_)
         | Does::HotbarPage(_)
         | Does::Destroys
         | Does::Picks(_)
@@ -1882,6 +1901,7 @@ pub(crate) fn buttons(
             (None, None, _) => latched || stealth || (attack && combat.auto_attack),
         };
         let greyed = greyed
+            || selector.is_some_and(|button| !button.offered(online.world()))
             || action.is_some_and(|action| {
                 !action.enabled(online.world(), controls.as_deref(), finding)
             });

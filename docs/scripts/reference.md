@@ -58,7 +58,8 @@ Run a script from the workbench while logged in to act on your current character
 ## Keys and UI
 
 - `press(keys)`: press a key or chord for one frame, such as `I` or `CTRL+I`.
-  In the world, `press("combat-abilities")` toggles the Combat Abilities window through its named shortcut.
+  In the world, `press("compass")` toggles the skinned compass (default key Alt+D). It shows the character’s true facing, including while the camera looks elsewhere. It stays steady at every Sense Heading skill level.
+  `press("combat-abilities")` toggles the Combat Abilities window through its named shortcut.
 - `hold(keys, milliseconds)`: hold a key or chord, then release it.
 - `key_down(keys)` holds a key or chord across later steps.
   `key_up(keys)` releases the named explicit holds. Repeating `key_down`
@@ -438,6 +439,13 @@ The typed parser and normal client capability checks decide which commands and c
 - Open the Socials tab with `click("actions", "socials")`. On its visible page,
   `click("button", "actions", "Social_1")` through `Social_12` press the
   corresponding social. `Social_Left` and `Social_Right` press the page arrows.
+- `right_click("button", "actions", "Social_1")` opens the visible slot in the
+  social editor. Click `SEW_NameInput` or `SEW_Line0Input` through
+  `SEW_Line4Input` with `click("button", "social-edit", "SEW_NameInput")`
+  and type into that field. Color buttons run from `SEW_TC0Button` through
+  `SEW_TC19Button`. Use `SEW_Clear_Button` to clear the draft,
+  `SEW_Accept_Button` to save, or `click("close_box", "social-edit")`
+  to close and discard it.
 - `social("set Name | /command | /pause 10,/command")`, `social("bind 1 Name")`,
   `social("play Name")` and `social("cancel")` use the same social controls as
   chat, on any server. `social("list")`, `social("show Name")` and
