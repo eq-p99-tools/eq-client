@@ -289,7 +289,7 @@ impl SpellNames {
         )
     }
 
-    fn spell(&self, id: u32) -> Option<&eq_client_assets::spells::Definition> {
+    pub(super) fn spell(&self, id: u32) -> Option<&eq_client_assets::spells::Definition> {
         self.0.get(id)
     }
 
@@ -576,7 +576,7 @@ fn spawn_body(parent: &mut ChildSpawnerCommands) {
 )]
 pub(super) fn update(
     shown: Res<super::windows::Shown>,
-    keys: crate::keys::Keys,
+    (keys, inspection): (crate::keys::Keys, Option<Res<crate::spell_info::Gesture>>),
     names: Res<SpellNames>,
     mut frames: Query<&mut Node, With<BookFrame>>,
     mut text: BookLabels,
@@ -655,7 +655,10 @@ pub(super) fn update(
     let old_page = *page;
     turn_page(&buttons, page, accepts_input);
     *page = (*page).min(pages - 1);
-    let row_clicks = accepts_input && !state.search.changed && (!searching || *page == old_page);
+    let row_clicks = accepts_input
+        && !inspection.as_deref().is_some_and(|g| g.left)
+        && !state.search.changed
+        && (!searching || *page == old_page);
     refresh_rows(
         &mut rows,
         entries,

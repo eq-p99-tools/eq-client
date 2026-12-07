@@ -142,6 +142,7 @@ mod sounds;
 mod speed;
 mod spell_effects;
 mod spell_icons;
+mod spell_info;
 mod spellbook;
 mod surname;
 mod target;

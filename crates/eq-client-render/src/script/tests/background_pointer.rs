@@ -262,6 +262,168 @@ fn scripted_gem_clicks_and_hotkeys_send_nothing_during_post_memorize_refresh() {
 }
 
 #[test]
+fn spell_information_alt_gem_opens_the_display_without_casting_or_forgetting() {
+    use crate::{
+        hud,
+        items::ItemState,
+        online::{OnlineState, testing},
+        spell_info,
+    };
+    let (mut app, _, gem, _) = fixture(vec![Step::ClickWith {
+        keys: vec![KeyCode::AltLeft],
+        target: ClickTarget::SpellGem(0),
+        right: false,
+    }]);
+    app.world_mut()
+        .entity_mut(gem)
+        .remove::<crate::give::GiveButton>()
+        .insert(hud::SpellGem(0));
+    let mut player = testing::player(7);
+    player.memorized_spells[0] = Some(73);
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+        testing::admit(&mut online, 7, player);
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .init_resource::<spell_info::Gesture>()
+        .init_resource::<crate::purchases::Titles>()
+        .init_resource::<crate::spellbook::BookView>()
+        .add_systems(Update, (spell_info::input, hud::actions).chain());
+    for ms in (0..800).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    let view = app.world().resource::<ItemState>().spell.as_ref().unwrap();
+    assert_eq!((view.session, view.id, view.transient), (7, 73, false));
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn spell_information_alt_book_and_buff_use_the_received_slot() {
+    use crate::{items::ItemState, online::testing, spell_info, spellbook};
+    use eq_client_core::{Buff, SpellBook, SpellUpdate, buffs::EffectWindow};
+    for target in [ClickTarget::BookPlace(3), ClickTarget::Buff(true, 3)] {
+        let (mut app, _, button, _) = fixture(vec![Step::ClickWith {
+            keys: vec![KeyCode::AltLeft],
+            target,
+            right: false,
+        }]);
+        let mut control = app.world_mut().entity_mut(button);
+        control.remove::<crate::give::GiveButton>();
+        if matches!(target, ClickTarget::BookPlace(_)) {
+            control.insert(spellbook::BookPlace(3));
+        } else {
+            control.insert(crate::skinned::Shows::Buff(EffectWindow::Long, 3));
+        }
+        {
+            let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
+            testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+            testing::admit(&mut online, 7, testing::player(7));
+            let mut book = SpellBook::default();
+            book.apply(&SpellUpdate::Slot {
+                slot: 3,
+                spell_id: 81,
+                mode: 0,
+            });
+            testing::book(&mut online, book);
+            testing::buffs(
+                &mut online,
+                std::collections::BTreeMap::from([(
+                    3,
+                    Buff {
+                        spell_id: 82,
+                        caster_level: 12,
+                        effect_type: 2,
+                        bard_modifier: 10,
+                        duration_ticks: 30,
+                        counters: 0,
+                        caster_id: 7,
+                    },
+                )]),
+            );
+        }
+        app.init_resource::<spell_info::Gesture>()
+            .init_resource::<crate::purchases::Titles>()
+            .init_resource::<spellbook::BookView>()
+            .add_systems(Update, spell_info::input);
+        for ms in (0..800).step_by(10) {
+            frame_at(&mut app, ms);
+        }
+        let view = app.world().resource::<ItemState>().spell.as_ref().unwrap();
+        assert_eq!(
+            view.id,
+            if matches!(target, ClickTarget::BookPlace(_)) {
+                81
+            } else {
+                82
+            }
+        );
+    }
+}
+
+#[test]
+fn spell_information_right_hold_closes_on_release_without_forgetting() {
+    use crate::{
+        hud,
+        items::ItemState,
+        online::{OnlineState, testing},
+        spell_info,
+    };
+    let (mut app, window, gem, _) = fixture(Vec::new());
+    app.world_mut().remove_resource::<Script>();
+    app.world_mut()
+        .entity_mut(gem)
+        .remove::<crate::give::GiveButton>()
+        .insert(hud::SpellGem(0));
+    let mut player = testing::player(7);
+    player.memorized_spells[0] = Some(73);
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+        testing::admit(&mut online, 7, player);
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .init_resource::<spell_info::Gesture>()
+        .init_resource::<crate::purchases::Titles>()
+        .init_resource::<crate::spellbook::BookView>()
+        .add_systems(Update, (spell_info::input, hud::actions).chain());
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(240.0, 360.0)));
+    frame_at(&mut app, 0);
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Right,
+        state: ButtonState::Pressed,
+        window,
+    });
+    let start = std::time::Instant::now();
+    let advance = |app: &mut App, ms| {
+        app.insert_resource(crate::real_clock::TestNow(
+            start + Duration::from_millis(ms),
+        ));
+        frame_at(app, ms);
+    };
+    advance(&mut app, 10);
+    advance(&mut app, 760);
+    assert!(app.world().resource::<ItemState>().spell.is_none());
+    advance(&mut app, 761);
+    let view = app.world().resource::<ItemState>().spell.as_ref().unwrap();
+    assert_eq!((view.id, view.transient), (73, true));
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Right,
+        state: ButtonState::Released,
+        window,
+    });
+    advance(&mut app, 770);
+    assert!(app.world().resource::<ItemState>().spell.is_none());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn p99_normal_script_clicks_and_hotkeys_keep_b_usable_and_gate_repeated_a() {
     use crate::{hud, outbox::Outbox};
     use eq_client_core::ClientCommand;

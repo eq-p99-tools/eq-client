@@ -60,6 +60,12 @@ pub struct Definition {
     pub buff_band: Option<(bool, bool)>,
     /// Titanium field 98, the target type (program spell +0x180, R20 (a)).
     pub target_type: Option<u32>,
+    /// Installed database string of type 6 for the spell description.
+    pub description_id: Option<u32>,
+    /// Installed spellcasting skill number.
+    pub skill: Option<u32>,
+    /// Installed resist category number.
+    pub resist_type: Option<u32>,
     /// Titanium field 167 as read, 0 included: a discipline's reuse timer
     /// slot (program spell +0x1c0, read R48b c). [`Definition::linked_timer`]
     /// keeps the same field for gem casts, where 0 means none.
@@ -209,6 +215,12 @@ impl Definitions {
                     flag(short).zip(flag(last))
                 }),
                 target_type: layout.target_type.and_then(number),
+                description_id: layout
+                    .information
+                    .and_then(|(col, _, _)| number(col))
+                    .filter(|id| *id != 0),
+                skill: layout.information.and_then(|(_, col, _)| number(col)),
+                resist_type: layout.information.and_then(|(_, _, col)| number(col)),
                 discipline_timer: layout.discipline_timer.and_then(number),
                 on_you: fields.get(6).map(|text| (*text).to_owned()),
                 on_other: fields.get(7).map(|text| (*text).to_owned()),

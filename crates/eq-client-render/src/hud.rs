@@ -624,7 +624,7 @@ pub(super) fn actions(
     mut online: ResMut<super::online::OnlineState>,
     outbox: ResMut<crate::outbox::Outbox>,
     clicks: crate::clicks::Clicks<SpellGem>,
-    mut right_click: GemRightClick,
+    (mut right_click, inspect): (GemRightClick, Option<Res<crate::spell_info::Gesture>>),
     bar_clicks: crate::clicks::Clicks<hotbar::Slot>,
     bindings: Res<hotbar::Bindings>,
     options: Option<Res<crate::options::OptionsState>>,
@@ -653,8 +653,14 @@ pub(super) fn actions(
         right_click.pressed.cancel();
         return;
     };
-    let forget = right_click.clicked(online.world());
-    let clicked = clicks.iter().next().map(|gem| gem.0);
+    let forget = right_click
+        .clicked(online.world())
+        .filter(|_| !inspect.as_deref().is_some_and(|gesture| gesture.right));
+    let clicked = clicks
+        .iter()
+        .next()
+        .map(|gem| gem.0)
+        .filter(|_| !inspect.as_deref().is_some_and(|gesture| gesture.left));
     // A spell picked up from the skin's book goes into the gem clicked.
     if let Some(gem) = clicked
         && let Some(held) = hand.held

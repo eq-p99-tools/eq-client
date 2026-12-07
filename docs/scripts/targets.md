@@ -23,6 +23,7 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 - `book_page next` or `book_page back`: turn a spellbook page.
 - `book_edit earlier`, `book_edit later`, `book_edit delete`, `book_edit confirm` or `book_edit cancel`: the spellbook's ordering and deletion buttons, for the spell chosen with `book row`. `delete` asks first, and `confirm` or `cancel` answers. A button the session doesn't offer is refused with its reason, as its greyed look tells a person: P99 holds deletion back.
 - `memorize gem`: choose gem 1 to 8 when memorizing.
+- On Titanium, `click_with("alt", "spell_gem", 1)`, `click_with("alt", "book_place", 0)` (or `"book"` for a list row), and `click_with("alt", "buff", 1)` open the spell in the skin’s item display. Song buttons work the same way. The item-links report includes the displayed spell ID. An item’s received spell effect is shown when inspecting the item itself.
 - `spell_gem gem`: a gem from 1 to 8. `click` casts its spell and
   `right_click` forgets it.
 - `button spellbook Spellbook_Search`: focus the Search field in either
