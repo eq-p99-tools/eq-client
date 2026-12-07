@@ -173,6 +173,8 @@ pub struct Changes {
     pub marquee: Option<crate::Marquee>,
     /// Received flight record, independent of combat outcomes and inventory.
     pub projectile: Option<crate::effects::Projectile>,
+    /// A received Titanium spell or actor particle display event.
+    pub spawn_effect: Option<crate::effects::Effect>,
     /// Answers to the front end's own requests.
     pub replies: Vec<Reply>,
     /// The update was for an earlier admission, or came when the world takes

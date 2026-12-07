@@ -553,6 +553,8 @@ pub(super) struct Panels<'w> {
     combat_text: Option<ResMut<'w, super::combat_text::CombatText>>,
     weather: Option<ResMut<'w, super::weather::Field>>,
     projectiles: Option<ResMut<'w, super::projectiles::Flights>>,
+    spell_particles: Option<ResMut<'w, super::spell_effects::SpellParticles>>,
+    level_particles: Option<ResMut<'w, super::spell_effects::level::LevelParticles>>,
     socials: Option<ResMut<'w, super::socials::State>>,
 }
 
@@ -564,6 +566,34 @@ type Wording<'a> = (
 );
 
 impl Panels<'_> {
+    fn visual_effects(&mut self, changes: &Changes, world: &ClientWorld, now: std::time::Instant) {
+        use eq_client_core::effects::Effect;
+        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
+        {
+            shake.receive(duration, intensity, now);
+        }
+        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
+        {
+            flights.receive(world, flight, now);
+        }
+        if let Some((banners, marquee)) = self.marquee.as_mut().zip(changes.marquee.as_ref()) {
+            banners.receive(marquee, now);
+        }
+        match changes.spawn_effect.as_ref() {
+            Some(effect @ Effect::Nimbus { .. }) => {
+                if let Some(particles) = self.spell_particles.as_mut() {
+                    particles.nimbuses.receive(world, effect, now);
+                }
+            }
+            Some(Effect::Particles { spawn_id, effects }) => {
+                if let Some(particles) = self.level_particles.as_mut() {
+                    particles.receive(world, *spawn_id, effects, now);
+                }
+            }
+            _ => (),
+        }
+    }
+
     /// Reconcile merchant intent only with admitted worker updates.
     fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes, world: &ClientWorld) {
         if !changes.ignored
@@ -586,6 +616,7 @@ impl Panels<'_> {
     ) {
         // Capture received facts here; action/draw systems apply the current
         // character's options after its profile has loaded for this frame.
+        self.visual_effects(changes, state.world(), now);
         self.trade.killed(state.world(), &changes.kills, now);
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
@@ -593,7 +624,6 @@ impl Panels<'_> {
         if changes.attack_ended {
             self.combat.end_quietly();
         }
-        self.visual_effects(changes, state.world(), now);
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
         }
@@ -602,9 +632,6 @@ impl Panels<'_> {
             for cue in &changes.sounds {
                 self.sounds.play_cue(cue);
             }
-        }
-        if let Some((banners, marquee)) = self.marquee.as_mut().zip(changes.marquee.as_ref()) {
-            banners.receive(marquee, now);
         }
         if changes.characters {
             if let Some(list) = state.world.characters() {
@@ -682,17 +709,6 @@ impl Panels<'_> {
                     self.motion.refuse_move(state.world(), *created, reason);
                 }
             }
-        }
-    }
-
-    fn visual_effects(&mut self, changes: &Changes, world: &ClientWorld, now: std::time::Instant) {
-        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
-        {
-            shake.receive(duration, intensity, now);
-        }
-        if let Some((flights, flight)) = self.projectiles.as_mut().zip(changes.projectile.as_ref())
-        {
-            flights.receive(world, flight, now);
         }
     }
 

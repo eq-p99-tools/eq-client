@@ -89,6 +89,8 @@ impl Model {
                 .iter()
                 .find_map(|alias| rig.names.iter().position(|bone| bone == alias))
         });
+        let names: Vec<_> = rig.names.iter().map(String::as_str).collect();
+        let spell_points = super::spell_points(&names, &name, &rig.parents);
         Some(CharacterAsset {
             name,
             materials: vec![None; primitives.len()],
@@ -103,6 +105,7 @@ impl Model {
             clips: HashMap::new(),
             skins,
             attachments,
+            spell_points,
             cosmetics: [None; 2],
             head: None,
             eqg: Some(rig),
