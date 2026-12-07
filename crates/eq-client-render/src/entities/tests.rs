@@ -1,6 +1,7 @@
 use super::*;
 use crate::online::testing;
 
+mod appearance;
 mod zero_speed;
 
 #[test]

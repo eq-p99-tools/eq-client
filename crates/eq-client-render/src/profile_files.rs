@@ -222,6 +222,24 @@ impl Store {
         }
     }
 
+    /// Atomically installs a first-use import. If another instance won the race,
+    /// return its saved contents so the caller adopts them.
+    pub(crate) fn seed(&self, name: &str, text: &str) -> io::Result<Option<String>> {
+        let Some(directory) = &self.directory else {
+            return Ok(None);
+        };
+        let path = directory.join(name);
+        match write_with(directory, &path, text, None, |partial, dest| {
+            std::fs::hard_link(partial, dest)?;
+            let _ = std::fs::remove_file(partial);
+            Ok(())
+        }) {
+            Ok(()) => Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => self.read_result(name),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Whether the latest changes still need to reach disk.
     pub(crate) fn pending(&self, name: &str) -> bool {
         self.pending.contains_key(name)
@@ -349,6 +367,22 @@ fn write(
     text: &str,
     existing_file_limit: Option<u64>,
 ) -> io::Result<()> {
+    write_with(
+        directory,
+        path,
+        text,
+        existing_file_limit,
+        |partial, dest| std::fs::rename(partial, dest),
+    )
+}
+
+fn write_with(
+    directory: &Path,
+    path: &Path,
+    text: &str,
+    existing_file_limit: Option<u64>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     use std::{
         fs::OpenOptions,
         io::Write,
@@ -385,7 +419,7 @@ fn write(
                 _ => (),
             }
         }
-        std::fs::rename(&partial, path)
+        publish(&partial, path)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(partial);
