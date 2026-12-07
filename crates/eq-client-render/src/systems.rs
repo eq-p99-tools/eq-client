@@ -281,8 +281,8 @@ pub(super) fn schedule(app: &mut App) {
                 .chain()
                 .in_set(Stage::Typing),
             (
-                hud::hotbar::prepare,
                 crate::socials::prepare,
+                hud::hotbar::prepare,
                 hud::hotbar::page::input,
                 escape::route,
                 hud::hotbar::carry::route,

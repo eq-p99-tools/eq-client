@@ -816,6 +816,14 @@ answers as it does today.
 
 ## Social hotbuttons
 
+On first use, the Titanium client settings reader imports named socials from
+the character's `[Socials]` section in `<character>_<world>.ini`. It retains
+their names, color indices and five line positions. A first-time hotbar import
+links social shortcuts to those same entries. Existing social and hotbar files in
+the viewer's settings directory take precedence independently. Subsequent edits
+stay in the viewer's files. Imported lines use the usual social command checks
+when you play the social.
+
 Type `/social set Greet | /pause 10,/say Hello! | /stand` to save a social
 with two lines. `/social bind 1 Greet` puts it in slot 1 on the current
 hotbar page. Click the named button, press its hotbar key, or type
