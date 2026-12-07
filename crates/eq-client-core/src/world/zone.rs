@@ -43,6 +43,8 @@ pub(super) enum EntryStage {
 pub(super) struct Zone {
     /// Outstanding Begging and Pick Pockets replies reported by this admission.
     pub(super) pending_asks: u32,
+    /// Received form of the local model. The profile retains the player's character race.
+    pub(super) player_form: Option<(u32, u32, f32)>,
     pub(super) entry_stage: EntryStage,
     pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
@@ -679,6 +681,59 @@ impl super::ClientWorld {
             self.transfers.pad_settled();
             changes.placed = Some(position);
         }
+    }
+
+    /// Current visible race, gender and size, including a received illusion or size change.
+    #[must_use]
+    pub fn player_form(&self) -> Option<(u32, u32, f32)> {
+        self.player
+            .as_ref()
+            .map(|p| self.zone.player_form.unwrap_or((p.race, p.gender, p.size)))
+    }
+
+    pub(super) fn apply_appearance(
+        &mut self,
+        id: u16,
+        change: &eq_network_game::appearance::AppearanceChange,
+    ) {
+        use eq_network_game::appearance::AppearanceChange;
+        // The Titanium illusion record leaves the actor's current gender intact at 0xff.
+        let keep_gender = match self.generation() {
+            crate::GameDialect::Titanium => {
+                matches!(change, AppearanceChange::Illusion(look) if look.gender == u8::MAX)
+            }
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+        };
+        if let Some(spawn) = self.zone.spawns.get_mut(&id) {
+            let gender = spawn.state.gender;
+            spawn.state.apply_appearance(change);
+            if keep_gender {
+                spawn.state.gender = gender;
+            }
+        }
+        let Some(player) = self.player.as_mut().filter(|p| p.spawn_id == id) else {
+            return;
+        };
+        player.appearance.apply_update(change);
+        let old = self
+            .zone
+            .player_form
+            .unwrap_or((player.race, player.gender, player.size));
+        let form = match change {
+            AppearanceChange::Size(size) => (old.0, old.1, *size),
+            AppearanceChange::Illusion(look) => (
+                look.race,
+                if keep_gender {
+                    old.1
+                } else {
+                    u32::from(look.gender)
+                },
+                look.size,
+            ),
+            _ => return,
+        };
+        self.liquid_hazards.own_model_changed |= form != old;
+        self.zone.player_form = Some(form);
     }
 
     /// A spawn, or the player, put on or took off something visible.

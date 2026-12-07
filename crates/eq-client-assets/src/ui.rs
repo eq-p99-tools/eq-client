@@ -7,6 +7,8 @@ use std::{
 };
 
 use thiserror::Error;
+mod socials;
+pub use socials::CharacterSocial;
 
 /// The skin a character uses until it chooses another, and the one the official
 /// client reads any window file from that a custom skin leaves out.
@@ -1072,6 +1074,11 @@ pub trait OfficialSettings {
         None
     }
 
+    /// The named entries of the installed character's social table.
+    fn character_socials(&self, _character: &str, _world: &str) -> Vec<CharacterSocial> {
+        Vec::new()
+    }
+
     /// The abilities a character chose for the Actions window's pages, as
     /// the official client saved them; None when it has no settings file
     /// for the character.
@@ -1226,6 +1233,10 @@ impl OfficialSettings for Titanium<'_> {
         ["eqclient.ini", "defaults.ini"]
             .into_iter()
             .find_map(|file| sysinfo_date(&self.0.join(file)))
+    }
+
+    fn character_socials(&self, character: &str, world: &str) -> Vec<CharacterSocial> {
+        socials::read(self.0, character, world)
     }
 
     /// `Ability1` to `Ability6` in `[Abilities]` and `CombatSkill1` to

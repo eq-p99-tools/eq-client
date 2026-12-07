@@ -107,9 +107,10 @@ fn scene(
         ];
         figures.insert(root, parts);
         nearby.rendered.insert(id, root);
-        nearby
-            .revisions
-            .insert(id, online.world().spawn(id).unwrap().revision);
+        nearby.revisions.insert(
+            id,
+            crate::entities::DrawnSpawn::of(online.world().spawn(id).unwrap()),
+        );
     }
     let mut watches = Watches::default();
     if std::env::var_os("EQ_OUTLINE_PREVIEW_DISABLED").is_none() {

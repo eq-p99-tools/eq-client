@@ -47,8 +47,9 @@ pub(crate) fn prepare(
     bindings: ResMut<Bindings>,
     files: ResMut<Files>,
     real: crate::real_clock::RealClock,
+    socials: Option<Res<crate::socials::State>>,
 ) {
-    persist(settings, profile, bindings, files, real);
+    persist(settings, profile, bindings, files, real, socials);
 }
 
 /// Loads the hotbar of whoever is playing, and saves a change to their own
@@ -62,6 +63,7 @@ pub(crate) fn persist(
     mut bindings: ResMut<Bindings>,
     mut files: ResMut<Files>,
     real: crate::real_clock::RealClock,
+    socials: Option<Res<crate::socials::State>>,
 ) {
     let store = &mut files.0;
     store.retry(real.now());
@@ -99,7 +101,10 @@ pub(crate) fn persist(
                 .0
                 .official_settings()
                 .and_then(|official| {
-                    Pages::official(&official.hotbutton_pages(&profile.character, &profile.world))
+                    Pages::official_with_socials(
+                        &official.hotbutton_pages(&profile.character, &profile.world),
+                        |slot| socials.as_deref()?.imported_id(slot),
+                    )
                 })
                 .unwrap_or_default()
         },

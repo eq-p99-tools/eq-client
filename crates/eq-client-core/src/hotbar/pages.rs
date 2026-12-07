@@ -82,6 +82,16 @@ impl Pages {
     /// empty. No entries means no native configuration was found.
     #[must_use]
     pub fn official(buttons: &[(u8, u8, String)]) -> Option<Self> {
+        Self::official_with_socials(buttons, |_| None)
+    }
+
+    /// Resolves native social hotbuttons against this character's imported entries.
+    /// A missing or deleted native entry cannot activate a different local social.
+    #[must_use]
+    pub fn official_with_socials(
+        buttons: &[(u8, u8, String)],
+        social: impl Fn(u8) -> Option<u32>,
+    ) -> Option<Self> {
         let mut pages = Self([Hotbar([None; SLOTS]); PAGES]);
         let mut found = false;
         for (page, button, code) in buttons {
@@ -98,7 +108,16 @@ impl Pages {
                 continue;
             };
             found = true;
-            pages.0[page].0[slot] = Binding::official(code);
+            pages.0[page].0[slot] = if let Some(index) = code.strip_prefix('E') {
+                index
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|index| *index < 120)
+                    .and_then(&social)
+                    .map(Binding::Social)
+            } else {
+                Binding::official(code)
+            };
         }
         found.then_some(pages)
     }
