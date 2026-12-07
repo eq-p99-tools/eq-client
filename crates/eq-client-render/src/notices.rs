@@ -261,6 +261,17 @@ fn official(
     }
 }
 
+/// Titanium's merchant refusal includes the name at the time of the sale.
+pub(super) fn held_sale_line(merchant: &str, messages: Option<&Messages>) -> Said {
+    official(
+        Some(12063),
+        &[merchant.to_owned()],
+        &format!("{merchant} asks you to wait."),
+        messages,
+    )
+    .typed(273)
+}
+
 /// The `EQMac` program's line for a language already mastered, which
 /// names the language (read 6.597).
 const EQMAC_LANGUAGE_MASTERED: u32 = 0x327e;
@@ -512,6 +523,25 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
     let chat = |said: Said| vec![(Place::Chat, said)];
     let status = |text: String| vec![(Place::Status, Said::own(text))];
     match notice {
+        Notice::TradeRefused(reason)
+        | Notice::CastRefused {
+            reason,
+            string_id: None,
+            ..
+        }
+        | Notice::ConsumeRefused {
+            reason,
+            string_id: None,
+        }
+        | Notice::CoinsRefused {
+            reason,
+            string_id: None,
+        }
+        | Notice::ReadRefused(reason)
+        | Notice::ApplyPoisonRefused {
+            reason,
+            string_id: None,
+        } if reason == eq_client_core::abilities::PENDING_ASK_REASON => Vec::new(),
         Notice::Connection { link, dead } => status(connection_text(*link, *dead)),
         Notice::CreationRefused { name, outcome } => status(creation_refusal(name, *outcome)),
         Notice::ServerString { id, arguments, .. } => chat(
@@ -589,6 +619,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         } => chat(crate::surname::answer(*accepted, name, last_name, messages)),
         Notice::ItemRefused => chat("You cannot take that item.".into()),
         Notice::ShopRefused => chat("That merchant will not trade with you.".into()),
+        Notice::MerchantSaleHeld(merchant) => chat(held_sale_line(merchant, messages)),
         Notice::MerchantSold {
             merchant,
             item,

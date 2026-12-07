@@ -141,7 +141,8 @@ impl TradeState {
         place: u16,
         chat: &mut super::chat::ChatState,
     ) -> bool {
-        let ready = !self.range.closing(world)
+        let ready = !world.ability_reply_pending()
+            && !self.range.closing(world)
             && self
                 .loot
                 .as_ref()
@@ -172,6 +173,9 @@ impl TradeState {
         corpse_id: u16,
         name: String,
     ) -> Result<(), &'static str> {
+        if online.world().ability_reply_pending() {
+            return Ok(());
+        }
         outbox
             .send(
                 online.world(),
@@ -834,6 +838,16 @@ pub(super) fn input(
         let action = match (action, chosen) {
             (Action::BuyChosen, Some(Chosen::Ware(slot))) => Action::Buy(slot),
             (Action::SellChosen, Some(Chosen::Carried(slot))) => {
+                if online.world().ability_reply_pending() {
+                    say_refused(
+                        &mut chat,
+                        &messages,
+                        &trade,
+                        online.world(),
+                        merchant_quantity::Refused::SaleHeld,
+                    );
+                    continue;
+                }
                 if let Some(window) = trade.merchant.as_mut() {
                     window.chosen = None;
                 }
@@ -1028,6 +1042,7 @@ pub(super) fn input(
         .loot
         .as_ref()
         .filter(|window| window.loot_all && window.pending.is_none())
+        .filter(|_| !online.world().ability_reply_pending())
         .filter(|_| !trade.range.closing(online.world()))
         .filter(|_| loot_clicks::cursor_empty(online.world()))
         .filter(|_| online.world().loot_continuation().automatic())
@@ -1280,6 +1295,13 @@ fn say_refused(
     use merchant_quantity::Refused;
     match refused {
         Refused::Silent => (),
+        Refused::SaleHeld => {
+            chat.history
+                .push(crate::chat::system_line(crate::notices::held_sale_line(
+                    trade.merchant().unwrap_or_default(),
+                    Some(messages),
+                )));
+        }
         Refused::CursorItem => chat.refuse(
             messages
                 .said_text(CURSOR_ITEM_LINE, "Place the cursor item before trading")

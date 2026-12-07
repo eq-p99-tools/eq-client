@@ -173,6 +173,9 @@ impl InventoryState {
         casting: bool,
         before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
     ) {
+        if online.world().ability_reply_pending() {
+            return;
+        }
         self.actions.auto_store = false;
         self.actions.split = None;
         let inventory = online.world().inventory();
@@ -278,6 +281,9 @@ impl InventoryState {
                 self.actions.message =
                     "Item-use packet submitted; waiting for server result".into();
             }
+            Some(reason) if reason == eq_client_core::abilities::PENDING_ASK_REASON => {
+                self.actions.message.clear();
+            }
             Some(reason) if present_error => self.refuse(format!("Item use rejected: {reason}")),
             Some(reason) => self.actions.message = format!("Item use rejected: {reason}"),
         }
@@ -299,6 +305,8 @@ impl InventoryState {
         present_error: bool,
         inventory: &Inventory,
     ) {
+        let held = error.as_deref() == Some(eq_client_core::abilities::PENDING_ASK_REASON);
+        let present_error = present_error && !held;
         if self.ground_drop_result(session_id, revision, error.as_deref())
             || self.destruction_result(session_id, revision, error.as_deref())
         {
@@ -324,7 +332,9 @@ impl InventoryState {
             self.actions.auto_store = false;
         }
         if let Some(error) = error {
-            if present_error {
+            if held {
+                self.actions.message.clear();
+            } else if present_error {
                 self.refuse(error);
             }
         } else if to_cursor || inventory.items().contains_key(&InventorySlot::CURSOR) {
@@ -346,6 +356,9 @@ impl InventoryState {
         online: &mut OnlineState,
         sender: &Outbox,
     ) {
+        if online.world().ability_reply_pending() {
+            return;
+        }
         let inventory = online.world().inventory();
         let stack = !inventory.items().contains_key(&InventorySlot::CURSOR)
             && online
@@ -372,6 +385,9 @@ impl InventoryState {
         online: &mut OnlineState,
         sender: &Outbox,
     ) -> bool {
+        if online.world().ability_reply_pending() {
+            return false;
+        }
         self.actions.auto_store = false;
         self.actions.split = None;
         let result = self.try_click(slot, split.then_some(NonZeroU32::MIN), online, sender);

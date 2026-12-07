@@ -126,6 +126,9 @@ pub(super) fn check(
     now: Instant,
 ) -> Result<Checked, Option<Feedback>> {
     use eq_client_core::PostureState;
+    if world.ability_reply_pending() {
+        return Err(None);
+    }
     let Request {
         gem,
         forgetting,
@@ -267,6 +270,9 @@ pub(super) fn spell_at(
         forgetting,
         ..
     } = *request;
+    if world.ability_reply_pending() {
+        return false;
+    }
     if !forgetting
         && player
             .memorized_spells

@@ -122,6 +122,7 @@ pub(crate) fn commands(
     let world = online.world();
     // The outbox and the session say a refusal themselves.
     match asked {
+        Command::Split(_) if world.ability_reply_pending() => {}
         Command::Split(coins) => {
             let _ = outbox.post(world, |stamp| {
                 ClientCommand::Coins(stamp.on(CoinCommand::Split { coins }))
@@ -170,6 +171,47 @@ mod tests {
         );
         assert_eq!(split("/s 1"), None);
         assert_eq!(split("/splitter 1"), None);
+    }
+
+    #[test]
+    fn pending_asks_split_is_silent_and_autosplit_remains_available() {
+        let mut online = OnlineState::new(true);
+        crate::online::testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+        crate::online::testing::admit(&mut online, 7, crate::online::testing::player(19));
+        crate::online::testing::pending_asks(&mut online, 7, 1);
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        let mut app = App::new();
+        app.insert_resource(online)
+            .insert_resource(Outbox::new(Some(tx)))
+            .init_resource::<ChatState>()
+            .add_systems(Update, commands);
+        let ask = |app: &mut App, text| {
+            app.world_mut().resource_mut::<ChatState>().sharing_asked = Command::typed(text);
+            app.update();
+        };
+        ask(&mut app, "/split 1");
+        assert!(rx.try_recv().is_err());
+        ask(&mut app, "/autosplit on");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::Coins(eq_client_core::stamp::Stamped {
+                command: CoinCommand::SetAutoSplit { on: true },
+                ..
+            }))
+        ));
+        crate::online::testing::pending_asks(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            7,
+            0,
+        );
+        ask(&mut app, "/split 1");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(ClientCommand::Coins(eq_client_core::stamp::Stamped {
+                command: CoinCommand::Split { .. },
+                ..
+            }))
+        ));
     }
 
     #[test]

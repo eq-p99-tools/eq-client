@@ -289,12 +289,25 @@ fn slot_pressed(keys: &crate::keys::Keys, act: fn(u8) -> crate::keys::Act) -> Op
 
 /// Resolves a slot's key or a click on its button into a typed action.
 pub(crate) fn requested(
+    world: &eq_client_core::world::ClientWorld,
     keys: &crate::keys::Keys,
     bindings: &Bindings,
     clicks: &crate::clicks::Clicks<Slot>,
 ) -> Option<Action> {
-    let (slot, _) = requested_slot(keys, clicks)?;
+    let (slot, _) = action_slot(world, keys, clicks)?;
     bindings.0.get(slot).copied().flatten()
+}
+
+/// Returns an actionable press. The HUD displays Titanium's one refusal per press.
+pub(crate) fn action_slot(
+    world: &eq_client_core::world::ClientWorld,
+    keys: &crate::keys::Keys,
+    clicks: &crate::clicks::Clicks<Slot>,
+) -> Option<(usize, Option<crate::keys::Act>)> {
+    if world.ability_reply_pending() {
+        return None;
+    }
+    requested_slot(keys, clicks)
 }
 
 /// The requested slot and its keyboard action, if it came from a key.
@@ -810,7 +823,8 @@ pub(crate) fn item_actions(
     if !keys.focused() {
         return;
     }
-    let Some(Action::Item { slot, id }) = requested(&keys, &bindings, &clicks) else {
+    let Some(Action::Item { slot, id }) = requested(online.world(), &keys, &bindings, &clicks)
+    else {
         return;
     };
     // The inventory says its own refusals.

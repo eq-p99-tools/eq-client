@@ -458,7 +458,7 @@ pub(super) fn input(
             }))
         });
     }
-    let bar_attack = super::hud::hotbar::requested(&keys, &bindings, &bar_clicks)
+    let bar_attack = super::hud::hotbar::requested(world, &keys, &bindings, &bar_clicks)
         == Some(super::hud::hotbar::Action::Attack);
     let pressed = keys.pressed(Act::Attack) || attack_button.iter().next().is_some() || bar_attack;
     if pressed {

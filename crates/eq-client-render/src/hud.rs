@@ -661,7 +661,9 @@ pub(super) fn actions(
     {
         // Titanium's active memorize refuses the placer before changing
         // the carried spell (0x4ecb56 -> 0x556fa1).
-        if super::spellbook::titanium_memorizing(online.world()) {
+        if online.world().ability_reply_pending()
+            || super::spellbook::titanium_memorizing(online.world())
+        {
             return;
         }
         hand.held = None;
@@ -682,12 +684,21 @@ pub(super) fn actions(
     let gem = forget
         .or(clicked)
         .or_else(|| (0..8).find(|gem| keys.pressed(Act::Gem(*gem))));
-    let bar_action = hotbar::requested(&keys, &bindings, &bar_clicks);
+    let bar_action = hotbar::requested(online.world(), &keys, &bindings, &bar_clicks);
+    if online.world().ability_reply_pending()
+        && hotbar::requested_slot(&keys, &bar_clicks).is_some()
+    {
+        let said = definitions
+            .1
+            .said_text(12084, "You can't use that command right now...")
+            .typed(273);
+        chat.history.push(crate::chat::system_line(said));
+    }
     let gem = gem.or(match bar_action {
         Some(hotbar::Action::Gem(gem)) => Some(gem),
         _ => None,
     });
-    if let Some(gem) = gem {
+    if let Some(gem) = gem.filter(|_| !online.world().ability_reply_pending()) {
         // A left click clears the melody before its cast, whatever comes of
         // it (0x4eccc6, read R49-34 d); a key press clears it while singing
         // (0x4ecb56's song stop, read R49-33 c). The user's and a script's

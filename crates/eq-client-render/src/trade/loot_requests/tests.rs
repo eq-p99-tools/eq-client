@@ -379,3 +379,63 @@ fn close_refusal_only_says_the_reason_and_never_changes_a_newer_window_or_reques
     assert_eq!(host.world().loot().unwrap().items, rows);
     assert!(host.app.world().resource::<TradeState>().loot.is_some());
 }
+
+#[test]
+fn pending_asks_hold_loot_cells_but_leave_end_loot_available() {
+    let mut host = Host::new();
+    host.app
+        .world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .installed_client = eq_client_assets::ui::InstalledClient::Titanium;
+    host.open();
+    host.list();
+    crate::online::testing::pending_asks(
+        &mut host.app.world_mut().resource_mut::<OnlineState>(),
+        5,
+        1,
+    );
+    assert!(host.world().ability_reply_pending());
+    let before = host.notices();
+    let button = host
+        .app
+        .world_mut()
+        .spawn((
+            Button,
+            Action::Take {
+                place: 0,
+                auto: false,
+            },
+            Interaction::None,
+        ))
+        .id();
+    crate::clicks::testing::click(&mut host.app, button);
+    assert!(host.commands.try_recv().is_err());
+    assert!(host.pending().is_none());
+    assert_eq!(host.notices(), before);
+    assert!(matches!(
+        host.click(Action::EndLoot),
+        ClientCommand::Looting(Stamped {
+            command: LootCommand::End { .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn pending_asks_worker_race_releases_only_the_local_loot_request_silently() {
+    let mut host = Host::new();
+    let opening = host.open();
+    let before = host.notices();
+    host.refuse(&opening, eq_client_core::abilities::PENDING_ASK_REASON);
+    assert!(host.world().loot().is_none());
+    assert_eq!(host.notices(), before);
+    host.open();
+    host.list();
+    let taking = host.take();
+    let before = host.notices();
+    host.refuse(&taking, eq_client_core::abilities::PENDING_ASK_REASON);
+    assert!(host.pending().is_none());
+    assert!(host.world().loot().unwrap().items.contains_key(&0));
+    assert_eq!(host.notices(), before);
+}

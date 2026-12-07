@@ -396,6 +396,12 @@ impl ClientWorld {
             return;
         };
         news.notices.push(match event {
+            MerchantAnswer::SaleHeldForSkillReply { merchant_id } => {
+                let Some(merchant) = self.spawn(*merchant_id) else {
+                    return;
+                };
+                Notice::MerchantSaleHeld(crate::entities::display_name(&merchant.state.name))
+            }
             MerchantAnswer::Refused { reason } => Notice::TradeRefused(reason.clone()),
             MerchantAnswer::Unanswered { reason } => Notice::MerchantUnanswered(reason.clone()),
         });
@@ -427,6 +433,7 @@ impl ClientWorld {
             return;
         };
         match event {
+            AbilityAnswer::PendingAsks { count } => self.zone.pending_asks = *count,
             AbilityAnswer::Used {
                 ability,
                 ready_in,

@@ -34,6 +34,8 @@ pub(super) enum PlayerHealthSource {
 /// The zone's contents, as the server described them.
 #[derive(Default)]
 pub(super) struct Zone {
+    /// Outstanding Begging and Pick Pockets replies reported by this admission.
+    pub(super) pending_asks: u32,
     pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
     pub(super) titles: Option<Vec<eq_network_game::names::TitleChoice>>,

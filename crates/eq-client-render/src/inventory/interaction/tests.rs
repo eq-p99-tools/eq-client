@@ -22,6 +22,30 @@ fn dependent_refusals_drain_actions_without_repeating_the_root_chat_notice() {
     assert_eq!(state.refused, ["Access changed", "Different root"]);
 }
 
+#[test]
+fn pending_asks_raced_move_clears_its_own_pending_caption_silently() {
+    let mut state = InventoryState::default();
+    let inventory = Inventory::default();
+    state.actions.pending = Some((7, 3, true));
+    state.actions.message = "Picking item up onto cursor".into();
+    for (session, revision) in [(6, 3), (7, 2), (7, 3)] {
+        state.action_result(
+            session,
+            revision,
+            Some(eq_client_core::abilities::PENDING_ASK_REASON.into()),
+            true,
+            &inventory,
+        );
+        if (session, revision) != (7, 3) {
+            assert_eq!(state.actions.pending, Some((7, 3, true)));
+            assert_eq!(state.actions.message, "Picking item up onto cursor");
+        }
+    }
+    assert_eq!(state.actions.pending, None);
+    assert_eq!(state.actions.message, "");
+    assert_eq!(state.refused, [] as [&str; 0]);
+}
+
 /// The inventory window beside the world holding the items.
 struct Bench {
     state: InventoryState,

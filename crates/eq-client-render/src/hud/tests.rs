@@ -1853,3 +1853,77 @@ fn titaniums_sit_toggle_refuses_under_a_mesmerize() {
     let chat = app.world().resource::<ChatState>();
     assert!(chat.newest().contains("mesmerized"), "{}", chat.newest());
 }
+
+#[test]
+fn pending_asks_hold_hotbuttons_but_direct_gems_are_silent_and_release_is_admitted() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let mut app = bar_app(tx);
+    crate::clicks::testing::install(&mut app);
+    testing::generation(&mut online(&mut app), eq_client_core::GameDialect::Titanium);
+    testing::admit(&mut online(&mut app), 8, caster());
+    let mut bindings = hotbar::Bindings::default();
+    bindings.0[0] = Some(hotbar::Action::Disband);
+    app.insert_resource(bindings);
+    app.insert_resource(messages::Messages::parse(
+        "EQST0002\n0 0\n12084 Held hotbutton\n",
+    ));
+    let gem = app.world_mut().spawn((SpellGem(0), Interaction::None)).id();
+    testing::pending_asks(&mut online(&mut app), 8, 2);
+    crate::clicks::testing::click(&mut app, gem);
+    assert_eq!(
+        app.world()
+            .resource::<ChatState>()
+            .history
+            .lines(eq_client_core::chat::ChatTab::All)
+            .len(),
+        0
+    );
+    for (session, count) in [(8, 1), (7, 0)] {
+        testing::pending_asks(&mut online(&mut app), session, count);
+        tap(&mut app, KeyCode::Digit1);
+        assert!(rx.try_recv().is_err());
+        assert!(world(&app).ability_reply_pending());
+    }
+    let lines = app
+        .world()
+        .resource::<ChatState>()
+        .history
+        .lines(eq_client_core::chat::ChatTab::All);
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines.iter().all(
+            |(_, line)| line.message.text == "Held hotbutton" && line.message_type == Some(273)
+        )
+    );
+    testing::pending_asks(&mut online(&mut app), 8, 0);
+    tap(&mut app, KeyCode::Digit1);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Group(Stamped {
+            command: GroupCommand::Disband,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn pending_asks_clear_on_admission_and_only_hold_titanium_book_actions() {
+    use eq_client_core::GameDialect::{EqMac, Rof2, Titanium};
+    for generation in [Titanium, EqMac, Rof2] {
+        let mut state = OnlineState::new(true);
+        testing::generation(&mut state, generation);
+        testing::admit(&mut state, 7, caster());
+        testing::pending_asks(&mut state, 7, 1);
+        assert_eq!(
+            crate::spellbook::action_pending(state.world()),
+            generation == Titanium
+        );
+        assert_eq!(
+            crate::spellbook::memorize_pending(state.world()),
+            generation == Titanium
+        );
+        testing::admit(&mut state, 8, caster());
+        testing::pending_asks(&mut state, 7, 2);
+        assert!(!state.world().ability_reply_pending());
+    }
+}

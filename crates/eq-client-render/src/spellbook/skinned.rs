@@ -583,6 +583,8 @@ fn answer(
         return;
     }
     match (edit.kind, edit.receipt.outcome()) {
+        (_, Some(BookActionStatus::Rejected(reason)))
+            if reason == eq_client_core::abilities::PENDING_ASK_REASON => {}
         (Edit::Deleting, Some(BookActionStatus::Confirmed)) => chat.history.push(system_line(
             messages.said_text(4028, "The spell is gone from the book."),
         )),

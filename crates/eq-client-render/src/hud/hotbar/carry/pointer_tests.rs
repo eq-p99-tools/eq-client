@@ -19,12 +19,13 @@ struct Requests(Vec<Action>);
 
 #[allow(clippy::needless_pass_by_value)]
 fn record(
+    online: Res<OnlineState>,
     keys: crate::keys::Keys,
     bindings: Res<Bindings>,
     clicks: crate::clicks::Clicks<Slot>,
     mut requests: ResMut<Requests>,
 ) {
-    if let Some(action) = super::super::requested(&keys, &bindings, &clicks) {
+    if let Some(action) = super::super::requested(online.world(), &keys, &bindings, &clicks) {
         requests.0.push(action);
     }
 }

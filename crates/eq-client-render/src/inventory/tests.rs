@@ -226,6 +226,38 @@ fn bags_show_empty_capacity_and_bank_items_are_separate() {
     );
 }
 #[test]
+fn pending_asks_leave_the_stack_and_cursor_unchanged_and_open_no_quantity_picker() {
+    let mut state = InventoryState::default();
+    let mut online = crate::online::OnlineState::new(true);
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let outbox = crate::outbox::Outbox::new(Some(tx));
+    crate::online::testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+    crate::online::testing::admit(&mut online, 7, crate::online::testing::player(9));
+    let item = crate::preview::items()
+        .into_iter()
+        .find(|item| item.stack_count.is_some_and(|count| count > 1))
+        .unwrap();
+    let slot = item.slot;
+    crate::online::testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![item]));
+    crate::online::testing::pending_asks(&mut online, 7, 1);
+    state.left_click_slot(slot, false, false, &mut online, &outbox);
+    assert!(state.actions.split.is_none());
+    assert!(!state.click_slot(slot, false, &mut online, &outbox));
+    assert!(rx.try_recv().is_err());
+    assert!(online.world().inventory().items().contains_key(&slot));
+    assert!(
+        !online
+            .world()
+            .inventory()
+            .items()
+            .contains_key(&InventorySlot::CURSOR)
+    );
+    crate::online::testing::pending_asks(&mut online, 7, 0);
+    state.left_click_slot(slot, false, false, &mut online, &outbox);
+    assert!(state.actions.split.is_some());
+}
+
+#[test]
 fn plain_click_opens_picker_and_buttons_pick_up_the_selected_quantity() {
     let mut app = app();
     crate::online::testing::inventory(

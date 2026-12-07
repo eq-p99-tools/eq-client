@@ -350,7 +350,7 @@ pub(crate) fn input(
             .find(|(_, interaction)| **interaction != Interaction::None)
             .map(|(slot, _)| (slot.0, None))
     } else {
-        super::requested_slot(&keys, &clicks)
+        super::action_slot(online.world(), &keys, &clicks)
     };
     let Some((slot, key)) = asked else { return };
     let Some(Action::Script(id)) = bindings.0.get(slot).copied().flatten() else {

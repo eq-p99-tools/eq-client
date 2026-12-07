@@ -83,6 +83,15 @@ const fn coin_words(coin: Coin) -> &'static str {
 }
 
 impl ClientWorld {
+    /// Whether Titanium input is waiting for an ability reply in the current zone.
+    #[must_use]
+    pub fn ability_reply_pending(&self) -> bool {
+        match self.generation {
+            crate::GameDialect::Titanium => self.zone.pending_asks > 0,
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+        }
+    }
+
     /// Whether the installed program displays local Hide and Sneak cancellation.
     pub(super) const fn displays_stealth(&self) -> bool {
         match self.generation {
