@@ -15,6 +15,7 @@ mod p99_gems;
 mod pet_buffs;
 mod qol;
 mod spell_impact;
+mod stealth;
 mod target_end;
 mod wear;
 mod weather;
@@ -8952,4 +8953,3 @@ fn memorization_progress_does_not_confirm_a_pending_cast() {
     assert!(changes.reset.is_none());
     assert_eq!(world.casting().pending, Some(42));
 }
-mod stealth;

@@ -321,9 +321,7 @@ fn a_received_stealth_cancel_releases_the_assigned_actions_button() {
     skills[42] = 100;
     player.skills = Some(skills);
     testing::admit(&mut online, 1, player);
-    online
-        .world_mut()
-        .carry_as(eq_client_core::GameDialect::Titanium);
+    testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
     let mut choices = Choices::default();
     let hide = AbilityButton {
         page: Page::Abilities,
