@@ -1052,6 +1052,7 @@ pub(super) fn receive(
             panels
                 .sounds
                 .combat_news(&state.world, &update, &changes, death_voice, now);
+            panels.sounds.door_news(&state.world, &update, now);
             panels.merchant_news(&update, &mut changes, &state.world);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();

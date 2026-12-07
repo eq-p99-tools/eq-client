@@ -1,0 +1,112 @@
+use super::*;
+use crate::{
+    chat::ChatState,
+    hud::hotbar::{self, carry},
+    socials::Catalog,
+};
+use eq_client_assets::ui::CharacterSocial;
+
+fn records() -> State {
+    let records =
+        [(0, "First", 2), (108, "Last", 9), (119, "End", 3)].map(|(slot, name, color)| {
+            CharacterSocial {
+                slot,
+                name: name.into(),
+                color: Some(color),
+                lines: [
+                    "/sit".into(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ],
+            }
+        });
+    State {
+        catalog: Catalog::from_native(Vec::from(records)),
+        ..State::default()
+    }
+}
+
+#[test]
+fn social_pages_wrap_in_both_directions_and_keep_empty_slots_and_colors() {
+    let mut state = records();
+    assert_eq!(state.cell(0), Some((1, "First", 2)));
+    assert_eq!(state.cell(11), None);
+    state.turn(false);
+    assert_eq!(state.cell(0), Some((109, "Last", 9)));
+    assert_eq!(state.cell(11), Some((120, "End", 3)));
+    for index in 0..10 {
+        state.turn(true);
+        assert_eq!(state.page, index);
+    }
+    let Request::Set(extra) = Request::parse("/social set Test | /sit").unwrap().unwrap() else {
+        panic!("expected new social")
+    };
+    state.catalog.set(extra).unwrap();
+    assert_eq!(state.catalog.at(1), Some((121, "Test", 0)));
+    let restored = Catalog::read(&state.catalog.text()).unwrap();
+    assert_eq!(restored.at(1), state.catalog.at(1));
+    assert_eq!(restored.at(119), state.catalog.at(119));
+}
+
+#[test]
+fn social_button_taps_play_and_holds_bind_the_visible_page_without_running() {
+    let mut fixture = carry::pointer_tests::ordinary();
+    let world = fixture.app.world_mut();
+    let entity = world
+        .query::<(Entity, &hotbar::Slot)>()
+        .iter(world)
+        .find(|(_, slot)| slot.0 == 0)
+        .unwrap()
+        .0;
+    world
+        .entity_mut(entity)
+        .remove::<hotbar::Slot>()
+        .insert(Control::Slot(0));
+    fixture
+        .app
+        .insert_resource(records())
+        .init_resource::<ChatState>()
+        .add_systems(
+            Update,
+            (pickables.before(carry::route), press.after(carry::route)),
+        );
+    fixture.app.update();
+    fixture.press(0);
+    fixture.release(0);
+    let chat = &mut fixture.app.world_mut().resource_mut::<ChatState>();
+    assert!(matches!(
+        chat.socials.request.take().unwrap().request,
+        Request::PlayId(1)
+    ));
+    fixture.app.world_mut().resource_mut::<State>().turn(false);
+    fixture.app.update();
+    fixture.press(0);
+    fixture.hold();
+    assert_eq!(fixture.carry(), Some(Action::Social(109)));
+    fixture.release(1);
+    assert_eq!(fixture.binding(1), Some(Action::Social(109)));
+    assert!(
+        fixture
+            .app
+            .world()
+            .resource::<ChatState>()
+            .socials
+            .request
+            .is_none()
+    );
+}
+
+#[test]
+fn social_palette_reads_the_referenced_editor_buttons_from_the_active_skin() {
+    let lib = eq_client_assets::sidl::Library::parse("<XML/>", "<XML/>").unwrap();
+    let screen = lib.screen(r#"<XML>
+        <Button item="CustomColor"><ScreenID>SEW_TC2Button</ScreenID><TextColor><R>25</R><G>51</G><B>75</B></TextColor></Button>
+        <Button item="Unused"><ScreenID>SEW_TC4Button</ScreenID><TextColor><R>91</R><G>18</G><B>37</B></TextColor></Button>
+        <Screen item="SocialEditWnd"><Size><CX>200</CX><CY>100</CY></Size><Pieces>CustomColor</Pieces></Screen>
+        </XML>"#, "SocialEditWnd").unwrap();
+    assert_eq!(palette(Some(&screen))[2], Some([25, 51, 75]));
+    assert_eq!(palette(Some(&screen))[4], None);
+    assert_eq!(palette(None), [None; 20]);
+}

@@ -203,6 +203,11 @@ have a swing without an impact. Missing samples stay silent. Combat Music
 controls music, and Environment Sounds controls the zone's ambient emitters.
 An installation's `nosound.txt` also silences combat and creature voices.
 
+Titanium door and lift transitions use the installed sound for that mechanism.
+A hinged wooden door has distinct opening and closing sounds. A portcullis or
+drawbridge can also sound when it reaches its closed endpoint. These spatial
+effects use Sound Volume and fade with distance within 80 world units.
+
 Named Titanium cues can play installed WAV and MP3 files. MP3 lookup uses the
 file name in the installation root or its `sounds` folder. Cues play once,
 with limits on pending requests, concurrent voices, and playback time. World
@@ -296,6 +301,12 @@ It decides only whether your own right-click on a player inspects them
 (checklist 6.644, on Titanium; see [Controls](controls.md)). It does not
 stop others inspecting you: the original answers their inspections
 whatever it says, and so does this client.
+
+Inspect yourself to edit the message at the top of your equipment report.
+Closing the report saves the message for that character and server. An empty
+message clears it. The first inspection uses the character's installed
+`[InspectText] Text` when available. Subsequent edits live in this client's
+settings directory. Another player's report is read-only.
 
 ## Attack On Assist
 

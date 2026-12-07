@@ -111,6 +111,68 @@ fn start(app: &mut App, source: &str) {
     app.insert_resource(Script::from_program(program));
 }
 
+#[test]
+fn scripted_inspect_note_uses_only_the_current_own_inspection_editor() {
+    use eq_client_core::inspection::{Inspection, PlayerInspection};
+    let (mut app, _) = app();
+    let name = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .player()
+        .unwrap()
+        .name
+        .clone();
+    session::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::PlayerInspection(PlayerInspection {
+            session_id: ADMISSION,
+            name,
+            report: Inspection {
+                recipient_id: 7,
+                player_id: 7,
+                equipment: Vec::new(),
+                text: "Before".into(),
+            },
+        })],
+    );
+    app.world_mut()
+        .resource_mut::<Shown>()
+        .open(WindowId::PlayerInspection);
+    let id = app
+        .world_mut()
+        .spawn((
+            crate::dialogs::note::Field(ADMISSION),
+            bevy::text::EditableText::new("Before"),
+        ))
+        .id();
+    start(&mut app, &format!("inspect_note({ADMISSION}, \"After\")"));
+    for ms in (0..=160).step_by(16) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+    let message = |app: &App| {
+        app.world()
+            .get::<bevy::text::EditableText>(id)
+            .unwrap()
+            .value()
+            .to_string()
+    };
+    assert_eq!(message(&app), "After");
+    start(
+        &mut app,
+        &format!("inspect_note({}, \"Stale\")", ADMISSION + 1),
+    );
+    for ms in (176..=336).step_by(16) {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
+    assert_eq!(message(&app), "After");
+}
+
 fn select_service(app: &mut App, kind: SpawnKind, class: u8, distance: f32) -> String {
     let mut online = app.world_mut().resource_mut::<OnlineState>();
     let mut spawn = session::pet(TARGET, 7);
@@ -438,7 +500,7 @@ fn socials_app() -> (App, mpsc::Receiver<ClientCommand>) {
     (app, rx)
 }
 
-fn install_socials(app: &mut App) {
+pub(super) fn install_socials(app: &mut App) {
     session::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [WorldEvent::WorldName {

@@ -2,6 +2,7 @@
 mod definition;
 #[cfg(test)]
 mod import_tests;
+pub(crate) mod page;
 
 pub(crate) use definition::Request;
 use definition::{Catalog, HotButton, HotButtonRefusal, Line};
@@ -51,6 +52,7 @@ pub(super) struct Inbox {
 
 #[derive(Resource, Default)]
 pub(crate) struct State {
+    page: u8,
     file: Store,
     catalog: Catalog,
     load_error: Option<String>,
@@ -282,6 +284,10 @@ impl State {
                     bindings.page() + 1
                 )
             }
+            Request::PlayId(id) => {
+                self.start(id, admission, now, owner)?;
+                return Ok(None);
+            }
             Request::Play(name) => {
                 self.start(self.id(&name)?, admission, now, owner)?;
                 return Ok(None);
@@ -344,6 +350,7 @@ pub(super) fn prepare(
     state.cancel("profile changed");
     state.file.profile = profile.key();
     state.catalog = Catalog::default();
+    state.page = 0;
     state.load_error = None;
     let Some(profile) = state.file.profile.as_ref() else {
         state.file.loaded_text(String::new());

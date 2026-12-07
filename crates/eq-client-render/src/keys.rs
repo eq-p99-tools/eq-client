@@ -733,6 +733,8 @@ pub(crate) struct Typing {
     pub rebinding: bool,
     /// A script document or path field owns the keyboard.
     pub editing_script: bool,
+    /// The message on the player’s own inspection holds the keyboard.
+    pub editing_inspect: bool,
     /// The character creation form owns the keyboard.
     pub creating_character: bool,
     /// This frame's Escape closed the chat line, dismissed a dropdown or
@@ -745,6 +747,7 @@ impl Typing {
     pub(crate) fn gameplay_available(&self) -> bool {
         !self.composing
             && !self.creating_character
+            && !self.editing_inspect
             && !self.editing_script
             && !self.counting
             && !self.logging_in

@@ -22,6 +22,7 @@ use std::{
 use super::background::Background;
 
 mod combat;
+mod doors;
 pub(super) mod realism;
 use realism::{Realism, SpatialSound};
 
@@ -73,6 +74,7 @@ pub(super) struct Sounds {
     /// Each sound's file name by its number; empty until the bank is open.
     numbers: SoundNumbers,
     combat: combat::CombatSounds,
+    switches: doors::Switches,
     /// Each file asked for, by its lower-cased name.
     clips: HashMap<String, Clip>,
     /// The bytes of the files kept ready.
@@ -99,6 +101,7 @@ impl Default for Sounds {
             bank: None,
             numbers: SoundNumbers::default(),
             combat: combat::CombatSounds::default(),
+            switches: doors::Switches::default(),
             clips: HashMap::new(),
             kept: 0,
             plays: 0,
@@ -204,6 +207,7 @@ impl Sounds {
 
     /// Drop queued cues and stop voices from the previous view.
     pub(super) fn reset(&mut self) {
+        self.switches = doors::Switches::default();
         self.asked.clear();
         self.generation = self.generation.wrapping_add(1);
     }
@@ -626,7 +630,7 @@ impl Plugin for SoundsPlugin {
         )
         .add_systems(
             Update,
-            (update, combat::ambient::update)
+            (doors::tick, update, combat::ambient::update)
                 .chain()
                 .after(crate::spell_effects::actor::update)
                 .before(crate::zone_audio::update)

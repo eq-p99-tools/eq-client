@@ -273,6 +273,13 @@ pub enum Step {
         /// The worker-confirmed target revision from a report.
         revision: u64,
     },
+    /// Replaces the editable note on the player's open self-inspection.
+    InspectNote {
+        /// Admission in which the own report was received.
+        admission: u64,
+        /// The new message, including an empty string to clear it.
+        text: String,
+    },
     /// Inspects a received item link from the current admission.
     InspectLink {
         /// Admission in which the message arrived.
@@ -807,6 +814,7 @@ pub const COMMANDS: &[&str] = &[
     "interact",
     "popup",
     "inspect_player",
+    "inspect_note",
     "inspect_link",
     "compose_link",
     "compose_owned_link",
@@ -1030,6 +1038,10 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
             spawn: spawn.parse().map_err(|_| "expected a spawn ID")?,
             revision: revision.parse().map_err(|_| "expected a target revision")?,
+        },
+        ("inspect_note", [admission, text]) => Step::InspectNote {
+            admission: admission.parse().map_err(|_| "expected an admission ID")?,
+            text: (*text).to_owned(),
         },
         ("inspect_link", [admission, message, ordinal]) => Step::InspectLink {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
@@ -1368,6 +1380,21 @@ fn window_click(words: &[&str]) -> Result<ClickTarget, String> {
         ["window", key] => ClickTarget::Toggle(window_key(key)?),
         ["close_box", key] => ClickTarget::TitleBox(window_key(key)?, true),
         ["done", key] => ClickTarget::Done(window_key(key)?),
+        ["button", "actions", id] if id.starts_with("Social_") => {
+            let name = match *id {
+                "Social_Left" => "ASP_SocialPageLeftButton",
+                "Social_Right" => "ASP_SocialPageRightButton",
+                _ => {
+                    let n = id["Social_".len()..]
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|n| (1..=12).contains(n))
+                        .ok_or("expected Social_1 through Social_12")?;
+                    screen_id(&format!("ASP_SocialButton{n}"))?
+                }
+            };
+            ClickTarget::Button("actions-window", name)
+        }
         ["button", key, id] => ClickTarget::Button(window_key(key)?, screen_id(id)?),
         ["minimize_box", key] => ClickTarget::TitleBox(window_key(key)?, false),
         ["scroll_up", key] => ClickTarget::Scroll(window_key(key)?, true),

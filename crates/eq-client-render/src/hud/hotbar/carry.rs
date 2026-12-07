@@ -443,7 +443,16 @@ pub(crate) fn route(
                 *interaction != Interaction::None
                     && (scripted || relative.is_some_and(RelativeCursorPosition::cursor_over))
             });
-    if over_source.is_none() {
+    // A layout switch can reuse the same entity for another social. Compare
+    // the shortcut captured on press before turning a release into a click.
+    if over_source.is_none()
+        || matches!(held.source, Source::Fixed(Action::Social(_)))
+            && controls
+                .get(held.entity)
+                .ok()
+                .and_then(|(_, _, pickable, ..)| pickable.map(|p| p.0))
+                != Some(held.source)
+    {
         presses.cancel(&mut carry, &mut button);
         return;
     }
