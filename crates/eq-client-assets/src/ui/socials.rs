@@ -93,6 +93,6 @@ mod tests {
             assert_eq!(settings.character_socials(name, world), []);
         }
         assert_eq!(std::fs::read(dir.join("Tester_One.ini")).unwrap(), ini);
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
