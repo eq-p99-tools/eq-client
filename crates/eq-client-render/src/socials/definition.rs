@@ -22,7 +22,13 @@ pub(super) struct Catalog {
 pub(crate) struct Definition {
     pub(super) name: String,
     pub(super) lines: Vec<String>,
-    pub(super) program: Vec<Line>,
+    /// Present only for a social imported at its native table index.
+    imported: Option<Imported>,
+}
+
+#[derive(Clone, Copy)]
+struct Imported {
+    color: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,15 +44,21 @@ impl Definition {
         if !(1..=MAX_LINES).contains(&lines.len()) {
             return Err("A social needs one to five lines".into());
         }
-        let program = lines
-            .iter()
-            .map(|line| Line::parse(line))
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
+        let social = Self {
             name: name.into(),
             lines,
-            program,
-        })
+            imported: None,
+        };
+        social.program()?;
+        Ok(social)
+    }
+
+    pub(super) fn program(&self) -> Result<Vec<Line>, String> {
+        self.lines
+            .iter()
+            .filter(|line| self.imported.is_none() || !line.is_empty())
+            .map(|line| Line::parse(line))
+            .collect()
     }
 }
 
@@ -127,6 +139,30 @@ fn validate_name(name: &str) -> Result<(), String> {
 }
 
 impl Catalog {
+    pub(super) fn from_native(records: Vec<eq_client_assets::ui::CharacterSocial>) -> Self {
+        let mut catalog = Self::default();
+        for record in records {
+            let id = u32::from(record.slot) + 1;
+            catalog.serial = catalog.serial.max(id);
+            catalog.entries.insert(
+                id,
+                Definition {
+                    name: record.name,
+                    lines: Vec::from(record.lines),
+                    imported: Some(Imported {
+                        color: record.color,
+                    }),
+                },
+            );
+        }
+        catalog
+    }
+
+    pub(super) fn imported_id(&self, index: u8) -> Option<u32> {
+        let id = u32::from(index) + 1;
+        self.entries.get(&id)?.imported.map(|_| id)
+    }
+
     pub(super) fn named(&self, name: &str) -> Option<u32> {
         self.entries
             .iter()
@@ -135,8 +171,9 @@ impl Catalog {
     }
 
     /// Edits preserve their binding ID. Deleting a social retires its ID.
-    pub(super) fn set(&mut self, social: Definition) -> Result<(), String> {
+    pub(super) fn set(&mut self, mut social: Definition) -> Result<(), String> {
         let id = if let Some(id) = self.named(&social.name) {
+            social.imported = self.entries[&id].imported;
             id
         } else {
             if self.entries.len() >= MAX_SOCIALS {
@@ -158,11 +195,10 @@ impl Catalog {
     pub(super) fn hot_button(&mut self, asked: &HotButton) -> Result<u32, HotButtonRefusal> {
         let invalid = HotButtonRefusal::Invalid;
         validate_name(&asked.name).map_err(invalid)?;
-        let line = Line::parse(&asked.text).map_err(invalid)?;
+        Line::parse(&asked.text).map_err(invalid)?;
         if let Some(id) = self.named(&asked.name) {
             let entry = self.entries.get_mut(&id).expect("named gives a held ID");
             entry.lines[0].clone_from(&asked.text);
-            entry.program[0] = line;
             return Ok(id);
         }
         if self.entries.len() >= MAX_SOCIALS {
@@ -191,18 +227,35 @@ impl Catalog {
             ..Self::default()
         };
         for row in lines {
-            let mut fields = row.split('\t');
-            let id: u32 = fields
-                .next()
-                .and_then(|field| field.parse().ok())
+            let (id_text, value) = row.split_once('\t').ok_or("Incomplete saved social")?;
+            let (native, id_text) = id_text
+                .strip_prefix("native:")
+                .map_or((false, id_text), |id| (true, id));
+            let id = id_text
+                .parse::<u32>()
+                .ok()
                 .filter(|id| (1..=serial).contains(id))
                 .ok_or("Invalid saved social ID")?;
-            let name = fields.next().ok_or("A saved social has no name")?;
-            let entry = Definition::new(name, fields.map(str::to_owned))?;
-            if catalog.entries.len() >= MAX_SOCIALS
-                || catalog.named(name).is_some()
-                || catalog.entries.contains_key(&id)
-            {
+            let entry = if native {
+                let (color, name, lines): (Option<u8>, String, Vec<String>) =
+                    serde_json::from_str(value).map_err(|_| "Invalid imported social")?;
+                if id > 120 || name.is_empty() || !(1..=MAX_LINES).contains(&lines.len()) {
+                    return Err("Invalid imported social".into());
+                }
+                Definition {
+                    name,
+                    lines,
+                    imported: Some(Imported { color }),
+                }
+            } else {
+                let mut fields = value.split('\t');
+                let name = fields.next().ok_or("A saved social has no name")?;
+                if catalog.named(name).is_some() {
+                    return Err("Duplicate social settings entry".into());
+                }
+                Definition::new(name, fields.map(str::to_owned))?
+            };
+            if catalog.entries.len() >= MAX_SOCIALS || catalog.entries.contains_key(&id) {
                 return Err("Duplicate or excessive social settings entries".into());
             }
             catalog.entries.insert(id, entry);
@@ -213,6 +266,12 @@ impl Catalog {
     pub(super) fn text(&self) -> String {
         let mut text = format!("{HEADER}\nserial {}\n", self.serial);
         for (id, entry) in &self.entries {
+            if let Some(imported) = entry.imported {
+                let data = serde_json::to_string(&(imported.color, &entry.name, &entry.lines))
+                    .expect("strings and a palette index serialize to JSON");
+                let _ = writeln!(text, "native:{id}\t{data}");
+                continue;
+            }
             let _ = writeln!(text, "{id}\t{}\t{}", entry.name, entry.lines.join("\t"));
         }
         text
@@ -303,7 +362,9 @@ impl Request {
         let (verb, args) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
         let args = args.trim();
         let named = || {
-            validate_name(args)?;
+            if args.is_empty() {
+                return Err("Give a social name".into());
+            }
             Ok::<_, String>(args.to_owned())
         };
         match verb.to_ascii_lowercase().as_str() {
@@ -323,7 +384,9 @@ impl Request {
                     .ok_or("Use a hotbar slot from 1 to 10")?
                     - 1;
                 let name = name.trim();
-                validate_name(name)?;
+                if name.is_empty() {
+                    return Err("Give a social name".into());
+                }
                 Ok(Self::Bind {
                     slot,
                     name: name.into(),
@@ -390,7 +453,10 @@ mod tests {
         let entry = &catalog.entries[&id];
         assert_eq!(entry.name, "Heal");
         assert_eq!(entry.lines, ["/cast 2", "/sit"]);
-        assert_eq!(entry.program[0].command.as_deref(), Some("/cast 2"));
+        assert_eq!(
+            entry.program().unwrap()[0].command.as_deref(),
+            Some("/cast 2")
+        );
         let new = catalog.hot_button(&asked("Rest", "/sit")).unwrap();
         assert_ne!(new, id);
         assert_eq!(catalog.entries[&new].lines, ["/sit"]);
