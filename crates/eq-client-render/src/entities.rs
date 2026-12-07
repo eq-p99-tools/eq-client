@@ -459,6 +459,12 @@ pub(super) fn reconcile(
     nearby_state.settled = drawn == missing.len();
 }
 
+struct ResolvedModel {
+    asset: Option<character::PreparedCharacter>,
+    race: u32,
+    code: Option<&'static str>,
+}
+
 impl NearbyEntities {
     /// Resolves the same installed appearance for local and nearby bodies. An outer None
     /// means a background read is pending; a missing prepared model uses a marker.
@@ -469,7 +475,7 @@ impl NearbyEntities {
         (race, gender, kind): (u32, u32, SpawnKind),
         chosen: LuclinModels,
         carrier: bool,
-    ) -> Option<(Option<character::PreparedCharacter>, u32)> {
+    ) -> Option<ResolvedModel> {
         let own = if carrier {
             None
         } else {
@@ -524,7 +530,11 @@ impl NearbyEntities {
         }
         // Cache failures too, avoiding repeated reads for unsupported models.
         let asset = model.and_then(|code| self.models.get(&(code, generation)).cloned().flatten());
-        Some((asset, race))
+        Some(ResolvedModel {
+            asset,
+            race,
+            code: model,
+        })
     }
 }
 
@@ -543,13 +553,18 @@ fn draw(
 ) -> bool {
     let spawn = &state.world().spawns()[&id].state;
     let carrier = state.world().carriers().latest(id).is_some();
-    let Some((asset, race)) = nearby_state.resolve(
+    let Some(ResolvedModel {
+        asset,
+        race,
+        code: model,
+    }) = nearby_state.resolve(
         state.world(),
         directory,
         (spawn.race, spawn.gender, spawn.kind),
         chosen,
         carrier,
-    ) else {
+    )
+    else {
         return false;
     };
     let corpse = matches!(spawn.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse);

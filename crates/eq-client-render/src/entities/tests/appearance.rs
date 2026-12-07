@@ -50,7 +50,7 @@ fn scene() -> (World, Entity) {
                     Visibility::Inherited,
                 ))
                 .id();
-            character::spawn(&mut commands, root, model, 3., 1.);
+            character::spawn(&mut commands, root, model.clone(), 3., 1.);
             root
         })
         .unwrap();
@@ -130,4 +130,48 @@ fn already_drawn_player_changes_model_without_replacing_or_scaling_the_movement_
     let world = ecs.resource::<OnlineState>().world();
     assert_eq!(world.player().unwrap().race, 1);
     assert_eq!(world.player_form(), Some((2, 0, 3.0)));
+}
+
+#[test]
+fn face_and_wear_updates_restyle_visible_actors_without_reloading_their_rigs() {
+    use eq_client_core::outfit::{TextureSlot, WearChange};
+    let (mut ecs, own) = scene();
+    let remote = ecs.resource::<NearbyEntities>().rendered[&9];
+    let before = [own, remote].map(|e| ecs.get::<character::AnimatedCharacter>(e).unwrap().model);
+    let mut online = ecs.resource_mut::<OnlineState>();
+    for id in [7, 9] {
+        testing::news(
+            &mut online,
+            [
+                WorldEvent::FaceChanged {
+                    spawn_id: Some(id),
+                    features: Features {
+                        face: 3,
+                        ..Features::default()
+                    },
+                    eye_colors: None,
+                },
+                WorldEvent::WearChange(WearChange {
+                    spawn_id: id,
+                    slot: TextureSlot::Primary,
+                    material: 44,
+                    tint: None,
+                }),
+            ],
+        );
+    }
+    frame(&mut ecs);
+    assert_eq!(ecs.resource::<NearbyEntities>().rendered[&9], remote);
+    assert_eq!(
+        [own, remote].map(|e| ecs.get::<character::AnimatedCharacter>(e).unwrap().model),
+        before
+    );
+    let world = ecs.resource::<OnlineState>().world();
+    for look in [
+        world.player().unwrap().appearance,
+        world.spawn(9).unwrap().state.appearance,
+    ] {
+        assert_eq!(look.face, 3);
+        assert_eq!(look.material(TextureSlot::Primary), 44);
+    }
 }

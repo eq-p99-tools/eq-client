@@ -55,13 +55,15 @@ pub(super) fn refresh(
     let resolved = if (before.0, before.1) == (race, gender) && current.is_some() {
         Some((current.map(|m| m.0.clone()), race))
     } else {
-        nearby.resolve(
-            world,
-            directory,
-            (race, gender, SpawnKind::Player),
-            luclin,
-            false,
-        )
+        nearby
+            .resolve(
+                world,
+                directory,
+                (race, gender, SpawnKind::Player),
+                luclin,
+                false,
+            )
+            .map(|r| (r.asset, r.race))
     };
     let Some((model, drawn_race)) = resolved else {
         return;

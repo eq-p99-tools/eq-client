@@ -90,8 +90,9 @@ fn remote_roots<'a>(
 ) -> impl Iterator<Item = Entity> + 'a {
     nearby.rendered.iter().filter_map(move |(id, &root)| {
         let spawn = world.spawn(*id)?;
-        (nearby.revisions.get(id) == Some(&spawn.revision) && tracks(&spawn.state.name))
-            .then_some(root)
+        (nearby.revisions.get(id) == Some(&super::DrawnSpawn::of(spawn))
+            && tracks(&spawn.state.name))
+        .then_some(root)
     })
 }
 
@@ -380,9 +381,10 @@ mod tests {
         let mut entities = World::new();
         for id in [2, 3, 4] {
             nearby.rendered.insert(id, entities.spawn_empty().id());
-            nearby
-                .revisions
-                .insert(id, online.world().spawn(id).unwrap().revision);
+            nearby.revisions.insert(
+                id,
+                crate::entities::DrawnSpawn::of(online.world().spawn(id).unwrap()),
+            );
         }
         let mut watches = Watches::default();
         watches.add("gABOBER");
