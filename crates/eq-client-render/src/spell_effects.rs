@@ -12,8 +12,10 @@ use super::background::Background;
 
 pub(super) mod actor;
 pub(super) mod ambient;
+pub(crate) mod level;
 #[cfg(test)]
 mod lifecycle;
+pub(crate) mod nimbus;
 
 /// How long a target stage keeps starting particles after its landing
 /// (inferred, item 6.224).
@@ -48,6 +50,7 @@ pub(super) struct SpellParticles {
     /// Effect state outlives a render root: death redraws our model, while
     /// Titanium retains the same actor and its emitter attachments (R422).
     running: HashMap<Actor, Running>,
+    pub(super) nimbuses: nimbus::Nimbuses,
     /// Zone name also guards a replacement scene within the same admission.
     scene: Option<(u64, String)>,
 }
@@ -117,6 +120,7 @@ struct Spray {
     /// Floor-point emitters stay where first placed, rather than following
     /// a corpse drag. Existing EFF placement decoding remains inferred.
     floor: Option<Vec3>,
+    nimbus: Option<nimbus::Attachment>,
     /// Owner of the cast that created this spray (also on its target stage).
     source: u16,
     /// Whether it belongs to the caster stage, which stops with the cast.
@@ -199,9 +203,11 @@ type Drawing<'w> = (
 pub(super) fn update(
     mut commands: Commands,
     time: Res<Time>,
-    (online, spells): (
+    (online, spells, real, terrain): (
         Res<super::online::OnlineState>,
         Res<super::spellbook::SpellNames>,
+        crate::real_clock::RealClock,
+        Option<Res<crate::scene_collision::TerrainSurface>>,
     ),
     mut particles: ResMut<SpellParticles>,
     mut sounds: ResMut<super::sounds::Sounds>,
@@ -262,6 +268,14 @@ pub(super) fn update(
         state.layers = character.layers.clone();
         poses.insert(actor, (character, places.get(character.model).ok()));
     }
+    particles.nimbuses.advance(
+        world,
+        effects.as_deref(),
+        &mut running,
+        real.now(),
+        now,
+        drawn,
+    );
     let mut alive = 0;
     let mut room = TOTAL_CAP.saturating_sub(particles.alive);
     running.retain(|actor, state| {
@@ -307,13 +321,25 @@ pub(super) fn update(
             sounds.play_number(number, place);
         }
         for spray in &mut state.sprays {
-            let at = body.as_ref().map(|body| {
-                if spray.placement == Placement::Feet {
-                    *spray.floor.get_or_insert_with(|| body.at(Placement::Feet))
-                } else {
-                    body.at(spray.placement)
-                }
-            });
+            let at = if let Some(attachment) = &spray.nimbus {
+                poses.get(actor).and_then(|(model, transform)| {
+                    attachment.position(
+                        &mut spray.floor,
+                        model,
+                        *transform,
+                        &places,
+                        terrain.as_deref(),
+                    )
+                })
+            } else {
+                body.as_ref().map(|body| {
+                    if spray.placement == Placement::Feet {
+                        *spray.floor.get_or_insert_with(|| body.at(Placement::Feet))
+                    } else {
+                        body.at(spray.placement)
+                    }
+                })
+            };
             // A missing model pauses new births, never the finite particle
             // clock. Its replacement may still attach during the same effect.
             let allowed =
@@ -499,6 +525,7 @@ fn start<'a>(
             family: ImageFamily::Spell,
             placement: slot.placement,
             floor: None,
+            nimbus: None,
             source,
             caster,
             until,
@@ -843,25 +870,28 @@ pub(crate) struct SpellEffectsPlugin;
 
 impl Plugin for SpellEffectsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            load.after(crate::daylight::update)
-                .before(crate::sounds::load)
-                .in_set(crate::Stage::Receive),
-        )
-        .add_systems(
-            Update,
-            (
-                update,
-                ambient::update,
-                actor::pose_equipment,
-                actor::update,
+        app.init_resource::<level::LevelParticles>()
+            .add_systems(
+                Update,
+                (load, level::load)
+                    .after(crate::daylight::update)
+                    .before(crate::sounds::load)
+                    .in_set(crate::Stage::Receive),
             )
-                .chain()
-                .after(crate::character::animate)
-                .before(crate::sounds::update)
-                .in_set(crate::Stage::Present),
-        );
+            .add_systems(
+                Update,
+                (
+                    update,
+                    ambient::update,
+                    actor::pose_equipment,
+                    actor::update,
+                    level::update,
+                )
+                    .chain()
+                    .after(crate::character::animate)
+                    .before(crate::sounds::update)
+                    .in_set(crate::Stage::Present),
+            );
     }
 }
 

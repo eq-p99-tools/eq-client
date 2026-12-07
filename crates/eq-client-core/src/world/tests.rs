@@ -542,6 +542,38 @@ fn a_sound_the_server_names_is_sound_news() {
 }
 
 #[test]
+fn received_spawn_effects_follow_entry_and_connection_without_becoming_combat_news() {
+    let mut world = ClientWorld::default();
+    let effect = crate::effects::Effect::Particles {
+        spawn_id: 5,
+        effects: vec![crate::effects::Particle {
+            effect: 77,
+            slot: 1,
+            ground: 0,
+        }],
+    };
+    let event = WorldEvent::Effect(effect.clone());
+    assert!(game(&mut world, event.clone()).ignored);
+    game(&mut world, entered(1));
+    let expected = Changes {
+        spawn_effect: Some(effect),
+        ..Changes::default()
+    };
+    assert_eq!(game(&mut world, event.clone()), expected);
+    connection(&mut world, true, false);
+    assert_eq!(game(&mut world, event.clone()), expected);
+    for dialect in [crate::GameDialect::EqMac, crate::GameDialect::Rof2] {
+        world.generation = dialect;
+        let alternate = game(&mut world, event.clone());
+        assert!(alternate.spawn_effect.is_none());
+        assert!(alternate.unshown.is_some());
+    }
+    world.generation = crate::GameDialect::Titanium;
+    connection(&mut world, false, false);
+    assert!(game(&mut world, event).ignored);
+}
+
+#[test]
 fn projectile_news_requires_an_active_admission_and_changes_no_combat_state() {
     let mut world = admitted();
     connection(&mut world, true, false);

@@ -1,0 +1,469 @@
+//! The server's spell-effect controller runs the three installed stages on a
+//! receipt clock. Each authored slot chooses the caster, target or a fixed point.
+use super::{Actor, HashMap, Running, SpellEffects, Spray};
+use crate::character::AnimatedCharacter;
+use bevy::prelude::*;
+use eq_client_assets::spells::effects::{ImageFamily, Placement, Slot};
+use eq_client_core::{effects::Effect, world::ClientWorld};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Key {
+    caster: Actor,
+    target_id: u16,
+    effect: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Point {
+    Fixed(Vec3),
+    Actor,
+    Bone { slot: u8, default_if_missing: bool },
+    Ground,
+}
+
+pub(super) struct Attachment {
+    key: Key,
+    point: Point,
+    expires: Instant,
+}
+
+impl Attachment {
+    pub(super) fn position(
+        &self,
+        floor: &mut Option<Vec3>,
+        model: &AnimatedCharacter,
+        transform: Option<&GlobalTransform>,
+        poses: &Query<&GlobalTransform>,
+        terrain: Option<&crate::scene_collision::TerrainSurface>,
+    ) -> Option<Vec3> {
+        let joint = |slot| {
+            let bone = model.asset.spell_point(slot)?;
+            Some(poses.get(model.bone_entity(bone)?).ok()?.translation())
+        };
+        match self.point {
+            Point::Fixed(at) => Some(at),
+            Point::Actor => Some(transform?.translation()),
+            Point::Bone {
+                slot,
+                default_if_missing,
+            } => joint(slot).or_else(|| default_if_missing.then(|| joint(0)).flatten()),
+            Point::Ground => {
+                if let Some(point) = *floor {
+                    return Some(point);
+                }
+                let at = joint(1).or_else(|| transform.map(GlobalTransform::translation))?;
+                let hit = Vec3::new(at.x, terrain?.height_below(at.x, at.z, at.y + 0.1)?, at.z);
+                *floor = Some(hit);
+                Some(hit)
+            }
+        }
+    }
+}
+
+struct Sequence {
+    key: Key,
+    zone: String,
+    target: Option<Actor>,
+    started: Instant,
+    initial: Duration,
+    final_at: Duration,
+    final_length: Duration,
+    previous: Duration,
+    initial_pending: bool,
+}
+
+impl Sequence {
+    fn stages(&mut self, now: Instant) -> [Option<(usize, Duration)>; 3] {
+        let elapsed = now.saturating_duration_since(self.started);
+        let crossed = |boundary| self.previous < boundary && elapsed > boundary;
+        let stages = [
+            std::mem::take(&mut self.initial_pending).then_some((0, self.initial)),
+            crossed(self.initial).then_some((1, self.final_at)),
+            crossed(self.final_at).then_some((2, self.final_at.saturating_add(self.final_length))),
+        ];
+        self.previous = elapsed;
+        stages
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Nimbuses {
+    sequences: Vec<Sequence>,
+    stopped: Vec<Key>,
+}
+
+impl Nimbuses {
+    pub(crate) fn receive(&mut self, world: &ClientWorld, event: &Effect, now: Instant) {
+        let Effect::Nimbus {
+            effect,
+            caster_id,
+            target_id,
+            duration,
+            finish_delay,
+            final_duration,
+            operation,
+        } = event
+        else {
+            return;
+        };
+        let Some(caster) = Actor::of(world, *caster_id, world.is_player(*caster_id)) else {
+            return;
+        };
+        let key = Key {
+            caster,
+            target_id: *target_id,
+            effect: *effect,
+        };
+        if *operation == 0 {
+            if !self.sequences.iter().any(|s| s.key == key) {
+                return;
+            }
+            self.sequences.retain(|s| s.key != key);
+            self.stopped.push(key);
+        } else {
+            self.sequences.push(Sequence {
+                key,
+                zone: world.zone().to_owned(),
+                target: Actor::of(world, *target_id, world.is_player(*target_id)),
+                started: now,
+                initial: *duration,
+                final_at: duration.saturating_add(*finish_delay),
+                final_length: *final_duration,
+                previous: Duration::ZERO,
+                initial_pending: true,
+            });
+        }
+    }
+
+    pub(super) fn advance(
+        &mut self,
+        world: &ClientWorld,
+        effects: Option<&SpellEffects>,
+        running: &mut HashMap<Actor, Running>,
+        now: Instant,
+        scene_now: f32,
+        drawn: bool,
+    ) {
+        for state in running.values_mut() {
+            for spray in &mut state.sprays {
+                if spray.nimbus.as_ref().is_some_and(|a| {
+                    now >= a.expires
+                        || !a.key.caster.current(world)
+                        || self.stopped.contains(&a.key)
+                }) {
+                    spray.until = Some(scene_now);
+                }
+            }
+        }
+        self.stopped.clear();
+        self.sequences.retain_mut(|s| {
+            if !s.key.caster.current(world) || s.zone != world.zone() {
+                return false;
+            }
+            // A zone admission can supply effects before the installed EFF file
+            // finishes loading. Use the original receipt clock when it arrives.
+            if effects.is_none() && drawn {
+                return now.saturating_duration_since(s.started)
+                    < s.final_at.saturating_add(s.final_length);
+            }
+            let stages = s.stages(now);
+            if let Some((effects, effect)) = effects
+                .and_then(|e| Some((e, e.effect(s.key.effect)?)))
+                .filter(|_| drawn)
+                && let Some((origin, level)) = actor_origin(world, s.key.caster)
+            {
+                let target_origin = s
+                    .target
+                    .and_then(|target| actor_origin(world, target).map(|(at, _)| at));
+                for (stage, deadline) in stages.into_iter().flatten() {
+                    let left = deadline.saturating_sub(s.previous);
+                    if left.is_zero() {
+                        continue;
+                    }
+                    let slots = [&effect.caster, &effect.middle, &effect.target];
+                    let Some(slots) = slots.get(stage) else {
+                        continue;
+                    };
+                    for slot in slots
+                        .iter()
+                        .filter(|slot| slot.from_level <= u16::from(level))
+                    {
+                        if let Some((owner, spray)) = make_spray(
+                            s,
+                            slot,
+                            effects,
+                            (origin, target_origin),
+                            (
+                                scene_now + left.as_secs_f32(),
+                                s.started.checked_add(deadline),
+                            ),
+                        ) && owner.current(world)
+                        {
+                            running
+                                .entry(owner)
+                                .or_insert_with(|| Running {
+                                    landing: world
+                                        .landing_on(owner.id)
+                                        .map(|landing| landing.count),
+                                    ..Running::default()
+                                })
+                                .sprays
+                                .push(spray);
+                        }
+                    }
+                }
+            }
+            s.previous <= s.final_at
+        });
+    }
+}
+
+/// A player casts at their received level. NPC and corpse visuals use level one.
+fn actor_origin(world: &ClientWorld, actor: Actor) -> Option<(Vec3, u8)> {
+    if !actor.current(world) {
+        return None;
+    }
+    let (position, level) = if actor.incarnation.is_none() {
+        let player = world.player()?;
+        (player.position, player.level)
+    } else {
+        let spawn = &world.spawn(actor.id)?.state;
+        (
+            spawn.position,
+            if spawn.kind == eq_client_core::SpawnKind::Player {
+                spawn.level
+            } else {
+                1
+            },
+        )
+    };
+    Some((
+        Vec3::from_array(eq_client_core::render_position(position)),
+        level,
+    ))
+}
+
+fn make_spray(
+    s: &Sequence,
+    slot: &Slot,
+    effects: &SpellEffects,
+    (origin, target_origin): (Vec3, Option<Vec3>),
+    (until, expires): (f32, Option<Instant>),
+) -> Option<(Actor, Spray)> {
+    let owner = match slot.origin {
+        0 | 1 => s.key.caster,
+        3 => s.target?,
+        _ => return None,
+    };
+    let point = if slot.origin == 0 {
+        Point::Fixed(origin)
+    } else {
+        match slot.point {
+            0 => Point::Fixed(if owner == s.key.caster {
+                origin
+            } else {
+                target_origin?
+            }),
+            1..=7 => Point::Bone {
+                slot: u8::try_from(slot.point - 1).ok()?,
+                default_if_missing: true,
+            },
+            8 => Point::Actor,
+            9 => Point::Bone {
+                slot: 7,
+                default_if_missing: false,
+            },
+            10 => Point::Bone {
+                slot: 8,
+                default_if_missing: false,
+            },
+            11 => Point::Bone {
+                slot: 9,
+                default_if_missing: false,
+            },
+            12 => Point::Ground,
+            _ => return None,
+        }
+    };
+    let key = s.key;
+    Some((
+        owner,
+        Spray {
+            emitter: effects.emitter(slot.emitter)?.clone(),
+            family: ImageFamily::Spell,
+            placement: Placement::Chest,
+            floor: None,
+            nimbus: Some(Attachment {
+                key,
+                point,
+                expires: expires?,
+            }),
+            source: key.caster.id,
+            caster: false,
+            until: Some(until),
+            particles: super::Particles::new(slot.emitter),
+            drawn: None,
+        },
+    ))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::online::{OnlineState, testing};
+
+    fn fixture() -> (OnlineState, SpellEffects) {
+        let mut online = OnlineState::new(true);
+        testing::enter(&mut online, 1, testing::player(7), None);
+        testing::spawns(&mut online, vec![testing::pet(9, 7)]);
+        let mut file = vec![0; 268 * 2];
+        for (index, mode, point) in [(0, 1_u32, 4_u32), (1, 0, 0), (2, 3, 8)] {
+            let at = 268 + 68 + index * 68;
+            file[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+            file[at + 8..at + 12].copy_from_slice(&mode.to_le_bytes());
+            file[at + 12..at + 16].copy_from_slice(&point.to_le_bytes());
+        }
+        let mut em = b"EDD\x00110\0".to_vec();
+        em.resize(8 + 416 * 2, 0);
+        let at = 8 + 416;
+        em[at + 64..at + 72].copy_from_slice(b"test.tga");
+        for (field, value) in [(0x88, 40.0_f32), (0x94, 0.2), (0xcc, 1.0)] {
+            em[at + field..at + field + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        (online, SpellEffects::parse(&file, &em).unwrap())
+    }
+    fn event(operation: u8) -> Effect {
+        Effect::Nimbus {
+            effect: 1,
+            caster_id: 7,
+            target_id: 9,
+            duration: Duration::from_millis(500),
+            finish_delay: Duration::from_millis(100),
+            final_duration: Duration::from_secs(3),
+            operation,
+        }
+    }
+    #[test]
+    fn decoded_nimbus_uses_direct_definition_three_stages_and_received_final_lifetime() {
+        let (online, effects) = fixture();
+        let world = online.world();
+        let caster = Actor::of(world, 7, true).unwrap();
+        let target = Actor::of(world, 9, false).unwrap();
+        let mut running =
+            HashMap::from([(caster, Running::default()), (target, Running::default())]);
+        let mut n = Nimbuses::default();
+        let start = Instant::now();
+        n.receive(world, &event(1), start);
+        let advance = |n: &mut Nimbuses, running: &mut HashMap<Actor, Running>, ms: u64| {
+            let span = Duration::from_millis(ms);
+            n.advance(
+                world,
+                Some(&effects),
+                running,
+                start + span,
+                span.as_secs_f32(),
+                true,
+            );
+        };
+        advance(&mut n, &mut running, 0);
+        assert!(matches!(
+            running[&caster].sprays[0].nimbus.as_ref().map(|r| r.point),
+            Some(Point::Bone { slot: 3, .. })
+        ));
+        assert_eq!(running[&target].sprays.len(), 0);
+        advance(&mut n, &mut running, 501);
+        assert_eq!(running[&caster].sprays.len(), 2);
+        advance(&mut n, &mut running, 601);
+        let spray = &running[&target].sprays[0];
+        assert!(matches!(
+            spray.nimbus.as_ref().map(|r| r.point),
+            Some(Point::Actor)
+        ));
+        assert!((spray.until.unwrap() - 3.6).abs() < 0.00001);
+        assert_eq!(n.sequences.len(), 0);
+    }
+    #[test]
+    fn a_replaced_scene_requires_a_new_spell_effect_even_with_the_same_actor_ids() {
+        let (mut online, effects) = fixture();
+        let start = Instant::now();
+        let mut n = Nimbuses::default();
+        n.receive(online.world(), &event(1), start);
+        testing::news(
+            &mut online,
+            [eq_client_core::WorldEvent::Entered {
+                capabilities: Vec::new(),
+                choices: Vec::new(),
+                session_id: 1,
+                zone: "qeynos".into(),
+                zone_id: 1,
+                player: Box::new(testing::player(7)),
+                far_clip: None,
+                spell_landing_flag: None,
+            }],
+        );
+        let mut running = HashMap::new();
+        n.advance(
+            online.world(),
+            Some(&effects),
+            &mut running,
+            start,
+            1.0,
+            true,
+        );
+        assert_eq!(running.len(), 0);
+        assert_eq!(n.sequences.len(), 0);
+    }
+
+    #[test]
+    fn stopped_and_replayed_nimbuses_preserve_actor_and_admission_ownership() {
+        let (mut online, effects) = fixture();
+        let start = Instant::now();
+        let actor = Actor::of(online.world(), 7, true).unwrap();
+        let mut running = HashMap::from([(actor, Running::default())]);
+        let mut n = Nimbuses::default();
+        n.receive(online.world(), &event(1), start);
+        n.advance(
+            online.world(),
+            Some(&effects),
+            &mut running,
+            start,
+            1.0,
+            true,
+        );
+        n.receive(online.world(), &event(0), start);
+        n.advance(
+            online.world(),
+            Some(&effects),
+            &mut running,
+            start,
+            1.1,
+            true,
+        );
+        assert_eq!(running[&actor].sprays[0].until, Some(1.1));
+        assert_eq!(n.sequences.len(), 0);
+        n.receive(online.world(), &event(1), start);
+        testing::enter(&mut online, 2, testing::player(7), None);
+        let new_actor = Actor::of(online.world(), 7, true).unwrap();
+        running.insert(new_actor, Running::default());
+        n.advance(
+            online.world(),
+            Some(&effects),
+            &mut running,
+            start,
+            2.0,
+            true,
+        );
+        assert_eq!(n.sequences.len(), 0);
+        assert_eq!(running[&new_actor].sprays.len(), 0);
+        n.receive(online.world(), &event(1), start);
+        n.advance(
+            online.world(),
+            Some(&effects),
+            &mut running,
+            start,
+            2.0,
+            true,
+        );
+        assert_eq!(running[&new_actor].sprays.len(), 1);
+    }
+}

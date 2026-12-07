@@ -89,6 +89,10 @@ pub struct Slot {
     pub from_level: u16,
     /// Where it sits.
     pub placement: Placement,
+    /// Origin selector used by the installed spell-effect controller.
+    pub origin: u32,
+    /// Installed attachment or positional selector, before display conveniences.
+    pub point: u32,
 }
 
 /// A spell effect: what runs on the caster while casting and on the target
@@ -100,6 +104,8 @@ pub struct Effect {
     pub name: String,
     /// On the caster during the cast.
     pub caster: Vec<Slot>,
+    /// Middle stage of a received spell effect, after its initial duration.
+    pub middle: Vec<Slot>,
     /// On the target as the spell lands.
     pub target: Vec<Slot>,
     /// The caster stage's sound, by its number in the installation's sound
@@ -316,6 +322,8 @@ fn parse_effect(record: &[u8]) -> Effect {
                     emitter,
                     from_level: u16::try_from(word(record, at + 4)).unwrap_or(u16::MAX),
                     placement: Placement::from_number(word(record, at + 12)),
+                    origin: word(record, at + 8),
+                    point: word(record, at + 12),
                 })
             })
             .collect()
@@ -324,6 +332,7 @@ fn parse_effect(record: &[u8]) -> Effect {
     Effect {
         name: name(&record[..64]),
         caster: stage(0),
+        middle: stage(1),
         target: stage(2),
         caster_sound: sound(0),
         target_sound: sound(2),
@@ -382,9 +391,23 @@ pub struct ActorEmission {
 }
 
 /// Actor effect definitions indexed by EQG particle rows.
-pub(crate) struct ActorEffects(Vec<Option<(Emitter, ActorEmission)>>);
+pub struct ActorEffects(Vec<Option<(Emitter, ActorEmission)>>);
 
 impl ActorEffects {
+    /// Loads the installed actor emitter table used by item and actor appearance effects.
+    ///
+    /// # Errors
+    /// Returns an error when the file cannot be read or its header is invalid.
+    pub fn read(directory: &Path) -> Result<Self, EffectsError> {
+        let path = directory.join("ActorEmittersNew.edd");
+        let bytes = std::fs::read(&path).map_err(|source| EffectsError::Io { path, source })?;
+        Self::parse(&bytes)
+    }
+
+    /// Reads actor emitter rows, retaining the original numeric indices.
+    ///
+    /// # Errors
+    /// Returns an error when the EDD header is missing or incomplete.
     pub fn parse(bytes: &[u8]) -> Result<Self, EffectsError> {
         if !bytes.starts_with(b"EDD\0") || bytes.len() < EMITTER_HEADER {
             return Err(EffectsError::Header);
@@ -419,6 +442,7 @@ impl ActorEffects {
         ))
     }
 
+    /// Returns the emitter and its birth schedule for a positive authored row.
     pub fn get(&self, index: u32) -> Option<&(Emitter, ActorEmission)> {
         if index == 0 {
             return None;
@@ -508,6 +532,7 @@ mod tests {
         assert_eq!(effects.effect(2), None);
         let effect = effects.effect(1).expect("effect 1");
         assert_eq!(effect.name, "Test effect");
+        assert_eq!(effect.middle.first().unwrap().emitter, 2);
         assert_eq!(
             effect.caster,
             [
@@ -515,11 +540,15 @@ mod tests {
                     emitter: 1,
                     from_level: 0,
                     placement: Placement::LeftHand,
+                    origin: 1,
+                    point: 4,
                 },
                 Slot {
                     emitter: 1,
                     from_level: 24,
                     placement: Placement::RightHand,
+                    origin: 0,
+                    point: 5,
                 },
             ]
         );

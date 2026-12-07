@@ -1010,7 +1010,7 @@ impl ClientWorld {
                 }
             }
             ZoningAnswer::LineZones { zones } => {
-                if self.connected || self.zone.line_zones.staged {
+                if self.accepts_zone_entry_news() {
                     if self.zone.line_zones.destinations != *zones {
                         self.zone.line_zones.destinations.clone_from(zones);
                         self.zone.line_zones.revision =
