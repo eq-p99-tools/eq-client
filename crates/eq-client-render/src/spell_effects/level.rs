@@ -63,6 +63,16 @@ struct Running {
 }
 
 impl LevelParticles {
+    fn remaining_room(&self) -> usize {
+        let live = self
+            .effects
+            .iter()
+            .filter_map(|appearance| appearance.running.as_ref())
+            .map(|running| running.spray.particles.len())
+            .sum();
+        TOTAL_CAP.saturating_sub(live)
+    }
+
     pub(crate) fn receive(
         &mut self,
         world: &ClientWorld,
@@ -221,19 +231,13 @@ pub(crate) fn update(
     let near = 2.0 * f32::from(1 + options.actor_particle_near_clip.min(3));
     let eye = camera.iter().next();
     let now = clock.now();
+    let mut room = level.remaining_room();
     let LevelParticles {
         effects,
         catalog,
         finished,
         ..
     } = &mut *level;
-    let mut room = TOTAL_CAP.saturating_sub(
-        effects
-            .iter()
-            .filter_map(|e| e.running.as_ref())
-            .map(|r| r.spray.particles.len())
-            .sum(),
-    );
     effects.retain_mut(|effect| {
         let mut state = "culled";
         let keep = (|| {
@@ -254,13 +258,10 @@ pub(crate) fn update(
             };
             state = "missing_emitter";
             let (emitter, emission) = definitions.get(effect.effect)?;
-            let running = effect.running.get_or_insert_with(|| {
-                Running::new(
-                    emitter,
-                    *emission,
-                    effect.effect ^ u32::from(effect.actor.id),
-                )
-            });
+            let seed = effect.effect ^ u32::from(effect.actor.id);
+            let running = effect
+                .running
+                .get_or_insert_with(|| Running::new(emitter, *emission, seed));
             let elapsed = now.saturating_duration_since(effect.received).as_secs_f32();
             state = "expired";
             if elapsed >= running.end + emitter.life {
