@@ -92,7 +92,7 @@ impl TradeState {
                     window.loot_all = false;
                 }
                 self.changed();
-                Some(reason.clone())
+                (reason != eq_client_core::abilities::PENDING_ASK_REASON).then(|| reason.clone())
             }
             _ => None,
         }

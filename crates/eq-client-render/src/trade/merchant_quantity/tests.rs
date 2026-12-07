@@ -937,3 +937,41 @@ fn a_different_merchant_or_admission_drops_the_old_sale_caption() {
         assert!(trade.merchant_sale.is_none());
     }
 }
+
+#[test]
+fn pending_asks_defer_merchant_purchase_and_name_the_merchant_for_a_sale() {
+    let (mut online, mut trade, outbox, rx) = fixture();
+    testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+    testing::pending_asks(&mut online, 1, 1);
+    for (chosen, refusal) in [
+        (Chosen::Ware(3), Refused::Silent),
+        (Chosen::Carried(23), Refused::SaleHeld),
+    ] {
+        let selection = choose(&mut trade, online.world(), chosen);
+        assert_eq!(
+            submit(&mut trade, &online, &outbox, selection, 1),
+            Err(refusal)
+        );
+        assert!(rx.try_recv().is_err());
+    }
+    testing::pending_asks(&mut online, 1, 0);
+    let selection = choose(&mut trade, online.world(), Chosen::Ware(3));
+    assert!(submit(&mut trade, &online, &outbox, selection, 1).is_ok());
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::Merchant(_))));
+}
+
+#[test]
+fn pending_asks_worker_sale_refusal_only_settles_the_matching_merchant_and_admission() {
+    let (online, mut trade, outbox, rx) = fixture();
+    let sale = choose(&mut trade, online.world(), Chosen::Carried(23));
+    submit(&mut trade, &online, &outbox, sale, 1).unwrap();
+    assert!(rx.try_recv().is_ok());
+    for (session_id, merchant_id, remains_pending) in [(9, 8, true), (1, 9, true), (1, 8, false)] {
+        let reply = WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
+            session_id,
+            event: MerchantAnswer::SaleHeldForSkillReply { merchant_id },
+        }));
+        assert!(trade.merchant_news(&reply, online.world()).is_none());
+        assert_eq!(trade.merchant_pending.is_some(), remains_pending);
+    }
+}

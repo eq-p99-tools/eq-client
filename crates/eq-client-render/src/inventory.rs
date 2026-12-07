@@ -537,6 +537,9 @@ fn right_click(
     state: &mut InventoryState,
     click_effect: impl FnOnce(&mut InventoryState),
 ) {
+    if online.world().ability_reply_pending() {
+        return;
+    }
     let Some(item) = online.world().inventory().items().get(&slot) else {
         return;
     };

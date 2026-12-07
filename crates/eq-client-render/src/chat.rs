@@ -3159,7 +3159,7 @@ fn game_commands(
         return Some(commands);
     }
     if let Some(command) = class_command(&name, words, online.world(), &stamp) {
-        return Some(command.map(|command| vec![command]));
+        return Some(command.map(|command| command.into_iter().collect()));
     }
     Some(match name.as_str() {
         "stopsong" => stop_song_command(words, online.world(), stamp).map(|command| vec![command]),
@@ -3239,7 +3239,7 @@ fn class_command(
     words: &str,
     world: &eq_client_core::world::ClientWorld,
     stamp: &dyn Fn() -> Result<crate::outbox::Stamp, String>,
-) -> Option<Result<ClientCommand, String>> {
+) -> Option<Result<Option<ClientCommand>, String>> {
     Some(match name {
         "harmtouch" | "layonhands" => {
             let ability = eq_client_core::knights::KnightAbility::named(name)?;
@@ -3250,9 +3250,9 @@ fn class_command(
             }
         }
         "stoptracking" if words.is_empty() => stamp().map(|stamp| {
-            ClientCommand::Skill(stamp.on(SkillCommand::Track {
+            Some(ClientCommand::Skill(stamp.on(SkillCommand::Track {
                 action: eq_client_core::tracking::TrackAction::Stop,
-            }))
+            })))
         }),
         _ => return None,
     })

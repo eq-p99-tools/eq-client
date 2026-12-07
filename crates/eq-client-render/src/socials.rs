@@ -470,7 +470,7 @@ pub(super) fn update(
                 Err(error) => chat.refuse(error),
             }
         }
-    } else if let Some((slot, key)) = hotbar::requested_slot(&keys, &clicks)
+    } else if let Some((slot, key)) = hotbar::action_slot(online.world(), &keys, &clicks)
         && let Some(Action::Social(id)) = bindings.0.get(slot).copied().flatten()
     {
         let synthetic = authored.as_ref().is_some_and(|authored| {

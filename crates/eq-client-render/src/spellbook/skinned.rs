@@ -302,7 +302,7 @@ pub(crate) fn present(
         let wanted = entry.map_or_else(String::new, |Entry { slot, spell }| {
             if searching {
                 return format!(
-                    "{} · Book slot {}\n{}",
+                    "{} Â· Book slot {}\n{}",
                     names.label(spell),
                     slot + 1,
                     names.details(spell)
@@ -583,6 +583,8 @@ fn answer(
         return;
     }
     match (edit.kind, edit.receipt.outcome()) {
+        (_, Some(BookActionStatus::Rejected(reason)))
+            if reason == eq_client_core::abilities::PENDING_ASK_REASON => {}
         (Edit::Deleting, Some(BookActionStatus::Confirmed)) => chat.history.push(system_line(
             messages.said_text(4028, "The spell is gone from the book."),
         )),

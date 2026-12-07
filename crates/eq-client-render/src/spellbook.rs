@@ -881,14 +881,15 @@ pub(crate) fn titanium_memorizing(world: &ClientWorld) -> bool {
 
 /// A book change the server hasn't settled yet.
 fn book_answer_pending(world: &ClientWorld) -> bool {
-    matches!(
-        world.book_action(),
-        Some(
-            eq_client_core::BookActionStatus::Preparing
-                | eq_client_core::BookActionStatus::Submitted
-                | eq_client_core::BookActionStatus::AwaitingReply
+    world.ability_reply_pending()
+        || matches!(
+            world.book_action(),
+            Some(
+                eq_client_core::BookActionStatus::Preparing
+                    | eq_client_core::BookActionStatus::Submitted
+                    | eq_client_core::BookActionStatus::AwaitingReply
+            )
         )
-    )
 }
 
 type BookLabels<'w, 's> = Query<
@@ -1001,7 +1002,7 @@ fn book_label(
         if entries.is_empty() {
             "No matching spells".into()
         } else {
-            format!("{} matches · Page {} / {}", entries.len(), page + 1, pages)
+            format!("{} matches Â· Page {} / {}", entries.len(), page + 1, pages)
         }
     } else if entries.is_empty() {
         "No scribed spells".into()
@@ -1037,6 +1038,8 @@ fn book_label(
             BookActionStatus::Cancelled(reason) => {
                 let _ = write!(label, "Cancelled: {reason}");
             }
+            BookActionStatus::Rejected(reason)
+                if reason == eq_client_core::abilities::PENDING_ASK_REASON => {}
             BookActionStatus::Rejected(reason) => {
                 let _ = write!(label, "Rejected: {reason}");
             }
@@ -1328,8 +1331,8 @@ fn prepare_scribe(
 }
 
 /// The Titanium program's own tests at the scribe press, in its order (R27,
-/// 0x55721c). The reply-pending test (check 1) is the 6.452 interlock's,
-/// and checks 3 and 9 are unread, so those keep this client's behaviour.
+/// 0x55721c). Check 1 uses the outstanding reply count. Checks 3 and 9
+/// are unread and retain the client's earlier behaviour.
 /// The Mac-era program is unread: its press keeps this client's earlier
 /// rules, with none of these.
 fn titanium_press(

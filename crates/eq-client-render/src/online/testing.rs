@@ -147,6 +147,17 @@ pub(crate) fn pet(spawn_id: u16, owner: u16) -> SpawnState {
     }
 }
 
+/// Apply the session's admitted count, including stale admissions in tests.
+pub(crate) fn pending_asks(state: &mut OnlineState, session_id: u64, count: u32) {
+    news(
+        state,
+        [WorldEvent::AbilityAnswer(Admitted {
+            session_id,
+            event: eq_client_core::abilities::AbilityAnswer::PendingAsks { count },
+        })],
+    );
+}
+
 /// Connects or disconnects the session without ending it.
 pub(crate) fn connect(state: &mut OnlineState, connected: bool) {
     link(

@@ -353,6 +353,8 @@ pub enum Notice {
     ShopRefused,
     /// Nothing was bought or sold, and why.
     TradeRefused(String),
+    /// A sale was held while a class skill waited for a reply. Names the merchant.
+    MerchantSaleHeld(String),
     /// A merchant has not answered; no purchase or sale outcome is established.
     MerchantUnanswered(String),
     /// A matched received native sale; price is its displayed local quote.

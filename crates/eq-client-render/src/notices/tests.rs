@@ -1476,3 +1476,20 @@ fn bystander_reflexive_hazard_and_stun_use_the_installed_strings() {
         );
     }
 }
+
+#[test]
+fn pending_asks_worker_feedback_suppresses_only_the_skill_hold_and_names_a_sale() {
+    let msg = Messages::parse("EQST0002\n0 0\n12063 Wait for %1\n");
+    let held = eq_client_core::abilities::PENDING_ASK_REASON;
+    let settle = |reason: &str| Notice::CastRefused {
+        spell_id: 31,
+        reason: reason.into(),
+        string_id: None,
+    };
+    assert_eq!(wording(&settle(held), Some(&msg)), [] as [(Place, Said); 0]);
+    assert_eq!(wording(&settle("out of range"), Some(&msg)).len(), 1);
+    let sale = wording(&Notice::MerchantSaleHeld("Lysa".into()), Some(&msg));
+    assert_eq!(sale.len(), 1);
+    assert_eq!(sale[0].1.words.text, "Wait for Lysa");
+    assert_eq!(sale[0].1.message_type, Some(273));
+}

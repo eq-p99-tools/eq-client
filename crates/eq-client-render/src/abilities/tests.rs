@@ -373,3 +373,48 @@ fn a_received_stealth_cancel_releases_the_assigned_actions_button() {
         assert!(app.world().get::<StealthSelected>(id).is_none());
     }
 }
+
+#[test]
+fn pending_asks_silently_hold_both_knight_specials() {
+    use eq_client_core::{knights::KnightAbility, stamp::Stamp};
+    for (class, ability) in [
+        (3, KnightAbility::LayOnHands),
+        (5, KnightAbility::HarmTouch),
+    ] {
+        let mut online = OnlineState::new(true);
+        testing::generation(&mut online, eq_client_core::GameDialect::Titanium);
+        let mut player = testing::player(7);
+        player.class = Some(class);
+        player.level = 20;
+        testing::admit(&mut online, 1, player);
+        testing::spawns(&mut online, vec![testing::pet(9, 7)]);
+        testing::news(
+            &mut online,
+            [eq_client_core::WorldEvent::TargetAnswer(Admitted {
+                session_id: 1,
+                event: TargetAnswer::Changed {
+                    request_id: 0,
+                    state: eq_client_core::targets::TargetState {
+                        revision: 1,
+                        spawn_id: Some(9),
+                        available: true,
+                    },
+                },
+            })],
+        );
+        let stamp = Stamp {
+            session_id: 1,
+            created: std::time::Instant::now(),
+        };
+        testing::pending_asks(&mut online, 1, 1);
+        assert!(
+            knight_command(ability, online.world(), stamp)
+                .unwrap()
+                .is_none()
+        );
+        testing::pending_asks(&mut online, 1, 0);
+        assert!(
+            matches!(knight_command(ability, online.world(), stamp), Ok(Some(ClientCommand::Casting(Stamped { command: CastCommand::KnightAbility { ability: sent, .. }, .. }))) if sent == ability)
+        );
+    }
+}

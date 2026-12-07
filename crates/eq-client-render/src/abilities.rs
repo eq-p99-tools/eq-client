@@ -54,7 +54,10 @@ pub(super) fn knight_command(
     ability: KnightAbility,
     world: &ClientWorld,
     stamp: crate::outbox::Stamp,
-) -> Result<ClientCommand, String> {
+) -> Result<Option<ClientCommand>, String> {
+    if world.ability_reply_pending() {
+        return Ok(None);
+    }
     if knight(world) != Some(ability) {
         return Err("Your class does not have that ability".into());
     }
@@ -62,9 +65,9 @@ pub(super) fn knight_command(
         .target_intent()
         .filter(|target| target.spawn_id.is_some())
         .ok_or("Select a target for that first")?;
-    Ok(ClientCommand::Casting(
+    Ok(Some(ClientCommand::Casting(
         stamp.on(CastCommand::KnightAbility { ability, target }),
-    ))
+    )))
 }
 
 /// Uses an ability, telling the session whether the player stands in a
@@ -169,7 +172,8 @@ fn press(
                 return;
             };
             match knight_command(ability, online.world(), stamp) {
-                Ok(command) => {
+                Ok(None) => (),
+                Ok(Some(command)) => {
                     let _ = outbox.send(online.world(), command);
                 }
                 Err(reason) => chat.refuse(reason),

@@ -167,9 +167,11 @@ have, 111 not offered for the same reason, and disciplines on the pages
 until a combat-abilities window exists (6.450).
 A press while a class tool's wait runs sends nothing and says the client's
 own line, where the program says nothing (a chat-only departure,
-checklist 6.447). Between a beg or a pick and its answer the program holds
-casting and some window actions until the server replies; the client does
-not yet (checklist 6.452). Labelled: the song state's item-flag test (checklist 6.429),
+checklist 6.447). On Titanium, outstanding Begging or Pick Pockets replies
+hold spell, knight ability, hotbutton, item, loot, merchant and coin-split
+actions (6.452). Each reply lowers the count. Zoning clears it. Bank Change
+remains available. Coverage of other window actions and the separate trade
+counter is unverified. Labelled: the song state's item-flag test (checklist 6.429),
 Begging's unseen check (6.430) and reach (6.431), the trap skills'
 treasure match (6.432), Pick Pockets' PvP level range
 (6.438), the bearing's side word (6.441), the Bard's song state without a

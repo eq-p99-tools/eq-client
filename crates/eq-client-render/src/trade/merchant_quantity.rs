@@ -28,6 +28,8 @@ pub(crate) enum Refused {
     Silent,
     /// Something on the cursor: line 0x2164, colour 0x114.
     CursorItem,
+    /// A sale while an ability reply is outstanding names the merchant.
+    SaleHeld,
     /// The coins don't cover one of the ware: line 0x2f1c, colour 0x111.
     Short(u32),
     /// This client's own words.
@@ -150,6 +152,13 @@ impl TradeState {
         // merchant or no ware, then the cursor, then the coins. It has no
         // room check: the server says when the item doesn't fit.
         let buying = matches!(chosen, Chosen::Ware(_));
+        if world.ability_reply_pending() {
+            return Err(if buying {
+                Refused::Silent
+            } else {
+                Refused::SaleHeld
+            });
+        }
         if self.merchant_pending.is_some() {
             return Err(if buying {
                 Refused::Silent
@@ -376,6 +385,14 @@ impl TradeState {
                 session_id,
                 event: MerchantAnswer::Refused { .. },
             })) => *session_id == pending.session,
+            WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
+                session_id,
+                event: MerchantAnswer::SaleHeldForSkillReply { merchant_id },
+            })) => {
+                *session_id == pending.session
+                    && *merchant_id == pending.merchant
+                    && matches!(pending.chosen, Chosen::Carried(_))
+            }
             WorldUpdate::Game(WorldEvent::MerchantAnswer(Admitted {
                 session_id,
                 event: MerchantAnswer::Unanswered { .. },
