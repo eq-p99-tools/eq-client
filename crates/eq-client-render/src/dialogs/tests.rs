@@ -98,6 +98,47 @@ fn another_players_inspect_message_is_read_only() {
 }
 
 #[test]
+fn closing_self_inspection_publishes_the_edited_message_once() {
+    let mut app = crate::testing::app();
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    app.insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<crate::profile_files::Profile>()
+        .add_systems(
+            Update,
+            (crate::profile_files::follow, note::sync, present).chain(),
+        );
+    receive_self_inspection(&mut app);
+    app.update();
+    let initial = rx.try_recv().unwrap();
+    assert!(matches!(
+        initial,
+        ClientCommand::Inspect(Stamped {
+            command: InspectCommand::SetNote { note: Some(_) },
+            ..
+        })
+    ));
+    let world = app.world_mut();
+    world
+        .query_filtered::<&mut bevy::text::EditableText, With<note::Field>>()
+        .single_mut(world)
+        .unwrap()
+        .editor_mut()
+        .set_text("Updated");
+    app.update();
+    assert!(rx.try_recv().is_err());
+    app.world_mut()
+        .resource_mut::<Shown>()
+        .close(WindowId::PlayerInspection);
+    app.update();
+    assert!(matches!(rx.try_recv(), Ok(ClientCommand::Inspect(Stamped {
+        stamp: Stamp { session_id: 5, .. },
+        command: InspectCommand::SetNote {note: Some(value)},
+    })) if value == "Updated"));
+    app.update();
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn a_received_player_report_draws_its_contents_above_an_overlapping_item_window() {
     let mut app = crate::testing::app();
     app.world_mut()

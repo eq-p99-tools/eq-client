@@ -59,15 +59,15 @@ impl Notes {
     fn load(
         &mut self,
         admission: u64,
-        profile: Option<CharacterProfile>,
+        profile: Option<&CharacterProfile>,
         fallback: impl FnOnce() -> Option<String>,
         titanium: bool,
     ) {
-        if self.admission == Some(admission) && self.store.profile == profile {
+        if self.admission == Some(admission) && self.store.profile.as_ref() == profile {
             return;
         }
         self.admission = Some(admission);
-        self.store.profile = profile;
+        self.store.profile = profile.cloned();
         self.draft = None;
         self.saved = self
             .store
@@ -103,7 +103,7 @@ pub(crate) fn sync(
     outbox: Res<Outbox>,
     (profile, settings): (Res<Profile>, Res<crate::ViewerSettings>),
     shown: Res<Shown>,
-    mut editors: Query<(&Field, &mut EditableText)>,
+    mut editors: Query<(&Field, &mut EditableText), Changed<EditableText>>,
     mut notes: Local<Notes>,
     clock: crate::real_clock::RealClock,
 ) {
@@ -144,7 +144,7 @@ pub(crate) fn sync(
     };
     notes.load(
         admission,
-        profile.key(),
+        profile.key_ref(),
         || {
             let (name, server) = profile.names()?;
             settings.0.official_settings()?.inspect_text(name, server)
@@ -230,20 +230,20 @@ mod tests {
     #[test]
     fn missing_titanium_note_supplies_an_empty_reply_and_rearms_on_zone_entry() {
         let mut notes = Notes::default();
-        notes.load(2, Some(identity("One")), || None, true);
+        notes.load(2, Some(&identity("One")), || None, true);
         assert_eq!(notes.saved.as_deref(), Some(""));
         notes.told = true;
         notes.load(
             2,
-            Some(identity("One")),
+            Some(&identity("One")),
             || panic!("same admission reloaded"),
             true,
         );
         assert!(notes.told);
-        notes.load(3, Some(identity("One")), || None, true);
+        notes.load(3, Some(&identity("One")), || None, true);
         assert!(!notes.told);
         assert_eq!(notes.saved.as_deref(), Some(""));
-        notes.load(4, Some(identity("One")), || None, false);
+        notes.load(4, Some(&identity("One")), || None, false);
         assert_eq!(notes.saved, None);
     }
 
@@ -256,7 +256,7 @@ mod tests {
         let now = Instant::now();
         let mut notes = Notes::default();
         notes.store.open(Some(&directory));
-        notes.load(1, Some(one.clone()), || Some("Original".into()), true);
+        notes.load(1, Some(&one), || Some("Original".into()), true);
         notes.draft = Some("Edited".into());
         assert_eq!(notes.saved.as_deref(), Some("Original"));
         notes.close(now);
@@ -264,15 +264,15 @@ mod tests {
             std::fs::read_to_string(directory.join(exact_name("inspect", &one))).unwrap(),
             "Edited"
         );
-        notes.load(2, Some(two.clone()), || Some("Other".into()), true);
+        notes.load(2, Some(&two), || Some("Other".into()), true);
         assert_eq!(notes.saved.as_deref(), Some("Other"));
-        notes.load(3, Some(one.clone()), || Some("Original".into()), true);
+        notes.load(3, Some(&one), || Some("Original".into()), true);
         assert_eq!(notes.saved.as_deref(), Some("Edited"));
         notes.draft = Some(String::new());
         notes.close(now);
         let mut restarted = Notes::default();
         restarted.store.open(Some(&directory));
-        restarted.load(4, Some(one.clone()), || Some("Original".into()), true);
+        restarted.load(4, Some(&one), || Some("Original".into()), true);
         assert_eq!(restarted.saved.as_deref(), Some(""));
         assert!(!directory.join(exact_name("inspect", &two)).exists());
         std::fs::remove_file(directory.join(exact_name("inspect", &one))).unwrap();
