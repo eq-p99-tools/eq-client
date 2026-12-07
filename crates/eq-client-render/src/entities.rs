@@ -628,11 +628,10 @@ fn draw(
 }
 
 /// The vertical speed a spawn's latest report gave it, in units a 50 ms
-/// step, for [`eq_client_core::reported_soles`]. An ordinary Titanium player
-/// or player corpse in mode 0 has gravity even when the report sets speed to
-/// zero. The corpse step stops lateral movement but still integrates vertical
-/// speed and checks the floor. Other zero-speed cases keep their conservative rule;
-/// this does not newly classify NPC, carrier, zone 0x47 or other-generation gravity.
+/// step, for [`eq_client_core::reported_soles`]. Ordinary Titanium players
+/// and corpses can start falling from rest. A corpse received in a zone's
+/// initial spawn list may carry the server's default water mode even on dry
+/// land. The soles calculation checks the liquid and floor at its position.
 #[allow(
     clippy::float_cmp,
     reason = "exact zero is the received no-motion value"
@@ -642,8 +641,21 @@ fn rise(
     spawn: &eq_client_core::SpawnState,
     zone: Option<u16>,
 ) -> Option<f32> {
-    if spawn.appearance.fly_mode != eq_client_core::outfit::FlyMode::Off {
-        return None;
+    use eq_client_core::outfit::FlyMode;
+
+    let corpse = matches!(spawn.kind, SpawnKind::PlayerCorpse | SpawnKind::NpcCorpse);
+    let ordinary = match dialect {
+        eq_client_core::GameDialect::Titanium => {
+            (spawn.kind == SpawnKind::Player || corpse)
+                && !matches!(spawn.race, 0x48 | 0x49 | 0x8d | 0x194)
+                && zone != Some(0x47)
+        }
+        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+    };
+    match spawn.appearance.fly_mode {
+        FlyMode::Off => {}
+        FlyMode::Water if ordinary && corpse => {}
+        _ => return None,
     }
     let reported = eq_client_core::movement::Carried::reported(
         dialect,
@@ -654,14 +666,6 @@ fn rise(
         spawn.forward,
     );
     let speed = reported.velocity[2] * eq_client_assets::falls::STEP_SECONDS;
-    let ordinary = match dialect {
-        eq_client_core::GameDialect::Titanium => {
-            matches!(spawn.kind, SpawnKind::Player | SpawnKind::PlayerCorpse)
-                && !matches!(spawn.race, 0x48 | 0x49 | 0x8d | 0x194)
-                && zone != Some(0x47)
-        }
-        eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
-    };
     (speed != 0.0 || ordinary).then_some(speed)
 }
 

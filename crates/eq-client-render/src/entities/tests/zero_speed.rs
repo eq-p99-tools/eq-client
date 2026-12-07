@@ -8,8 +8,6 @@ use std::time::Duration;
 const FEET: f32 = 3.75;
 
 fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> (App, Entity) {
-    let mut online = OnlineState::new(true);
-    testing::admit(&mut online, 1, testing::player(7));
     let mut remote = testing::pet(5, 0);
     remote.pet_owner = None;
     remote.kind = kind;
@@ -17,6 +15,14 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
     remote.size = 6.;
     remote.position.z = FEET;
     remote.appearance.fly_mode = mode;
+    let (mut app, entity) = spawn_scene(client, remote);
+    frame(&mut app);
+    (app, entity)
+}
+
+fn spawn_scene(client: InstalledClient, remote: eq_client_core::SpawnState) -> (App, Entity) {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
     testing::spawns(&mut online, vec![remote]);
     let floor = eq_client_core::movement::CollisionWorld::new([
         [[-500., 0., -500.], [500., 0., 500.], [500., 0., -500.]],
@@ -37,8 +43,100 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
         .world_mut()
         .spawn((RemoteEntity::new(5, Some(FEET), 6.), Transform::default()))
         .id();
-    frame(&mut app);
     (app, entity)
+}
+
+/// A fresh spawn batch contains the server's original elevation and movement
+/// mode. No death or follow-up position arrives to initialize its draw state.
+fn zone_entry_spawn(kind: u8, mode: u8, z: u16) -> eq_client_core::SpawnState {
+    let mut record = [0u8; 385];
+    record[7..14].copy_from_slice(b"Example");
+    record[75..79].copy_from_slice(&6.0f32.to_le_bytes());
+    record[83] = kind;
+    record[102..106].copy_from_slice(&(u32::from(z) * 8).to_le_bytes());
+    record[284..288].copy_from_slice(&1u32.to_le_bytes());
+    record[333] = mode;
+    record[340..344].copy_from_slice(&5u32.to_le_bytes());
+    eq_network_game::world::titanium_spawns(&record)
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn zone_entry_corpses_settle_from_the_server_height_without_a_death_or_move() {
+    for (kind, mode) in [(2, 0), (2, 3), (3, 0), (3, 3)] {
+        let spawn = zone_entry_spawn(kind, mode, 117);
+        let received = spawn.position;
+        let (mut app, entity) = spawn_scene(InstalledClient::Titanium, spawn);
+        for _ in 0..300 {
+            frame(&mut app);
+        }
+        assert!(
+            height(&app, entity).abs() < 0.001,
+            "kind {kind} mode {mode}: {}",
+            height(&app, entity)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .spawn(5)
+                .unwrap()
+                .state
+                .position,
+            received
+        );
+    }
+}
+
+#[test]
+fn a_zone_entry_corpse_lands_on_the_first_solid_level_below_its_report() {
+    // Run the decoded spawn and its soles calculation without an app or scene.
+    let floors = [0., 60.].map(|y| [[-5., y, -5.], [0., y, 5.], [5., y, -5.]]);
+    let world = eq_client_core::movement::CollisionWorld::new(floors).unwrap();
+    let spawn = zone_entry_spawn(3, 3, 117);
+    let soles = Vec3::Y * (spawn.position.z - FEET);
+    let speed = rise(eq_client_core::GameDialect::Titanium, &spawn, Some(4));
+    let mut drawn = eq_client_core::reported_soles(&world, soles, FEET, speed);
+    let physics = eq_client_core::CarriedFall {
+        gravity: 0.4,
+        kept: 0.99,
+        underworld: None,
+    };
+    for _ in 0..120 {
+        drawn = eq_client_core::carried_soles(&world, Some(drawn), soles, FEET, physics, 1.);
+    }
+    assert!((drawn.height - 60.).abs() < 0.001);
+}
+
+#[test]
+fn zone_entry_corpse_water_and_explicit_flight_keep_the_reported_height() {
+    use eq_client_core::movement::{Liquid, Liquids};
+    struct Water;
+    impl Liquids for Water {
+        fn liquid_at(&self, _: Vec3) -> Option<Liquid> {
+            Some(Liquid::Water)
+        }
+        fn passes_through(&self, _: Vec3, _: Vec3, liquid: Liquid) -> bool {
+            liquid == Liquid::Water
+        }
+        fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
+            Some(Box::new(Self))
+        }
+    }
+
+    for (mode, submerged) in [(3, true), (1, false), (2, false), (255, false)] {
+        let spawn = zone_entry_spawn(2, mode, 39);
+        let (mut app, entity) = spawn_scene(InstalledClient::Titanium, spawn);
+        if submerged {
+            let mut collision = app.world_mut().resource_mut::<crate::Collision>();
+            collision.0 = collision.0.take().map(|world| world.with_liquids(Water));
+        }
+        for _ in 0..300 {
+            frame(&mut app);
+        }
+        assert!((height(&app, entity) - (39. - FEET)).abs() < 0.001);
+    }
 }
 
 fn frame(app: &mut App) {
