@@ -142,7 +142,7 @@ impl Sounds {
                 };
                 if *id == u8::MAX || sample(door.open_type, 2).is_none() {
                     return;
-                };
+                }
                 let switch = self.switches.0.entry(*id).or_insert_with(|| {
                     let mut placed = door.clone();
                     placed.action = None;
@@ -220,12 +220,12 @@ pub(crate) fn tick(
         let lift = table.lift_offset(door.id, now);
         let at = position(door, lift, switch.drawn);
         let finish = switch.settle(door.open_type, lift, now);
-        let changed = if switch.last_action != door.action {
+        let changed = if switch.last_action == door.action {
+            None
+        } else {
             switch.last_action = door.action;
             door.action
                 .and_then(|state| switch.change(door.open_type, state))
-        } else {
-            None
         };
         for number in [finish, changed].into_iter().flatten() {
             cues.push(Cue { number, at });

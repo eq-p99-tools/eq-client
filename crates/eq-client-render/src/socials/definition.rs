@@ -393,11 +393,11 @@ impl HotButton {
             return None;
         }
         let rest = rest.trim_start();
-        let (colour, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let (digits, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         let (color, text) =
-            if !colour.is_empty() && colour.bytes().all(|byte| byte.is_ascii_digit()) {
+            if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
                 (
-                    colour.bytes().fold(0_u8, |i, digit| {
+                    digits.bytes().fold(0_u8, |i, digit| {
                         i.wrapping_mul(10).wrapping_add(digit - b'0')
                     }),
                     after.trim_start(),
