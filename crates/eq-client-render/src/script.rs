@@ -4039,11 +4039,10 @@ fn reach(
         // A spellbook edit needs the session to offer moving or deleting;
         // P99 holds deletion back, and the script is told so, as the
         // greyed button tells a person.
-        (ClickTarget::Button(..) | ClickTarget::BookEdit(_), Ok(needs))
-            if !needs.offered(world) =>
-        {
-            Err(format!("that button is greyed out: {}", needs.reason()))
-        }
+        (
+            ClickTarget::Button(..) | ClickTarget::Toggle(_) | ClickTarget::BookEdit(_),
+            Ok(needs),
+        ) if !needs.offered(world) => Err(format!("that button is greyed out: {}", needs.reason())),
         (ClickTarget::Slider(..), Ok(needs)) if !needs.offered(world) => {
             Err(format!("that slider is greyed out: {}", needs.reason()))
         }

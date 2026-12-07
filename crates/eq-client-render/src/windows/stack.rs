@@ -193,6 +193,12 @@ impl Shown {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct SelectorButton(pub WindowId);
 
+impl SelectorButton {
+    pub(crate) fn offered(&self, world: &eq_client_core::world::ClientWorld) -> bool {
+        super::selector::allowed(self.0, world)
+    }
+}
+
 /// A selector button's label: the window's name and its key.
 #[derive(Component, Clone, Copy)]
 pub(super) struct SelectorLabel(pub(super) WindowId);
@@ -328,6 +334,7 @@ pub(crate) fn toggle(
     keys: crate::keys::Keys,
     (escape, mut chat): (Res<crate::escape::Escape>, ResMut<crate::chat::ChatState>),
     buttons: crate::clicks::Clicks<SelectorButton>,
+    online: Res<crate::online::OnlineState>,
     (mut shown, mut stack): (ResMut<Shown>, ResMut<Stack>),
 ) {
     if let crate::escape::Escape::Close(id) = *escape
@@ -340,7 +347,9 @@ pub(crate) fn toggle(
         id.describe().toggle != Toggle::Never
             && (keys.pressed(crate::keys::Act::Toggle(*id))
                 || typed == Some(*id)
-                || buttons.iter().any(|button| button.0 == *id))
+                || buttons
+                    .iter()
+                    .any(|button| button.0 == *id && button.offered(online.world())))
     });
     for id in pressed.collect::<Vec<_>>() {
         shown.toggle(id);
@@ -394,6 +403,7 @@ pub(super) fn name(window: WindowId) -> String {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn light_selector(
     shown: Res<Shown>,
+    online: Res<crate::online::OnlineState>,
     map: Res<crate::keys::KeyMap>,
     mut buttons: Query<(&SelectorButton, &Interaction, &mut BackgroundColor)>,
     mut labels: Query<(&SelectorLabel, &mut Text)>,
@@ -405,7 +415,11 @@ pub(crate) fn light_selector(
         }
     }
     for (button, interaction, mut color) in &mut buttons {
-        let wanted = theme::button(true, shown.displayed(button.0), *interaction);
+        let wanted = theme::button(
+            button.offered(online.world()),
+            shown.displayed(button.0),
+            *interaction,
+        );
         if color.0 != wanted {
             color.0 = wanted;
         }

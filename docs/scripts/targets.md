@@ -73,6 +73,12 @@ merchant action.
 ## Windows and lists
 
 - `window key`: click a window toggle, such as `inventory`, `spellbook`, `options` or `scripts`. The toggles live in the EQ menu; while it is closed the step first clicks the menu's own button (`button selector EQButton`), waits for the menu to open (up to a second), then clicks the entry; the script ends if the menu stays closed. Keyboard shortcuts such as the map's starting `press("M")` do not require the menu; saved bindings still apply.
+- In the open EQ menu, `click("button", "selector", "SELW_GuildToggleButton")`
+  and `click("button", "selector", "SELW_CombatSkillsToggleButton")` select
+  Guild and Combat Abilities. The window shortcuts `click("window", "guild")`
+  and `click("window", "combat-abilities")` open the menu first. On Titanium,
+  Guild needs expansion-mask bit `0x10`. Combat Skills is available to warriors,
+  paladins, rangers, shadow knights, monks, bards, rogues, beastlords and berserkers.
 - `click("window", "actions")` and `click("window", "actions-window")` both toggle the Actions window. Use `click("window", "hotbar")` for the first hotbar.
 - `close_box key` or `minimize_box key`: the window's titlebar control.
 - `done key`: a window's Done button, or Give/Trade's Cancel button.

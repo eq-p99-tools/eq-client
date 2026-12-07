@@ -1250,6 +1250,9 @@ fn behave(
     let skin = || SkinButton(button.look.clone());
     match does {
         Does::Toggles(toggles) => {
+            if let Some(gate) = crate::windows::selector::Gate::for_target(toggles) {
+                drawn.insert(crate::outbox::Needs::Selector(gate));
+            }
             drawn.insert((Button, super::windows::SelectorButton(toggles), skin()))
         }
         Does::Closes => drawn.insert((Button, items::Closes(owner), skin())),
@@ -1875,6 +1878,7 @@ pub(crate) fn buttons(
             (None, None, _) => latched || stealth || (attack && combat.auto_attack),
         };
         let greyed = greyed
+            || selector.is_some_and(|button| !button.offered(online.world()))
             || action.is_some_and(|action| {
                 !action.enabled(online.world(), controls.as_deref(), finding)
             });

@@ -38,7 +38,7 @@ pub(crate) enum Asked {
 
 /// The classes `/discipline` serves (0x46fc1b): warrior, paladin, ranger,
 /// shadow knight, monk, bard, rogue, beastlord and berserker.
-const CLASSES: [u32; 9] = [1, 3, 4, 5, 7, 8, 9, 15, 16];
+pub(crate) const CLASSES: [u32; 9] = [1, 3, 4, 5, 7, 8, 9, 15, 16];
 
 /// The line for a class `/discipline` does not serve (0x46fc1b).
 const CLASS_GATE: u32 = 0x16d0;

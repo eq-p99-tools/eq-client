@@ -554,6 +554,8 @@ pub(super) fn selector_button(id: &str) -> Option<WindowId> {
         "SELW_OptionsToggleButton" => WindowId::Options,
         "SELW_BuffToggleButton" => WindowId::Effects,
         "SELW_MapToggleButton" => WindowId::Map,
+        "SELW_GuildToggleButton" => WindowId::Guild,
+        "SELW_CombatSkillsToggleButton" => WindowId::CombatAbilities,
         // Windows something else opens, which these hide and show again.
         "SELW_HotboxToggleButton" => WindowId::Actions,
         "SELW_CastSpellToggleButton" => WindowId::Spells,

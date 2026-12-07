@@ -679,6 +679,8 @@ pub(crate) enum Needs {
     AutomaticLoot,
     /// A Titanium session offering interactive AA rank training.
     InteractiveAa,
+    /// An installed selector button whose window is gated by the client.
+    Selector(crate::windows::selector::Gate),
     /// The local air simulation belongs to Titanium.
     TitaniumBreath,
     /// An ability, which the server type must also list.
@@ -717,6 +719,7 @@ impl Needs {
                     && world.corpse_auto_consent(audience).is_some()
             }
             Self::InteractiveAa => crate::purchases::aa_available(world),
+            Self::Selector(gate) => gate.offered(world),
             Self::AutomaticLoot => {
                 offered(world, Capability::Looting) && world.loot_continuation().automatic()
             }
@@ -756,6 +759,7 @@ impl Needs {
                     .to_owned()
             }
             Self::Capability(_)
+            | Self::Selector(_)
             | Self::InteractiveAa
             | Self::Ability(_)
             | Self::KnightAbility(_)
