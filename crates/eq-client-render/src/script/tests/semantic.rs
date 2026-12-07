@@ -438,7 +438,7 @@ fn socials_app() -> (App, mpsc::Receiver<ClientCommand>) {
     (app, rx)
 }
 
-fn install_socials(app: &mut App) {
+pub(super) fn install_socials(app: &mut App) {
     session::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         [WorldEvent::WorldName {
