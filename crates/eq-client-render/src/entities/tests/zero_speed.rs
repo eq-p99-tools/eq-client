@@ -15,7 +15,9 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
     remote.size = 6.;
     remote.position.z = FEET;
     remote.appearance.fly_mode = mode;
-    spawn_scene(client, remote)
+    let (mut app, entity) = spawn_scene(client, remote);
+    frame(&mut app);
+    (app, entity)
 }
 
 fn spawn_scene(client: InstalledClient, remote: eq_client_core::SpawnState) -> (App, Entity) {
@@ -41,7 +43,6 @@ fn spawn_scene(client: InstalledClient, remote: eq_client_core::SpawnState) -> (
         .world_mut()
         .spawn((RemoteEntity::new(5, Some(FEET), 6.), Transform::default()))
         .id();
-    frame(&mut app);
     (app, entity)
 }
 
@@ -85,6 +86,36 @@ fn zone_entry_corpses_settle_from_the_server_height_without_a_death_or_move() {
                 .position,
             received
         );
+    }
+}
+
+#[test]
+fn zone_entry_corpse_water_and_explicit_flight_keep_the_reported_height() {
+    use eq_client_core::movement::{Liquid, Liquids};
+    struct Water;
+    impl Liquids for Water {
+        fn liquid_at(&self, _: Vec3) -> Option<Liquid> {
+            Some(Liquid::Water)
+        }
+        fn passes_through(&self, _: Vec3, _: Vec3, liquid: Liquid) -> bool {
+            liquid == Liquid::Water
+        }
+        fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
+            Some(Box::new(Self))
+        }
+    }
+
+    for (mode, submerged) in [(3, true), (1, false), (2, false), (255, false)] {
+        let spawn = zone_entry_spawn(2, mode, 39);
+        let (mut app, entity) = spawn_scene(InstalledClient::Titanium, spawn);
+        if submerged {
+            let mut collision = app.world_mut().resource_mut::<crate::Collision>();
+            collision.0 = collision.0.take().map(|world| world.with_liquids(Water));
+        }
+        for _ in 0..300 {
+            frame(&mut app);
+        }
+        assert!((height(&app, entity) - (39. - FEET)).abs() < 0.001);
     }
 }
 
