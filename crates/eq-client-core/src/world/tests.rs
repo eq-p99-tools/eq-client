@@ -4448,7 +4448,7 @@ fn news_for_the_player_comes_with_notices_and_others_news_without() {
             color: Some(ConColor::Blue),
         }]
     );
-    // Damage between two others is not the player's to read.
+    // The attacker's spawn has not arrived, so it cannot be named.
     let mut damage = crate::combat::Damage {
         target_id: 5,
         source_id: 6,
@@ -4465,6 +4465,8 @@ fn news_for_the_player_comes_with_notices_and_others_news_without() {
             generation: world.generation(),
             damage,
             own_id: 9,
+            own_pet: false,
+            reflexive: None,
             source: None,
             target: Some("a_rat".into()),
         }]

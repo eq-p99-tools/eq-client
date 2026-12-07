@@ -168,6 +168,20 @@ impl Notice {
             Self::ServerString { message_type, .. } | Self::SpellImpact { message_type, .. } => {
                 *message_type
             }
+            Self::Stun(_) => Some(340),
+            Self::OtherHazard { color, .. } => Some(*color),
+            Self::Damage {
+                damage,
+                own_id,
+                own_pet,
+                ..
+            } if damage.source_id != *own_id && damage.target_id != *own_id => Some(if *own_pet {
+                0x148
+            } else if matches!(damage.outcome, crate::combat::DamageOutcome::Hit(_)) {
+                0x117
+            } else {
+                0x118
+            }),
             // The program prints the song stop's line in colour 0x108.
             // And every line of `OP_InterruptCast`'s print tail (0x45e233,
             // read R49-51b).
@@ -282,10 +296,27 @@ pub enum Notice {
         damage: Damage,
         /// The player's spawn ID.
         own_id: u16,
+        /// Whether this bystander attack was made by the player's pet.
+        own_pet: bool,
+        /// Installed reflexive target word when another player strikes themself.
+        reflexive: Option<u32>,
         /// The attacker's server name, when known.
         source: Option<String>,
         /// The defender's server name, when known.
         target: Option<String>,
+    },
+    /// The player's received stun transition, printed in the stun channel.
+    Stun(crate::control::StunState),
+    /// Another actor's received environmental damage, in the Titanium client.
+    OtherHazard {
+        /// Environmental damage type.
+        kind: u8,
+        /// Third-person format in the installed string table.
+        line: u32,
+        /// Native chat color.
+        color: u32,
+        /// Received name substituted in the line.
+        target: String,
     },
     /// A native Titanium spell-impact description, separate from server numeric text.
     SpellImpact {

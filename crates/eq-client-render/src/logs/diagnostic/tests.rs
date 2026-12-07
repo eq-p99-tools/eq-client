@@ -86,6 +86,7 @@ fn ordinary_chat_and_formatted_combat_lines_trace_once_without_a_script_or_chara
             &messages,
             eq_client_core::GameDialect::Titanium,
             7,
+            None,
             |_| "a bat".into(),
             &damage,
         )

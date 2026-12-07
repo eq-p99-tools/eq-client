@@ -25,7 +25,7 @@ fn unknown_clear_and_stunned_are_distinct_and_only_scoped_newer_state_is_applied
     assert!(news.reset.is_none());
     assert!(matches!(
         news.notices[..],
-        [Notice::ServerString { id: 12479, .. }]
+        [Notice::Stun(StunState::Stunned)]
     ));
     assert!(game(&mut world, state(1, 1, StunState::Stunned)).ignored);
     assert!(game(&mut world, state(1, 0, StunState::Clear)).ignored);
@@ -35,10 +35,7 @@ fn unknown_clear_and_stunned_are_distinct_and_only_scoped_newer_state_is_applied
     assert!(world.is_stunned());
     let news = game(&mut world, state(1, 2, StunState::Clear));
     assert_eq!(world.stun_revision(), Some(2));
-    assert!(matches!(
-        news.notices[..],
-        [Notice::ServerString { id: 12498, .. }]
-    ));
+    assert!(matches!(news.notices[..], [Notice::Stun(StunState::Clear)]));
     assert_eq!(world.stun_state(), Some(StunState::Clear));
 }
 
@@ -64,4 +61,29 @@ fn stun_expiry_preserves_death_and_old_release_cannot_change_a_new_admission() {
     game(&mut world, state(2, 0, StunState::Stunned));
     assert!(game(&mut world, state(1, 90, StunState::Clear)).ignored);
     assert!(world.is_stunned());
+}
+
+#[test]
+fn bystander_stun_filter_hides_both_lines_and_preserves_control_state() {
+    use crate::chat_filters::{ChatFilters, hidden_locally};
+    use eq_network_game::filters::{FilterCategory, FilterMode};
+    let mut world = admitted();
+    let mut filters = ChatFilters::default();
+    for (revision, received) in [(1, StunState::Stunned), (2, StunState::Clear)] {
+        let news = game(&mut world, state(1, revision, received));
+        let [line] = news.notices.as_slice() else {
+            panic!("expected stun transition");
+        };
+        filters.set(FilterCategory::Stuns, FilterMode::Show);
+        assert!(!hidden_locally(
+            &filters,
+            crate::GameDialect::Titanium,
+            line
+        ));
+        filters.set(FilterCategory::Stuns, FilterMode::Hide);
+        assert!(hidden_locally(&filters, crate::GameDialect::Titanium, line));
+        assert!(!hidden_locally(&filters, crate::GameDialect::EqMac, line));
+        assert_eq!(line.message_type(), Some(340));
+        assert_eq!(world.stun_state(), Some(received));
+    }
 }

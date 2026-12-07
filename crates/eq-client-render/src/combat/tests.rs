@@ -86,6 +86,7 @@ fn melee_text_follows_the_titanium_templates() {
             &messages,
             eq_client_core::GameDialect::Titanium,
             7,
+            None,
             names,
             &damage,
         )
@@ -111,7 +112,14 @@ fn melee_text_follows_the_titanium_templates() {
         text(hit(7, 9, 1, DamageOutcome::Dodge)).unwrap(),
         "Thou aim to cut a rat and a rat ducks."
     );
-    assert_eq!(text(hit(9, 11, 1, DamageOutcome::Hit(5))), None);
+    assert_eq!(
+        text(hit(9, 11, 1, DamageOutcome::Hit(5))).as_deref(),
+        Some("A rat cuts someone, dealing 5 damage.")
+    );
+    assert_eq!(
+        text(hit(9, 11, 1, DamageOutcome::Dodge)).as_deref(),
+        Some("A rat aims to cut someone and someone ducks.")
+    );
     let spell = Damage {
         kind: SPELL_DAMAGE_KIND,
         spell_id: Some(93),
@@ -123,7 +131,7 @@ fn melee_text_follows_the_titanium_templates() {
         eq_client_core::GameDialect::Rof2,
     ] {
         assert_eq!(
-            damage_text(&messages, generation, 7, names, &spell)
+            damage_text(&messages, generation, 7, None, names, &spell)
                 .unwrap()
                 .words
                 .text,
