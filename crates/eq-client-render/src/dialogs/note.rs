@@ -100,7 +100,7 @@ impl Notes {
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn sync(
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     (profile, settings): (Res<Profile>, Res<crate::ViewerSettings>),
     shown: Res<Shown>,
     mut editors: Query<(&Field, &mut EditableText), Changed<EditableText>>,
