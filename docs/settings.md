@@ -187,6 +187,19 @@ slider uses this client's scale. Titanium sound assets are loaded on demand;
 Mac-era sound loading is not implemented. If no audio device is available the
 client reports that audio is disabled and continues.
 
+Titanium uses Sound Volume for weapon swings, combat impacts and creature
+voices. Weapon models select swing and deflection sounds. The installed
+`RaceData.txt` and `SoundAssets.txt` select each body's attack, pain, death
+and ambient samples. Sound falls off with distance from the actor. A miss can
+have a swing without an impact. Missing samples stay silent. Combat Music
+controls music, and Environment Sounds controls the zone's ambient emitters.
+An installation's `nosound.txt` also silences combat and creature voices.
+
+Titanium door and lift transitions use the installed sound for that mechanism.
+A hinged wooden door has distinct opening and closing sounds. A portcullis or
+drawbridge can also sound when it reaches its closed endpoint. These spatial
+effects use Sound Volume and fade with distance within 80 world units.
+
 Named Titanium cues can play installed WAV and MP3 files. MP3 lookup uses the
 file name in the installation root or its `sounds` folder. Cues play once,
 with limits on pending requests, concurrent voices, and playback time. World

@@ -1042,10 +1042,15 @@ pub(super) fn receive(
                 &chat.history,
             );
             let now = real.now();
+            let death_voice = super::sounds::Sounds::death_voice(&state.world, &update, now);
             let (mut changes, before, old_gems) =
                 apply(&mut state.world, &update, now, spells, outbox.as_deref());
             state.observe_server_placement(&changes);
             trace(&update, &changes, &state.world);
+            panels
+                .sounds
+                .combat_news(&state.world, &update, &changes, death_voice, now);
+            panels.sounds.door_news(&state.world, &update, now);
             panels.merchant_news(&update, &mut changes, &state.world);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();
