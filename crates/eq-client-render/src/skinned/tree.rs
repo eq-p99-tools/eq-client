@@ -263,6 +263,7 @@ pub(super) fn text_box(
     }
     // A report window's box takes the keyboard when clicked.
     let report = crate::report_windows::ReportBox::of(text.id.as_deref(), owner);
+    let social_field = crate::socials::editor::bind_field(owner, text.id.as_deref(), &mut boxed);
     if let Some(report) = report {
         boxed.insert((Button, report));
     }
@@ -337,6 +338,9 @@ pub(super) fn text_box(
                 }
                 (WindowId::Item, Some("ItemDescription")) => {
                     words.insert(crate::items::ItemText);
+                }
+                _ if let Some(field) = social_field => {
+                    words.insert(crate::socials::editor::Words(field));
                 }
                 _ if let Some(crate::report_windows::ReportBox(report)) = report => {
                     words.insert(crate::report_windows::ReportWords(report));

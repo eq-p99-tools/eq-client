@@ -167,11 +167,8 @@ impl ChatFilters {
 /// (read R49-2 d, through 0x60ca90). The melee display (0x4a6627,
 /// 0x4a67c5) separates bystander attacks from the player's pet. Pet rows
 /// also request server-side filtering. Stun is filter 26 (0x41790e).
-// TODO(6.494, C2): PCSpells, NPCSpells and BardSongs (0x40f303, 0x45e257
-// and the rest): others' spell-effect and casting lines, when this client
-// prints them; which lines each site tests is unread. BardSongs' test in the
-// song stop (0x40f06d) and the interruption lines' tests (0x45e233) are
-// wired below.
+/// Begin-cast (0x49b867), spell impact, song stop and interruption each
+/// select their own speaker, group and pet rules below.
 // TODO(6.494, C2): BadWord's chat-text sites (0x454c12 and the rest): the
 // bad-word mask, once the list's source is read.
 // TODO(6.494, C2): the group index's site (0x4602a0), once its use is read.
@@ -217,6 +214,11 @@ fn titanium_hides(filters: &ChatFilters, notice: &crate::world::Notice) -> bool 
                 }
             }
         }
+        Notice::OtherCastBegan(begin) => match filters.get(begin.filter) {
+            FilterMode::Show => false,
+            FilterMode::GroupOnly => !begin.grouped,
+            FilterMode::MineOnly | FilterMode::Hide => true,
+        },
         Notice::Stun(_) => filters.get(FilterCategory::Stuns) == FilterMode::Hide,
         Notice::OtherHazard {
             kind: 0xf3..=0xfa, ..

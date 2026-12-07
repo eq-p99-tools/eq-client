@@ -122,6 +122,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Note => "EQUI_NoteWindow.xml",
         WindowId::BugReport => "EQUI_BugReportWnd.xml",
         WindowId::Feedback => "EQUI_FeedbackWnd.xml",
+        WindowId::SocialEdit => "EQUI_SocialEditWnd.xml",
         WindowId::Book => "EQUI_BookWindow.xml",
         WindowId::Map => "EQUI_MapViewWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
@@ -1290,6 +1291,15 @@ fn behave(
             }
             drawn.insert((Button, action, skin()))
         }
+        Does::SocialEdit(control) => drawn.insert((
+            Button,
+            control,
+            skin(),
+            crate::socials::editor::Ink(button.text_color.map_or(theme::INK_BRIGHT, rgb)),
+        )),
+        Does::Social(control) => {
+            drawn.insert((Button, control, skin(), crate::outbox::Needs::Nothing))
+        }
         Does::Ability(place) => drawn.insert((
             Button,
             place,
@@ -1587,6 +1597,9 @@ fn caption(
                 ));
             }
         }
+        Does::Social(crate::socials::page::Control::Slot(slot)) => {
+            inner.spawn((crate::socials::page::Caption(slot), words("")));
+        }
         Does::Ability(place) => {
             inner.spawn((super::abilities::AbilityLabel(place), words("")));
         }
@@ -1665,6 +1678,8 @@ fn caption(
         | Does::TurnsPage(_)
         | Does::Combines(_)
         | Does::Maps(_)
+        | Does::Social(crate::socials::page::Control::Turn(_))
+        | Does::SocialEdit(_)
         | Does::HotbarPage(_)
         | Does::Destroys
         | Does::Picks(_)
@@ -2614,6 +2629,7 @@ fn label(
         (WindowId::Book, "BOOK_Page1Number") => Some(1),
         _ => None,
     };
+    let social_page = owner == WindowId::ActionsWindow && name == "ASP_CurrentSocialPageLabel";
     let hotbar_page = owner == WindowId::Actions && name == "HB_CurrentPageLabel";
     // The bug report's place and target, and the feedback window's name.
     let reported = crate::report_windows::ReportLabel::of(name, owner);
@@ -2626,7 +2642,8 @@ fn label(
         || named.is_some()
         || counted.is_some()
         || page_number.is_some()
-        || hotbar_page;
+        || hotbar_page
+        || social_page;
     let words = if filled { "" } else { label.text.as_str() };
     let size = font(label.font);
     let ink = label.color.map_or(theme::INK_BRIGHT, rgb);
@@ -2650,6 +2667,13 @@ fn label(
         .then(|| label.anchors.map(reflow::Geometry))
         .flatten();
     match (label.eq_type, bag) {
+        _ if social_page => aligned_in(
+            window,
+            node,
+            label.align,
+            (text, crate::socials::page::Number),
+            geometry,
+        ),
         _ if hotbar_page => aligned_in(
             window,
             node,

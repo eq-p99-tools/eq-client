@@ -1,5 +1,9 @@
 //! Per-character social hotbuttons. Each due line uses ordinary chat input.
 mod definition;
+pub(crate) mod editor;
+#[cfg(test)]
+mod import_tests;
+pub(crate) mod page;
 
 pub(crate) use definition::Request;
 use definition::{Catalog, HotButton, HotButtonRefusal, Line};
@@ -49,6 +53,7 @@ pub(super) struct Inbox {
 
 #[derive(Resource, Default)]
 pub(crate) struct State {
+    page: u8,
     file: Store,
     catalog: Catalog,
     load_error: Option<String>,
@@ -66,6 +71,10 @@ struct Run {
 }
 
 impl State {
+    pub(crate) fn imported_id(&self, slot: u8) -> Option<u32> {
+        self.catalog.imported_id(slot)
+    }
+
     pub(crate) fn name(&self, id: u32) -> Option<&str> {
         self.catalog
             .entries
@@ -121,7 +130,7 @@ impl State {
             id,
             owner,
             admission,
-            lines: social.program.clone(),
+            lines: social.program()?,
             next: 0,
             due: now,
         });
@@ -276,6 +285,10 @@ impl State {
                     bindings.page() + 1
                 )
             }
+            Request::PlayId(id) => {
+                self.start(id, admission, now, owner)?;
+                return Ok(None);
+            }
             Request::Play(name) => {
                 self.start(self.id(&name)?, admission, now, owner)?;
                 return Ok(None);
@@ -338,6 +351,7 @@ pub(super) fn prepare(
     state.cancel("profile changed");
     state.file.profile = profile.key();
     state.catalog = Catalog::default();
+    state.page = 0;
     state.load_error = None;
     let Some(profile) = state.file.profile.as_ref() else {
         state.file.loaded_text(String::new());
@@ -347,9 +361,30 @@ pub(super) fn prepare(
     let saved = state
         .file
         .read_result(&name)
-        .map_err(|error| format!("Could not read social settings. {error}"))
-        .and_then(|text| text.map_or_else(|| Ok(Catalog::default()), |text| Catalog::read(&text)));
-    match saved {
+        .map_err(|error| format!("Could not read social settings. {error}"));
+    let catalog = match saved {
+        Ok(None) => {
+            let records = settings
+                .0
+                .official_settings()
+                .map_or_else(Vec::new, |official| {
+                    official.character_socials(&profile.character, &profile.world)
+                });
+            let imported = Catalog::from_native(records);
+            if imported.entries.is_empty() {
+                Ok(imported)
+            } else {
+                match state.file.seed(&name, &imported.text()) {
+                    Ok(Some(saved)) => Catalog::read(&saved),
+                    Ok(None) => Ok(imported),
+                    Err(error) => Err(format!("Could not import social settings. {error}")),
+                }
+            }
+        }
+        Ok(Some(text)) => Catalog::read(&text),
+        Err(error) => Err(error),
+    };
+    match catalog {
         Ok(catalog) => state.catalog = catalog,
         Err(error) => {
             warn!("{error}");

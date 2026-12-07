@@ -481,9 +481,9 @@ impl ChatState {
             "composition_window": typing.composing.then_some(&owner_window),
             "owner_window": owner_window,
             "tell_recipient": self.groups.conversation(owner).map(|(peer, _)| peer),
-            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting
+            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting || typing.editing_social
                 || typing.spell_search || typing.spell_search_claimed || typing.spell_set_name
-                || typing.rebinding || typing.editing_script || typing.creating_character,
+                || typing.rebinding || typing.editing_script || typing.editing_inspect || typing.creating_character,
         })
     }
 
@@ -1428,7 +1428,7 @@ pub(super) fn input(
 ) {
     typing.escape_consumed = drag.as_ref().is_some_and(|drag| drag.escaped);
     typing.chat_events.clear();
-    if typing.editing_script {
+    if typing.editing_script || typing.editing_inspect {
         paste.clear();
         keyboard.clear();
         typing.composing = false;
@@ -1513,6 +1513,7 @@ pub(super) fn input(
         || typing.counting
         || typing.map_search
         || typing.reporting
+        || typing.editing_social
         || typing.spell_search_claimed
     {
         keyboard.clear();

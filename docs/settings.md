@@ -95,6 +95,12 @@ Open Options → Colors. In a Titanium skin, select a chat color and click Chang
 
 ## Server filters
 
+On Titanium, another visible caster’s spell beginning uses **PC Spells** for players,
+**NPC Spells** for NPCs, **Pet Spells** for an NPC with an owner, or **Bard Songs**
+for a Bard. **Group only** includes a caster in your current group. The caster can
+be visible without being your target. The ordinary line names the caster. A Bard’s
+song uses the wording in your installed spell table when present.
+
 Options → Filters lists the original Titanium client's filter rows, in its
 order: the chat channels, bad words, players' and creatures' spells, bard
 songs, critical hits, spell damage, misses and hits, damage shields, damage
@@ -195,6 +201,19 @@ slider uses this client's scale. Titanium sound assets are loaded on demand;
 Mac-era sound loading is not implemented. If no audio device is available the
 client reports that audio is disabled and continues.
 
+Titanium uses Sound Volume for weapon swings, combat impacts and creature
+voices. Weapon models select swing and deflection sounds. The installed
+`RaceData.txt` and `SoundAssets.txt` select each body's attack, pain, death
+and ambient samples. Sound falls off with distance from the actor. A miss can
+have a swing without an impact. Missing samples stay silent. Combat Music
+controls music, and Environment Sounds controls the zone's ambient emitters.
+An installation's `nosound.txt` also silences combat and creature voices.
+
+Titanium door and lift transitions use the installed sound for that mechanism.
+A hinged wooden door has distinct opening and closing sounds. A portcullis or
+drawbridge can also sound when it reaches its closed endpoint. These spatial
+effects use Sound Volume and fade with distance within 80 world units.
+
 Named Titanium cues can play installed WAV and MP3 files. MP3 lookup uses the
 file name in the installation root or its `sounds` folder. Cues play once,
 with limits on pending requests, concurrent voices, and playback time. World
@@ -288,6 +307,12 @@ It decides only whether your own right-click on a player inspects them
 (checklist 6.644, on Titanium; see [Controls](controls.md)). It does not
 stop others inspecting you: the original answers their inspections
 whatever it says, and so does this client.
+
+Inspect yourself to edit the message at the top of your equipment report.
+Closing the report saves the message for that character and server. An empty
+message clears it. The first inspection uses the character's installed
+`[InspectText] Text` when available. Subsequent edits live in this client's
+settings directory. Another player's report is read-only.
 
 ## Attack On Assist
 

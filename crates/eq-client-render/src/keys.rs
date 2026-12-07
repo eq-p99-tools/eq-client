@@ -716,6 +716,8 @@ pub(crate) struct Typing {
     pub color_hex: bool,
     /// The bug report or feedback window's box owns text input.
     pub reporting: bool,
+    /// A social editor name or command has keyboard focus.
+    pub editing_social: bool,
     /// The spellbook's local search owns text input.
     pub spell_search: bool,
     /// The saved spell set name owns text input.
@@ -733,6 +735,8 @@ pub(crate) struct Typing {
     pub rebinding: bool,
     /// A script document or path field owns the keyboard.
     pub editing_script: bool,
+    /// The message on the player’s own inspection holds the keyboard.
+    pub editing_inspect: bool,
     /// The character creation form owns the keyboard.
     pub creating_character: bool,
     /// This frame's Escape closed the chat line, dismissed a dropdown or
@@ -745,12 +749,14 @@ impl Typing {
     pub(crate) fn gameplay_available(&self) -> bool {
         !self.composing
             && !self.creating_character
+            && !self.editing_inspect
             && !self.editing_script
             && !self.counting
             && !self.logging_in
             && !self.color_hex
             && !self.map_search
             && !self.reporting
+            && !self.editing_social
             && !self.spell_search
             && !self.spell_set_name
             && !self.rebinding

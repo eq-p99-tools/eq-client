@@ -139,6 +139,15 @@ use eq_client_core::world::{ClientWorld, SpellTiming};
 
 /// The installed spell data answers the world's questions about spells.
 impl eq_client_core::world::SpellCatalog for SpellNames {
+    fn begin_spell(&self, spell: u32) -> Option<eq_client_core::world::BeginSpell<'_>> {
+        let record = self.spell(spell)?;
+        Some(eq_client_core::world::BeginSpell {
+            name: record.name.as_deref()?,
+            bard_text: record.other_cast_text.as_deref(),
+            affect_index: record.cast_affect_index?,
+        })
+    }
+
     fn impact(&self, spell: u32) -> Option<eq_client_core::world::SpellImpact<'_>> {
         let definition = self.spell(spell)?;
         Some(eq_client_core::world::SpellImpact {

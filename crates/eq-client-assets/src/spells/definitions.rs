@@ -70,6 +70,10 @@ pub struct Definition {
     /// slot (program spell +0x1c0, read R48b c). [`Definition::linked_timer`]
     /// keeps the same field for gem casts, where 0 means none.
     pub discipline_timer: Option<u32>,
+    /// Field 5, text appended to the name of another Bard beginning a song.
+    pub other_cast_text: Option<String>,
+    /// Titanium field 123 selecting the native cast effect class.
+    pub cast_affect_index: Option<u32>,
     /// Field 6: impact text for the target; empty is a known empty description.
     pub on_you: Option<String>,
     /// Field 7: impact text appended to another target's name.
@@ -222,6 +226,8 @@ impl Definitions {
                 skill: layout.information.and_then(|(_, col, _)| number(col)),
                 resist_type: layout.information.and_then(|(_, _, col)| number(col)),
                 discipline_timer: layout.discipline_timer.and_then(number),
+                other_cast_text: fields.get(5).map(|text| (*text).to_owned()),
+                cast_affect_index: number(123),
                 on_you: fields.get(6).map(|text| (*text).to_owned()),
                 on_other: fields.get(7).map(|text| (*text).to_owned()),
                 fades: fields
@@ -251,6 +257,8 @@ mod tests {
         let mut fields = vec![""; 183];
         fields[0] = "42";
         fields[1] = " Synthetic spell ";
+        fields[5] = " sings a tune.";
+        fields[123] = "61";
         fields[8] = " The synthetic spell fades. ";
         fields[9] = "-5";
         fields[13] = "1500";
@@ -271,6 +279,8 @@ mod tests {
         );
         let spell = spells.get(42).expect("parsed");
         assert_eq!(spell.name.as_deref(), Some("Synthetic spell"));
+        assert_eq!(spell.other_cast_text.as_deref(), Some(" sings a tune."));
+        assert_eq!(spell.cast_affect_index, Some(61));
         assert_eq!(spell.fades.as_deref(), Some("The synthetic spell fades."));
         assert_eq!(spell.icon, Some(7));
         assert_eq!(spell.mana, Some(10));

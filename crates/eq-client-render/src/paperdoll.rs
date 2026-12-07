@@ -80,16 +80,18 @@ fn frame(height: f32) -> Transform {
 #[allow(clippy::needless_pass_by_value)]
 fn sync(
     mut commands: Commands,
-    players: Query<&character::Model, (With<Player>, Changed<character::Model>)>,
+    players: Query<Ref<character::Model>, With<Player>>,
     figures: Query<Entity, With<Figure>>,
     mut cameras: Query<&mut Transform, With<PaperdollCamera>>,
 ) {
-    let Ok(model) = players.single() else {
+    let model = players.single().ok();
+    if model.as_ref().is_some_and(|model| !model.is_changed()) {
         return;
-    };
+    }
     for figure in &figures {
         commands.entity(figure).despawn();
     }
+    let Some(model) = model else { return };
     let root = commands
         .spawn((Figure, Transform::IDENTITY, Visibility::Visible))
         .id();

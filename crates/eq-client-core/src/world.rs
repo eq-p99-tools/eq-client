@@ -13,6 +13,7 @@ mod answers;
 mod assist;
 mod belongings;
 mod camping;
+mod cast_begin;
 mod casting;
 mod changes;
 mod channels;
@@ -52,6 +53,7 @@ mod vitals;
 mod who;
 mod zone;
 
+pub use cast_begin::{BeginSpell, OtherCastBegin};
 pub use casting::{CastNews, Casting, Cooldowns, NoSpells, SpellCatalog, SpellTiming};
 pub use changes::{Changes, Moved, Reply, Reset};
 pub use group::{Group, GroupNotice};
@@ -1022,28 +1024,13 @@ impl ClientWorld {
                 else { news.unshown = Some("HideAndSneakEnded"); }
             }
             WorldEvent::SightAnswer(answer) => self.sight_answer(answer, news),
-            // How a spawn shows, its name and where a corpse lies are kept
-            // in the zone's table, as the session keeps them; a spawn already
-            // drawn shows an illusion or a new size when it is drawn anew. A
-            // face change that names no one changes no one.
-            WorldEvent::Appearance { spawn_id, change } => {
-                if let Some(spawn) = self.zone.spawns.get_mut(spawn_id) {
-                    spawn.state.apply_appearance(change);
-                }
-                if self.is_player(*spawn_id)
-                    && let Some(player) = self.player.as_mut()
-                {
-                    use eq_network_game::appearance::AppearanceChange;
-                    self.liquid_hazards.own_model_changed |= matches!(
-                        change,
-                        AppearanceChange::Size(_) | AppearanceChange::Illusion(_)
-                    );
-                    player.appearance.apply_update(change);
+            WorldEvent::Appearance { spawn_id, change } => self.apply_appearance(*spawn_id, change),
+            WorldEvent::FaceChanged { spawn_id, features, .. } => {
+                self.zone.features(*spawn_id, *features);
+                if let Some(player) = self.player.as_mut().filter(|p| Some(p.spawn_id) == *spawn_id) {
+                    player.appearance.set_features(*features);
                 }
             }
-            WorldEvent::FaceChanged {
-                spawn_id, features, ..
-            } => self.zone.features(*spawn_id, *features),
             WorldEvent::Renamed {
                 spawn_id, new_name, ..
             } => self.zone.rename(*spawn_id, new_name),
@@ -1444,7 +1431,13 @@ impl ClientWorld {
             }
 
             // The player's spells.
-            WorldEvent::Spell(update) => self.spell(update, now, news),
+            WorldEvent::Spell(update) => {
+                if let crate::SpellUpdate::Began { caster_id, spell_id, .. } = update
+                    && let Some(line) = self.other_cast_begin(*caster_id, *spell_id, spells) {
+                    news.notices.push(line);
+                }
+                self.spell(update, now, news);
+            }
             WorldEvent::BuffSnapshot(buffs) => self.buff_snapshot(buffs, now, news),
             WorldEvent::Buff(update) => {
                 if match self.generation {

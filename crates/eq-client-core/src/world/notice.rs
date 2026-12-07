@@ -168,6 +168,7 @@ impl Notice {
             Self::ServerString { message_type, .. } | Self::SpellImpact { message_type, .. } => {
                 *message_type
             }
+            Self::OtherCastBegan(begin) => Some(begin.color),
             Self::Stun(_) => Some(340),
             Self::OtherHazard { color, .. } => Some(*color),
             Self::Damage {
@@ -318,6 +319,8 @@ pub enum Notice {
         /// Received name substituted in the line.
         target: String,
     },
+    /// A received begin from another visible caster on Titanium.
+    OtherCastBegan(super::OtherCastBegin),
     /// A native Titanium spell-impact description, separate from server numeric text.
     SpellImpact {
         /// The role-specific installed description.

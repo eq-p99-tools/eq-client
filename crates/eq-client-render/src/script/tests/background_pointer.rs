@@ -1111,3 +1111,94 @@ fn actions_window_alias_and_hotbar_click_their_own_menu_entries() {
         .is_err()
     );
 }
+
+#[test]
+fn named_social_slots_and_page_arrows_click_only_the_matching_actions_window_piece() {
+    use crate::{skinned::SkinId, windows::WindowId};
+    for (name, id) in [
+        ("Social_1", "ASP_SocialButton1"),
+        ("Social_12", "ASP_SocialButton12"),
+        ("Social_Left", "ASP_SocialPageLeftButton"),
+        ("Social_Right", "ASP_SocialPageRightButton"),
+    ] {
+        let line = format!(r#"click("button", "actions", "{name}")"#);
+        let steps = parse::parse(&line, Path::new("synthetic")).unwrap();
+        let (mut app, _, wanted, other) = fixture(steps);
+        for (entity, window) in [
+            (wanted, WindowId::ActionsWindow),
+            (other, WindowId::Actions),
+        ] {
+            app.world_mut().entity_mut(entity).insert(SkinId {
+                window,
+                id: id.to_owned(),
+            });
+        }
+        for ms in [0, 10, 260, 270, 300, 350] {
+            frame_at(&mut app, ms);
+        }
+        assert_eq!(app.world().resource::<Recorded>().left_clicks, [wanted]);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+    }
+    for name in ["Social_0", "Social_13", "Social_A"] {
+        let line = format!(r#"click("button", "actions", "{name}")"#);
+        assert!(parse::parse(&line, Path::new("synthetic")).is_err());
+    }
+}
+
+#[test]
+fn a_named_social_page_click_runs_a_real_definition_through_the_ordinary_outbox() {
+    use crate::{
+        hud::hotbar::carry,
+        online::{OnlineState, testing},
+        outbox::Outbox,
+        skinned::SkinId,
+        socials::page,
+        windows::WindowId,
+    };
+    use eq_client_core::ClientCommand;
+    let (mut app, _, button, _) = fixture(Vec::new());
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 7, testing::player(7));
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(online)
+        .insert_resource(Outbox::new(Some(tx)));
+    super::semantic::install_socials(&mut app);
+    app.world_mut().entity_mut(button).insert((
+        page::Control::Slot(0),
+        SkinId {
+            window: WindowId::ActionsWindow,
+            id: "ASP_SocialButton1".into(),
+        },
+    ));
+    app.add_systems(
+        Update,
+        (page::pickables, carry::route, page::press)
+            .chain()
+            .after(crate::socials::prepare)
+            .before(crate::socials::update),
+    );
+    frame_at(&mut app, 0);
+    let program = Program::parse(
+        "click(\"button\", \"actions\", \"Social_1\")\nwait(1000)",
+        Path::new("."),
+    )
+    .unwrap();
+    app.insert_resource(
+        Script::from_program(program)
+            .local_session(true)
+            .input_mode(InputMode::Background),
+    );
+    for ms in (10..=800).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    for line in ["First", "Later"] {
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            ClientCommand::SendChat(eq_client_core::OutboundChat::Say(line.into()))
+        );
+    }
+    assert!(rx.try_recv().is_err());
+}

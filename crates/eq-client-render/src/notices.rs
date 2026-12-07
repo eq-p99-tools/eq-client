@@ -590,6 +590,26 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
                 )
             })
             .map_or_else(Vec::new, chat),
+        Notice::OtherCastBegan(begin) => {
+            let caster = display_name(&begin.caster);
+            let (id, args) = match &begin.bard_text {
+                Some(text) => (12207, vec![caster, text.clone()]),
+                None => (12206, vec![caster]),
+            };
+            let line = if begin.bard_text.as_deref() == Some("") {
+                Some(String::new())
+            } else {
+                messages.and_then(|messages| messages.formatted(id, &args))
+            };
+            line.map(|mut line| {
+                if let Some(spell) = &begin.gm_spell {
+                    use std::fmt::Write as _;
+                    let _ = write!(line, " ({spell})");
+                }
+                Said::official(line).typed(begin.color)
+            })
+            .map_or_else(Vec::new, chat)
+        }
         Notice::Stun(state) => {
             let id = match state {
                 eq_client_core::control::StunState::Stunned => 12479,
