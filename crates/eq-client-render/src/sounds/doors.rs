@@ -191,7 +191,7 @@ pub(crate) fn tick(
     let Some(world) = online
         .as_deref()
         .map(OnlineState::world)
-        .filter(|w| titanium(w))
+        .filter(|w| titanium(w) && w.connected() && w.pending_transfer().is_none())
     else {
         sounds.switches.0.clear();
         return;

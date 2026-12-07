@@ -101,6 +101,27 @@ fn received_door_edges_preserve_order_and_local_return_plays_once() {
 }
 
 #[test]
+fn a_retained_zone_during_link_loss_cannot_repopulate_or_sound_old_switches() {
+    let mut s = Scene::new(GameDialect::Titanium);
+    s.send(DoorUpdate::Spawn(vec![door(7, 0)]));
+    s.send(DoorUpdate::Move { id: 7, action: 2 });
+    assert_eq!(s.frame(0), ["wood_open.wav"]);
+    s.sender
+        .send(WorldUpdate::Connection(eq_client_core::world::Link::Zoning))
+        .unwrap();
+    assert_eq!(s.frame(100), Vec::<String>::new());
+    assert_eq!(s.frame(11_000), Vec::<String>::new());
+    assert!(
+        !s.app
+            .world()
+            .resource::<Sounds>()
+            .switches
+            .0
+            .contains_key(&7)
+    );
+}
+
+#[test]
 fn moving_drawbridge_and_portcullis_stop_at_their_independent_closed_endpoints() {
     let mut s = Scene::new(GameDialect::Titanium);
     s.send(DoorUpdate::Spawn(vec![door(1, 30), door(2, 60)]));
