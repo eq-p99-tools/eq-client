@@ -117,6 +117,57 @@ fn chunk(bytes: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
     None
 }
 
+/// Body-specific sound numbers in the installed Titanium `RaceData` table.
+#[derive(Debug, Default)]
+pub struct RaceSounds(HashMap<u32, [u32; 36]>);
+
+impl RaceSounds {
+    /// Reads the two banks of 18 sound slots for each body. A missing file
+    /// silences race-specific cues without affecting numbered weapon sounds.
+    ///
+    /// # Errors
+    /// Returns an I/O error if the installation's table cannot be read.
+    pub fn read(directory: &Path) -> std::io::Result<Self> {
+        Ok(Self::parse(&std::fs::read_to_string(
+            directory.join("RaceData.txt"),
+        )?))
+    }
+
+    /// Each row is keyed by race. Unknown or malformed slots are silent.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut table = HashMap::new();
+        for line in text.lines() {
+            let mut fields = line.trim().split('^');
+            let Some(race) = fields.next().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            let mut row = [0; 36];
+            for slot in &mut row {
+                *slot = fields
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_default();
+            }
+            table.entry(race).or_insert(row);
+        }
+        Self(table)
+    }
+
+    /// Titanium selects the second bank for gender one, the first for every
+    /// other value. An unassigned slot has no sound.
+    #[must_use]
+    pub fn number(&self, race: u32, gender: u32, slot: usize) -> Option<u32> {
+        if slot >= 18 {
+            return None;
+        }
+        self.0
+            .get(&race)
+            .map(|row| row[18 * usize::from(gender == 1) + slot])
+            .filter(|n| *n != 0)
+    }
+}
+
 /// Each sound's file name by its number, as the installation's numbers file
 /// gives them; a number whose name is `Unknown` names no file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -396,6 +447,21 @@ mod tests {
         numbers: "SoundAssets.txt",
     };
 
+    #[test]
+    fn race_sound_banks_preserve_gender_missing_and_unassigned_slots() {
+        let fields = (1..=36)
+            .map(|number| number.to_string())
+            .collect::<Vec<_>>()
+            .join("^");
+        let table = RaceSounds::parse(&format!("2^{fields}\n2^99\n3^0^unknown\n"));
+        assert_eq!(table.number(2, 0, 0), Some(1));
+        assert_eq!(table.number(2, 1, 0), Some(19));
+        assert_eq!(table.number(2, 2, 17), Some(18));
+        assert_eq!(table.number(2, 0, 18), None);
+        assert_eq!(table.number(3, 0, 0), None);
+        assert_eq!(table.number(3, 0, 1), None);
+        assert_eq!(table.number(99, 0, 0), None);
+    }
     #[test]
     fn numbers_name_files_except_unknown_ones() {
         let numbers =

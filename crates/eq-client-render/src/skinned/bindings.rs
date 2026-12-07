@@ -93,6 +93,8 @@ pub(super) enum Does {
     Main(super::actions_main::Button),
     /// Uses the ability it holds.
     Ability(crate::abilities::AbilityButton),
+    Social(crate::socials::page::Control),
+    SocialEdit(crate::socials::editor::Control),
     /// Runs a game slash command, as the pet window's buttons do.
     Slash(&'static str),
     /// Invites, follows, disbands or declines, as the group window's buttons
@@ -244,6 +246,16 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     }
     if let Some(coin) = their_coin_box(id) {
         return Some(Does::Offered(coin));
+    }
+    if owner == WindowId::SocialEdit
+        && let Some(control) = crate::socials::editor::Control::of(id)
+    {
+        return Some(Does::SocialEdit(control));
+    }
+    if owner == WindowId::ActionsWindow
+        && let Some(button) = crate::socials::page::Control::of(id)
+    {
+        return Some(Does::Social(button));
     }
     if let Some(button) = ability_button(id) {
         return Some(Does::Ability(button));

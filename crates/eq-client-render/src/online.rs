@@ -581,11 +581,13 @@ impl Panels<'_> {
         }
         match changes.spawn_effect.as_ref() {
             Some(effect @ Effect::Nimbus { .. }) => {
+                debug!(target: "eq_spawn_effect", phase = "dispatch", kind = "nimbus", resource = self.spell_particles.is_some());
                 if let Some(particles) = self.spell_particles.as_mut() {
                     particles.nimbuses.receive(world, effect, now);
                 }
             }
             Some(Effect::Particles { spawn_id, effects }) => {
+                debug!(target: "eq_spawn_effect", phase = "dispatch", kind = "level", spawn_id, resource = self.level_particles.is_some());
                 if let Some(particles) = self.level_particles.as_mut() {
                     particles.receive(world, *spawn_id, effects, now);
                 }
@@ -1042,10 +1044,15 @@ pub(super) fn receive(
                 &chat.history,
             );
             let now = real.now();
+            let death_voice = super::sounds::Sounds::death_voice(&state.world, &update, now);
             let (mut changes, before, old_gems) =
                 apply(&mut state.world, &update, now, spells, outbox.as_deref());
             state.observe_server_placement(&changes);
             trace(&update, &changes, &state.world);
+            panels
+                .sounds
+                .combat_news(&state.world, &update, &changes, death_voice, now);
+            panels.sounds.door_news(&state.world, &update, now);
             panels.merchant_news(&update, &mut changes, &state.world);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();
@@ -1370,6 +1377,12 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
         _ => return,
     };
     match event {
+        WorldEvent::Effect(
+            effect @ (eq_client_core::effects::Effect::Nimbus { .. }
+            | eq_client_core::effects::Effect::Particles { .. }),
+        ) => {
+            debug!(target: "eq_spawn_effect", phase = "reduced", ?effect, dialect = ?world.generation(), admission = ?world.session_id(), connected = world.connected(), accepted = changes.spawn_effect.is_some(), ignored = changes.ignored);
+        }
         WorldEvent::AdvancementAnswer(Admitted {
             session_id,
             event: AdvancementAnswer::Updated { updates },

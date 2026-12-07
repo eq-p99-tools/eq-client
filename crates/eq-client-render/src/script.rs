@@ -478,6 +478,10 @@ impl Script {
         }
     }
 
+    pub(crate) fn social_click_owner(&self) -> std::sync::Arc<()> {
+        self.progress.identity.clone()
+    }
+
     /// Check this script's executor and its authority for this frame.
     pub(crate) fn social_dispatch(
         &self,
@@ -1293,6 +1297,14 @@ type DriverContext<'w, 's> = (
     Query<'w, 's, Has<super::camera::FreeCamera>, With<super::OrbitCamera>>,
     crate::real_clock::RealClock<'w>,
     Option<ResMut<'w, control::Bridge>>,
+    Query<
+        'w,
+        's,
+        (
+            &'static crate::dialogs::note::Field,
+            &'static mut bevy::text::EditableText,
+        ),
+    >,
 );
 
 /// The keyboard as a script presses it: each press and release sets the
@@ -1557,7 +1569,7 @@ pub(super) fn drive(
         pointer::Aim,
         Option<ResMut<crate::target::ScenePointer>>,
     ),
-    (windows, settings, mut control, detached_camera, real, mut bridge): DriverContext,
+    (windows, settings, mut control, detached_camera, real, mut bridge, mut inspect_editors): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<AppExit>,
@@ -1931,8 +1943,20 @@ pub(super) fn drive(
             script.current = Some((Step::Press(script.held.clone()), now));
             return;
         }
+        let social_button = matches!(
+            script.current,
+            Some((Step::Click(ClickTarget::Button("actions-window", id))
+                | Step::ClickWith {target: ClickTarget::Button("actions-window",id), ..}, _))
+                if id.starts_with("ASP_SocialButton")
+        );
         script.release_step(&mut keys, &mut mouse);
         script.current = None;
+        if social_button {
+            // Deliver the release before another instruction retires this executor.
+            script.stepped_social =
+                matches!(script.mode, RunMode::PauseRequested | RunMode::OneStep);
+            return;
+        }
         if menu_entry {
             // The entry's release reaches its handler later this frame.
             // Dispatching another entry now would see the old open menu.
@@ -3175,6 +3199,14 @@ pub(super) fn drive(
         } => {
             if let Err(reason) =
                 super::dialogs::inspect(online.world(), &observed.1, *admission, *spawn, *revision)
+            {
+                script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
+        Step::InspectNote { admission, text } => {
+            if let Err(reason) =
+                super::dialogs::note::set(&online, &shown, *admission, text, &mut inspect_editors)
             {
                 script.stop(&mut keys, &mut mouse, reason);
             }

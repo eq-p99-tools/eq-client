@@ -816,6 +816,14 @@ answers as it does today.
 
 ## Social hotbuttons
 
+On first use, the Titanium client settings reader imports named socials from
+the character's `[Socials]` section in `<character>_<world>.ini`. It retains
+their names, color indices and five line positions. A first-time hotbar import
+links social shortcuts to those same entries. Existing social and hotbar files in
+the viewer's settings directory take precedence independently. Subsequent edits
+stay in the viewer's files. Imported lines use the usual social command checks
+when you play the social.
+
 Type `/social set Greet | /pause 10,/say Hello! | /stand` to save a social
 with two lines. `/social bind 1 Greet` puts it in slot 1 on the current
 hotbar page. Click the named button, press its hotbar key, or type
@@ -823,6 +831,19 @@ hotbar page. Click the named button, press its hotbar key, or type
 `/social show Greet` to see its lines. Set the same name again to edit it,
 or use `/social delete Greet`. Editing keeps the same hotbar bindings.
 Deleting leaves any existing bindings inactive.
+
+Open **Actions → Socials** to see twelve buttons on each of ten pages.
+The arrows wrap between pages 1 and 10. A click runs the named social. Hold
+the left button on its name and release over a hotbar slot to place a shortcut.
+Empty cells stay blank. The active skin supplies the button colors.
+
+Right-click a populated or empty Actions social button to edit that slot.
+Click the name or one of the five command fields to type. Clicking a color
+changes the name preview. **Clear** empties the six text fields and keeps
+the selected color. **Accept** saves the slot and closes the editor. Accepting
+a blank name deletes the slot. Closing the editor discards unsaved changes.
+Renaming keeps existing hotbar shortcuts. A newly created social receives
+its own binding ID, even when it occupies a previously deleted slot.
 
 Each character can save up to 120 socials. A social has one to five lines.
 Separate them with a pipe surrounded by

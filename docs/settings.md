@@ -163,6 +163,14 @@ Display → Gamma adjusts the rendered world image, with 1.00 neutral. Level of 
 
 Display → Spell, Env and Player have separate particle controls. Density changes how many particles an emitter starts. Near Clip hides particles close to the camera, and Opacity changes their transparency. The Spell filter follows the caster, including effects drawn on someone else when the spell lands. The Player filter follows the owner of the emitting model or equipped item. On Titanium, supported installed EQG models can start continuous effects and effects attached to the animation they draw. The latter start after their authored delay and stop starting particles at their deadline. Character settings take precedence over installed particle preferences.
 
+To trace Titanium spell and actor appearances, start the client with
+`RUST_LOG=info,eq_spawn_effect=debug`. The `decoded` phase identifies the
+application event delivered to the client. `network_gap` reports the network
+worker's rejected-record counts for those opcodes. Later phases show whether the
+world accepted the event, the renderer found its actor and installed definition,
+and the particle mesh became visible. A missing trace line alone cannot establish
+what the server sent.
+
 Display → Advanced uses the installed skin's layout. Actor Clip Plane hides distant actors and their names without unloading them. Shadows enables sun shadows on the scene, and Shadow Clip Plane controls how far the sun's shadow cascades extend. Sky Reflection Size and Sky Reflection Update Interval control the directional texture used by Better Water. The size applies on the next zone admission, as the Advanced dialog indicates. Use Advanced Lighting controls the original-style placed and carried light passes on native interior surfaces. Rich Lighting has its own controls.
 
 General → Font lists locally installed families. Select one and press Accept to apply it to client UI text. Choose Client default to restore the installation's usual face.
@@ -192,6 +200,19 @@ Sound enablement starts from the installation's `Sound` option. The Sound Volume
 slider uses this client's scale. Titanium sound assets are loaded on demand;
 Mac-era sound loading is not implemented. If no audio device is available the
 client reports that audio is disabled and continues.
+
+Titanium uses Sound Volume for weapon swings, combat impacts and creature
+voices. Weapon models select swing and deflection sounds. The installed
+`RaceData.txt` and `SoundAssets.txt` select each body's attack, pain, death
+and ambient samples. Sound falls off with distance from the actor. A miss can
+have a swing without an impact. Missing samples stay silent. Combat Music
+controls music, and Environment Sounds controls the zone's ambient emitters.
+An installation's `nosound.txt` also silences combat and creature voices.
+
+Titanium door and lift transitions use the installed sound for that mechanism.
+A hinged wooden door has distinct opening and closing sounds. A portcullis or
+drawbridge can also sound when it reaches its closed endpoint. These spatial
+effects use Sound Volume and fade with distance within 80 world units.
 
 Named Titanium cues can play installed WAV and MP3 files. MP3 lookup uses the
 file name in the installation root or its `sounds` folder. Cues play once,
@@ -286,6 +307,12 @@ It decides only whether your own right-click on a player inspects them
 (checklist 6.644, on Titanium; see [Controls](controls.md)). It does not
 stop others inspecting you: the original answers their inspections
 whatever it says, and so does this client.
+
+Inspect yourself to edit the message at the top of your equipment report.
+Closing the report saves the message for that character and server. An empty
+message clears it. The first inspection uses the character's installed
+`[InspectText] Text` when available. Subsequent edits live in this client's
+settings directory. Another player's report is read-only.
 
 ## Attack On Assist
 
