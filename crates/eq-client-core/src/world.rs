@@ -30,6 +30,7 @@ mod inventory_moves;
 mod items;
 mod landings;
 mod link;
+mod local_notices;
 mod login;
 mod melody;
 mod motions;
@@ -909,6 +910,14 @@ impl ClientWorld {
             }
             WorldEvent::Expansions(expansions) => self.rules.expansions_reported(*expansions),
 
+            WorldEvent::BindAnswer(answer) if self.shows_bind_and_gm_notices() => self.bind_line(answer, news),
+            WorldEvent::Gm(eq_network_game::gm::GmNotice::Kicked { name, .. }) if self.shows_bind_and_gm_notices() => {
+                self.gm_line(name, local_notices::GmAction::Kick, news);
+            }
+            WorldEvent::Gm(eq_network_game::gm::GmNotice::Killed { name, .. }) if self.shows_bind_and_gm_notices() => {
+                self.gm_line(name, local_notices::GmAction::Kill, news);
+            }
+
             // Nothing here shows the world's other rules, its chat server,
             // or the rest of the zone header. Nor does it apply charm or other server
             // control or spin players. Berserk remains informational; raw stun durations
@@ -924,9 +933,8 @@ impl ClientWorld {
             // The guild's members and their changes, and an
             // invitation to join or rise in it, wait for a guild window; until
             // one answers, an invitation goes unanswered. Newly earned titles
-            // wait for a window to choose one from, and what a game master did
-            // to a player, or the petitions in the queue, for a front end that
-            // shows them. The server's regeneration tick waits for its own.
+            // wait for a window to choose one from. Other GM events and the
+            // petition queue still await their front ends.
             // Installed spell providers consume table facts before admission staging.
             unshown @ (WorldEvent::SpellTable(_)
             | WorldEvent::ChatServer(_)
@@ -970,9 +978,7 @@ impl ClientWorld {
             // host keeps the date it went (the installed client's own
             // `LastSysInfoDate` stamp). Nothing about the world changed.
             | WorldEvent::SystemInfoReported { .. }
-            // A bind spell's landing refused with the program's line (0x69
-            // or 0x103, 6.615 slice 2): the client half that says the line
-            // is a gap row.
+            // Preserve unread generations in the gap file.
             | WorldEvent::BindAnswer(_)) => {
                 // Each still counts in the session's gap file, by kind.
                 news.unshown = crate::gaps::variant_name(unshown);
