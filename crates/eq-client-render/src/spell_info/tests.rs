@@ -80,7 +80,10 @@ fn spell_information_item_effect_uses_the_received_id_and_type_six_text() {
             ]
         })
         .unwrap();
-    assert_eq!(rows, ["Click spell: Test Aria\nEffect 8", "Damage: 801"]);
+    assert_eq!(
+        rows,
+        ["Click spell: Test Aria\nEffect Restores 8", "Damage: 801"]
+    );
 }
 
 #[test]

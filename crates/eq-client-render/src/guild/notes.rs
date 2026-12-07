@@ -205,7 +205,7 @@ pub(crate) fn update(
     managed: Res<management::State>,
     shown: Res<Shown>,
     online: Res<OnlineState>,
-    outbox: Res<Outbox>,
+    outbox: ResMut<Outbox>,
     clicks: crate::clicks::Clicks<Action>,
     (settings, real): (Res<crate::ViewerSettings>, crate::real_clock::RealClock),
 ) {
