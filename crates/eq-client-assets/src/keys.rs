@@ -59,6 +59,8 @@ pub enum Command {
     Raid,
     /// Opens or closes the map window.
     Map,
+    /// Opens or closes the compass window.
+    Compass,
     /// Brings the chase view closer while held.
     ZoomIn,
     /// Moves the chase view back while held.
@@ -382,7 +384,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     modified(Command::PetInfo, ScanKey::alt(0x3b)),
     modified(Command::Selector, ScanKey::alt(0x11)),
     reserved(173, false, 0x1e, 4),
-    reserved(174, false, 0x20, 4),
+    modified(Command::Compass, ScanKey::alt(0x20)),
     reserved(176, false, 0x25, 4),
     reserved(177, false, 0x48, 4),
     reserved(177, true, 0xc8, 4),
