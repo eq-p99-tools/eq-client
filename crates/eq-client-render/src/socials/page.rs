@@ -155,7 +155,7 @@ pub(crate) fn present(
     for (caption, mut text, mut ink) in &mut captions {
         let (_, name, index) = state.cell(caption.0).unwrap_or((0, "", 0));
         if text.0 != name {
-            text.0 = name.to_owned();
+            name.clone_into(&mut text.0);
         }
         let rgb = colors
             .get(usize::from(index))
