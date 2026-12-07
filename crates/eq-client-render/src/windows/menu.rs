@@ -119,38 +119,46 @@ fn entries(panel: &mut ChildSpawnerCommands, has_runbook: bool) {
         .filter(|id| id.describe().toggle != Toggle::Never)
         .filter(|id| *id != WindowId::Runbook || has_runbook)
     {
-        panel
-            .spawn((
-                Button,
-                super::SelectorButton(id),
-                Entry(id),
+        let mut entry = panel.spawn((
+            Button,
+            super::SelectorButton(id),
+            Entry(id),
+            Node {
+                padding: UiRect::axes(px(8), px(5)),
+                column_gap: px(8),
+                align_items: AlignItems::Center,
+                flex_shrink: 0.0,
+                ..default()
+            },
+            BackgroundColor(theme::BUTTON),
+        ));
+        if let Some(gate) = super::selector::Gate::for_target(id) {
+            entry.insert((
+                crate::outbox::Needs::Selector(gate),
+                crate::skinned::SkinId {
+                    window: WindowId::Selector,
+                    id: gate.screen_id().into(),
+                },
+            ));
+        }
+        entry.with_children(|entry| {
+            entry.spawn((
+                Mark(id),
                 Node {
-                    padding: UiRect::axes(px(8), px(5)),
-                    column_gap: px(8),
-                    align_items: AlignItems::Center,
+                    width: px(9),
+                    height: px(9),
+                    border: UiRect::all(px(1)),
                     flex_shrink: 0.0,
                     ..default()
                 },
-                BackgroundColor(theme::BUTTON),
-            ))
-            .with_children(|entry| {
-                entry.spawn((
-                    Mark(id),
-                    Node {
-                        width: px(9),
-                        height: px(9),
-                        border: UiRect::all(px(1)),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                    BorderColor::all(theme::EDGE),
-                    BackgroundColor(Color::NONE),
-                ));
-                entry.spawn((
-                    SelectorLabel(id),
-                    theme::text(super::stack::name(id), Size::Label, theme::INK_BRIGHT),
-                ));
-            });
+                BorderColor::all(theme::EDGE),
+                BackgroundColor(Color::NONE),
+            ));
+            entry.spawn((
+                SelectorLabel(id),
+                theme::text(super::stack::name(id), Size::Label, theme::INK_BRIGHT),
+            ));
+        });
     }
 }
 
@@ -161,13 +169,16 @@ fn input(
     launcher: crate::clicks::Clicks<Launcher>,
     outside: crate::clicks::Clicks<Dismiss>,
     entries: crate::clicks::Clicks<Entry>,
+    online: Res<crate::online::OnlineState>,
     escape: Res<crate::escape::Escape>,
     mut menu: ResMut<Menu>,
 ) {
     if launcher.any() || keys.pressed(crate::keys::Act::Toggle(WindowId::Selector)) {
         menu.open = !menu.open;
     } else if outside.any()
-        || entries.any()
+        || entries
+            .iter()
+            .any(|Entry(id)| super::selector::allowed(*id, online.world()))
         || *escape == crate::escape::Escape::Close(WindowId::Selector)
     {
         menu.open = false;
