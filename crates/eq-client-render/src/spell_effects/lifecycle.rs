@@ -144,6 +144,38 @@ fn fixture_for(placement: u32) -> (World, Entity) {
     tick(&mut world); // initialize Running before the new landing
     (world, root)
 }
+#[test]
+fn received_nimbus_draws_from_installed_data_and_finishes_after_a_wall_clock_stall() {
+    use crate::real_clock::TestNow;
+    use eq_client_core::effects::Effect;
+    use std::time::Instant;
+    let (mut world, _) = fixture_for(8);
+    let now = Instant::now();
+    world.insert_resource(TestNow(now));
+    let received = Effect::Nimbus {
+        effect: 1,
+        caster_id: 9,
+        target_id: 9,
+        duration: Duration::from_millis(500),
+        finish_delay: Duration::ZERO,
+        final_duration: Duration::ZERO,
+        operation: 1,
+    };
+    world.resource_scope(|world, mut particles: Mut<SpellParticles>| {
+        let online = world.resource::<OnlineState>();
+        particles.nimbuses.receive(online.world(), &received, now);
+    });
+    tick(&mut world);
+    tick(&mut world);
+    assert_eq!(visuals(&mut world).len(), 1);
+    // The real emission deadline elapsed while the drawing clock stood still.
+    world.insert_resource(TestNow(now + Duration::from_secs(8)));
+    for _ in 0..6 {
+        tick(&mut world);
+    }
+    assert_eq!(visuals(&mut world), Vec::<Entity>::new());
+}
+
 fn fixture() -> (World, Entity) {
     fixture_for(4)
 }

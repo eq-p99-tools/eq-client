@@ -118,7 +118,7 @@ impl Playback {
     }
 }
 
-struct Window {
+pub(super) struct Window {
     first: f32,
     end: f32,
     initial: bool,
@@ -126,7 +126,7 @@ struct Window {
 }
 
 impl Window {
-    fn new(first: f32, end: f32) -> Self {
+    pub(super) fn new(first: f32, end: f32) -> Self {
         Self {
             first,
             end,
@@ -140,7 +140,13 @@ impl Window {
         clippy::cast_possible_truncation,
         reason = "nonnegative bounded particle counts"
     )]
-    fn births(&mut self, now: f32, step: f32, emission: ActorEmission, density: f32) -> usize {
+    pub(super) fn births(
+        &mut self,
+        now: f32,
+        step: f32,
+        emission: ActorEmission,
+        density: f32,
+    ) -> usize {
         if now < self.first {
             return 0;
         }
@@ -196,6 +202,7 @@ impl ItemSpray {
                 family: ImageFamily::Actor,
                 placement: Placement::Feet,
                 floor: None,
+                nimbus: None,
                 source: 0,
                 caster: false,
                 until: None,
@@ -480,7 +487,7 @@ fn step_item(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{
         character::{self, HeldItem},
@@ -551,7 +558,7 @@ mod tests {
         assert_eq!(missed.births(1.4, 0.1, emission, 1.0), 0);
     }
 
-    fn scene() -> (World, Entity) {
+    pub(in crate::spell_effects) fn scene() -> (World, Entity) {
         let mut world = World::new();
         character::testing::stores(&mut world);
         world.init_resource::<HeldEffects>();

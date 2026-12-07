@@ -18,7 +18,6 @@ use std::{collections::BTreeMap, time::Instant};
 pub(super) struct LineZones {
     pub(super) destinations: BTreeMap<u32, u16>,
     pub(super) revision: u64,
-    pub(super) staged: bool,
 }
 
 /// Whether the player's visible health still comes from the own-spawn packet.
@@ -31,11 +30,20 @@ pub(super) enum PlayerHealthSource {
     Update,
 }
 
+/// Whether ordered admission facts may arrive before the connection event.
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum EntryStage {
+    #[default]
+    Closed,
+    Receiving,
+}
+
 /// The zone's contents, as the server described them.
 #[derive(Default)]
 pub(super) struct Zone {
     /// Outstanding Begging and Pick Pockets replies reported by this admission.
     pub(super) pending_asks: u32,
+    pub(super) entry_stage: EntryStage,
     pub(super) player_health_source: PlayerHealthSource,
     /// The titles and suffixes the latest list in this zone offered.
     pub(super) titles: Option<Vec<eq_network_game::names::TitleChoice>>,

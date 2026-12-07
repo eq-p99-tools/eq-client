@@ -59,6 +59,7 @@ pub struct CharacterAsset {
     skins: Vec<Skin>,
     /// Bones held items attach to, in [`Attachment`] order.
     attachments: [Option<usize>; 3],
+    spell_points: [Option<usize>; 10],
     cosmetics: [Option<usize>; 2],
     head: Option<usize>,
     eqg: Option<eqg_rig::Rig>,
@@ -202,6 +203,47 @@ fn attachment_bone(bones: &[&str], model: &str, point: Attachment) -> Option<usi
             .or_else(|| bone.strip_suffix("_DAG"))
             .unwrap_or(&bone);
         stem.strip_prefix(model) == Some(point.bone())
+    })
+}
+
+/// The named actor spell points, in client slot order.
+/// Classic models expose ordinary skeleton tracks beneath these named points.
+fn spell_points(names: &[&str], model: &str, parents: &[Option<usize>]) -> [Option<usize>; 10] {
+    const NAMES: [&str; 10] = [
+        "DEFAULT", "CHEST", "HEAD", "LHAND", "RHAND", "LFOOT", "RFOOT", "LEYE", "REYE", "MOUTH",
+    ];
+    const TRACKS: [&[&str]; 10] = [
+        &[],
+        &["CHEST_POINT", "CH"],
+        &["HEHEAD", "HEAD_POINT"],
+        &["L_POINT", "SPELL_POINT"],
+        &["R_POINT", "SPELL_POINT"],
+        &["BOFOOTL", "BO_L"],
+        &["BOFOOTR", "BO_R"],
+        &[],
+        &[],
+        &["HEHEAD", "HEAD_POINT"],
+    ];
+    let stems: Vec<_> = names
+        .iter()
+        .map(|name| {
+            let upper = name.to_ascii_uppercase();
+            let track = upper
+                .strip_suffix("_TRACK")
+                .or_else(|| upper.strip_suffix("_DAG"))
+                .unwrap_or(&upper);
+            track.strip_prefix(model).unwrap_or(track).to_owned()
+        })
+        .collect();
+    let find = |name: &str| stems.iter().position(|bone| bone == name);
+    std::array::from_fn(|slot| {
+        find(&format!("SPELLPOINT_{}", NAMES[slot])).or_else(|| {
+            if slot == 0 {
+                parents.iter().position(Option::is_none)
+            } else {
+                TRACKS[slot].iter().find_map(|name| find(name))
+            }
+        })
     })
 }
 
@@ -421,6 +463,13 @@ impl CharacterAsset {
     #[must_use]
     pub fn bone_count(&self) -> usize {
         self.parents.len()
+    }
+
+    /// The bone bound to one of Titanium's ten named spell points, if the
+    /// installed skeleton supplies that point.
+    #[must_use]
+    pub fn spell_point(&self, slot: u8) -> Option<usize> {
+        self.spell_points.get(usize::from(slot)).copied().flatten()
     }
 
     /// A primitive's vertices as their bones hold them; None past the last
@@ -805,6 +854,11 @@ impl CharacterAsset {
                 bones: vec![1; 3],
             }],
             attachments: [Some(1), None, None],
+            spell_points: spell_points(
+                &["TSTCH_TRACK", "TSTHEAD_POINT_TRACK"],
+                "TST",
+                &[None, Some(0)],
+            ),
             cosmetics: [None; 2],
             head: None,
             eqg: None,
@@ -1024,6 +1078,7 @@ pub(super) fn load_with_source(
     let head = bone_names
         .iter()
         .position(|bone| bone.eq_ignore_ascii_case(&format!("{name}HEHEAD_TRACK")));
+    let spell_points = spell_points(&bone_names, &name, &parents);
     let mut asset = CharacterAsset {
         name,
         primitives,
@@ -1038,6 +1093,7 @@ pub(super) fn load_with_source(
         clips,
         skins,
         attachments,
+        spell_points,
         cosmetics,
         head,
         eqg: None,

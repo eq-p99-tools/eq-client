@@ -102,7 +102,7 @@ impl ClientWorld {
         self.capabilities = capabilities.to_vec();
         self.choices = choices.to_vec();
         self.session_id = Some(session_id);
-        self.zone.line_zones.staged = true;
+        self.zone.entry_stage = crate::world::zone::EntryStage::Receiving;
         self.target.accepts_updates = true;
         self.zone.pet_buffs.accepts_staged_entry = true;
         self.place.entered(zone, zone_id, far_clip);

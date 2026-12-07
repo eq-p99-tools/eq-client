@@ -97,6 +97,7 @@ fn held_pose_keeps_final_frame_while_locomotion_still_loops() {
             bones: vec![0],
         }],
         attachments: [Some(0), None, None],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -145,6 +146,7 @@ fn a_clip_lasts_as_long_as_its_longest_track() {
         ]),
         skins: Vec::new(),
         attachments: [None; 3],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -212,6 +214,7 @@ fn a_clip_moves_the_body_only_with_a_track_below_the_root() {
         ]),
         skins: Vec::new(),
         attachments: [None; 3],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -286,6 +289,7 @@ fn attachments_come_in_the_poses_frame() {
         clips: HashMap::new(),
         skins: Vec::new(),
         attachments: [Some(0), None, None],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -318,6 +322,7 @@ fn the_top_is_the_drawn_heads_else_the_highest_drawn_point() {
         clips: HashMap::new(),
         skins: vec![at(&[0.0, 6.0]), at(&[3.0, 4.5]), at(&[5.0])],
         attachments: [None; 3],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -378,6 +383,7 @@ fn a_model_stands_on_the_lowest_point_its_standing_clip_reaches() {
                 bones: vec![1],
             }],
             attachments: [None; 3],
+            spell_points: [None; 10],
             cosmetics: [None; 2],
             head: None,
             eqg: None,
@@ -433,6 +439,7 @@ fn joints_place_the_bind_vertices_where_wld_skinning_puts_them() {
             bones: vec![0],
         }],
         attachments: [None; 3],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -525,6 +532,7 @@ fn turning() -> CharacterAsset {
         )]),
         skins: Vec::new(),
         attachments: [None; 3],
+        spell_points: [None; 10],
         cosmetics: [None; 2],
         head: None,
         eqg: None,
@@ -574,4 +582,43 @@ fn a_pose_of_another_skeleton_is_not_blended_or_chained() {
     // And a skeleton chains only its own poses, else its base pose.
     assert_eq!(asset.joints_of(&longer), asset.joints("", 0.0, false));
     assert_eq!(asset.joints_of(&pose), asset.joints("TURN", 1.0, false));
+}
+
+#[test]
+fn spell_points_resolve_named_and_classic_tracks_without_replacing_missing_limbs() {
+    let names = [
+        "HUMROOT_TRACK",
+        "HUMCH_TRACK",
+        "humhehead_track",
+        "HUMR_POINT_DAG",
+        "SPELLPOINT_CHEST",
+        "HUMSPELL_POINT_TRACK",
+        "HUMBOFOOTL_TRACK",
+        "SPELLPOINT_LEYE",
+    ];
+    let parents = [
+        None,
+        Some(0),
+        Some(1),
+        Some(0),
+        Some(1),
+        Some(0),
+        Some(0),
+        Some(2),
+    ];
+    assert_eq!(
+        spell_points(&names, "HUM", &parents),
+        [
+            Some(0),
+            Some(4),
+            Some(2),
+            Some(5),
+            Some(3),
+            Some(6),
+            None,
+            Some(7),
+            None,
+            Some(2)
+        ]
+    );
 }

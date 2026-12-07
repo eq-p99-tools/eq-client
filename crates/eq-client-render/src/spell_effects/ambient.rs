@@ -47,6 +47,7 @@ fn placements(directory: &Path, zone: &str) -> std::io::Result<Vec<Placed>> {
                 family: ImageFamily::Environment,
                 placement: Placement::Feet,
                 floor: None,
+                nimbus: None,
                 source: 0,
                 caster: false,
                 until: None,

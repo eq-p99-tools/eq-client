@@ -705,10 +705,14 @@ impl ClientWorld {
         self.zone.trade.exchange = None;
     }
 
+    fn accepts_zone_entry_news(&self) -> bool {
+        self.connected || self.zone.entry_stage == zone::EntryStage::Receiving
+    }
+
     fn connection(&mut self, connected: bool, ended: bool) -> Changes {
         let transferring = self.transfers.pending();
         self.connected = connected;
-        self.zone.line_zones.staged = false;
+        self.zone.entry_stage = crate::world::zone::EntryStage::Closed;
         self.ended = ended;
         if connected {
             self.zone.pet_buffs.accepts_staged_entry = false;
@@ -868,6 +872,14 @@ impl ClientWorld {
                 }
             }
 
+            WorldEvent::Effect(effect @ (crate::effects::Effect::Nimbus { .. } | crate::effects::Effect::Particles { .. })) => {
+                match self.generation {
+                    crate::GameDialect::Titanium if self.session_id.is_some() && self.accepts_zone_entry_news() && !self.transfers.pending() => news.spawn_effect = Some(effect.clone()),
+                    crate::GameDialect::Titanium => news.ignored = true,
+                    crate::GameDialect::EqMac | crate::GameDialect::Rof2 => news.unshown = crate::gaps::variant_name(event),
+                }
+            }
+
             // The world's answer to a character the player asked for.
             WorldEvent::CharacterCreation { name, outcome } => {
                 self.created(name, *outcome, news);
@@ -891,9 +903,7 @@ impl ClientWorld {
             // the server sets and whom it targets, a quest's ding, a
             // sacrifice offer wait for their front ends too; until
             // one answers, an offer goes unanswered, as it did unread. A
-            // skill's button ready again is not shown yet either, nor the
-            // effects the server plays besides sound and flight: a spell's
-            // nimbus and particles. The official client's
+            // skill's button ready again is not shown yet either. The official client's
             // sound for a quest's ding is
             // not known, so it stays silent (inferred, item 6.273). A voice
             // macro waits for its front end.
@@ -1684,7 +1694,7 @@ impl ClientWorld {
 
     /// Forgets what the reason makes stale, and says so.
     fn reset(&mut self, reason: Reset) -> Changes {
-        self.zone.line_zones.staged = false;
+        self.zone.entry_stage = crate::world::zone::EntryStage::Closed;
         self.zone.boat_control = crate::boats::ControlState::Unknown;
         self.zone.boat_notice = None;
         self.zone.arrival = None;
