@@ -57,6 +57,7 @@ fn damage(outcome: DamageOutcome) -> Damage {
         kind: 4,
         spell_id: None,
         outcome,
+        push: None,
     }
 }
 
