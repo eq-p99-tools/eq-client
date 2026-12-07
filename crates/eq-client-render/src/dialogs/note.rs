@@ -178,7 +178,7 @@ pub(crate) fn focus(
         }
     } else if mouse.just_pressed(MouseButton::Left) {
         if let Some((e, _)) = fields.iter().find(|(_, i)| **i == Interaction::Pressed) {
-            focus.set(e);
+            focus.set(e, bevy::input_focus::FocusCause::Pressed);
         } else if ours {
             focus.clear();
         }
