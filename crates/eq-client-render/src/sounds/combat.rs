@@ -132,10 +132,8 @@ impl CombatSounds {
     fn swing(&mut self, voice: Voice, action: u16) -> [Option<u32>; 2] {
         let simple = match action {
             1 => 126,
-            2 if voice.primary == Weapon::Whip => 150,
+            2 | 3 if voice.primary == Weapon::Whip => 150,
             2 => 122,
-            3 if voice.primary == Weapon::Whip => 150,
-            3 => 119,
             4 => 121,
             6 => match voice.secondary {
                 Weapon::Whip => 150,
@@ -144,7 +142,7 @@ impl CombatSounds {
                 _ => 118,
             },
             7 if voice.secondary == Weapon::Shield => 124,
-            7 => 119,
+            3 | 7 => 119,
             9 => 116,
             11 | 45 => 128,
             46 | 47 => 130,

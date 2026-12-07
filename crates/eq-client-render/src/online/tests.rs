@@ -1540,3 +1540,37 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
     assert!(world(&app).spawns().is_empty());
     assert!(world(&app).doors().entries().is_empty());
 }
+#[test]
+fn spawn_effect_trace_distinguishes_decoded_dispatch_from_an_unresolved_actor() {
+    use bevy::ecs::system::RunSystemOnce;
+    use eq_network_game::{
+        effects::{LEVEL_APPEARANCE_OPCODE, SPELL_EFFECT_OPCODE},
+        world::titanium_update,
+    };
+    let (sender, receiver) = std::sync::mpsc::sync_channel(3);
+    let mut app = loading_app(receiver);
+    app.world_mut().remove_resource::<crate::loading::Loading>();
+    app.init_resource::<crate::spell_effects::SpellParticles>()
+        .init_resource::<crate::spell_effects::level::LevelParticles>();
+    let nimbus: Vec<u8> = [413_u32, 7, 7, 500, 100, 3000, 1]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let mut level = [0_u8; 64];
+    level[..4].copy_from_slice(&42_u32.to_le_bytes());
+    level[4..8].copy_from_slice(&77_u32.to_le_bytes());
+    for (opcode, data) in [
+        (SPELL_EFFECT_OPCODE, nimbus.as_slice()),
+        (LEVEL_APPEARANCE_OPCODE, level.as_slice()),
+    ] {
+        let event = titanium_update(opcode, data).unwrap().unwrap();
+        sender.try_send(WorldUpdate::Game(event)).unwrap();
+    }
+    let text = crate::spell_effects::trace::capture("dispatch", || {
+        app.world_mut().run_system_once(receive).unwrap();
+    });
+    assert_eq!(text.matches("phase=\"reduced\"").count(), 2);
+    assert_eq!(text.matches("phase=\"dispatch\"").count(), 2);
+    assert!(text.contains("caster_found=true target_found=true"));
+    assert!(text.contains("spawn_id=42 found=false"));
+}

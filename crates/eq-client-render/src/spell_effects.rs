@@ -17,6 +17,9 @@ pub(crate) mod level;
 mod lifecycle;
 pub(crate) mod nimbus;
 
+pub(crate) mod trace;
+use trace::EffectReport;
+
 /// How long a target stage keeps starting particles after its landing
 /// (inferred, item 6.224).
 const TARGET_SECONDS: f32 = 1.5;
@@ -361,6 +364,16 @@ pub(super) fn update(
                 (facing, &state.layers),
                 (if allowed { opacity } else { 0.0 }, clip),
             );
+            if let Some(attachment) = &mut spray.nimbus {
+                let state = if !allowed {
+                    "filtered"
+                } else if at.is_none() {
+                    "missing_attachment"
+                } else {
+                    trace::draw_decision(spray.drawn.as_ref(), spray.particles.len())
+                };
+                attachment.rendered(state);
+            }
         }
         state.sprays.retain(|spray| {
             let done = spray.until.is_some_and(|until| now >= until) && spray.particles.len() == 0;
