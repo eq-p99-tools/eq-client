@@ -1426,6 +1426,7 @@ pub(crate) fn fill_lists(
     filter: Res<KeyFilter>,
     keys: Res<KeyMap>,
     bindings: Res<crate::keys::bindings::Bindings>,
+    messages: Option<Res<crate::hud::messages::Messages>>,
     mut lists: Query<(Entity, &mut ListRows, Option<&Children>)>,
 ) {
     for (entity, mut rows, children) in &mut lists {
@@ -1459,7 +1460,7 @@ pub(crate) fn fill_lists(
                 continue;
             }
             let cells = [
-                act.command(),
+                act.command_label(messages.as_deref()),
                 chords[0].map(Chord::label).unwrap_or_default(),
                 chords[1].map(Chord::label).unwrap_or_default(),
             ];

@@ -88,6 +88,7 @@ impl Default for Shown {
             open: [
                 WindowId::Player,
                 WindowId::Target,
+                WindowId::Compass,
                 WindowId::Effects,
                 WindowId::Group,
                 WindowId::ActionsWindow,

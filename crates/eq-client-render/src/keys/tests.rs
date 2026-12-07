@@ -123,6 +123,7 @@ fn titanium_window_shortcuts_use_the_native_chords_and_fullscreen_keeps_alt_ente
         (WindowId::Effects, KeyCode::KeyB),
         (WindowId::Actions, KeyCode::KeyH),
         (WindowId::PetInfo, KeyCode::F1),
+        (WindowId::Compass, KeyCode::KeyD),
         (WindowId::Selector, KeyCode::KeyW),
         (WindowId::ShortEffects, KeyCode::KeyE),
         (WindowId::Guild, KeyCode::KeyG),
@@ -134,6 +135,15 @@ fn titanium_window_shortcuts_use_the_native_chords_and_fullscreen_keeps_alt_ente
     assert_eq!(
         map.chords(Act::Fullscreen),
         [Chord::alt(KeyCode::Enter), Chord::key(KeyCode::F10),]
+    );
+}
+
+#[test]
+fn compass_binding_uses_the_installed_command_name() {
+    let messages = crate::hud::messages::Messages::parse("EQST0002\n0 1\n3144 localized toggle\n");
+    assert_eq!(
+        Act::Toggle(WindowId::Compass).command_label(Some(&messages)),
+        "localized toggle"
     );
 }
 

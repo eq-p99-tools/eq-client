@@ -57,6 +57,7 @@ mod combat;
 mod combat_abilities;
 mod combat_text;
 mod commands;
+mod compass;
 mod confirm;
 mod contacts;
 mod corpses;

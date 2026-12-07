@@ -121,6 +121,8 @@ pub(crate) enum WindowId {
     WorldContainer,
     /// The local map and known entities, available on every server.
     Map,
+    /// The compass showing the player’s current heading.
+    Compass,
     /// The corner EQ menu that opens the other windows.
     Selector,
     /// The character list.
@@ -450,6 +452,7 @@ impl WindowId {
         Self::Book,
         Self::WorldContainer,
         Self::Map,
+        Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
         Self::Scripts,
@@ -507,6 +510,7 @@ impl WindowId {
             Self::BugReport => Some("BugReportWindow"),
             Self::Feedback => Some("FeedbackWindow"),
             Self::Book => Some("BookWindow"),
+            Self::Compass => Some("CompassWindow"),
             Self::Map => Some("MapViewWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
@@ -596,6 +600,7 @@ impl WindowId {
             Self::Feedback => "feedback",
             Self::Book => "book",
             Self::WorldContainer => "world-container",
+            Self::Compass => "compass",
             Self::Map => "map",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
@@ -905,6 +910,11 @@ impl WindowId {
             Self::BugReport => floating("", Placement::TopLeft(70.0, 70.0), false, &[]),
             Self::Feedback => floating("", Placement::TopLeft(50.0, 50.0), false, &[]),
             Self::Book => floating("", Placement::TopLeft(120.0, 20.0), false, &[]),
+            Self::Compass => Description {
+                keeps_show: true,
+                closes_on_escape: false,
+                ..floating("COMPASS", Placement::TopLeft(0.0, 24.0), true, &["COMPASS"])
+            },
             // Where the skin places it (EQUI_MapViewWnd.xml).
             // Its Show is kept; it starts hidden (mask 0xfffffdff).
             Self::Map => Description {

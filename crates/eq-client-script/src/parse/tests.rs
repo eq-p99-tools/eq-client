@@ -253,6 +253,22 @@ fn combat_abilities_has_a_named_press_alongside_its_menu_entry() {
 }
 
 #[test]
+fn compass_can_be_toggled_by_its_named_shortcut_or_menu_entry() {
+    let steps = parse(
+        "press(\"compass\")\nclick(\"window\", \"compass\")",
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(
+        steps,
+        [
+            Step::PressWindow("compass"),
+            Step::Click(ClickTarget::Toggle("compass"))
+        ]
+    );
+}
+
+#[test]
 fn a_scrollbar_arrow_is_reached_by_its_windows_key() {
     let steps = parse(
         "click(\"scroll_up\", \"chat\")\nclick(\"scroll_down\", \"skills\")\n",

@@ -21,7 +21,7 @@ pub(crate) struct MapMotion {
 
 impl MapMotion {
     /// The rendered pose when available, otherwise the latest session position.
-    pub(super) fn player(&self, world: &ClientWorld) -> Option<WorldPosition> {
+    pub(crate) fn player(&self, world: &ClientWorld) -> Option<WorldPosition> {
         world.player().map(|player| {
             self.previous
                 .filter(|_| self.admission == world.session_id())

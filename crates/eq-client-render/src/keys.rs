@@ -110,6 +110,16 @@ pub(crate) enum KeyGroup {
 }
 
 impl Act {
+    /// The installed command name where its string ID is known.
+    pub(crate) fn command_label(self, messages: Option<&crate::hud::messages::Messages>) -> String {
+        if self == Self::Toggle(WindowId::Compass)
+            && let Some(messages) = messages
+        {
+            return messages.text(3144, "Toggle Compass");
+        }
+        self.command()
+    }
+
     /// What the Options window's key list calls it.
     pub(crate) fn command(self) -> String {
         let fixed = match self {
@@ -121,6 +131,7 @@ impl Act {
             Self::Toggle(WindowId::Effects) => "Buffs Window",
             Self::Toggle(WindowId::ShortEffects) => "Short Duration Buffs Window",
             Self::Toggle(WindowId::PetInfo) => "Pet Information Window",
+            Self::Toggle(WindowId::Compass) => "Toggle Compass",
             Self::Toggle(WindowId::Selector) => "Window Selector",
             Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
@@ -338,7 +349,8 @@ impl Default for KeyMap {
 /// separate sit/stand are extensions. Camera-relative native commands use
 /// modifiers that this client's held movement currently ignores, so their
 /// equivalence is not established and no substitute W/A/S/D keys are added.
-const UNBOUND: [Act; 22] = [
+const UNBOUND: [Act; 23] = [
+    Act::Toggle(WindowId::Compass),
     Act::CyclePlayers,
     Act::CycleNpcs,
     Act::LastTarget,
@@ -403,6 +415,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Spellbook => Act::Toggle(WindowId::Spellbook),
         Command::Options => Act::Toggle(WindowId::Options),
         Command::Raid => Act::Toggle(WindowId::Raid),
+        Command::Compass => Act::Toggle(WindowId::Compass),
         Command::Map => Act::Toggle(WindowId::Map),
         Command::SitStand => Act::SitStand,
         Command::Use => Act::Use,
