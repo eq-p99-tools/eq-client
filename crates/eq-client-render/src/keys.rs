@@ -738,6 +738,8 @@ pub(crate) struct Typing {
     pub spell_search: bool,
     /// The saved spell set name owns text input.
     pub spell_set_name: bool,
+    /// A guild member note owns keyboard input.
+    pub guild_note: bool,
     /// Whether a spellbook text field consumed this frame's keyboard events.
     pub spell_search_claimed: bool,
     /// Keys pressed in the editor stay there through their native repeats.
@@ -776,6 +778,7 @@ impl Typing {
             && !self.contacts
             && !self.spell_search
             && !self.spell_set_name
+            && !self.guild_note
             && !self.rebinding
     }
 

@@ -9,7 +9,7 @@ use eq_client_core::{guild::GuildAnswer, stamp::Admitted};
 use eq_client_core::{guild::GuildCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
 
-fn member(name: &str, rank: GuildRank) -> GuildMember {
+pub(in crate::guild) fn member(name: &str, rank: GuildRank) -> GuildMember {
     GuildMember {
         name: name.into(),
         level: 1,
@@ -28,7 +28,7 @@ fn member(name: &str, rank: GuildRank) -> GuildMember {
     }
 }
 
-fn online(actor_rank: GuildRank, target_rank: GuildRank) -> OnlineState {
+pub(in crate::guild) fn online(actor_rank: GuildRank, target_rank: GuildRank) -> OnlineState {
     let mut online = OnlineState::new(true);
     let mut player = testing::player(7);
     player.listing.guild = Some(3);
@@ -58,7 +58,7 @@ fn selected(online: &OnlineState) -> State {
     }
 }
 
-fn queue() -> (Outbox, Receiver<ClientCommand>) {
+pub(in crate::guild) fn queue() -> (Outbox, Receiver<ClientCommand>) {
     let (sender, receiver) = mpsc::sync_channel(8);
     (Outbox::new(Some(sender)), receiver)
 }
