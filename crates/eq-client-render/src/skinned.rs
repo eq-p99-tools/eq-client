@@ -122,6 +122,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Note => "EQUI_NoteWindow.xml",
         WindowId::BugReport => "EQUI_BugReportWnd.xml",
         WindowId::Feedback => "EQUI_FeedbackWnd.xml",
+        WindowId::SocialEdit => "EQUI_SocialEditWnd.xml",
         WindowId::Book => "EQUI_BookWindow.xml",
         WindowId::Map => "EQUI_MapViewWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
@@ -1290,6 +1291,12 @@ fn behave(
             }
             drawn.insert((Button, action, skin()))
         }
+        Does::SocialEdit(control) => drawn.insert((
+            Button,
+            control,
+            skin(),
+            crate::socials::editor::Ink(button.text_color.map_or(theme::INK_BRIGHT, rgb)),
+        )),
         Does::Social(control) => {
             drawn.insert((Button, control, skin(), crate::outbox::Needs::Nothing))
         }
@@ -1672,6 +1679,7 @@ fn caption(
         | Does::Combines(_)
         | Does::Maps(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
+        | Does::SocialEdit(_)
         | Does::HotbarPage(_)
         | Does::Destroys
         | Does::Picks(_)
