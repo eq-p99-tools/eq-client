@@ -75,7 +75,7 @@ pub(super) struct Selection {
     pub(super) session: u64,
     pub(super) guild: u32,
     actor: String,
-    pub(super) actor_rank: GuildRank,
+    actor_rank: GuildRank,
     revision: u64,
     pub(super) member: String,
     rank: GuildRank,
@@ -100,6 +100,19 @@ impl Selection {
             member: member.name.clone(),
             rank: member.rank,
         })
+    }
+
+    pub(super) fn can_edit_public_note(&self, world: &ClientWorld) -> bool {
+        // Titanium caches the rank on its own named row (0x50f945..0x50f95d).
+        // Update Public Note requires that rank to be positive at 0x510997..0x5109a4.
+        let officer = |rank| matches!(rank, GuildRank::Officer | GuildRank::Leader);
+        officer(self.actor_rank)
+            && world.can(Capability::GuildManagement)
+            && world.guild_members().is_some_and(|members| {
+                members.iter().any(|member| {
+                    member.name.eq_ignore_ascii_case(&self.actor) && officer(member.rank)
+                })
+            })
     }
 
     pub(super) fn current(&self, world: &ClientWorld) -> bool {

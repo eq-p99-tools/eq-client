@@ -15,10 +15,7 @@ use bevy::{
     prelude::*,
     window::PrimaryWindow,
 };
-use eq_client_core::{
-    Capability, ClientCommand, guild::GuildCommand, listing::GuildRank, stamp::Stamp,
-    world::ClientWorld,
-};
+use eq_client_core::{ClientCommand, guild::GuildCommand, stamp::Stamp, world::ClientWorld};
 use std::{collections::BTreeMap, time::Instant};
 
 #[cfg(test)]
@@ -152,10 +149,7 @@ impl State {
         self.editor.member.as_ref().is_some_and(|s| {
             s.current(world)
                 && match field {
-                    Field::Public => {
-                        matches!(s.actor_rank, GuildRank::Officer | GuildRank::Leader)
-                            && world.can(Capability::GuildManagement)
-                    }
+                    Field::Public => s.can_edit_public_note(world),
                     Field::Personal => self.readable && self.store.profile.is_some(),
                 }
         })

@@ -1,7 +1,7 @@
 use super::super::management::tests::{member, online, queue};
 use super::*;
 use crate::online::testing;
-use eq_client_core::{WorldEvent, guild::GuildUpdate};
+use eq_client_core::{WorldEvent, guild::GuildUpdate, listing::GuildRank};
 
 fn selection(world: &ClientWorld) -> Selection {
     Selection::new(world, "Namedmember").unwrap()
@@ -191,4 +191,29 @@ fn guild_public_field_uses_the_normal_click_text_and_update_routes() {
         matches!(rx.try_recv(),Ok(ClientCommand::Guild(Stamped{command:GuildCommand::SetPublicNote{ref name,ref note,..},..})) if name=="Namedmember" && note=="/")
     );
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn public_note_needs_a_positive_rank_on_the_viewers_own_roster_row() {
+    let (outbox, rx) = queue();
+    for row in [
+        None,
+        Some(GuildRank::Member),
+        Some(GuildRank::Other(9)),
+        Some(GuildRank::Leader),
+    ] {
+        let mut online = online(GuildRank::Officer, GuildRank::Member);
+        let mut members = vec![member("Namedmember", GuildRank::Member)];
+        if let Some(rank) = row {
+            members.push(member("EXAMPLE", rank));
+        }
+        testing::news(
+            &mut online,
+            [WorldEvent::Guild(GuildUpdate::Members(members))],
+        );
+        let mut state = State::default();
+        state.select(online.world(), Some(&selection(online.world())));
+        state.save(Field::Public, online.world(), &outbox, Instant::now());
+        assert_eq!(rx.try_recv().is_ok(), row == Some(GuildRank::Leader));
+    }
 }
