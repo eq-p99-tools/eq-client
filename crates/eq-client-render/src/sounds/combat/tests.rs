@@ -158,3 +158,38 @@ fn nearby_bystander_hears_the_living_target_and_unresolved_damage_has_no_body_vo
         ["heavy.wav", "pain.wav"]
     );
 }
+
+#[test]
+fn combat_music_and_zone_ambience_do_not_mute_an_admitted_melee_swing() {
+    let (mut app, tx) = fixture();
+    let mut options = app
+        .world_mut()
+        .resource_mut::<crate::options::OptionsState>();
+    options.options.environment_sounds = false;
+    options.options.combat_music = false;
+    tx.send(WorldUpdate::Game(WorldEvent::Animation(Animation {
+        spawn_id: 7,
+        action: 1,
+        speed: 1.0,
+    })))
+    .unwrap();
+    app.update();
+    assert_eq!(app.world().resource::<Sounds>().asked.len(), 1);
+}
+
+#[test]
+fn unrelated_client_generations_do_not_use_titanium_combat_tables() {
+    for generation in [GameDialect::EqMac, GameDialect::Rof2] {
+        let (mut app, tx) = fixture();
+        testing::generation(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            generation,
+        );
+        tx.send(WorldUpdate::Game(WorldEvent::Damage(damage(
+            DamageOutcome::Hit(10),
+        ))))
+        .unwrap();
+        app.update();
+        assert_eq!(app.world().resource::<Sounds>().asked.len(), 0);
+    }
+}

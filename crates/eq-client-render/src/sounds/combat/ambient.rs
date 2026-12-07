@@ -72,7 +72,13 @@ pub(crate) fn update(
         .filter(|w| super::titanium(w));
     let ears = ears.iter().next().map(GlobalTransform::translation);
     let mut remaining = VOICES.saturating_sub(voices.iter().len());
-    states.retain(|root, _| actors.contains(*root));
+    states.retain(|root, state| {
+        let present = actors.contains(*root);
+        if !present {
+            state.stop(&mut commands);
+        }
+        present
+    });
     if sounds.bank.is_none() {
         return;
     }
@@ -156,7 +162,7 @@ mod tests {
         let mut state = Idle::default();
         let mut audio = super::super::CombatSounds {
             races: eq_client_assets::sounds::RaceSounds::parse("3^21^22^23\n4^24\n29^25"),
-            ..Default::default()
+            ..super::super::CombatSounds::default()
         };
         assert_eq!(state.select(3, 0, "P01", &mut audio), Some(21));
         let variant = state.select(3, 0, "O01", &mut audio);
