@@ -3,6 +3,7 @@ mod alternate_advancement;
 mod boats;
 mod buff_cancellation;
 mod carriers;
+mod cast_begin;
 mod casting;
 mod gem_readiness;
 mod guild_roster;
