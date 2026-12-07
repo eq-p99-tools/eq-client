@@ -39,7 +39,7 @@ regressions. Live level-up coverage is tracked separately.
 | Character appearance preview at selection | Yes | Yes | Yes | Yes |
 | Luclin player models in the world (checklist 6.554) | The viewer's eqclient.ini keys; a missing key follows the server's expansion mask (classic on P99); base look | Same | Same, the Mac mask's bits inferred | Same, the Mac mask's bits inferred |
 | Movement and falling | Yes | Yes | Yes | Yes |
-| Drowning and lava heat reports | No | Local-only Titanium sessions | No | No |
+| Drowning, lava heat and Velious cold reports | Yes (Take Environmental Damage turns them off) | Yes (the same) | No | No |
 | Jumping | Yes | Yes | Yes | Yes |
 | Sitting, standing and ducking | Yes | Yes | Yes | Yes |
 | Casting and basic spellbook | Yes | Yes | Yes | Yes |
@@ -278,7 +278,7 @@ cooldown/resource information. Supported P99 same-zone pads use installed
 boundaries, with deployed crossings awaiting an attended check. Bounded swimming
 in mapped classic water is available on Project 1999 and Titanium EQEmu.
 The Titanium air meter requires resolved local inputs. Live P99 wet movement,
-P99 liquid damage reports and EQMac swimming remain open. Character
+an attended check of P99 liquid damage reports and EQMac swimming remain open. Character
 creation has UI and scenario paths on all four policies; named deletion with an
 explicit confirmation is offered on all four, and an absence from a refreshed
 list never claims permanent deletion.
