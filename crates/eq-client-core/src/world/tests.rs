@@ -490,6 +490,33 @@ fn admitted() -> ClientWorld {
 }
 
 #[test]
+fn decoded_camera_shake_is_visual_news_only_in_an_admitted_titanium_zone() {
+    let mut packet = 300u32.to_le_bytes().to_vec();
+    packet.extend_from_slice(&4.0f32.to_le_bytes());
+    let event = eq_network_game::world::titanium_update(0x0937, &packet)
+        .unwrap()
+        .unwrap();
+    for generation in [
+        crate::GameDialect::Titanium,
+        crate::GameDialect::EqMac,
+        crate::GameDialect::Rof2,
+    ] {
+        let mut world = admitted();
+        world.carry_as(generation);
+        let player = world.player().cloned();
+        let changes = game(&mut world, event.clone());
+        assert_eq!(world.player(), player.as_ref());
+        let expected = match generation {
+            crate::GameDialect::Titanium => Some((std::time::Duration::from_millis(300), 4.0)),
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => None,
+        };
+        assert_eq!(changes.camera_shake, expected);
+        connection(&mut world, false, true);
+        assert_eq!(game(&mut world, event.clone()).camera_shake, None);
+    }
+}
+
+#[test]
 fn a_sound_the_server_names_is_sound_news() {
     use crate::effects::{Cue, Effect};
     let mut world = admitted();

@@ -549,6 +549,7 @@ pub(super) struct Panels<'w> {
     spell_sets: Option<ResMut<'w, super::spellbook::sets::Sets>>,
     sounds: ResMut<'w, super::sounds::Sounds>,
     marquee: Option<ResMut<'w, super::marquee::Banners>>,
+    shake: Option<ResMut<'w, crate::camera::shake::Shake>>,
     combat_text: Option<ResMut<'w, super::combat_text::CombatText>>,
     weather: Option<ResMut<'w, super::weather::Field>>,
     projectiles: Option<ResMut<'w, super::projectiles::Flights>>,
@@ -586,6 +587,10 @@ impl Panels<'_> {
         // Capture received facts here; action/draw systems apply the current
         // character's options after its profile has loaded for this frame.
         self.trade.killed(state.world(), &changes.kills, now);
+        if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
+        {
+            shake.receive(duration, intensity, now);
+        }
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
         }
@@ -769,6 +774,9 @@ impl Panels<'_> {
         // already queued in this batch still play.
         if !matches!(reason, Reset::Died) {
             self.sounds.reset();
+            if let Some(shake) = self.shake.as_mut() {
+                shake.clear();
+            }
             if let Some(banners) = self.marquee.as_mut() {
                 banners.clear();
             }

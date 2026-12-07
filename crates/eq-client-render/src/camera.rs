@@ -1,6 +1,7 @@
 //! Chase camera placement, input arbitration and collision-aware zoom.
 mod attached;
 mod look_keys;
+pub(super) mod shake;
 pub(super) use crate::motion::{behind, camera_relative_direction};
 use crate::{
     Collision, Player, PlayerBody, ProjectionStyle, chat, inventory, items, online, options,
