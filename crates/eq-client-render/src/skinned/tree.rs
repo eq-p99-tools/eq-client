@@ -152,6 +152,11 @@ pub(super) fn pieces(
                 // other, checklist 6.464).
                 if let Some(image) = piece.as_ref().and_then(|piece| art.cut(piece)) {
                     let mut picture = window.spawn((image, node));
+                    if context.id == WindowId::Compass
+                        && let Some(strip) = crate::compass::Strip::for_id(id.as_deref())
+                    {
+                        picture.insert((strip, Visibility::Hidden));
+                    }
                     if context.id == WindowId::Map {
                         picture.insert(crate::map::Backdrop::Artwork);
                     }

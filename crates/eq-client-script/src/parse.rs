@@ -924,7 +924,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
                 .ok_or_else(|| format!("no window is named {window}"))?,
             bevy_math::Vec2::new(number(x, 0.0, 10_000.0)?, number(y, 0.0, 10_000.0)?),
         ),
-        ("press", [key @ "combat-abilities"]) => Step::PressWindow(window_key(key)?),
+        ("press", [key @ ("combat-abilities" | "compass")]) => Step::PressWindow(window_key(key)?),
         ("press", [keys]) => Step::Press(chord(keys)?),
         ("hold", [keys, duration]) => Step::Hold(chord(keys)?, millis(duration, MAX_HOLD)?),
         ("key_down", [keys]) => Step::KeyDown(chord(keys)?),
@@ -1604,7 +1604,7 @@ pub fn gm_command(words: &[&str]) -> Result<String, String> {
 
 /// The windows a script may name, by the keys the client's window registry
 /// gives them and in its order. The client holds the two lists equal.
-pub const WINDOW_KEYS: [&str; 48] = [
+pub const WINDOW_KEYS: [&str; 49] = [
     "status",
     "target",
     "player",
@@ -1649,6 +1649,7 @@ pub const WINDOW_KEYS: [&str; 48] = [
     "book",
     "world-container",
     "map",
+    "compass",
     "selector",
     "character-select",
     "scripts",
