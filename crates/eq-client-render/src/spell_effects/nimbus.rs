@@ -26,9 +26,15 @@ pub(super) struct Attachment {
     key: Key,
     point: Point,
     expires: Instant,
+    report: super::EffectReport,
 }
 
 impl Attachment {
+    pub(super) fn rendered(&mut self, decision: &'static str) {
+        self.report
+            .record("nimbus", self.key.caster.id, self.key.effect, decision);
+    }
+
     pub(super) fn position(
         &self,
         floor: &mut Option<Vec3>,
@@ -107,7 +113,10 @@ impl Nimbuses {
         else {
             return;
         };
-        let Some(caster) = Actor::of(world, *caster_id, world.is_player(*caster_id)) else {
+        let caster = Actor::of(world, *caster_id, world.is_player(*caster_id));
+        let target = Actor::of(world, *target_id, world.is_player(*target_id));
+        debug!(target: "eq_spawn_effect", phase = "lookup", kind = "nimbus", effect, caster_id, target_id, caster_found = caster.is_some(), target_found = target.is_some(), operation);
+        let Some(caster) = caster else {
             return;
         };
         let key = Key {
@@ -125,7 +134,7 @@ impl Nimbuses {
             self.sequences.push(Sequence {
                 key,
                 zone: world.zone().to_owned(),
-                target: Actor::of(world, *target_id, world.is_player(*target_id)),
+                target,
                 started: now,
                 initial: *duration,
                 final_at: duration.saturating_add(*finish_delay),
@@ -164,10 +173,16 @@ impl Nimbuses {
             // A zone admission can supply effects before the installed EFF file
             // finishes loading. Use the original receipt clock when it arrives.
             if effects.is_none() && drawn {
-                return now.saturating_duration_since(s.started)
-                    < s.final_at.saturating_add(s.final_length);
+                let waiting = now.saturating_duration_since(s.started) < s.final_at.saturating_add(s.final_length);
+                if !waiting {
+                    debug!(target: "eq_spawn_effect", phase = "stage", effect = s.key.effect, decision = "catalog_unavailable_at_expiry");
+                }
+                return waiting;
             }
             let stages = s.stages(now);
+            if stages.iter().any(Option::is_some) {
+                debug!(target: "eq_spawn_effect", phase = "stage", effect = s.key.effect, ?stages, enabled = drawn, definition = effects.is_some_and(|catalog| catalog.effect(s.key.effect).is_some()));
+            }
             if let Some((effects, effect)) = effects
                 .and_then(|e| Some((e, e.effect(s.key.effect)?)))
                 .filter(|_| drawn)
@@ -200,6 +215,7 @@ impl Nimbuses {
                             ),
                         ) && owner.current(world)
                         {
+                            debug!(target: "eq_spawn_effect", phase = "emitter", kind = "nimbus", effect = s.key.effect, stage, emitter = slot.emitter, spawn_id = owner.id);
                             running
                                 .entry(owner)
                                 .or_insert_with(|| Running {
@@ -298,6 +314,7 @@ fn make_spray(
                 key,
                 point,
                 expires: expires?,
+                report: super::EffectReport::default(),
             }),
             source: key.caster.id,
             caster: false,

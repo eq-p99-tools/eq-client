@@ -14,6 +14,11 @@ use bevy::{
 
 use crate::keys::modifiers::{MODIFIERS, snapshots};
 
+type NativeEditor = (
+    Or<(With<super::view::Field>, With<crate::dialogs::note::Field>)>,
+    With<bevy::text::EditableText>,
+);
+
 /// Consume this editor's raw messages before the standard focused dispatcher.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn forward(
@@ -21,7 +26,7 @@ pub(super) fn forward(
     mut cursor: Local<MessageCursor<KeyboardInput>>,
     mut messages: ResMut<Messages<KeyboardInput>>,
     focus: Res<InputFocus>,
-    fields: Query<(), (With<super::view::Field>, With<bevy::text::EditableText>)>,
+    fields: Query<(), NativeEditor>,
     keys: Res<ButtonInput<Key>>,
 ) {
     if !focus.get().is_some_and(|entity| fields.contains(entity)) {

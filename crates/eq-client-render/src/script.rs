@@ -1297,6 +1297,14 @@ type DriverContext<'w, 's> = (
     Query<'w, 's, Has<super::camera::FreeCamera>, With<super::OrbitCamera>>,
     crate::real_clock::RealClock<'w>,
     Option<ResMut<'w, control::Bridge>>,
+    Query<
+        'w,
+        's,
+        (
+            &'static crate::dialogs::note::Field,
+            &'static mut bevy::text::EditableText,
+        ),
+    >,
 );
 
 /// The keyboard as a script presses it: each press and release sets the
@@ -1561,7 +1569,7 @@ pub(super) fn drive(
         pointer::Aim,
         Option<ResMut<crate::target::ScenePointer>>,
     ),
-    (windows, settings, mut control, detached_camera, real, mut bridge): DriverContext,
+    (windows, settings, mut control, detached_camera, real, mut bridge, mut inspect_editors): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<AppExit>,
@@ -3191,6 +3199,14 @@ pub(super) fn drive(
         } => {
             if let Err(reason) =
                 super::dialogs::inspect(online.world(), &observed.1, *admission, *spawn, *revision)
+            {
+                script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
+        Step::InspectNote { admission, text } => {
+            if let Err(reason) =
+                super::dialogs::note::set(&online, &shown, *admission, text, &mut inspect_editors)
             {
                 script.stop(&mut keys, &mut mouse, reason);
             }
