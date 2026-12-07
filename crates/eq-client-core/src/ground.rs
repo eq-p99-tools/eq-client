@@ -58,7 +58,7 @@ pub fn nearest_container(
         .values()
         .filter(|object| {
             (object.is_tradeskill_container() && object.object_type == u32::from(kind))
-                || (kind == eq_network_game::tradeskills::FORGE && object.is_forge_candidate())
+                || object.ordinary_station_kind() == Some(kind)
         })
         .map(|object| {
             let distance = (object.position.x - player.x)
@@ -75,7 +75,7 @@ pub fn nearest_container(
 /// The network owner checks the server policy and requires an open reply.
 #[must_use]
 pub fn station_candidate(object: &GroundObject) -> bool {
-    object.is_tradeskill_container() || object.is_forge_candidate()
+    object.is_tradeskill_container() || object.ordinary_station_kind().is_some()
 }
 
 /// A model's bounds grown to at least [`MIN_PICK_SIZE`] on each axis, around
@@ -192,6 +192,37 @@ mod tests {
         // Beyond reach still counts; a kind the zone lacks finds nothing.
         assert_eq!(chosen(17), None);
         assert_eq!(chosen(0), None);
+    }
+
+    #[test]
+    fn named_ordinary_stations_are_found_by_their_kind() {
+        let mut objects = Objects::default();
+        // Type-zero placements named as the ordinary stations, and a loose
+        // item model, which is never a station.
+        for update in [
+            object(1, "OVEN", 10.0),
+            object(2, "KILN_ACTORDEF", 20.0),
+            object(3, "POTTERYWHEEL", 30.0),
+            object(4, "BREWBARREL_ACTORDEF", 40.0),
+            object(5, "FORGE", 50.0),
+            object(6, "IT63_ACTORDEF", 1.0),
+        ] {
+            objects.apply(&ObjectUpdate::Spawn(update));
+        }
+        let player = WorldPosition::default();
+        let chosen = |kind| nearest_container(&objects, kind, player).map(|object| object.drop_id);
+        assert_eq!(chosen(15), Some(1));
+        assert_eq!(chosen(22), Some(2));
+        assert_eq!(chosen(21), Some(3));
+        assert_eq!(chosen(19), Some(4));
+        assert_eq!(chosen(eq_network_game::tradeskills::FORGE), Some(5));
+        let candidates: Vec<_> = objects
+            .entries()
+            .values()
+            .filter(|object| station_candidate(object))
+            .map(|object| object.drop_id)
+            .collect();
+        assert_eq!(candidates, [1, 2, 3, 4, 5]);
     }
 
     #[test]
