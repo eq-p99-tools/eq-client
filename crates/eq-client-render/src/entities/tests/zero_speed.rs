@@ -90,6 +90,26 @@ fn zone_entry_corpses_settle_from_the_server_height_without_a_death_or_move() {
 }
 
 #[test]
+fn a_zone_entry_corpse_lands_on_the_first_solid_level_below_its_report() {
+    // Run the decoded spawn and its soles calculation without an app or scene.
+    let floors = [0., 60.].map(|y| [[-5., y, -5.], [0., y, 5.], [5., y, -5.]]);
+    let world = eq_client_core::movement::CollisionWorld::new(floors).unwrap();
+    let spawn = zone_entry_spawn(3, 3, 117);
+    let soles = Vec3::Y * (spawn.position.z - FEET);
+    let speed = rise(eq_client_core::GameDialect::Titanium, &spawn, Some(4));
+    let mut drawn = eq_client_core::reported_soles(&world, soles, FEET, speed);
+    let physics = eq_client_core::CarriedFall {
+        gravity: 0.4,
+        kept: 0.99,
+        underworld: None,
+    };
+    for _ in 0..120 {
+        drawn = eq_client_core::carried_soles(&world, Some(drawn), soles, FEET, physics, 1.);
+    }
+    assert!((drawn.height - 60.).abs() < 0.001);
+}
+
+#[test]
 fn zone_entry_corpse_water_and_explicit_flight_keep_the_reported_height() {
     use eq_client_core::movement::{Liquid, Liquids};
     struct Water;
