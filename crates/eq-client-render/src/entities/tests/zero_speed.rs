@@ -8,8 +8,6 @@ use std::time::Duration;
 const FEET: f32 = 3.75;
 
 fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> (App, Entity) {
-    let mut online = OnlineState::new(true);
-    testing::admit(&mut online, 1, testing::player(7));
     let mut remote = testing::pet(5, 0);
     remote.pet_owner = None;
     remote.kind = kind;
@@ -17,6 +15,12 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
     remote.size = 6.;
     remote.position.z = FEET;
     remote.appearance.fly_mode = mode;
+    spawn_scene(client, remote)
+}
+
+fn spawn_scene(client: InstalledClient, remote: eq_client_core::SpawnState) -> (App, Entity) {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
     testing::spawns(&mut online, vec![remote]);
     let floor = eq_client_core::movement::CollisionWorld::new([
         [[-500., 0., -500.], [500., 0., 500.], [500., 0., -500.]],
@@ -39,6 +43,49 @@ fn scene(client: InstalledClient, mode: FlyMode, kind: SpawnKind, race: u32) -> 
         .id();
     frame(&mut app);
     (app, entity)
+}
+
+/// A fresh spawn batch contains the server's original elevation and movement
+/// mode. No death or follow-up position arrives to initialize its draw state.
+fn zone_entry_spawn(kind: u8, mode: u8, z: u16) -> eq_client_core::SpawnState {
+    let mut record = [0u8; 385];
+    record[7..14].copy_from_slice(b"Example");
+    record[75..79].copy_from_slice(&6.0f32.to_le_bytes());
+    record[83] = kind;
+    record[102..106].copy_from_slice(&(u32::from(z) * 8).to_le_bytes());
+    record[284..288].copy_from_slice(&1u32.to_le_bytes());
+    record[333] = mode;
+    record[340..344].copy_from_slice(&5u32.to_le_bytes());
+    eq_network_game::world::titanium_spawns(&record)
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn zone_entry_corpses_settle_from_the_server_height_without_a_death_or_move() {
+    for (kind, mode) in [(2, 0), (2, 3), (3, 0), (3, 3)] {
+        let spawn = zone_entry_spawn(kind, mode, 117);
+        let received = spawn.position;
+        let (mut app, entity) = spawn_scene(InstalledClient::Titanium, spawn);
+        for _ in 0..300 {
+            frame(&mut app);
+        }
+        assert!(
+            height(&app, entity).abs() < 0.001,
+            "kind {kind} mode {mode}: {}",
+            height(&app, entity)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .spawn(5)
+                .unwrap()
+                .state
+                .position,
+            received
+        );
+    }
 }
 
 fn frame(app: &mut App) {
