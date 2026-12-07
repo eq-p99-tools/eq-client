@@ -18,6 +18,8 @@ pub(super) struct Abilities {
     /// When each ability timer the session started runs out; servers keep
     /// them across zones.
     timers: BTreeMap<Recovery, Instant>,
+    /// Local Hide button selected by a sent use; not a world invisibility flag.
+    pub(super) hide_selected: bool,
     /// The abilities the server type offers, once the session says.
     offered: Option<Vec<Ability>>,
 }
@@ -81,6 +83,54 @@ const fn coin_words(coin: Coin) -> &'static str {
 }
 
 impl ClientWorld {
+    /// Whether the installed program displays local Hide and Sneak cancellation.
+    pub(super) const fn displays_stealth(&self) -> bool {
+        match self.generation {
+            crate::GameDialect::Titanium => true,
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+        }
+    }
+
+    /// Selected state for a stealth skill on the Actions window, independently of reuse.
+    #[must_use]
+    pub fn stealth_button_down(&self, ability: Ability) -> bool {
+        self.in_world()
+            && self.displays_stealth()
+            && match ability {
+                Ability::Hide => self.abilities.hide_selected,
+                Ability::Sneak => self.player.as_ref().is_some_and(|p| p.appearance.sneaking),
+                _ => false,
+            }
+    }
+
+    pub(super) fn end_stealth(&mut self, news: &mut Changes) {
+        use eq_network_game::appearance::AppearanceChange;
+        if !self.in_world() {
+            return;
+        }
+        // Titanium's cancel handler tests these independently, Hide before Sneak.
+        for (ability, id) in [(Ability::Hide, 12337), (Ability::Sneak, 12338)] {
+            if self.stealth_button_down(ability) {
+                news.notices.push(Notice::ServerString {
+                    id,
+                    arguments: Vec::new(),
+                    message_type: Some(273),
+                });
+            }
+        }
+        self.abilities.hide_selected = false;
+        if let Some(player) = self.player.as_mut() {
+            player
+                .appearance
+                .apply_update(&AppearanceChange::Sneaking(false));
+            if let Some(spawn) = self.zone.spawns.get_mut(&player.spawn_id) {
+                spawn
+                    .state
+                    .apply_appearance(&AppearanceChange::Sneaking(false));
+            }
+        }
+    }
+
     /// The abilities the player has, strikes and taunt first.
     #[must_use]
     #[expect(
@@ -146,6 +196,9 @@ impl ClientWorld {
         now: Instant,
         changes: &mut Changes,
     ) {
+        if ability == Ability::Hide && self.displays_stealth() {
+            self.abilities.hide_selected = true;
+        }
         if let Some(recovery) = ability.recovery() {
             self.abilities.start(recovery, now + ready_in);
         }

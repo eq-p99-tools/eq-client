@@ -8215,10 +8215,6 @@ fn news_the_world_does_not_show_is_named_for_the_gap_file() {
     // A ding has its own line since read R49-6 (#622).
     assert_eq!(game(&mut world, WorldEvent::Ding).unshown, None);
     assert_eq!(game(&mut world, WorldEvent::Spun).unshown, Some("Spun"));
-    assert_eq!(
-        game(&mut world, WorldEvent::HideAndSneakEnded).unshown,
-        Some("HideAndSneakEnded")
-    );
     // A refused sacrifice is not shown yet, whatever its admission.
     for session_id in [0, 1] {
         let changes = game(
@@ -8956,3 +8952,4 @@ fn memorization_progress_does_not_confirm_a_pending_cast() {
     assert!(changes.reset.is_none());
     assert_eq!(world.casting().pending, Some(42));
 }
+mod stealth;

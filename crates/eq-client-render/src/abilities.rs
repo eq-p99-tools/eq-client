@@ -34,6 +34,10 @@ pub(crate) struct AbilityButton {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct AbilityLabel(pub(crate) AbilityButton);
 
+/// Draw the authored button's down art while its stealth ability is selected.
+#[derive(Component)]
+pub(crate) struct StealthSelected;
+
 pub(crate) mod choices;
 pub(crate) mod picker;
 
@@ -86,11 +90,24 @@ pub(crate) fn use_ability(
 pub(crate) fn needs(
     online: Res<OnlineState>,
     choices: Res<Choices>,
-    mut buttons: Query<(&AbilityButton, &mut crate::outbox::Needs)>,
+    mut commands: Commands,
+    mut buttons: Query<(
+        Entity,
+        &AbilityButton,
+        &mut crate::outbox::Needs,
+        Has<StealthSelected>,
+    )>,
 ) {
     use crate::outbox::Needs;
-    for (button, mut needs) in &mut buttons {
-        let wanted = assigned(online.world(), &choices, *button).map_or(
+    for (entity, button, mut needs, selected) in &mut buttons {
+        let binding = assigned(online.world(), &choices, *button);
+        let down = matches!(binding, Some(Binding::Ability(ability)) if online.world().stealth_button_down(ability));
+        if down && !selected {
+            commands.entity(entity).insert(StealthSelected);
+        } else if selected && !down {
+            commands.entity(entity).remove::<StealthSelected>();
+        }
+        let wanted = binding.map_or(
             Needs::Capability(eq_client_core::Capability::Abilities),
             |binding| crate::hud::hotbar::need(Some(binding)),
         );

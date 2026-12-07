@@ -1788,6 +1788,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::options::AutoConsent>,
             Has<Greyed>,
             Has<crate::hud::hotbar::scripts::Latched>,
+            Has<crate::abilities::StealthSelected>,
             Option<&'static crate::character_select::Action>,
             Option<&'static crate::report_windows::ReportButton>,
             Option<&'static actions_main::Button>,
@@ -1837,7 +1838,7 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, character, report, action, empty_face),
+        (slash, filter, consent, greyed, latched, stealth, character, report, action, empty_face),
         interaction,
         mut image,
     ) in &mut buttons
@@ -1871,7 +1872,7 @@ pub(crate) fn buttons(
             (None, None, Some(crate::character_select::Action::Choose(slot))) => {
                 chosen == Some(*slot)
             }
-            (None, None, _) => latched || (attack && combat.auto_attack),
+            (None, None, _) => latched || stealth || (attack && combat.auto_attack),
         };
         let greyed = greyed
             || action.is_some_and(|action| {
