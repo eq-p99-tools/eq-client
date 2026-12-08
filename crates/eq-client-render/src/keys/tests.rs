@@ -6,17 +6,35 @@ fn titanium_starts_with_its_programs_keys() {
     let map = KeyMap::for_client(InstalledClient::Titanium);
     let keys = |act| map.chords(act);
     assert_eq!(keys(Act::Autorun), [Chord::key(KeyCode::NumLock)]);
+    // This client's own movement keys (Adam 12-08): W, A, S and D first
+    // with the arrows second; the program's keypad keys are left free and
+    // its duck key D moves to Z.
     assert_eq!(
         keys(Act::Forward),
-        [Chord::key(KeyCode::Numpad8), Chord::key(KeyCode::ArrowUp)]
+        [Chord::key(KeyCode::KeyW), Chord::key(KeyCode::ArrowUp)]
+    );
+    assert_eq!(
+        keys(Act::Back),
+        [Chord::key(KeyCode::KeyS), Chord::key(KeyCode::ArrowDown)]
     );
     assert_eq!(
         keys(Act::TurnLeft),
-        [Chord::key(KeyCode::Numpad4), Chord::key(KeyCode::ArrowLeft)]
+        [Chord::key(KeyCode::KeyA), Chord::key(KeyCode::ArrowLeft)]
+    );
+    assert_eq!(
+        keys(Act::TurnRight),
+        [Chord::key(KeyCode::KeyD), Chord::key(KeyCode::ArrowRight)]
+    );
+    // Tab is Toggle Target; Target Next is listed without a key.
+    assert_eq!(keys(Act::ToggleTarget), [Chord::key(KeyCode::Tab)]);
+    assert_eq!(keys(Act::TargetNext), []);
+    assert!(
+        map.assignments()
+            .any(|(listed, _)| listed == Act::TargetNext)
     );
     assert_eq!(keys(Act::Attack), [Chord::key(KeyCode::KeyQ)]);
     assert_eq!(keys(Act::Consider), [Chord::key(KeyCode::KeyC)]);
-    assert_eq!(keys(Act::Duck), [Chord::key(KeyCode::KeyD)]);
+    assert_eq!(keys(Act::Duck), [Chord::key(KeyCode::KeyZ)]);
     assert_eq!(keys(Act::Use), [Chord::key(KeyCode::KeyU)]);
     assert_eq!(keys(Act::Walk), [Chord::ctrl(KeyCode::KeyR)]);
     assert_eq!(keys(Act::SitStand), [Chord::ctrl(KeyCode::KeyS)]);
@@ -326,7 +344,7 @@ fn hints_name_each_actions_key() {
         map.named(Act::Toggle(WindowId::Spellbook), "Spellbook"),
         "Spellbook [Ctrl+B]"
     );
-    assert_eq!(map.label(Act::Forward), "Numpad8");
+    assert_eq!(map.label(Act::Forward), "W");
     assert_eq!(key_name(KeyCode::F1), "F1");
 }
 

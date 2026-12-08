@@ -23,6 +23,13 @@ pub(crate) const fn act(command: Command) -> Act {
     }
 }
 
+/// Whether this action is one of movement's.
+pub(crate) fn moves(owner: Act) -> bool {
+    Command::ALL
+        .into_iter()
+        .any(|command| act(command) == owner)
+}
+
 /// The movement commands among these actions.
 pub(crate) fn commands(acts: &[Act]) -> ActSet {
     let mut commands = ActSet::NONE;
@@ -38,6 +45,17 @@ pub(crate) fn commands(acts: &[Act]) -> ActSet {
 /// movement command, whatever its modifiers, with the commands it is bound
 /// to and whether it is down or freshly pressed.
 pub(crate) fn keyboard(map: &KeyMap, keys: &ButtonInput<KeyCode>) -> Keyboard {
+    chorded_keyboard(map, keys, &|_| false)
+}
+
+/// [`keyboard`], but a key that went down in another action's chord, as W
+/// in Ctrl+W, runs only that action and doesn't move while it stays down
+/// (Adam 12-08). A key already moving keeps moving when a modifier joins it.
+pub(crate) fn chorded_keyboard(
+    map: &KeyMap,
+    keys: &ButtonInput<KeyCode>,
+    in_chord: &dyn Fn(KeyCode) -> bool,
+) -> Keyboard {
     let mut bound: Vec<(KeyCode, ActSet)> = Vec::new();
     for command in Command::ALL {
         for key in map.keys(act(command)) {
@@ -48,10 +66,13 @@ pub(crate) fn keyboard(map: &KeyMap, keys: &ButtonInput<KeyCode>) -> Keyboard {
             }
         }
     }
-    Keyboard::new(bound.into_iter().map(|(key, acts)| Key {
-        acts,
-        pressed: keys.pressed(key),
-        fresh: keys.just_pressed(key),
+    Keyboard::new(bound.into_iter().map(|(key, acts)| {
+        let chorded = in_chord(key);
+        Key {
+            acts,
+            pressed: keys.pressed(key) && !chorded,
+            fresh: keys.just_pressed(key) && !chorded,
+        }
     }))
 }
 
