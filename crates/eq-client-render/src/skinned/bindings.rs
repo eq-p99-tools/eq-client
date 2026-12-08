@@ -131,6 +131,8 @@ pub(super) enum Does {
     Trains,
     /// Follows the spawn chosen in the track window.
     Tracks,
+    /// Inserts received corpse item links into the active chat editor.
+    LinkLoot,
     /// Stops tracking and closes the track window: its Cancel.
     StopsTracking,
     /// Answers the confirmation dialog's question: Yes (true) or No.
@@ -203,11 +205,11 @@ impl Does {
 
 /// What a loot or merchant window's button does: the loot window's Done
 /// ends the loot, and the merchant window's Buy and Sell act on what it has
-/// chosen. Their others are not in this client: Link all, and the Loot all
-/// some skins keep without a place.
+/// chosen. Link All composes item links from received loot.
 pub(super) fn trading_button(id: &str, owner: WindowId) -> Option<Does> {
     use crate::trade::Action;
     Some(match (owner, id) {
+        (WindowId::Loot, "BroadcastButton") => Does::LinkLoot,
         (WindowId::Loot, "DoneButton") => Does::Trades(Action::EndLoot),
         (WindowId::Merchant, "MW_Buy_Button") => Does::Trades(Action::BuyChosen),
         (WindowId::Merchant, "MW_Sell_Button") => Does::Trades(Action::SellChosen),
@@ -329,6 +331,9 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     }
     Some(match id {
         "CSPW_SpellBook" => Does::Toggles(WindowId::Spellbook),
+        "IW_AltAdvBtn" if owner == WindowId::Inventory => {
+            Does::Toggles(WindowId::AlternateAdvancement)
+        }
         "IW_Skills" => Does::Toggles(WindowId::Skills),
         "GVW_Give_Button" | "TRDW_Trade_Button" => Does::Gives,
         "ACP_MeleeAttackButton" => Does::Bound(Binding::Attack),
@@ -417,12 +422,9 @@ pub(super) fn own_button(id: &str, owner: WindowId) -> Option<Does> {
         WindowId::Spellbook => spellbook_button(id),
         WindowId::CharacterSelect => Some(character_button(id)),
         WindowId::Selector => Some(selector_button(id).map_or(Does::Nothing, Does::Toggles)),
-        // The Ranger's sort, filters and players choice work by their typed
-        // commands (6.638); the skin's controls for them wait on a read of
-        // their names (6.446): greyed, as Nothing draws them.
         WindowId::Tracking => Some(match id {
             "TRW_TrackButton" => Does::Tracks,
-            _ => Does::Nothing,
+            _ => crate::tracking::skin::filter_command(id).map_or(Does::Nothing, Does::Slash),
         }),
         _ => None,
     }

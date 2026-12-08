@@ -1390,6 +1390,7 @@ fn behave(
             skin(),
             crate::outbox::Needs::Capability(Capability::Training),
         )),
+        Does::LinkLoot => drawn.insert((Button, super::chat::loot_links::LinkAll, skin())),
         Does::Tracks => drawn.insert((
             Button,
             super::tracking::TrackButton,
@@ -1682,6 +1683,7 @@ fn caption(
         | Does::Filter(_)
         | Does::Trains
         | Does::Tracks
+        | Does::LinkLoot
         | Does::StopsTracking
         | Does::Answers(_)
         | Does::Contact(_)
@@ -1780,6 +1782,12 @@ pub(crate) fn slash(
     };
     let dispatch = outbox.for_script(admission);
     for SlashButton(command) in buttons {
+        if crate::tracking::skin::filter_bit(command).is_some()
+            && !crate::tracking::skin::Select::Sort.available(online.world())
+        {
+            continue;
+        }
+
         super::chat::run_game_command(command, &mut online, &dispatch, &mut chat, &qol);
     }
     for action in actions {
@@ -1882,7 +1890,8 @@ pub(crate) fn buttons(
                     .world()
                     .player()
                     .map(|p| p.listing.anonymity.wire() & 2 != 0),
-                _ => None,
+                command => crate::tracking::skin::filter_bit(command)
+                    .map(|bit| options.track_filter.0 & bit != 0),
             }) =>
             {
                 on
@@ -1902,6 +1911,10 @@ pub(crate) fn buttons(
         };
         let greyed = greyed
             || selector.is_some_and(|button| !button.offered(online.world()))
+            || (slash
+                .and_then(|s| crate::tracking::skin::filter_bit(s.0))
+                .is_some()
+                && !crate::tracking::skin::Select::Sort.available(online.world()))
             || action.is_some_and(|action| {
                 !action.enabled(online.world(), controls.as_deref(), finding)
             });

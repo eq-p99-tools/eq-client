@@ -4,6 +4,12 @@
 [Command reference](reference.md)
 [Run controls](running.md)
 
+## Skin controls
+
+With a granted corpse open, `click("button", "loot", "BroadcastButton")` inserts the available item links at the active chat editor’s caret. Press Enter when you want to send the draft.
+
+With Tracking open, a Ranger can click `click("button", "tracking", "TRW_FilterRedButton")` to toggle red NPCs. Open `TRW_TrackSortCombobox` the same way and use `click("choice", 2)` for distance order. The player-list menu uses `TRW_TrackPlayersCombobox`. In the Inventory window, `click("button", "inventory", "IW_AltAdvBtn")` toggles the AA window.
+
 ## Start while playing
 
 Log in and enter the world normally. Open Scripts, stay on Editor, and enter this example. Choose Run to toggle inventory twice using its default key. A remapped key has its normal remapped behavior. Execution shows the action in progress; return to Editor when it finishes to change the script and run it again.
