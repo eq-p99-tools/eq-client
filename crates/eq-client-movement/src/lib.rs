@@ -2255,6 +2255,9 @@ pub const MAX_CYCLE_DURATION: Duration = Duration::from_millis(250);
 pub const MAX_CYCLE: f32 = MAX_CYCLE_DURATION.as_secs_f32();
 /// The shortest time between an accepted sample and the next one sent.
 pub const START_CYCLE_DURATION: Duration = Duration::from_millis(100);
+/// The shortest time between an accepted sample and one that launches a
+/// jump: the session's least sample interval, one program step.
+pub const JUMP_CYCLE_DURATION: Duration = Duration::from_millis(50);
 
 /// The lower of each speed of two grants, as the sample that straddles a
 /// change made in place may ask (`Controls::grant`). A mode either grant
@@ -3072,11 +3075,51 @@ pub fn fall_step_observed(
     height: f32,
     jump: bool,
     water_enabled: bool,
+    poses: Option<&mut pose::Path>,
+) -> Vec3 {
+    fall_step_pressed(
+        airborne,
+        world,
+        physics,
+        climb,
+        feet,
+        delta,
+        span,
+        height,
+        jump.then_some(0.0),
+        water_enabled,
+        poses,
+    )
+}
+
+/// As [`fall_step_observed`], with the jump leaving the ground in the
+/// slice that holds `jump`, the seconds into the span its press came: the
+/// program launches on the frame it takes the press (0x4ac9f3..0x4acb3d),
+/// so the span before it walks, and a sample that goes soon after the
+/// press reports about the take-off speed, as the program's next update
+/// does to other clients' pickers (0x4868ee).
+#[allow(clippy::too_many_arguments)]
+pub fn fall_step_pressed(
+    airborne: &mut AirborneController,
+    world: &CollisionWorld,
+    physics: VerticalPhysics,
+    climb: Option<f32>,
+    feet: Vec3,
+    delta: Vec3,
+    span: f32,
+    height: f32,
+    jump: Option<f32>,
+    water_enabled: bool,
     mut poses: Option<&mut pose::Path>,
 ) -> Vec3 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // At most five slices.
     let slices = (span / 0.05).ceil().clamp(1.0, 5.0) as u8;
     let slice = f32::from(slices);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Within the slices.
+    let launch = jump.map(|at| {
+        let at = if at.is_finite() { at } else { 0.0 };
+        ((at / span.max(f32::EPSILON) * slice).floor() as u8).min(slices - 1)
+    });
     let mut position = feet;
     let start = airborne.velocity().max(0.0);
     let mut rising = start;
@@ -3091,7 +3134,7 @@ pub fn fall_step_observed(
         let mut trial = airborne.clone();
         let step = eq_client_core::movement::MotionStep {
             horizontal: delta / slice,
-            jump: jump && index == 0,
+            jump: launch == Some(index),
             seconds: span / slice,
             height,
         };
@@ -3101,7 +3144,7 @@ pub fn fall_step_observed(
             trial.step(world, position, physics, step)
         };
         // A jump that started in this slice rises from its own speed.
-        if index == 0 && trial.velocity() > start {
+        if launch == Some(index) && trial.velocity() > start {
             rising = physics.jump_speed.max(start);
         }
         let elapsed = span / slice * f32::from(index + 1);

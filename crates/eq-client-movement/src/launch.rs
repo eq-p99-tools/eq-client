@@ -22,6 +22,9 @@ pub(crate) struct Launched {
     pub speed: f32,
     /// The sample starts a jump.
     pub jump: bool,
+    /// How far into the sample's span the jump's press came, in seconds:
+    /// it leaves the ground then ([`crate::fall_step_pressed`]).
+    pub pressed: f32,
     /// The shoreline's plan for the sample, where it has one.
     pub shore: Option<shoreline::Proposal>,
     /// The fall or jump under way before this sample.
@@ -71,7 +74,16 @@ pub(crate) fn launch(
     } = *before.aimed;
     let Swum { wet_travel, .. } = *swum;
     let mut delta = wet_travel.unwrap_or(direction * speed * span);
+    let queued = writes.controls.vertical.jump;
     let mut jump = crouch(reads, writes, before, swum, airborne)?;
+    let pressed = queued.map_or(0.0, |at| {
+        let since = before
+            .settled
+            .now
+            .saturating_duration_since(at)
+            .as_secs_f32();
+        (span - since).max(0.0)
+    });
     let InputWrites { controls, .. } = writes;
     let previous_airborne = controls.vertical.airborne.clone();
     let mut shore = shore(controls, before, physics);
@@ -105,6 +117,7 @@ pub(crate) fn launch(
         direction,
         speed,
         jump,
+        pressed,
         shore,
         previous_airborne,
         jump_posture,
