@@ -3093,11 +3093,10 @@ pub fn fall_step_observed(
 }
 
 /// As [`fall_step_observed`], with the jump leaving the ground in the
-/// slice that holds `jump`, the seconds into the span its press came: the
-/// program launches on the frame it takes the press (0x4ac9f3..0x4acb3d),
-/// so the span before it walks, and a sample that goes soon after the
-/// press reports about the take-off speed, as the program's next update
-/// does to other clients' pickers (0x4868ee).
+/// slice that holds `jump`, seconds into the span: the span before it
+/// walks, and a jump that leaves in the last slice reports about the
+/// take-off speed, as the program's update the frame after its launch
+/// does to other clients' pickers (0x4ac9f3..0x4acb3d, 0x4868ee).
 #[allow(clippy::too_many_arguments)]
 pub fn fall_step_pressed(
     airborne: &mut AirborneController,

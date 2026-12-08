@@ -22,8 +22,8 @@ pub(crate) struct Launched {
     pub speed: f32,
     /// The sample starts a jump.
     pub jump: bool,
-    /// How far into the sample's span the jump's press came, in seconds:
-    /// it leaves the ground then ([`crate::fall_step_pressed`]).
+    /// How far into the sample's span the jump leaves the ground, in
+    /// seconds ([`crate::fall_step_pressed`]).
     pub pressed: f32,
     /// The shoreline's plan for the sample, where it has one.
     pub shore: Option<shoreline::Proposal>,
@@ -74,16 +74,19 @@ pub(crate) fn launch(
     } = *before.aimed;
     let Swum { wet_travel, .. } = *swum;
     let mut delta = wet_travel.unwrap_or(direction * speed * span);
-    let queued = writes.controls.vertical.jump;
+    // A jump leaves the ground at the end of the sample that takes it, so
+    // the sample reports the take-off: the program launches on the frame
+    // it takes the press and its update goes the next (0x4ac9f3..0x4acb3d,
+    // 0x4aca7f), carrying about the take-off speed other clients' pickers
+    // read (0x4868ee). Ours reaches the launch only with the first sample
+    // after the press; launched at that sample's start, its end already
+    // carried a tenth of a second of gravity (live look, 12-08). A jump a
+    // finished crouch hands on leaves at the start, as before: the crouch
+    // held the body still and its clip runs on until the launch, so no
+    // stance is drawn between the two.
+    let handed_on = writes.controls.vertical.crouch == Some(Crouch::Over);
     let mut jump = crouch(reads, writes, before, swum, airborne)?;
-    let pressed = queued.map_or(0.0, |at| {
-        let since = before
-            .settled
-            .now
-            .saturating_duration_since(at)
-            .as_secs_f32();
-        (span - since).max(0.0)
-    });
+    let pressed = if handed_on { 0.0 } else { span };
     let InputWrites { controls, .. } = writes;
     let previous_airborne = controls.vertical.airborne.clone();
     let mut shore = shore(controls, before, physics);
