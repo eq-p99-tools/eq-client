@@ -341,12 +341,21 @@ fn eqmac_and_an_unknown_body_type_target_as_before() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep the ordered integration scenario and its assertions together"
+)]
 fn a_refused_spawn_keeps_the_target_by_click_or_cycle_and_a_name_matching_none_clears_it() {
     use crate::online::testing as session;
     const GUARD: u16 = 41;
     const CONTROLLER: u16 = 42;
     let (mut app, commands, ..) = target_app();
     scene_camera(&mut app);
+    crate::keys::testing::bind(
+        &mut app,
+        Act::TargetNext,
+        crate::keys::Chord::key(KeyCode::Tab),
+    );
     let mut meshes = Assets::<Mesh>::default();
     // The controller is drawn under the cursor; the guard, far to the
     // side, has nothing a click could meet.
@@ -422,7 +431,7 @@ fn a_refused_spawn_keeps_the_target_by_click_or_cycle_and_a_name_matching_none_c
     );
     assert_eq!(said(&app), lines);
 
-    // Target Next passes over it: from the guard it stays on the guard,
+    // Target Next, bound to Tab, passes over it: from the guard it stays on the guard,
     // so nothing is sent again.
     {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -463,8 +472,13 @@ fn a_refused_spawn_keeps_the_target_by_click_or_cycle_and_a_name_matching_none_c
 fn keyboard_cycles_only_rendered_entities_and_keeps_targets_until_they_are_gone() {
     let mut app = crate::testing::app();
     app.add_systems(Update, (super::super::escape::route, input).chain());
-    // The program's key table binds only Target Next; cycling backwards
-    // is an explicit user assignment.
+    // Titanium's Tab is Toggle Target, so cycling is an explicit user
+    // assignment both ways.
+    crate::keys::testing::bind(
+        &mut app,
+        crate::keys::Act::TargetNext,
+        crate::keys::Chord::key(KeyCode::Tab),
+    );
     crate::keys::testing::bind(
         &mut app,
         crate::keys::Act::TargetPrevious,
@@ -698,6 +712,57 @@ fn a_separately_bound_clear_target_uses_the_existing_target_owner() {
             ..
         }))
     ));
+}
+
+#[test]
+fn tab_swaps_between_the_player_and_the_target_it_last_left() {
+    // The player is spawn 7.
+    let (mut app, receiver, _, _) = target_app();
+    // Each choice goes to the server; the queue is drained as it would be.
+    let tab = |app: &mut App| {
+        let selected = target_key(app, KeyCode::Tab);
+        while receiver.try_recv().is_ok() {}
+        selected
+    };
+    crate::online::testing::connect(&mut app.world_mut().resource_mut::<OnlineState>(), true);
+    {
+        let mut online = app.world_mut().resource_mut::<OnlineState>();
+        target_key_actor(&mut online, 2, "Second", SpawnKind::Player, 20.0, None);
+        target_key_actor(&mut online, 3, "Third", SpawnKind::Player, 21.0, None);
+    }
+    // No target, and nothing left yet: Tab targets the player, and again
+    // stays there.
+    assert_eq!(tab(&mut app), Some(7));
+    assert_eq!(tab(&mut app), Some(7));
+    // From another target it goes to the player, and back.
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .select_target(Some(2));
+    assert_eq!(tab(&mut app), Some(7));
+    assert_eq!(tab(&mut app), Some(2));
+    assert_eq!(tab(&mut app), Some(7));
+    // Only Tab sets what it goes back to: another target chosen from the
+    // player and then dropped leaves it as it was.
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .select_target(Some(3));
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .select_target(Some(7));
+    assert_eq!(tab(&mut app), Some(2));
+    // No target: the player, and then back to the one kept.
+    app.world_mut()
+        .resource_mut::<OnlineState>()
+        .select_target(None);
+    assert_eq!(tab(&mut app), Some(7));
+    assert_eq!(tab(&mut app), Some(2));
+    assert_eq!(tab(&mut app), Some(7));
+    // Once that spawn is gone, Tab from the player does nothing.
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::Despawn(2)],
+    );
+    assert_eq!(tab(&mut app), Some(7));
 }
 
 fn target_key(app: &mut App, key: KeyCode) -> Option<u16> {

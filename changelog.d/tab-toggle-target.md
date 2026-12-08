@@ -1,0 +1,1 @@
+Tab now acts as Titanium's does: it swaps between you and the target Tab last took you off, or targets you when nothing is targeted. Target Next and Target Previous stay in the Options key list without a default key.

@@ -108,6 +108,9 @@ pub enum Command {
     NearestNpc,
     /// Targets the next spawn (the order is unread, 6.361).
     TargetNext,
+    /// Swaps between the player and the target Tab last took the player
+    /// off (128 `TOGGLETARGET`, case 0x461b54).
+    ToggleTarget,
     /// Casts the spell in this gem, from 0.
     Gem(u8),
     /// Uses this hotbutton of the first bank, from 0.
@@ -334,14 +337,14 @@ pub const TITANIUM: &[DefaultKey] = &[
         alternate: false,
         key: ScanKey::alt(0x0a),
     },
-    primary(Command::TargetNext, 0x0f),                // 128: Tab
+    primary(Command::ToggleTarget, 0x0f), // 128: Tab
     modified(Command::Spellbook, ScanKey::ctrl(0x30)), // 129: Ctrl+B
-    modified(Command::SitStand, ScanKey::ctrl(0x1f)),  // 138: Ctrl+S
-    modified(Command::WalkRun, ScanKey::ctrl(0x13)),   // 139: Ctrl+R
-    modified(Command::Options, ScanKey::alt(0x18)),    // 169: Alt+O
-    modified(Command::Raid, ScanKey::alt(0x13)),       // 175: Alt+R
-    primary(Command::Map, 0x0e),                       // 187: Backspace
-    alternate(Command::Map, 0x32),                     // 187: M
+    modified(Command::SitStand, ScanKey::ctrl(0x1f)), // 138: Ctrl+S
+    modified(Command::WalkRun, ScanKey::ctrl(0x13)), // 139: Ctrl+R
+    modified(Command::Options, ScanKey::alt(0x18)), // 169: Alt+O
+    modified(Command::Raid, ScanKey::alt(0x13)), // 175: Alt+R
+    primary(Command::Map, 0x0e),          // 187: Backspace
+    alternate(Command::Map, 0x32),        // 187: M
     // Native chords remain reserved even when their action is unsupported.
     reserved(8, false, 0x58, 0),
     reserved(15, false, 0x14, 0),

@@ -38,6 +38,9 @@ pub(crate) enum Act {
     CloseTopWindow,
     TargetNext,
     TargetPrevious,
+    /// Titanium's Tab: swaps between the player and the target it last
+    /// took the player off.
+    ToggleTarget,
     Consider,
     Hail,
     Attack,
@@ -153,6 +156,7 @@ impl Act {
             Self::CloseTopWindow => "Close Top Window",
             Self::TargetNext => "Target Next",
             Self::TargetPrevious => "Target Previous",
+            Self::ToggleTarget => "Toggle Target",
             Self::Consider => "Consider",
             Self::Hail => "Hail",
             Self::Attack => "Auto Attack",
@@ -211,6 +215,7 @@ impl Act {
             | Self::LastTarget
             | Self::TargetNext
             | Self::TargetPrevious
+            | Self::ToggleTarget
             | Self::ClearTarget => KeyGroup::Target,
             Self::Consider
             | Self::Hail
@@ -433,6 +438,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::NearestPlayer => Act::NearestPlayer,
         Command::NearestNpc => Act::NearestNpc,
         Command::TargetNext => Act::TargetNext,
+        Command::ToggleTarget => Act::ToggleTarget,
         // This client keeps eight gems.
         Command::Gem(gem) if gem < 8 => Act::Gem(gem),
         Command::HotButton(slot) => Act::Slot(slot),
@@ -595,6 +601,9 @@ impl KeyMap {
             };
             read.entry(act).or_default()[usize::from(entry.alternate)] = Some(chord);
         }
+        // Titanium's Tab is Toggle Target (128), so Target Next has no
+        // default key there (Adam 12-08); it stays listed to be bound.
+        read.entry(Act::TargetNext).or_default();
         // EqMac has no native map action. Use Titanium's verified map keys
         // only if the entire native table, including unsupported commands,
         // leaves them free. Never borrow an unrelated native command's keys.

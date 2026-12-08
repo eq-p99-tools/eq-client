@@ -37,6 +37,9 @@ pub(crate) struct TargetKeys {
     admission: Option<u64>,
     current: Option<Actor>,
     previous: Option<Actor>,
+    /// The spawn Tab last took the player off (record [0x985ce8] +0xf4):
+    /// only Tab away from a target sets it.
+    toggled: Option<u16>,
     visited: [BTreeSet<Actor>; 2],
 }
 
@@ -70,6 +73,7 @@ impl TargetKeys {
             Act::CyclePlayers,
             Act::CycleNpcs,
             Act::LastTarget,
+            Act::ToggleTarget,
         ]))
     }
 
@@ -90,6 +94,7 @@ impl TargetKeys {
                     super::select(online, outbox, Some(previous.id));
                 }
             }
+            Act::ToggleTarget => self.toggle(online, outbox),
             Act::NearestPlayer | Act::NearestNpc | Act::CyclePlayers | Act::CycleNpcs => {
                 let npc = matches!(act, Act::NearestNpc | Act::CycleNpcs);
                 let nearest = matches!(act, Act::NearestPlayer | Act::NearestNpc);
@@ -98,6 +103,31 @@ impl TargetKeys {
             _ => {}
         }
         self.observe(online.world());
+    }
+
+    /// Titanium's Tab (case 0x461b54), silent in every branch: from the
+    /// player it goes back to the spawn it last left, by its number alone
+    /// (0x401b28), and does nothing when none has that number; from anyone
+    /// else it keeps them and targets the player; with no target it
+    /// targets the player.
+    fn toggle(&mut self, online: &mut OnlineState, outbox: &Outbox) {
+        let world = online.world();
+        let Some(own) = world.player().map(|player| player.spawn_id) else {
+            return;
+        };
+        let current = world.target().selected.filter(|_| !world.target_stale());
+        match current {
+            Some(id) if id == own => {
+                if let Some(back) = self.toggled.filter(|id| world.spawn(*id).is_some()) {
+                    super::select(online, outbox, Some(back));
+                }
+            }
+            Some(other) => {
+                self.toggled = Some(other);
+                super::select(online, outbox, Some(own));
+            }
+            None => super::select(online, outbox, Some(own)),
+        }
     }
 
     fn category(&mut self, online: &mut OnlineState, outbox: &Outbox, npc: bool, nearest: bool) {
