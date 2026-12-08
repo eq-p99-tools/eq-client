@@ -887,13 +887,15 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         // Stock EQEmu says nothing to the player when it takes a petition
         // or a bug report, so these lines, this client's own, stand in for
         // the official client's, which are unread (6.511b). Feedback's
-        // servers answer it themselves, so it gets none.
+        // servers answer it themselves, so it gets none. Titanium's
+        // `/viewpetition` and `/deletepetition` print nothing (0x470c6a,
+        // 0x470ce3).
         Notice::ReportSent(report) => {
             use eq_client_core::reports::ReportKind;
             match report {
                 ReportKind::Petition => chat(Said::own("Your petition was sent.")),
                 ReportKind::Bug => chat(Said::own("Your bug report was sent.")),
-                ReportKind::Feedback => Vec::new(),
+                ReportKind::Feedback | ReportKind::PetitionQueue => Vec::new(),
             }
         }
         Notice::ReportRefused { reason } | Notice::ChatRefused { reason } => {

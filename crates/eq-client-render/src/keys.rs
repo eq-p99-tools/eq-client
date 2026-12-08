@@ -92,6 +92,9 @@ pub(crate) enum Act {
     Autorun,
     /// Flips the player's saved choice for a configurable quality-of-life setting.
     ToggleQol(Fix),
+    /// Runs a slash command, as the Titanium key commands that share one's
+    /// handler do ([`crate::key_lines`]).
+    Line(crate::key_lines::KeyLine),
 }
 
 /// The groups the Options window's key list filters by, as the official
@@ -134,8 +137,10 @@ impl Act {
             Self::Toggle(WindowId::Compass) => "Toggle Compass",
             Self::Toggle(WindowId::Selector) => "Window Selector",
             Self::Toggle(WindowId::CombatAbilities) => "Combat Abilities Window",
+            Self::Toggle(WindowId::ActionsWindow) => "Actions Window",
             Self::Toggle(window) => return format!("{window:?} Window"),
             Self::ToggleQol(fix) => return format!("QoL: {}", fix.label()),
+            Self::Line(line) => line.label(),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
             Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
@@ -207,9 +212,13 @@ impl Act {
             | Self::TargetNext
             | Self::TargetPrevious
             | Self::ClearTarget => KeyGroup::Target,
-            Self::Consider | Self::Hail | Self::Attack | Self::Loot | Self::Trade | Self::Use => {
-                KeyGroup::Commands
-            }
+            Self::Consider
+            | Self::Hail
+            | Self::Attack
+            | Self::Loot
+            | Self::Trade
+            | Self::Use
+            | Self::Line(_) => KeyGroup::Commands,
             Self::Gem(_) => KeyGroup::SpellCasting,
             Self::Slot(_) | Self::BindSlot(_) | Self::ClearSlot(_) | Self::HotbarPage(_) => {
                 KeyGroup::Hotbar(1)
@@ -378,6 +387,7 @@ const UNBOUND: [Act; 22] = [
 
 /// The act a program key command asks for, where this client has it.
 const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
+    use crate::key_lines::KeyLine;
     use eq_client_assets::keys::Command;
     Some(match command {
         Command::Autorun => Act::Autorun,
@@ -427,6 +437,13 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Gem(gem) if gem < 8 => Act::Gem(gem),
         Command::HotButton(slot) => Act::Slot(slot),
         Command::HotbarPage(page) if page < 10 => Act::HotbarPage(page),
+        Command::ActionsWindow => Act::Toggle(WindowId::ActionsWindow),
+        Command::Who => Act::Line(KeyLine::Who),
+        Command::InviteFollow => Act::Line(KeyLine::InviteFollow),
+        Command::Disband => Act::Line(KeyLine::Disband),
+        Command::Camp => Act::Line(KeyLine::Camp),
+        Command::ReplyTarget => Act::Line(KeyLine::ReplyTarget),
+        Command::StopCast => Act::Line(KeyLine::StopCast),
         Command::Gem(_) | Command::HotbarPage(_) | Command::Reserved(_) => return None,
     })
 }

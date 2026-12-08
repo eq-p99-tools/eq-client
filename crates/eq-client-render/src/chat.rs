@@ -3018,6 +3018,27 @@ fn social_commands(
                 ClientCommand::Listing(stamp.on(ListingCommand::ToggleAnonymous))
             }]
         }),
+        // Titanium's `/sheathe` (eqgame.exe 0x465dea) and `/aggressive`
+        // (0x465e51) flip one bit of the player's state word and tell the
+        // server; they print nothing.
+        "sheathe" | "aggressive" if online.world().can(Capability::WeaponStances) => {
+            stamp().map(|stamp| {
+                use eq_client_core::appearance::Stance;
+                let stance = if name == "sheathe" {
+                    Stance::Sheathed
+                } else {
+                    Stance::Aggressive
+                };
+                vec![ClientCommand::Social(
+                    stamp.on(SocialCommand::ToggleStance { stance }),
+                )]
+            })
+        }
+        // Titanium's `/rewind` (0x469609) sends an empty message and prints
+        // nothing; the server answers and moves the player.
+        "rewind" if online.world().can(Capability::Rewinding) => {
+            stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(SocialCommand::Rewind))])
+        }
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {

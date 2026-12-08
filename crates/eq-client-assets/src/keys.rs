@@ -114,6 +114,22 @@ pub enum Command {
     HotButton(u8),
     /// Selects this page of the first hotbar, from 0 (0x4619cd, commands 75..84).
     HotbarPage(u8),
+    /// A plain `/who` (134, 0x49c800 with no words).
+    Who,
+    /// Invites the target, or accepts the group invitation that waits
+    /// (135: 0x49d3cc, or 0x49d7b6).
+    InviteFollow,
+    /// `/disband` (136, 0x49d8bd).
+    Disband,
+    /// `/camp` (137, 0x49dda6).
+    Camp,
+    /// Opens or closes the Actions window (163, `TOGGLE_MAINMENUWIN`:
+    /// 0x850c44 is the Actions window).
+    ActionsWindow,
+    /// `/rtarget`: targets whoever last sent a tell (166).
+    ReplyTarget,
+    /// `/stopcast` (217, the handler 0x46a75a).
+    StopCast,
     /// An unimplemented native command whose chords remain reserved.
     /// The index belongs to this generation's native table.
     Reserved(u16),
@@ -351,10 +367,10 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(131, false, 0x2e, 1),
     reserved(132, false, 0x18, 1),
     reserved(133, false, 0x32, 1),
-    reserved(134, false, 0x11, 1),
-    reserved(135, false, 0x17, 1),
-    reserved(136, false, 0x20, 1),
-    reserved(137, false, 0x2d, 1),
+    modified(Command::Who, ScanKey::ctrl(0x11)), // 134: Ctrl+W
+    modified(Command::InviteFollow, ScanKey::ctrl(0x17)), // 135: Ctrl+I
+    modified(Command::Disband, ScanKey::ctrl(0x20)), // 136: Ctrl+D
+    modified(Command::Camp, ScanKey::ctrl(0x2d)), // 137: Ctrl+X
     reserved(140, false, 0x0c, 2),
     reserved(141, false, 0x0d, 2),
     reserved(142, false, 0x4e, 0),
@@ -378,10 +394,10 @@ pub const TITANIUM: &[DefaultKey] = &[
     modified(Command::Hotbar, ScanKey::alt(0x23)),
     reserved(161, false, 0x12, 1),
     reserved(162, false, 0x31, 1),
-    reserved(163, false, 0x32, 4),
+    modified(Command::ActionsWindow, ScanKey::alt(0x32)), // 163: Alt+M
     reserved(164, false, 0x2f, 0),
     reserved(165, false, 0x17, 4),
-    reserved(166, false, 0x14, 1),
+    modified(Command::ReplyTarget, ScanKey::ctrl(0x14)), // 166: Ctrl+T
     modified(Command::Friends, ScanKey::alt(0x21)),
     modified(Command::PetInfo, ScanKey::alt(0x3b)),
     modified(Command::Selector, ScanKey::alt(0x11)),
@@ -424,7 +440,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(214, false, 0x19, 1),
     reserved(215, false, 0x10, 4),
     reserved(216, false, 0x19, 0),
-    reserved(217, false, 0x1f, 2),
+    modified(Command::StopCast, ScanKey::shift(0x1f)), // 217: Shift+S
     reserved(218, false, 0x2f, 1),
     reserved(219, false, 0x14, 2),
     reserved(224, false, 0x19, 2),

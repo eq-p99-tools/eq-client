@@ -144,6 +144,7 @@ pub(super) fn features(app: &mut App) {
         sharing::SharingPlugin,
         surname::SurnamePlugin,
         crate::targeted::TargetedPlugin,
+        crate::key_lines::KeyLinesPlugin,
     ));
     // The windows.
     app.add_plugins((
