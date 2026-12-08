@@ -905,6 +905,25 @@ pub(super) fn animate(
         } else {
             selected
         };
+        // A jump out of the standing crouch stands the player as it leaves
+        // the ground, and the program draws the jump clip that frame. Ours
+        // draws the sample's rise a frame or two after the stand, so the
+        // crouch holds until the rise shows rather than the stance flashing
+        // between the two (live look, 12-08).
+        let selected = if own
+            && character.clip.0 == "L08"
+            && selected.0 == STANDING_CLIP
+            && controls.as_deref().is_some_and(|controls| {
+                controls
+                    .vertical
+                    .airborne
+                    .as_ref()
+                    .is_some_and(|airborne| airborne.velocity() > 0.0)
+            }) {
+            character.clip
+        } else {
+            selected
+        };
         let selected = paced(
             selected,
             character.clip,

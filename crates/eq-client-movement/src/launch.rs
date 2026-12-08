@@ -80,13 +80,9 @@ pub(crate) fn launch(
     // 0x4aca7f), carrying about the take-off speed other clients' pickers
     // read (0x4868ee). Ours reaches the launch only with the first sample
     // after the press; launched at that sample's start, its end already
-    // carried a tenth of a second of gravity (live look, 12-08). A jump a
-    // finished crouch hands on leaves at the start, as before: the crouch
-    // held the body still and its clip runs on until the launch, so no
-    // stance is drawn between the two.
-    let handed_on = writes.controls.vertical.crouch == Some(Crouch::Over);
+    // carried a tenth of a second of gravity (live look, 12-08).
     let mut jump = crouch(reads, writes, before, swum, airborne)?;
-    let pressed = if handed_on { 0.0 } else { span };
+    let pressed = span;
     let InputWrites { controls, .. } = writes;
     let previous_airborne = controls.vertical.airborne.clone();
     let mut shore = shore(controls, before, physics);
