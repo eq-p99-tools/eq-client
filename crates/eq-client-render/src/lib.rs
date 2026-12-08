@@ -106,6 +106,7 @@ mod navmesh_prebuild;
 mod notices;
 mod online;
 mod options;
+mod output_file;
 mod purchases;
 mod real_clock;
 pub use options::initial_player_trade;

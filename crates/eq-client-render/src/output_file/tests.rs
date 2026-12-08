@@ -1,0 +1,121 @@
+use super::*;
+use std::collections::BTreeMap;
+
+fn words(_: u32, words: &str) -> String {
+    words.to_owned()
+}
+
+fn item(name: &str, id: u32, count: u32, bag_slots: Option<u8>) -> Held {
+    Held {
+        name: name.into(),
+        id,
+        count,
+        bag_slots,
+    }
+}
+
+#[test]
+fn the_words_go_by_the_programs_order_and_a_path_rides_along() {
+    assert_eq!(Asked::typed("/outputfile"), Some(Asked::Usage));
+    assert_eq!(
+        Asked::typed("/outputfile Inventory"),
+        Some(Asked::Write(Dump::Inventory, None))
+    );
+    assert_eq!(
+        Asked::typed("/outputfile spellbook C:\\dumps\\book.txt"),
+        Some(Asked::Write(
+            Dump::Spellbook,
+            Some("C:\\dumps\\book.txt".into())
+        ))
+    );
+    assert_eq!(
+        Asked::typed("/outputfile guildbank"),
+        Some(Asked::Write(Dump::GuildBank, None))
+    );
+    // An unknown word does nothing, a part of one too.
+    assert_eq!(Asked::typed("/outputfile inv"), Some(Asked::Nothing));
+    assert_eq!(Asked::typed("/outputfile spells"), Some(Asked::Nothing));
+    assert_eq!(Asked::typed("/output inventory"), None);
+    assert_eq!(Asked::typed("/who"), None);
+}
+
+#[test]
+fn a_relative_or_default_name_lands_in_the_game_folder() {
+    let folder = Path::new("eq");
+    assert_eq!(
+        destination(folder, None, "Name-Inventory.txt".into()),
+        folder.join("Name-Inventory.txt")
+    );
+    assert_eq!(
+        destination(folder, Some("mine.txt"), "Name-Inventory.txt".into()),
+        folder.join("mine.txt")
+    );
+}
+
+#[test]
+fn the_inventory_file_lists_every_slot_and_a_bags_slots_empty_ones_too() {
+    let mut items = BTreeMap::new();
+    items.insert(InventorySlot(0), item("Charm of Tests", 1001, 1, None));
+    items.insert(InventorySlot(22), item("Large Bag", 17005, 1, Some(4)));
+    // The bag's second slot holds a stack.
+    items.insert(InventorySlot(252), item("Bone Chips", 13073, 12, None));
+    items.insert(InventorySlot(2000), item("Backpack", 17001, 1, Some(2)));
+    let text = inventory_text(&|slot| items.get(&slot).cloned(), &words);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "Location\tName\tID\tCount\tSlots");
+    assert_eq!(lines[1], "Charm\tCharm of Tests\t1001\t1\t5");
+    assert_eq!(lines[2], "Ear\tEmpty\t0\t0\t0");
+    assert_eq!(lines[5], "Ear\tEmpty\t0\t0\t0");
+    assert_eq!(lines[22], "Ammo\tEmpty\t0\t0\t0");
+    assert_eq!(lines[23], "General1\tLarge Bag\t17005\t1\t4");
+    assert_eq!(lines[24], "General1-Slot1\tEmpty\t0\t0\t0");
+    assert_eq!(lines[25], "General1-Slot2\tBone Chips\t13073\t12\t5");
+    assert_eq!(lines[27], "General1-Slot4\tEmpty\t0\t0\t0");
+    assert_eq!(lines[28], "General2\tEmpty\t0\t0\t0");
+    assert_eq!(lines[34], "General8\tEmpty\t0\t0\t0");
+    assert_eq!(lines[35], "Held\tEmpty\t0\t0\t0");
+    assert_eq!(lines[36], "Bank1\tBackpack\t17001\t1\t2");
+    assert_eq!(lines[37], "Bank1-Slot1\tEmpty\t0\t0\t0");
+    assert_eq!(lines[39], "Bank2\tEmpty\t0\t0\t0");
+    assert_eq!(lines[53], "Bank16\tEmpty\t0\t0\t0");
+    assert_eq!(lines[54], "SharedBank1\tEmpty\t0\t0\t0");
+    assert_eq!(lines[55], "SharedBank2\tEmpty\t0\t0\t0");
+    assert_eq!(lines.len(), 56);
+    assert!(text.ends_with('\n'));
+}
+
+#[test]
+fn the_inventory_file_takes_the_installations_words_for_its_places() {
+    let installed = |id: u32, words: &str| match id {
+        5776 => "Charme".to_owned(),
+        3488 => "Sac1".to_owned(),
+        3496 => "Banque".to_owned(),
+        _ => words.to_owned(),
+    };
+    let text = inventory_text(&|_| None, &installed);
+    assert!(text.contains("\nCharme\tEmpty\t0\t0\t0\n"));
+    assert!(text.contains("\nSac1\tEmpty\t0\t0\t0\n"));
+    assert!(text.contains("\nBanque16\tEmpty\t0\t0\t0\n"));
+}
+
+#[test]
+fn the_spellbook_file_says_each_known_spells_level_for_the_class_in_book_order() {
+    let mut levels = [Some(255); 16];
+    levels[1] = Some(1); // Cleric
+    let spell = |id: u32| match id {
+        200 => Some((levels, "Minor Healing".to_owned())),
+        // A spell the cleric can't cast says the file's byte.
+        201 => Some(([Some(255); 16], "Flame Lick".to_owned())),
+        _ => None,
+    };
+    let slots = [Some(201), None, Some(200), Some(999), Some(10_000)];
+    assert_eq!(
+        spellbook_text(&slots, Some(2), &spell),
+        "255\tFlame Lick\n1\tMinor Healing\n"
+    );
+    // A class the file has no byte for reads the warrior's.
+    assert_eq!(
+        spellbook_text(&[Some(200)], Some(40), &spell),
+        "255\tMinor Healing\n"
+    );
+}

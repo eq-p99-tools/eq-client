@@ -336,6 +336,8 @@ pub(super) struct ChatState {
     pub(crate) motd_asked: Option<super::motd::Asked>,
     /// A `/fastdrop`, waiting for [`super::fastdrop::answers`].
     pub(crate) fastdrop_asked: Option<super::fastdrop::Asked>,
+    /// An `/outputfile`, waiting for [`super::output_file::answers`].
+    pub(crate) output_file_asked: Option<super::output_file::Asked>,
     /// A guild command typed, for [`super::guild::commands`] to run.
     pub(crate) guild_asked: Option<super::guild::Command>,
     /// A sharing command typed, for [`super::sharing::commands`] to run.
@@ -711,6 +713,7 @@ impl ChatState {
             disciplines,
             motd_asked,
             fastdrop_asked,
+            output_file_asked,
             assist_words,
             paced,
             shield_words,
@@ -781,8 +784,7 @@ impl ChatState {
         *loot_no_drop = None;
         emotes.clear();
         disciplines.clear();
-        *motd_asked = None;
-        *fastdrop_asked = None;
+        (*motd_asked, *fastdrop_asked, *output_file_asked) = (None, None, None);
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
@@ -2730,6 +2732,10 @@ pub(super) fn client_request_in_scope(
     }
     if super::motd::typed(input) {
         state.motd_asked = Some(super::motd::Asked);
+        return Some(Ok(()));
+    }
+    if let Some(asked) = super::output_file::Asked::typed(input) {
+        state.output_file_asked = Some(asked);
         return Some(Ok(()));
     }
     if let Some(asked) = super::whereabouts::Asked::typed(input) {

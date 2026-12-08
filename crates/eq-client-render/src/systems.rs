@@ -146,6 +146,7 @@ pub(super) fn features(app: &mut App) {
         crate::targeted::TargetedPlugin,
         crate::key_lines::KeyLinesPlugin,
     ));
+    app.add_plugins(crate::output_file::OutputFilePlugin);
     // The windows.
     app.add_plugins((
         crate::combat_abilities::CombatAbilitiesPlugin,
