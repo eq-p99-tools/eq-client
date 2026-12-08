@@ -959,6 +959,54 @@ fn ordinary_social_slash_commands_use_the_admissions_capabilities() {
 }
 
 #[test]
+fn sheathe_and_aggressive_toggle_the_stance_when_the_server_takes_them() {
+    use super::super::online::{OnlineState, testing};
+    use eq_client_core::Capability;
+    use eq_network_game::appearance::Stance;
+
+    let mut online = OnlineState::new(true);
+    let (queue, received) = std::sync::mpsc::sync_channel(1);
+    let outbox = crate::outbox::Outbox::new(Some(queue));
+    let qol = Settings::default();
+    let admit = |online: &mut OnlineState, session_id, capabilities| {
+        testing::news(
+            online,
+            [eq_client_core::WorldEvent::Entered {
+                capabilities,
+                choices: Vec::new(),
+                session_id,
+                zone: "qeytoqrg".into(),
+                player: Box::new(testing::player(7)),
+                far_clip: None,
+                spell_landing_flag: None,
+                zone_id: 0,
+            }],
+        );
+        testing::connect(online, true);
+    };
+    admit(&mut online, 4, Vec::new());
+    for line in ["/sheathe", "/aggressive"] {
+        assert!(submit_game_command(line, &mut online, &outbox, &qol).is_err());
+        assert!(received.try_recv().is_err());
+    }
+
+    admit(&mut online, 5, vec![Capability::WeaponStances]);
+    for (line, stance) in [
+        ("/sheathe", Stance::Sheathed),
+        ("/AGGRESSIVE", Stance::Aggressive),
+    ] {
+        submit_game_command(line, &mut online, &outbox, &qol).unwrap();
+        let ClientCommand::Social(Stamped { stamp, command }) = received.try_recv().unwrap() else {
+            panic!("expected a social command for {line}");
+        };
+        assert_eq!(
+            (stamp.session_id, command),
+            (5, SocialCommand::ToggleStance { stance })
+        );
+    }
+}
+
+#[test]
 fn typed_departure_detaches_the_admission_before_login_input_or_exit() {
     use crate::login::{
         FrontEnd, Screen, Session,
