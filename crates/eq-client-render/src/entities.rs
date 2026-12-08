@@ -142,6 +142,14 @@ impl RemoteEntity {
     pub(super) const fn feet(&self) -> Option<f32> {
         self.feet
     }
+
+    /// Its vertical speed as this client carries it between reports, in
+    /// units a 50 ms step, upward positive: the report's speed less the
+    /// gravity taken off since, 0 once it stands on a floor. None until
+    /// its soles are carried from a floor ([`eq_client_core::DrawnSoles`]).
+    pub(super) fn carried_vertical(&self) -> Option<f32> {
+        self.soles.and_then(|soles| soles.fall)
+    }
 }
 
 /// A model read in the background, and why its Luclin look could not be

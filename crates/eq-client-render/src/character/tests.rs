@@ -582,10 +582,9 @@ fn boat_reports(
     (first, carriers.latest(id).unwrap().sample())
 }
 
-#[test]
-fn another_spawn_moves_by_its_report_not_by_where_it_is_drawn() {
-    use super::Reported::{Airborne, Moving, Still};
-    let report = |velocity: [f32; 3], forward: f32| eq_client_core::SpawnState {
+/// Another spawn's report with `velocity` and `forward` input.
+fn report(velocity: [f32; 3], forward: f32) -> eq_client_core::SpawnState {
+    eq_client_core::SpawnState {
         body_type: None,
         spawn_id: 9,
         race: 1,
@@ -607,7 +606,14 @@ fn another_spawn_moves_by_its_report_not_by_where_it_is_drawn() {
         hp_percent: None,
         posture: None,
         name_parts: eq_client_core::names::NameParts::default(),
-    };
+    }
+}
+
+#[test]
+fn another_spawn_moves_by_its_report_not_by_where_it_is_drawn() {
+    use super::Reported::{Airborne, Moving, Still};
+    use super::reported;
+    let reported = |state: &eq_client_core::SpawnState| reported(state, None);
     // A rider standing on a moving ferry reports no motion of its own.
     assert_eq!(reported(&report([0.0; 3], 0.0)), Still);
     // Servers that send no deltas move their spawns on the input alone.
@@ -617,13 +623,23 @@ fn another_spawn_moves_by_its_report_not_by_where_it_is_drawn() {
     assert_eq!(reported(&report([1.5, 1.5, 0.0], 0.0)), Moving);
     assert_eq!(reported(&report([1.4, 1.4, 0.0], 0.0)), Still);
     assert_eq!(reported(&report([1.4, 0.0, 1.5], 0.0)), Moving);
-    // Straight up or down (under 0.001 a tick across): the rise, and
-    // the fall past 2.25 a tick, 45 units a second, down (R49-27 (b)).
+    // Still across (under 0.001 a tick): the standing jump at half the
+    // strength, 0.675 a tick or 13.5 units a second, and the fall past
+    // 2.25 a tick, 45 a second, down; idle in between.
     assert_eq!(reported(&report([0.0, 0.0, 1.9], 0.0)), Still);
-    assert_eq!(reported(&report([0.0, 0.01, 30.0], 0.0)), Airborne("L04"));
-    assert_eq!(reported(&report([0.0, 0.0, -44.0], 0.0)), Airborne("L04"));
+    assert_eq!(reported(&report([0.0, 0.0, 13.0], 0.0)), Still);
+    assert_eq!(reported(&report([0.0, 0.0, 13.5], 0.0)), Airborne("L04"));
+    assert_eq!(reported(&report([0.0, 0.0001, 30.0], 0.0)), Airborne("L04"));
+    assert_eq!(reported(&report([0.0, 0.0, -44.0], 0.0)), Still);
     assert_eq!(reported(&report([0.0, 0.0, -46.0], 0.0)), Airborne("L05"));
+    // Moving across: the running jump at the full strength, 1.35 a tick or
+    // 27 a second, and the fall past 3.2 a tick, 64 a second, down; the
+    // walk or the run in between.
     assert_eq!(reported(&report([0.03, 0.0, -46.0], 0.0)), Moving);
+    assert_eq!(reported(&report([0.03, 0.0, -65.0], 0.0)), Airborne("L05"));
+    assert_eq!(reported(&report([29.0, 0.0, 26.0], 0.0)), Moving);
+    assert_eq!(reported(&report([29.0, 0.0, 27.0], 0.0)), Airborne("L03"));
+    assert_eq!(reported(&report([0.0, 0.0, 27.0], 0.7)), Airborne("L03"));
     let race_49 = eq_client_core::SpawnState {
         race: 0x31,
         ..report([0.0, 0.0, 30.0], 0.0)
@@ -1234,4 +1250,27 @@ fn the_players_model_carries_its_scale_under_an_unscaled_root() {
     // Its name rides over the scaled model's top.
     let top = |root: Entity| world.get::<super::super::names::Overhead>(root).unwrap().0;
     assert!(top(root) - (-feet) > (top(plain) - (-feet)) * 1.19);
+}
+
+#[test]
+fn another_spawns_jump_clip_follows_the_speed_carried_since_its_report() {
+    use super::Reported::{Airborne, Moving, Still};
+    // A standing jump reported at take-off, 2.2275 a tick: the carried
+    // speed, not the report's, decides as gravity takes it off.
+    let standing = report([0.0, 0.0, 2.2275 * 20.0], 0.0);
+    assert_eq!(super::reported(&standing, Some(2.2275)), Airborne("L04"));
+    assert_eq!(super::reported(&standing, Some(0.7)), Airborne("L04"));
+    assert_eq!(super::reported(&standing, Some(0.6)), Still);
+    assert_eq!(super::reported(&standing, Some(-2.3)), Airborne("L05"));
+    // Landed: stood on the floor, whatever the report said.
+    assert_eq!(super::reported(&standing, Some(0.0)), Still);
+    // A running jump: the running jump clip just after take-off, then the
+    // run, then the fall once it drops fast enough.
+    let running = report([29.0, 0.0, 2.2275 * 20.0], 0.7);
+    assert_eq!(super::reported(&running, Some(2.2275)), Airborne("L03"));
+    assert_eq!(super::reported(&running, Some(1.3)), Moving);
+    assert_eq!(super::reported(&running, Some(-3.0)), Moving);
+    assert_eq!(super::reported(&running, Some(-3.3)), Airborne("L05"));
+    // A speed that is not a number leaves the report's.
+    assert_eq!(super::reported(&standing, Some(f32::NAN)), Airborne("L04"));
 }

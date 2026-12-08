@@ -2179,6 +2179,88 @@ fn other_bodies_climb_the_same_reach_over_their_own_origin() {
 }
 
 #[test]
+fn a_jump_leaves_the_ground_in_the_slice_its_press_came() {
+    use eq_client_core::movement::{AirborneController, CollisionWorld};
+    let world = CollisionWorld::new([
+        [[-20.0, 0.0, -20.0], [20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+        [[-20.0, 0.0, -20.0], [-20.0, 0.0, 20.0], [20.0, 0.0, 20.0]],
+    ])
+    .unwrap();
+    let titanium = climbing(
+        physics(InstalledClient::Titanium, None),
+        InstalledClient::Titanium,
+        &HUMAN,
+    );
+    // A running jump pressed at the end of a long sample walks the span
+    // before the press and reports about the take-off speed, over the
+    // running jump's 1.35 a tick, so other clients' pickers play it.
+    let mut late = AirborneController::default();
+    let feet = super::fall_step_pressed(
+        &mut late,
+        &world,
+        titanium,
+        None,
+        Vec3::ZERO,
+        Vec3::X * 7.0,
+        0.25,
+        6.0,
+        Some(0.24),
+        false,
+        None,
+    );
+    assert!(feet.x > 6.9 && feet.y < 2.5, "{feet:?}");
+    assert!(
+        late.velocity() >= eq_client_assets::falls::JUMP_STRENGTH,
+        "{}",
+        late.velocity()
+    );
+    // Launched from the sample's start, it reports the speed after the
+    // whole span, under the running jump's: the old dating.
+    let mut early = AirborneController::default();
+    super::fall_step(
+        &mut early,
+        &world,
+        titanium,
+        None,
+        Vec3::ZERO,
+        Vec3::X * 7.0,
+        0.25,
+        6.0,
+        true,
+    );
+    assert!(early.velocity() < late.velocity());
+    // A press at the start is the plain jump.
+    let mut pressed = AirborneController::default();
+    let mut plain = AirborneController::default();
+    let from_press = super::fall_step_pressed(
+        &mut pressed,
+        &world,
+        titanium,
+        None,
+        Vec3::ZERO,
+        Vec3::X,
+        0.15,
+        6.0,
+        Some(0.0),
+        false,
+        None,
+    );
+    let from_start = super::fall_step(
+        &mut plain,
+        &world,
+        titanium,
+        None,
+        Vec3::ZERO,
+        Vec3::X,
+        0.15,
+        6.0,
+        true,
+    );
+    assert_eq!(from_press, from_start);
+    assert_eq!(pressed.velocity().to_bits(), plain.velocity().to_bits());
+}
+
+#[test]
 fn a_titanium_jump_rises_at_its_own_speed_within_the_guards_allowance() {
     use eq_client_core::movement::{AirborneController, CollisionWorld, MAX_GROUNDED_STEP};
     let world = CollisionWorld::new([

@@ -22,6 +22,9 @@ pub(crate) struct Launched {
     pub speed: f32,
     /// The sample starts a jump.
     pub jump: bool,
+    /// How far into the sample's span the jump leaves the ground, in
+    /// seconds ([`crate::fall_step_pressed`]).
+    pub pressed: f32,
     /// The shoreline's plan for the sample, where it has one.
     pub shore: Option<shoreline::Proposal>,
     /// The fall or jump under way before this sample.
@@ -71,7 +74,15 @@ pub(crate) fn launch(
     } = *before.aimed;
     let Swum { wet_travel, .. } = *swum;
     let mut delta = wet_travel.unwrap_or(direction * speed * span);
+    // A jump leaves the ground at the end of the sample that takes it, so
+    // the sample reports the take-off: the program launches on the frame
+    // it takes the press and its update goes the next (0x4ac9f3..0x4acb3d,
+    // 0x4aca7f), carrying about the take-off speed other clients' pickers
+    // read (0x4868ee). Ours reaches the launch only with the first sample
+    // after the press; launched at that sample's start, its end already
+    // carried a tenth of a second of gravity (live look, 12-08).
     let mut jump = crouch(reads, writes, before, swum, airborne)?;
+    let pressed = span;
     let InputWrites { controls, .. } = writes;
     let previous_airborne = controls.vertical.airborne.clone();
     let mut shore = shore(controls, before, physics);
@@ -105,6 +116,7 @@ pub(crate) fn launch(
         direction,
         speed,
         jump,
+        pressed,
         shore,
         previous_airborne,
         jump_posture,

@@ -4,7 +4,8 @@
 use super::enter::Entered;
 use super::ready::Ready;
 use super::{
-    Duration, Held, InputReads, InputWrites, LiquidBasis, START_CYCLE_DURATION, melee, report_fall,
+    Duration, Held, InputReads, InputWrites, JUMP_CYCLE_DURATION, LiquidBasis,
+    START_CYCLE_DURATION, melee, report_fall,
 };
 
 /// Runs the sample gates in the order the system always had them: a sample
@@ -39,7 +40,16 @@ pub(crate) fn gate(
         return None;
     }
     let elapsed = now.duration_since(controls.sample.last_accepted);
-    if elapsed < START_CYCLE_DURATION {
+    // A jump goes as soon as the session takes a sample, a program step
+    // after the last, not at the next ordinary sample: the program launches
+    // on the frame it takes the press and its update is due at once
+    // (0x4ac9f3..0x4acb3d, 0x4aca7f).
+    let least = if controls.vertical.jump.is_some() {
+        JUMP_CYCLE_DURATION
+    } else {
+        START_CYCLE_DURATION
+    };
+    if elapsed < least {
         if trace_melee {
             melee::held("sample_gate");
         }

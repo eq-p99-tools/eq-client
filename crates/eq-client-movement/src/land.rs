@@ -14,7 +14,7 @@ use super::wet::Swum;
 use super::{
     AirborneController, Before, ClientCommand, Controls, DiagonalIntent, GroundedDiagonal, Held,
     InputReads, InputWrites, JumpPosture, MotionInput, MovementMode, PostureCommand,
-    SurfaceRollback, Vec3, arc, fall_step_observed, fall_step_with_water, frame, headroom,
+    SurfaceRollback, Vec3, arc, fall_step_pressed, fall_step_with_water, frame, headroom,
     jump_endurance, pose, shoreline, stop_at_zone_line, trace, world_position,
 };
 use eq_client_core::movement::SurfacePlan;
@@ -304,7 +304,7 @@ fn choose(
                 // Consume only this frame's grounded launch. Its arc may
                 // hit a ceiling immediately and have no upward speed left.
                 let _ = airborne.take_jump();
-                let landing = fall_step_observed(
+                let landing = fall_step_pressed(
                     airborne,
                     world,
                     physics,
@@ -313,7 +313,7 @@ fn choose(
                     delta,
                     span,
                     body.height,
-                    jump,
+                    jump.then_some(launched.pressed),
                     water_enabled,
                     Some(&mut poses),
                 );
