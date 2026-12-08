@@ -34,6 +34,8 @@ use eq_client_core::{
 /// are answered, its buttons act, and its frame and list are kept.
 pub(crate) struct TrackingPlugin;
 
+pub(crate) mod skin;
+
 impl Plugin for TrackingPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
@@ -153,7 +155,7 @@ pub(crate) fn answer_option(
         TrackOption::Filter(word) => {
             let colour = FILTER_COLOURS.iter().find_map(|(_, bit, line, own)| {
                 let said = messages.argument_free(*line).unwrap_or(own);
-                said.eq_ignore_ascii_case(&word)
+                (said.eq_ignore_ascii_case(&word) || skin::filter_word(&word) == Some(*bit))
                     .then(|| (*bit, said.to_owned()))
             });
             // A word for no colour: the program's answer is unread [I], so

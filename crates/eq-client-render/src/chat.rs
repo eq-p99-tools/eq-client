@@ -35,6 +35,7 @@ mod groups;
 #[cfg(test)]
 mod input_tests;
 pub(super) mod links;
+pub(crate) mod loot_links;
 mod palette;
 mod paste;
 mod recall;

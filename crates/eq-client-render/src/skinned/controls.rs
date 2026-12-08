@@ -583,6 +583,8 @@ pub(crate) fn show_amount(
 pub(crate) enum Choosing {
     /// Which keys the Keyboard page lists.
     KeyFilter,
+    /// A sort or player-list choice in the Tracking window.
+    Track(crate::tracking::skin::Select),
     /// Stock dropdown whose selected index is stored in the character options.
     OptionLevel(Level),
     ItemDropping,
@@ -635,9 +637,21 @@ impl DropDown {
     }
 }
 
+type ChoiceInput<'w> = (
+    ResMut<'w, KeyFilter>,
+    Option<ResMut<'w, crate::chat::ChatState>>,
+    Option<Res<'w, crate::hud::messages::Messages>>,
+);
+
 /// What a drop-down chooses, if the client keeps a choice for it.
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
     match (owner, id) {
+        (WindowId::Tracking, Some("TRW_TrackPlayersCombobox")) => {
+            Some(Choosing::Track(crate::tracking::skin::Select::Players))
+        }
+        (WindowId::Tracking, Some("TRW_TrackSortCombobox")) => {
+            Some(Choosing::Track(crate::tracking::skin::Select::Sort))
+        }
         (WindowId::Options, Some("OGP_ItemDroppingCombobox")) => Some(Choosing::ItemDropping),
         (WindowId::Options, Some("OGP_FontSelector")) => Some(Choosing::Font),
         (WindowId::Options, Some("ODP_SkyCombobox")) => Some(Choosing::Display(DisplayChoice::Sky)),
@@ -690,7 +704,7 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
 fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
     match choosing {
         Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
-        Choosing::FilterMode(_) | Choosing::Font => Vec::new(),
+        Choosing::FilterMode(_) | Choosing::Font | Choosing::Track(_) => Vec::new(),
         Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
             combobox.choices.clone()
         }
@@ -728,6 +742,12 @@ pub(super) fn combobox(
         area.height,
     ));
     if let Some(choosing) = choosing {
+        if let Some(id) = &combobox.id {
+            node.insert(super::SkinId {
+                window: owner,
+                id: id.clone(),
+            });
+        }
         node.insert((
             Button,
             DropDown {
@@ -808,7 +828,7 @@ pub(crate) fn drop_downs(
     mut drop_downs: Query<(Entity, Ref<Interaction>, &mut DropDown, &ComputedNode)>,
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
     (mut options, selected, online): super::option_lists::ChoiceData,
-    mut filter: ResMut<KeyFilter>,
+    (mut filter, mut chat, messages): ChoiceInput,
     (mut reports, mut fonts): (
         ResMut<crate::report_windows::ReportWindows>,
         Option<ResMut<theme::FontChoice>>,
@@ -820,20 +840,12 @@ pub(crate) fn drop_downs(
         }
         match choice.choosing {
             Choosing::FilterMode(category) => {
-                if let (Some(o), Some(selected), Some(online)) = (
+                select_filter(
                     options.as_deref_mut(),
-                    selected.as_deref(),
-                    online.as_deref(),
-                ) {
-                    let c = category.unwrap_or(selected.filter);
-                    if let Some(mode) = c
-                        .modes(online.world().generation())
-                        .into_iter()
-                        .find(|m| super::filters::matches_mode(*m, &choice.choice))
-                    {
-                        o.options.chat_filters.set(c, mode);
-                    }
-                }
+                    selected.as_deref().zip(online.as_deref()),
+                    category,
+                    &choice.choice,
+                );
             }
             Choosing::ItemDropping => {
                 use eq_client_core::options::NoSafeDrop;
@@ -867,6 +879,15 @@ pub(crate) fn drop_downs(
                     options.options.player_trade = *policy;
                 }
             }
+            Choosing::Track(select) => {
+                if online
+                    .as_deref()
+                    .is_some_and(|o| select.available(o.world()))
+                    && let Some(chat) = chat.as_deref_mut()
+                {
+                    chat.track_option = select.action(choice.index, messages.as_deref());
+                }
+            }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
             Choosing::BugType => reports.bug.category = choice.index,
             Choosing::Display(kind) => {
@@ -894,25 +915,68 @@ pub(crate) fn drop_downs(
         if !interaction.is_changed() || *interaction != Interaction::Pressed {
             continue;
         }
-        if let Some(list) = drop_down.open.take() {
-            commands.entity(list).despawn();
-            continue;
-        }
-        let Some(chosen) = choices_for_open(
-            &mut drop_down,
-            selected.as_deref().zip(online.as_deref()),
-            fonts.as_deref(),
-        ) else {
-            continue;
-        };
-        let list = open_choices(
+        toggle_choices(
             &mut commands,
             &mut art,
             entity,
-            (&drop_down, chosen),
-            (node.size() * node.inverse_scale_factor()).into(),
+            (&mut drop_down, node),
+            (selected.as_deref(), online.as_deref()),
+            (fonts.as_deref(), messages.as_deref()),
         );
-        drop_down.open = Some(list);
+    }
+}
+
+fn toggle_choices(
+    commands: &mut Commands,
+    art: &mut crate::sheets::Art,
+    entity: Entity,
+    (drop_down, node): (&mut DropDown, &ComputedNode),
+    (selected, online): (
+        Option<&super::option_lists::Selection>,
+        Option<&crate::online::OnlineState>,
+    ),
+    (fonts, messages): (
+        Option<&theme::FontChoice>,
+        Option<&crate::hud::messages::Messages>,
+    ),
+) {
+    if let Some(list) = drop_down.open.take() {
+        commands.entity(list).despawn();
+        return;
+    }
+    if let Choosing::Track(select) = drop_down.choosing {
+        if !online.is_some_and(|o| select.available(o.world())) {
+            return;
+        }
+        drop_down.choices = select.choices(messages);
+    }
+    let Some(chosen) = choices_for_open(drop_down, selected.zip(online), fonts) else {
+        return;
+    };
+    drop_down.open = Some(open_choices(
+        commands,
+        art,
+        entity,
+        (drop_down, chosen),
+        (node.size() * node.inverse_scale_factor()).into(),
+    ));
+}
+
+fn select_filter(
+    options: Option<&mut OptionsState>,
+    source: Option<(&super::option_lists::Selection, &crate::online::OnlineState)>,
+    category: Option<eq_client_core::filters::FilterCategory>,
+    choice: &str,
+) {
+    if let (Some(options), Some((selected, online))) = (options, source) {
+        let category = category.unwrap_or(selected.filter);
+        if let Some(mode) = category
+            .modes(online.world().generation())
+            .into_iter()
+            .find(|m| super::filters::matches_mode(*m, choice))
+        {
+            options.options.chat_filters.set(category, mode);
+        }
     }
 }
 
@@ -1071,7 +1135,10 @@ pub(crate) fn light_choices(
 /// choice, "All", until one is made.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show_choices(
-    density: Option<Res<crate::local_settings::ParticleDensity>>,
+    (density, messages): (
+        Option<Res<crate::local_settings::ParticleDensity>>,
+        Option<Res<crate::hud::messages::Messages>>,
+    ),
     (options, selected): (
         Option<Res<OptionsState>>,
         Option<Res<super::option_lists::Selection>>,
@@ -1124,6 +1191,10 @@ pub(crate) fn show_choices(
                 };
                 drop_down.choices.get(n).cloned()
             }),
+            Choosing::Track(select) => select.selected(
+                crate::tracking::Choices::of(options.as_deref()),
+                messages.as_deref(),
+            ),
             Choosing::KeyFilter => filter
                 .0
                 .clone()

@@ -303,7 +303,7 @@ pub(super) fn schedule(app: &mut App) {
         Update,
         (
             options::tell_choices,
-            (items::input, chat::links::input).chain(),
+            (items::input, chat::links::input, chat::loot_links::click).chain(),
             (inventory::input, inventory::destruction::input).chain(),
             inventory::colors::input,
             (

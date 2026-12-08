@@ -1216,11 +1216,14 @@ fn the_loot_windows_done_ends_the_loot_and_its_places_are_the_corpses_slots() {
         does("DoneButton", WindowId::Loot),
         Some(Does::Trades(Action::EndLoot))
     ));
-    // Link all, and the Loot all Velious keeps without a place, are not
-    // in this client.
+    assert!(matches!(
+        does("IW_AltAdvBtn", WindowId::Inventory),
+        Some(Does::Toggles(WindowId::AlternateAdvancement))
+    ));
+    // Link All edits chat. The unused Velious Loot All stub is a separate control.
     assert!(matches!(
         does("BroadcastButton", WindowId::Loot),
-        Some(Does::Nothing)
+        Some(Does::LinkLoot)
     ));
     assert!(matches!(
         does("LootAllButton", WindowId::Loot),
@@ -1243,7 +1246,7 @@ fn the_loot_windows_done_ends_the_loot_and_its_places_are_the_corpses_slots() {
     ));
     assert!(matches!(
         does("TRW_FilterRedButton", WindowId::Tracking),
-        Some(Does::Nothing)
+        Some(Does::Slash("/trackfilter R"))
     ));
 }
 
