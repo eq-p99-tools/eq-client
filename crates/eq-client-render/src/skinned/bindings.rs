@@ -236,8 +236,12 @@ fn closing_button(id: &str, owner: WindowId) -> Option<Does> {
 /// The inventory's Destroy, and the bug report and feedback windows'
 /// buttons.
 fn window_button(id: &str, owner: WindowId) -> Option<Does> {
-    if owner == WindowId::Inventory && id == "IW_Destroy" {
-        return Some(Does::Destroys);
+    if owner == WindowId::Inventory {
+        match id {
+            "IW_Destroy" => return Some(Does::Destroys),
+            "IW_AltAdvBtn" => return Some(Does::Toggles(WindowId::AlternateAdvancement)),
+            _ => {}
+        }
     }
     if owner == WindowId::Friends {
         return crate::contacts::window::Action::named(id).map(Does::Contact);
@@ -331,9 +335,6 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     }
     Some(match id {
         "CSPW_SpellBook" => Does::Toggles(WindowId::Spellbook),
-        "IW_AltAdvBtn" if owner == WindowId::Inventory => {
-            Does::Toggles(WindowId::AlternateAdvancement)
-        }
         "IW_Skills" => Does::Toggles(WindowId::Skills),
         "GVW_Give_Button" | "TRDW_Trade_Button" => Does::Gives,
         "ACP_MeleeAttackButton" => Does::Bound(Binding::Attack),

@@ -84,7 +84,7 @@ mod tests {
             (31, "Outside", Some(4)),
         ] {
             let mut item = template.clone();
-            item.name = name.into();
+            item.details.name = name.into();
             item.rules.titanium_link_hash = hash;
             testing::news(
                 &mut online,
