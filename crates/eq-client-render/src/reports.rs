@@ -62,6 +62,12 @@ pub(crate) enum Asked {
     Bug(String),
     /// Feedback, with its words.
     Feedback(String),
+    /// `/viewpetition`. Titanium's program (0x470c6a) shows a GM the
+    /// petition queue window and sends anyone else's name; this client has
+    /// no queue window, so it sends for a GM too (a departure).
+    ViewPetition,
+    /// `/deletepetition` (0x470ce3), as `/viewpetition` is.
+    DeletePetition,
 }
 
 impl Asked {
@@ -77,6 +83,8 @@ impl Asked {
             "guidehelp" => Some(Self::GuideHelp(words)),
             "bugreport" => Some(Self::Bug(words)),
             "feedback" => Some(Self::Feedback(words)),
+            "viewpetition" => Some(Self::ViewPetition),
+            "deletepetition" => Some(Self::DeletePetition),
             _ => None,
         }
     }
@@ -87,6 +95,8 @@ impl Asked {
             Self::GuideHelp(_) => "guidehelp",
             Self::Bug(_) => "bugreport",
             Self::Feedback(_) => "feedback",
+            Self::ViewPetition => "viewpetition",
+            Self::DeletePetition => "deletepetition",
         }
     }
 
@@ -95,6 +105,7 @@ impl Asked {
             Self::Petition(_) | Self::GuideHelp(_) => Capability::Petitioning,
             Self::Bug(_) => Capability::ReportingBugs,
             Self::Feedback(_) => Capability::SendingFeedback,
+            Self::ViewPetition | Self::DeletePetition => Capability::PetitionQueue,
         }
     }
 
@@ -104,6 +115,7 @@ impl Asked {
             | Self::GuideHelp(words)
             | Self::Bug(words)
             | Self::Feedback(words) => words,
+            Self::ViewPetition | Self::DeletePetition => "",
         }
     }
 }
@@ -223,6 +235,11 @@ pub(crate) fn answer(
     world: &ClientWorld,
     stamp: crate::outbox::Stamp,
 ) -> Result<Answer, String> {
+    // The queue words take no text and print nothing.
+    if matches!(asked, Asked::ViewPetition | Asked::DeletePetition) {
+        offered(asked, world)?;
+        return Ok(Answer::Send(Box::new(command(asked, world, stamp)), None));
+    }
     let program = reads_r49_23(world.generation());
     if matches!(asked, Asked::GuideHelp(_)) && !program {
         return Err("This client does not take /guidehelp that way yet.".to_owned());
@@ -233,7 +250,10 @@ pub(crate) fn answer(
         let report = match asked {
             Asked::Bug(_) => Some(super::report_windows::Report::Bug),
             Asked::Feedback(_) => Some(super::report_windows::Report::Feedback),
-            Asked::Petition(_) | Asked::GuideHelp(_) => None,
+            Asked::Petition(_)
+            | Asked::GuideHelp(_)
+            | Asked::ViewPetition
+            | Asked::DeletePetition => None,
         };
         if let Some(report) = report {
             offered(asked, world)?;
@@ -270,7 +290,7 @@ pub(crate) fn answer(
                 "Use /guidehelp with what to say.",
             )),
             Asked::Bug(_) => Answer::Say(bug_empty()),
-            Asked::Feedback(_) => Answer::Nothing,
+            Asked::Feedback(_) | Asked::ViewPetition | Asked::DeletePetition => Answer::Nothing,
         });
     }
     offered(asked, world)?;
@@ -285,7 +305,7 @@ fn echo(asked: &Asked) -> Option<ReportLine> {
         // The echo's colour is inferred to match the petition's.
         Asked::GuideHelp(_) => (GUIDE_SENT, 0, "Your request for a guide was sent."),
         Asked::Bug(_) => return Some(bug_sent()),
-        Asked::Feedback(_) => return None,
+        Asked::Feedback(_) | Asked::ViewPetition | Asked::DeletePetition => return None,
     };
     let mut line = ReportLine::new(id, colour, fallback);
     if matches!(asked, Asked::Petition(_) | Asked::GuideHelp(_)) {
@@ -312,6 +332,8 @@ fn command(asked: &Asked, world: &ClientWorld, stamp: crate::outbox::Stamp) -> C
                 text: words.clone(),
             }))
         }
+        Asked::ViewPetition => ClientCommand::Report(stamp.on(ReportCommand::ViewPetition)),
+        Asked::DeletePetition => ClientCommand::Report(stamp.on(ReportCommand::DeletePetition)),
         Asked::Feedback(words) => ClientCommand::Report(stamp.on(ReportCommand::Feedback {
             text: words.clone(),
             place: place(world),
@@ -413,6 +435,39 @@ mod tests {
         let outbox = crate::outbox::Outbox::new(Some(sender));
         let stamp = outbox.stamp(online.world()).unwrap();
         (online, stamp)
+    }
+
+    #[test]
+    fn the_petition_queue_words_send_without_a_line_where_the_server_takes_them() {
+        assert_eq!(Asked::typed("/viewpetition"), Some(Asked::ViewPetition));
+        assert_eq!(
+            Asked::typed("/DeletePetition please"),
+            Some(Asked::DeletePetition)
+        );
+        let (mut online, stamp) = admitted();
+        for (asked, expected) in [
+            (Asked::ViewPetition, ReportCommand::ViewPetition),
+            (Asked::DeletePetition, ReportCommand::DeletePetition),
+        ] {
+            let Ok(Answer::Send(command, echo)) = answer(&asked, online.world(), stamp) else {
+                panic!("expected {asked:?} to send");
+            };
+            assert!(echo.is_none());
+            assert!(
+                matches!(*command, ClientCommand::Report(Stamped { ref command, .. }) if *command == expected)
+            );
+        }
+        crate::online::testing::enter_with(
+            &mut online,
+            2,
+            crate::online::testing::player(1),
+            None,
+            vec![Capability::Petitioning],
+        );
+        assert_eq!(
+            answer(&Asked::ViewPetition, online.world(), stamp),
+            Err("This client does not take /viewpetition that way yet.".to_owned())
+        );
     }
 
     #[test]

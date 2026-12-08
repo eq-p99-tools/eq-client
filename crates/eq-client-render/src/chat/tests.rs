@@ -959,7 +959,7 @@ fn ordinary_social_slash_commands_use_the_admissions_capabilities() {
 }
 
 #[test]
-fn sheathe_and_aggressive_toggle_the_stance_when_the_server_takes_them() {
+fn sheathe_aggressive_and_rewind_go_only_where_the_server_takes_them() {
     use super::super::online::{OnlineState, testing};
     use eq_client_core::Capability;
     use eq_network_game::appearance::Stance;
@@ -990,7 +990,19 @@ fn sheathe_and_aggressive_toggle_the_stance_when_the_server_takes_them() {
         assert!(received.try_recv().is_err());
     }
 
-    admit(&mut online, 5, vec![Capability::WeaponStances]);
+    assert!(submit_game_command("/rewind", &mut online, &outbox, &qol).is_err());
+    assert!(received.try_recv().is_err());
+
+    admit(
+        &mut online,
+        5,
+        vec![Capability::WeaponStances, Capability::Rewinding],
+    );
+    submit_game_command("/rewind", &mut online, &outbox, &qol).unwrap();
+    let ClientCommand::Social(Stamped { stamp, command }) = received.try_recv().unwrap() else {
+        panic!("expected /rewind's social command");
+    };
+    assert_eq!((stamp.session_id, command), (5, SocialCommand::Rewind));
     for (line, stance) in [
         ("/sheathe", Stance::Sheathed),
         ("/AGGRESSIVE", Stance::Aggressive),

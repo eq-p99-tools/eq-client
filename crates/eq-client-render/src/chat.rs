@@ -3034,6 +3034,11 @@ fn social_commands(
                 )]
             })
         }
+        // Titanium's `/rewind` (0x469609) sends an empty message and prints
+        // nothing; the server answers and moves the player.
+        "rewind" if online.world().can(Capability::Rewinding) => {
+            stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(SocialCommand::Rewind))])
+        }
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {

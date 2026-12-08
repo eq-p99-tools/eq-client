@@ -80,6 +80,12 @@ mod lines {
     pub(super) const NOT_LEADER: u32 = 0x2fe5;
     /// The lead handed on.
     pub(super) const LEADER_SENT: u32 = 0x2fe6;
+    /// War declared, by the leader: the other leader and the days.
+    pub(super) const WAR_SENT: u32 = 0x2ff4;
+    /// Peace offered, by the leader: the other leader.
+    pub(super) const PEACE_SENT: u32 = 0x2ff5;
+    /// Peace asked for by anyone but the leader; nothing goes.
+    pub(super) const PEACE_NOT_LEADER: u32 = 0x2ff6;
 }
 
 /// The invitation the dialog asks about, since when, and its words.
@@ -267,6 +273,10 @@ pub(crate) enum Command {
     Leader(String),
     /// `/getguildmotd`.
     GetMotd,
+    /// `/guildwar [Name] [days]`.
+    War(String),
+    /// `/guildpeace [Name]`.
+    Peace(String),
 }
 
 impl Command {
@@ -288,6 +298,10 @@ impl Command {
             Some(Self::Leader(words))
         } else if abbreviates(name, "getguildmotd", 3) {
             Some(Self::GetMotd)
+        } else if abbreviates(name, "guildwar", 6) {
+            Some(Self::War(words))
+        } else if abbreviates(name, "guildpeace", 6) {
+            Some(Self::Peace(words))
         } else {
             None
         }
@@ -355,6 +369,9 @@ fn command(
             None,
         ),
         Command::Invite(words) => return invite(words, world, messages, (session_id, rank, &own)),
+        Command::War(words) | Command::Peace(words) => {
+            return war_or_peace(command, words, world, messages, (session_id, rank));
+        }
         Command::Remove(words) => {
             let name = match words.split_whitespace().next() {
                 Some(name) => name.to_owned(),
@@ -411,6 +428,63 @@ fn command(
             )
         }
     })
+}
+
+/// The most days a war is declared for, and the days for none, or for a
+/// count outside 1 to it (0x49db44).
+const WAR_DAYS: u32 = 14;
+
+/// `/guildwar` and `/guildpeace`, after the guild check (0x49db44,
+/// 0x49dc19): the other guild's leader named or targeted. A war goes at any
+/// rank and only the leader hears its line; peace goes only from the leader.
+fn war_or_peace(
+    asked: &Command,
+    words: &str,
+    world: &ClientWorld,
+    messages: &Messages,
+    (session_id, rank): (u64, u32),
+) -> Result<(ClientCommand, Option<Said>), Option<Said>> {
+    let war = matches!(asked, Command::War(_));
+    if !war && rank < 2 {
+        return Err(Some(messages.said_text(
+            lines::PEACE_NOT_LEADER,
+            "Only your guild's leader can offer peace.",
+        )));
+    }
+    let mut words = words.split_whitespace();
+    let name = words
+        .next()
+        .map(str::to_owned)
+        .or_else(|| targeted_other(world))
+        .ok_or_else(|| Some(Said::own("Name or target the other guild's leader.")))?;
+    if !war {
+        let said = messages.said_or(
+            lines::PEACE_SENT,
+            std::slice::from_ref(&name),
+            &format!("You offer peace to the guild of {name}."),
+        );
+        return Ok((
+            ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::MakePeace { name })),
+            Some(said),
+        ));
+    }
+    let days = words
+        .next()
+        .and_then(|days| days.parse::<i64>().ok())
+        .and_then(|days| u32::try_from(days).ok())
+        .filter(|days| (1..=WAR_DAYS).contains(days))
+        .unwrap_or(WAR_DAYS);
+    let said = (rank >= 2).then(|| {
+        messages.said_or(
+            lines::WAR_SENT,
+            &[name.clone(), days.to_string()],
+            &format!("You declare war on the guild of {name} for {days} days."),
+        )
+    });
+    Ok((
+        ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::DeclareWar { name, days })),
+        said,
+    ))
 }
 
 /// `/guildinvite`, after the guild check: what it sends and says, or the
@@ -689,6 +763,67 @@ mod tests {
         assert!(app.world().resource::<Invitations>().asking.is_none());
         app.update();
         assert!(rx.try_recv().is_err(), "once only");
+    }
+
+    #[test]
+    fn war_goes_at_any_rank_with_its_days_and_peace_only_from_the_leader() {
+        use crate::online::testing;
+        let messages = Messages::default();
+        assert_eq!(
+            Command::typed("/guildw Other 3"),
+            Some(Command::War("Other 3".into()))
+        );
+        assert_eq!(
+            Command::typed("/guildpeace Other"),
+            Some(Command::Peace("Other".into()))
+        );
+        let admitted = |rank| {
+            let mut online = OnlineState::new(true);
+            let mut player = testing::player(7);
+            player.listing.guild = Some(3);
+            player.listing.guild_rank = Some(rank);
+            testing::admit(&mut online, 1, player);
+            online
+        };
+        let war = |online: &OnlineState, words: &str| {
+            let (sent, said) =
+                command_for(&Command::War(words.into()), online.world(), &messages).unwrap();
+            let ClientCommand::Guild(Stamped {
+                command: GuildCommand::DeclareWar { name, days },
+                ..
+            }) = sent
+            else {
+                panic!("expected a war: {sent:?}");
+            };
+            (name, days, said.is_some())
+        };
+        // A member's war goes, silently; 0, past 14 or none sends 14.
+        let member = admitted(GuildRank::Member);
+        assert_eq!(war(&member, "Other 3"), ("Other".into(), 3, false));
+        for words in ["Other", "Other 0", "Other 15", "Other -2", "Other soon"] {
+            assert_eq!(war(&member, words).1, WAR_DAYS, "{words}");
+        }
+        assert_eq!(
+            command_for(&Command::War(String::new()), member.world(), &messages).unwrap_err(),
+            Some(Said::own("Name or target the other guild's leader."))
+        );
+        // Peace from anyone but the leader prints its line and sends nothing.
+        assert_eq!(
+            command_for(&Command::Peace("Other".into()), member.world(), &messages).unwrap_err(),
+            Some(Said::own("Only your guild's leader can offer peace."))
+        );
+        let leader = admitted(GuildRank::Leader);
+        assert_eq!(war(&leader, "Other 7"), ("Other".into(), 7, true));
+        let (sent, said) =
+            command_for(&Command::Peace("Other".into()), leader.world(), &messages).unwrap();
+        assert!(matches!(
+            sent,
+            ClientCommand::Guild(Stamped {
+                command: GuildCommand::MakePeace { ref name },
+                ..
+            }) if name == "Other"
+        ));
+        assert!(said.is_some());
     }
 
     #[test]
