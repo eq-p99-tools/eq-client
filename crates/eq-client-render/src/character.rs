@@ -761,12 +761,15 @@ pub(super) fn animate(
         });
         character.previous_position = Some(footing);
         // Another spawn moves or stands by its latest report, as the program
-        // picks from the spawn's own velocity (read R38); one the world has
-        // no record of goes by its drawn motion.
-        let reported = match remote.and_then(|remote| world.spawn(remote.id)) {
-            Some(spawn) if !own => Some(reported(&spawn.state)),
-            _ => None,
-        };
+        // picks from the spawn's own velocity (read R38); its vertical speed
+        // is the one carried since that report, as the program's motion step
+        // takes gravity off the same field its picker reads each frame
+        // (0x4bfe0f, 0x4868ee; read 12-01 remote-jump-anim). One the world
+        // has no record of goes by its drawn motion.
+        let reported = remote.filter(|_| !own).and_then(|remote| {
+            let spawn = world.spawn(remote.id)?;
+            Some(reported(&spawn.state, remote.carried_vertical()))
+        });
         let moving = reported.map_or(drawn_moving, |reported| reported != Reported::Still);
         // How fast it moves across, for the swim: another spawn's report;
         // the player's own wet velocity where the water step runs, as the
@@ -1448,14 +1451,15 @@ const REPORTED_MOVING: f32 = 0.1 * TICKS_PER_SECOND;
 /// What another spawn's latest report says it does, as the program's
 /// picker reads the spawn's own velocity (0x44fa8f, reads R38 and R49-27
 /// (b)), in units a tick: a squared speed under 0.01 is idle; at or over
-/// it, with x and y both under 0.001, it moves only up or down; else it
-/// moves. A rider's report leaves out the boat it stands on, so one
-/// standing on a moving ferry stands.
+/// it, it moves across, or only up or down where x and y are both under
+/// 0.001; a jump or a fall plays its own clip. A rider's report leaves out
+/// the boat it stands on, so one standing on a moving ferry stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reported {
     Still,
     Moving,
-    /// Only up or down, with the clip the picker plays for it.
+    /// Rising or falling fast enough for the picker's jump or fall clip,
+    /// which it plays in place of the walk, the run or the stance.
     Airborne(&'static str),
 }
 
@@ -1463,30 +1467,40 @@ enum Reported {
 /// as moving too: the movement step turns a spawn's input speed into its
 /// velocity (0x4bfe0f, read R39 C), and servers that send no deltas move
 /// their spawns on the input alone (inferred, recording checklist 6.481).
-/// Straight up or down plays the program's animation 0x15 below a vertical
-/// speed of -2.25 a tick and 0x14 otherwise, 0x13 for race 0x31; those
-/// numbers are taken as the models' L05, L04 and L03, counting 0x11 as L01
-/// (inferred, 6.611).
-fn reported(state: &eq_client_core::SpawnState) -> Reported {
+///
+/// Its vertical speed is `carried`, in units a tick, where this client
+/// carries the spawn from a floor, else the report's. Both of the program's
+/// pickers read the spawn's live velocity each frame against the actor's
+/// jump strength, 1.35 a tick (0x4868ee, 0x44fa8f; read 12-01
+/// remote-jump-anim): moving across, the running jump at or over the
+/// strength and the fall under -3.2; still across, the standing jump at or
+/// over half the strength and the fall under -2.25; in between, the walk,
+/// the run or the stance. The standing rise is the models' L04, L03 for
+/// race 0x31 (inferred, 6.611).
+fn reported(state: &eq_client_core::SpawnState, carried: Option<f32>) -> Reported {
     let [x, y, z] = state.velocity.map(|speed| speed / TICKS_PER_SECOND);
-    if state.forward != 0.0 {
-        Reported::Moving
-    } else if x * x + y * y + z * z < 0.01 {
+    let z = carried.filter(|speed| speed.is_finite()).unwrap_or(z);
+    let strength = eq_client_assets::falls::JUMP_STRENGTH / TICKS_PER_SECOND;
+    if state.forward == 0.0 && x * x + y * y + z * z < 0.01 {
         Reported::Still
-    } else if x.abs() < 0.001 && y.abs() < 0.001 {
-        Reported::Airborne(if z < -2.25 {
-            "L05"
-        } else if state.race == 0x31 {
-            "L03"
+    } else if state.forward != 0.0 || x.abs() >= 0.001 || y.abs() >= 0.001 {
+        if z >= strength {
+            Reported::Airborne("L03")
+        } else if z < -3.2 {
+            Reported::Airborne("L05")
         } else {
-            "L04"
-        })
+            Reported::Moving
+        }
+    } else if z >= 0.5 * strength {
+        Reported::Airborne(if state.race == 0x31 { "L03" } else { "L04" })
+    } else if z < -2.25 {
+        Reported::Airborne("L05")
     } else {
-        Reported::Moving
+        Reported::Still
     }
 }
 
-/// The clip a spawn moving only up or down plays: `clip` in place of the
+/// The clip a rising or falling spawn plays: `clip` in place of the
 /// walk or run it would otherwise play, or the stance where the model
 /// lacks it. A posture, a gesture or death keeps its clip. The rise plays
 /// once and holds its last frame; the fall repeats (inferred, 6.611).
@@ -1504,8 +1518,8 @@ fn in_the_air(
 
 /// Titanium's own-player picker (0x4868ee, read 157). Its strength is the
 /// unscaled actor field, not launch speed divided by its factor. `EqMac` and
-/// `RoF2` follow it provisionally; their own selectors remain unread. Unlike
-/// the remote picker, moving rise is L03 and the apex uses ordinary motion.
+/// `RoF2` follow it provisionally; their own selectors remain unread. Other
+/// spawns use the same thresholds ([`reported`]).
 /// Postures, gestures, water and carriers retain their existing precedence.
 pub(super) fn own_air_clip(
     selected: (&'static str, bool),
