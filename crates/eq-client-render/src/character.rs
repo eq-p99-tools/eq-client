@@ -862,7 +862,16 @@ pub(super) fn animate(
         let showing_gesture = gesture.is_some();
         let gesture_changed =
             showing_gesture != character.showing_gesture || (showing_gesture && new_gesture);
-        if !pose_due && !gesture_changed && !stopped {
+        // The program picks every spawn's clip each frame, so a jump clip
+        // starts on the frame its rise is fast enough, and a rise reported
+        // just over the threshold is fast enough for only a frame or two
+        // (0x4868ee, held by 0x4891e9). Pose then even between the regular
+        // samples, or the rise can pass unseen.
+        let rising = matches!(
+            reported,
+            Some(Reported::Airborne(clip)) if matches!(clip, "L03" | "L04") && character.clip.0 != clip
+        );
+        if !pose_due && !gesture_changed && !stopped && !rising {
             continue;
         }
         character.showing_gesture = showing_gesture;
