@@ -78,7 +78,7 @@ pub(crate) fn parse(markup: &str) -> Vec<Run> {
         rest = &rest[text.len() + tag.map_or(0, str::len)..];
         if !in_title {
             let color = *colors.last().unwrap_or(&INK);
-            push(&mut runs, &collapse(text), color, link.as_ref());
+            push(&mut runs, &entities(&collapse(text)), color, link.as_ref());
         }
         let Some(tag) = tag else { continue };
         let inner = tag[1..tag.len() - 1].trim();
@@ -114,9 +114,48 @@ pub(crate) fn parse(markup: &str) -> Vec<Run> {
     }
     for run in &mut runs {
         // Each line starts where its text starts, as a break leaves it.
-        run.text = run.text.replace("\n ", "\n");
+        run.text = run.text.replace("\n ", "\n").replace(NBSP, " ");
     }
     runs
+}
+
+/// A non-breaking space, kept apart from blanks until lines are set.
+const NBSP: char = '\u{a0}';
+
+/// A text's named entities as their characters, as the dialogs' STML reads
+/// them; `&nbsp;` is a space that is neither collapsed nor trimmed. Any
+/// other `&` stays as written.
+fn entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let named = after.find(';').and_then(|end| {
+            let c = match after[..end].to_ascii_lowercase().as_str() {
+                "nbsp" => NBSP,
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => return None,
+            };
+            Some((c, end + 1))
+        });
+        match named {
+            Some((c, length)) => {
+                out.push(c);
+                rest = &after[length..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A text's runs of blanks and line ends as one space each, as in any STML.
