@@ -190,6 +190,7 @@ The script pointer glides to the thing's middle on screen, and the click acts on
 
 - `click("map", "end_find")` clicks End Find on the map. `click("actions", "end_find")` clicks End Find on the Actions window. The named control must be visible while a guide is active.
 - `map zoom_in`, `map zoom_out`, `map reset` or `map labels`: a map toolbar button.
+- `map add_label`, `map edit_label`, `map move_label`, `map remove_label` or `map save_map`: the map's label buttons (Add Label, Edit Label, Move Label To Me, Remove Label, Save Map).
 - `map up`, `map down`, `map left` or `map right`: pan the map.
 
 - `map_search names` or `map_search landmark`: focus the name search or the landmark box. Then `press(...)` types into it, as for any box.

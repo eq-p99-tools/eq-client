@@ -552,6 +552,20 @@ pub enum MapButton {
     Labels,
     /// Shows or hides one of the layers, 1 to 3.
     Layer(u8),
+    /// Opens the map toolbar.
+    Toolbar,
+    /// Makes one of the layers, 1 to 3, the one added labels go to.
+    ActiveLayer(u8),
+    /// Opens the label dialog to add a label at the player's feet.
+    AddLabel,
+    /// Opens the label dialog for the selected label.
+    EditLabel,
+    /// Moves the selected label to the player's feet.
+    MoveLabelToMe,
+    /// Deletes the selected label.
+    RemoveLabel,
+    /// Writes the map's layers to their files.
+    SaveMap,
 }
 
 /// One of the map's own controls, as a script names it (checklist 6.589):
@@ -1563,9 +1577,16 @@ fn map_button(action: &str) -> Result<MapButton, String> {
         "down" => MapButton::Pan(0, 1),
         "left" => MapButton::Pan(-1, 0),
         "right" => MapButton::Pan(1, 0),
+        "add_label" => MapButton::AddLabel,
+        "edit_label" => MapButton::EditLabel,
+        "move_label" => MapButton::MoveLabelToMe,
+        "remove_label" => MapButton::RemoveLabel,
+        "save_map" => MapButton::SaveMap,
         _ => {
             return Err(
-                "expected zoom_in, zoom_out, reset, labels, up, down, left or right".into(),
+                "expected zoom_in, zoom_out, reset, labels, up, down, left, right, \
+                 add_label, edit_label, move_label, remove_label or save_map"
+                    .into(),
             );
         }
     })
@@ -1631,7 +1652,7 @@ pub fn gm_command(words: &[&str]) -> Result<String, String> {
 
 /// The windows a script may name, by the keys the client's window registry
 /// gives them and in its order. The client holds the two lists equal.
-pub const WINDOW_KEYS: [&str; 51] = [
+pub const WINDOW_KEYS: [&str; 54] = [
     "status",
     "target",
     "player",
@@ -1678,6 +1699,9 @@ pub const WINDOW_KEYS: [&str; 51] = [
     "book",
     "world-container",
     "map",
+    "map-toolbar",
+    "edit-label",
+    "color-picker",
     "compass",
     "selector",
     "character-select",

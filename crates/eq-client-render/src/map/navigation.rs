@@ -52,6 +52,9 @@ struct Drag {
     start: Vec2,
     pan: Vec2,
     scale: f32,
+    /// Whether the press began on the canvas itself, not a marker: a click
+    /// there selects the label under it, or none.
+    bare: bool,
 }
 
 type Surfaces<'w, 's> = Query<
@@ -134,11 +137,12 @@ pub(crate) fn input(
             .filter(|surface| surfaces.contains(*surface))
             .zip(local(origin, transform, node))
             .zip(view.projection)
-            .map(|((_, start), projection)| Drag {
+            .map(|((surface, start), projection)| Drag {
                 canvas,
                 start,
                 pan: view.pan,
                 scale: projection.scale,
+                bare: surface == canvas,
             });
     }
     if let Some(drag) = &gesture.drag {
@@ -152,7 +156,16 @@ pub(crate) fn input(
         }
     }
     if !mouse.pressed(MouseButton::Left) {
-        gesture.drag = None;
+        // Labels are selected only while the toolbar is open, as the
+        // program selects them (0x5332f1).
+        if let Some(drag) = gesture.drag.take()
+            && drag.bare
+            && shown.displayed(WindowId::MapToolbar)
+            && drag.canvas == canvas
+            && at.distance(drag.start) <= 3.0
+        {
+            view.label = view.label_at(drag.start);
+        }
     }
     let hovered = surfaces
         .iter()

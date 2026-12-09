@@ -116,6 +116,8 @@ pub(crate) enum Sets {
     Level(Level),
     /// How many the quantity window picks up.
     Quantity,
+    /// One channel of the colour picker's colour: 0 red, 1 green, 2 blue.
+    Channel(usize),
 }
 
 /// What a slider sets, if the client keeps something for it.
@@ -132,6 +134,7 @@ pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
             _ => None,
         },
         WindowId::Quantity => (id == QUANTITY_SLIDER).then_some(Sets::Quantity),
+        WindowId::ColorPicker => crate::map::picker_slider(owner, id).map(Sets::Channel),
         _ => None,
     }
 }
@@ -367,6 +370,7 @@ pub(crate) fn slide(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut state: ResMut<OptionsState>,
     mut inventory: ResMut<InventoryState>,
+    mut colors: Option<ResMut<crate::map::Picker>>,
 ) {
     let down = |button| mouse.as_ref().is_some_and(|mouse| mouse.pressed(button));
     let left = down(MouseButton::Left);
@@ -398,6 +402,12 @@ pub(crate) fn slide(
             Sets::Quantity => {
                 if let Some(along) = pressed {
                     inventory.slide_amount(along);
+                }
+                continue;
+            }
+            Sets::Channel(channel) => {
+                if let (Some(along), Some(colors)) = (pressed, colors.as_mut()) {
+                    colors.slide(channel, along);
                 }
                 continue;
             }
@@ -441,6 +451,7 @@ pub(crate) fn slide(
 pub(crate) fn show_sliders(
     state: Res<OptionsState>,
     inventory: Res<InventoryState>,
+    picker: Option<Res<crate::map::Picker>>,
     sliders: Query<&SkinSlider>,
     mut thumbs: Query<(&SliderThumb, &mut Node)>,
     mut labels: Query<(&LevelValue, &mut Text)>,
@@ -457,6 +468,7 @@ pub(crate) fn show_sliders(
         let along = match thumb.sets {
             Sets::Level(level) => level.fraction(shown(level)),
             Sets::Quantity => inventory.amount_along().unwrap_or(0.0),
+            Sets::Channel(channel) => picker.as_ref().map_or(0.0, |picker| picker.along(channel)),
         };
         let left = px(along * thumb.travel);
         if node.left != left {

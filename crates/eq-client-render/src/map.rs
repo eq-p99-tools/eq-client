@@ -4,9 +4,11 @@ mod controls;
 mod entities;
 pub(crate) mod find;
 mod items;
+mod labels;
 mod landmarks;
 mod motion;
 mod navigation;
+mod picker;
 mod presentation;
 #[cfg(test)]
 mod preview;
@@ -20,12 +22,21 @@ pub(crate) use controls::{
 pub(crate) use controls::{input as search_input, update as update_controls};
 pub(crate) use entities::{finite as placeable, inspect, update as update_entities};
 pub(crate) use items::update as update_items;
+pub(crate) use labels::{
+    Control as LabelControl, Dialog as LabelDialog, TextBox as LabelBox, Words as LabelWords,
+    bind_box as label_box,
+};
 pub(crate) use landmarks::{
     Landmarks, actions as landmark_actions, draw as draw_landmarks, follow as follow_landmarks,
     present as present_landmarks,
 };
 pub(crate) use motion::{MapMotion, draw as draw_movement, sample as sample_movement};
 pub(crate) use navigation::input as navigate;
+pub(crate) use picker::{
+    ChannelBox as PickerBox, ChannelWords as PickerWords, Control as PickerControl,
+    Paint as PickerPaint, Picker, Preset as PickerPreset, channel_box as picker_box,
+    slider as picker_slider,
+};
 pub(crate) use presentation::{
     Backdrop, OUTLINES_TOOLTIP, OutlineCheckbox, Presentation, actions as presentation_actions,
     persist as persist_presentation, update as present,
@@ -157,8 +168,30 @@ pub(crate) fn button_for_screen(id: &str) -> Option<MapButton> {
         "MVW_Layer1Button" => Button::Layer(1),
         "MVW_Layer2Button" => Button::Layer(2),
         "MVW_Layer3Button" => Button::Layer(3),
+        "MVW_ToolbarButton" => Button::Toolbar,
+        "MVW_Layer1ActiveButton" => Button::ActiveLayer(1),
+        "MVW_Layer2ActiveButton" => Button::ActiveLayer(2),
+        "MVW_Layer3ActiveButton" => Button::ActiveLayer(3),
+        "MTW_AddLabelButton" => Button::AddLabel,
+        "MTW_EditLabelButton" => Button::EditLabel,
+        "MTW_MoveLabelToMeButton" => Button::MoveLabelToMe,
+        "MTW_RemoveLabelButton" => Button::RemoveLabel,
+        "MTW_SaveMapButton" => Button::SaveMap,
         _ => return None,
     })
+}
+
+impl MapView {
+    /// Whether a map button shows as on: a check box's state, or the
+    /// active layer's radio button; None for a push button.
+    pub(crate) const fn checked(&self, button: MapButton) -> Option<bool> {
+        match button {
+            MapButton::Labels => Some(self.labels),
+            MapButton::Layer(layer @ 1..=3) => Some(self.layers[layer as usize - 1]),
+            MapButton::ActiveLayer(layer) => Some(self.editing == layer),
+            _ => None,
+        }
+    }
 }
 
 /// How much each zoom step enlarges the map.
@@ -193,6 +226,14 @@ pub(crate) struct MapView {
     layers: [bool; 3],
     /// What was last drawn, so the picture is drawn again only on a change.
     drawn: Option<Drawn>,
+    /// The label a click selected, by its index in the map's labels.
+    label: Option<usize>,
+    /// The layer, 1 to 3, that added labels go to.
+    editing: u8,
+    /// Whether a label changed since the map was loaded or saved.
+    unsaved: bool,
+    /// The zone named by the last save, for its line in chat.
+    saved: Option<String>,
 }
 
 impl Default for MapView {
@@ -210,6 +251,10 @@ impl Default for MapView {
             labels: true,
             layers: [true; 3],
             drawn: None,
+            label: None,
+            editing: 1,
+            unsaved: false,
+            saved: None,
         }
     }
 }
@@ -228,6 +273,7 @@ struct Drawn {
     inspecting: bool,
     plain: bool,
     guide: u64,
+    label: Option<usize>,
 }
 
 /// How map units reach the canvas: its scale and the map point at its
@@ -304,21 +350,28 @@ pub(crate) fn load(
 ) {
     let world = online.world();
     let zone = world.zone();
+    let directory = settings.0.eq_directory.as_deref();
+    // The map being left is saved first when a label changed.
+    let leaving = |view: &mut MapView| {
+        let saved = view.unsaved.then(|| view.save(directory)).flatten();
+        saved.or(view.saved.take())
+    };
     if zone.is_empty() {
-        *view = MapView::default();
+        if view.zone.is_some() {
+            let saved = leaving(&mut view);
+            *view = MapView { saved, ..default() };
+        }
         return;
     }
     if view.admission != world.session_id()
         || view.zone.as_ref().is_none_or(|(loaded, _)| loaded != zone)
     {
-        let map = settings
-            .0
-            .eq_directory
-            .as_deref()
-            .and_then(|directory| ZoneMap::load(directory, zone));
+        let saved = leaving(&mut view);
+        let map = directory.and_then(|directory| ZoneMap::load(directory, zone));
         *view = MapView {
             zone: Some((zone.to_owned(), map)),
             admission: world.session_id(),
+            saved,
             ..default()
         };
     }
@@ -363,11 +416,19 @@ fn expand(bounds: &mut Option<(Vec2, Vec2)>, point: Vec2) {
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     mut view: ResMut<MapView>,
-    online: Res<OnlineState>,
+    (online, settings): (Res<OnlineState>, Res<crate::ViewerSettings>),
     (motion, landmarks): (Res<MapMotion>, Res<Landmarks>),
+    mut dialog: ResMut<labels::Dialog>,
+    (mut shown, mut stack): (ResMut<crate::windows::Shown>, ResMut<crate::windows::Stack>),
     buttons: crate::clicks::Clicks<MapButton>,
     canvases: Query<&ComputedNode, With<MapCanvas>>,
 ) {
+    let feet = || {
+        let world = online.world();
+        let player = world.player()?;
+        let position = motion.player(world)?;
+        Some(labels::feet(position, player.race, player.size))
+    };
     let size = canvases
         .iter()
         .next()
@@ -420,6 +481,36 @@ pub(crate) fn buttons(
                 if let Some(shows) = view.layers.get_mut(usize::from(layer.saturating_sub(1))) {
                     *shows = !*shows;
                 }
+            }
+            // It only opens the toolbar (eqgame.exe 0x536a97 calls its
+            // Show); the toolbar's close box closes it.
+            MapButton::Toolbar => {
+                shown.open(crate::windows::WindowId::MapToolbar);
+                stack.raise(crate::windows::WindowId::MapToolbar);
+            }
+            MapButton::ActiveLayer(layer) => {
+                if (1..=3).contains(&layer) {
+                    view.editing = layer;
+                }
+            }
+            MapButton::AddLabel => {
+                if view.zone.is_some() {
+                    dialog.open(labels::Draft::add());
+                }
+            }
+            MapButton::EditLabel => {
+                if let Some((index, label)) = view.selected_label() {
+                    dialog.open(labels::Draft::edit(index, label));
+                }
+            }
+            MapButton::MoveLabelToMe => {
+                if let Some(feet) = feet() {
+                    view.move_label(feet);
+                }
+            }
+            MapButton::RemoveLabel => view.remove_label(),
+            MapButton::SaveMap => {
+                view.saved = view.save(settings.0.eq_directory.as_deref());
             }
         }
     }
@@ -478,6 +569,7 @@ pub(crate) fn draw(
         inspecting: view.selected.is_some(),
         plain: presentation.plain(),
         guide: guide.as_deref().map_or(0, find::Guide::revision),
+        label: view.label,
     };
     if view.drawn.as_ref() != Some(&wanted) {
         image.image = images.add(picture(
@@ -496,8 +588,7 @@ pub(crate) fn draw(
                 &mut commands,
                 canvas,
                 map,
-                projection,
-                view.layers,
+                (projection, view.layers, view.label),
                 wanted.plain,
             );
         }
@@ -549,12 +640,11 @@ fn draw_labels(
     commands: &mut Commands,
     canvas: Entity,
     map: &ZoneMap,
-    projection: Projection,
-    layers: [bool; 3],
+    (projection, layers, selected): (Projection, [bool; 3], Option<usize>),
     plain: bool,
 ) {
     commands.entity(canvas).with_children(|canvas| {
-        for label in &map.labels {
+        for (index, label) in map.labels.iter().enumerate() {
             if label.layer > 0 && !layers[usize::from(label.layer - 1)] {
                 continue;
             }
@@ -563,11 +653,26 @@ fn draw_labels(
                 continue;
             }
             let [r, g, b] = presentation::ink(label.color, plain);
+            // The three sizes the label dialog offers. Which fonts the
+            // program draws them in is unread.
+            let size = match label.size {
+                0 | 1 => crate::theme::Size::Small,
+                2 => crate::theme::Size::Label,
+                _ => crate::theme::Size::Heading,
+            };
+            // The selected label is backed so the player sees which one the
+            // toolbar's buttons act on; how the program marks it is unread.
+            let backing = if selected == Some(index) {
+                Color::srgba(1.0, 0.85, 0.3, 0.45)
+            } else {
+                Color::NONE
+            };
             canvas.spawn((
                 LabelText,
                 Text::new(label.text.clone()),
-                crate::theme::font(crate::theme::Size::Small),
+                crate::theme::font(size),
                 TextColor(Color::srgb_u8(r, g, b)),
+                BackgroundColor(backing),
                 bevy::ui::FocusPolicy::Pass,
                 Node {
                     position_type: PositionType::Absolute,
@@ -719,7 +824,8 @@ pub(crate) fn state(app: &mut App) {
         .init_resource::<WatchState>()
         .init_resource::<MapMotion>()
         .init_resource::<find::Guide>()
-        .init_resource::<Landmarks>();
+        .init_resource::<Landmarks>()
+        .init_resource::<labels::Dialog>();
 }
 
 /// Registers the map window: its buttons, what it loads and saves before its
@@ -730,6 +836,8 @@ pub(crate) struct MapPlugin;
 
 impl Plugin for MapPlugin {
     fn build(&self, app: &mut App) {
+        labels::install(app);
+        picker::install(app);
         app.add_systems(
             Update,
             (
