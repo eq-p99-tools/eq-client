@@ -864,6 +864,11 @@ pub(crate) struct TabWords {
 pub(crate) struct Tabs(std::collections::BTreeMap<(WindowId, std::sync::Arc<str>), usize>);
 
 impl Tabs {
+    /// Shows this page of the tab's tab box.
+    pub(crate) fn choose(&mut self, tab: &SkinTab, index: usize) {
+        self.0.insert((tab.window, tab.tab_box.clone()), index);
+    }
+
     fn shows(&self, tab: &SkinTab) -> bool {
         self.0
             .get(&(tab.window, tab.tab_box.clone()))
