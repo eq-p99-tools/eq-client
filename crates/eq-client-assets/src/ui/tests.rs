@@ -350,6 +350,18 @@ fn eqclient_ini_inspect_others_is_on_by_its_first_letter_and_when_missing() {
 }
 
 #[test]
+fn eqclient_ini_show_totd_is_on_for_a_non_zero_number() {
+    let read =
+        |value: &str| options_from_ini(&format!("[Tips]\nShowTOTD={value}\n")).show_tip_of_the_day;
+    assert_eq!(read("1"), Some(true));
+    assert_eq!(read(" 01"), Some(true));
+    assert_eq!(read("-2"), Some(true));
+    assert_eq!(read("0"), Some(false));
+    assert_eq!(read("TRUE"), Some(false));
+    assert_eq!(options_from_ini("[Tips]\n").show_tip_of_the_day, None);
+}
+
+#[test]
 fn eqclient_ini_show_alarm_window_is_on_by_its_first_letter_and_when_missing() {
     let read = |value: &str| {
         options_from_ini(&format!("[Defaults]\nShowAlarmWindow={value}\n")).show_alarm_window
@@ -428,6 +440,7 @@ MouseRightHanded=0
             sound_realism: None,
             inspect_others: None,
             show_alarm_window: None,
+            show_tip_of_the_day: None,
             news_last_read: None,
             news_automatic: None,
             spell_effects: None,

@@ -1487,6 +1487,11 @@ pub struct OfficialOptions {
     /// `ShowAlarmWindow` in `[Defaults]` (read eq-ka8), on when its first
     /// letter is t, T or 1 and off otherwise, TRUE when missing.
     pub show_alarm_window: Option<bool>,
+    /// Whether the Tip of the Day window shows at the first zone entry:
+    /// `ShowTOTD` in `[Tips]` (read eq-1dl follow-up 4), on when it reads as
+    /// a non-zero whole number (inferred: as the program's number reads,
+    /// digits after any sign up to the first other character).
+    pub show_tip_of_the_day: Option<bool>,
     /// The newest storyline article read: `LastRead` in `[News]`, the
     /// article file's time as `%08X` (read eq-fdr).
     pub news_last_read: Option<u32>,
@@ -1612,6 +1617,14 @@ fn options_from_ini(text: &str) -> OfficialOptions {
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
         show_alarm_window: ini_value(text, "Defaults", "ShowAlarmWindow")
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
+        show_tip_of_the_day: ini_value(text, "Tips", "ShowTOTD").map(|value| {
+            let value = value.trim();
+            let digits = value.strip_prefix(['-', '+']).unwrap_or(value);
+            digits
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .any(|digit| digit != b'0')
+        }),
         news_last_read: ini_value(text, "News", "LastRead")
             .and_then(|value| u32::from_str_radix(value.trim(), 16).ok()),
         news_automatic: ini_value(text, "News", "Automatic")

@@ -388,6 +388,9 @@ fn fill_words(
         (WindowId::Help, Some("HPDisplay")) => {
             words.insert(crate::help::Page);
         }
+        (WindowId::Tips, Some("Display")) => {
+            words.insert(crate::tips::Display);
+        }
         (WindowId::Story, Some("Display")) => {
             words.insert(crate::story::Display);
         }
