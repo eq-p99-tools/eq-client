@@ -185,6 +185,12 @@ fn input(
     }
 }
 
+/// Whether the EQ menu shows an entry for this window now: what a script's
+/// `click window` can reach through it.
+pub(crate) fn lists(id: WindowId, in_world: bool, shown: &Shown) -> bool {
+    id.describe().toggle != Toggle::Never && available(id, in_world, shown)
+}
+
 /// Context windows are listed only in-world; Scripts also works before login.
 fn available(id: WindowId, in_world: bool, shown: &Shown) -> bool {
     (in_world || id == WindowId::Scripts)

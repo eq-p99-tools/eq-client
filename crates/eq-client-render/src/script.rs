@@ -2927,6 +2927,21 @@ pub(super) fn drive(
         script.progress.phase = Phase::WaitingForInput;
         return;
     }
+    // A window the EQ menu doesn't list ends the script before the menu is
+    // opened, so a failed entry never leaves the menu open behind it.
+    if !menu.open
+        && let Some(ClickTarget::Toggle(key)) = entry_target(&step)
+        && let Some(id) = super::windows::WindowId::named(key)
+        && !super::windows::menu::lists(
+            id,
+            front.screen(&online) == super::login::Screen::World,
+            &shown,
+        )
+    {
+        let reason = format!("the EQ menu does not list the {key} window");
+        script.stop(&mut keys, &mut mouse, &reason);
+        return;
+    }
     // An entry of the closed EQ menu: the script opens the menu with its own
     // button first, as a player would, then comes back to the entry.
     let (step, authored) = match opens_menu_first(&step, menu.open, script.menu_opening, now) {

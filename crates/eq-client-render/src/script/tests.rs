@@ -5301,3 +5301,21 @@ fn wait_text_waits_for_a_line_after_the_run_starts_and_forget_text_drops_it() {
         ]
     );
 }
+
+#[test]
+fn a_window_the_menu_does_not_list_ends_the_script_without_opening_the_menu() {
+    // The Alarm window opens itself; the menu has no entry for it. The
+    // script stops at once and leaves the menu closed.
+    let mut app = pointing(vec![
+        Step::Click(ClickTarget::Toggle("alarm")),
+        Step::Wait(Duration::from_secs(1)),
+    ]);
+    for ms in [0, 0, 125, 250] {
+        frame_at(&mut app, ms);
+    }
+    assert!(!app.world().resource::<crate::windows::menu::Menu>().open);
+    assert_eq!(
+        stop_reason(&app).as_deref(),
+        Some("the EQ menu does not list the alarm window")
+    );
+}
