@@ -30,9 +30,10 @@ pub(super) enum ThemeKind {
 pub(super) enum CombatTheme {
     #[default]
     Unasked,
-    Loading(Background<Option<LoadedTheme>>),
-    Mp3(Handle<AudioSource>),
-    Midi(Arc<MidiFile>),
+    /// The file being read, by name, and its job.
+    Loading(Background<Option<LoadedTheme>>, &'static str),
+    Mp3(Handle<AudioSource>, &'static str),
+    Midi(Arc<MidiFile>, &'static str),
     Absent,
 }
 
@@ -53,13 +54,14 @@ impl CombatTheme {
                 let directory = directory.to_owned();
                 let mut job = Background::default();
                 job.start(0, move || load(&directory, THEMES[first]));
-                *self = Self::Loading(job);
+                *self = Self::Loading(job, THEMES[first]);
             }
-            Self::Loading(job) => {
+            Self::Loading(job, name) => {
+                let name = *name;
                 if let Some(theme) = job.poll(Some(0)) {
                     *self = match theme {
-                        Some(LoadedTheme::Mp3(source)) => Self::Mp3(assets.add(source)),
-                        Some(LoadedTheme::Midi(midi)) => Self::Midi(midi),
+                        Some(LoadedTheme::Mp3(source)) => Self::Mp3(assets.add(source), name),
+                        Some(LoadedTheme::Midi(midi)) => Self::Midi(midi, name),
                         None => Self::Absent,
                     };
                 }
@@ -70,14 +72,22 @@ impl CombatTheme {
 
     pub(super) const fn kind(&self) -> Option<ThemeKind> {
         match self {
-            Self::Mp3(_) => Some(ThemeKind::Mp3),
-            Self::Midi(_) => Some(ThemeKind::Midi),
+            Self::Mp3(..) => Some(ThemeKind::Mp3),
+            Self::Midi(..) => Some(ThemeKind::Midi),
+            _ => None,
+        }
+    }
+
+    /// The file the theme was read from, once read.
+    pub(super) const fn file(&self) -> Option<&'static str> {
+        match self {
+            Self::Mp3(_, name) | Self::Midi(_, name) => Some(*name),
             _ => None,
         }
     }
 
     pub(super) fn mp3(&self) -> Option<Handle<AudioSource>> {
-        if let Self::Mp3(handle) = self {
+        if let Self::Mp3(handle, _) = self {
             Some(handle.clone())
         } else {
             None
@@ -85,7 +95,7 @@ impl CombatTheme {
     }
 
     pub(super) fn midi(&self) -> Option<Arc<MidiFile>> {
-        if let Self::Midi(midi) = self {
+        if let Self::Midi(midi, _) = self {
             Some(Arc::clone(midi))
         } else {
             None

@@ -41,7 +41,7 @@ fn world_with_theme() -> (App, Receiver<ClientCommand>) {
                 sequences: vec![],
                 mp3: HashMap::new(),
             }),
-            combat: CombatTheme::Mp3(theme),
+            combat: CombatTheme::Mp3(theme, "combattheme1.mp3"),
             ..ZoneAudio::default()
         })
         .insert_resource(online)

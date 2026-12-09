@@ -777,7 +777,11 @@ pub(super) fn update(
     if switched {
         // One line a switch, so a run's log shows when combat music
         // starts and ends without anyone listening.
-        info!(from = ?audio.music, to = ?chosen, "Music node");
+        let song = match chosen {
+            Some(MusicNode::Combat(_)) => audio.combat.file(),
+            Some(MusicNode::Region(..)) | None => None,
+        };
+        info!(from = ?audio.music, to = ?chosen, song, "Music node");
         audio.music = chosen;
     }
     if let Some(node) = chosen.filter(|_| switched) {
