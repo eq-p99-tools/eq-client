@@ -142,3 +142,56 @@ fn guild_status_of_the_player_reads_their_own_listing() {
     world.player.as_mut().unwrap().appearance.titanium_gm = Some(1);
     assert_eq!(world.guild_status(None), Some(GuildStatus::NoPlayer));
 }
+
+#[test]
+fn titanium_says_a_new_rank_for_the_player_and_for_guildmates_only() {
+    let mut world = admitted();
+    world.generation = crate::GameDialect::Titanium;
+    game(
+        &mut world,
+        WorldEvent::Spawns(vec![player(6, "Zed"), player(7, "Ann")]),
+    );
+    listed(&mut world, 9, ListingChange::Guild(Some(3)));
+    listed(&mut world, 9, ListingChange::GuildRank(GuildRank::Member));
+    listed(&mut world, 6, ListingChange::Guild(Some(3)));
+    listed(&mut world, 6, ListingChange::GuildRank(GuildRank::Member));
+    listed(&mut world, 7, ListingChange::Guild(Some(4)));
+    let rank_news = |world: &mut ClientWorld, spawn_id, rank| {
+        game(
+            world,
+            WorldEvent::Listing {
+                spawn_id,
+                change: ListingChange::GuildRank(rank),
+            },
+        )
+        .notices
+        .into_iter()
+        .filter(|notice| matches!(notice, Notice::GuildRank { .. }))
+        .collect::<Vec<_>>()
+    };
+    // The player: a new rank is said, the same one is not.
+    assert_eq!(
+        rank_news(&mut world, 9, GuildRank::Leader),
+        [Notice::GuildRank {
+            member: None,
+            rank: GuildRank::Leader
+        }]
+    );
+    assert_eq!(rank_news(&mut world, 9, GuildRank::Leader), []);
+    // A guildmate, by name.
+    assert_eq!(
+        rank_news(&mut world, 6, GuildRank::Officer),
+        [Notice::GuildRank {
+            member: Some("Zed".into()),
+            rank: GuildRank::Officer
+        }]
+    );
+    assert_eq!(rank_news(&mut world, 6, GuildRank::Officer), []);
+    // Another guild's member, and a rank past the three: nothing.
+    assert_eq!(rank_news(&mut world, 7, GuildRank::Leader), []);
+    assert_eq!(rank_news(&mut world, 6, GuildRank::Other(5)), []);
+    assert_eq!(
+        world.player().unwrap().listing.guild_rank,
+        Some(GuildRank::Leader)
+    );
+}

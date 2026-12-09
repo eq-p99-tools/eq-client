@@ -1006,6 +1006,9 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         } => chat(other_interruption(*string_id, caster, messages)),
         Notice::Group(notice) => in_chat(group_lines(notice, messages)),
         Notice::Listing(notice) => chat(listing_line(*notice, messages)),
+        Notice::GuildRank { member, rank } => {
+            chat(guild_rank_line(member.as_deref(), *rank, messages))
+        }
         Notice::ListingRequested(change) => {
             use eq_client_core::listing::{Anonymity, ListingChange};
             let status = match change {
@@ -1362,6 +1365,37 @@ fn roll_lines(roll: &eq_client_core::socials::Roll, messages: Option<&Messages>)
 /// The roleplaying lines take message type 273's colour (sitting s9l, read).
 /// Looking for a group is told in this client's words: the program's
 /// strings for `/lfg` are not read (checklist 6.515, pending R49-6i).
+/// A guild rank appearance's line (Titanium 0x452750), colour 0x111: the
+/// player's own (12883 to 12885), or a guildmate's with their name (12886
+/// to 12888). Ranks past Leader say nothing; the world sends none.
+fn guild_rank_line(
+    member: Option<&str>,
+    rank: eq_client_core::listing::GuildRank,
+    messages: Option<&Messages>,
+) -> Said {
+    use eq_client_core::listing::GuildRank;
+    let (step, title) = match rank {
+        GuildRank::Officer => (1, "an officer"),
+        GuildRank::Leader => (2, "the leader"),
+        GuildRank::Member | GuildRank::Other(_) => (0, "a member"),
+    };
+    let line = match member {
+        None => official(
+            Some(12883 + step),
+            &[],
+            &format!("You are now {title} of your guild."),
+            messages,
+        ),
+        Some(name) => official(
+            Some(12886 + step),
+            &[name.to_owned()],
+            &format!("{name} is now {title} of your guild."),
+            messages,
+        ),
+    };
+    line.typed(0x111)
+}
+
 fn listing_line(notice: ListingNotice, messages: Option<&Messages>) -> Said {
     let (id, fallback) = match notice {
         ListingNotice::Away(true) => (13199, "You are away from the keyboard now."),

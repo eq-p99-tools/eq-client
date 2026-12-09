@@ -648,6 +648,14 @@ pub enum Notice {
     Group(super::GroupNotice),
     /// The player's own listing changed, as they asked.
     Listing(ListingNotice),
+    /// The server gave the player, or a member of the player's guild
+    /// (by name), a new guild rank (Titanium's appearance 23, 0x452750).
+    GuildRank {
+        /// The guildmate; None for the player.
+        member: Option<String>,
+        /// The new rank.
+        rank: crate::listing::GuildRank,
+    },
     /// A listing request went out. Received listing state is separate.
     ListingRequested(crate::listing::ListingChange),
     /// A die the server rolled for a player nearby, the player among them;
