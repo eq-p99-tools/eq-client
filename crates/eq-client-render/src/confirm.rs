@@ -81,6 +81,9 @@ pub(crate) enum Question {
         /// Retain the button's destination while the question is open.
         auto: bool,
     },
+    /// `/guilddelete`'s question to the guild's leader
+    /// ([`crate::guild::Disbanding`] holds when it was asked).
+    GuildDisband,
     /// The bug report window's question before its report goes
     /// ([`crate::report_windows`]): every answer sends.
     BugReport,
@@ -141,6 +144,12 @@ impl Question {
             Self::GuildInvite | Self::GuildManagement { .. } | Self::Surname => String::new(),
             Self::LootNoDrop { .. } => crate::trade::no_drop::text(online.world(), self, messages),
             Self::Purchase(key) => crate::purchases::question(online.world(), key, titles),
+            Self::GuildDisband => {
+                let ours = "Are you sure you want to disband your guild?";
+                messages.map_or_else(|| ours.to_owned(), |messages| {
+                    messages.official(crate::guild::DISBAND_QUESTION, &[], ours)
+                })
+            }
             Self::BugReport => {
                 // The program asks with its own string (read R49-52b).
                 let ours = "Send your system information with this bug report?";
