@@ -500,8 +500,8 @@ mod tests {
             zone: Some((
                 "qeynos2".into(),
                 Some(ZoneMap {
-                    lines: Vec::new(),
                     labels,
+                    ..ZoneMap::default()
                 }),
             )),
             projection: Projection::new(

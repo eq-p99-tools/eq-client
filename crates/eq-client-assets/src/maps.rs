@@ -41,6 +41,12 @@ pub struct ZoneMap {
     pub lines: Vec<MapLine>,
     /// The labelled points, in file order.
     pub labels: Vec<MapLabel>,
+    /// Lines of a file that are neither a map line nor a label, with their
+    /// layer, kept so a save writes them back rather than losing them.
+    pub kept: Vec<(u8, String)>,
+    /// The layers whose file is there but could not be read: a save leaves
+    /// those files as they are.
+    pub unreadable: [bool; 4],
 }
 
 impl ZoneMap {
@@ -59,53 +65,69 @@ impl ZoneMap {
             } else {
                 format!("{zone}_{layer}.txt")
             };
-            if let Ok(bytes) = std::fs::read(folder.join(name)) {
-                found = true;
-                map.read(&String::from_utf8_lossy(&bytes), layer);
+            match std::fs::read(folder.join(name)) {
+                Ok(bytes) => {
+                    found = true;
+                    map.read(&latin1(&bytes), layer);
+                }
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    map.unreadable[usize::from(layer)] = true;
+                }
+                Err(_) => {}
             }
         }
         found.then_some(map)
     }
 
-    /// Adds the lines and labels of one file's text; lines it cannot read
-    /// are skipped.
+    /// Adds the lines and labels of one file's text; a line it cannot read
+    /// is kept as it is ([`ZoneMap::kept`]).
     pub fn read(&mut self, text: &str, layer: u8) {
         for line in text.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix('L') {
-                let numbers: Vec<f32> = rest
-                    .split(',')
-                    .filter_map(|part| part.trim().parse().ok())
-                    .collect();
-                if let [x1, y1, z1, x2, y2, z2, red, green, blue] = numbers[..] {
-                    self.lines.push(MapLine {
-                        from: [x1, y1, z1],
-                        to: [x2, y2, z2],
-                        color: [channel(red), channel(green), channel(blue)],
-                        layer,
-                    });
-                }
-            } else if let Some(rest) = line.strip_prefix('P') {
-                let mut parts: Vec<&str> = rest.splitn(8, ',').map(str::trim).collect();
-                let (Some(text), 7) = (parts.pop(), parts.len()) else {
-                    continue;
-                };
-                let numbers: Option<Vec<f32>> =
-                    parts.iter().map(|part| part.parse().ok()).collect();
-                let Some([x, y, z, red, green, blue, size]) =
-                    numbers.and_then(|numbers| <[f32; 7]>::try_from(numbers).ok())
-                else {
-                    continue;
-                };
-                self.labels.push(MapLabel {
-                    at: [x, y, z],
-                    color: [channel(red), channel(green), channel(blue)],
-                    size: channel(size).min(3),
-                    text: text.replace('_', " "),
-                    layer,
-                });
+            if !self.read_line(line.trim(), layer) && !line.trim().is_empty() {
+                self.kept
+                    .push((layer, line.trim_end_matches('\r').to_owned()));
             }
         }
+    }
+
+    /// Adds one line of a file: a map line or a label; false when it is
+    /// neither.
+    fn read_line(&mut self, line: &str, layer: u8) -> bool {
+        if let Some(rest) = line.strip_prefix('L') {
+            let numbers: Vec<f32> = rest
+                .split(',')
+                .filter_map(|part| part.trim().parse().ok())
+                .collect();
+            if let [x1, y1, z1, x2, y2, z2, red, green, blue] = numbers[..] {
+                self.lines.push(MapLine {
+                    from: [x1, y1, z1],
+                    to: [x2, y2, z2],
+                    color: [channel(red), channel(green), channel(blue)],
+                    layer,
+                });
+                return true;
+            }
+        } else if let Some(rest) = line.strip_prefix('P') {
+            let mut parts: Vec<&str> = rest.splitn(8, ',').map(str::trim).collect();
+            let (Some(text), 7) = (parts.pop(), parts.len()) else {
+                return false;
+            };
+            let numbers: Option<Vec<f32>> = parts.iter().map(|part| part.parse().ok()).collect();
+            let Some([x, y, z, red, green, blue, size]) =
+                numbers.and_then(|numbers| <[f32; 7]>::try_from(numbers).ok())
+            else {
+                return false;
+            };
+            self.labels.push(MapLabel {
+                at: [x, y, z],
+                color: [channel(red), channel(green), channel(blue)],
+                size: channel(size).min(3),
+                text: text.replace('_', " "),
+                layer,
+            });
+            return true;
+        }
+        false
     }
 
     /// The smallest and largest map x and y its lines and labels reach.
@@ -152,13 +174,18 @@ impl ZoneMap {
                 "P {x:.4}, {y:.4}, {z:.4},  {red}, {green}, {blue},  {size},  {words}\r\n"
             );
         }
+        for (_, line) in self.kept.iter().filter(|(kept, _)| *kept == layer) {
+            let _ = write!(text, "{line}\r\n");
+        }
         text
     }
 
     /// Writes layers 1 to 3 to `maps/<zone>_1.txt` to `maps/<zone>_3.txt`,
     /// replacing them, as the original's Save Map does; the base map
-    /// (`<zone>.txt`) is never written. Every layer is tried even when one
-    /// fails.
+    /// (`<zone>.txt`) is never written, and neither is a layer whose file
+    /// could not be read. The text is written a byte a character, as it was
+    /// read, so the words of a label in another code page come back as they
+    /// were. Every layer is tried even when one fails.
     ///
     /// # Errors
     ///
@@ -170,10 +197,13 @@ impl ZoneMap {
         let folder = eq_directory.join("maps");
         let mut first = Ok(());
         for layer in 1..=3u8 {
+            if self.unreadable[usize::from(layer)] {
+                continue;
+            }
             let written = std::fs::create_dir_all(&folder).and_then(|()| {
                 std::fs::write(
                     folder.join(format!("{zone}_{layer}.txt")),
-                    self.layer_text(layer),
+                    latin1_bytes(&self.layer_text(layer)),
                 )
             });
             if first.is_ok() {
@@ -182,6 +212,20 @@ impl ZoneMap {
         }
         first
     }
+}
+
+/// A file's bytes as text, a character each, as the program reads them
+/// (Latin-1): every byte reads, and writes back as itself.
+fn latin1(bytes: &[u8]) -> String {
+    bytes.iter().copied().map(char::from).collect()
+}
+
+/// Text back to a byte a character; one past Latin-1, such as a label typed
+/// in another script, is written as `?`.
+fn latin1_bytes(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|letter| u8::try_from(u32::from(letter)).unwrap_or(b'?'))
+        .collect()
 }
 
 /// A colour channel or size written as a number.
@@ -267,6 +311,40 @@ mod tests {
         assert_eq!(read("inside_2.txt"), "");
         assert_eq!(read("inside_3.txt"), "");
         assert!(map.save(&folder, "../outside").is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_save_keeps_other_code_pages_unread_lines_and_unreadable_layers() {
+        let folder =
+            std::env::temp_dir().join(format!("eq-client-map-bytes-{}", std::process::id()));
+        let maps = folder.join("maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        // A Windows-1252 label, a line the reader can't take, and a layer
+        // that is there but can't be read (here a folder).
+        let mut first = b"P 1.0000, 2.0000, 3.0000,  1, 2, 3,  2,  Caf\xe9\r\n".to_vec();
+        first.extend_from_slice(b"; drawn by hand\r\n");
+        std::fs::write(maps.join("inside_1.txt"), &first).unwrap();
+        std::fs::create_dir_all(maps.join("inside_2.txt")).unwrap();
+        let mut map = ZoneMap::load(&folder, "inside").unwrap();
+        assert_eq!(map.labels[0].text, "Caf\u{e9}");
+        assert_eq!(map.kept, [(1, "; drawn by hand".to_owned())]);
+        assert_eq!(map.unreadable, [false, false, true, false]);
+        map.labels.push(MapLabel {
+            at: [0.0; 3],
+            color: [0; 3],
+            size: 1,
+            text: "\u{3042}".into(),
+            layer: 3,
+        });
+        map.save(&folder, "inside").unwrap();
+        assert_eq!(std::fs::read(maps.join("inside_1.txt")).unwrap(), first);
+        assert!(maps.join("inside_2.txt").is_dir());
+        assert!(
+            std::fs::read(maps.join("inside_3.txt"))
+                .unwrap()
+                .ends_with(b",  1,  ?\r\n")
+        );
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

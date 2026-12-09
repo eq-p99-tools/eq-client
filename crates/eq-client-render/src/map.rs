@@ -896,6 +896,7 @@ mod tests {
                 line([100.0, 50.0, 0.0], [-100.0, 50.0, 0.0], 2),
             ],
             labels: Vec::new(),
+            ..ZoneMap::default()
         }
     }
 
