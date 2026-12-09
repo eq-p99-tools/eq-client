@@ -524,12 +524,17 @@ const fn digit(key: KeyCode) -> Option<u32> {
     })
 }
 
-/// The quantity window's number box: a click gives it the keyboard, and
-/// then it takes typing as an edit box does, with the caret at the number's
-/// end: a digit adds to the number and Backspace takes the last one away.
-/// Enter accepts the number, and Escape gives the keyboard back. It reads
-/// keys as they are pressed, so a script's keys type too. How the official
-/// box takes typing is not checked yet.
+/// The quantity window's number box. It has the keyboard as soon as the
+/// window opens, as Titanium's open (0x54d976) gives `QTYW_SliderInput`
+/// the focus (0x54daf3), with the number selected so that the first digit
+/// replaces it and Backspace empties it (Adam 12-09: Titanium leaves the
+/// caret at the end, 0x5b9f90). A click on the box puts the caret at the
+/// end. A digit then adds to the number (past the most, the most) and
+/// Backspace takes the last one away; other keys type nothing. Enter
+/// accepts the number, as Accept does (0x54d8ab). Escape closes the window
+/// and takes nothing, as Titanium's Close Top Window does; the same press
+/// there also clears the target, which this client's Escape leaves alone.
+/// It reads keys as they are pressed, so a script's keys type too.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn type_amount(
     input: Res<ButtonInput<KeyCode>>,
@@ -540,32 +545,45 @@ pub(crate) fn type_amount(
     mut typing: ResMut<Typing>,
     mut state: ResMut<InventoryState>,
     boxes: Query<&Interaction, (With<AmountBox>, Changed<Interaction>)>,
+    mut was_open: Local<bool>,
 ) {
     if typing.editing_script {
         typing.counting = false;
         return;
     }
     if state.picked().is_none() {
+        *was_open = false;
         if typing.counting {
             typing.counting = false;
         }
         return;
     }
-    if boxes
+    if !std::mem::replace(&mut *was_open, true) {
+        typing.counting = true;
+        typing.composing = false;
+        typing.amount_selected = true;
+    } else if boxes
         .iter()
         .any(|interaction| *interaction == Interaction::Pressed)
     {
         typing.counting = true;
         typing.composing = false;
+        typing.amount_selected = false;
     }
     if !typing.counting {
         return;
     }
     for key in input.get_just_pressed() {
         if let Some(digit) = digit(*key) {
+            if std::mem::take(&mut typing.amount_selected) {
+                state.clear_amount();
+            }
             state.type_digit(digit);
         }
         match key {
+            KeyCode::Backspace if std::mem::take(&mut typing.amount_selected) => {
+                state.clear_amount();
+            }
             KeyCode::Backspace => state.erase_digit(),
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 typing.counting = false;
@@ -574,9 +592,16 @@ pub(crate) fn type_amount(
             KeyCode::Escape => {
                 typing.counting = false;
                 typing.escape_consumed = true;
+                state.cancel_split();
             }
             _ => (),
         }
+    }
+    if state.picked().is_none() {
+        *was_open = false;
+    }
+    if !typing.counting {
+        typing.amount_selected = false;
     }
 }
 
@@ -584,9 +609,10 @@ pub(crate) fn type_amount(
 /// while the box has the keyboard; a number typed away leaves the box empty.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn show_amount(
+    mut commands: Commands,
     state: Res<InventoryState>,
     typing: Res<Typing>,
-    mut numbers: Query<&mut Text, With<Amount>>,
+    mut numbers: Query<(Entity, &mut Text, Has<bevy::text::TextBackgroundColor>), With<Amount>>,
 ) {
     let Some((amount, _)) = state.picked() else {
         return;
@@ -596,15 +622,28 @@ pub(crate) fn show_amount(
     } else {
         amount.to_string()
     };
-    if typing.counting {
+    let selected = typing.counting && typing.amount_selected;
+    if typing.counting && !selected {
         words.push('|');
     }
-    for mut text in &mut numbers {
+    for (entity, mut text, highlighted) in &mut numbers {
         if text.0 != words {
             text.0.clone_from(&words);
         }
+        if selected && !highlighted {
+            commands
+                .entity(entity)
+                .insert(bevy::text::TextBackgroundColor(SELECTED_AMOUNT));
+        } else if !selected && highlighted {
+            commands
+                .entity(entity)
+                .remove::<bevy::text::TextBackgroundColor>();
+        }
     }
 }
+
+/// The highlight behind the quantity window's selected number.
+const SELECTED_AMOUNT: Color = Color::srgba(0.2, 0.4, 0.85, 0.85);
 
 /// What a drop-down the client keeps a choice for chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

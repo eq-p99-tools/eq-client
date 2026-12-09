@@ -395,7 +395,7 @@ fn only_the_controls_the_client_keeps_something_for_are_wired() {
 }
 
 #[test]
-fn a_click_on_the_number_box_lets_the_player_type_the_amount() {
+fn the_number_box_has_the_keyboard_as_the_window_opens() {
     use eq_client_core::money::{Coin, CoinPlace};
     let mut app = crate::testing::app();
     app.add_systems(Update, (type_amount, show_amount).chain());
@@ -411,9 +411,12 @@ fn a_click_on_the_number_box_lets_the_player_type_the_amount() {
             ..Default::default()
         })],
     );
-    app.world_mut()
-        .resource_mut::<InventoryState>()
-        .select_coins(CoinPlace::Purse, Coin::Gold, 40);
+    let pick = |app: &mut App| {
+        app.world_mut()
+            .resource_mut::<InventoryState>()
+            .select_coins(CoinPlace::Purse, Coin::Gold, 40);
+        app.update();
+    };
     let press = |app: &mut App, key: KeyCode| {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -423,37 +426,55 @@ fn a_click_on_the_number_box_lets_the_player_type_the_amount() {
             .resource_mut::<ButtonInput<KeyCode>>()
             .reset_all();
     };
-    let click = |app: &mut App| {
-        *app.world_mut().get_mut::<Interaction>(number_box).unwrap() = Interaction::Pressed;
-        app.update();
-    };
     let shown = |app: &App| app.world().get::<Text>(number).unwrap().0.clone();
     let picked = |app: &App| app.world().resource::<InventoryState>().picked();
     let counting = |app: &App| app.world().resource::<Typing>().counting;
-    // Keys belong to the game until the box is clicked.
-    press(&mut app, KeyCode::Digit1);
-    assert_eq!(picked(&app), Some((40, 40)));
-    assert_eq!(shown(&app), "40");
-    click(&mut app);
+    let highlighted = |app: &App| {
+        app.world()
+            .get::<bevy::text::TextBackgroundColor>(number)
+            .is_some()
+    };
+    // Opening it gives the box the keyboard, with no click, and selects the
+    // number; the game's keys wait.
+    app.world_mut().resource_mut::<Typing>().composing = true;
+    pick(&mut app);
+    app.update();
     assert!(counting(&app));
+    assert!(!app.world().resource::<Typing>().composing);
     let mut keys = bevy::ecs::system::SystemState::<crate::keys::Keys>::new(app.world_mut());
     assert!(!keys.get(app.world()).unwrap().focused());
-    assert_eq!(shown(&app), "40|");
-    // Typing goes on from the number's end.
-    press(&mut app, KeyCode::Backspace);
-    press(&mut app, KeyCode::Backspace);
-    assert_eq!(shown(&app), "|");
+    assert_eq!(shown(&app), "40");
+    assert!(highlighted(&app));
+    // The first digit replaces it; typing goes on from its end, and a
+    // letter types nothing.
     press(&mut app, KeyCode::Numpad1);
+    assert_eq!(shown(&app), "1|");
+    app.update();
+    assert!(!highlighted(&app));
+    press(&mut app, KeyCode::KeyI);
     press(&mut app, KeyCode::Digit2);
     assert_eq!(picked(&app), Some((12, 40)));
     assert_eq!(shown(&app), "12|");
-    // Escape gives the keyboard back, and nothing else takes it.
+    // Escape closes it and takes nothing, and nothing else takes the press.
     press(&mut app, KeyCode::Escape);
     assert!(!counting(&app));
     assert!(app.world().resource::<Typing>().escape_consumed);
-    assert_eq!(shown(&app), "12");
+    assert!(picked(&app).is_none());
+    // Opened again, it has the keyboard and its number selected again:
+    // Backspace empties it. A click on the box puts the caret at the end.
+    pick(&mut app);
+    assert!(counting(&app));
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(shown(&app), "|");
+    pick(&mut app);
+    *app.world_mut().get_mut::<Interaction>(number_box).unwrap() = Interaction::Pressed;
+    app.update();
+    assert!(counting(&app));
+    assert_eq!(shown(&app), "40|");
     // Enter accepts the number: the coins go to the cursor.
-    click(&mut app);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Digit7);
     press(&mut app, KeyCode::Enter);
     assert!(!counting(&app));
     assert!(picked(&app).is_none());
@@ -462,7 +483,7 @@ fn a_click_on_the_number_box_lets_the_player_type_the_amount() {
         .resource_mut::<InventoryState>()
         .take_coins()
         .unwrap();
-    assert_eq!((taken.coin, taken.amount), (Coin::Gold, 12));
+    assert_eq!((taken.coin, taken.amount), (Coin::Gold, 7));
 }
 
 #[test]
