@@ -109,6 +109,7 @@ mod notices;
 mod online;
 mod options;
 mod output_file;
+mod player_notes;
 mod purchases;
 mod real_clock;
 mod tips;

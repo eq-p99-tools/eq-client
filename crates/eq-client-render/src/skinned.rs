@@ -134,6 +134,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Story => "EQUI_StoryWnd.xml",
         WindowId::Help => "EQUI_TicketWindow.xml",
         WindowId::Tips => "EQUI_TipWnd.xml",
+        WindowId::PlayerNotes => "EQUI_PlayerNotesWindow.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status

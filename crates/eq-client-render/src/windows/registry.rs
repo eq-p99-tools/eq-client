@@ -140,6 +140,8 @@ pub(crate) enum WindowId {
     /// The skin's Tip of the Day window, offered at the first zone entry
     /// after the character list.
     Tips,
+    /// The skin's Notes window, which `/note` opens.
+    PlayerNotes,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -425,7 +427,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 58] = [
+    pub(crate) const ALL: [Self; 59] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -479,6 +481,7 @@ impl WindowId {
         Self::Story,
         Self::Help,
         Self::Tips,
+        Self::PlayerNotes,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -547,6 +550,7 @@ impl WindowId {
             Self::Story => Some("StoryWnd"),
             Self::Help => Some("TicketWindow"),
             Self::Tips => Some("TipWindow"),
+            Self::PlayerNotes => Some("PlayerNotesWindow"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -645,6 +649,7 @@ impl WindowId {
             Self::Story => "story",
             Self::Help => "help",
             Self::Tips => "tip-of-the-day",
+            Self::PlayerNotes => "player-notes",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -947,7 +952,12 @@ impl WindowId {
                 )
             },
             // Where the skin places them; they open with a text to read.
-            Self::Note => floating("", Placement::TopLeft(100.0, 80.0), false, &[]),
+            // The Notes window: where the skin places it
+            // (EQUI_PlayerNotesWindow.xml); `/note` shows it, and its Show
+            // is not kept (mask 0xfffffeff, read eq-60l).
+            Self::Note | Self::PlayerNotes => {
+                floating("", Placement::TopLeft(100.0, 80.0), false, &[])
+            }
             // Where the skin places them (EQUI_BugReportWnd.xml,
             // EQUI_FeedbackWnd.xml); they open by their commands.
             Self::BugReport => floating("", Placement::TopLeft(70.0, 70.0), false, &[]),

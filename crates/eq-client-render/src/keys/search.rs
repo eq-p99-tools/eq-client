@@ -73,6 +73,60 @@ pub(crate) fn edit_up_to(
     None
 }
 
+/// Edits text of several lines, at most `longest` characters: Enter starts
+/// a new line and only Escape finishes. Pasted line ends are kept.
+pub(crate) fn edit_lines(
+    text: &mut String,
+    longest: usize,
+    events: &[KeyboardInput],
+    keys: &ButtonInput<Key>,
+    mut clipboard: Option<&mut Clipboard>,
+    pending: &mut Option<ClipboardRead>,
+) -> Option<Finish> {
+    let add = |text: &mut String, added: &str| {
+        let room = longest.saturating_sub(text.chars().count());
+        text.extend(
+            added
+                .chars()
+                .filter(|c| *c == '\n' || !c.is_control())
+                .take(room),
+        );
+    };
+    if let Some(result) = pending.as_mut().and_then(ClipboardRead::poll_result) {
+        if let Ok(pasted) = result {
+            add(text, &pasted.replace("\r\n", "\n"));
+        }
+        *pending = None;
+    }
+    let modifiers = super::modifiers::snapshots(events, keys);
+    for (event, held) in events
+        .iter()
+        .zip(modifiers)
+        .filter(|(event, _)| event.state.is_pressed())
+    {
+        if super::modifiers::chorded(held) {
+            if held[0]
+                && !held[2]
+                && !held[3]
+                && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+                && let Some(clipboard) = clipboard.as_mut()
+            {
+                *pending = Some(clipboard.fetch_text());
+            }
+            continue;
+        }
+        match event.logical_key {
+            Key::Escape => return Some(Finish::Escape),
+            Key::Enter => add(text, "\n"),
+            Key::Backspace => {
+                text.pop();
+            }
+            _ => add(text, event.text.as_deref().unwrap_or_default()),
+        }
+    }
+    None
+}
+
 /// Bound input on UTF-8 boundaries and ignore multiline/control content.
 #[cfg(test)]
 pub(crate) fn append(query: &mut String, text: &str) {

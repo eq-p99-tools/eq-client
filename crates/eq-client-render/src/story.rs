@@ -240,7 +240,7 @@ fn title(text: &[u8]) -> String {
 
 /// A file's time as `ctime()` writes it in `zone`, such as "Mon Oct 17
 /// 12:32:00 2005".
-fn ctime(modified: i64, zone: &jiff::tz::TimeZone) -> String {
+pub(crate) fn ctime(modified: i64, zone: &jiff::tz::TimeZone) -> String {
     jiff::Timestamp::from_second(modified).map_or_else(
         |_| modified.to_string(),
         |time| {
