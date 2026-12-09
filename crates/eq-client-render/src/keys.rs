@@ -854,16 +854,19 @@ pub(crate) struct Typing {
     pub escape_consumed: bool,
 }
 
-/// Whether the Titanium chat edit passes this chord on to the key map
-/// rather than take it (handler 0x5b9730, key path 0x4b23c4): every Left
-/// Alt chord; Ctrl chords but its own edit keys (Backspace, Delete, Enter,
-/// Home, End and the arrows; and Ctrl+V, which this client's line pastes
-/// with); and keys that type nothing, the F-keys and Page Up and Down. A
-/// Right Alt chord is the keyboard's Alt Gr, and a key that types a
-/// character is the line's.
-fn passes_while_typing(chord: Chord, keys: &ButtonInput<KeyCode>) -> bool {
+/// Whether the Titanium chat edit passes this press on to the key map
+/// rather than take it (handler 0x5b9730, key path 0x4b23c4): an Alt chord
+/// unless the keyboard layout makes it type a character (Left Alt never
+/// does; Right Alt is Alt Gr); a Ctrl chord but for the edit's own keys
+/// (Backspace, Delete, Enter, Home, End and the arrows) and Ctrl+V, which
+/// this client's line pastes with; and keys that type nothing, the F-keys
+/// and Page Up and Down. Anything else that types a character is the
+/// line's. The chat line claims only what this leaves it
+/// ([`crate::chat`]'s `compose`), and the key map reads only what the line
+/// did not claim.
+pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bool) -> bool {
     let edit_key = matches!(
-        chord.key,
+        key,
         KeyCode::Backspace
             | KeyCode::Delete
             | KeyCode::Enter
@@ -875,13 +878,13 @@ fn passes_while_typing(chord: Chord, keys: &ButtonInput<KeyCode>) -> bool {
             | KeyCode::ArrowLeft
             | KeyCode::ArrowRight
     );
-    if chord.alt {
-        keys.pressed(KeyCode::AltLeft) && !keys.pressed(KeyCode::AltRight)
-    } else if chord.ctrl {
-        !edit_key && chord.key != KeyCode::KeyV
+    if alt {
+        !types
+    } else if ctrl {
+        !edit_key && key != KeyCode::KeyV
     } else {
         matches!(
-            chord.key,
+            key,
             KeyCode::F1
                 | KeyCode::F2
                 | KeyCode::F3
@@ -902,7 +905,8 @@ fn passes_while_typing(chord: Chord, keys: &ButtonInput<KeyCode>) -> bool {
 
 /// Commands the program itself skips while the chat line is open (0x496aef):
 /// 128 Toggle Target, 15 Tell, 124 Reply, 148 and 149 the say and emote
-/// lines, and 166 Reply Target. (140 is reserved here.)
+/// lines, and 166 Reply Target. The program also skips 140, `CLIP_IN`,
+/// which this client's key table leaves reserved.
 fn held_back_while_typing(act: Act) -> bool {
     use crate::key_commands::ChatKey;
     matches!(
@@ -1077,7 +1081,10 @@ impl Keys<'_, '_> {
             && self.typing.only_chat_line()
             && !held_back_while_typing(act)
             && self.map.bound(act).any(|chord| {
-                passes_while_typing(chord, &self.input) && self.presses.matches(chord, &self.input)
+                // What the line typed it claimed, and its key is no longer
+                // freshly pressed.
+                passes_while_typing(chord.key, chord.ctrl, chord.alt, false)
+                    && self.presses.matches(chord, &self.input)
             })
     }
 
