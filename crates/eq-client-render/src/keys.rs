@@ -807,6 +807,9 @@ pub(crate) struct Typing {
     pub composing: bool,
     /// The player is typing a number in the quantity window.
     pub counting: bool,
+    /// The quantity window's number is selected, as it is when the window
+    /// opens: the next digit replaces it.
+    pub amount_selected: bool,
     /// A login screen is up: the login window or the login server's list,
     /// whose boxes and keys are their own.
     pub logging_in: bool,

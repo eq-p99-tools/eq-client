@@ -483,6 +483,15 @@ impl InventoryState {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Empties the picker's number, as typing over its selection does.
+    pub(crate) fn clear_amount(&mut self) {
+        let Some(split) = &mut self.actions.split else {
+            return;
+        };
+        split.amount = 0;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     /// Takes the last digit off the picker's number.
     pub(crate) fn erase_digit(&mut self) {
         let Some(split) = &mut self.actions.split else {
