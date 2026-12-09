@@ -91,7 +91,9 @@ fn key_facts(keys: &crate::keys::Keys, navigation: &crate::navigation::Navigatio
         }
     }
     KeyFacts {
-        board: movement::keyboard(&keys.map, &navigation.sample(&keys.input)),
+        board: movement::chorded_keyboard(&keys.map, &navigation.sample(&keys.input), &|key| {
+            keys.presses.in_chord(key)
+        }),
         scripted: movement::commands(keys.scripted()),
         pressed,
         focused: keys.focused(),

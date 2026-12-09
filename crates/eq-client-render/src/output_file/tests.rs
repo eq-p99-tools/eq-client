@@ -40,6 +40,11 @@ fn the_words_go_by_the_programs_order_and_a_path_rides_along() {
 }
 
 #[test]
+fn the_files_end_their_lines_as_the_programs_text_mode_does() {
+    assert_eq!(text_mode("a\tb\n1\tc\n"), "a\tb\r\n1\tc\r\n");
+}
+
+#[test]
 fn a_relative_or_default_name_lands_in_the_game_folder() {
     let folder = Path::new("eq");
     assert_eq!(

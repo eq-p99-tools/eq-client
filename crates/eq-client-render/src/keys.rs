@@ -38,6 +38,9 @@ pub(crate) enum Act {
     CloseTopWindow,
     TargetNext,
     TargetPrevious,
+    /// Titanium's Tab: swaps between the player and the target it last
+    /// took the player off.
+    ToggleTarget,
     Consider,
     Hail,
     Attack,
@@ -153,6 +156,7 @@ impl Act {
             Self::CloseTopWindow => "Close Top Window",
             Self::TargetNext => "Target Next",
             Self::TargetPrevious => "Target Previous",
+            Self::ToggleTarget => "Toggle Target",
             Self::Consider => "Consider",
             Self::Hail => "Hail",
             Self::Attack => "Auto Attack",
@@ -211,6 +215,7 @@ impl Act {
             | Self::LastTarget
             | Self::TargetNext
             | Self::TargetPrevious
+            | Self::ToggleTarget
             | Self::ClearTarget => KeyGroup::Target,
             Self::Consider
             | Self::Hail
@@ -385,6 +390,22 @@ const UNBOUND: [Act; 22] = [
     Act::CameraRight,
 ];
 
+/// This client's own movement keys on Titanium (Adam 12-08): W and S walk
+/// forward and back and A and D turn, with the arrows as the second keys,
+/// so the keypad's keys are left for the player to bind. The program's duck
+/// key D moves to Z, whose command (233) the program doesn't handle.
+fn wasd(read: &mut BTreeMap<Act, [Option<Chord>; 2]>) {
+    for (act, first, second) in [
+        (Act::Forward, KeyCode::KeyW, Some(KeyCode::ArrowUp)),
+        (Act::Back, KeyCode::KeyS, Some(KeyCode::ArrowDown)),
+        (Act::TurnLeft, KeyCode::KeyA, Some(KeyCode::ArrowLeft)),
+        (Act::TurnRight, KeyCode::KeyD, Some(KeyCode::ArrowRight)),
+        (Act::Duck, KeyCode::KeyZ, None),
+    ] {
+        read.insert(act, [Some(Chord::key(first)), second.map(Chord::key)]);
+    }
+}
+
 /// The act a program key command asks for, where this client has it.
 const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
     use crate::key_lines::KeyLine;
@@ -433,6 +454,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::NearestPlayer => Act::NearestPlayer,
         Command::NearestNpc => Act::NearestNpc,
         Command::TargetNext => Act::TargetNext,
+        Command::ToggleTarget => Act::ToggleTarget,
         // This client keeps eight gems.
         Command::Gem(gem) if gem < 8 => Act::Gem(gem),
         Command::HotButton(slot) => Act::Slot(slot),
@@ -595,6 +617,15 @@ impl KeyMap {
             };
             read.entry(act).or_default()[usize::from(entry.alternate)] = Some(chord);
         }
+        // Titanium's Tab is Toggle Target (128), so Target Next has no
+        // default key there (Adam 12-08); it stays listed to be bound.
+        read.entry(Act::TargetNext).or_default();
+        match client {
+            // This client's own movement keys, where the program is P99's.
+            eq_client_assets::ui::InstalledClient::Titanium => wasd(&mut read),
+            eq_client_assets::ui::InstalledClient::EqMac
+            | eq_client_assets::ui::InstalledClient::Rof2 => {}
+        }
         // EqMac has no native map action. Use Titanium's verified map keys
         // only if the entire native table, including unsupported commands,
         // leaves them free. Never borrow an unrelated native command's keys.
@@ -675,6 +706,14 @@ impl KeyMap {
         presses: &presses::Presses,
     ) -> bool {
         self.bound(act).any(|chord| presses.matches(chord, keys))
+    }
+
+    /// The action this chord is bound to, if any.
+    pub(crate) fn owner(&self, chord: Chord) -> Option<Act> {
+        self.0
+            .iter()
+            .find(|(_, chords)| chords.contains(&Some(chord)))
+            .map(|(act, _)| *act)
     }
 
     /// Whether one of the action's keys is held, whatever is held with it.
@@ -823,7 +862,7 @@ pub(crate) struct Keys<'w, 's> {
     /// The raw keyboard, for keys outside the map such as Escape and stack modifiers.
     pub(crate) input: Res<'w, ButtonInput<KeyCode>>,
     pub(crate) map: Res<'w, KeyMap>,
-    presses: Res<'w, presses::Presses>,
+    pub(crate) presses: Res<'w, presses::Presses>,
     typing: Res<'w, Typing>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     script: Option<Res<'w, crate::script::Script>>,

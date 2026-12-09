@@ -230,6 +230,12 @@ pub(crate) fn spellbook_text(
     text
 }
 
+/// The bytes the program's file holds: it opens it in text mode ("w"), so
+/// on Windows each line ends with a carriage return and a line feed.
+fn text_mode(text: &str) -> String {
+    text.replace('\n', "\r\n")
+}
+
 /// Writes the file a `/outputfile` asks for, or says the program's line.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(super) fn answers(
@@ -297,7 +303,7 @@ pub(super) fn answers(
     };
     let path = destination(folder, typed.as_deref(), default);
     // The program says nothing when the file can't be written.
-    if let Err(error) = std::fs::write(&path, text) {
+    if let Err(error) = std::fs::write(&path, text_mode(&text)) {
         warn!("Could not write {}: {error}", path.display());
     }
 }
