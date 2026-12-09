@@ -11,6 +11,14 @@
 //! The key commands this client's older key handlers run (moving, casting,
 //! the hotbar) are not gated: whether the program's own handlers check the
 //! byte is unread.
+//!
+//! The typed line stays in the chat line's recall, as every line but the
+//! installed password command does (read R34 (b), [`crate::chat`]), so
+//! Shift+Up brings `/safelock <password>` back, in the program as here.
+//! The line itself is written to no log: not the chat log, whose lines are
+//! what the chat window shows, nor a debug log (a script's `slash` step is
+//! logged as the step it is, password included, since the script holds it
+//! already).
 
 use crate::chat::ChatState;
 use crate::reports::ReportLine;
