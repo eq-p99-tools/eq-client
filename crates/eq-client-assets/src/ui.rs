@@ -1505,6 +1505,16 @@ pub struct OfficialOptions {
     /// The number the screenshot key's next file starts looking from:
     /// `ScreenshotNumber` in `[Defaults]`.
     pub screenshot_number: Option<u32>,
+    /// `/showgrass`: `ShowGrass` in `[Defaults]` (read eq-3b9, 0x469622).
+    pub show_grass: Option<bool>,
+    /// `/reversesound`: `ReverseSound` in `[Options]` (0x46a0a7).
+    pub reverse_sound: Option<bool>,
+    /// `/invwinlabels`: `InvWinLabels` in `[Defaults]` (0x46b105).
+    pub inventory_labels: Option<bool>,
+    /// `/mixahead`: `SoundMixAhead` in `[Defaults]` (0x471a4c), 1 to 100.
+    pub sound_mix_ahead: Option<u8>,
+    /// `/dopropertinting`: `DoProperTinting` in `[Defaults]` (0x46c857).
+    pub proper_tinting: Option<bool>,
     /// Whether spell-effect particles play: `ShowSpellEffects` in
     /// `[Defaults]`, or a non-zero `SpellParticleDensity` where that is the
     /// key the installation carries.
@@ -1642,6 +1652,13 @@ fn options_from_ini(text: &str) -> OfficialOptions {
             .filter(|value| !value.is_empty()),
         screenshot_number: ini_value(text, "Defaults", "ScreenshotNumber")
             .and_then(|value| value.trim().parse().ok()),
+        show_grass: flag("Defaults", "ShowGrass"),
+        reverse_sound: flag("Options", "ReverseSound"),
+        inventory_labels: flag("Defaults", "InvWinLabels"),
+        sound_mix_ahead: ini_value(text, "Defaults", "SoundMixAhead")
+            .and_then(|value| value.trim().parse().ok())
+            .filter(|ahead| (1..=100).contains(ahead)),
+        proper_tinting: flag("Defaults", "DoProperTinting"),
         particles: ["Spell", "Environment", "Actor"].map(|family| particle_options(text, family)),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {
             // Some installations carry the choice as the particles page's

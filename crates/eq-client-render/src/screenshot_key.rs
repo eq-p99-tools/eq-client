@@ -4,9 +4,9 @@
 //! game's folder. The type is `ScreenshotType` in `[Defaults]` of
 //! `eqclient.ini` ("bmp" when missing); the number starts at
 //! `ScreenshotNumber` there and skips files already taken. The program
-//! writes the next number back to the ini; this client never writes the
-//! installation's files, so it finds the next free number the same way on
-//! each press.
+//! writes the next number back to the ini; this client never writes
+//! `eqclient.ini`, so it finds the next free number the same way on each
+//! press.
 //!
 //! Because the line is said a frame before the picture is taken, the
 //! picture shows it, as the program's does. The press works once the
