@@ -1357,14 +1357,6 @@ fn roll_lines(roll: &eq_client_core::socials::Roll, messages: Option<&Messages>)
     ]
 }
 
-/// The player's own listing changing, in the installed client's strings
-/// for it: 13199 and 13200 for away and back, 13236 and 13237 for anonymous
-/// and no longer, and 13233 and 13234 for roleplaying and no longer; this
-/// client's words without them. That the official client says these, and
-/// not the copies of the anonymous lines at 12034 and 12035, is inferred.
-/// The roleplaying lines take message type 273's colour (sitting s9l, read).
-/// Looking for a group is told in this client's words: the program's
-/// strings for `/lfg` are not read (checklist 6.515, pending R49-6i).
 /// A guild rank appearance's line (Titanium 0x452750), colour 0x111: the
 /// player's own (12883 to 12885), or a guildmate's with their name (12886
 /// to 12888). Ranks past Leader say nothing; the world sends none.
@@ -1396,6 +1388,14 @@ fn guild_rank_line(
     line.typed(0x111)
 }
 
+/// The player's own listing changing, in the installed client's strings
+/// for it: 13199 and 13200 for away and back, 13236 and 13237 for anonymous
+/// and no longer, and 13233 and 13234 for roleplaying and no longer; this
+/// client's words without them. That the official client says these, and
+/// not the copies of the anonymous lines at 12034 and 12035, is inferred.
+/// The roleplaying lines take message type 273's colour (sitting s9l, read).
+/// Looking for a group is told in this client's words: the program's
+/// strings for `/lfg` are not read (checklist 6.515, pending R49-6i).
 fn listing_line(notice: ListingNotice, messages: Option<&Messages>) -> Said {
     let (id, fallback) = match notice {
         ListingNotice::Away(true) => (13199, "You are away from the keyboard now."),

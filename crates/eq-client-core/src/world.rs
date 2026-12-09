@@ -1898,9 +1898,6 @@ const fn tells_duel_accepted(dialect: crate::GameDialect) -> bool {
 /// inferred.
 const QUEST_REWARD_SOUND: u16 = 0x8d;
 
-/// Whether a generation's program says the lines read R49-6 found for
-/// rewards, yells and levels: the Titanium program's. The others are unread
-/// and keep this client's.
 impl ClientWorld {
     /// What Titanium says of a guild rank appearance (0x452750), before the
     /// change is kept: for the player, a rank 0 to 2 other than theirs
@@ -1935,6 +1932,9 @@ impl ClientWorld {
     }
 }
 
+/// Whether a generation's program says the lines read R49-6 found for
+/// rewards, yells and levels: the Titanium program's. The others are unread
+/// and keep this client's.
 pub(crate) const fn prints_r49_6_lines(dialect: crate::GameDialect) -> bool {
     match dialect {
         crate::GameDialect::Titanium => true,

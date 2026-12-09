@@ -3847,3 +3847,28 @@ fn tab_steps_a_tell_or_reply_target_line_through_the_senders() {
     chat.cycle_reply(true);
     assert_eq!(chat.draft.text(), "/rtarget Server.Friend");
 }
+
+#[test]
+fn a_safe_lock_holds_channel_lines_and_departures_until_its_password() {
+    let mut online = with_others("Friend");
+    let (queue, received) = std::sync::mpsc::sync_channel(4);
+    let outbox = crate::outbox::Outbox::new(Some(queue));
+    let qol = Settings::default();
+    let mut chat = ChatState::default();
+    let mut run = |line: &str, chat: &mut ChatState| {
+        submit_typed_line(line, chat, &mut online, &outbox, &qol).unwrap();
+        std::mem::take(&mut chat.report_lines)
+            .iter()
+            .map(super::super::reports::ReportLine::id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run("/safel pw", &mut chat), [13291]);
+    for refused in [";1 hello", "/quit", "/exit", "/q"] {
+        assert_eq!(run(refused, &mut chat), [12095], "{refused}");
+        assert!(chat.departure.is_none(), "{refused}");
+    }
+    assert!(received.try_recv().is_err());
+    assert_eq!(run("/safelock pw", &mut chat), [13289]);
+    assert_eq!(run("/quit", &mut chat), Vec::<u32>::new());
+    assert!(chat.departure.is_some());
+}

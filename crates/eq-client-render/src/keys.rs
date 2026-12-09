@@ -916,6 +916,25 @@ pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bo
     }
 }
 
+/// Commands the program's key dispatcher (0x4619cd) runs only while the
+/// able-to-act byte is set, which `/safelock` clears ([`crate::safe_lock`]).
+const fn needs_to_act(act: Act) -> bool {
+    matches!(
+        act,
+        Act::ToggleTarget
+            | Act::ActionsPage(_)
+            | Act::Line(
+                crate::key_lines::KeyLine::Who
+                    | crate::key_lines::KeyLine::InviteFollow
+                    | crate::key_lines::KeyLine::Disband
+                    | crate::key_lines::KeyLine::Camp
+            )
+            | Act::Screenshot
+            | Act::ClearTarget
+            | Act::CombatSlot(_)
+    )
+}
+
 /// Commands the program itself skips while the chat line is open (0x496aef):
 /// 128 Toggle Target, 15 Tell, 124 Reply, 148 and 149 the say and emote
 /// lines, and 166 Reply Target. The program also skips 140, `CLIP_IN`,
@@ -996,9 +1015,15 @@ pub(crate) struct Keys<'w, 's> {
     typing: Res<'w, Typing>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     script: Option<Res<'w, crate::script::Script>>,
+    safe_lock: Option<Res<'w, crate::safe_lock::SafeLocked>>,
 }
 
 impl Keys<'_, '_> {
+    /// Whether `/safelock` holds ([`crate::safe_lock`]).
+    pub(crate) fn safe_locked(&self) -> bool {
+        self.safe_lock.as_ref().is_some_and(|locked| locked.0)
+    }
+
     /// Whether native focus or the script's input policy owns the window.
     pub(crate) fn window_focused(&self) -> bool {
         window_owns_input(&self.windows, self.script.as_deref())
@@ -1090,6 +1115,9 @@ impl Keys<'_, '_> {
     /// chord the open chat line passes on to the key map (see
     /// [`passes_while_typing`]).
     pub(crate) fn pressed(&self, act: Act) -> bool {
+        if self.safe_locked() && needs_to_act(act) {
+            return false;
+        }
         if self.focused() {
             return self.map.just_pressed(&self.input, act, &self.presses);
         }

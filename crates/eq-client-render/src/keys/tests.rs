@@ -419,3 +419,41 @@ fn the_open_chat_line_passes_alt_ctrl_and_f_key_chords_on_but_keeps_what_it_type
         crate::windows::WindowId::MusicPlayer
     )));
 }
+
+#[test]
+fn a_safe_lock_holds_only_the_keys_that_need_the_player_able_to_act() {
+    #[derive(Resource, Default)]
+    struct Seen(Vec<bool>);
+    let mut app = App::new();
+    testing::install(&mut app);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Seen>()
+        .add_systems(Update, |keys: Keys, mut seen: ResMut<Seen>| {
+            seen.0 = vec![keys.pressed(Act::ToggleTarget), keys.pressed(Act::Forward)];
+        });
+    app.world_mut().spawn((
+        Window {
+            focused: true,
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+    let press = |app: &mut App| {
+        let mut input = ButtonInput::<KeyCode>::default();
+        input.press(KeyCode::Tab);
+        input.press(KeyCode::KeyW);
+        app.insert_resource(input);
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<Seen>().0)
+    };
+    assert_eq!(press(&mut app), [true, true]);
+    app.insert_resource(crate::safe_lock::SafeLocked(true));
+    assert_eq!(press(&mut app), [false, true]);
+    assert!(super::needs_to_act(Act::CombatSlot(3)));
+    assert!(super::needs_to_act(Act::Line(
+        crate::key_lines::KeyLine::Camp
+    )));
+    assert!(!super::needs_to_act(Act::Line(
+        crate::key_lines::KeyLine::StopCast
+    )));
+}
