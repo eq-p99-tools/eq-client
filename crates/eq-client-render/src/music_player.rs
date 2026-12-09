@@ -18,8 +18,12 @@
 //! The list plays `.mp3` and `.wav` files through this client's audio.
 //! While it plays, the zone's music regions are held silent, as the
 //! program's Play stops the other music stream (0x4c705f); combat music is
-//! its own setting. Not built yet:
-//! - the Music Player window and its key, Alt+K;
+//! its own setting. The window's song drop-down lists the songs in playing
+//! order and shows the current one; choosing one plays it. Its Volume
+//! slider sets the list's own share of the music volume. Its clock shows
+//! the current song's place and length in minutes and seconds. Not built
+//! yet:
+//! - the song timer gauge;
 //! - `.xmi` songs, which this client's music player skips;
 //! - the per-character `LastM3U`, `Playing` and `Random` keys, and saving
 //!   a list as `.m3u`.
@@ -160,6 +164,18 @@ pub(crate) struct Playlist {
     started: u64,
     /// Whether the order is shuffled: the window's Random box.
     random: bool,
+    /// The window's Volume slider, from 0 to 1 of the music volume.
+    volume: Volume01,
+}
+
+/// A volume from 0 to 1, full by default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Volume01(f32);
+
+impl Default for Volume01 {
+    fn default() -> Self {
+        Self(1.0)
+    }
 }
 
 impl Playlist {
@@ -174,6 +190,16 @@ impl Playlist {
     /// Whether the list plays in a shuffled order.
     pub(crate) const fn random(&self) -> bool {
         self.random
+    }
+
+    /// The list's own volume, from 0 to 1 of the music volume.
+    pub(crate) const fn volume(&self) -> f32 {
+        self.volume.0
+    }
+
+    /// Sets the list's own volume, kept within 0 to 1.
+    pub(crate) fn set_volume(&mut self, volume: f32) {
+        self.volume = Volume01(volume.clamp(0.0, 1.0));
     }
 
     /// Moves to the previous song, the last from the first.
@@ -195,6 +221,13 @@ impl Playlist {
             .get(self.at)
             .and_then(|&index| self.songs.get(index))
             .map(PathBuf::as_path)
+    }
+
+    /// The current song's file name, if the list has one.
+    pub(crate) fn current_name(&self) -> Option<String> {
+        self.current()
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned())
     }
 
     /// The songs' file names in playing order.
@@ -329,6 +362,199 @@ impl Playlist {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HoldsZoneMusic(pub(crate) bool);
 
+/// Plays the song chosen in the window's drop-down, counted from 0 in
+/// playing order.
+pub(crate) fn choose(list: Option<&mut Playlist>, index: usize) {
+    if let Some(list) = list {
+        list.play(Some(index + 1));
+    }
+}
+
+/// Where the current song is and how long it lasts, for the window's
+/// clock. The length is unknown for a file whose frames cannot be counted.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NowPlaying {
+    pub(crate) position: std::time::Duration,
+    pub(crate) length: Option<std::time::Duration>,
+}
+
+/// One of the window's four clock labels (`MPW_PositionMin`,
+/// `MPW_PositionSec`, `MPW_DurationMin`, `MPW_DurationSec`).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Clock {
+    PositionMinutes,
+    PositionSeconds,
+    LengthMinutes,
+    LengthSeconds,
+}
+
+impl Clock {
+    /// The clock label a skin piece is, by its name.
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        match name.strip_prefix("MPW_").unwrap_or(name) {
+            "PositionMin" => Some(Self::PositionMinutes),
+            "PositionSec" => Some(Self::PositionSeconds),
+            "DurationMin" => Some(Self::LengthMinutes),
+            "DurationSec" => Some(Self::LengthSeconds),
+            _ => None,
+        }
+    }
+
+    /// What it says: minutes as a number, seconds in two digits; nothing
+    /// without a current song, or for a length that is unknown.
+    pub(crate) fn words(self, now: Option<NowPlaying>) -> String {
+        let Some(now) = now else {
+            return String::new();
+        };
+        let time = match self {
+            Self::PositionMinutes | Self::PositionSeconds => Some(now.position),
+            Self::LengthMinutes | Self::LengthSeconds => now.length,
+        };
+        let Some(seconds) = time.map(|time| time.as_secs()) else {
+            return String::new();
+        };
+        match self {
+            Self::PositionMinutes | Self::LengthMinutes => (seconds / 60).to_string(),
+            Self::PositionSeconds | Self::LengthSeconds => format!("{:02}", seconds % 60),
+        }
+    }
+}
+
+/// How long a song file plays: an MP3's frames counted from their headers,
+/// or a WAV's data size over its byte rate.
+pub(crate) fn song_length(bytes: &[u8]) -> Option<std::time::Duration> {
+    if bytes.starts_with(b"RIFF") {
+        wav_length(bytes)
+    } else {
+        mp3_length(bytes)
+    }
+}
+
+fn wav_length(bytes: &[u8]) -> Option<std::time::Duration> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let mut at = 12;
+    let mut byte_rate = None;
+    while at + 8 <= bytes.len() {
+        let size = word(at + 4)? as usize;
+        match &bytes[at..at + 4] {
+            b"fmt " => byte_rate = word(at + 16),
+            b"data" => {
+                let rate = byte_rate.filter(|rate| *rate > 0)?;
+                let size = size.min(bytes.len().saturating_sub(at + 8));
+                #[allow(clippy::cast_precision_loss)]
+                return Some(std::time::Duration::from_secs_f64(
+                    size as f64 / f64::from(rate),
+                ));
+            }
+            _ => {}
+        }
+        at += 8 + size + size % 2;
+    }
+    None
+}
+
+/// The samples per second and per frame, and the frame's length in bytes,
+/// of an MPEG audio frame header.
+fn mp3_frame(header: [u8; 4]) -> Option<(u32, u32, usize)> {
+    const RATES: [[u32; 3]; 3] = [
+        [44_100, 48_000, 32_000],
+        [22_050, 24_000, 16_000],
+        [11_025, 12_000, 8_000],
+    ];
+    const BITRATES: [[u32; 15]; 5] = [
+        [
+            0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448,
+        ],
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384,
+        ],
+        [
+            0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+        ],
+        [
+            0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256,
+        ],
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+    ];
+    let [sync, flags, rates, _] = header;
+    if sync != 0xff || flags & 0xe0 != 0xe0 {
+        return None;
+    }
+    // 0: MPEG-1, 1: MPEG-2, 2: MPEG-2.5.
+    let version = match (flags >> 3) & 3 {
+        3 => 0,
+        2 => 1,
+        0 => 2,
+        _ => return None,
+    };
+    // 1: layer I, 2: layer II, 3: layer III.
+    let layer = match (flags >> 1) & 3 {
+        3 => 1,
+        2 => 2,
+        1 => 3,
+        _ => return None,
+    };
+    let bitrate_index = usize::from(rates >> 4);
+    let rate_index = usize::from((rates >> 2) & 3);
+    if bitrate_index == 0 || bitrate_index == 15 || rate_index == 3 {
+        return None;
+    }
+    let table = match (version, layer) {
+        (0, layer) => layer - 1,
+        (_, 1) => 3,
+        _ => 4,
+    };
+    let bitrate = BITRATES[table][bitrate_index] * 1000;
+    let rate = RATES[version][rate_index];
+    let padding = u32::from((rates >> 1) & 1);
+    let (samples, bytes) = match (layer, version) {
+        (1, _) => (384, (12 * bitrate / rate + padding) * 4),
+        (2, _) | (3, 0) => (1152, 144 * bitrate / rate + padding),
+        _ => (576, 72 * bitrate / rate + padding),
+    };
+    Some((rate, samples, bytes as usize))
+}
+
+fn mp3_length(bytes: &[u8]) -> Option<std::time::Duration> {
+    let mut at = 0;
+    if bytes.starts_with(b"ID3") && bytes.len() >= 10 {
+        let size = bytes[6..10]
+            .iter()
+            .fold(0_usize, |size, byte| (size << 7) | usize::from(byte & 0x7f));
+        at = 10 + size + if bytes[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    let mut seconds = 0.0_f64;
+    let mut frames = 0_u32;
+    while at + 4 <= bytes.len() {
+        let header = [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]];
+        match mp3_frame(header) {
+            Some((rate, samples, length)) if length >= 4 => {
+                seconds += f64::from(samples) / f64::from(rate);
+                frames += 1;
+                at += length;
+            }
+            _ => at += 1,
+        }
+    }
+    (frames > 0).then(|| std::time::Duration::from_secs_f64(seconds))
+}
+
+/// Writes the window's clock.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn clock(list: Res<Playlist>, now: Res<NowPlaying>, mut labels: Query<(&Clock, &mut Text)>) {
+    let now = (list.state() != State::Stopped && list.current().is_some()).then_some(*now);
+    for (part, mut text) in &mut labels {
+        let words = part.words(now);
+        if text.0 != words {
+            text.0 = words;
+        }
+    }
+}
+
 /// Whether a file name matches a Windows file search pattern: `*` any
 /// run, `?` any one character, letter case aside.
 fn matches(pattern: &str, name: &str) -> bool {
@@ -423,6 +649,7 @@ fn listed(file: &Path) -> Vec<PathBuf> {
 #[derive(Component)]
 struct Voice {
     started: u64,
+    length: Option<std::time::Duration>,
 }
 
 /// Shuffles the list with a seed from the clock.
@@ -638,12 +865,12 @@ fn play(
         Res<crate::ViewerSettings>,
     ),
     mut voices: Query<(Entity, &Voice, Option<&mut AudioSink>)>,
-    mut failed: Local<u32>,
+    (mut failed, mut now): (Local<u32>, ResMut<NowPlaying>),
 ) {
     let volume = if settings.0.no_sound {
         0.0
     } else {
-        options.options.music_volume()
+        options.options.music_volume() * list.volume()
     };
     let mut live = None;
     for (entity, voice, sink) in &mut voices {
@@ -652,6 +879,13 @@ fn play(
             continue;
         }
         live = Some(entity);
+        let playing = NowPlaying {
+            position: sink
+                .as_ref()
+                .map_or_else(Default::default, |sink| sink.position()),
+            length: voice.length,
+        };
+        now.set_if_neq(playing);
         if let Some(mut sink) = sink {
             sink.set_volume(Volume::Linear(volume));
             match (list.state(), sink.is_paused()) {
@@ -679,9 +913,15 @@ fn play(
     };
     if let Some(source) = crate::sounds::playable_file(&path) {
         *failed = 0;
+        let length = song_length(&source.bytes);
+        now.set_if_neq(NowPlaying {
+            position: std::time::Duration::ZERO,
+            length,
+        });
         commands.spawn((
             Voice {
                 started: list.started,
+                length,
             },
             AudioPlayer(sources.add(source)),
             PlaybackSettings {
@@ -706,7 +946,11 @@ fn play(
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Playlist>()
         .init_resource::<HoldsZoneMusic>()
-        .add_systems(Update, (answers, play).chain().in_set(crate::Slot::Answers))
+        .init_resource::<NowPlaying>()
+        .add_systems(
+            Update,
+            (answers, play, clock).chain().in_set(crate::Slot::Answers),
+        )
         .add_systems(Update, buttons.in_set(crate::Slot::Buttons));
 }
 

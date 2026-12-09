@@ -112,3 +112,83 @@ fn the_windows_buttons_are_read_by_their_screen_ids_and_back_wraps() {
     list.ordered();
     assert!(!list.random());
 }
+
+/// `count` MPEG-1 layer III frames at 128 kbit/s and 44.1 kHz, unpadded:
+/// 417 bytes and 1,152 samples each.
+fn mp3_frames(count: usize) -> Vec<u8> {
+    let mut frame = vec![0_u8; 417];
+    frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    frame.repeat(count)
+}
+
+#[test]
+fn an_mp3s_length_counts_its_frames_after_an_id3_tag() {
+    let mut song = b"ID3\x03\x00\x00\x00\x00\x00\x05".to_vec();
+    song.extend([0; 5]);
+    song.extend(mp3_frames(100));
+    song.extend(b"TAG");
+    song.extend([0; 125]);
+    let length = song_length(&song).unwrap();
+    assert_eq!(length.as_millis(), 2_612);
+    assert_eq!(song_length(&[0; 64]), None);
+}
+
+#[test]
+fn a_wavs_length_is_its_data_over_its_byte_rate() {
+    let mut song = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    song.extend(16_u32.to_le_bytes());
+    song.extend([1, 0, 2, 0]);
+    song.extend(44_100_u32.to_le_bytes());
+    song.extend(176_400_u32.to_le_bytes());
+    song.extend([4, 0, 16, 0]);
+    song.extend(b"data");
+    song.extend(352_800_u32.to_le_bytes());
+    song.extend(vec![0; 352_800]);
+    assert_eq!(song_length(&song), Some(std::time::Duration::from_secs(2)));
+}
+
+#[test]
+fn the_clock_says_minutes_and_two_digit_seconds_and_nothing_without_a_song() {
+    let now = NowPlaying {
+        position: std::time::Duration::from_secs(65),
+        length: Some(std::time::Duration::from_secs(605)),
+    };
+    let said = [
+        Clock::PositionMinutes,
+        Clock::PositionSeconds,
+        Clock::LengthMinutes,
+        Clock::LengthSeconds,
+    ]
+    .map(|part| part.words(Some(now)));
+    assert_eq!(said, ["1", "05", "10", "05"]);
+    assert_eq!(Clock::LengthSeconds.words(None), "");
+    let unknown = NowPlaying {
+        length: None,
+        ..now
+    };
+    assert_eq!(Clock::LengthMinutes.words(Some(unknown)), "");
+    assert_eq!(Clock::of("MPW_PositionMin"), Some(Clock::PositionMinutes));
+    assert_eq!(Clock::of("MPW_DurationSec"), Some(Clock::LengthSeconds));
+    assert_eq!(Clock::of("MPW_Volume"), None);
+}
+
+#[test]
+fn choosing_a_song_in_the_drop_down_plays_it() {
+    let mut list = Playlist::default();
+    list.add(["a.mp3", "b.mp3", "c.mp3"].map(PathBuf::from));
+    choose(Some(&mut list), 1);
+    assert_eq!(list.state(), State::Playing);
+    assert_eq!(list.current_name().as_deref(), Some("b.mp3"));
+}
+
+#[test]
+fn the_volume_slider_keeps_the_lists_share_between_none_and_all() {
+    let mut list = Playlist::default();
+    assert!((list.volume() - 1.0).abs() < f32::EPSILON);
+    list.set_volume(0.25);
+    assert!((list.volume() - 0.25).abs() < f32::EPSILON);
+    list.set_volume(1.5);
+    assert!((list.volume() - 1.0).abs() < f32::EPSILON);
+    list.set_volume(-1.0);
+    assert!(list.volume().abs() < f32::EPSILON);
+}
