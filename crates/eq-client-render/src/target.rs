@@ -379,6 +379,20 @@ pub(super) fn input(
     } else if let Some(id) = assisted {
         proposal = Some(Some(id));
     } else if *escape == super::escape::Escape::Target || keys.pressed(Act::ClearTarget) {
+        // Titanium's key 200 says its line only when it drops a target
+        // (0x4619cd); the other generations' are unread.
+        let says_cleared = match scene.client() {
+            InstalledClient::Titanium => true,
+            InstalledClient::EqMac | InstalledClient::Rof2 => false,
+        };
+        if current.is_some() && says_cleared {
+            let said = messages.as_ref().map_or_else(
+                || super::chat::Said::own(TARGET_CLEARED_WORDS),
+                |messages| messages.said_text(TARGET_CLEARED_LINE, TARGET_CLEARED_WORDS),
+            );
+            chat.history
+                .push(super::chat::system_line(said.typed(TARGET_CLEARED_COLOUR)));
+        }
         proposal = Some(None);
     } else if keys.pressed(Act::TargetSelf) {
         proposal = own_id.map(|own| {
@@ -1201,6 +1215,12 @@ fn named(rule: TargetByName, ids: &[u16], online: &OnlineState, query: &str) -> 
 /// Titanium's `/target` with no name: line 0x33d3, colour 0x111 (read
 /// R49-33 b), in these words where the installation lacks it.
 const EMPTY_TARGET_LINE: u32 = 0x33d3;
+/// The line key 200, `CLEAR_TARGET`, says when it drops a target, and its
+/// chat colour (read g18-g16-leftovers); Escape runs the key too.
+const TARGET_CLEARED_LINE: u32 = 12375;
+const TARGET_CLEARED_COLOUR: u32 = 0x111;
+/// This client's words for it, where the installation lacks the line.
+const TARGET_CLEARED_WORDS: &str = "You no longer have a target.";
 const EMPTY_TARGET_COLOUR: u32 = 0x111;
 const EMPTY_TARGET_NAME: &str = "Use /target Name";
 

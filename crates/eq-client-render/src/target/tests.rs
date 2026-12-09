@@ -712,6 +712,19 @@ fn a_separately_bound_clear_target_uses_the_existing_target_owner() {
             ..
         }))
     ));
+    // Titanium's key 200 says line 12375 only when it dropped a target.
+    let said = |app: &App| {
+        app.world()
+            .resource::<crate::chat::ChatState>()
+            .history
+            .lines(eq_client_core::chat::ChatTab::All)
+            .into_iter()
+            .map(|(_, line)| line.message.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&app), [TARGET_CLEARED_WORDS]);
+    press(&mut app);
+    assert_eq!(said(&app), [TARGET_CLEARED_WORDS]);
 }
 
 #[test]

@@ -443,6 +443,8 @@ MouseRightHanded=0
             show_tip_of_the_day: None,
             news_last_read: None,
             news_automatic: None,
+            screenshot_type: None,
+            screenshot_number: None,
             spell_effects: None,
             particles: [ParticleOptions::default(); 3],
             pc_names: Some(true),

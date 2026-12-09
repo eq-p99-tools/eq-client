@@ -105,6 +105,8 @@ pub(crate) enum Act {
     ActionsPage(u8),
     /// Uses the ability in this Combat Abilities slot, from 0.
     CombatSlot(u8),
+    /// Takes a screenshot ([`crate::screenshot_key`]).
+    Screenshot,
 }
 
 /// The groups the Options window's key list filters by, as the official
@@ -161,6 +163,7 @@ impl Act {
             }
             Self::CombatSlot(slot) => return format!("Combat Ability {}", slot + 1),
             Self::Fullscreen => "Toggle Fullscreen",
+            Self::Screenshot => "Screenshot",
             Self::TargetSelf => "Target Self",
             Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
             Self::NearestPlayer => "Target Nearest Player",
@@ -219,9 +222,12 @@ impl Act {
     /// The key list's group for it.
     pub(crate) const fn group(self) -> KeyGroup {
         match self {
-            Self::Toggle(_) | Self::ToggleQol(_) | Self::Fullscreen | Self::CloseTopWindow => {
-                KeyGroup::Ui
-            }
+            Self::Toggle(_)
+            | Self::ToggleQol(_)
+            | Self::Fullscreen
+            | Self::CloseTopWindow
+            | Self::Screenshot
+            | Self::ActionsPage(_) => KeyGroup::Ui,
             Self::TargetSelf
             | Self::TargetParty(_)
             | Self::NearestPlayer
@@ -242,7 +248,6 @@ impl Act {
             | Self::Line(_)
             | Self::CombatSlot(_) => KeyGroup::Commands,
             Self::Chat(_) => KeyGroup::Chat,
-            Self::ActionsPage(_) => KeyGroup::Ui,
             Self::Gem(_) => KeyGroup::SpellCasting,
             Self::Slot(_) | Self::BindSlot(_) | Self::ClearSlot(_) | Self::HotbarPage(_) => {
                 KeyGroup::Hotbar(1)
@@ -492,6 +497,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::SayLine => Act::Chat(crate::key_commands::ChatKey::Say),
         Command::EmoteLine => Act::Chat(crate::key_commands::ChatKey::Emote),
         Command::ChannelLine => Act::Chat(crate::key_commands::ChatKey::Channel),
+        Command::Screenshot => Act::Screenshot,
         Command::ActionsPage(page) if page < 4 => Act::ActionsPage(page),
         Command::CombatSlot(slot) if slot < 8 => Act::CombatSlot(slot),
         Command::Gem(_)
