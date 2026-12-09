@@ -350,6 +350,20 @@ fn eqclient_ini_inspect_others_is_on_by_its_first_letter_and_when_missing() {
 }
 
 #[test]
+fn eqclient_ini_show_alarm_window_is_on_by_its_first_letter_and_when_missing() {
+    let read = |value: &str| {
+        options_from_ini(&format!("[Defaults]\nShowAlarmWindow={value}\n")).show_alarm_window
+    };
+    for on in ["TRUE", "t", "1"] {
+        assert_eq!(read(on), Some(true), "{on}");
+    }
+    for off in ["FALSE", "0", ""] {
+        assert_eq!(read(off), Some(false), "{off:?}");
+    }
+    assert_eq!(options_from_ini("[Defaults]\n").show_alarm_window, None);
+}
+
+#[test]
 fn eqclient_ini_says_whether_music_ambient_and_combat_music_play() {
     let sound_realism = |ini| options_from_ini(ini).sound_realism;
     assert_eq!(sound_realism("[Options]\nRealism=9\n"), Some(9));
@@ -401,6 +415,7 @@ MouseRightHanded=0
             combat_music: None,
             sound_realism: None,
             inspect_others: None,
+            show_alarm_window: None,
             spell_effects: None,
             particles: [ParticleOptions::default(); 3],
             pc_names: Some(true),

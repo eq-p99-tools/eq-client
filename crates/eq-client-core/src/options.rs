@@ -151,6 +151,13 @@ pub enum Toggle {
     /// missing). It gates only the player's own right-click inspects, not
     /// answering others'. This client keeps it per character.
     InspectOthers,
+    /// Shows the Alarm window at the first world entry of each run of the
+    /// program, as the official client's `ShowAlarmWindow` in `[Defaults]`
+    /// of `eqclient.ini` (read eq-ka8; on when its first letter is t, T or
+    /// 1, TRUE when missing). The window's own checkbox turns it off. This
+    /// client keeps it per character and never writes the installation's
+    /// file.
+    ShowAlarmWindow,
     /// Open contextual action menus from a window.
     ContextMenus,
     /// Open private conversations in separate windows.
@@ -183,7 +190,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 31] = [
+    pub const OFFICIAL: [Self; 32] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -206,6 +213,7 @@ impl Toggle {
         Self::CombatMusic,
         Self::SpellEffects,
         Self::InspectOthers,
+        Self::ShowAlarmWindow,
         Self::ContextMenus,
         Self::TellWindows,
         Self::TargetClickHelp,
@@ -251,6 +259,7 @@ impl Toggle {
             Self::CombatMusic => "combat_music",
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
+            Self::ShowAlarmWindow => "show_alarm_window",
             Self::ContextMenus => "context_menus",
             Self::TellWindows => "tell_windows",
             Self::TargetClickHelp => "target_click_help",
@@ -291,6 +300,7 @@ impl Toggle {
             | Self::CombatMusic
             | Self::SpellEffects
             | Self::InspectOthers
+            | Self::ShowAlarmWindow
             | Self::LevelOfDetail
             | Self::SceneShadows
             | Self::ContextMenus
@@ -804,6 +814,8 @@ pub struct Options {
     pub spell_effects: bool,
     /// See [`Toggle::InspectOthers`].
     pub inspect_others: bool,
+    /// See [`Toggle::ShowAlarmWindow`].
+    pub show_alarm_window: bool,
     /// See [`Toggle::ContextMenus`].
     pub context_menus: bool,
     /// See [`Toggle::TellWindows`].
@@ -970,6 +982,7 @@ impl Default for Options {
             combat_music: true,
             spell_effects: true,
             inspect_others: true,
+            show_alarm_window: true,
             context_menus: true,
             tell_windows: true,
             target_click_help: false,
@@ -1061,6 +1074,7 @@ impl Options {
             Toggle::CombatMusic => self.combat_music,
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
+            Toggle::ShowAlarmWindow => self.show_alarm_window,
             Toggle::ContextMenus => self.context_menus,
             Toggle::TellWindows => self.tell_windows,
             Toggle::TargetClickHelp => self.target_click_help,
@@ -1099,6 +1113,7 @@ impl Options {
             Toggle::CombatMusic => &mut self.combat_music,
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
+            Toggle::ShowAlarmWindow => &mut self.show_alarm_window,
             Toggle::ContextMenus => &mut self.context_menus,
             Toggle::TellWindows => &mut self.tell_windows,
             Toggle::TargetClickHelp => &mut self.target_click_help,

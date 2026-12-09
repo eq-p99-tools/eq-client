@@ -283,6 +283,9 @@ pub(super) fn text_box(
     if let Some(channel) = crate::map::picker_box(owner, text.id.as_deref()) {
         boxed.insert((Button, crate::map::PickerBox(channel)));
     }
+    if let Some(field) = crate::alarm::Field::of(owner, text.id.as_deref()) {
+        boxed.insert((Button, field));
+    }
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -381,6 +384,9 @@ fn fill_words(
         }
         (WindowId::EditLabel, Some("ELW_LabelTextEditbox")) => {
             words.insert(crate::map::LabelWords);
+        }
+        _ if let Some(field) = crate::alarm::Field::of(owner, id) => {
+            words.insert(crate::alarm::Words(field));
         }
         _ if let Some(channel) = crate::map::picker_box(owner, id) => {
             words.insert(crate::map::PickerWords(channel));
