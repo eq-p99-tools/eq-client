@@ -465,6 +465,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Options => Act::Toggle(WindowId::Options),
         Command::Raid => Act::Toggle(WindowId::Raid),
         Command::Compass => Act::Toggle(WindowId::Compass),
+        Command::Story => Act::Toggle(WindowId::Story),
         Command::Map => Act::Toggle(WindowId::Map),
         Command::SitStand => Act::SitStand,
         Command::Use => Act::Use,

@@ -149,6 +149,7 @@ mod spell_effects;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
+mod story;
 mod surname;
 mod target;
 mod targeted;

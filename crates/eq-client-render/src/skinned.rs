@@ -131,6 +131,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::EditLabel => "EQUI_EditLabelWnd.xml",
         WindowId::ColorPicker => "EQUI_ColorPickerWnd.xml",
         WindowId::Alarm => "EQUI_AlarmWnd.xml",
+        WindowId::Story => "EQUI_StoryWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1441,6 +1442,7 @@ fn behave(
         Does::Maps(action) => drawn.insert((Button, action, skin())),
         Does::MapLabel(control) => drawn.insert((Button, control, skin())),
         Does::Alarm(control) => drawn.insert((Button, control, skin())),
+        Does::Story => drawn.insert((Button, crate::story::AutomaticButton, skin())),
         Does::PicksColor(control) => {
             if let crate::map::PickerControl::Preset(_) = control {
                 let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
@@ -1731,6 +1733,7 @@ fn caption(
         | Does::MapLabel(_)
         | Does::PicksColor(_)
         | Does::Alarm(_)
+        | Does::Story
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)
@@ -1845,6 +1848,12 @@ pub(crate) fn slash(
     }
 }
 
+/// The dialogs whose boxes [`buttons`] shows checked.
+type DialogStates<'w> = (
+    Option<Res<'w, crate::alarm::Alarm>>,
+    Option<Res<'w, crate::story::Stories>>,
+);
+
 /// The skin buttons that show a state, with what decides it.
 type Stateful<'w, 's> = Query<
     'w,
@@ -1870,6 +1879,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::map::MapButton>,
             Option<&'static crate::map::LabelControl>,
             Option<&'static crate::alarm::Control>,
+            Has<crate::story::AutomaticButton>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1904,10 +1914,7 @@ pub(crate) fn buttons(
         Option<Res<crate::map::LabelDialog>>,
     ),
     mut buttons: Stateful,
-    (alarm, mut trace): (
-        Option<Res<crate::alarm::Alarm>>,
-        Option<ResMut<crate::button_trace::Drawn>>,
-    ),
+    ((alarm, stories), mut trace): (DialogStates<'_>, Option<ResMut<crate::button_trace::Drawn>>),
 ) {
     let finding = guide
         .as_deref()
@@ -1937,6 +1944,7 @@ pub(crate) fn buttons(
             map_button,
             label_control,
             alarm_control,
+            story_automatic,
         ),
         interaction,
         mut image,
@@ -1952,6 +1960,10 @@ pub(crate) fn buttons(
             {
                 on
             }
+            // The Story window's "automatically display" box.
+            _ if story_automatic => stories
+                .as_deref()
+                .is_some_and(crate::story::Stories::automatic),
             // The Alarm window's "do not show" box.
             _ if let Some(on) = alarm_control
                 .zip(alarm.as_deref())

@@ -61,6 +61,8 @@ pub enum Command {
     Map,
     /// Opens or closes the compass window.
     Compass,
+    /// Opens or closes the Story window.
+    Story,
     /// Brings the chase view closer while held.
     ZoomIn,
     /// Moves the chase view back while held.
@@ -437,7 +439,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(183, false, 0x24, 4),
     modified(Command::ShortEffects, ScanKey::alt(0x12)),
     reserved(185, false, 0x13, 6),
-    reserved(186, false, 0x31, 4),
+    modified(Command::Story, ScanKey::alt(0x31)), // 186: Alt+N
     modified(Command::Guild, ScanKey::alt(0x22)),
     reserved(198, false, 0x2f, 4),
     reserved(199, false, 0x01, 0),

@@ -364,6 +364,18 @@ fn eqclient_ini_show_alarm_window_is_on_by_its_first_letter_and_when_missing() {
 }
 
 #[test]
+fn eqclient_ini_news_keeps_the_last_article_read_and_automatic() {
+    let news = options_from_ini("[News]\nLastRead=4353CF50\nAutomatic=0\n");
+    assert_eq!(news.news_last_read, Some(0x4353_cf50));
+    assert_eq!(news.news_automatic, Some(false));
+    let missing = options_from_ini("[News]\n");
+    assert_eq!(
+        (missing.news_last_read, missing.news_automatic),
+        (None, None)
+    );
+}
+
+#[test]
 fn eqclient_ini_says_whether_music_ambient_and_combat_music_play() {
     let sound_realism = |ini| options_from_ini(ini).sound_realism;
     assert_eq!(sound_realism("[Options]\nRealism=9\n"), Some(9));
@@ -416,6 +428,8 @@ MouseRightHanded=0
             sound_realism: None,
             inspect_others: None,
             show_alarm_window: None,
+            news_last_read: None,
+            news_automatic: None,
             spell_effects: None,
             particles: [ParticleOptions::default(); 3],
             pc_names: Some(true),

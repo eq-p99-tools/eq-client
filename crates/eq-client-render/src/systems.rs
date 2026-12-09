@@ -168,6 +168,7 @@ pub(super) fn features(app: &mut App) {
         training::TrainingPlugin,
     ));
     crate::alarm::install(app);
+    crate::story::install(app);
     // The systems that keep a place between two of the listing's own.
     app.add_plugins((
         crate::unconscious::UnconsciousPlugin,

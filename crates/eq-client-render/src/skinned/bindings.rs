@@ -154,6 +154,8 @@ pub(super) enum Does {
     PicksColor(crate::map::PickerControl),
     /// A button of the Alarm window.
     Alarm(crate::alarm::Control),
+    /// The Story window's "automatically display" box.
+    Story,
     /// Uses the action bound to this slot of the action bar, and shows it.
     HotButton(usize),
     /// Selects the next (true) or previous page of the first hotbar.
@@ -281,6 +283,7 @@ fn map_button(id: &str, owner: WindowId) -> Option<Does> {
             crate::map::LabelControl::of(id).map_or(Does::Nothing, Does::MapLabel)
         }
         WindowId::Alarm => crate::alarm::Control::of(id).map_or(Does::Nothing, Does::Alarm),
+        WindowId::Story if id == "AutomaticButton" => Does::Story,
         _ => return None,
     })
 }
@@ -607,6 +610,7 @@ pub(super) fn selector_button(id: &str) -> Option<WindowId> {
         "SELW_MapToggleButton" => WindowId::Map,
         "SELW_GuildToggleButton" => WindowId::Guild,
         "SELW_CombatSkillsToggleButton" => WindowId::CombatAbilities,
+        "SELW_StoryToggleButton" => WindowId::Story,
         // Windows something else opens, which these hide and show again.
         "SELW_HotboxToggleButton" => WindowId::Actions,
         "SELW_CastSpellToggleButton" => WindowId::Spells,
