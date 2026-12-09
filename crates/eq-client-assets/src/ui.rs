@@ -1487,6 +1487,12 @@ pub struct OfficialOptions {
     /// `ShowAlarmWindow` in `[Defaults]` (read eq-ka8), on when its first
     /// letter is t, T or 1 and off otherwise, TRUE when missing.
     pub show_alarm_window: Option<bool>,
+    /// The newest storyline article read: `LastRead` in `[News]`, the
+    /// article file's time as `%08X` (read eq-fdr).
+    pub news_last_read: Option<u32>,
+    /// Whether the Story window opens itself for an unread article:
+    /// `Automatic` in `[News]`, as `%d`.
+    pub news_automatic: Option<bool>,
     /// Whether spell-effect particles play: `ShowSpellEffects` in
     /// `[Defaults]`, or a non-zero `SpellParticleDensity` where that is the
     /// key the installation carries.
@@ -1606,6 +1612,11 @@ fn options_from_ini(text: &str) -> OfficialOptions {
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
         show_alarm_window: ini_value(text, "Defaults", "ShowAlarmWindow")
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
+        news_last_read: ini_value(text, "News", "LastRead")
+            .and_then(|value| u32::from_str_radix(value.trim(), 16).ok()),
+        news_automatic: ini_value(text, "News", "Automatic")
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .map(|value| value != 0),
         particles: ["Spell", "Environment", "Actor"].map(|family| particle_options(text, family)),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {
             // Some installations carry the choice as the particles page's

@@ -1262,6 +1262,8 @@ pub(crate) enum Listing {
     Guild,
     /// Friends or Ignore names in native list order.
     Contacts(crate::contacts::window::Page),
+    /// The installation's storyline articles.
+    Story,
 }
 
 /// A list's rows, which the client fills and the wheel scrolls.
@@ -1298,6 +1300,7 @@ fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
             Some(Listing::Contacts(crate::contacts::window::Page::Ignore))
         }
         (WindowId::Guild, Some("MemberList")) => Some(Listing::Guild),
+        (WindowId::Story, Some("StoryList")) => Some(Listing::Story),
         (WindowId::Merchant, Some("ItemList")) => Some(Listing::Merchant),
         (WindowId::Raid, Some("RAID_PlayerList")) => {
             Some(Listing::Raid(crate::raid::RaidList::Grouped))
@@ -1444,6 +1447,7 @@ fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
         Listing::Raid(list) => rows.insert((crate::raid::RaidRows::new(list, columns), wheel)),
         Listing::Contacts(page) => rows.insert((crate::contacts::window::Rows::new(page), wheel)),
         Listing::Guild => rows.insert((crate::guild::roster::GuildRows::new(columns), wheel)),
+        Listing::Story => rows.insert((crate::story::StoryRows::new(columns), wheel)),
     };
 }
 
@@ -1527,6 +1531,7 @@ pub(crate) fn fill_lists(
             | Listing::Merchant
             | Listing::Contacts(_)
             | Listing::Guild
+            | Listing::Story
             | Listing::Raid(_) => continue,
         };
         if rows.filled && rows.filter == wanted && !keys.is_changed() && !bindings.is_changed() {

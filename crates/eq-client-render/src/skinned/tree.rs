@@ -385,6 +385,9 @@ fn fill_words(
         (WindowId::EditLabel, Some("ELW_LabelTextEditbox")) => {
             words.insert(crate::map::LabelWords);
         }
+        (WindowId::Story, Some("Display")) => {
+            words.insert(crate::story::Display);
+        }
         _ if let Some(field) = crate::alarm::Field::of(owner, id) => {
             words.insert(crate::alarm::Words(field));
         }
