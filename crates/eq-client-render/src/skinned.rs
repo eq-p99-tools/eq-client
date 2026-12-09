@@ -135,6 +135,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Help => "EQUI_TicketWindow.xml",
         WindowId::Tips => "EQUI_TipWnd.xml",
         WindowId::PlayerNotes => "EQUI_PlayerNotesWindow.xml",
+        WindowId::MusicPlayer => "EQUI_MusicPlayerWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1453,6 +1454,7 @@ fn behave(
             drawn.insert((Button, control, Visibility::Hidden, skin()))
         }
         Does::Tips(control) => drawn.insert((Button, control, skin())),
+        Does::MusicPlayer(control) => drawn.insert((Button, control, skin())),
         Does::PicksColor(control) => {
             if let crate::map::PickerControl::Preset(_) = control {
                 let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
@@ -1746,6 +1748,7 @@ fn caption(
         | Does::Story
         | Does::Help(_)
         | Does::Tips(_)
+        | Does::MusicPlayer(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)
@@ -1864,6 +1867,7 @@ pub(crate) fn slash(
 type DialogStates<'w> = (
     Option<Res<'w, crate::alarm::Alarm>>,
     Option<Res<'w, crate::story::Stories>>,
+    Option<Res<'w, crate::music_player::Playlist>>,
 );
 
 /// The skin buttons that show a state, with what decides it.
@@ -1892,7 +1896,10 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::map::LabelControl>,
             Option<&'static crate::alarm::Control>,
             Has<crate::story::AutomaticButton>,
-            Option<&'static crate::tips::Control>,
+            (
+                Option<&'static crate::tips::Control>,
+                Option<&'static crate::music_player::Control>,
+            ),
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1927,7 +1934,10 @@ pub(crate) fn buttons(
         Option<Res<crate::map::LabelDialog>>,
     ),
     mut buttons: Stateful,
-    ((alarm, stories), mut trace): (DialogStates<'_>, Option<ResMut<crate::button_trace::Drawn>>),
+    ((alarm, stories, playlist), mut trace): (
+        DialogStates<'_>,
+        Option<ResMut<crate::button_trace::Drawn>>,
+    ),
 ) {
     let finding = guide
         .as_deref()
@@ -1958,7 +1968,7 @@ pub(crate) fn buttons(
             label_control,
             alarm_control,
             story_automatic,
-            tips_control,
+            (tips_control, music_control),
         ),
         interaction,
         mut image,
@@ -1974,6 +1984,10 @@ pub(crate) fn buttons(
             {
                 on
             }
+            // The Music Player's Random box.
+            _ if music_control == Some(&crate::music_player::Control::Random) => playlist
+                .as_deref()
+                .is_some_and(crate::music_player::Playlist::random),
             // The Tip of the Day window's "Don't show any tips" box.
             _ if tips_control == Some(&crate::tips::Control::NoShow) => !options
                 .options

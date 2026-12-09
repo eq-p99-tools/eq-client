@@ -424,6 +424,25 @@ fn decoder(
         .build()
 }
 
+/// A song file the music player can hand to Bevy's audio: an MP3 or a WAV
+/// whose decoder starts; None for any other, and for a file that cannot be
+/// read.
+pub(crate) fn playable_file(path: &std::path::Path) -> Option<AudioSource> {
+    let source = AudioSource {
+        bytes: std::fs::read(path).ok()?.into(),
+    };
+    let wav = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"));
+    let decodes = if wav {
+        source.bytes.starts_with(b"RIFF") && decoder(&source).is_ok()
+    } else {
+        mp3_seconds(&source).is_ok()
+    };
+    decodes.then_some(source)
+}
+
 pub(super) fn mp3_seconds(source: &AudioSource) -> Result<f32, rodio::decoder::DecoderError> {
     use rodio::decoder::DecoderError::UnrecognizedFormat;
     // With the enabled decoders, a RIFF WAVE would otherwise pass autodetection.

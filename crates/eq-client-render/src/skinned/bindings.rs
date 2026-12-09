@@ -160,6 +160,8 @@ pub(super) enum Does {
     Help(crate::help::Control),
     /// A button of the Tip of the Day window.
     Tips(crate::tips::Control),
+    /// A button of the Music Player window.
+    MusicPlayer(crate::music_player::Control),
     /// Uses the action bound to this slot of the action bar, and shows it.
     HotButton(usize),
     /// Selects the next (true) or previous page of the first hotbar.
@@ -290,6 +292,9 @@ fn map_button(id: &str, owner: WindowId) -> Option<Does> {
         WindowId::Story if id == "AutomaticButton" => Does::Story,
         WindowId::Help => crate::help::Control::of(id).map_or(Does::Nothing, Does::Help),
         WindowId::Tips => crate::tips::Control::of(id).map_or(Does::Nothing, Does::Tips),
+        WindowId::MusicPlayer => {
+            crate::music_player::Control::of(id).map_or(Does::Nothing, Does::MusicPlayer)
+        }
         _ => return None,
     })
 }

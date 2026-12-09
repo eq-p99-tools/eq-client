@@ -517,6 +517,7 @@ pub(super) fn update(
     mut tracks: Tracks,
     (combat, mut mp3_assets, mut spatial_sources): CombatPlayback,
     real: crate::real_clock::RealClock,
+    holds: Option<Res<crate::music_player::HoldsZoneMusic>>,
 ) {
     let audio = &mut *audio;
     let now = time.elapsed_secs();
@@ -707,9 +708,13 @@ pub(super) fn update(
             mp3_assets.as_deref_mut(),
         );
     }
-    let zone_choice = (music_volume > 0.0 && options.options.environment_sounds)
-        .then(|| choose_music(&loaded.emitters, at, night, loaded.sequences.len()))
-        .flatten();
+    // The music player's list, while it plays, takes the zone's music
+    // stream (0x4c705f stops it first).
+    let zone_choice = (music_volume > 0.0
+        && options.options.environment_sounds
+        && !holds.is_some_and(|holds| holds.0))
+    .then(|| choose_music(&loaded.emitters, at, night, loaded.sequences.len()))
+    .flatten();
     let combat_kind = audio.combat.kind().filter(|_| wants_combat);
     let needs_font = match combat_kind {
         Some(ThemeKind::Mp3) => false,

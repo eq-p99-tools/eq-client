@@ -142,6 +142,8 @@ pub(crate) enum WindowId {
     Tips,
     /// The skin's Notes window, which `/note` opens.
     PlayerNotes,
+    /// The skin's Music Player window, which `/mp3` and Alt+K open.
+    MusicPlayer,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -427,7 +429,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 59] = [
+    pub(crate) const ALL: [Self; 60] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -482,6 +484,7 @@ impl WindowId {
         Self::Help,
         Self::Tips,
         Self::PlayerNotes,
+        Self::MusicPlayer,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -551,6 +554,7 @@ impl WindowId {
             Self::Help => Some("TicketWindow"),
             Self::Tips => Some("TipWindow"),
             Self::PlayerNotes => Some("PlayerNotesWindow"),
+            Self::MusicPlayer => Some("MusicPlayerWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -650,6 +654,7 @@ impl WindowId {
             Self::Help => "help",
             Self::Tips => "tip-of-the-day",
             Self::PlayerNotes => "player-notes",
+            Self::MusicPlayer => "music-player",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -1020,6 +1025,12 @@ impl WindowId {
             Self::Help => Description {
                 keeps_show: true,
                 ..floating("HELP", Placement::TopLeft(40.0, 40.0), true, &[])
+            },
+            // Where the skin places it (EQUI_MusicPlayerWnd.xml, 200,78);
+            // its Show is kept (mask 0xfffffdff, read eq-0c4).
+            Self::MusicPlayer => Description {
+                keeps_show: true,
+                ..floating("MUSIC PLAYER", Placement::TopLeft(200.0, 78.0), true, &[])
             },
             // Where the skin places it (EQUI_TipWnd.xml); the program
             // offers it, so its Show is not kept (mask 0xfffffeff, read
