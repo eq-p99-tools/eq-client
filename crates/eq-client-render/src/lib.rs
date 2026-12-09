@@ -75,6 +75,7 @@ mod emotes;
 mod entities;
 mod escape;
 mod exit_log;
+mod face_pick;
 mod fastdrop;
 mod frame_limit;
 mod give;

@@ -9,7 +9,9 @@
 //!   When the notes would reach 10,000 characters it says eqstr 13224 and
 //!   adds nothing.
 //! - The notes are saved when the window closes, after each `/note
-//!   <words>`, and on leaving the world.
+//!   <words>`, and on leaving the world, as the program saves them; and,
+//!   this client's own guard against losing them, a few seconds after the
+//!   last edit and as the client exits.
 //!
 //! The program keeps the notes in `notes.txt` in the game's folder, one
 //! file for every account and character. This client keeps its own
@@ -39,6 +41,8 @@ pub(crate) const LONGEST: usize = 10_000;
 const FULL: u32 = 13_224;
 /// This client's words for it, where the installation lacks the line.
 const FULL_WORDS: &str = "Failed to add note.  Make sure notes.txt is not read only.";
+/// How long after the last edit in the box the notes are saved.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// What a typed `/note` asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +90,17 @@ pub(crate) struct Notes {
     store: crate::profile_files::Store,
     /// Whether the box has the keyboard.
     focus: bool,
+    /// When the box was last edited, until the edit is saved.
+    edited: Option<std::time::Instant>,
+}
+
+/// Saves edits not saved yet as the client exits.
+impl Drop for Notes {
+    fn drop(&mut self) {
+        if self.store.loaded {
+            self.save(std::time::Instant::now());
+        }
+    }
 }
 
 impl Notes {
@@ -113,6 +128,7 @@ impl Notes {
     }
 
     fn save(&mut self, now: std::time::Instant) {
+        self.edited = None;
         let text = self.text.replace('\n', "\r\n");
         self.store.save(FILE.to_owned(), text, now);
     }
@@ -180,7 +196,10 @@ fn answers(
     }
     let open = shown.displayed(WINDOW);
     let in_world = online.in_world();
-    if (*was_open && !open) || (*was_in && !in_world) {
+    let settled = notes
+        .edited
+        .is_some_and(|edited| now.saturating_duration_since(edited) >= SETTLE);
+    if (*was_open && !open) || (*was_in && !in_world) || settled {
         notes.save(now);
     }
     if !in_world && shown.is_open(WINDOW) {
@@ -223,6 +242,7 @@ fn keyboard(
     keys: Res<ButtonInput<Key>>,
     clipboard: Option<ResMut<Clipboard>>,
     mut paste: Local<Option<ClipboardRead>>,
+    real: crate::real_clock::RealClock,
 ) {
     if !notes.focus {
         events.clear();
@@ -235,16 +255,19 @@ fn keyboard(
         .map(|(event, _)| event.clone())
         .collect();
     let notes = &mut *notes;
-    if search::edit_lines(
+    let before = (!typed.is_empty() || paste.is_some()).then(|| notes.text.clone());
+    let finished = search::edit_lines(
         &mut notes.text,
         LONGEST,
         &typed,
         &keys,
         clipboard.map(ResMut::into_inner),
         &mut paste,
-    )
-    .is_some()
-    {
+    );
+    if before.is_some_and(|before| before != notes.text) {
+        notes.edited = Some(real.now());
+    }
+    if finished.is_some() {
         notes.focus = false;
         typing.escape_consumed = true;
     }
