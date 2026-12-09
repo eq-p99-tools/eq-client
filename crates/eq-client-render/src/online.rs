@@ -62,6 +62,9 @@ pub(super) struct OnlineState {
     /// they are leaving.
     held: Vec<WorldUpdate>,
     movement_reports: movement_reports::Reports,
+    /// The connection's round trip times from the session's latest status,
+    /// for `/netstats`; 0s until the first.
+    pub(super) ping: eq_client_core::PingTimes,
 }
 
 impl OnlineState {
@@ -457,6 +460,7 @@ impl OnlineState {
             loading: default(),
             held: Vec::new(),
             movement_reports: default(),
+            ping: default(),
         }
     }
 }
@@ -1026,6 +1030,10 @@ pub(super) fn receive(
         }
         let news = state.news(batch.into_iter().chain(lost), waiting);
         for update in news {
+            if let WorldUpdate::PingTimes(ping) = update {
+                state.ping = ping;
+                continue;
+            }
             if let WorldUpdate::MovementPacketSnapshot(snapshot) = update {
                 let admission = state
                     .world

@@ -2416,6 +2416,10 @@ fn submit_line(
         state.report_lines.push(super::safe_lock::LOCKED);
         return Ok(());
     }
+    if super::net_stats::typed(&command) {
+        super::net_stats::run(state, online.ping);
+        return Ok(());
+    }
     if let Some(result) = super::combat::request(&command, state, online.world(), outbox) {
         return result.map_err(Unsent::Mistake);
     }

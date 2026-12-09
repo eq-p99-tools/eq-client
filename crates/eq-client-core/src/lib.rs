@@ -149,6 +149,24 @@ pub struct MovementPacketSnapshot {
     pub unix_timestamp_ms: i64,
 }
 
+/// The connection's round trip times in milliseconds, as `/netstats` shows
+/// them under "Ping Times"; every one is 0 until measured.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PingTimes {
+    /// The round trip the session reports to the server as its own.
+    pub master: u32,
+    /// The mean statistics round trip.
+    pub average: u32,
+    /// The shortest statistics round trip.
+    pub low: u32,
+    /// The longest statistics round trip.
+    pub high: u32,
+    /// The latest statistics round trip.
+    pub last: u32,
+    /// The mean time from a reliable packet's send to its acknowledgment.
+    pub reliable_average: u32,
+}
+
 /// Messages crossing the worker/presentation boundary. Queues are bounded by the host.
 #[derive(Clone, Debug)]
 pub enum WorldUpdate {
@@ -158,6 +176,9 @@ pub enum WorldUpdate {
     SpellTable(spell_tables::Envelope),
     /// A typed game-state change.
     Game(WorldEvent),
+    /// The connection's round trip times, with each status the session
+    /// makes (every 30 seconds in a zone); no gameplay authority.
+    PingTimes(PingTimes),
     /// Where the connection stands; anything but connected disables local
     /// gameplay input immediately.
     Connection(world::Link),

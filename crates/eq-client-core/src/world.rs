@@ -433,7 +433,8 @@ impl ClientWorld {
             WorldUpdate::Chat(_)
             | WorldUpdate::SpellTable(_)
             | WorldUpdate::CheckingFiles(_)
-            | WorldUpdate::MovementPacketSnapshot(_) => Changes::default(),
+            | WorldUpdate::MovementPacketSnapshot(_)
+            | WorldUpdate::PingTimes(_) => Changes::default(),
         }
     }
 

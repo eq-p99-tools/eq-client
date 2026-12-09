@@ -71,6 +71,10 @@ const ORDERED: u32 = 7549;
 const ORDERED_WORDS: &str = "Play-list has been sorted back to its original order.";
 const SHUFFLED: u32 = 7550;
 const SHUFFLED_WORDS: &str = "Play-list has been randomly shuffled";
+const FILE_ADDED: u32 = 3190;
+const FILE_ADDED_WORDS: &str = "File %1 caused %2 files to be added to the playlist.";
+const TOTAL_ADDED: u32 = 3191;
+const TOTAL_ADDED_WORDS: &str = "In total, %1 files were added to the playlist.";
 
 /// The sub-words, by their string ids, with English for an installation
 /// without them.
@@ -734,6 +738,46 @@ pub(crate) fn found(folder: &Path, typed: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Adds the files the window chose, and says so as the program does: a
+/// line for each (3190, or 7541 for one that adds nothing), then the total
+/// (3191). A name without an extension takes any (`.*`), so a typed bare
+/// name finds its song. Each file is named as chosen, a whole path; that
+/// the total shows when nothing was added is inferred.
+fn added_lines(
+    list: &mut Playlist,
+    paths: &[PathBuf],
+    messages: Option<&crate::hud::messages::Messages>,
+) -> Vec<crate::chat::Said> {
+    let mut lines = Vec::new();
+    let mut total = 0;
+    for path in paths {
+        let mut typed = path.to_string_lossy().into_owned();
+        if path.extension().is_none() {
+            typed.push_str(".*");
+        }
+        let shown = path.display().to_string();
+        let added = list.add(found(Path::new(""), &typed));
+        total += added;
+        lines.push(if added == 0 {
+            said(messages, NOT_FOUND, &[shown], NOT_FOUND_WORDS)
+        } else {
+            said(
+                messages,
+                FILE_ADDED,
+                &[shown, added.to_string()],
+                FILE_ADDED_WORDS,
+            )
+        });
+    }
+    lines.push(said(
+        messages,
+        TOTAL_ADDED,
+        &[total.to_string()],
+        TOTAL_ADDED_WORDS,
+    ));
+    lines
+}
+
 /// The songs a `.m3u` names: one a line, `#` lines skipped.
 fn listed(file: &Path) -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(file) else {
@@ -854,19 +898,18 @@ fn buttons(
 
 /// Adds the files the file window chose, or saves the list where it said.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-fn chosen_files(mut files: ResMut<crate::file_window::FileWindow>, mut list: ResMut<Playlist>) {
+fn chosen_files(
+    mut files: ResMut<crate::file_window::FileWindow>,
+    mut list: ResMut<Playlist>,
+    mut chat: ResMut<crate::chat::ChatState>,
+    messages: Option<Res<crate::hud::messages::Messages>>,
+) {
     use crate::file_window::{Answer, Mode};
     match files.take_answer() {
         Some(Answer::Accepted(Mode::Add, paths)) => {
-            list.add(paths.into_iter().flat_map(|file| {
-                if is_m3u(&file) {
-                    listed(&file)
-                } else {
-                    vec![file]
-                }
-                .into_iter()
-                .filter(|file| playable(file))
-            }));
+            for line in added_lines(&mut list, &paths, messages.as_deref()) {
+                chat.history.push(crate::chat::system_line(line));
+            }
         }
         Some(Answer::Accepted(Mode::Save, paths)) => {
             if let (Some(path), Some(bytes)) = (paths.first(), list.m3u()) {
@@ -878,6 +921,26 @@ fn chosen_files(mut files: ResMut<crate::file_window::FileWindow>, mut list: Res
         }
         Some(Answer::Cancelled(_)) | None => {}
     }
+}
+
+/// A line by its string id, in the installation's words where it has
+/// them, else in `words` with the arguments put in.
+fn said(
+    messages: Option<&crate::hud::messages::Messages>,
+    id: u32,
+    arguments: &[String],
+    words: &str,
+) -> crate::chat::Said {
+    let fallback = arguments
+        .iter()
+        .enumerate()
+        .fold(words.to_owned(), |text, (index, argument)| {
+            text.replace(&format!("%{}", index + 1), argument)
+        });
+    messages.map_or_else(
+        || crate::chat::Said::own(fallback.clone()),
+        |messages| messages.said_or(id, arguments, &fallback),
+    )
 }
 
 /// Answers a typed `/mp3`.
@@ -901,18 +964,7 @@ fn answers(
     let Some(asked) = Asked::typed(&line, &word) else {
         return;
     };
-    let said = |id: u32, arguments: &[String], words: &str| {
-        let fallback = arguments
-            .iter()
-            .enumerate()
-            .fold(words.to_owned(), |text, (index, argument)| {
-                text.replace(&format!("%{}", index + 1), argument)
-            });
-        messages.map_or_else(
-            || crate::chat::Said::own(fallback.clone()),
-            |messages| messages.said_or(id, arguments, &fallback),
-        )
-    };
+    let said = |id: u32, arguments: &[String], words: &str| said(messages, id, arguments, words);
     let mut lines = Vec::new();
     match asked {
         Asked::Format => {
@@ -927,7 +979,11 @@ fn answers(
         Asked::List => {
             lines.push(said(COUNT, &[list.len().to_string()], COUNT_WORDS));
             for (index, name) in list.names().into_iter().enumerate() {
-                lines.push(crate::chat::Said::own(format!("{}: {name}", index + 1)));
+                // The program writes these itself, so its log keeps them.
+                lines.push(crate::chat::Said::official(format!(
+                    "{}: {name}",
+                    index + 1
+                )));
             }
         }
         Asked::Play(number) => {
