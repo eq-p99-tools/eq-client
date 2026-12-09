@@ -338,6 +338,8 @@ pub(super) struct ChatState {
     pub(crate) fastdrop_asked: Option<super::fastdrop::Asked>,
     /// An `/outputfile`, waiting for [`super::output_file::answers`].
     pub(crate) output_file_asked: Option<super::output_file::Asked>,
+    /// A `/note`, waiting for [`super::player_notes`].
+    pub(crate) note_asked: Option<super::player_notes::Asked>,
     /// Words a key command puts in the chat line, which it opens with them
     /// before the next frame's keys ([`super::key_commands`]).
     pub(crate) prefill: Option<String>,
@@ -487,7 +489,7 @@ impl ChatState {
             "composition_window": typing.composing.then_some(&owner_window),
             "owner_window": owner_window,
             "tell_recipient": self.groups.conversation(owner).map(|(peer, _)| peer),
-            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting || typing.editing_social || typing.map_label || typing.alarm || typing.contacts
+            "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting || typing.editing_social || typing.map_label || typing.alarm || typing.notes || typing.contacts
                 || typing.spell_search || typing.spell_search_claimed || typing.spell_set_name
                 || typing.rebinding || typing.editing_script || typing.editing_inspect || typing.creating_character,
         })
@@ -751,6 +753,7 @@ impl ChatState {
             motd_asked,
             fastdrop_asked,
             output_file_asked,
+            note_asked,
             prefill,
             assist_words,
             paced,
@@ -823,6 +826,7 @@ impl ChatState {
         emotes.clear();
         disciplines.clear();
         (*motd_asked, *fastdrop_asked, *output_file_asked, *prefill) = (None, None, None, None);
+        *note_asked = None;
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
@@ -1562,6 +1566,7 @@ pub(super) fn input(
         || typing.editing_social
         || typing.map_label
         || typing.alarm
+        || typing.notes
         || typing.contacts
         || typing.spell_search_claimed
     {
@@ -2730,6 +2735,20 @@ fn window_asked(input: &str, state: &mut ChatState) -> bool {
     true
 }
 
+/// `/outputfile` and `/note`, which only read and write this client's
+/// files: true when the line is one, kept for its answer.
+fn local_files(input: &str, state: &mut ChatState) -> bool {
+    if let Some(asked) = super::output_file::Asked::typed(input) {
+        state.output_file_asked = Some(asked);
+        return true;
+    }
+    if let Some(asked) = super::player_notes::Asked::typed(input) {
+        state.note_asked = Some(asked);
+        return true;
+    }
+    false
+}
+
 pub(super) fn client_request_in_scope(
     input: &str,
     state: &mut ChatState,
@@ -2784,8 +2803,7 @@ pub(super) fn client_request_in_scope(
         state.motd_asked = Some(super::motd::Asked);
         return Some(Ok(()));
     }
-    if let Some(asked) = super::output_file::Asked::typed(input) {
-        state.output_file_asked = Some(asked);
+    if local_files(input, state) {
         return Some(Ok(()));
     }
     if let Some(asked) = super::whereabouts::Asked::typed(input) {
