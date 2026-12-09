@@ -3629,6 +3629,16 @@ fn group_buttons_bind_answers_to_the_displayed_invitation() {
     testing::news(&mut online, [offer(1)]);
     let accept = crate::group::joining(online.world(), 7);
     let decline = group_command("disband", "", &online, 7);
+    // `/invite` alone, as Ctrl+I runs it, accepts the waiting invitation.
+    assert!(matches!(
+        group_command("invite", "", &online, 7),
+        ClientCommand::Group(Stamped { command: GroupCommand::Follow { inviter, invitation_id }, .. })
+        if inviter == "Leader" && invitation_id == InvitationId::new(1)
+    ));
+    assert!(matches!(
+        group_command("invite", "Someone", &online, 7),
+        ClientCommand::Group(Stamped { command: GroupCommand::Invite { name }, .. }) if name == "Someone"
+    ));
     assert!(
         matches!(&accept, ClientCommand::Group(Stamped { stamp: Stamp { session_id: 7, .. }, command: GroupCommand::Follow { inviter, invitation_id } })
         if inviter == "Leader" && *invitation_id == InvitationId::new(1))
