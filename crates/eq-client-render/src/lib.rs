@@ -108,6 +108,7 @@ mod music_player;
 mod names;
 mod navigation;
 mod navmesh_prebuild;
+mod net_stats;
 mod notices;
 mod online;
 mod options;

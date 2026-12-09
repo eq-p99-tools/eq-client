@@ -271,7 +271,21 @@ impl SessionWorker {
                                 unix_timestamp_ms,
                             },
                         )),
-                        ClientEvent::Status(status) => status_update(status.state),
+                        ClientEvent::Status(status) => {
+                            // The round trip times, for `/netstats`.
+                            if let Some(ping) = status.ping {
+                                let ping = eq_client_core::PingTimes {
+                                    master: ping.master,
+                                    average: ping.average,
+                                    low: ping.low,
+                                    high: ping.high,
+                                    last: ping.last,
+                                    reliable_average: ping.reliable_average,
+                                };
+                                sender.send(&worker_cancel, WorldUpdate::PingTimes(ping))?;
+                            }
+                            status_update(status.state)
+                        }
                         ClientEvent::Progress(stage) => Some(progress_update(stage)),
                         ClientEvent::Record(record) => match record.event {
                             RecordEvent::Chat(event) => chat_update(event),

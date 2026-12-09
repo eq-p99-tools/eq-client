@@ -3893,3 +3893,39 @@ fn a_safe_lock_holds_channel_lines_and_departures_until_its_password() {
     assert_eq!(run("/quit", &mut chat), Vec::<u32>::new());
     assert!(chat.departure.is_some());
 }
+
+#[test]
+fn typed_netstats_prints_the_latest_ping_times_and_sends_nothing() {
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::admit(&mut online, 7, crate::online::testing::player(1));
+    online.ping.reliable_average = 110;
+    let mut chat = ChatState::default();
+    let (send, receive) = std::sync::mpsc::sync_channel(2);
+    let outbox = crate::outbox::Outbox::new(Some(send));
+    let qol = Settings::default();
+    assert!(
+        submit_line(
+            "/netstats",
+            ChatTab::All,
+            &mut chat,
+            &mut online,
+            &outbox,
+            &qol
+        )
+        .is_ok()
+    );
+    let lines: Vec<String> = chat
+        .history
+        .lines(ChatTab::All)
+        .into_iter()
+        .map(|(_, line)| line.message.text.clone())
+        .collect();
+    assert_eq!(lines.len(), 7);
+    assert_eq!(lines[0], "Ping Times");
+    assert_eq!(lines[1], "\u{a0}\u{a0}\u{a0}master 0");
+    assert_eq!(lines[6], "\u{a0}\u{a0}\u{a0}reliable avg 110");
+    assert_eq!(
+        receive.try_recv().err(),
+        Some(std::sync::mpsc::TryRecvError::Empty)
+    );
+}
