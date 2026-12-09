@@ -134,6 +134,9 @@ pub(crate) enum WindowId {
     Alarm,
     /// The skin's Story window: the installation's storyline articles.
     Story,
+    /// The skin's Help/Customer Service window, whose first tab is the
+    /// installation's help pages.
+    Help,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -419,7 +422,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 56] = [
+    pub(crate) const ALL: [Self; 57] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -471,6 +474,7 @@ impl WindowId {
         Self::ColorPicker,
         Self::Alarm,
         Self::Story,
+        Self::Help,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -537,6 +541,7 @@ impl WindowId {
             Self::ColorPicker => Some("ColorPickerWnd"),
             Self::Alarm => Some("AlarmWnd"),
             Self::Story => Some("StoryWnd"),
+            Self::Help => Some("TicketWindow"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -633,6 +638,7 @@ impl WindowId {
             Self::ColorPicker => "color-picker",
             Self::Alarm => "alarm",
             Self::Story => "story",
+            Self::Help => "help",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -988,6 +994,12 @@ impl WindowId {
             Self::Story => Description {
                 keeps_show: true,
                 ..floating("", Placement::TopLeft(50.0, 100.0), true, &[])
+            },
+            // Where the skin places it (EQUI_TicketWindow.xml); its Show
+            // is kept (mask 0xfffffdff, read eq-1dl).
+            Self::Help => Description {
+                keeps_show: true,
+                ..floating("", Placement::TopLeft(40.0, 40.0), true, &[])
             },
             // Where the skin places its container window (EQUI_Container.xml).
             Self::WorldContainer => floating("", Placement::TopLeft(350.0, 100.0), false, &[]),

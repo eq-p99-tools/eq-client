@@ -323,6 +323,7 @@ pub(crate) const fn framed_while_open(id: WindowId) -> bool {
             | WindowId::ColorPicker
             | WindowId::Alarm
             | WindowId::Story
+            | WindowId::Help
             | WindowId::WorldContainer
             | WindowId::Compass
             | WindowId::Map

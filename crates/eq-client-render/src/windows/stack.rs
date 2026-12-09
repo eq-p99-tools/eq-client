@@ -52,12 +52,20 @@ impl Stack {
     /// Where a floating window draws: in front of every window below it in
     /// the stack.
     pub(crate) fn z(&self, id: WindowId) -> i32 {
+        self.z_among(id, |_| true)
+    }
+
+    /// As [`Self::z`], counting only the windows `drawn` holds: a window
+    /// with no frame needs no place, so the windows drawn keep within
+    /// their layer however many windows the client has.
+    pub(crate) fn z_among(&self, id: WindowId, drawn: impl Fn(WindowId) -> bool) -> i32 {
         let popup = id.describe().layer == Layer::Popup;
         let place = self
             .0
             .iter()
             .copied()
             .filter(|other| (other.describe().layer == Layer::Popup) == popup)
+            .filter(|other| *other == id || drawn(*other))
             .position(|other| other == id)
             .unwrap_or(0);
         let base = if popup { Layer::Popup } else { Layer::Floating };
@@ -294,12 +302,13 @@ pub(crate) fn restack(
     mut frames: Query<(&WindowId, &mut GlobalZIndex)>,
 ) {
     let in_world = front.screen(&online) == crate::login::Screen::World;
+    let drawn: std::collections::BTreeSet<WindowId> = frames.iter().map(|(id, _)| *id).collect();
     for (id, mut z) in &mut frames {
         let layer = id.describe().layer;
         if !layer.stacked() {
             continue;
         }
-        let wanted = stack.z(*id)
+        let wanted = stack.z_among(*id, |other| drawn.contains(&other))
             + if layer == Layer::Tool && !in_world {
                 Layer::Tool.base() - Layer::Floating.base()
             } else {
@@ -315,11 +324,12 @@ pub(crate) fn restack(
 /// spawned during presentation.
 #[allow(clippy::needless_pass_by_value)]
 pub(crate) fn restack_popups(stack: Res<Stack>, mut frames: Query<(&WindowId, &mut GlobalZIndex)>) {
+    let drawn: std::collections::BTreeSet<WindowId> = frames.iter().map(|(id, _)| *id).collect();
     for (id, mut z) in &mut frames {
         if id.describe().layer != Layer::Popup {
             continue;
         }
-        let wanted = stack.z(*id);
+        let wanted = stack.z_among(*id, |other| drawn.contains(&other));
         if z.0 != wanted {
             z.0 = wanted;
         }
