@@ -111,6 +111,7 @@ mod options;
 mod output_file;
 mod purchases;
 mod real_clock;
+mod tips;
 pub use options::initial_player_trade;
 mod button_trace;
 mod help;
@@ -405,6 +406,7 @@ fn seed_official_options(
             (Toggle::CombatMusic, official.combat_music),
             (Toggle::InspectOthers, official.inspect_others),
             (Toggle::ShowAlarmWindow, official.show_alarm_window),
+            (Toggle::ShowTipOfTheDay, official.show_tip_of_the_day),
             (Toggle::ReceiveGuildInvites, official.guild_invites),
             (Toggle::JoinGeneralChannels, official.autojoin_help),
             // A music volume of 0 is silent; another value leaves music on,

@@ -11,14 +11,15 @@
 //! - The other three tabs are the server's petition pages, which the
 //!   program only offers when the server asks for them; here they are
 //!   drawn and do nothing.
-//! - Reset Tips shows the Tip of the Day window, which this client does
-//!   not have yet, so it does nothing.
+//! - Reset Tips turns the tips back on and shows the Tip of the Day window
+//!   ([`crate::tips`]).
+//! - A link in a tip opens this window on its page.
 //!
 //! The pages use `<br>`, `<c "#RRGGBB">` colours, `<a href="file:///help/
 //! page.html">` links and the context tips' `<a WndNotify="1000,
 //! page.html">`. Any other tag the pages carry, such as a `<name>` in a
 //! command's syntax, is shown as text.
-use crate::windows::{Shown, WindowId};
+use crate::windows::{Shown, Stack, WindowId};
 use bevy::prelude::*;
 use std::path::Path;
 
@@ -168,8 +169,31 @@ pub(crate) struct Help {
     runs: Vec<Run>,
     /// The pages read before it, the last most recent.
     history: Vec<String>,
+    /// The page the window last opened on, which Contents loads again.
+    home: Option<String>,
     /// Bumped with each page, so the box draws it again.
     revision: u64,
+}
+
+/// The most pages Back keeps. The program keeps every page loaded until
+/// the window is built again (read eq-1dl follow-up 5); this client keeps
+/// the latest ones.
+const KEPT: usize = 1024;
+
+/// What an STML box shows: its runs, and a number that changes with them.
+pub(crate) trait Shows: Resource {
+    fn runs(&self) -> &[Run];
+    fn revision(&self) -> u64;
+}
+
+impl Shows for Help {
+    fn runs(&self) -> &[Run] {
+        &self.runs
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
+    }
 }
 
 impl Help {
@@ -181,6 +205,9 @@ impl Help {
             return;
         };
         if let Some(shown) = self.page.take() {
+            if self.history.len() == KEPT {
+                self.history.remove(0);
+            }
             self.history.push(shown);
         }
         self.show(page.to_owned(), &markup);
@@ -206,14 +233,24 @@ impl Help {
 /// A page from the installation's help folder, its name matched as
 /// Windows matches it, whatever its case; its bytes read as Latin-1.
 fn read_page(directory: &Path, page: &str) -> Option<String> {
-    let folder = directory.join("help");
-    let file = std::fs::read_dir(&folder).ok()?.flatten().find(|entry| {
-        entry
-            .file_name()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(page)
-    })?;
-    let bytes = std::fs::read(file.path()).ok()?;
+    read_latin1(&directory.join("help"), &[page])
+}
+
+/// A file under `folder` by the names of the folders down to it and its
+/// own, each matched as Windows matches it, whatever its case; its bytes
+/// read as Latin-1.
+pub(crate) fn read_latin1(folder: &Path, names: &[&str]) -> Option<String> {
+    let mut path = folder.to_path_buf();
+    for name in names {
+        let entry = std::fs::read_dir(&path).ok()?.flatten().find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+        })?;
+        path = entry.path();
+    }
+    let bytes = std::fs::read(path).ok()?;
     Some(bytes.iter().map(|&byte| char::from(byte)).collect())
 }
 
@@ -248,21 +285,40 @@ pub(crate) struct Page;
 #[derive(Component, Clone, Debug)]
 pub(crate) struct Link(pub(crate) String);
 
-/// Opens `help.html` each time the window opens, and runs Back, Contents
-/// and a clicked link.
+/// Runs the window's pages as the program does (read eq-1dl follow-up 5):
+/// each opening loads `help.html` and makes it the page Contents loads; a
+/// link in a tip opens the window on its page and makes that the one. Each
+/// page loaded goes on the Back history, the one already shown included;
+/// the history lasts until the player is back at the character list, where
+/// the program builds the window again.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn follow(
     clicks: crate::clicks::Clicks<Control>,
-    shown: Res<Shown>,
-    settings: Res<crate::ViewerSettings>,
+    (mut shown, mut stack): (ResMut<Shown>, ResMut<Stack>),
+    (settings, online): (Res<crate::ViewerSettings>, Res<crate::online::OnlineState>),
     mut help: ResMut<Help>,
-    mut clicked: MessageReader<Clicked>,
-    mut was_open: Local<bool>,
+    (mut clicked, mut opened): (MessageReader<Clicked>, MessageReader<Opened>),
+    (mut was_open, mut opening): (Local<bool>, Local<Option<String>>),
 ) {
+    if online.world().player().is_none() && (help.page.is_some() || help.home.is_some()) {
+        *help = Help::default();
+    }
     let directory = settings.0.eq_directory.as_deref();
     let open = shown.displayed(WINDOW);
+    if let Some(Opened(page)) = opened.read().last() {
+        if open {
+            help.home = Some(page.clone());
+            help.go(page, directory);
+        } else {
+            *opening = Some(page.clone());
+            shown.open(WINDOW);
+            stack.raise(WINDOW);
+        }
+    }
     if open && !*was_open {
-        help.go(CONTENTS, directory);
+        let page = opening.take().unwrap_or_else(|| CONTENTS.to_owned());
+        help.go(&page, directory);
+        help.home = Some(page);
     }
     *was_open = open;
     if !open {
@@ -272,8 +328,11 @@ fn follow(
     for control in clicks.iter() {
         match control {
             Control::Back => help.back(directory),
-            Control::Contents => help.go(CONTENTS, directory),
-            // The Tip of the Day window isn't built yet.
+            Control::Contents => {
+                let home = help.home.clone();
+                help.go(home.as_deref().unwrap_or(CONTENTS), directory);
+            }
+            // The Tip of the Day window answers it.
             Control::Tips => {}
         }
     }
@@ -286,8 +345,24 @@ fn follow(
 #[derive(Message, Clone, Debug)]
 pub(crate) struct Clicked(pub(crate) String);
 
-/// The page's text entities, with the font its spans take.
-type Pages<'w, 's> = Query<
+impl From<String> for Clicked {
+    fn from(page: String) -> Self {
+        Self(page)
+    }
+}
+
+/// A link clicked in a tip, naming the page the window opens on.
+#[derive(Message, Clone, Debug)]
+pub(crate) struct Opened(pub(crate) String);
+
+impl From<String> for Opened {
+    fn from(page: String) -> Self {
+        Self(page)
+    }
+}
+
+/// A box's text entities, with the font its spans take.
+type Pages<'w, 's, P> = Query<
     'w,
     's,
     (
@@ -296,22 +371,23 @@ type Pages<'w, 's> = Query<
         Option<&'static TextFont>,
         Option<&'static Children>,
     ),
-    With<Page>,
+    With<P>,
 >;
 
-/// Draws the page shown as the text's spans, the links underlined.
+/// Draws what `R` shows as the spans of the text marked `P`, the links
+/// underlined.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-fn draw(
+pub(crate) fn draw<R: Shows, P: Component>(
     mut commands: Commands,
-    help: Res<Help>,
-    mut pages: Pages,
+    help: Res<R>,
+    mut pages: Pages<P>,
     mut drawn: Local<Option<u64>>,
-    added: Query<(), Added<Page>>,
+    added: Query<(), Added<P>>,
 ) {
-    if *drawn == Some(help.revision) && added.is_empty() {
+    if *drawn == Some(help.revision()) && added.is_empty() {
         return;
     }
-    *drawn = Some(help.revision);
+    *drawn = Some(help.revision());
     for (entity, mut text, font, children) in &mut pages {
         text.0.clear();
         if let Some(children) = children {
@@ -321,7 +397,7 @@ fn draw(
         }
         let font = font.cloned().unwrap_or_default();
         commands.entity(entity).with_children(|spans| {
-            for run in &help.runs {
+            for run in help.runs() {
                 let [r, g, b] = run.color;
                 let mut span = spans.spawn((
                     TextSpan::new(run.text.clone()),
@@ -336,10 +412,11 @@ fn draw(
     }
 }
 
-/// A left click on a link's text loads its page: the click is matched to
-/// the shaped text's runs, each wrapped part of a link included.
+/// A left click on a link's text in the box marked `P` loads its page: the
+/// click is matched to the shaped text's runs, each wrapped part of a link
+/// included.
 #[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
-fn click(
+pub(crate) fn click<P: Component, M: Message + From<String>>(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     pages: Query<
@@ -352,10 +429,10 @@ fn click(
             &InheritedVisibility,
             Option<&bevy::ui::CalculatedClip>,
         ),
-        With<Page>,
+        With<P>,
     >,
     links: Query<&Link>,
-    mut clicked: MessageWriter<Clicked>,
+    mut clicked: MessageWriter<M>,
     pointer: crate::windows::pointer::PointerUi,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
@@ -394,7 +471,7 @@ fn click(
                     .ok()
             });
         if let Some(Link(page)) = hit {
-            clicked.write(Clicked(page.clone()));
+            clicked.write(M::from(page.clone()));
             return;
         }
     }
@@ -404,8 +481,18 @@ fn click(
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Help>()
         .add_message::<Clicked>()
-        .add_systems(Update, (click, follow).chain().in_set(crate::Slot::Buttons))
-        .add_systems(Update, draw.in_set(crate::Slot::Fill));
+        .add_message::<Opened>()
+        .add_systems(
+            Update,
+            (
+                click::<Page, Clicked>,
+                click::<crate::tips::Display, Opened>,
+                follow,
+            )
+                .chain()
+                .in_set(crate::Slot::Buttons),
+        )
+        .add_systems(Update, draw::<Help, Page>.in_set(crate::Slot::Fill));
 }
 
 #[cfg(test)]

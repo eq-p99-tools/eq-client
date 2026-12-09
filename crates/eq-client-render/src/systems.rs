@@ -171,6 +171,7 @@ pub(super) fn features(app: &mut App) {
     crate::alarm::install(app);
     crate::story::install(app);
     crate::help::install(app);
+    crate::tips::install(app);
     // The systems that keep a place between two of the listing's own.
     app.add_plugins((
         crate::unconscious::UnconsciousPlugin,

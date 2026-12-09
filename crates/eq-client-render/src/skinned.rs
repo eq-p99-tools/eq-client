@@ -133,6 +133,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Alarm => "EQUI_AlarmWnd.xml",
         WindowId::Story => "EQUI_StoryWnd.xml",
         WindowId::Help => "EQUI_TicketWindow.xml",
+        WindowId::Tips => "EQUI_TipWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1445,6 +1446,12 @@ fn behave(
         Does::Alarm(control) => drawn.insert((Button, control, skin())),
         Does::Story => drawn.insert((Button, crate::story::AutomaticButton, skin())),
         Does::Help(control) => drawn.insert((Button, control, skin())),
+        // The Tip of the Day window hides its "Don't show this tip again"
+        // box, which only the context tips show.
+        Does::Tips(control @ crate::tips::Control::NoShowThis) => {
+            drawn.insert((Button, control, Visibility::Hidden, skin()))
+        }
+        Does::Tips(control) => drawn.insert((Button, control, skin())),
         Does::PicksColor(control) => {
             if let crate::map::PickerControl::Preset(_) = control {
                 let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
@@ -1737,6 +1744,7 @@ fn caption(
         | Does::Alarm(_)
         | Does::Story
         | Does::Help(_)
+        | Does::Tips(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)
@@ -1883,6 +1891,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::map::LabelControl>,
             Option<&'static crate::alarm::Control>,
             Has<crate::story::AutomaticButton>,
+            Option<&'static crate::tips::Control>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1948,6 +1957,7 @@ pub(crate) fn buttons(
             label_control,
             alarm_control,
             story_automatic,
+            tips_control,
         ),
         interaction,
         mut image,
@@ -1963,6 +1973,10 @@ pub(crate) fn buttons(
             {
                 on
             }
+            // The Tip of the Day window's "Don't show any tips" box.
+            _ if tips_control == Some(&crate::tips::Control::NoShow) => !options
+                .options
+                .get(eq_client_core::options::Toggle::ShowTipOfTheDay),
             // The Story window's "automatically display" box.
             _ if story_automatic => stories
                 .as_deref()
@@ -2715,6 +2729,11 @@ fn label(
     inside: &Area,
     owner: WindowId,
 ) {
+    // The Tip of the Day window hides its "Don't show this tip again"
+    // label with its box (read eq-1dl follow-up 4).
+    if (owner, name) == (WindowId::Tips, "TIP_NoShowThisLabel") {
+        return;
+    }
     if label.client_value == Some(eq_client_assets::sidl::LabelValue::ExperiencePercent) {
         aligned_in(
             window,

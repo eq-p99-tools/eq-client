@@ -158,6 +158,13 @@ pub enum Toggle {
     /// client keeps it per character and never writes the installation's
     /// file.
     ShowAlarmWindow,
+    /// Shows the Tip of the Day window at the first zone entry after
+    /// entering the world from the character list, as the official
+    /// client's `ShowTOTD` in `[Tips]` (read eq-1dl follow-up 4; on when
+    /// missing). The window's "Don't show any tips" box and the Help
+    /// window's Reset Tips set it. This client keeps it per character and
+    /// never writes the installation's file.
+    ShowTipOfTheDay,
     /// Open contextual action menus from a window.
     ContextMenus,
     /// Open private conversations in separate windows.
@@ -190,7 +197,7 @@ pub enum Toggle {
 impl Toggle {
     /// The official client's own toggles, in the order a file lists them; a
     /// file is read back by name, so the order is only how it is written.
-    pub const OFFICIAL: [Self; 32] = [
+    pub const OFFICIAL: [Self; 33] = [
         Self::PetWindowPopup,
         Self::AutoStand,
         Self::AutoDuck,
@@ -214,6 +221,7 @@ impl Toggle {
         Self::SpellEffects,
         Self::InspectOthers,
         Self::ShowAlarmWindow,
+        Self::ShowTipOfTheDay,
         Self::ContextMenus,
         Self::TellWindows,
         Self::TargetClickHelp,
@@ -260,6 +268,7 @@ impl Toggle {
             Self::SpellEffects => "spell_effects",
             Self::InspectOthers => "inspect_others",
             Self::ShowAlarmWindow => "show_alarm_window",
+            Self::ShowTipOfTheDay => "show_tip_of_the_day",
             Self::ContextMenus => "context_menus",
             Self::TellWindows => "tell_windows",
             Self::TargetClickHelp => "target_click_help",
@@ -301,6 +310,7 @@ impl Toggle {
             | Self::SpellEffects
             | Self::InspectOthers
             | Self::ShowAlarmWindow
+            | Self::ShowTipOfTheDay
             | Self::LevelOfDetail
             | Self::SceneShadows
             | Self::ContextMenus
@@ -816,6 +826,8 @@ pub struct Options {
     pub inspect_others: bool,
     /// See [`Toggle::ShowAlarmWindow`].
     pub show_alarm_window: bool,
+    /// See [`Toggle::ShowTipOfTheDay`].
+    pub show_tip_of_the_day: bool,
     /// See [`Toggle::ContextMenus`].
     pub context_menus: bool,
     /// See [`Toggle::TellWindows`].
@@ -983,6 +995,7 @@ impl Default for Options {
             spell_effects: true,
             inspect_others: true,
             show_alarm_window: true,
+            show_tip_of_the_day: true,
             context_menus: true,
             tell_windows: true,
             target_click_help: false,
@@ -1075,6 +1088,7 @@ impl Options {
             Toggle::SpellEffects => self.spell_effects,
             Toggle::InspectOthers => self.inspect_others,
             Toggle::ShowAlarmWindow => self.show_alarm_window,
+            Toggle::ShowTipOfTheDay => self.show_tip_of_the_day,
             Toggle::ContextMenus => self.context_menus,
             Toggle::TellWindows => self.tell_windows,
             Toggle::TargetClickHelp => self.target_click_help,
@@ -1114,6 +1128,7 @@ impl Options {
             Toggle::SpellEffects => &mut self.spell_effects,
             Toggle::InspectOthers => &mut self.inspect_others,
             Toggle::ShowAlarmWindow => &mut self.show_alarm_window,
+            Toggle::ShowTipOfTheDay => &mut self.show_tip_of_the_day,
             Toggle::ContextMenus => &mut self.context_menus,
             Toggle::TellWindows => &mut self.tell_windows,
             Toggle::TargetClickHelp => &mut self.target_click_help,

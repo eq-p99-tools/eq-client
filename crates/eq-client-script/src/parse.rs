@@ -1652,7 +1652,7 @@ pub fn gm_command(words: &[&str]) -> Result<String, String> {
 
 /// The windows a script may name, by the keys the client's window registry
 /// gives them and in its order. The client holds the two lists equal.
-pub const WINDOW_KEYS: [&str; 57] = [
+pub const WINDOW_KEYS: [&str; 58] = [
     "status",
     "target",
     "player",
@@ -1705,6 +1705,7 @@ pub const WINDOW_KEYS: [&str; 57] = [
     "alarm",
     "story",
     "help",
+    "tip-of-the-day",
     "compass",
     "selector",
     "character-select",

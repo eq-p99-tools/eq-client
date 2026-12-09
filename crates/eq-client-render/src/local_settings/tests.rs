@@ -458,3 +458,14 @@ fn url_www_fullscreen_shadows_and_dynamic_lights_read_their_words() {
     assert_eq!(run(&mut app, "/dynamiclights"), Vec::<String>::new());
     assert_eq!(run(&mut app, "/reverb"), Vec::<String>::new());
 }
+
+#[test]
+fn url_opens_only_web_addresses() {
+    assert!(opens("http://example.com"));
+    assert!(opens("HTTPS://example.com/page"));
+    assert!(!opens("C:\\Windows\\System32\\calc.exe"));
+    assert!(!opens("file:///C:/evil.html"));
+    assert!(!opens("ms-settings:"));
+    assert!(!opens("javascript:alert(1)"));
+    assert!(!opens("httpx://example.com"));
+}

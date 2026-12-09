@@ -430,3 +430,30 @@ fn closing_a_window_something_else_opens_hides_it() {
     shown.dismiss(WindowId::Inventory);
     assert!(!shown.is_open(WindowId::Inventory));
 }
+
+#[test]
+fn floating_windows_drawn_take_places_only_among_those_drawn() {
+    let mut stack = Stack::default();
+    let floating: Vec<WindowId> = WindowId::ALL
+        .into_iter()
+        .filter(|id| id.describe().layer == Layer::Floating && id.describe().layer.stacked())
+        .collect();
+    let front = *floating.last().unwrap();
+    stack.raise(front);
+    // Counting every window in the stack puts the frontmost one at least as
+    // far up as there are floating windows registered: 40 or more reach the
+    // popups' places.
+    let count = i32::try_from(floating.len()).unwrap();
+    assert!(stack.z(front) >= Layer::Floating.base() + count - 1);
+    // Counting only the windows drawn keeps it in its layer, in front of
+    // the others drawn, whose order holds.
+    let drawn = [floating[0], floating[1], front];
+    let among = |id| stack.z_among(id, |other| drawn.contains(&other));
+    assert_eq!(among(floating[0]), Layer::Floating.base());
+    assert_eq!(among(floating[1]), Layer::Floating.base() + 1);
+    assert_eq!(among(front), Layer::Floating.base() + 2);
+    stack.raise(floating[0]);
+    let among = |id| stack.z_among(id, |other| drawn.contains(&other));
+    assert_eq!(among(floating[0]), Layer::Floating.base() + 2);
+    assert_eq!(among(front), Layer::Floating.base() + 1);
+}

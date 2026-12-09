@@ -80,8 +80,25 @@ const DYNAMIC_LIGHTS_OFF: u32 = 13269;
 /// Opens an address in the system's browser, off the frame thread, as the
 /// program's `ShellExecuteA` "open" does; a failure is only logged, as
 /// the program says nothing of it.
+/// Whether `/url` opens an address: only a web address, `http://` or
+/// `https://`, whatever its case. The program hands any string to the
+/// system's shell (`ShellExecuteA`, 0x42e25e), which would also run a
+/// program path, a `file:` link or any other registered scheme; this client
+/// opens only the web, says the Opening line either way and logs the rest.
+pub(crate) fn opens(address: &str) -> bool {
+    let lower = address.trim_start().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 fn browse(address: String) {
     use bevy::tasks::{IoTaskPool, TaskPool};
+    if !opens(&address) {
+        warn!(
+            address,
+            "Not opening an address that isn't http:// or https://"
+        );
+        return;
+    }
     #[cfg(not(test))]
     IoTaskPool::get_or_init(TaskPool::new)
         .spawn(async move {

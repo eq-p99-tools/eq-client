@@ -60,6 +60,12 @@ fn links_load_pages_and_back_steps_through_them() {
     // With nothing before it, Back stays.
     help.back(Some(&root));
     assert_eq!(text(&help), "Contents");
+    // Loading the page shown pushes it again, as the program does; the
+    // history keeps the latest pages.
+    for _ in 0..KEPT + 5 {
+        help.go("help.html", Some(&root));
+    }
+    assert_eq!(help.history.len(), KEPT);
     let _ = std::fs::remove_dir_all(&root);
 }
 

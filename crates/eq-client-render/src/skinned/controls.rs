@@ -743,6 +743,11 @@ pub(super) fn combobox(
     inside: &Area,
     owner: WindowId,
 ) {
+    // The Tip of the Day window hides its history, which only the context
+    // tips show (read eq-1dl follow-up 4).
+    if owner == WindowId::Tips && combobox.id.as_deref() == Some("History") {
+        return;
+    }
     let area = combobox.anchors.map_or(combobox.area, |anchors| {
         anchors.within(inside.width, inside.height)
     });
