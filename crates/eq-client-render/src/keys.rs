@@ -834,6 +834,8 @@ pub(crate) struct Typing {
     pub alarm: bool,
     /// The Notes window's box has keyboard focus.
     pub notes: bool,
+    /// The file window's Entry box has keyboard focus.
+    pub file_name: bool,
     /// The Friends window owns the keyboard.
     pub contacts: bool,
     /// The spellbook's local search owns text input.
@@ -979,6 +981,7 @@ impl Typing {
             && !self.map_label
             && !self.alarm
             && !self.notes
+            && !self.file_name
             && !self.contacts
             && !self.spell_search
             && !self.spell_set_name

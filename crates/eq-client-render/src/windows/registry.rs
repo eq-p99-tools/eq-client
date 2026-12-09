@@ -144,6 +144,8 @@ pub(crate) enum WindowId {
     PlayerNotes,
     /// The skin's Music Player window, which `/mp3` and Alt+K open.
     MusicPlayer,
+    /// The skin's file window, which the Music Player's Add and Save open.
+    FileSelection,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -429,7 +431,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 60] = [
+    pub(crate) const ALL: [Self; 61] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -485,6 +487,7 @@ impl WindowId {
         Self::Tips,
         Self::PlayerNotes,
         Self::MusicPlayer,
+        Self::FileSelection,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -555,6 +558,7 @@ impl WindowId {
             Self::Tips => Some("TipWindow"),
             Self::PlayerNotes => Some("PlayerNotesWindow"),
             Self::MusicPlayer => Some("MusicPlayerWnd"),
+            Self::FileSelection => Some("FileSelectionWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -655,6 +659,7 @@ impl WindowId {
             Self::Tips => "tip-of-the-day",
             Self::PlayerNotes => "player-notes",
             Self::MusicPlayer => "music-player",
+            Self::FileSelection => "file-selection",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -1032,6 +1037,9 @@ impl WindowId {
                 keeps_show: true,
                 ..floating("MUSIC PLAYER", Placement::TopLeft(200.0, 78.0), true, &[])
             },
+            // Where the skin places it (EQUI_FileSelectionWnd.xml); the
+            // Music Player's Add and Save open it, so its Show is not kept.
+            Self::FileSelection => floating("", Placement::TopLeft(300.0, 120.0), false, &[]),
             // Where the skin places it (EQUI_TipWnd.xml); the program
             // offers it, so its Show is not kept (mask 0xfffffeff, read
             // eq-1dl).

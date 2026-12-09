@@ -295,6 +295,9 @@ pub(super) fn text_box(
     if crate::player_notes::is_box(owner, text.id.as_deref()) {
         boxed.insert((Button, crate::player_notes::NotesBox));
     }
+    if crate::file_window::is_box(owner, text.id.as_deref()) {
+        boxed.insert((Button, crate::file_window::EntryBox));
+    }
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -402,6 +405,9 @@ fn fill_words(
         }
         (WindowId::PlayerNotes, Some("PlayerNotesInput")) => {
             words.insert(crate::player_notes::NotesWords);
+        }
+        (WindowId::FileSelection, Some("Entry")) => {
+            words.insert(crate::file_window::EntryWords);
         }
         (WindowId::Story, Some("Display")) => {
             words.insert(crate::story::Display);
