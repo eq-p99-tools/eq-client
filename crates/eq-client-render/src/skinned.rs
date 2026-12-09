@@ -2797,6 +2797,25 @@ fn label(
         );
         return;
     }
+    if owner == WindowId::MusicPlayer
+        && let Some(part) = crate::music_player::Clock::of(name)
+    {
+        aligned_in(
+            window,
+            label_node(label, inside),
+            label.align,
+            (
+                part,
+                theme::text(
+                    "",
+                    font(label.font),
+                    label.color.map_or(theme::INK_BRIGHT, rgb),
+                ),
+            ),
+            None::<reflow::Geometry>,
+        );
+        return;
+    }
     let named = window_label(owner, name);
     // The Training window's practice points and the coins the player carries.
     let counted = training_label(owner, name);

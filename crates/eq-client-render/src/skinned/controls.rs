@@ -118,6 +118,8 @@ pub(crate) enum Sets {
     Quantity,
     /// One channel of the colour picker's colour: 0 red, 1 green, 2 blue.
     Channel(usize),
+    /// The Music Player's playlist volume.
+    SongVolume,
 }
 
 /// What a slider sets, if the client keeps something for it.
@@ -135,6 +137,7 @@ pub(super) fn slider_sets(id: Option<&str>, owner: WindowId) -> Option<Sets> {
         },
         WindowId::Quantity => (id == QUANTITY_SLIDER).then_some(Sets::Quantity),
         WindowId::ColorPicker => crate::map::picker_slider(owner, id).map(Sets::Channel),
+        WindowId::MusicPlayer => (id == "Volume").then_some(Sets::SongVolume),
         _ => None,
     }
 }
@@ -370,7 +373,10 @@ pub(crate) fn slide(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut state: ResMut<OptionsState>,
     mut inventory: ResMut<InventoryState>,
-    mut colors: Option<ResMut<crate::map::Picker>>,
+    (mut colors, mut playlist): (
+        Option<ResMut<crate::map::Picker>>,
+        Option<ResMut<crate::music_player::Playlist>>,
+    ),
 ) {
     let down = |button| mouse.as_ref().is_some_and(|mouse| mouse.pressed(button));
     let left = down(MouseButton::Left);
@@ -408,6 +414,12 @@ pub(crate) fn slide(
             Sets::Channel(channel) => {
                 if let (Some(along), Some(colors)) = (pressed, colors.as_mut()) {
                     colors.slide(channel, along);
+                }
+                continue;
+            }
+            Sets::SongVolume => {
+                if let (Some(along), Some(playlist)) = (pressed, playlist.as_mut()) {
+                    playlist.set_volume(along);
                 }
                 continue;
             }
@@ -451,7 +463,10 @@ pub(crate) fn slide(
 pub(crate) fn show_sliders(
     state: Res<OptionsState>,
     inventory: Res<InventoryState>,
-    picker: Option<Res<crate::map::Picker>>,
+    (picker, playlist): (
+        Option<Res<crate::map::Picker>>,
+        Option<Res<crate::music_player::Playlist>>,
+    ),
     sliders: Query<&SkinSlider>,
     mut thumbs: Query<(&SliderThumb, &mut Node)>,
     mut labels: Query<(&LevelValue, &mut Text)>,
@@ -469,6 +484,7 @@ pub(crate) fn show_sliders(
             Sets::Level(level) => level.fraction(shown(level)),
             Sets::Quantity => inventory.amount_along().unwrap_or(0.0),
             Sets::Channel(channel) => picker.as_ref().map_or(0.0, |picker| picker.along(channel)),
+            Sets::SongVolume => playlist.as_ref().map_or(1.0, |list| list.volume()),
         };
         let left = px(along * thumb.travel);
         if node.left != left {
@@ -607,6 +623,8 @@ pub(crate) enum Choosing {
     FilterMode(Option<eq_client_core::filters::FilterCategory>),
     /// The bug report's category.
     BugType,
+    /// The Music Player's song: its list is the playlist, in playing order.
+    Song,
 }
 
 /// The Keyboard page's filter: the choice its drop-down shows, by name.
@@ -677,6 +695,7 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
             Some(Choosing::Display(DisplayChoice::SkyUpdateInterval))
         }
         (WindowId::Options, Some("OGP_PlayerTradeCombobox")) => Some(Choosing::PlayerTrade),
+        (WindowId::MusicPlayer, Some("SongSelector" | "MPW_SongSelector")) => Some(Choosing::Song),
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
         }
@@ -716,7 +735,9 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
 fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
     match choosing {
         Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
-        Choosing::FilterMode(_) | Choosing::Font | Choosing::Track(_) => Vec::new(),
+        Choosing::FilterMode(_) | Choosing::Font | Choosing::Track(_) | Choosing::Song => {
+            Vec::new()
+        }
         Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
             combobox.choices.clone()
         }
@@ -846,9 +867,10 @@ pub(crate) fn drop_downs(
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
     (mut options, selected, online): super::option_lists::ChoiceData,
     (mut filter, mut chat, messages): ChoiceInput,
-    (mut reports, mut fonts): (
+    (mut reports, mut fonts, mut playlist): (
         ResMut<crate::report_windows::ReportWindows>,
         Option<ResMut<theme::FontChoice>>,
+        Option<ResMut<crate::music_player::Playlist>>,
     ),
 ) {
     for (interaction, choice) in &choices {
@@ -907,6 +929,7 @@ pub(crate) fn drop_downs(
             }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
             Choosing::BugType => reports.bug.category = choice.index,
+            Choosing::Song => crate::music_player::choose(playlist.as_deref_mut(), choice.index),
             Choosing::Display(kind) => {
                 if let Some(options) = options.as_deref_mut() {
                     options.options.presentation.select(kind, choice.index);
@@ -931,6 +954,12 @@ pub(crate) fn drop_downs(
     for (entity, interaction, mut drop_down, node) in &mut drop_downs {
         if !interaction.is_changed() || *interaction != Interaction::Pressed {
             continue;
+        }
+        if drop_down.choosing == Choosing::Song {
+            drop_down.choices = playlist
+                .as_deref()
+                .map(crate::music_player::Playlist::names)
+                .unwrap_or_default();
         }
         toggle_choices(
             &mut commands,
@@ -1162,7 +1191,10 @@ pub(crate) fn show_choices(
     ),
     filter: Res<KeyFilter>,
     reports: Res<crate::report_windows::ReportWindows>,
-    fonts: Option<Res<theme::FontChoice>>,
+    (fonts, playlist): (
+        Option<Res<theme::FontChoice>>,
+        Option<Res<crate::music_player::Playlist>>,
+    ),
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {
@@ -1217,6 +1249,9 @@ pub(crate) fn show_choices(
                 .clone()
                 .or_else(|| drop_down.choices.last().cloned()),
             Choosing::BugType => Some(reports.bug.category().name().to_owned()),
+            Choosing::Song => playlist
+                .as_deref()
+                .and_then(crate::music_player::Playlist::current_name),
             Choosing::Display(kind) => options.as_deref().and_then(|options| {
                 drop_down
                     .choices
