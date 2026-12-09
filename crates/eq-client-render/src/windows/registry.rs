@@ -1006,16 +1006,20 @@ impl WindowId {
                 ..floating("", Placement::TopLeft(150.0, 100.0), false, &[])
             },
             // Where the skin places it (EQUI_StoryWnd.xml); its Show is
-            // kept (mask 0xfffffdff, read eq-fdr).
+            // kept (mask 0xfffffdff, read eq-fdr). The title names its EQ
+            // menu entry, "Storyline" as the program's menu says (0x4424a1);
+            // the skin draws its own.
             Self::Story => Description {
                 keeps_show: true,
-                ..floating("", Placement::TopLeft(50.0, 100.0), true, &[])
+                ..floating("STORYLINE", Placement::TopLeft(50.0, 100.0), true, &[])
             },
             // Where the skin places it (EQUI_TicketWindow.xml); its Show
-            // is kept (mask 0xfffffdff, read eq-1dl).
+            // is kept (mask 0xfffffdff, read eq-1dl). The title names its
+            // EQ menu entry, "Help" (0x44268b); the skin's title label stays
+            // blank.
             Self::Help => Description {
                 keeps_show: true,
-                ..floating("", Placement::TopLeft(40.0, 40.0), true, &[])
+                ..floating("HELP", Placement::TopLeft(40.0, 40.0), true, &[])
             },
             // Where the skin places it (EQUI_TipWnd.xml); the program
             // offers it, so its Show is not kept (mask 0xfffffeff, read
