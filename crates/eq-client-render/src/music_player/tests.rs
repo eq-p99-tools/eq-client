@@ -192,3 +192,67 @@ fn the_volume_slider_keeps_the_lists_share_between_none_and_all() {
     list.set_volume(-1.0);
     assert!(list.volume().abs() < f32::EPSILON);
 }
+
+#[test]
+fn the_song_timer_fills_as_the_song_plays_and_a_press_asks_to_seek_there() {
+    use std::time::Duration;
+    assert!(is_song_timer("MPW_SongTimer"));
+    assert!(is_song_timer("SongTimer"));
+    assert!(!is_song_timer("MPW_Volume"));
+    let now = |position: u64, length: Option<u64>| NowPlaying {
+        position: Duration::from_secs(position),
+        length: length.map(Duration::from_secs),
+    };
+    assert_eq!(played(now(30, Some(120))), Some(0.25));
+    assert_eq!(played(now(130, Some(120))), Some(1.0));
+    assert_eq!(played(now(30, None)), None);
+    assert_eq!(played(now(0, Some(0))), None);
+
+    let mut app = App::new();
+    app.init_resource::<Playlist>()
+        .insert_resource(now(60, Some(120)))
+        .init_resource::<Seek>()
+        .add_systems(Update, (timer_clicks, song_timer));
+    let fill = app
+        .world_mut()
+        .spawn((crate::skinned::Shows::SongTime, Node::default()))
+        .id();
+    let other = app
+        .world_mut()
+        .spawn((crate::skinned::Shows::Fill(0), Node::default()))
+        .id();
+    let timer = app
+        .world_mut()
+        .spawn((
+            SongTimer,
+            Interaction::None,
+            bevy::ui::RelativeCursorPosition::default(),
+        ))
+        .id();
+    // Stopped: empty.
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(fill).unwrap().width,
+        Val::Percent(0.0)
+    );
+    app.world_mut()
+        .resource_mut::<Playlist>()
+        .add([PathBuf::from("a.mp3")]);
+    app.world_mut().resource_mut::<Playlist>().play(None);
+    app.update();
+    assert_eq!(
+        app.world().get::<Node>(fill).unwrap().width,
+        Val::Percent(50.0)
+    );
+    assert_eq!(app.world().get::<Node>(other).unwrap().width, Val::Auto);
+    // A press three quarters along.
+    *app.world_mut().get_mut::<Interaction>(timer).unwrap() = Interaction::Pressed;
+    *app.world_mut()
+        .get_mut::<bevy::ui::RelativeCursorPosition>(timer)
+        .unwrap() = bevy::ui::RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(Vec2::new(0.25, 0.0)),
+    };
+    app.update();
+    assert_eq!(app.world().resource::<Seek>().0, Some(0.75));
+}

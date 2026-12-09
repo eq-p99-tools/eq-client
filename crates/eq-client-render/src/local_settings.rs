@@ -737,8 +737,10 @@ fn reported_said(
     reported_lines(setting, now)
         .into_iter()
         .map(|(id, words, value)| {
+            // Line 0 is `/invwinlabels`'s, which the program writes in
+            // English itself: its words, so the log keeps it too.
             let line = if id == 0 {
-                crate::chat::Said::own(words)
+                crate::chat::Said::official(words)
             } else {
                 said(id, value.as_slice(), &words)
             };

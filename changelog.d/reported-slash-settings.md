@@ -5,3 +5,7 @@
 ### Changed
 
 - The screenshot key's notes say it never writes `eqclient.ini` (it does write into the game's Screenshots folder).
+
+### Fixed
+
+- `/invwinlabels`'s "Inventory Window Labels" line now reaches the log file too, as the program's own English words.

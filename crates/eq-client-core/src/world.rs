@@ -1049,6 +1049,9 @@ impl ClientWorld {
             WorldEvent::TitleChanged { spawn_id, change } => self.retitle(*spawn_id, change),
             // How /who lists a player, and the guilds it names.
             WorldEvent::Listing { spawn_id, change } => {
+                if let Some(notice) = self.rank_notice(*spawn_id, *change) {
+                    news.notices.push(notice);
+                }
                 if let Some(spawn) = self.zone.spawns.get_mut(spawn_id) {
                     let state = &mut spawn.state;
                     who::relist(*change, &mut state.level, &mut state.listing);
@@ -1898,6 +1901,40 @@ const QUEST_REWARD_SOUND: u16 = 0x8d;
 /// Whether a generation's program says the lines read R49-6 found for
 /// rewards, yells and levels: the Titanium program's. The others are unread
 /// and keep this client's.
+impl ClientWorld {
+    /// What Titanium says of a guild rank appearance (0x452750), before the
+    /// change is kept: for the player, a rank 0 to 2 other than theirs
+    /// (12883 to 12885); for another spawn in the player's guild, a rank 0
+    /// to 2 other than that spawn's (12886 to 12888, with its name).
+    fn rank_notice(&self, spawn_id: u16, change: crate::listing::ListingChange) -> Option<Notice> {
+        use crate::listing::GuildRank;
+        let crate::listing::ListingChange::GuildRank(rank) = change else {
+            return None;
+        };
+        if !prints_r49_6_lines(self.generation)
+            || !matches!(
+                rank,
+                GuildRank::Member | GuildRank::Officer | GuildRank::Leader
+            )
+        {
+            return None;
+        }
+        let player = self.player.as_ref()?;
+        if self.is_player(spawn_id) {
+            return (player.listing.guild_rank != Some(rank))
+                .then_some(Notice::GuildRank { member: None, rank });
+        }
+        let spawn = &self.zone.spawns.get(&spawn_id)?.state;
+        (player.listing.guild.is_some()
+            && spawn.listing.guild == player.listing.guild
+            && spawn.listing.guild_rank != Some(rank))
+        .then(|| Notice::GuildRank {
+            member: Some(spawn.name.clone()),
+            rank,
+        })
+    }
+}
+
 pub(crate) const fn prints_r49_6_lines(dialect: crate::GameDialect) -> bool {
     match dialect {
         crate::GameDialect::Titanium => true,

@@ -138,6 +138,12 @@ pub(super) fn pieces(
             continue;
         }
         match element {
+            Element::Gauge(gauge)
+                if context.id == WindowId::MusicPlayer
+                    && crate::music_player::is_song_timer(name) =>
+            {
+                super::gauge_showing(window, art, gauge, &inside, Shows::SongTime);
+            }
             Element::Gauge(gauge) => self::gauge(window, art, gauge, &inside),
             Element::Label(label) => self::label(window, name, label, &inside, context.id),
             Element::Image { id, area, piece } => {
