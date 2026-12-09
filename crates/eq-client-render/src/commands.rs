@@ -457,7 +457,7 @@ fn starts(name: &str, word: &str) -> bool {
 /// is unchanged.
 pub(crate) fn spelled(line: &str) -> Option<std::borrow::Cow<'_, str>> {
     let Some(command) = line.strip_prefix('/') else {
-        return Some(line.into());
+        return Some(punctuated(line).map_or_else(|| line.into(), Into::into));
     };
     let end = command.find(char::is_whitespace).unwrap_or(command.len());
     let (word, rest) = command.split_at(end);
@@ -467,9 +467,44 @@ pub(crate) fn spelled(line: &str) -> Option<std::borrow::Cow<'_, str>> {
     }
 }
 
+/// A line whose first character, after any spaces, is neither a letter, a
+/// digit nor a slash takes that character as its command word, with any
+/// spaces after it skipped (0x498b78): `'` says the rest and `:` emotes it.
+/// None for any other line, which stays as typed.
+fn punctuated(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    let first = trimmed
+        .chars()
+        .next()
+        .filter(|first| !first.is_alphanumeric() && *first != '/')?;
+    match resolve(&first.to_string()) {
+        Resolved::Official(name) => Some(format!(
+            "/{name} {}",
+            trimmed[first.len_utf8()..].trim_start()
+        )),
+        Resolved::Ours(_) | Resolved::Nothing => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_says_and_a_colon_emotes_the_rest_of_the_line() {
+        let spelled = |line| spelled(line).map(std::borrow::Cow::into_owned);
+        assert_eq!(spelled("'hello").as_deref(), Some("/say hello"));
+        assert_eq!(
+            spelled("'   hello there").as_deref(),
+            Some("/say hello there")
+        );
+        assert_eq!(spelled("  :waves").as_deref(), Some("/emote waves"));
+        // Other punctuation, a channel's `;` and the second service's `[`
+        // stay as typed.
+        assert_eq!(spelled("!hello").as_deref(), Some("!hello"));
+        assert_eq!(spelled(";1 hello").as_deref(), Some(";1 hello"));
+        assert_eq!(spelled("hello").as_deref(), Some("hello"));
+    }
 
     #[test]
     fn a_word_is_the_first_name_it_starts() {

@@ -133,6 +133,21 @@ pub enum Command {
     ReplyTarget,
     /// `/stopcast` (217, the handler 0x46a75a).
     StopCast,
+    /// Opens the chat line with `/tell ` in it (15).
+    Tell,
+    /// Opens the chat line with `/tell` and the last teller's name, or says
+    /// there is no one to reply to (124).
+    Reply,
+    /// Opens the chat line with `'`, which says the rest (148).
+    SayLine,
+    /// Opens the chat line with `:`, which emotes the rest (149).
+    EmoteLine,
+    /// Shows the Actions window on this tab, from 0 (130-133: Abilities 1,
+    /// Combat 2, Socials 3, Main 0; 0x4d22f2).
+    ActionsPage(u8),
+    /// Uses the ability in this Combat Abilities slot, from 0 (204-211,
+    /// 0x4f8aab).
+    CombatSlot(u8),
     /// An unimplemented native command whose chords remain reserved.
     /// The index belongs to this generation's native table.
     Reserved(u16),
@@ -347,7 +362,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     alternate(Command::Map, 0x32),        // 187: M
     // Native chords remain reserved even when their action is unsupported.
     reserved(8, false, 0x58, 0),
-    reserved(15, false, 0x14, 0),
+    primary(Command::Tell, 0x14), // 15: T
     primary(Command::ZoomIn, 0x47),
     alternate(Command::ZoomIn, 0xd2),
     primary(Command::ZoomOut, 0x4f),
@@ -363,17 +378,17 @@ pub const TITANIUM: &[DefaultKey] = &[
     primary(Command::NearestNpc, 0x42),
     alternate(Command::NearestNpc, 0x29),
     reserved(34, false, 0x57, 0),
-    reserved(124, false, 0x13, 0),
+    primary(Command::Reply, 0x13), // 124: R
     reserved(125, false, 0x0f, 0),
     reserved(126, false, 0x0f, 2),
-    reserved(130, false, 0x1e, 1),
-    reserved(131, false, 0x2e, 1),
-    reserved(132, false, 0x18, 1),
-    reserved(133, false, 0x32, 1),
-    modified(Command::Who, ScanKey::ctrl(0x11)), // 134: Ctrl+W
-    modified(Command::InviteFollow, ScanKey::ctrl(0x17)), // 135: Ctrl+I
-    modified(Command::Disband, ScanKey::ctrl(0x20)), // 136: Ctrl+D
-    modified(Command::Camp, ScanKey::ctrl(0x2d)), // 137: Ctrl+X
+    modified(Command::ActionsPage(1), ScanKey::ctrl(0x1e)), // 130: Ctrl+A
+    modified(Command::ActionsPage(2), ScanKey::ctrl(0x2e)), // 131: Ctrl+C
+    modified(Command::ActionsPage(3), ScanKey::ctrl(0x18)), // 132: Ctrl+O
+    modified(Command::ActionsPage(0), ScanKey::ctrl(0x32)), // 133: Ctrl+M
+    modified(Command::Who, ScanKey::ctrl(0x11)),            // 134: Ctrl+W
+    modified(Command::InviteFollow, ScanKey::ctrl(0x17)),   // 135: Ctrl+I
+    modified(Command::Disband, ScanKey::ctrl(0x20)),        // 136: Ctrl+D
+    modified(Command::Camp, ScanKey::ctrl(0x2d)),           // 137: Ctrl+X
     reserved(140, false, 0x0c, 2),
     reserved(141, false, 0x0d, 2),
     reserved(142, false, 0x4e, 0),
@@ -386,8 +401,8 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(146, true, 0xc9, 2),
     reserved(147, false, 0x51, 2),
     reserved(147, true, 0xd1, 2),
-    reserved(148, false, 0x28, 0),
-    reserved(149, false, 0x27, 2),
+    primary(Command::SayLine, 0x28),                    // 148: '
+    modified(Command::EmoteLine, ScanKey::shift(0x27)), // 149: Shift+; (:)
     reserved(150, false, 0x26, 4),
     modified(Command::Player, ScanKey::alt(0x15)),
     modified(Command::Group, ScanKey::alt(0x19)),
@@ -430,14 +445,15 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(201, false, 0x21, 1),
     reserved(202, false, 0x26, 0),
     reserved(203, false, 0x16, 4),
-    reserved(204, false, 0x02, 1),
-    reserved(205, false, 0x03, 1),
-    reserved(206, false, 0x04, 1),
-    reserved(207, false, 0x05, 1),
-    reserved(208, false, 0x06, 1),
-    reserved(209, false, 0x07, 1),
-    reserved(210, false, 0x08, 1),
-    reserved(211, false, 0x09, 1),
+    // 204..211: the Combat Abilities window's eight slots on Ctrl+1..8.
+    modified(Command::CombatSlot(0), ScanKey::ctrl(0x02)),
+    modified(Command::CombatSlot(1), ScanKey::ctrl(0x03)),
+    modified(Command::CombatSlot(2), ScanKey::ctrl(0x04)),
+    modified(Command::CombatSlot(3), ScanKey::ctrl(0x05)),
+    modified(Command::CombatSlot(4), ScanKey::ctrl(0x06)),
+    modified(Command::CombatSlot(5), ScanKey::ctrl(0x07)),
+    modified(Command::CombatSlot(6), ScanKey::ctrl(0x08)),
+    modified(Command::CombatSlot(7), ScanKey::ctrl(0x09)),
     modified(Command::CombatAbilities, ScanKey::alt(0x2e)),
     reserved(213, false, 0x2c, 4),
     reserved(214, false, 0x19, 1),

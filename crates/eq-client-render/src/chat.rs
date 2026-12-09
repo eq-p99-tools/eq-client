@@ -338,6 +338,9 @@ pub(super) struct ChatState {
     pub(crate) fastdrop_asked: Option<super::fastdrop::Asked>,
     /// An `/outputfile`, waiting for [`super::output_file::answers`].
     pub(crate) output_file_asked: Option<super::output_file::Asked>,
+    /// Words a key command puts in the chat line, which it opens with them
+    /// before the next frame's keys ([`super::key_commands`]).
+    pub(crate) prefill: Option<String>,
     /// A guild command typed, for [`super::guild::commands`] to run.
     pub(crate) guild_asked: Option<super::guild::Command>,
     /// A sharing command typed, for [`super::sharing::commands`] to run.
@@ -676,6 +679,7 @@ impl ChatState {
     /// compile until it is sorted into kept or cleared. Nothing is said for
     /// a cleared ask: what ended the session is said already, and a script
     /// waiting on one ends with the session.
+    #[allow(clippy::too_many_lines)] // One name for each field, as above.
     pub(super) fn forget_admission(&mut self) {
         let Self {
             // Cleared: asks made in the session.
@@ -714,6 +718,7 @@ impl ChatState {
             motd_asked,
             fastdrop_asked,
             output_file_asked,
+            prefill,
             assist_words,
             paced,
             shield_words,
@@ -784,7 +789,7 @@ impl ChatState {
         *loot_no_drop = None;
         emotes.clear();
         disciplines.clear();
-        (*motd_asked, *fastdrop_asked, *output_file_asked) = (None, None, None);
+        (*motd_asked, *fastdrop_asked, *output_file_asked, *prefill) = (None, None, None, None);
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
@@ -1527,6 +1532,12 @@ pub(super) fn input(
     {
         keyboard.clear();
         paste.clear();
+    }
+    // A key command's words open the line before this frame's keys, which
+    // type after them (T's `/tell `, R's reply).
+    if let Some(words) = state.prefill.take() {
+        typing.composing = true;
+        state.draft.replace(&words);
     }
     let (events, ids): (Vec<_>, Vec<_>) = keyboard
         .read_with_id()

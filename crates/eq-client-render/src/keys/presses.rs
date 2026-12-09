@@ -72,12 +72,16 @@ pub(crate) fn capture(
         presses.0.push(chord);
         // A chord runs only its own action (Adam 12-08): a movement key
         // that went down as another action's chord doesn't move.
+        // A press outside such a chord clears it, should its release have
+        // been missed (focus lost with the chord held).
         if map
             .as_deref()
             .and_then(|map| map.owner(chord))
             .is_some_and(|owner| !super::movement::moves(owner))
         {
             presses.1.insert(event.key_code);
+        } else {
+            presses.1.remove(&event.key_code);
         }
     }
 }

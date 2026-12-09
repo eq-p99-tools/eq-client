@@ -170,13 +170,14 @@ fn unsupported_native_commands_reserve_keys_against_unrelated_defaults() {
     use eq_client_assets::ui::InstalledClient;
     for client in [InstalledClient::Titanium, InstalledClient::EqMac] {
         let map = KeyMap::for_client(client);
+        // Titanium's Ctrl+M shows the Actions window's Main tab (133).
         for chord in [
-            Chord::ctrl(KeyCode::KeyM),
             Chord::shift(KeyCode::PageUp),
             Chord::shift(KeyCode::PageDown),
         ]
         .into_iter()
         .chain((client == InstalledClient::EqMac).then_some(Chord::key(KeyCode::F9)))
+        .chain((client == InstalledClient::EqMac).then_some(Chord::ctrl(KeyCode::KeyM)))
         {
             assert!(client.default_keys().unwrap().iter().any(|entry| {
                 matches!(entry.command, eq_client_assets::keys::Command::Reserved(_))
@@ -196,12 +197,29 @@ fn unsupported_native_commands_reserve_keys_against_unrelated_defaults() {
         assert_eq!(map.chords(Act::CameraUp), []);
         assert_eq!(map.chords(Act::CameraDown), []);
     }
-    let titanium = InstalledClient::Titanium.default_keys().unwrap();
-    assert!(titanium.iter().any(|entry| matches!(
-        entry.command,
-        eq_client_assets::keys::Command::Reserved(_)
-    ) && table_chord(entry.key)
-        == Some(Chord::ctrl(KeyCode::Digit1))));
+    // Titanium's Ctrl+1..8 use the Combat Abilities slots (204-211), and
+    // its Ctrl+A/C/O/M show the Actions window's tabs (130-133).
+    let titanium = KeyMap::for_client(InstalledClient::Titanium);
+    assert_eq!(
+        titanium.chords(Act::CombatSlot(0)),
+        [Chord::ctrl(KeyCode::Digit1)]
+    );
+    assert_eq!(
+        titanium.chords(Act::ActionsPage(0)),
+        [Chord::ctrl(KeyCode::KeyM)]
+    );
+    assert_eq!(
+        titanium.chords(Act::ActionsPage(1)),
+        [Chord::ctrl(KeyCode::KeyA)]
+    );
+    assert_eq!(
+        titanium.chords(Act::Chat(crate::key_commands::ChatKey::Tell)),
+        [Chord::key(KeyCode::KeyT)]
+    );
+    assert_eq!(
+        titanium.chords(Act::Chat(crate::key_commands::ChatKey::Emote)),
+        [Chord::shift(KeyCode::Semicolon)]
+    );
 }
 
 #[test]

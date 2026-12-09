@@ -98,6 +98,13 @@ pub(crate) enum Act {
     /// Runs a slash command, as the Titanium key commands that share one's
     /// handler do ([`crate::key_lines`]).
     Line(crate::key_lines::KeyLine),
+    /// Opens the chat line with words in it ([`crate::key_commands`]).
+    Chat(crate::key_commands::ChatKey),
+    /// Shows the Actions window on this tab, from 0: Main, Abilities,
+    /// Combat, Socials.
+    ActionsPage(u8),
+    /// Uses the ability in this Combat Abilities slot, from 0.
+    CombatSlot(u8),
 }
 
 /// The groups the Options window's key list filters by, as the official
@@ -144,6 +151,15 @@ impl Act {
             Self::Toggle(window) => return format!("{window:?} Window"),
             Self::ToggleQol(fix) => return format!("QoL: {}", fix.label()),
             Self::Line(line) => line.label(),
+            Self::Chat(key) => key.label(),
+            Self::ActionsPage(page) => {
+                let tab = ["Main", "Abilities", "Combat", "Socials"]
+                    .get(usize::from(page))
+                    .copied()
+                    .unwrap_or("Page");
+                return format!("Actions Window: {tab}");
+            }
+            Self::CombatSlot(slot) => return format!("Combat Ability {}", slot + 1),
             Self::Fullscreen => "Toggle Fullscreen",
             Self::TargetSelf => "Target Self",
             Self::TargetParty(place) => return format!("Target Group Member {}", place + 1),
@@ -223,7 +239,10 @@ impl Act {
             | Self::Loot
             | Self::Trade
             | Self::Use
-            | Self::Line(_) => KeyGroup::Commands,
+            | Self::Line(_)
+            | Self::CombatSlot(_) => KeyGroup::Commands,
+            Self::Chat(_) => KeyGroup::Chat,
+            Self::ActionsPage(_) => KeyGroup::Ui,
             Self::Gem(_) => KeyGroup::SpellCasting,
             Self::Slot(_) | Self::BindSlot(_) | Self::ClearSlot(_) | Self::HotbarPage(_) => {
                 KeyGroup::Hotbar(1)
@@ -466,7 +485,17 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Camp => Act::Line(KeyLine::Camp),
         Command::ReplyTarget => Act::Line(KeyLine::ReplyTarget),
         Command::StopCast => Act::Line(KeyLine::StopCast),
-        Command::Gem(_) | Command::HotbarPage(_) | Command::Reserved(_) => return None,
+        Command::Tell => Act::Chat(crate::key_commands::ChatKey::Tell),
+        Command::Reply => Act::Chat(crate::key_commands::ChatKey::Reply),
+        Command::SayLine => Act::Chat(crate::key_commands::ChatKey::Say),
+        Command::EmoteLine => Act::Chat(crate::key_commands::ChatKey::Emote),
+        Command::ActionsPage(page) if page < 4 => Act::ActionsPage(page),
+        Command::CombatSlot(slot) if slot < 8 => Act::CombatSlot(slot),
+        Command::Gem(_)
+        | Command::HotbarPage(_)
+        | Command::ActionsPage(_)
+        | Command::CombatSlot(_)
+        | Command::Reserved(_) => return None,
     })
 }
 
