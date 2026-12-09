@@ -174,6 +174,7 @@ pub(super) fn features(app: &mut App) {
     crate::tips::install(app);
     crate::player_notes::install(app);
     crate::face_pick::install(app);
+    crate::music_player::install(app);
     // The systems that keep a place between two of the listing's own.
     app.add_plugins((
         crate::unconscious::UnconsciousPlugin,

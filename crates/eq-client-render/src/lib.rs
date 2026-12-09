@@ -103,6 +103,7 @@ mod marquee;
 mod motd;
 mod motion;
 mod mouse;
+mod music_player;
 mod names;
 mod navigation;
 mod navmesh_prebuild;

@@ -340,6 +340,8 @@ pub(super) struct ChatState {
     pub(crate) output_file_asked: Option<super::output_file::Asked>,
     /// A `/note`, waiting for [`super::player_notes`].
     pub(crate) note_asked: Option<super::player_notes::Asked>,
+    /// An `/mp3`, waiting for [`super::music_player`].
+    pub(crate) mp3_asked: Option<String>,
     /// A `/facepick`, waiting for [`super::face_pick`].
     pub(crate) face_pick_asked: Option<super::face_pick::Asked>,
     /// Words a key command puts in the chat line, which it opens with them
@@ -757,6 +759,7 @@ impl ChatState {
             output_file_asked,
             note_asked,
             face_pick_asked,
+            mp3_asked,
             prefill,
             assist_words,
             paced,
@@ -829,7 +832,7 @@ impl ChatState {
         emotes.clear();
         disciplines.clear();
         (*motd_asked, *fastdrop_asked, *output_file_asked, *prefill) = (None, None, None, None);
-        (*note_asked, *face_pick_asked) = (None, None);
+        (*note_asked, *face_pick_asked, *mp3_asked) = (None, None, None);
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
@@ -2739,9 +2742,13 @@ fn window_asked(input: &str, state: &mut ChatState) -> bool {
 }
 
 /// `/outputfile` and `/note`, which only read and write this client's
-/// files, and `/facepick`, which sends nothing yet: true when the line is
-/// one, kept for its answer.
+/// files, and `/facepick` and `/mp3`, which send nothing: true when the
+/// line is one, kept for its answer.
 fn local_files(input: &str, state: &mut ChatState) -> bool {
+    if super::music_player::is_typed(input) {
+        state.mp3_asked = Some(input.to_owned());
+        return true;
+    }
     if super::face_pick::typed(input) {
         state.face_pick_asked = Some(super::face_pick::Asked);
         return true;
