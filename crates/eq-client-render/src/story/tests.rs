@@ -44,14 +44,14 @@ fn opening_chooses_the_oldest_unread_article_and_reading_never_moves_back() {
 
 #[test]
 fn an_article_shows_whole_with_its_line_ends_as_spaces() {
-    let text = "Whispers\r\n<br><br>\r\nThe first\r\nparagraph.<br><br>\r\nThe second.<br><br>\r\n";
+    let text = "Lanterns\r\n<br><br>\r\nThe first\r\nparagraph.<br><br>\r\nThe second.<br><br>\r\n";
     assert_eq!(
         display(text),
-        "Whispers\n\nThe first paragraph.\n\nThe second."
+        "Lanterns\n\nThe first paragraph.\n\nThe second."
     );
     assert_eq!(
-        title(b"Whispers of Darkness\r\n<br>"),
-        "Whispers of Darkness"
+        title(b"Lanterns at Low Tide\r\n<br>"),
+        "Lanterns at Low Tide"
     );
     assert_eq!(title(&[b'x'; 3000]).len(), LONGEST_TITLE);
 }
