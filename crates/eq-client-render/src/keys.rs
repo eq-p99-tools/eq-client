@@ -855,9 +855,10 @@ pub(crate) struct Typing {
 }
 
 /// Whether the Titanium chat edit passes this press on to the key map
-/// rather than take it (handler 0x5b9730, key path 0x4b23c4): an Alt chord
-/// unless the keyboard layout makes it type a character (Left Alt never
-/// does; Right Alt is Alt Gr); a Ctrl chord but for the edit's own keys
+/// rather than take it (handler 0x5b9730, key path 0x4b23c4): an Alt chord,
+/// whatever text the window reports with it (Windows reports a Left Alt
+/// letter's character too); Ctrl and Alt held together, which is how
+/// Windows reports Alt Gr, unless they type a character; a Ctrl chord but for the edit's own keys
 /// (Backspace, Delete, Enter, Home, End and the arrows) and Ctrl+V, which
 /// this client's line pastes with; and keys that type nothing, the F-keys
 /// and Page Up and Down. Anything else that types a character is the
@@ -878,8 +879,10 @@ pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bo
             | KeyCode::ArrowLeft
             | KeyCode::ArrowRight
     );
-    if alt {
+    if alt && ctrl {
         !types
+    } else if alt {
+        true
     } else if ctrl {
         !edit_key && key != KeyCode::KeyV
     } else {
