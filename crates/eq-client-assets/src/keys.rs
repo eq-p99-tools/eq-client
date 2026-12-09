@@ -63,6 +63,8 @@ pub enum Command {
     Compass,
     /// Opens or closes the Story window.
     Story,
+    /// Opens or closes the Music Player window.
+    MusicPlayer,
     /// Brings the chase view closer while held.
     ZoomIn,
     /// Moves the chase view back while held.
@@ -423,7 +425,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     modified(Command::Selector, ScanKey::alt(0x11)),
     reserved(173, false, 0x1e, 4),
     modified(Command::Compass, ScanKey::alt(0x20)),
-    reserved(176, false, 0x25, 4),
+    modified(Command::MusicPlayer, ScanKey::alt(0x25)), // 176: Alt+K
     reserved(177, false, 0x48, 4),
     reserved(177, true, 0xc8, 4),
     reserved(178, false, 0x50, 4),

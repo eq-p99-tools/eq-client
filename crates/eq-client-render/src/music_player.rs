@@ -27,6 +27,7 @@
 //! The program's `list` lines after 7539 and what it does at the list's
 //! end are unread: here each song is listed as `N: name`, and the list
 //! starts over \[I\].
+use crate::windows::{Shown, Stack, WindowId};
 use bevy::{
     audio::{AudioSink, AudioSinkPlayback, PlaybackMode, Volume},
     prelude::*,
@@ -157,6 +158,8 @@ pub(crate) struct Playlist {
     state: State,
     /// Bumped whenever a different song should start.
     started: u64,
+    /// Whether the order is shuffled: the window's Random box.
+    random: bool,
 }
 
 impl Playlist {
@@ -166,6 +169,24 @@ impl Playlist {
 
     pub(crate) const fn state(&self) -> State {
         self.state
+    }
+
+    /// Whether the list plays in a shuffled order.
+    pub(crate) const fn random(&self) -> bool {
+        self.random
+    }
+
+    /// Moves to the previous song, the last from the first.
+    pub(crate) fn back(&mut self) {
+        if !self.order.is_empty() {
+            self.at = (self.at + self.order.len() - 1) % self.order.len();
+            self.started += 1;
+        }
+    }
+
+    /// Removes the current song.
+    pub(crate) fn remove_current(&mut self) -> bool {
+        !self.order.is_empty() && self.remove(self.at + 1)
     }
 
     /// The current song, if the list has one.
@@ -275,6 +296,7 @@ impl Playlist {
 
     /// Plays the songs in a random order, `roll` choosing each.
     pub(crate) fn shuffle(&mut self, roll: &mut dyn FnMut(usize) -> usize) {
+        self.random = true;
         let current = self.order.get(self.at).copied();
         for last in (1..self.order.len()).rev() {
             let other = roll(last + 1) % (last + 1);
@@ -285,6 +307,7 @@ impl Playlist {
 
     /// Plays the songs in the order added.
     pub(crate) fn ordered(&mut self) {
+        self.random = false;
         let current = self.order.get(self.at).copied();
         self.order = (0..self.songs.len()).collect();
         self.keep_place(current);
@@ -402,6 +425,100 @@ struct Voice {
     started: u64,
 }
 
+/// Shuffles the list with a seed from the clock.
+fn shuffle(list: &mut Playlist) {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |since| {
+            u64::from(since.subsec_nanos()) ^ since.as_secs() | 1
+        });
+    list.shuffle(&mut |below| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        usize::try_from(seed % below as u64).unwrap_or(0)
+    });
+}
+
+const WINDOW: WindowId = WindowId::MusicPlayer;
+
+/// A button of the skin's Music Player window, by its screen ID.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    Play,
+    /// Pauses or resumes.
+    Pause,
+    Stop,
+    /// The previous song.
+    Back,
+    /// The next song.
+    Next,
+    /// The Random box: shuffles, or returns to the order added, then plays.
+    Random,
+    /// Removes the current song.
+    Delete,
+    /// The program opens its file window; this client writes `/mp3 add `
+    /// in the chat line instead, the file window not built.
+    Add,
+    /// Stops and empties the list.
+    Clear,
+    /// The program saves the list as `.m3u` through its file window: not
+    /// built.
+    Save,
+}
+
+impl Control {
+    pub(crate) fn of(id: &str) -> Option<Self> {
+        Some(match id {
+            "PlayButton" => Self::Play,
+            "PauseButton" => Self::Pause,
+            "StopButton" => Self::Stop,
+            "BackButton" => Self::Back,
+            "NextButton" => Self::Next,
+            "RandomButton" => Self::Random,
+            "DeleteButton" => Self::Delete,
+            "AddButton" => Self::Add,
+            "ClearButton" => Self::Clear,
+            "SaveButton" => Self::Save,
+            _ => return None,
+        })
+    }
+}
+
+/// The window's buttons, which say nothing in the chat (only `/mp3` does).
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn buttons(
+    clicks: crate::clicks::Clicks<Control>,
+    mut list: ResMut<Playlist>,
+    mut chat: ResMut<crate::chat::ChatState>,
+) {
+    for control in clicks.iter() {
+        match control {
+            Control::Play => {
+                list.play(None);
+            }
+            Control::Pause => list.pause(),
+            Control::Stop => list.stop(),
+            Control::Back => list.back(),
+            Control::Next => list.next(),
+            Control::Random => {
+                if list.random() {
+                    list.ordered();
+                } else {
+                    shuffle(&mut list);
+                }
+                list.play(None);
+            }
+            Control::Delete => {
+                list.remove_current();
+            }
+            Control::Add => chat.prefill = Some("/mp3 add ".into()),
+            Control::Clear => list.clear(),
+            Control::Save => info!("Music Player Save: the file window is not built (audit G25)"),
+        }
+    }
+}
+
 /// Answers a typed `/mp3`.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn answers(
@@ -409,6 +526,7 @@ fn answers(
     mut list: ResMut<Playlist>,
     settings: Res<crate::ViewerSettings>,
     messages: Option<Res<crate::hud::messages::Messages>>,
+    (mut shown, mut stack): (ResMut<Shown>, ResMut<Stack>),
 ) {
     let Some(line) = chat.mp3_asked.take() else {
         return;
@@ -436,7 +554,14 @@ fn answers(
     };
     let mut lines = Vec::new();
     match asked {
-        Asked::Format => lines.push(said(FORMAT, &[], FORMAT_WORDS)),
+        Asked::Format => {
+            lines.push(said(FORMAT, &[], FORMAT_WORDS));
+            // `/mp3` alone shows the window too.
+            if line.trim().eq_ignore_ascii_case("/mp3") {
+                shown.open(WINDOW);
+                stack.raise(WINDOW);
+            }
+        }
         Asked::Count => lines.push(said(COUNT, &[list.len().to_string()], COUNT_WORDS)),
         Asked::List => {
             lines.push(said(COUNT, &[list.len().to_string()], COUNT_WORDS));
@@ -507,7 +632,7 @@ fn play(
     mut commands: Commands,
     mut list: ResMut<Playlist>,
     mut holds: ResMut<HoldsZoneMusic>,
-    mut sources: ResMut<Assets<AudioSource>>,
+    sources: Option<ResMut<Assets<AudioSource>>>,
     (options, settings): (
         Res<crate::options::OptionsState>,
         Res<crate::ViewerSettings>,
@@ -549,6 +674,9 @@ fn play(
         list.stop();
         return;
     };
+    let Some(mut sources) = sources else {
+        return;
+    };
     if let Some(source) = crate::sounds::playable_file(&path) {
         *failed = 0;
         commands.spawn((
@@ -578,7 +706,8 @@ fn play(
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Playlist>()
         .init_resource::<HoldsZoneMusic>()
-        .add_systems(Update, (answers, play).chain().in_set(crate::Slot::Answers));
+        .add_systems(Update, (answers, play).chain().in_set(crate::Slot::Answers))
+        .add_systems(Update, buttons.in_set(crate::Slot::Buttons));
 }
 
 #[cfg(test)]

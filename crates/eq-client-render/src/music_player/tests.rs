@@ -93,3 +93,22 @@ fn an_added_path_finds_songs_by_wildcard_and_through_a_list_file() {
     assert_eq!(found(&folder, "music\\notes.txt"), [] as [PathBuf; 0]);
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn the_windows_buttons_are_read_by_their_screen_ids_and_back_wraps() {
+    assert_eq!(Control::of("PlayButton"), Some(Control::Play));
+    assert_eq!(Control::of("RandomButton"), Some(Control::Random));
+    assert_eq!(Control::of("SongSelector"), None);
+    let mut list = Playlist::default();
+    list.add(["a.mp3", "b.mp3"].map(PathBuf::from));
+    list.play(None);
+    list.back();
+    assert_eq!(list.current(), Some(Path::new("b.mp3")));
+    assert!(list.remove_current());
+    assert_eq!(list.names(), ["a.mp3"]);
+    assert!(!list.random());
+    list.shuffle(&mut |_| 0);
+    assert!(list.random());
+    list.ordered();
+    assert!(!list.random());
+}
