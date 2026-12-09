@@ -66,8 +66,15 @@ impl Default for State {
 }
 
 impl State {
-    pub(super) const fn show_offline(&self) -> bool {
+    pub(crate) const fn show_offline(&self) -> bool {
         self.show_offline
+    }
+
+    /// The player's own note on a member, where they wrote one.
+    pub(crate) fn personal(&self, member: &str) -> Option<&str> {
+        self.personal
+            .get(&member.to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     pub(super) fn status(&self) -> &str {

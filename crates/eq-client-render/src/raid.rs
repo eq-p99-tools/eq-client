@@ -150,11 +150,6 @@ const GROUP_LEADER: (u32, &str) = (8656, "Leads group");
 /// empty until the client follows who assists and marks, and their rank,
 /// left empty for a member without one.
 fn row(raid: &Raid, member: &RaidMember, messages: &Messages) -> Row {
-    let rank = match raid.rank(member) {
-        RaidRank::Leader => Some(RAID_LEADER),
-        RaidRank::GroupLeader => Some(GROUP_LEADER),
-        RaidRank::Member => None,
-    };
     [
         member
             .group
@@ -165,9 +160,19 @@ fn row(raid: &Raid, member: &RaidMember, messages: &Messages) -> Row {
         eq_client_core::classes::class_name(u32::from(member.class))
             .map_or_else(|| member.class.to_string(), str::to_owned),
         String::new(),
-        rank.map(|(id, fallback)| messages.said_or(id, &[], fallback).words.text)
-            .unwrap_or_default(),
+        rank_words(raid.rank(member), messages),
     ]
+}
+
+/// A rank's words in the rank column, empty for a member without one.
+pub(crate) fn rank_words(rank: RaidRank, messages: &Messages) -> String {
+    let rank = match rank {
+        RaidRank::Leader => Some(RAID_LEADER),
+        RaidRank::GroupLeader => Some(GROUP_LEADER),
+        RaidRank::Member => None,
+    };
+    rank.map(|(id, fallback)| messages.said_or(id, &[], fallback).words.text)
+        .unwrap_or_default()
 }
 
 /// A list's rows: the members of the player's raid it holds, none outside

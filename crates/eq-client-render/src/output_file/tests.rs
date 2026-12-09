@@ -124,3 +124,89 @@ fn the_spellbook_file_says_each_known_spells_level_for_the_class_in_book_order()
         "255\tMinor Healing\n"
     );
 }
+
+fn member(
+    name: &str,
+    rank: GuildRank,
+    banker: bool,
+    last_on: u32,
+    zone: Option<u16>,
+) -> GuildMember {
+    GuildMember {
+        name: name.into(),
+        level: 12,
+        class: 2,
+        rank,
+        banker,
+        alt: false,
+        last_on,
+        tribute: eq_client_core::guild::GuildTribute {
+            on: false,
+            total: 0,
+            last: 0,
+        },
+        note: String::new(),
+        zone_id: zone,
+    }
+}
+
+#[test]
+fn the_guild_file_writes_each_listed_member_with_the_programs_columns() {
+    let leader = member("Aleader", GuildRank::Leader, false, 0, Some(54));
+    let officer = member("Bofficer", GuildRank::Officer, true, 1_700_000_000, None);
+    let hidden = member(
+        "Chidden",
+        GuildRank::Member,
+        false,
+        1_700_000_000,
+        Some(u16::MAX),
+    );
+    let notes = |name: &str| Notes {
+        public: format!("{name} public"),
+        personal: if name == "Bofficer" {
+            "mine".into()
+        } else {
+            String::new()
+        },
+    };
+    let text = guild_text(
+        &[&leader, &officer, &hidden],
+        &notes,
+        "ANON",
+        &jiff::tz::TimeZone::UTC,
+    );
+    assert_eq!(
+        text,
+        "Aleader\t12\tCleric\tL\t\tThe Greater Faydark\tAleader public\t\n\
+         Bofficer\t12\tCleric\tOB\t11/14/23\t\tBofficer public\tmine\n\
+         Chidden\t12\tCleric\tM\t11/14/23\tANON\tChidden public\t\n"
+    );
+}
+
+#[test]
+fn the_raid_file_writes_the_grouped_members_by_group_then_the_rest_as_group_0() {
+    use eq_client_core::raid::RaidMember;
+    let raider = |name: &str, group: Option<u8>, group_leader: bool| RaidMember {
+        name: name.into(),
+        group,
+        class: 1,
+        level: 50,
+        group_leader,
+    };
+    let raid = Raid {
+        leader: Some("Lead".into()),
+        members: vec![
+            raider("Loose", None, false),
+            raider("Second", Some(1), true),
+            raider("Lead", Some(0), true),
+        ],
+        locked: false,
+    };
+    let rank = |rank: RaidRank| format!("{rank:?}");
+    assert_eq!(
+        raid_text(&raid, &rank),
+        "1\tLead\t50\tWarrior\tLeader\t\n\
+         2\tSecond\t50\tWarrior\tGroupLeader\t\n\
+         0\tLoose\t50\tWarrior\tMember\t\n"
+    );
+}

@@ -15,15 +15,26 @@
 //! - `guildbank` writes only in the Guild Hall with the guild bank window
 //!   open; this client has no guild bank window, so it says eqstr 6284 as
 //!   the program does where either is missing.
-//! - `guild` and `raid` write the rows of the guild and raid windows, whose
-//!   columns are unread. They are logged as a gap and write nothing.
+//! - `guild` (0x50ef1b) writes the guild window's member list, as it shows,
+//!   and says where (eqstr 3188); outside a guild it does nothing. Not
+//!   written: the tribute columns, which the program adds only when the
+//!   guild window's tribute list has something to show. This client has no
+//!   tribute list, and Project 1999 has no tribute.
+//! - `raid` (0x54f8fa) writes the raid window's lists: the members in a raid
+//!   group, then the rest with group 0. Raid notes are blank: this client
+//!   has no raid notes yet.
 //!
 //! Not written: an item's augment rows. The program writes one for each
 //! augment socket its definition has, and this client doesn't keep the
 //! sockets' types or the augments' names. Project 1999 has no augments.
 use super::chat::{ChatState, Said};
 use bevy::prelude::*;
-use eq_client_core::inventory::{Inventory, InventorySlot};
+use eq_client_core::{
+    guild::GuildMember,
+    inventory::{Inventory, InventorySlot},
+    listing::GuildRank,
+    world::{Raid, RaidRank},
+};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +46,15 @@ const USAGE_WORDS: &str =
 /// The line for a guild bank dump outside the Guild Hall (eqstr 6284).
 const GUILD_BANK_ELSEWHERE: u32 = 6284;
 const GUILD_BANK_ELSEWHERE_WORDS: &str = "You can only dump the guild bank from the Guild Hall.";
+/// The line `guild` says before it writes (eqstr 3188).
+const GUILD_WRITTEN: u32 = 3188;
+const GUILD_WRITTEN_WORDS: &str = "Guild data written to file %1";
+/// A member's zone while they are anonymous (eqstr 3122).
+const ANONYMOUS: u32 = 3122;
+const ANONYMOUS_WORDS: &str = "ANONYMOUS";
+/// The zone number the server sends for an anonymous member: -1 in the
+/// list's 16 bits.
+const ANONYMOUS_ZONE: u16 = u16::MAX;
 
 /// What a typed `/outputfile` asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,10 +250,142 @@ pub(crate) fn spellbook_text(
     text
 }
 
+/// What a guild file row says of a member besides what the member list
+/// gives: their public note and the player's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Notes {
+    pub(crate) public: String,
+    pub(crate) personal: String,
+}
+
+/// The guild file's text (0x50ef1b): a line for each member the guild
+/// window lists, in its order, with no heading: name, level, class, rank
+/// (M, O or L, with B after it for a banker), when they were last on as
+/// month/day/year in local time (blank for never), their zone (blank while
+/// offline), then the public and personal notes.
+pub(crate) fn guild_text(
+    members: &[&GuildMember],
+    notes: &dyn Fn(&str) -> Notes,
+    anonymous: &str,
+    time_zone: &jiff::tz::TimeZone,
+) -> String {
+    let mut text = String::new();
+    for member in members {
+        // The program's rank letters (0x792aa4) cover the three ranks; a
+        // rank past them gets none here.
+        let mut rank = match member.rank {
+            GuildRank::Member => "M",
+            GuildRank::Officer => "O",
+            GuildRank::Leader => "L",
+            GuildRank::Other(_) => "",
+        }
+        .to_owned();
+        if member.banker {
+            rank.push('B');
+        }
+        let last_on = (member.last_on != 0)
+            .then(|| jiff::Timestamp::from_second(i64::from(member.last_on)).ok())
+            .flatten()
+            .map(|time| {
+                time.to_zoned(time_zone.clone())
+                    .strftime("%m/%d/%y")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let zone = match member.zone_id {
+            None => String::new(),
+            Some(ANONYMOUS_ZONE) => anonymous.to_owned(),
+            Some(zone) => zone_words(zone),
+        };
+        let class = eq_client_core::classes::class_name(member.class)
+            .map_or_else(|| member.class.to_string(), str::to_owned);
+        let Notes { public, personal } = notes(&member.name);
+        let _ = writeln!(
+            text,
+            "{}\t{}\t{class}\t{rank}\t{last_on}\t{zone}\t{public}\t{personal}",
+            member.name, member.level
+        );
+    }
+    text
+}
+
+/// A zone's name as the guild window's list gives it: its long name
+/// (inferred: the list's zone words are unread), else its short name, else
+/// its number.
+fn zone_words(zone: u16) -> String {
+    eq_client_core::zones::short_name(u32::from(zone)).map_or_else(
+        || zone.to_string(),
+        |short| {
+            eq_client_core::zones::long_name(short)
+                .unwrap_or(short)
+                .to_owned()
+        },
+    )
+}
+
+/// The raid file's text (0x54f8fa): a line for each member in a raid group,
+/// by group, then one for each member in none with group 0, with no
+/// heading: group counted from one, name, level, class, rank (the words
+/// `rank` gives) and raid note, here always blank.
+pub(crate) fn raid_text(raid: &Raid, rank: &dyn Fn(RaidRank) -> String) -> String {
+    let mut text = String::new();
+    for member in raid.grouped().into_iter().chain(raid.ungrouped()) {
+        let group = member.group.map_or(0, |group| u32::from(group) + 1);
+        let class = eq_client_core::classes::class_name(u32::from(member.class))
+            .map_or_else(|| member.class.to_string(), str::to_owned);
+        let _ = writeln!(
+            text,
+            "{group}\t{}\t{}\t{class}\t{}\t",
+            member.name,
+            member.level,
+            rank(raid.rank(member))
+        );
+    }
+    text
+}
+
+/// The local time as the program stamps a default file name:
+/// year, month, day, a dash, then hours, minutes and seconds.
+fn stamp(time_zone: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::now()
+        .to_zoned(time_zone.clone())
+        .strftime("%Y%m%d-%H%M%S")
+        .to_string()
+}
+
 /// The bytes the program's file holds: it opens it in text mode ("w"), so
 /// on Windows each line ends with a carriage return and a line feed.
 fn text_mode(text: &str) -> String {
     text.replace('\n', "\r\n")
+}
+
+/// What the files are written from, besides the world.
+type Sources<'w> = (
+    Option<Res<'w, super::hud::messages::Messages>>,
+    Option<Res<'w, crate::spellbook::SpellNames>>,
+    Option<Res<'w, crate::guild::notes::State>>,
+);
+
+/// The guild file's text for the player's guild, as its window lists it.
+fn guild_file(
+    world: &eq_client_core::world::ClientWorld,
+    messages: Option<&super::hud::messages::Messages>,
+    guild_notes: Option<&crate::guild::notes::State>,
+    time_zone: &jiff::tz::TimeZone,
+) -> String {
+    let show_offline = guild_notes.is_none_or(crate::guild::notes::State::show_offline);
+    let members = crate::guild::roster::listed(world, show_offline);
+    let notes = |name: &str| Notes {
+        public: world.guild_member_note(name).unwrap_or_default().to_owned(),
+        personal: guild_notes
+            .and_then(|notes| notes.personal(name))
+            .unwrap_or_default()
+            .to_owned(),
+    };
+    let anonymous = messages
+        .and_then(|messages| messages.argument_free(ANONYMOUS))
+        .unwrap_or(ANONYMOUS_WORDS);
+    guild_text(&members, &notes, anonymous, time_zone)
 }
 
 /// Writes the file a `/outputfile` asks for, or says the program's line.
@@ -242,10 +394,7 @@ pub(super) fn answers(
     mut chat: ResMut<ChatState>,
     online: Res<super::online::OnlineState>,
     settings: Res<crate::ViewerSettings>,
-    (messages, spells): (
-        Option<Res<super::hud::messages::Messages>>,
-        Option<Res<crate::spellbook::SpellNames>>,
-    ),
+    (messages, spells, guild_notes): Sources<'_>,
 ) {
     let Some(asked) = chat.output_file_asked.take() else {
         return;
@@ -267,6 +416,7 @@ pub(super) fn answers(
     let Some(player) = world.player() else {
         return;
     };
+    let time_zone = jiff::tz::TimeZone::system();
     let text = match dump {
         Dump::Inventory => {
             let inventory = world.inventory();
@@ -289,21 +439,71 @@ pub(super) fn answers(
         Dump::GuildBank => {
             return say(&mut chat, GUILD_BANK_ELSEWHERE, GUILD_BANK_ELSEWHERE_WORDS);
         }
-        Dump::Guild | Dump::Raid => {
-            warn!("gap: /outputfile {dump:?} is not written yet (its columns are unread)");
-            return;
+        Dump::Guild => {
+            // Outside a guild the program does nothing.
+            let Some(guild) = player.listing.guild else {
+                return;
+            };
+            let name = typed.unwrap_or_else(|| {
+                let guild_name = world
+                    .guild_name(guild)
+                    .map_or_else(|| guild.to_string(), str::to_owned);
+                format!("{guild_name}-{}.txt", stamp(&time_zone))
+            });
+            // The program says where before it opens the file, whether or
+            // not the file is then written.
+            let fallback = GUILD_WRITTEN_WORDS.replace("%1", &name);
+            let line = messages.map_or_else(
+                || Said::own(fallback.clone()),
+                |messages| messages.said_or(GUILD_WRITTEN, std::slice::from_ref(&name), &fallback),
+            );
+            chat.history.push(super::chat::system_line(line));
+            let text = guild_file(world, messages, guild_notes.as_deref(), &time_zone);
+            return write(
+                settings.0.eq_directory.as_deref(),
+                Some(&name),
+                String::new(),
+                &text,
+            );
         }
-    };
-    let Some(folder) = settings.0.eq_directory.as_deref() else {
-        return;
+        Dump::Raid => {
+            let text = world.raid().map_or_else(String::new, |raid| {
+                raid_text(raid, &|rank| {
+                    messages.map_or_else(String::new, |messages| {
+                        super::raid::rank_words(rank, messages)
+                    })
+                })
+            });
+            let default = format!("RaidRoster-{}.txt", stamp(&time_zone));
+            return write(
+                settings.0.eq_directory.as_deref(),
+                typed.as_deref(),
+                default,
+                &text,
+            );
+        }
     };
     let default = match dump {
         Dump::Inventory => format!("{}-Inventory.txt", player.name),
         _ => format!("{}-Spellbook.txt", player.name),
     };
-    let path = destination(folder, typed.as_deref(), default);
+    write(
+        settings.0.eq_directory.as_deref(),
+        typed.as_deref(),
+        default,
+        &text,
+    );
+}
+
+/// Writes a file's text where a `/outputfile` puts it: the path typed, or
+/// the default name, in the game's folder when relative.
+fn write(folder: Option<&Path>, typed: Option<&str>, default: String, text: &str) {
+    let Some(folder) = folder else {
+        return;
+    };
+    let path = destination(folder, typed, default);
     // The program says nothing when the file can't be written.
-    if let Err(error) = std::fs::write(&path, text_mode(&text)) {
+    if let Err(error) = std::fs::write(&path, text_mode(text)) {
         warn!("Could not write {}: {error}", path.display());
     }
 }
