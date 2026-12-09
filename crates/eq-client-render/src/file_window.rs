@@ -102,12 +102,16 @@ pub(crate) struct FileWindow {
     answer: Option<Answer>,
     /// The last row clicked, and when.
     last_click: Option<(usize, Instant)>,
+    /// The drives, looked for once each time the window opens: probing a
+    /// lost network drive can take seconds.
+    drives: Option<Vec<PathBuf>>,
 }
 
 impl FileWindow {
     /// Opens the window for `mode`, where it last was.
     pub(crate) fn open(&mut self, mode: Mode) {
         self.mode = Some(mode);
+        self.drives = None;
         self.entry.clear();
         self.focus = true;
         self.answer = None;
@@ -131,7 +135,16 @@ impl FileWindow {
     }
 
     fn refresh(&mut self) {
-        self.items = list(self.folder.as_deref());
+        self.items = match self.folder.as_deref() {
+            Some(folder) => list(folder),
+            None => self
+                .drives
+                .get_or_insert_with(roots)
+                .iter()
+                .map(PathBuf::as_path)
+                .map(drive)
+                .collect(),
+        };
         self.chosen.clear();
         self.last_click = None;
         self.revision += 1;
@@ -245,7 +258,9 @@ impl FileWindow {
             let whole = typed.contains(':') || path.is_absolute();
             match (&self.folder, whole) {
                 (Some(folder), false) => vec![folder.join(typed)],
-                _ => vec![path],
+                (_, true) => vec![path],
+                // At the top a bare name names nothing.
+                (None, false) => return,
             }
         };
         if let [one] = paths.as_slice()
@@ -276,22 +291,20 @@ fn name(path: &Path) -> String {
     )
 }
 
-/// The rows for `folder`: folders, then files, each by name; the drives
-/// at the top.
-fn list(folder: Option<&Path>) -> Vec<Item> {
-    let Some(folder) = folder else {
-        return roots()
-            .into_iter()
-            .map(|path| Item {
-                name: path
-                    .to_string_lossy()
-                    .trim_end_matches(['\\', '/'])
-                    .to_owned(),
-                path,
-                folder: true,
-            })
-            .collect();
-    };
+/// A drive's row.
+fn drive(path: &Path) -> Item {
+    Item {
+        name: path
+            .to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .to_owned(),
+        path: path.to_path_buf(),
+        folder: true,
+    }
+}
+
+/// The rows for `folder`: folders, then files, each by name.
+fn list(folder: &Path) -> Vec<Item> {
     let mut items: Vec<Item> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
