@@ -63,6 +63,37 @@ const INSPECT: ToggleLines = ToggleLines {
         (0x339d, "Right-clicking a player does not inspect them."),
     ],
 };
+/// `/url` with no address (read eq-3b9).
+const URL_USAGE: u32 = 4096;
+/// `/www` with no address.
+const WWW_USAGE: u32 = 4094;
+/// "Opening %1", with the address, before the browser opens it.
+const OPENING: u32 = 4095;
+/// `/shadows`: usage, on, off (0x4660ea).
+const SHADOWS_USAGE: u32 = 7001;
+const SHADOWS_ON: u32 = 7002;
+const SHADOWS_OFF: u32 = 7003;
+/// `/dynamiclights on` and `off` (0x46af9b).
+const DYNAMIC_LIGHTS_ON: u32 = 13268;
+const DYNAMIC_LIGHTS_OFF: u32 = 13269;
+
+/// Opens an address in the system's browser, off the frame thread, as the
+/// program's `ShellExecuteA` "open" does; a failure is only logged, as
+/// the program says nothing of it.
+fn browse(address: String) {
+    use bevy::tasks::{IoTaskPool, TaskPool};
+    #[cfg(not(test))]
+    IoTaskPool::get_or_init(TaskPool::new)
+        .spawn(async move {
+            if let Err(error) = webbrowser::open(&address) {
+                warn!(%error, address, "Could not open the address");
+            }
+        })
+        .detach();
+    #[cfg(test)]
+    let _ = (address, IoTaskPool::get_or_init(TaskPool::new));
+}
+
 /// The chat colour of `/toggleinspect`'s lines (0x498436).
 const INSPECT_COLOUR: u32 = 0x111;
 /// The colour kinds the help pages list, 10 a page (1 to 69).
@@ -90,6 +121,27 @@ pub(crate) enum LocalSetting {
     /// `/toggleinspect`, with "on" (true), "off" (false), or none for any
     /// other word or no word (0x469f00, read R49-16).
     InspectOthers(Option<bool>),
+    /// `/url <address>` or `/www <address>`: opens the address in the
+    /// system's browser (read eq-3b9, 0x42e25e and 0x42e2e7).
+    Browse {
+        /// `/www`, which puts `http://` before the address.
+        www: bool,
+        /// The rest of the line, or none.
+        address: Option<String>,
+    },
+    /// `/fullscreen on`, `off` or `toggle`; none for any other word, which
+    /// does nothing (0x42e08d).
+    Fullscreen(Option<crate::window_mode::Wanted>),
+    /// `/shadows on` or `off`; none for any other word or none, which says
+    /// the usage line (0x4660ea).
+    Shadows(Option<bool>),
+    /// `/dynamiclights on` or `off`; none for any other word, which does
+    /// nothing (0x46af9b).
+    DynamicLights(Option<bool>),
+    /// `/reverb`, which the program returns from at once (0x469dd7), and
+    /// `/indicator`, whose output is unread and which says nothing
+    /// (0x4c9051).
+    Quiet,
 }
 
 /// What a `/usercolor` asks.
@@ -104,6 +156,18 @@ pub(crate) enum UserColor {
     Help(u8),
     /// The words failed a range check, or named no kind.
     Usage,
+}
+
+/// "on" (true) or "off" (false) in any case; none for any other word.
+fn on_or_off(word: Option<&str>) -> Option<bool> {
+    let word = word?;
+    if word.eq_ignore_ascii_case("on") {
+        Some(true)
+    } else if word.eq_ignore_ascii_case("off") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// The "off" word the program compares with (its string 0x3292).
@@ -153,6 +217,28 @@ impl LocalSetting {
                     None
                 }
             })),
+            "url" | "www" => Self::Browse {
+                www: name == "www",
+                address: input
+                    .split_once(char::is_whitespace)
+                    .map(|(_, rest)| rest.trim())
+                    .filter(|rest| !rest.is_empty())
+                    .map(str::to_owned),
+            },
+            "fullscreen" => Self::Fullscreen(first.and_then(|word| {
+                use crate::window_mode::Wanted;
+                [
+                    ("on", Wanted::On),
+                    ("off", Wanted::Off),
+                    ("toggle", Wanted::Toggle),
+                ]
+                .into_iter()
+                .find(|(name, _)| word.eq_ignore_ascii_case(name))
+                .map(|(_, wanted)| wanted)
+            })),
+            "shadows" => Self::Shadows(on_or_off(first)),
+            "dynamiclights" => Self::DynamicLights(on_or_off(first)),
+            "reverb" | "indicator" => Self::Quiet,
             "usercolor" => {
                 let rest: Vec<&str> = std::iter::once(first).flatten().chain(words).collect();
                 Self::UserColor(user_color(&rest))
@@ -337,6 +423,53 @@ fn toggle_lines(
     said_lines
 }
 
+/// What `/url` or `/www` says, opening the address where one was typed:
+/// `/www` puts "http://" before it.
+fn browse_line(
+    www: bool,
+    address: Option<String>,
+    said: &dyn Fn(u32, &[String], &str) -> crate::chat::Said,
+) -> crate::chat::Said {
+    let Some(address) = address else {
+        return if www {
+            said(WWW_USAGE, &[], "Usage: /www <address>")
+        } else {
+            said(URL_USAGE, &[], "Usage: /url <address>")
+        };
+    };
+    let address = if www {
+        format!("http://{address}")
+    } else {
+        address
+    };
+    let line = said(
+        OPENING,
+        std::slice::from_ref(&address),
+        &format!("Opening {address}"),
+    );
+    browse(address);
+    line
+}
+
+/// Sets `/shadows` or `/dynamiclights` (`toggle`) as typed, and gives the
+/// line it says: its usage line for `/shadows` with no word.
+fn scene_line(
+    options: &mut eq_client_core::options::Options,
+    toggle: Toggle,
+    word: Option<bool>,
+) -> (u32, &'static str) {
+    if let Some(on) = word {
+        options.set(toggle, on);
+    }
+    match (toggle, word) {
+        (Toggle::SceneShadows, Some(true)) => (SHADOWS_ON, "Shadows are on."),
+        (Toggle::SceneShadows, Some(false)) => (SHADOWS_OFF, "Shadows are off."),
+        (Toggle::SceneShadows, None) => (SHADOWS_USAGE, "Usage: /shadows <on|off>"),
+        (_, Some(true)) => (DYNAMIC_LIGHTS_ON, "Dynamic lights are on."),
+        (_, _) => (DYNAMIC_LIGHTS_OFF, "Dynamic lights are off."),
+    }
+}
+
 /// Runs a typed local-settings command and says its lines.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn apply(
@@ -345,6 +478,7 @@ pub(crate) fn apply(
     mut options: ResMut<crate::options::OptionsState>,
     mut density: ResMut<ParticleDensity>,
     look: Option<Res<crate::chat::ChatLook>>,
+    fullscreen: Option<ResMut<crate::window_mode::Asked>>,
 ) {
     let Some((setting, tab)) = chat.local_setting.take() else {
         return;
@@ -413,6 +547,26 @@ pub(crate) fn apply(
         LocalSetting::UserColor(asked) => {
             user_color_lines(asked, &mut options, look.as_deref(), &mut lines);
         }
+        LocalSetting::Browse { www, address } => {
+            lines.push(browse_line(www, address, &|id, arguments, fallback| {
+                said(id, arguments, fallback)
+            }));
+        }
+        LocalSetting::Fullscreen(wanted) => {
+            if let (Some(wanted), Some(mut asked)) = (wanted, fullscreen) {
+                asked.0 = Some(wanted);
+            }
+        }
+        LocalSetting::Shadows(word) => {
+            let (id, fallback) = scene_line(&mut options.options, Toggle::SceneShadows, word);
+            lines.push(said(id, &[], fallback));
+        }
+        LocalSetting::DynamicLights(Some(on)) => {
+            let (id, fallback) =
+                scene_line(&mut options.options, Toggle::AdvancedLighting, Some(on));
+            lines.push(said(id, &[], fallback));
+        }
+        LocalSetting::DynamicLights(None) | LocalSetting::Quiet => {}
         LocalSetting::InspectOthers(word) => lines.extend(toggle_lines(
             &mut options.options,
             Toggle::InspectOthers,

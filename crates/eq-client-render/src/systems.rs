@@ -100,6 +100,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<skinned::color_picker::HexEdit>()
         .init_resource::<keys::presses::Presses>()
         .init_resource::<crate::window_mode::Windowed>()
+        .init_resource::<crate::window_mode::Asked>()
         .init_resource::<character_create::Editor>()
         .init_resource::<confirm::Asked>()
         .init_resource::<login::FrontEnd>()

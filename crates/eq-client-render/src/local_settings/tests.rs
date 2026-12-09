@@ -395,3 +395,66 @@ fn titanium_defaults_fill_untouched_components_in_a_partial_usercolor_command() 
     assert_eq!(run(&mut app, "/usercolor 35 reset"), NO_LINES);
     assert_eq!(options(&app).user_colors[35], None);
 }
+
+#[test]
+fn url_www_fullscreen_shadows_and_dynamic_lights_read_their_words() {
+    use crate::window_mode::Wanted;
+    assert_eq!(
+        typed("/url"),
+        LocalSetting::Browse {
+            www: false,
+            address: None
+        }
+    );
+    assert_eq!(
+        typed("/www  example.com/page "),
+        LocalSetting::Browse {
+            www: true,
+            address: Some("example.com/page".into())
+        }
+    );
+    assert_eq!(
+        typed("/fullscreen ON"),
+        LocalSetting::Fullscreen(Some(Wanted::On))
+    );
+    assert_eq!(
+        typed("/fullscreen toggle"),
+        LocalSetting::Fullscreen(Some(Wanted::Toggle))
+    );
+    assert_eq!(typed("/fullscreen maybe"), LocalSetting::Fullscreen(None));
+    assert_eq!(
+        typed("/shadows off clip"),
+        LocalSetting::Shadows(Some(false))
+    );
+    assert_eq!(typed("/shadows"), LocalSetting::Shadows(None));
+    assert_eq!(
+        typed("/dynamiclights on"),
+        LocalSetting::DynamicLights(Some(true))
+    );
+    assert_eq!(typed("/reverb on"), LocalSetting::Quiet);
+    assert_eq!(typed("/indicator off"), LocalSetting::Quiet);
+
+    let mut app = app();
+    app.init_resource::<crate::window_mode::Asked>();
+    assert_eq!(run(&mut app, "/url"), ["Usage: /url <address>"]);
+    assert_eq!(run(&mut app, "/www"), ["Usage: /www <address>"]);
+    assert_eq!(
+        run(&mut app, "/www example.com"),
+        ["Opening http://example.com"]
+    );
+    assert_eq!(run(&mut app, "/fullscreen off"), Vec::<String>::new());
+    assert_eq!(
+        app.world().resource::<crate::window_mode::Asked>().0,
+        Some(Wanted::Off)
+    );
+    assert_eq!(run(&mut app, "/shadows"), ["Usage: /shadows <on|off>"]);
+    assert_eq!(run(&mut app, "/shadows on"), ["Shadows are on."]);
+    assert!(options(&app).get(Toggle::SceneShadows));
+    assert_eq!(
+        run(&mut app, "/dynamiclights off"),
+        ["Dynamic lights are off."]
+    );
+    assert!(!options(&app).get(Toggle::AdvancedLighting));
+    assert_eq!(run(&mut app, "/dynamiclights"), Vec::<String>::new());
+    assert_eq!(run(&mut app, "/reverb"), Vec::<String>::new());
+}

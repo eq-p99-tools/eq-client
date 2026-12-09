@@ -98,7 +98,10 @@ fn row(world: &ClientWorld, member: &GuildMember) -> Row {
     ]
 }
 
-fn rows(world: &ClientWorld, show_offline: bool) -> Vec<Row> {
+/// The members the list shows, by name: none outside a guild, and the
+/// offline ones only while Show Offline is on. `/outputfile guild` writes
+/// these, in this order.
+pub(crate) fn listed(world: &ClientWorld, show_offline: bool) -> Vec<&GuildMember> {
     if !world.connected()
         || world
             .player()
@@ -114,9 +117,13 @@ fn rows(world: &ClientWorld, show_offline: bool) -> Vec<Row> {
             .cmp(&right.name.to_ascii_lowercase())
             .then(left.name.cmp(&right.name))
     });
+    members.retain(|member| show_offline || member.zone_id.is_some());
     members
+}
+
+fn rows(world: &ClientWorld, show_offline: bool) -> Vec<Row> {
+    listed(world, show_offline)
         .into_iter()
-        .filter(|member| show_offline || member.zone_id.is_some())
         .map(|member| row(world, member))
         .collect()
 }

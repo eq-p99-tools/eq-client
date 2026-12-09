@@ -19,12 +19,25 @@ pub(crate) struct Windowed(Option<Placement>);
 #[derive(Component)]
 pub(crate) struct SetFullscreen(pub(crate) bool);
 
+/// What a typed `/fullscreen` asked for, until the window takes it.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Asked(pub(crate) Option<Wanted>);
+
+/// `/fullscreen on`, `off` or `toggle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    On,
+    Off,
+    Toggle,
+}
+
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters.
 pub(crate) fn buttons(
     clicks: crate::clicks::Clicks<SetFullscreen>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     mut windowed: ResMut<Windowed>,
     mut buttons: Query<(&SetFullscreen, &mut Node)>,
+    mut asked: ResMut<Asked>,
 ) {
     let Ok(mut window) = windows.single_mut() else {
         return;
@@ -33,6 +46,19 @@ pub(crate) fn buttons(
         && choice.0 == (window.mode == WindowMode::Windowed)
     {
         windowed.toggle(&mut window);
+    }
+    // `/fullscreen` changes the mode only where it differs, as the
+    // program does (0x42e08d).
+    if let Some(wanted) = asked.0.take() {
+        let windowed_now = window.mode == WindowMode::Windowed;
+        let change = match wanted {
+            Wanted::On => windowed_now,
+            Wanted::Off => !windowed_now,
+            Wanted::Toggle => true,
+        };
+        if change {
+            windowed.toggle(&mut window);
+        }
     }
     for (choice, mut node) in &mut buttons {
         node.display = if choice.0 == (window.mode == WindowMode::Windowed) {
@@ -130,6 +156,7 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<Key>>()
             .init_resource::<Windowed>()
+            .init_resource::<Asked>()
             .add_message::<KeyboardInput>()
             .add_systems(PreUpdate, crate::keys::presses::capture)
             .add_systems(Update, input);
