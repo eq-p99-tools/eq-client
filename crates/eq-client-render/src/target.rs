@@ -378,7 +378,9 @@ pub(super) fn input(
         }
     } else if let Some(id) = assisted {
         proposal = Some(Some(id));
-    } else if *escape == super::escape::Escape::Target || keys.pressed(Act::ClearTarget) {
+    } else if (*escape == super::escape::Escape::Target && !keys.safe_locked())
+        || keys.pressed(Act::ClearTarget)
+    {
         // Titanium's key 200 says its line only when it drops a target
         // (0x4619cd); the other generations' are unread.
         let says_cleared = match scene.client() {

@@ -149,6 +149,12 @@ impl ReportLine {
         }
     }
 
+    /// The installed line's id.
+    #[cfg(test)]
+    pub(crate) const fn id(&self) -> u32 {
+        self.id
+    }
+
     /// The line as the chat says it.
     pub(crate) fn said(&self, messages: Option<&Messages>) -> Said {
         messages

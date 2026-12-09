@@ -272,6 +272,8 @@ pub(super) struct ChatState {
     /// The report window a typed command asked to open, for
     /// [`super::report_windows::open`].
     pub(crate) report_window: Option<super::report_windows::Report>,
+    /// A `/safelock` password, while set ([`super::safe_lock`]).
+    pub(crate) safe_lock: Option<super::safe_lock::Lock>,
     /// A `/loc` or `/time`, waiting to be answered.
     pub asked: Option<super::whereabouts::Asked>,
     /// A `/yell` or `/stopcast` waiting for its line and send.
@@ -766,6 +768,7 @@ impl ChatState {
             shield_words,
             report_echo,
             report_window,
+            safe_lock,
             // Cleared elsewhere: the link scope, the message of the day and
             // recall by `end_session`, the social inbox at every reset, and
             // the departure by `login::depart`.
@@ -836,6 +839,8 @@ impl ChatState {
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
+        // The lock is the zone entry's, and so the session's.
+        *safe_lock = None;
     }
 
     /// Links can follow a known profile through zoning on the same connection.
@@ -2398,6 +2403,19 @@ fn submit_line(
         say_unknown(line, online.world(), state);
         return Ok(());
     };
+    let admission = online.world().session_id();
+    if let Some(password) = super::safe_lock::typed(&command) {
+        super::safe_lock::run(password, state, admission);
+        return Ok(());
+    }
+    // A `;` line and a bare `/quit` or `/exit` wait for the lock to go.
+    if super::safe_lock::locked(state, admission)
+        && (command.trim_start().starts_with(';')
+            || matches!(departure_request(&command), Some(Ok(_))))
+    {
+        state.report_lines.push(super::safe_lock::LOCKED);
+        return Ok(());
+    }
     if let Some(result) = super::combat::request(&command, state, online.world(), outbox) {
         return result.map_err(Unsent::Mistake);
     }
