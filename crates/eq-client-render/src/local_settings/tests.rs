@@ -120,6 +120,7 @@ fn app() -> App {
     app.init_resource::<ChatState>()
         .insert_resource(OptionsState::default())
         .init_resource::<ParticleDensity>()
+        .init_resource::<ReportedSettings>()
         .add_systems(Update, apply);
     app
 }
@@ -142,6 +143,11 @@ fn the_seven_are_reached_only_as_the_command_table_resolves_them() {
         "mousespeed",
         "chatfontsize",
         "usercolor",
+        "showgrass",
+        "reversesound",
+        "invwinlabels",
+        "mixahead",
+        "dopropertinting",
     ] {
         assert_eq!(
             crate::commands::resolve(name),
@@ -482,4 +488,117 @@ fn printed_lines_split_at_escaped_and_real_line_ends_as_the_program_prints() {
     let lines = printed_lines(&long);
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].len(), PRINTED_LINE);
+}
+
+#[test]
+fn grass_sound_labels_mix_ahead_and_tinting_say_their_lines_and_keep_the_run_s_value() {
+    assert_eq!(typed("/showgrass ON"), LocalSetting::ShowGrass(Some(true)));
+    assert_eq!(typed("/showgrass maybe"), LocalSetting::ShowGrass(None));
+    assert_eq!(
+        typed("/reversesound Reverse"),
+        LocalSetting::ReverseSound(Some(Reverse::Reversed))
+    );
+    assert_eq!(
+        typed("/reversesound x"),
+        LocalSetting::ReverseSound(Some(Reverse::Other))
+    );
+    assert_eq!(typed("/reversesound"), LocalSetting::ReverseSound(None));
+    assert_eq!(typed("/mixahead 0"), LocalSetting::MixAhead(None));
+    assert_eq!(typed("/mixahead 100"), LocalSetting::MixAhead(Some(100)));
+    assert_eq!(typed("/mixahead 101"), LocalSetting::MixAhead(None));
+
+    let mut app = app();
+    // No installation: grass on, sound normal, labels on, mix-ahead 8,
+    // tinting on.
+    assert_eq!(
+        run(&mut app, "/showgrass"),
+        ["Usage: /showgrass <on|off>", "Grass is on."]
+    );
+    assert_eq!(run(&mut app, "/showgrass on"), ["Grass is already on."]);
+    assert_eq!(run(&mut app, "/showgrass off"), ["Grass is off."]);
+    assert_eq!(run(&mut app, "/showgrass off"), ["Grass is already off."]);
+    assert_eq!(
+        run(&mut app, "/showgrass on"),
+        ["Grass is on.", "Grass shows only where a zone has it."]
+    );
+
+    assert_eq!(
+        run(&mut app, "/reversesound"),
+        [
+            "Usage: /reversesound <normal|reverse>",
+            "Swaps the left and right speakers."
+        ]
+    );
+    assert_eq!(
+        run(&mut app, "/reversesound reverse"),
+        ["Left and right sound are reversed."]
+    );
+    assert_eq!(
+        run(&mut app, "/reversesound what"),
+        ["Left and right sound are reversed."]
+    );
+    assert_eq!(
+        run(&mut app, "/reversesound normal"),
+        ["Left and right sound are normal."]
+    );
+
+    assert_eq!(
+        run(&mut app, "/invwinlabels"),
+        ["Inventory Window Labels *OFF*"]
+    );
+    assert_eq!(
+        run(&mut app, "/invwinlabels on"),
+        ["Inventory Window Labels *ON*"]
+    );
+    assert_eq!(
+        run(&mut app, "/invwinlabels on"),
+        ["Inventory Window Labels *ON*"]
+    );
+
+    assert_eq!(
+        run(&mut app, "/mixahead"),
+        [
+            "Usage: /mixahead <1-100> (default 8)",
+            "Sound mix ahead is 8."
+        ]
+    );
+    assert_eq!(run(&mut app, "/mixahead 20"), ["Sound mix ahead is 20."]);
+
+    assert_eq!(
+        run(&mut app, "/dopropertinting"),
+        [
+            "Usage: /dopropertinting <on|off>",
+            "Sets how armor tints are drawn."
+        ]
+    );
+    assert_eq!(
+        run(&mut app, "/dopropertinting off"),
+        ["Proper tinting is off."]
+    );
+    assert_eq!(
+        run(&mut app, "/dopropertinting on"),
+        ["Proper tinting is on."]
+    );
+}
+
+#[test]
+fn the_reported_settings_start_as_the_ini_says() {
+    let official = eq_client_assets::ui::OfficialOptions {
+        show_grass: Some(false),
+        reverse_sound: Some(true),
+        inventory_labels: Some(false),
+        sound_mix_ahead: Some(30),
+        proper_tinting: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(
+        Reported::from_ini(&official),
+        Reported {
+            grass: false,
+            reversed: true,
+            inventory_labels: false,
+            mix_ahead: 30,
+            proper_tinting: false,
+        }
+    );
 }

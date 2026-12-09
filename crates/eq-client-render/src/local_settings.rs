@@ -76,6 +76,38 @@ const SHADOWS_OFF: u32 = 7003;
 /// `/dynamiclights on` and `off` (0x46af9b).
 const DYNAMIC_LIGHTS_ON: u32 = 13268;
 const DYNAMIC_LIGHTS_OFF: u32 = 13269;
+/// The chat colour of the lines below (read g18-g16-leftovers).
+const SETTING_COLOUR: u32 = 0x111;
+/// `/showgrass` (0x469622): on, and the line after it; already on; off;
+/// already off; usage, followed by the on or off line.
+const GRASS_ON: [(u32, &str); 2] = [
+    (13179, "Grass is on."),
+    (13180, "Grass shows only where a zone has it."),
+];
+const GRASS_ALREADY_ON: (u32, &str) = (13181, "Grass is already on.");
+const GRASS_OFF: (u32, &str) = (13182, "Grass is off.");
+const GRASS_ALREADY_OFF: (u32, &str) = (13183, "Grass is already off.");
+const GRASS_USAGE: (u32, &str) = (13184, "Usage: /showgrass <on|off>");
+/// `/reversesound` (0x46a0a7): two usage lines, then the reversed and
+/// normal lines.
+const REVERSE_USAGE: [(u32, &str); 2] = [
+    (13214, "Usage: /reversesound <normal|reverse>"),
+    (13215, "Swaps the left and right speakers."),
+];
+const SOUND_REVERSED: (u32, &str) = (13217, "Left and right sound are reversed.");
+const SOUND_NORMAL: (u32, &str) = (13218, "Left and right sound are normal.");
+/// `/mixahead` (0x471a4c): usage, and the value now (%1).
+const MIX_AHEAD_USAGE: (u32, &str) = (7528, "Usage: /mixahead <1-100> (default 8)");
+const MIX_AHEAD_NOW: u32 = 7529;
+/// The program's mix-ahead where the ini names none.
+const MIX_AHEAD_DEFAULT: u8 = 8;
+/// `/dopropertinting` (0x46c857): two usage lines; on; off.
+const TINTING_USAGE: [(u32, &str); 2] = [
+    (6771, "Usage: /dopropertinting <on|off>"),
+    (6772, "Sets how armor tints are drawn."),
+];
+const TINTING_ON: (u32, &str) = (6773, "Proper tinting is on.");
+const TINTING_OFF: (u32, &str) = (6774, "Proper tinting is off.");
 
 /// Opens an address in the system's browser, off the frame thread, as the
 /// program's `ShellExecuteA` "open" does; a failure is only logged, as
@@ -155,11 +187,79 @@ pub(crate) enum LocalSetting {
     /// `/dynamiclights on` or `off`; none for any other word, which does
     /// nothing (0x46af9b).
     DynamicLights(Option<bool>),
+    /// `/showgrass on` or `off`; none for any other word or none.
+    ShowGrass(Option<bool>),
+    /// `/reversesound`: none for no word, else whether the word was
+    /// `reverse` (true) or `normal` (false); any other word is `Other`.
+    ReverseSound(Option<Reverse>),
+    /// `/invwinlabels`: `on` or `off`, or none for any other word or none,
+    /// which flips it.
+    InventoryLabels(Option<bool>),
+    /// `/mixahead`: 1 to 100, or none for anything else.
+    MixAhead(Option<u8>),
+    /// `/dopropertinting on` or `off`; none for any other word or none.
+    ProperTinting(Option<bool>),
     /// `/reverb`, which the program returns from at once (0x469dd7), and
     /// `/indicator`, whose output is unread and which says nothing
     /// (0x4c9051).
     Quiet,
 }
+
+/// A `/reversesound` word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reverse {
+    Normal,
+    Reversed,
+    /// Any other word, which says where it stands.
+    Other,
+}
+
+/// Settings the program keeps and reports but this client has nothing to
+/// apply to, as the program has nothing for two of them
+/// (`/reversesound` and `/invwinlabels` are only saved and reported, read
+/// g18-g16-leftovers): `/showgrass` (no Project 1999 zone has grass),
+/// `/mixahead` (this client's sound has no mix-ahead) and
+/// `/dopropertinting`. They start as `eqclient.ini` says and change for
+/// this run only; this client never writes `eqclient.ini`. The starting
+/// values where the ini names none are inferred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four separate on/off settings, as the program keeps them"
+)]
+pub(crate) struct Reported {
+    pub(crate) grass: bool,
+    pub(crate) reversed: bool,
+    pub(crate) inventory_labels: bool,
+    pub(crate) mix_ahead: u8,
+    pub(crate) proper_tinting: bool,
+}
+
+impl Reported {
+    /// As the installation's `eqclient.ini` has them.
+    fn installed(settings: Option<&crate::ViewerSettings>) -> Self {
+        Self::from_ini(
+            &settings
+                .and_then(|settings| settings.0.official_settings())
+                .map(|official| official.options())
+                .unwrap_or_default(),
+        )
+    }
+
+    fn from_ini(official: &eq_client_assets::ui::OfficialOptions) -> Self {
+        Self {
+            grass: official.show_grass.unwrap_or(true),
+            reversed: official.reverse_sound.unwrap_or(false),
+            inventory_labels: official.inventory_labels.unwrap_or(true),
+            mix_ahead: official.sound_mix_ahead.unwrap_or(MIX_AHEAD_DEFAULT),
+            proper_tinting: official.proper_tinting.unwrap_or(true),
+        }
+    }
+}
+
+/// [`Reported`], read from the ini at its first use.
+#[derive(Resource, Default)]
+pub(crate) struct ReportedSettings(Option<Reported>);
 
 /// What a `/usercolor` asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +355,23 @@ impl LocalSetting {
             })),
             "shadows" => Self::Shadows(on_or_off(first)),
             "dynamiclights" => Self::DynamicLights(on_or_off(first)),
+            "showgrass" => Self::ShowGrass(on_or_off(first)),
+            "reversesound" => Self::ReverseSound(first.map(|word| {
+                if word.eq_ignore_ascii_case("reverse") {
+                    Reverse::Reversed
+                } else if word.eq_ignore_ascii_case("normal") {
+                    Reverse::Normal
+                } else {
+                    Reverse::Other
+                }
+            })),
+            "invwinlabels" => Self::InventoryLabels(on_or_off(first)),
+            "mixahead" => Self::MixAhead(
+                first
+                    .and_then(|word| word.parse::<u8>().ok())
+                    .filter(|ahead| (1..=100).contains(ahead)),
+            ),
+            "dopropertinting" => Self::ProperTinting(on_or_off(first)),
             "reverb" | "indicator" => Self::Quiet,
             "usercolor" => {
                 let rest: Vec<&str> = std::iter::once(first).flatten().chain(words).collect();
@@ -539,6 +656,128 @@ fn scene_line(
     }
 }
 
+/// Applies a command [`Reported`] keeps and gives the lines it says, each
+/// a line id with this client's words, and for `/mixahead` its value.
+fn reported_lines(
+    setting: &LocalSetting,
+    now: &mut Reported,
+) -> Vec<(u32, String, Option<String>)> {
+    let line = |(id, words): (u32, &str)| (id, words.to_owned(), None);
+    let mut lines = Vec::new();
+    match *setting {
+        LocalSetting::ShowGrass(Some(true)) if now.grass => lines.push(line(GRASS_ALREADY_ON)),
+        LocalSetting::ShowGrass(Some(true)) => {
+            now.grass = true;
+            lines.extend(GRASS_ON.map(line));
+        }
+        LocalSetting::ShowGrass(Some(false)) if !now.grass => {
+            lines.push(line(GRASS_ALREADY_OFF));
+        }
+        LocalSetting::ShowGrass(Some(false)) => {
+            now.grass = false;
+            lines.push(line(GRASS_OFF));
+        }
+        LocalSetting::ShowGrass(None) => {
+            lines.push(line(GRASS_USAGE));
+            lines.push(line(if now.grass { GRASS_ON[0] } else { GRASS_OFF }));
+        }
+        LocalSetting::ReverseSound(None) => lines.extend(REVERSE_USAGE.map(line)),
+        LocalSetting::ReverseSound(Some(word)) => {
+            match word {
+                Reverse::Normal => now.reversed = false,
+                Reverse::Reversed => now.reversed = true,
+                Reverse::Other => {}
+            }
+            lines.push(line(if now.reversed {
+                SOUND_REVERSED
+            } else {
+                SOUND_NORMAL
+            }));
+        }
+        LocalSetting::InventoryLabels(word) => {
+            now.inventory_labels = word.unwrap_or(!now.inventory_labels);
+            // The program's own words, in English (0x46b105).
+            let words = if now.inventory_labels {
+                "Inventory Window Labels *ON*"
+            } else {
+                "Inventory Window Labels *OFF*"
+            };
+            lines.push((0, words.to_owned(), None));
+        }
+        LocalSetting::MixAhead(ahead) => {
+            if let Some(ahead) = ahead {
+                now.mix_ahead = ahead;
+            } else {
+                lines.push(line(MIX_AHEAD_USAGE));
+            }
+            let value = now.mix_ahead.to_string();
+            lines.push((
+                MIX_AHEAD_NOW,
+                format!("Sound mix ahead is {value}."),
+                Some(value),
+            ));
+        }
+        LocalSetting::ProperTinting(Some(on)) => {
+            now.proper_tinting = on;
+            lines.push(line(if on { TINTING_ON } else { TINTING_OFF }));
+        }
+        LocalSetting::ProperTinting(None) => lines.extend(TINTING_USAGE.map(line)),
+        _ => {}
+    }
+    lines
+}
+
+/// [`reported_lines`] as said, in the installation's words where it has
+/// them.
+fn reported_said(
+    setting: &LocalSetting,
+    now: &mut Reported,
+    said: &dyn Fn(u32, &[String], &str) -> crate::chat::Said,
+) -> Vec<crate::chat::Said> {
+    reported_lines(setting, now)
+        .into_iter()
+        .map(|(id, words, value)| {
+            let line = if id == 0 {
+                crate::chat::Said::own(words)
+            } else {
+                said(id, value.as_slice(), &words)
+            };
+            line.typed(SETTING_COLOUR)
+        })
+        .collect()
+}
+
+/// Sets `/mousespeed` where a number was typed, else says its usage lines;
+/// either way it ends with the speed now.
+fn mouse_speed_lines(
+    options: &mut eq_client_core::options::Options,
+    speed: Option<f64>,
+    said: &dyn Fn(u32, &[String], &str) -> crate::chat::Said,
+) -> Vec<crate::chat::Said> {
+    let mut lines = Vec::new();
+    if let Some(speed) = speed {
+        options.mouse_pointer_speed = Some(speed);
+    } else {
+        lines.push(said(
+            MOUSE_SPEED_USAGE[0],
+            &[],
+            "Usage: /mousespeed <number>",
+        ));
+        lines.push(said(
+            MOUSE_SPEED_USAGE[1],
+            &[],
+            "Sets the mouse pointer's speed.",
+        ));
+    }
+    let now = options.mouse_pointer_speed.unwrap_or(0.0).to_string();
+    lines.push(said(
+        MOUSE_SPEED_NOW,
+        std::slice::from_ref(&now),
+        &format!("The mouse pointer speed is {now}. This client leaves the pointer to the system."),
+    ));
+    lines
+}
+
 /// Runs a typed local-settings command and says its lines.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn apply(
@@ -548,6 +787,7 @@ pub(crate) fn apply(
     mut density: ResMut<ParticleDensity>,
     look: Option<Res<crate::chat::ChatLook>>,
     fullscreen: Option<ResMut<crate::window_mode::Asked>>,
+    (mut reported, settings): (ResMut<ReportedSettings>, Option<Res<crate::ViewerSettings>>),
 ) {
     let Some((setting, tab)) = chat.local_setting.take() else {
         return;
@@ -584,30 +824,7 @@ pub(crate) fn apply(
             lines.push(own(format!("Particle density is now {typed}.")));
         }
         LocalSetting::MouseSpeed(speed) => {
-            if let Some(speed) = speed {
-                options.options.mouse_pointer_speed = Some(speed);
-            } else {
-                lines.push(said(
-                    MOUSE_SPEED_USAGE[0],
-                    &[],
-                    "Usage: /mousespeed <number>",
-                ));
-                lines.push(said(
-                    MOUSE_SPEED_USAGE[1],
-                    &[],
-                    "Sets the mouse pointer's speed.",
-                ));
-            }
-            let now = options
-                .options
-                .mouse_pointer_speed
-                .unwrap_or(0.0)
-                .to_string();
-            lines.push(said(
-                MOUSE_SPEED_NOW,
-                std::slice::from_ref(&now),
-                &format!("The mouse pointer speed is {now}. This client leaves the pointer to the system."),
-            ));
+            lines.extend(mouse_speed_lines(&mut options.options, speed, &said));
         }
         LocalSetting::ChatFontSize(Some(size)) => options.options.chat_font_size = Some(size),
         LocalSetting::ChatFontSize(None) => {
@@ -636,6 +853,16 @@ pub(crate) fn apply(
             lines.push(said(id, &[], fallback));
         }
         LocalSetting::DynamicLights(None) | LocalSetting::Quiet => {}
+        LocalSetting::ShowGrass(_)
+        | LocalSetting::ReverseSound(_)
+        | LocalSetting::InventoryLabels(_)
+        | LocalSetting::MixAhead(_)
+        | LocalSetting::ProperTinting(_) => {
+            let now = reported
+                .0
+                .get_or_insert_with(|| Reported::installed(settings.as_deref()));
+            lines.extend(reported_said(&setting, now, &said));
+        }
         LocalSetting::InspectOthers(word) => lines.extend(toggle_lines(
             &mut options.options,
             Toggle::InspectOthers,
@@ -687,6 +914,7 @@ fn user_color_lines(
 /// Registers the commands' system.
 pub(super) fn register(app: &mut App) {
     app.init_resource::<ParticleDensity>()
+        .init_resource::<ReportedSettings>()
         .add_systems(Update, apply.in_set(super::Stage::Present));
 }
 
