@@ -132,6 +132,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::ColorPicker => "EQUI_ColorPickerWnd.xml",
         WindowId::Alarm => "EQUI_AlarmWnd.xml",
         WindowId::Story => "EQUI_StoryWnd.xml",
+        WindowId::Help => "EQUI_TicketWindow.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1443,6 +1444,7 @@ fn behave(
         Does::MapLabel(control) => drawn.insert((Button, control, skin())),
         Does::Alarm(control) => drawn.insert((Button, control, skin())),
         Does::Story => drawn.insert((Button, crate::story::AutomaticButton, skin())),
+        Does::Help(control) => drawn.insert((Button, control, skin())),
         Does::PicksColor(control) => {
             if let crate::map::PickerControl::Preset(_) = control {
                 let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
@@ -1734,6 +1736,7 @@ fn caption(
         | Does::PicksColor(_)
         | Does::Alarm(_)
         | Does::Story
+        | Does::Help(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)

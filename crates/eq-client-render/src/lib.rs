@@ -113,6 +113,7 @@ mod purchases;
 mod real_clock;
 pub use options::initial_player_trade;
 mod button_trace;
+mod help;
 mod outbox;
 mod outfit;
 mod paperdoll;

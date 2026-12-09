@@ -385,6 +385,9 @@ fn fill_words(
         (WindowId::EditLabel, Some("ELW_LabelTextEditbox")) => {
             words.insert(crate::map::LabelWords);
         }
+        (WindowId::Help, Some("HPDisplay")) => {
+            words.insert(crate::help::Page);
+        }
         (WindowId::Story, Some("Display")) => {
             words.insert(crate::story::Display);
         }

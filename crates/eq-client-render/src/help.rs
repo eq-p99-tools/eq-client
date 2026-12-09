@@ -1,0 +1,412 @@
+//! The Help window's Quick Help page, as the Titanium program shows it
+//! (read eq-1dl). Its help is not a window of its own: it is the first tab
+//! of the Help/Customer Service window (`EQUI_TicketWindow.xml`, screen
+//! `TicketWindow`).
+//!
+//! - The selector's Help button toggles the window. Opening it shows
+//!   `help\help.html` on its first tab.
+//! - The pages are STML. A link loads its page in the same box, and Back
+//!   steps back through the pages read. Contents loads `help.html` again.
+//! - The title label stays blank, because the program never sets it.
+//! - The other three tabs are the server's petition pages, which the
+//!   program only offers when the server asks for them; here they are
+//!   drawn and do nothing.
+//! - Reset Tips shows the Tip of the Day window, which this client does
+//!   not have yet, so it does nothing.
+//!
+//! The pages use `<br>`, `<c "#RRGGBB">` colours, `<a href="file:///help/
+//! page.html">` links and the context tips' `<a WndNotify="1000,
+//! page.html">`. Any other tag the pages carry, such as a `<name>` in a
+//! command's syntax, is shown as text.
+use crate::windows::{Shown, WindowId};
+use bevy::prelude::*;
+use std::path::Path;
+
+const WINDOW: WindowId = WindowId::Help;
+/// The contents page, which the window opens on.
+const CONTENTS: &str = "help.html";
+/// The page text's colour where no `<c>` sets one, as an STML box starts.
+const INK: [u8; 3] = [255, 255, 255];
+
+/// Adds text to the last run when it has the same look, else as a run.
+fn push(runs: &mut Vec<Run>, text: &str, color: [u8; 3], link: Option<&String>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = runs.last_mut()
+        && last.color == color
+        && last.link.as_ref() == link
+    {
+        last.text.push_str(text);
+    } else {
+        runs.push(Run {
+            text: text.to_owned(),
+            color,
+            link: link.cloned(),
+        });
+    }
+}
+
+/// A run of a page's text in one colour, maybe a link to another page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Run {
+    pub(crate) text: String,
+    pub(crate) color: [u8; 3],
+    /// The page it links to, by its file name in the help folder.
+    pub(crate) link: Option<String>,
+}
+
+/// A page's runs, read from its STML.
+pub(crate) fn parse(markup: &str) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    let mut colors = vec![INK];
+    let mut link: Option<String> = None;
+    let mut in_title = false;
+    let mut rest = markup;
+    while !rest.is_empty() {
+        let (text, tag) = match rest.find('<') {
+            Some(start) => {
+                let end = rest[start..].find('>').map(|end| start + end + 1);
+                match end {
+                    Some(end) => (&rest[..start], Some(&rest[start..end])),
+                    None => (rest, None),
+                }
+            }
+            None => (rest, None),
+        };
+        rest = &rest[text.len() + tag.map_or(0, str::len)..];
+        if !in_title {
+            let color = *colors.last().unwrap_or(&INK);
+            push(&mut runs, &collapse(text), color, link.as_ref());
+        }
+        let Some(tag) = tag else { continue };
+        let inner = tag[1..tag.len() - 1].trim();
+        let (name, attributes) = inner
+            .split_once(char::is_whitespace)
+            .map_or((inner, ""), |(name, rest)| (name, rest.trim()));
+        match name.to_ascii_lowercase().as_str() {
+            "br" => {
+                let color = *colors.last().unwrap_or(&INK);
+                push(&mut runs, "\n", color, link.as_ref());
+            }
+            "p" => {
+                let color = *colors.last().unwrap_or(&INK);
+                push(&mut runs, "\n\n", color, link.as_ref());
+            }
+            "c" => colors.push(color_of(attributes).unwrap_or(*colors.last().unwrap_or(&INK))),
+            "/c" => {
+                if colors.len() > 1 {
+                    colors.pop();
+                }
+            }
+            "a" => link = target(attributes),
+            "/a" => link = None,
+            "title" => in_title = true,
+            "/title" => in_title = false,
+            "html" | "/html" | "head" | "/head" | "body" | "/body" | "b" | "/b" | "/p" => {}
+            // A placeholder such as `<name>` in a command's syntax.
+            _ => {
+                let color = *colors.last().unwrap_or(&INK);
+                push(&mut runs, tag, color, link.as_ref());
+            }
+        }
+    }
+    for run in &mut runs {
+        // Each line starts where its text starts, as a break leaves it.
+        run.text = run.text.replace("\n ", "\n");
+    }
+    runs
+}
+
+/// A text's runs of blanks and line ends as one space each, as in any STML.
+fn collapse(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut blank = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            if !blank {
+                collapsed.push(' ');
+            }
+            blank = true;
+        } else {
+            collapsed.push(c);
+            blank = false;
+        }
+    }
+    collapsed
+}
+
+/// The colour of a `<c "#RRGGBB">` or `<c #RRGGBB>`.
+fn color_of(attributes: &str) -> Option<[u8; 3]> {
+    let hex = attributes.trim().trim_matches('"').strip_prefix('#')?;
+    let value = u32::from_str_radix(hex.get(..6)?, 16).ok()?;
+    let [_, r, g, b] = value.to_be_bytes();
+    Some([r, g, b])
+}
+
+/// The page a link names: `href="file:///help/page.html"`, or the context
+/// tips' `WndNotify="1000,page.html"`.
+fn target(attributes: &str) -> Option<String> {
+    let (key, value) = attributes.split_once('=')?;
+    let value = value.trim().trim_matches('"');
+    let page = if key.trim().eq_ignore_ascii_case("href") {
+        value.rsplit('/').next()?
+    } else if key.trim().eq_ignore_ascii_case("wndnotify") {
+        value.split_once(',')?.1.trim()
+    } else {
+        return None;
+    };
+    (!page.is_empty()).then(|| page.to_owned())
+}
+
+/// The pages read and the one shown.
+#[derive(Resource, Default, Debug)]
+pub(crate) struct Help {
+    /// The page shown, by its file name.
+    page: Option<String>,
+    /// Its runs.
+    runs: Vec<Run>,
+    /// The pages read before it, the last most recent.
+    history: Vec<String>,
+    /// Bumped with each page, so the box draws it again.
+    revision: u64,
+}
+
+impl Help {
+    /// Loads a page from the help folder under `directory`, keeping the one
+    /// shown for Back. A page the folder lacks changes nothing.
+    fn go(&mut self, page: &str, directory: Option<&Path>) {
+        let Some(markup) = directory.and_then(|directory| read_page(directory, page)) else {
+            warn!(page, "No such help page");
+            return;
+        };
+        if let Some(shown) = self.page.take() {
+            self.history.push(shown);
+        }
+        self.show(page.to_owned(), &markup);
+    }
+
+    /// Back: the page read before this one.
+    fn back(&mut self, directory: Option<&Path>) {
+        while let Some(page) = self.history.pop() {
+            if let Some(markup) = directory.and_then(|directory| read_page(directory, &page)) {
+                self.show(page, &markup);
+                return;
+            }
+        }
+    }
+
+    fn show(&mut self, page: String, markup: &str) {
+        self.page = Some(page);
+        self.runs = parse(markup);
+        self.revision += 1;
+    }
+}
+
+/// A page from the installation's help folder, its name matched as
+/// Windows matches it, whatever its case; its bytes read as Latin-1.
+fn read_page(directory: &Path, page: &str) -> Option<String> {
+    let folder = directory.join("help");
+    let file = std::fs::read_dir(&folder).ok()?.flatten().find(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(page)
+    })?;
+    let bytes = std::fs::read(file.path()).ok()?;
+    Some(bytes.iter().map(|&byte| char::from(byte)).collect())
+}
+
+/// A button of the window's Quick Help page.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// `HPBackButton`.
+    Back,
+    /// `HPContents`.
+    Contents,
+    /// `HPTipsButton`: Reset Tips.
+    Tips,
+}
+
+impl Control {
+    /// The control a skin's button is, by its screen ID.
+    pub(crate) fn of(id: &str) -> Option<Self> {
+        Some(match id {
+            "HPBackButton" => Self::Back,
+            "HPContents" => Self::Contents,
+            "HPTipsButton" => Self::Tips,
+            _ => return None,
+        })
+    }
+}
+
+/// The Quick Help page's text: its runs are drawn as its spans.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct Page;
+
+/// A span of the page that links to another page.
+#[derive(Component, Clone, Debug)]
+pub(crate) struct Link(pub(crate) String);
+
+/// Opens `help.html` each time the window opens, and runs Back, Contents
+/// and a clicked link.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn follow(
+    clicks: crate::clicks::Clicks<Control>,
+    shown: Res<Shown>,
+    settings: Res<crate::ViewerSettings>,
+    mut help: ResMut<Help>,
+    mut clicked: MessageReader<Clicked>,
+    mut was_open: Local<bool>,
+) {
+    let directory = settings.0.eq_directory.as_deref();
+    let open = shown.displayed(WINDOW);
+    if open && !*was_open {
+        help.go(CONTENTS, directory);
+    }
+    *was_open = open;
+    if !open {
+        clicked.clear();
+        return;
+    }
+    for control in clicks.iter() {
+        match control {
+            Control::Back => help.back(directory),
+            Control::Contents => help.go(CONTENTS, directory),
+            // The Tip of the Day window isn't built yet.
+            Control::Tips => {}
+        }
+    }
+    for Clicked(page) in clicked.read() {
+        help.go(page, directory);
+    }
+}
+
+/// A link clicked in the page, naming the page it loads.
+#[derive(Message, Clone, Debug)]
+pub(crate) struct Clicked(pub(crate) String);
+
+/// The page's text entities, with the font its spans take.
+type Pages<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Text,
+        Option<&'static TextFont>,
+        Option<&'static Children>,
+    ),
+    With<Page>,
+>;
+
+/// Draws the page shown as the text's spans, the links underlined.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn draw(
+    mut commands: Commands,
+    help: Res<Help>,
+    mut pages: Pages,
+    mut drawn: Local<Option<u64>>,
+    added: Query<(), Added<Page>>,
+) {
+    if *drawn == Some(help.revision) && added.is_empty() {
+        return;
+    }
+    *drawn = Some(help.revision);
+    for (entity, mut text, font, children) in &mut pages {
+        text.0.clear();
+        if let Some(children) = children {
+            for child in children {
+                commands.entity(*child).despawn();
+            }
+        }
+        let font = font.cloned().unwrap_or_default();
+        commands.entity(entity).with_children(|spans| {
+            for run in &help.runs {
+                let [r, g, b] = run.color;
+                let mut span = spans.spawn((
+                    TextSpan::new(run.text.clone()),
+                    font.clone(),
+                    TextColor(Color::srgb_u8(r, g, b)),
+                ));
+                if let Some(page) = &run.link {
+                    span.insert((Link(page.clone()), bevy::text::Underline));
+                }
+            }
+        });
+    }
+}
+
+/// A left click on a link's text loads its page: the click is matched to
+/// the shaped text's runs, each wrapped part of a link included.
+#[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
+fn click(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    pages: Query<
+        (
+            Entity,
+            &UiGlobalTransform,
+            &ComputedNode,
+            &bevy::text::TextLayoutInfo,
+            &bevy::text::ComputedTextBlock,
+            &InheritedVisibility,
+            Option<&bevy::ui::CalculatedClip>,
+        ),
+        With<Page>,
+    >,
+    links: Query<&Link>,
+    mut clicked: MessageWriter<Clicked>,
+    pointer: crate::windows::pointer::PointerUi,
+) {
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let Some(cursor) = windows
+        .single()
+        .ok()
+        .and_then(Window::physical_cursor_position)
+    else {
+        return;
+    };
+    // Only the window in front of the pointer takes the click.
+    let Some(front) = pointer.top_at(cursor) else {
+        return;
+    };
+    for (page, transform, node, layout, block, visible, clip) in &pages {
+        if !visible.get()
+            || node.is_empty()
+            || clip.is_some_and(|c| !c.clip.contains(cursor))
+            || !pointer.descends_from(page, front)
+        {
+            continue;
+        }
+        let Some(inverse) = transform.try_inverse() else {
+            continue;
+        };
+        let point = inverse.transform_point2(cursor) - node.content_box().min;
+        let hit = layout
+            .run_geometry
+            .iter()
+            .filter(|run| run.bounds.contains(point))
+            .find_map(|run| {
+                links
+                    .get(block.entities().get(run.section_index)?.entity)
+                    .ok()
+            });
+        if let Some(Link(page)) = hit {
+            clicked.write(Clicked(page.clone()));
+            return;
+        }
+    }
+}
+
+/// Registers the Quick Help page.
+pub(crate) fn install(app: &mut App) {
+    app.init_resource::<Help>()
+        .add_message::<Clicked>()
+        .add_systems(Update, (click, follow).chain().in_set(crate::Slot::Buttons))
+        .add_systems(Update, draw.in_set(crate::Slot::Fill));
+}
+
+#[cfg(test)]
+mod tests;
