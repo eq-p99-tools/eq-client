@@ -198,5 +198,6 @@ fn geometry_map() -> ZoneMap {
             layer: 0,
             size: 1,
         }],
+        ..ZoneMap::default()
     }
 }
