@@ -52,12 +52,22 @@ impl ChatKey {
     }
 }
 
+/// The line that tells this sender: `/tell <name> `, or for a chat-server
+/// name kept with its `;` or `[` in front, that character before `tell`, so
+/// the line goes back the way the tell came (0x461f9e).
+pub(crate) fn tell_line(name: &str) -> String {
+    match name.strip_prefix([';', '[']) {
+        Some(rest) => format!("{}tell {rest} ", &name[..1]),
+        None => format!("/tell {name} "),
+    }
+}
+
 /// The words a chat key puts in the line, given the last teller; None for
 /// a reply with no one to reply to.
 pub(crate) fn chat_words(key: ChatKey, last_teller: Option<&str>) -> Option<String> {
     match key {
         ChatKey::Tell => Some("/tell ".to_owned()),
-        ChatKey::Reply => last_teller.map(|name| format!("/tell {name} ")),
+        ChatKey::Reply => last_teller.map(tell_line),
         ChatKey::Say => Some("'".to_owned()),
         ChatKey::Emote => Some(":".to_owned()),
     }
@@ -76,7 +86,9 @@ pub(crate) fn run(
         if !keys.pressed(Act::Chat(key)) {
             continue;
         }
-        let last = chat.contacts.lists.replies.latest().map(str::to_owned);
+        // Reply answers the sender the cycle keys are on: the latest, until
+        // they step away from it.
+        let last = chat.contacts.lists.replies.current().map(str::to_owned);
         match chat_words(key, last.as_deref()) {
             // The chat line takes the words before the next frame's keys.
             Some(words) => chat.prefill = Some(words),

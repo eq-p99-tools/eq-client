@@ -641,6 +641,39 @@ impl ChatState {
     }
 
     /// Shift+Up or Shift+Down in the line (read R34 (d), (g)).
+    /// A Cycle Reply key while typing (0x461f9e): a line whose words after
+    /// its first character start with `rtarget` or `tell` becomes that
+    /// command for the next older (or newer) sender of a tell, replacing
+    /// the whole line; any other line stays. With no tells received, both
+    /// no-reply lines show and the line stays.
+    fn cycle_reply(&mut self, older: bool) {
+        let rest: String = self
+            .draft
+            .text()
+            .chars()
+            .skip(1)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let target = rest.starts_with("rtarget");
+        if !target && !rest.starts_with("tell") {
+            return;
+        }
+        let replies = &mut self.contacts.lists.replies;
+        if replies.latest().is_none() {
+            self.contacts.asked = Some(super::contacts::Asked::NoTells);
+            return;
+        }
+        let Some(name) = replies.step(older).map(str::to_owned) else {
+            return;
+        };
+        let line = if target {
+            format!("/rtarget {}", name.trim_start_matches([';', '[']))
+        } else {
+            crate::key_commands::tell_line(&name)
+        };
+        self.draft.replace(&line);
+    }
+
     fn step_recall(&mut self, older: bool) {
         let window = self.groups.owner();
         let step = if older {
@@ -1731,6 +1764,10 @@ fn compose(
                     state.step_recall(false);
                 }
             }
+            // Tab and Shift+Tab step the line's tell or reply target
+            // through the senders of tells received (Titanium's Cycle Reply
+            // keys 125 and 126, kept on their defaults).
+            Key::Tab if typing.composing => state.cycle_reply(!held[1]),
             Key::ArrowLeft if typing.composing => state.draft.left(),
             Key::ArrowRight if typing.composing => state.draft.right(),
             Key::Home if typing.composing => state.draft.home(),
