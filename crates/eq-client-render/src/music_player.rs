@@ -21,12 +21,23 @@
 //! its own setting. The window's song drop-down lists the songs in playing
 //! order and shows the current one; choosing one plays it. Its Volume
 //! slider sets the list's own share of the music volume. Its clock shows
-//! the current song's place and length in minutes and seconds. Not built
-//! yet:
-//! - the song timer gauge;
+//! the current song's place and length in minutes and seconds, and its
+//! song timer gauge fills with the place and seeks where clicked.
+//!
+//! Add and Save open the file window ([`crate::file_window`]); while it is
+//! open the player's buttons do nothing. Add adds the files chosen, each
+//! `.m3u` its songs. Save (0x53a733) writes the list to the name given with
+//! its extension, if any, cut off and `.m3u` put on, overwriting silently
+//! and saying nothing (writer 0x4c5f00, text mode, so lines end in CR LF):
+//! `#EXTM3U`, then for each song `#EXTINF:<length>,<title>` and its path as
+//! added, the title being the file name without folder or extension. An
+//! empty list writes nothing. The program's length value is its own
+//! record of the song; this client writes -1, the format's word for an
+//! unknown length \[I\], and the songs in the order added \[I\].
+//!
+//! Not built yet:
 //! - `.xmi` songs, which this client's music player skips;
-//! - the per-character `LastM3U`, `Playing` and `Random` keys, and saving
-//!   a list as `.m3u`.
+//! - the per-character `LastM3U`, `Playing` and `Random` keys.
 //!
 //! The program's `list` lines after 7539 and what it does at the list's
 //! end are unread: here each song is listed as `N: name`, and the list
@@ -228,6 +239,34 @@ impl Playlist {
         self.current()
             .and_then(Path::file_name)
             .map(|name| name.to_string_lossy().into_owned())
+    }
+
+    /// The list as Save writes it, in the order added; None when empty
+    /// (nothing is written).
+    pub(crate) fn m3u(&self) -> Option<Vec<u8>> {
+        if self.songs.is_empty() {
+            return None;
+        }
+        let mut text = String::from("#EXTM3U\r\n");
+        for song in &self.songs {
+            let title = song
+                .file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+            for part in [
+                "#EXTINF:-1,",
+                &title,
+                "\r\n",
+                &song.display().to_string(),
+                "\r\n",
+            ] {
+                text.push_str(part);
+            }
+        }
+        Some(
+            text.chars()
+                .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+                .collect(),
+        )
     }
 
     /// The songs' file names in playing order.
@@ -749,13 +788,11 @@ pub(crate) enum Control {
     Random,
     /// Removes the current song.
     Delete,
-    /// The program opens its file window; this client writes `/mp3 add `
-    /// in the chat line instead, the file window not built.
+    /// Opens the file window to add files.
     Add,
     /// Stops and empties the list.
     Clear,
-    /// The program saves the list as `.m3u` through its file window: not
-    /// built.
+    /// Opens the file window to save the list as `.m3u`.
     Save,
 }
 
@@ -782,8 +819,12 @@ impl Control {
 fn buttons(
     clicks: crate::clicks::Clicks<Control>,
     mut list: ResMut<Playlist>,
-    mut chat: ResMut<crate::chat::ChatState>,
+    mut files: ResMut<crate::file_window::FileWindow>,
 ) {
+    // The file window, open for the player, holds its buttons.
+    if files.serving() {
+        return;
+    }
     for control in clicks.iter() {
         match control {
             Control::Play => {
@@ -804,10 +845,38 @@ fn buttons(
             Control::Delete => {
                 list.remove_current();
             }
-            Control::Add => chat.prefill = Some("/mp3 add ".into()),
+            Control::Add => files.open(crate::file_window::Mode::Add),
             Control::Clear => list.clear(),
-            Control::Save => info!("Music Player Save: the file window is not built (audit G25)"),
+            Control::Save => files.open(crate::file_window::Mode::Save),
         }
+    }
+}
+
+/// Adds the files the file window chose, or saves the list where it said.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn chosen_files(mut files: ResMut<crate::file_window::FileWindow>, mut list: ResMut<Playlist>) {
+    use crate::file_window::{Answer, Mode};
+    match files.take_answer() {
+        Some(Answer::Accepted(Mode::Add, paths)) => {
+            list.add(paths.into_iter().flat_map(|file| {
+                if is_m3u(&file) {
+                    listed(&file)
+                } else {
+                    vec![file]
+                }
+                .into_iter()
+                .filter(|file| playable(file))
+            }));
+        }
+        Some(Answer::Accepted(Mode::Save, paths)) => {
+            if let (Some(path), Some(bytes)) = (paths.first(), list.m3u()) {
+                let path = path.with_extension("m3u");
+                if let Err(error) = std::fs::write(&path, bytes) {
+                    warn!(%error, path = %path.display(), "Music Player Save failed");
+                }
+            }
+        }
+        Some(Answer::Cancelled(_)) | None => {}
     }
 }
 
@@ -1025,7 +1094,10 @@ pub(crate) fn install(app: &mut App) {
                 .chain()
                 .in_set(crate::Slot::Answers),
         )
-        .add_systems(Update, buttons.in_set(crate::Slot::Buttons));
+        .add_systems(
+            Update,
+            (buttons, chosen_files).chain().in_set(crate::Slot::Buttons),
+        );
 }
 
 #[cfg(test)]

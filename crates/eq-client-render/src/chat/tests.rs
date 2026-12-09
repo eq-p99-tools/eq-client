@@ -1003,6 +1003,27 @@ fn sheathe_aggressive_and_rewind_go_only_where_the_server_takes_them() {
         panic!("expected /rewind's social command");
     };
     assert_eq!((stamp.session_id, command), (5, SocialCommand::Rewind));
+    // Not offered: nothing goes and nothing is said.
+    for line in ["/movelog", "/webupdate"] {
+        submit_game_command(line, &mut online, &outbox, &qol).unwrap();
+        assert!(received.try_recv().is_err(), "{line}");
+    }
+    admit(&mut online, 6, vec![Capability::ServerReports]);
+    for (line, sent) in [
+        ("/movelog", SocialCommand::MoveLog),
+        ("/WEBUPDATE", SocialCommand::WebUpdate),
+    ] {
+        submit_game_command(line, &mut online, &outbox, &qol).unwrap();
+        let ClientCommand::Social(Stamped { stamp, command }) = received.try_recv().unwrap() else {
+            panic!("expected {line}'s social command");
+        };
+        assert_eq!((stamp.session_id, command), (6, sent), "{line}");
+    }
+    admit(
+        &mut online,
+        5,
+        vec![Capability::WeaponStances, Capability::Rewinding],
+    );
     for (line, stance) in [
         ("/sheathe", Stance::Sheathed),
         ("/AGGRESSIVE", Stance::Aggressive),

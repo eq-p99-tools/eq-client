@@ -162,6 +162,8 @@ pub(super) enum Does {
     Tips(crate::tips::Control),
     /// A button of the Music Player window.
     MusicPlayer(crate::music_player::Control),
+    /// The file window's Up, OK and Cancel.
+    FileWindow(crate::file_window::Control),
     /// Uses the action bound to this slot of the action bar, and shows it.
     HotButton(usize),
     /// Selects the next (true) or previous page of the first hotbar.
@@ -294,6 +296,9 @@ fn map_button(id: &str, owner: WindowId) -> Option<Does> {
         WindowId::Tips => crate::tips::Control::of(id).map_or(Does::Nothing, Does::Tips),
         WindowId::MusicPlayer => {
             crate::music_player::Control::of(id).map_or(Does::Nothing, Does::MusicPlayer)
+        }
+        WindowId::FileSelection => {
+            crate::file_window::Control::of(id).map_or(Does::Nothing, Does::FileWindow)
         }
         _ => return None,
     })

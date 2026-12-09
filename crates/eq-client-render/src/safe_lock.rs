@@ -4,13 +4,22 @@
 //! that check it do nothing (the key dispatcher 0x4619cd: 128 Toggle Target,
 //! 130 to 133 the Actions window's pages, 134 to 137 the who, invite,
 //! disband and camp keys, 143 the screenshot, 200 clearing the target and
-//! 204 to 211 the combat ability slots), a `;` channel line is refused, and
-//! `/quit` and `/exit` stay. Each refusal says line 12095. The lock ends at
-//! the next zone entry. Every line takes colour 0x111.
+//! 204 to 211 the combat ability slots) silently, as the dispatcher skips
+//! them without a line; a `;` channel line is refused, and `/quit` and
+//! `/exit` stay, each with line 12095. The lock ends at the next zone
+//! entry. Every line takes colour 0x111.
 //!
 //! The key commands this client's older key handlers run (moving, casting,
 //! the hotbar) are not gated: whether the program's own handlers check the
 //! byte is unread.
+//!
+//! The typed line stays in the chat line's recall, as every line but the
+//! installed password command does (read R34 (b), [`crate::chat`]), so
+//! Shift+Up brings `/safelock <password>` back, in the program as here.
+//! The line itself is written to no log: not the chat log, whose lines are
+//! what the chat window shows, nor a debug log (a script's `slash` step is
+//! logged as the step it is, password included, since the script holds it
+//! already).
 
 use crate::chat::ChatState;
 use crate::reports::ReportLine;

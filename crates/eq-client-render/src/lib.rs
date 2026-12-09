@@ -77,6 +77,7 @@ mod escape;
 mod exit_log;
 mod face_pick;
 mod fastdrop;
+mod file_window;
 mod frame_limit;
 mod give;
 mod ground;

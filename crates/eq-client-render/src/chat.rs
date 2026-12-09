@@ -3163,6 +3163,21 @@ fn social_commands(
         "rewind" if online.world().can(Capability::Rewinding) => {
             stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(SocialCommand::Rewind))])
         }
+        // Titanium's `/movelog` (0x46a18a) and `/webupdate` (0x465a7e) send
+        // their messages and print nothing; where the session offers
+        // neither (P99 before an attended look, the Mac servers) they do
+        // nothing at all, which looks the same.
+        "movelog" | "webupdate" => {
+            if !online.world().can(Capability::ServerReports) {
+                return Some(Ok(Vec::new()));
+            }
+            let command = if name == "movelog" {
+                SocialCommand::MoveLog
+            } else {
+                SocialCommand::WebUpdate
+            };
+            stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(command))])
+        }
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {

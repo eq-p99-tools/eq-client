@@ -664,6 +664,9 @@ pub(crate) enum Choosing {
     BugType,
     /// The Music Player's song: its list is the playlist, in playing order.
     Song,
+    /// The file window's folder: its list is the folders from the top down
+    /// to the one shown.
+    Folder,
 }
 
 /// The Keyboard page's filter: the choice its drop-down shows, by name.
@@ -706,6 +709,43 @@ impl DropDown {
     }
 }
 
+/// What the drop-downs whose lists change choose from: the bug report's
+/// categories, the fonts, the playlist and the file window's folders.
+type ChoiceLists<'w> = (
+    ResMut<'w, crate::report_windows::ReportWindows>,
+    Option<ResMut<'w, theme::FontChoice>>,
+    Option<ResMut<'w, crate::music_player::Playlist>>,
+    Option<ResMut<'w, crate::file_window::FileWindow>>,
+);
+
+/// What [`show_choices`] reads the fonts, song and folder from.
+type ShownLists<'w> = (
+    Option<Res<'w, theme::FontChoice>>,
+    Option<Res<'w, crate::music_player::Playlist>>,
+    Option<Res<'w, crate::file_window::FileWindow>>,
+);
+
+/// The choices of a drop-down whose list changes, as it opens.
+fn refresh_choices(
+    drop_down: &mut DropDown,
+    playlist: Option<&crate::music_player::Playlist>,
+    files: Option<&crate::file_window::FileWindow>,
+) {
+    match drop_down.choosing {
+        Choosing::Song => {
+            drop_down.choices = playlist
+                .map(crate::music_player::Playlist::names)
+                .unwrap_or_default();
+        }
+        Choosing::Folder => {
+            drop_down.choices = files
+                .map(crate::file_window::FileWindow::chain)
+                .unwrap_or_default();
+        }
+        _ => {}
+    }
+}
+
 type ChoiceInput<'w> = (
     ResMut<'w, KeyFilter>,
     Option<ResMut<'w, crate::chat::ChatState>>,
@@ -735,6 +775,7 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
         }
         (WindowId::Options, Some("OGP_PlayerTradeCombobox")) => Some(Choosing::PlayerTrade),
         (WindowId::MusicPlayer, Some("SongSelector" | "MPW_SongSelector")) => Some(Choosing::Song),
+        (WindowId::FileSelection, Some("DirHistory")) => Some(Choosing::Folder),
         (WindowId::Options, Some("FilterComboBox" | "OFP_FilterComboBox")) => {
             Some(Choosing::FilterMode(None))
         }
@@ -774,9 +815,11 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
 fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
     match choosing {
         Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
-        Choosing::FilterMode(_) | Choosing::Font | Choosing::Track(_) | Choosing::Song => {
-            Vec::new()
-        }
+        Choosing::FilterMode(_)
+        | Choosing::Font
+        | Choosing::Track(_)
+        | Choosing::Song
+        | Choosing::Folder => Vec::new(),
         Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
             combobox.choices.clone()
         }
@@ -906,11 +949,7 @@ pub(crate) fn drop_downs(
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
     (mut options, selected, online): super::option_lists::ChoiceData,
     (mut filter, mut chat, messages): ChoiceInput,
-    (mut reports, mut fonts, mut playlist): (
-        ResMut<crate::report_windows::ReportWindows>,
-        Option<ResMut<theme::FontChoice>>,
-        Option<ResMut<crate::music_player::Playlist>>,
-    ),
+    (mut reports, mut fonts, mut playlist, mut files): ChoiceLists,
 ) {
     for (interaction, choice) in &choices {
         if *interaction != Interaction::Pressed {
@@ -969,6 +1008,11 @@ pub(crate) fn drop_downs(
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
             Choosing::BugType => reports.bug.category = choice.index,
             Choosing::Song => crate::music_player::choose(playlist.as_deref_mut(), choice.index),
+            Choosing::Folder => {
+                if let Some(files) = files.as_deref_mut() {
+                    files.jump(choice.index);
+                }
+            }
             Choosing::Display(kind) => {
                 if let Some(options) = options.as_deref_mut() {
                     options.options.presentation.select(kind, choice.index);
@@ -994,12 +1038,7 @@ pub(crate) fn drop_downs(
         if !interaction.is_changed() || *interaction != Interaction::Pressed {
             continue;
         }
-        if drop_down.choosing == Choosing::Song {
-            drop_down.choices = playlist
-                .as_deref()
-                .map(crate::music_player::Playlist::names)
-                .unwrap_or_default();
-        }
+        refresh_choices(&mut drop_down, playlist.as_deref(), files.as_deref());
         toggle_choices(
             &mut commands,
             &mut art,
@@ -1230,10 +1269,7 @@ pub(crate) fn show_choices(
     ),
     filter: Res<KeyFilter>,
     reports: Res<crate::report_windows::ReportWindows>,
-    (fonts, playlist): (
-        Option<Res<theme::FontChoice>>,
-        Option<Res<crate::music_player::Playlist>>,
-    ),
+    (fonts, playlist, files): ShownLists,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {
@@ -1291,6 +1327,9 @@ pub(crate) fn show_choices(
             Choosing::Song => playlist
                 .as_deref()
                 .and_then(crate::music_player::Playlist::current_name),
+            Choosing::Folder => files
+                .as_deref()
+                .map(crate::file_window::FileWindow::current),
             Choosing::Display(kind) => options.as_deref().and_then(|options| {
                 drop_down
                     .choices
@@ -1343,6 +1382,8 @@ pub(crate) enum Listing {
     Contacts(crate::contacts::window::Page),
     /// The installation's storyline articles.
     Story,
+    /// The file window's folders and files.
+    Files,
 }
 
 /// A list's rows, which the client fills and the wheel scrolls.
@@ -1380,6 +1421,7 @@ fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
         }
         (WindowId::Guild, Some("MemberList")) => Some(Listing::Guild),
         (WindowId::Story, Some("StoryList")) => Some(Listing::Story),
+        (WindowId::FileSelection, Some("FileList")) => Some(Listing::Files),
         (WindowId::Merchant, Some("ItemList")) => Some(Listing::Merchant),
         (WindowId::Raid, Some("RAID_PlayerList")) => {
             Some(Listing::Raid(crate::raid::RaidList::Grouped))
@@ -1527,6 +1569,7 @@ fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
         Listing::Contacts(page) => rows.insert((crate::contacts::window::Rows::new(page), wheel)),
         Listing::Guild => rows.insert((crate::guild::roster::GuildRows::new(columns), wheel)),
         Listing::Story => rows.insert((crate::story::StoryRows::new(columns), wheel)),
+        Listing::Files => rows.insert((crate::file_window::FileRows::default(), wheel)),
     };
 }
 
@@ -1611,6 +1654,7 @@ pub(crate) fn fill_lists(
             | Listing::Contacts(_)
             | Listing::Guild
             | Listing::Story
+            | Listing::Files
             | Listing::Raid(_) => continue,
         };
         if rows.filled && rows.filter == wanted && !keys.is_changed() && !bindings.is_changed() {

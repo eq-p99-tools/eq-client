@@ -256,3 +256,50 @@ fn the_song_timer_fills_as_the_song_plays_and_a_press_asks_to_seek_there() {
     app.update();
     assert_eq!(app.world().resource::<Seek>().0, Some(0.75));
 }
+
+#[test]
+fn save_writes_the_list_as_extended_m3u_with_crlf_and_nothing_when_empty() {
+    let mut list = Playlist::default();
+    assert_eq!(list.m3u(), None);
+    list.add([
+        PathBuf::from("C:/music/one.mp3"),
+        PathBuf::from("C:/music/two.wav"),
+    ]);
+    let text = String::from_utf8(list.m3u().unwrap()).unwrap();
+    assert_eq!(
+        text,
+        "#EXTM3U\r\n#EXTINF:-1,one\r\nC:/music/one.mp3\r\n#EXTINF:-1,two\r\nC:/music/two.wav\r\n"
+    );
+}
+
+#[test]
+fn the_file_window_answers_add_songs_and_save_a_list() {
+    use crate::file_window::{FileWindow, Mode};
+    let folder = std::env::temp_dir().join(format!("eq-mp3-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let song = folder.join("song.mp3");
+    std::fs::write(&song, b"").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"").unwrap();
+    let mut app = App::new();
+    app.init_resource::<Playlist>()
+        .init_resource::<FileWindow>()
+        .add_systems(Update, chosen_files);
+    let answer = |app: &mut App, mode: Mode, paths: Vec<PathBuf>| {
+        app.world_mut()
+            .resource_mut::<FileWindow>()
+            .answer_for_test(mode, paths);
+        app.update();
+    };
+    answer(
+        &mut app,
+        Mode::Add,
+        vec![song.clone(), folder.join("notes.txt")],
+    );
+    assert_eq!(app.world().resource::<Playlist>().len(), 1);
+    answer(&mut app, Mode::Save, vec![folder.join("mine.txt")]);
+    let saved = std::fs::read(folder.join("mine.m3u")).unwrap();
+    assert!(saved.starts_with(b"#EXTM3U\r\n#EXTINF:-1,song\r\n"));
+    assert!(!folder.join("mine.txt").exists());
+    let _ = std::fs::remove_dir_all(&folder);
+}
