@@ -3799,3 +3799,41 @@ fn titanium_defaults_match_settings_slot_numbers_channel_kinds_and_upper_bound()
         Color::srgb_u8(0, 128, 0)
     );
 }
+
+#[test]
+fn tab_steps_a_tell_or_reply_target_line_through_the_senders() {
+    let mut chat = ChatState::default();
+    chat.draft.replace("/tell ");
+    // No tells: both no-reply lines, and the line stays.
+    chat.cycle_reply(true);
+    assert_eq!(chat.contacts.asked, Some(crate::contacts::Asked::NoTells));
+    assert_eq!(chat.draft.text(), "/tell ");
+    for name in ["Gamma", "Beta", "Alpha"] {
+        chat.contacts.lists.replies.heard(name);
+    }
+    // The whole line is replaced, starting from the second-newest.
+    chat.draft.replace("/TELL someone hello");
+    chat.cycle_reply(true);
+    assert_eq!(chat.draft.text(), "/tell Beta ");
+    chat.cycle_reply(false);
+    assert_eq!(chat.draft.text(), "/tell Alpha ");
+    chat.draft.replace(";rtarget");
+    chat.cycle_reply(false);
+    assert_eq!(chat.draft.text(), "/rtarget Gamma");
+    // Shorter forms and other lines are left alone.
+    for line in ["/t ", "/rt", "hello there"] {
+        chat.draft.replace(line);
+        chat.cycle_reply(true);
+        assert_eq!(chat.draft.text(), line);
+    }
+    // A chat-server sender goes back the way it came.
+    chat.contacts.lists.replies.heard(";Server.Friend");
+    chat.draft.replace("/tell ");
+    chat.cycle_reply(false);
+    chat.cycle_reply(true);
+    assert_eq!(chat.draft.text(), ";tell Server.Friend ");
+    chat.draft.replace("/rtarget");
+    chat.cycle_reply(false);
+    chat.cycle_reply(true);
+    assert_eq!(chat.draft.text(), "/rtarget Server.Friend");
+}

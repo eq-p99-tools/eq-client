@@ -104,6 +104,8 @@ pub(crate) enum Asked {
     NoReply,
     /// `/rtarget` with no tell received.
     NoReplyTarget,
+    /// A reply cycle key with no tell received: both lines.
+    NoTells,
     /// `/friends`.
     Friends(Option<String>),
     /// `/ignore`.
@@ -125,6 +127,13 @@ fn answer(
         ),
         Asked::NoReplyTarget => (
             vec![messages.said_text(strings::NO_REPLY_TARGET, "You have no one to target.")],
+            false,
+        ),
+        Asked::NoTells => (
+            vec![
+                messages.said_text(strings::NO_REPLY, "You have no one to reply to."),
+                messages.said_text(strings::NO_REPLY_TARGET, "You have no one to target."),
+            ],
             false,
         ),
         Asked::Friends(None) => (friends_listing(&contacts.friends, messages), false),

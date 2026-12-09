@@ -160,10 +160,14 @@ impl NameList {
     }
 }
 
-/// The senders of the tells the player received, latest first.
+/// The senders of the tells the player received, latest first, and the
+/// one the reply keys are on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Replies {
     senders: VecDeque<String>,
+    /// The sender Reply answers and the cycle keys step from: 0, the
+    /// latest, after every tell (0x467ad1); only the cycle keys move it.
+    index: usize,
 }
 
 impl Replies {
@@ -177,12 +181,38 @@ impl Replies {
             .retain(|kept| !kept.eq_ignore_ascii_case(sender));
         self.senders.push_front(sender.to_owned());
         self.senders.truncate(REPLY_LIMIT);
+        self.index = 0;
     }
 
     /// Who `/reply` answers: the latest sender.
     #[must_use]
     pub fn latest(&self) -> Option<&str> {
         self.senders.front().map(String::as_str)
+    }
+
+    /// The sender the Reply key and the cycle keys are on.
+    #[must_use]
+    pub fn current(&self) -> Option<&str> {
+        self.senders.get(self.index).map(String::as_str)
+    }
+
+    /// Steps to an older sender (the Cycle Reply key), or a newer one (its
+    /// Back), wrapping at either end, and gives the sender it lands on
+    /// (0x467b95).
+    pub fn step(&mut self, older: bool) -> Option<&str> {
+        let count = self.senders.len();
+        self.index = if older {
+            if self.index + 1 < count {
+                self.index + 1
+            } else {
+                0
+            }
+        } else if self.index > 0 {
+            self.index - 1
+        } else {
+            count.saturating_sub(1)
+        };
+        self.current()
     }
 }
 
@@ -347,6 +377,26 @@ mod tests {
             replies.heard(&format!("S{}", index_name(index)));
         }
         assert_eq!(replies.senders.len(), REPLY_LIMIT);
+    }
+
+    #[test]
+    fn the_cycle_keys_step_through_the_senders_and_a_new_tell_starts_over() {
+        let mut replies = Replies::default();
+        assert_eq!(replies.step(true), None);
+        for name in ["Gamma", "Beta", "Alpha"] {
+            replies.heard(name);
+        }
+        // Newest first: Alpha, Beta, Gamma. Older steps away from Alpha.
+        assert_eq!(replies.current(), Some("Alpha"));
+        assert_eq!(replies.step(true), Some("Beta"));
+        assert_eq!(replies.step(true), Some("Gamma"));
+        assert_eq!(replies.step(true), Some("Alpha"));
+        // Newer from the latest wraps to the oldest.
+        assert_eq!(replies.step(false), Some("Gamma"));
+        assert_eq!(replies.step(false), Some("Beta"));
+        replies.heard("Delta");
+        assert_eq!(replies.current(), Some("Delta"));
+        assert_eq!(replies.step(true), Some("Alpha"));
     }
 
     #[test]
