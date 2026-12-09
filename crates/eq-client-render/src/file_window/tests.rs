@@ -184,3 +184,31 @@ fn the_top_lists_the_drives_once_an_open_and_takes_no_bare_name() {
     files.accept(MULTIPLE_WORDS);
     assert!(files.serving() && files.take_answer().is_none());
 }
+
+#[test]
+fn escape_typed_in_the_box_closes_the_window_in_one_press() {
+    use bevy::input::{ButtonState, keyboard::KeyboardInput};
+    let mut app = App::new();
+    app.init_resource::<FileWindow>()
+        .init_resource::<Typing>()
+        .init_resource::<ButtonInput<Key>>()
+        .add_message::<KeyboardInput>()
+        .add_systems(Update, keyboard);
+    app.world_mut()
+        .resource_mut::<FileWindow>()
+        .open(Mode::Save);
+    assert!(app.world().resource::<FileWindow>().focus);
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Escape,
+        logical_key: Key::Escape,
+        text: None,
+        repeat: false,
+        state: ButtonState::Pressed,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+    let mut files = app.world_mut().resource_mut::<FileWindow>();
+    assert!(!files.serving());
+    assert_eq!(files.take_answer(), Some(Answer::Cancelled(Mode::Save)));
+    assert!(app.world().resource::<Typing>().escape_consumed);
+}

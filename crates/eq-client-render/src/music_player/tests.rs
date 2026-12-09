@@ -284,6 +284,7 @@ fn the_file_window_answers_add_songs_and_save_a_list() {
     let mut app = App::new();
     app.init_resource::<Playlist>()
         .init_resource::<FileWindow>()
+        .init_resource::<crate::chat::ChatState>()
         .add_systems(Update, chosen_files);
     let answer = |app: &mut App, mode: Mode, paths: Vec<PathBuf>| {
         app.world_mut()
@@ -297,6 +298,46 @@ fn the_file_window_answers_add_songs_and_save_a_list() {
         vec![song.clone(), folder.join("notes.txt")],
     );
     assert_eq!(app.world().resource::<Playlist>().len(), 1);
+    // A bare name takes any extension; a list file adds its songs.
+    std::fs::write(folder.join("mix.m3u"), b"#EXTM3U\r\nsong.mp3\r\n").unwrap();
+    answer(
+        &mut app,
+        Mode::Add,
+        vec![folder.join("song"), folder.join("mix.m3u")],
+    );
+    assert_eq!(app.world().resource::<Playlist>().len(), 3);
+    let said: Vec<String> = app
+        .world()
+        .resource::<crate::chat::ChatState>()
+        .history
+        .lines(eq_client_core::chat::ChatTab::All)
+        .into_iter()
+        .map(|(_, line)| line.message.text.clone())
+        .collect();
+    let named = |file: &str| folder.join(file).display().to_string();
+    assert_eq!(
+        said,
+        [
+            format!(
+                "File {} caused 1 files to be added to the playlist.",
+                named("song.mp3")
+            ),
+            format!(
+                "Could not find file {} to add to the play-list.",
+                named("notes.txt")
+            ),
+            "In total, 1 files were added to the playlist.".to_owned(),
+            format!(
+                "File {} caused 1 files to be added to the playlist.",
+                named("song")
+            ),
+            format!(
+                "File {} caused 1 files to be added to the playlist.",
+                named("mix.m3u")
+            ),
+            "In total, 2 files were added to the playlist.".to_owned(),
+        ]
+    );
     answer(&mut app, Mode::Save, vec![folder.join("mine.txt")]);
     let saved = std::fs::read(folder.join("mine.m3u")).unwrap();
     assert!(saved.starts_with(b"#EXTM3U\r\n#EXTINF:-1,song\r\n"));

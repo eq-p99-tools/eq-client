@@ -21,7 +21,10 @@
 //!
 //! Escape closes it through the generic close, which in the program does
 //! not tell the Music Player (read, not run); here any closing cancels, so
-//! the player's buttons never stay dead.
+//! the player's buttons never stay dead. The Entry box has the keyboard
+//! when the window opens, and an Escape typed there closes the window too,
+//! so one press closes it either way (live look 12-09; the program's edit
+//! box handling of Escape is not read).
 
 use crate::{
     keys::{Typing, search},
@@ -444,7 +447,7 @@ fn focus(
     }
 }
 
-/// Typing in the Entry box; Enter accepts, Escape gives the keyboard back.
+/// Typing in the Entry box; Enter accepts, Escape closes the window.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn keyboard(
     mut events: MessageReader<KeyboardInput>,
@@ -475,8 +478,11 @@ fn keyboard(
         &mut paste,
     ) {
         Some(search::Finish::Enter) => files.accept(&multiple_words(messages.as_deref())),
+        // One press closes the window, as Escape does once the box has
+        // let the keyboard go; the box keeps the press from reaching the
+        // windows under it.
         Some(search::Finish::Escape) => {
-            files.focus = false;
+            files.cancel();
             typing.escape_consumed = true;
         }
         None => {}
