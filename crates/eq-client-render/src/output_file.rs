@@ -107,8 +107,37 @@ impl Asked {
 
 /// Where a file goes: the path typed, or the default name, either in the
 /// game's folder when relative.
-fn destination(folder: &Path, typed: Option<&str>, default: String) -> PathBuf {
-    folder.join(typed.map_or(default, str::to_owned))
+/// A path the player typed is used as typed, as the program does. A default
+/// name, built from names the server sends, is kept to one file in the
+/// game's folder ([`bare_name`]).
+fn destination(folder: &Path, typed: Option<&str>, default: &str) -> PathBuf {
+    folder.join(typed.map_or_else(|| bare_name(default), str::to_owned))
+}
+
+/// A default file name as one bare file name: each character Windows
+/// refuses in a name (path separators, a drive's colon, `*?"<>|` and
+/// control characters) becomes `_`, and a name that is only dots or blank
+/// becomes `_`. This client's own guard: a guild or character name from
+/// the server can't place a file outside the game's folder.
+pub(crate) fn bare_name(name: &str) -> String {
+    let bare: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if bare
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .is_empty()
+    {
+        "_".to_owned()
+    } else {
+        bare
+    }
 }
 
 /// What an inventory row says of the item in a slot.
@@ -444,12 +473,14 @@ pub(super) fn answers(
             let Some(guild) = player.listing.guild else {
                 return;
             };
-            let name = typed.unwrap_or_else(|| {
+            let default = || {
                 let guild_name = world
                     .guild_name(guild)
                     .map_or_else(|| guild.to_string(), str::to_owned);
-                format!("{guild_name}-{}.txt", stamp(&time_zone))
-            });
+                bare_name(&format!("{guild_name}-{}.txt", stamp(&time_zone)))
+            };
+            let typed = typed.as_deref();
+            let name = typed.map_or_else(default, str::to_owned);
             // The program says where before it opens the file, whether or
             // not the file is then written.
             let fallback = GUILD_WRITTEN_WORDS.replace("%1", &name);
@@ -459,12 +490,7 @@ pub(super) fn answers(
             );
             chat.history.push(super::chat::system_line(line));
             let text = guild_file(world, messages, guild_notes.as_deref(), &time_zone);
-            return write(
-                settings.0.eq_directory.as_deref(),
-                Some(&name),
-                String::new(),
-                &text,
-            );
+            return write(settings.0.eq_directory.as_deref(), typed, &name, &text);
         }
         Dump::Raid => {
             let text = world.raid().map_or_else(String::new, |raid| {
@@ -478,7 +504,7 @@ pub(super) fn answers(
             return write(
                 settings.0.eq_directory.as_deref(),
                 typed.as_deref(),
-                default,
+                &default,
                 &text,
             );
         }
@@ -490,14 +516,14 @@ pub(super) fn answers(
     write(
         settings.0.eq_directory.as_deref(),
         typed.as_deref(),
-        default,
+        &default,
         &text,
     );
 }
 
 /// Writes a file's text where a `/outputfile` puts it: the path typed, or
 /// the default name, in the game's folder when relative.
-fn write(folder: Option<&Path>, typed: Option<&str>, default: String, text: &str) {
+fn write(folder: Option<&Path>, typed: Option<&str>, default: &str, text: &str) {
     let Some(folder) = folder else {
         return;
     };

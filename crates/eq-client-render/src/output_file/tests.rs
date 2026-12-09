@@ -48,11 +48,11 @@ fn the_files_end_their_lines_as_the_programs_text_mode_does() {
 fn a_relative_or_default_name_lands_in_the_game_folder() {
     let folder = Path::new("eq");
     assert_eq!(
-        destination(folder, None, "Name-Inventory.txt".into()),
+        destination(folder, None, "Name-Inventory.txt"),
         folder.join("Name-Inventory.txt")
     );
     assert_eq!(
-        destination(folder, Some("mine.txt"), "Name-Inventory.txt".into()),
+        destination(folder, Some("mine.txt"), "Name-Inventory.txt"),
         folder.join("mine.txt")
     );
 }
@@ -208,5 +208,32 @@ fn the_raid_file_writes_the_grouped_members_by_group_then_the_rest_as_group_0() 
         "1\tLead\t50\tWarrior\tLeader\t\n\
          2\tSecond\t50\tWarrior\tGroupLeader\t\n\
          0\tLoose\t50\tWarrior\tMember\t\n"
+    );
+}
+
+#[test]
+fn a_default_name_from_the_server_stays_one_file_in_the_game_folder() {
+    let folder = Path::new("game");
+    for hostile in [
+        "..\\..\\Windows\\evil-20261209-010203.txt",
+        "../../etc/evil.txt",
+        "C:\\evil.txt",
+        "a*b?c\"d<e>f|g\u{1}.txt",
+    ] {
+        let path = destination(folder, None, hostile);
+        assert_eq!(path.parent(), Some(folder), "{hostile}");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            !name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|', '\u{1}']),
+            "{name}"
+        );
+    }
+    assert_eq!(bare_name(".."), "_");
+    assert_eq!(bare_name(" . "), "_");
+    assert_eq!(bare_name("Guild of Note-x.txt"), "Guild of Note-x.txt");
+    // A path the player typed goes as typed, as the program takes it.
+    assert_eq!(
+        destination(folder, Some("..\\mine.txt"), "x"),
+        folder.join("..\\mine.txt")
     );
 }
