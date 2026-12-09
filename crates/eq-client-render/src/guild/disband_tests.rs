@@ -149,6 +149,18 @@ fn no_the_twenty_seconds_running_out_and_the_session_ending_send_nothing() {
     assert!(receiver.try_recv().is_err());
     assert_eq!(lines(&app), Vec::<String>::new());
 
+    // A Yes on the very frame the wait runs out is too late as well.
+    let (mut app, receiver, [yes, ..]) = self::app(Some(GuildRank::Leader));
+    typed(&mut app, "/guilddelete");
+    let mut disbanding = app.world_mut().resource_mut::<Disbanding>();
+    disbanding.asking.as_mut().unwrap().1 -= DISBAND_WAIT;
+    clicks::click(&mut app, yes);
+    app.update();
+    assert_eq!(question(&app), None);
+    assert!(app.world().resource::<Disbanding>().asking.is_none());
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(lines(&app), Vec::<String>::new());
+
     // The admission ending.
     let (mut app, receiver, [yes, ..]) = self::app(Some(GuildRank::Leader));
     typed(&mut app, "/guilddelete");

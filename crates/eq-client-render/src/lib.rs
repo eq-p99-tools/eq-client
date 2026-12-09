@@ -137,6 +137,7 @@ mod reports;
 mod resources;
 mod resurrection;
 mod rich_light;
+mod screenshot_key;
 pub mod script;
 mod script_workbench;
 mod select_preview;

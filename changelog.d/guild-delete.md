@@ -5,3 +5,5 @@
   ending sends nothing. Scripts get the same question and answer it as a
   player does. Only the whole word works: the program's shortest form for
   it is unread.
+
+- A Yes given on the very frame the 20-second wait runs out no longer disbands the guild.

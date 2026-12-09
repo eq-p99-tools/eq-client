@@ -150,6 +150,7 @@ pub(super) fn features(app: &mut App) {
     app.add_plugins((
         crate::output_file::OutputFilePlugin,
         crate::key_commands::KeyCommandsPlugin,
+        crate::screenshot_key::ScreenshotKeyPlugin,
     ));
     // The windows.
     app.add_plugins((

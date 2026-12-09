@@ -32,11 +32,19 @@ pub(crate) enum ChatKey {
     Say,
     /// 149 `CMDMODE_EMOTE`: `:`.
     Emote,
+    /// 249, past the name table: `;`.
+    Channel,
 }
 
 impl ChatKey {
     /// Every one, in the program's order.
-    pub(crate) const ALL: [Self; 4] = [Self::Tell, Self::Reply, Self::Say, Self::Emote];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Tell,
+        Self::Reply,
+        Self::Say,
+        Self::Emote,
+        Self::Channel,
+    ];
 }
 
 impl ChatKey {
@@ -48,6 +56,7 @@ impl ChatKey {
             Self::Reply => "Reply",
             Self::Say => "Say",
             Self::Emote => "Emote",
+            Self::Channel => "Channel Chat",
         }
     }
 }
@@ -70,6 +79,7 @@ pub(crate) fn chat_words(key: ChatKey, last_teller: Option<&str>) -> Option<Stri
         ChatKey::Reply => last_teller.map(tell_line),
         ChatKey::Say => Some("'".to_owned()),
         ChatKey::Emote => Some(":".to_owned()),
+        ChatKey::Channel => Some(";".to_owned()),
     }
 }
 
@@ -146,5 +156,6 @@ mod tests {
         assert_eq!(chat_words(ChatKey::Reply, None), None);
         assert_eq!(chat_words(ChatKey::Say, None).as_deref(), Some("'"));
         assert_eq!(chat_words(ChatKey::Emote, None).as_deref(), Some(":"));
+        assert_eq!(chat_words(ChatKey::Channel, None).as_deref(), Some(";"));
     }
 }

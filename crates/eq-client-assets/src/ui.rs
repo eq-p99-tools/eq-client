@@ -1498,6 +1498,13 @@ pub struct OfficialOptions {
     /// Whether the Story window opens itself for an unread article:
     /// `Automatic` in `[News]`, as `%d`.
     pub news_automatic: Option<bool>,
+    /// The screenshot key's file type: `ScreenshotType` in `[Defaults]`,
+    /// the file name's extension (read g18-g16-leftovers, 0x438ed8; "bmp"
+    /// when missing).
+    pub screenshot_type: Option<String>,
+    /// The number the screenshot key's next file starts looking from:
+    /// `ScreenshotNumber` in `[Defaults]`.
+    pub screenshot_number: Option<u32>,
     /// Whether spell-effect particles play: `ShowSpellEffects` in
     /// `[Defaults]`, or a non-zero `SpellParticleDensity` where that is the
     /// key the installation carries.
@@ -1630,6 +1637,11 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         news_automatic: ini_value(text, "News", "Automatic")
             .and_then(|value| value.trim().parse::<i64>().ok())
             .map(|value| value != 0),
+        screenshot_type: ini_value(text, "Defaults", "ScreenshotType")
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty()),
+        screenshot_number: ini_value(text, "Defaults", "ScreenshotNumber")
+            .and_then(|value| value.trim().parse().ok()),
         particles: ["Spell", "Environment", "Actor"].map(|family| particle_options(text, family)),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {
             // Some installations carry the choice as the particles page's

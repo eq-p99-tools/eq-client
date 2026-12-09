@@ -146,6 +146,11 @@ pub enum Command {
     SayLine,
     /// Opens the chat line with `:`, which emotes the rest (149).
     EmoteLine,
+    /// Opens the chat line with `;`, which sends the rest to a chat-server
+    /// channel (249).
+    ChannelLine,
+    /// Takes a screenshot into the game's `Screenshots` folder (143).
+    Screenshot,
     /// Shows the Actions window on this tab, from 0 (130-133: Abilities 1,
     /// Combat 2, Socials 3, Main 0; 0x4d22f2).
     ActionsPage(u8),
@@ -396,7 +401,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(140, false, 0x0c, 2),
     reserved(141, false, 0x0d, 2),
     reserved(142, false, 0x4e, 0),
-    reserved(143, false, 0x4a, 0),
+    primary(Command::Screenshot, 0x4a), // 143: keypad -
     reserved(144, false, 0x48, 2),
     reserved(144, true, 0xc8, 2),
     reserved(145, false, 0x50, 2),
@@ -473,7 +478,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(234, false, 0x22, 0),
     reserved(238, false, 0x2d, 4),
     reserved(246, false, 0x21, 5),
-    reserved(249, false, 0x27, 0),
+    primary(Command::ChannelLine, 0x27), // 249: ;
     reserved(250, false, 0x35, 0),
     reserved(256, false, 0x1c, 0),
     reserved(257, false, 0x1c, 4),
