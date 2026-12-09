@@ -378,6 +378,71 @@ pub(crate) struct NowPlaying {
     pub(crate) length: Option<std::time::Duration>,
 }
 
+/// The window's song timer gauge (`SongTimer`, a click seeks, read
+/// g25): its fill shows how far the song has played.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SongTimer;
+
+/// Whether a skin piece is the song timer gauge, by its name.
+pub(crate) fn is_song_timer(name: &str) -> bool {
+    name.strip_prefix("MPW_").unwrap_or(name) == "SongTimer"
+}
+
+/// How far through the current song a click on the timer asked to go,
+/// from 0 to 1, until the player seeks there.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Seek(pub(crate) Option<f32>);
+
+/// The share of the song played, from 0 to 1; none for a song whose length
+/// is unknown.
+pub(crate) fn played(now: NowPlaying) -> Option<f32> {
+    let length = now.length.filter(|length| !length.is_zero())?;
+    Some((now.position.as_secs_f32() / length.as_secs_f32()).clamp(0.0, 1.0))
+}
+
+/// Fills the song timer as far as the song has played, empty with none.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+fn song_timer(
+    list: Res<Playlist>,
+    now: Res<NowPlaying>,
+    mut fills: Query<(&crate::skinned::Shows, &mut Node)>,
+) {
+    let playing = list.state() != State::Stopped && list.current().is_some();
+    let fraction = if playing {
+        played(*now).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    let width = Val::Percent(fraction * 100.0);
+    for (shows, mut node) in &mut fills {
+        if *shows == crate::skinned::Shows::SongTime && node.width != width {
+            node.width = width;
+        }
+    }
+}
+
+/// The song timers whose press changed.
+type TimerPresses<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Interaction,
+        &'static bevy::ui::RelativeCursorPosition,
+    ),
+    (With<SongTimer>, Changed<Interaction>),
+>;
+
+/// A press on the song timer asks to seek to where it landed.
+fn timer_clicks(timers: TimerPresses, mut seek: ResMut<Seek>) {
+    for (interaction, cursor) in &timers {
+        if *interaction == Interaction::Pressed
+            && let Some(at) = cursor.normalized
+        {
+            seek.0 = Some((at.x + 0.5).clamp(0.0, 1.0));
+        }
+    }
+}
+
 /// One of the window's four clock labels (`MPW_PositionMin`,
 /// `MPW_PositionSec`, `MPW_DurationMin`, `MPW_DurationSec`).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -865,8 +930,9 @@ fn play(
         Res<crate::ViewerSettings>,
     ),
     mut voices: Query<(Entity, &Voice, Option<&mut AudioSink>)>,
-    (mut failed, mut now): (Local<u32>, ResMut<NowPlaying>),
+    (mut failed, mut now, mut seek): (Local<u32>, ResMut<NowPlaying>, ResMut<Seek>),
 ) {
+    let seek_to = seek.0.take();
     let volume = if settings.0.no_sound {
         0.0
     } else {
@@ -887,6 +953,11 @@ fn play(
         };
         now.set_if_neq(playing);
         if let Some(mut sink) = sink {
+            if let (Some(fraction), Some(length)) = (seek_to, voice.length)
+                && let Err(error) = sink.try_seek(length.mul_f32(fraction))
+            {
+                warn!(%error, "/mp3: the song cannot seek");
+            }
             sink.set_volume(Volume::Linear(volume));
             match (list.state(), sink.is_paused()) {
                 (State::Paused, false) => sink.pause(),
@@ -947,9 +1018,12 @@ pub(crate) fn install(app: &mut App) {
     app.init_resource::<Playlist>()
         .init_resource::<HoldsZoneMusic>()
         .init_resource::<NowPlaying>()
+        .init_resource::<Seek>()
         .add_systems(
             Update,
-            (answers, play, clock).chain().in_set(crate::Slot::Answers),
+            (answers, timer_clicks, play, clock, song_timer)
+                .chain()
+                .in_set(crate::Slot::Answers),
         )
         .add_systems(Update, buttons.in_set(crate::Slot::Buttons));
 }

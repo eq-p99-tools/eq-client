@@ -206,6 +206,7 @@ fn show_labels(
                 Some(crate::give::ink(world, crate::give::Side::Mine)),
             ),
             Shows::Fill(_)
+            | Shows::SongTime
             | Shows::LinesFill(_)
             | Shows::Attacking
             | Shows::WhilePetSits(_)

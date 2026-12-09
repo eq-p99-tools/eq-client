@@ -157,6 +157,9 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
 pub(crate) enum Shows {
     /// A gauge's fill, as wide as its fraction.
     Fill(u32),
+    /// The Music Player's song timer's fill (`SongTimer`): how far the
+    /// current song has played ([`crate::music_player`]).
+    SongTime,
     /// A gauge's progress within the current fifth.
     LinesFill(u32),
     /// A gauge's text.
@@ -2498,6 +2501,23 @@ fn gauge(
     gauge: &Gauge,
     inside: &Area,
 ) {
+    gauge_showing(
+        window,
+        art,
+        gauge,
+        inside,
+        gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill),
+    );
+}
+
+/// A gauge whose fill shows this.
+fn gauge_showing(
+    window: &mut ChildSpawnerCommands,
+    art: &mut crate::sheets::Art,
+    gauge: &Gauge,
+    inside: &Area,
+    fill: Shows,
+) {
     let area = gauge.area;
     let parts = bar_parts(gauge);
     let step = Step::of(gauge, &parts);
@@ -2514,12 +2534,20 @@ fn gauge(
             area.height,
         )
     });
+    if fill == Shows::SongTime {
+        // A click seeks the song to where it lands.
+        root.insert((
+            Interaction::default(),
+            bevy::ui::RelativeCursorPosition::default(),
+            crate::music_player::SongTimer,
+        ));
+    }
     if let Some(shows) = gauge.eq_type.and_then(owned_gauge) {
         root.insert((shows, Visibility::Hidden));
     }
     root.with_children(|root| {
         if step.is_none() {
-            gauge_layer(root, art, gauge, &parts, Layer::Whole);
+            gauge_layer(root, art, gauge, &parts, (Layer::Whole, fill));
             return;
         }
         let cut = || Node {
@@ -2527,10 +2555,10 @@ fn gauge(
             ..at(0.0, 0.0, area.width, area.height)
         };
         root.spawn(cut())
-            .with_children(|under| gauge_layer(under, art, gauge, &parts, Layer::Under));
-        gauge_layer(root, art, gauge, &parts, Layer::Fill(step));
+            .with_children(|under| gauge_layer(under, art, gauge, &parts, (Layer::Under, fill)));
+        gauge_layer(root, art, gauge, &parts, (Layer::Fill(step), fill));
         root.spawn(cut())
-            .with_children(|over| gauge_layer(over, art, gauge, &parts, Layer::Over));
+            .with_children(|over| gauge_layer(over, art, gauge, &parts, (Layer::Over, fill)));
     });
 }
 
@@ -2601,7 +2629,7 @@ fn gauge_layer(
     art: &mut crate::sheets::Art,
     gauge: &Gauge,
     parts: &BarParts,
-    layer: Layer,
+    (layer, fill_shows): (Layer, Shows),
 ) {
     let look = &gauge.look;
     let natural = |piece: &Piece| at(0.0, 0.0, to_f32(piece.width), to_f32(piece.height));
@@ -2642,17 +2670,7 @@ fn gauge_layer(
             picture(bar, art, piece, natural(piece));
         }
         if let (Some(step), Some(piece)) = (fill, &look.fill) {
-            gauge_fill(
-                bar,
-                art,
-                gauge,
-                piece,
-                (
-                    gauge.eq_type.map_or(Shows::Fill(0), Shows::Fill),
-                    gauge.fill_tint,
-                    step,
-                ),
-            );
+            gauge_fill(bar, art, gauge, piece, (fill_shows, gauge.fill_tint, step));
         }
         if over && let Some(piece) = &look.lines {
             picture(bar, art, piece, natural(piece));
