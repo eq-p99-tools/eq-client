@@ -70,6 +70,14 @@ impl Asked {
     }
 }
 
+impl Notes {
+    /// Whether the box's last unsaved edit is [`SETTLE`] old at `now`.
+    fn settled(&self, now: std::time::Instant) -> bool {
+        self.edited
+            .is_some_and(|edited| now.saturating_duration_since(edited) >= SETTLE)
+    }
+}
+
 /// Whether a skin's text box is the Notes window's box.
 pub(crate) fn is_box(owner: WindowId, id: Option<&str>) -> bool {
     owner == WINDOW && id == Some("PlayerNotesInput")
@@ -196,10 +204,7 @@ fn answers(
     }
     let open = shown.displayed(WINDOW);
     let in_world = online.in_world();
-    let settled = notes
-        .edited
-        .is_some_and(|edited| now.saturating_duration_since(edited) >= SETTLE);
-    if (*was_open && !open) || (*was_in && !in_world) || settled {
+    if (*was_open && !open) || (*was_in && !in_world) || notes.settled(now) {
         notes.save(now);
     }
     if !in_world && shown.is_open(WINDOW) {

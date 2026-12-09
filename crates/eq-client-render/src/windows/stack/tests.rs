@@ -457,3 +457,13 @@ fn floating_windows_drawn_take_places_only_among_those_drawn() {
     assert_eq!(among(floating[0]), Layer::Floating.base() + 2);
     assert_eq!(among(front), Layer::Floating.base() + 1);
 }
+
+#[test]
+fn every_window_the_eq_menu_lists_has_a_name() {
+    for id in WindowId::ALL
+        .into_iter()
+        .filter(|id| id.describe().toggle != super::super::Toggle::Never)
+    {
+        assert!(!name(id).trim().is_empty(), "{id:?} has no menu name");
+    }
+}

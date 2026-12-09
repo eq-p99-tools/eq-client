@@ -76,3 +76,12 @@ fn the_skins_quick_help_buttons_are_known() {
     assert_eq!(Control::of("HPTipsButton"), Some(Control::Tips));
     assert_eq!(Control::of("HPTitle"), None);
 }
+
+#[test]
+fn named_entities_read_as_their_characters_and_nbsp_keeps_its_spaces() {
+    let page = "<br>&nbsp;&nbsp;Say &lt;words&gt; &amp; more &copy; AT&T";
+    assert_eq!(
+        runs(page),
+        [("\n  Say <words> & more &copy; AT&T".into(), INK, None)]
+    );
+}
