@@ -2938,7 +2938,8 @@ fn targeted_player(online: &super::online::OnlineState) -> String {
 }
 
 /// A group command by its name: an invitation for the player named, or else
-/// the targeted player, which the session refuses when it names no one;
+/// the targeted player, which the session refuses when it names no one,
+/// unless an invitation waits, which `/invite` alone accepts;
 /// or leaving the group, or as its leader removing the target or disbanding it, as the
 /// server decides, which with an invitation waiting declines it.
 fn group_command(
@@ -2948,6 +2949,11 @@ fn group_command(
     session_id: u64,
 ) -> ClientCommand {
     match name {
+        // With an invitation waiting, `/invite` alone accepts it, as the
+        // program's handler does (0x49d3cc, which joins through 0x49d7b6).
+        "invite" if words.trim().is_empty() && online.world().group_invitation().is_some() => {
+            super::group::joining(online.world(), session_id)
+        }
         "invite" => ClientCommand::Group(
             Stamp::now(session_id).on(GroupCommand::Invite {
                 name: words

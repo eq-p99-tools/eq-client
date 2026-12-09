@@ -148,12 +148,21 @@ impl ZoneMap {
 impl ZoneMap {
     /// One layer's file as the original's Save Map writes it: that layer's
     /// lines, then its labels, each on its own line ending in CR LF (the
-    /// file is written in text mode). A label's spaces are written as `_`
+    /// file is written in text mode), after the file's other lines, which
+    /// the original drops. Lines and labels keep the order this client
+    /// holds them in; the original, which reads each to the head of its
+    /// list, reverses a file's order at each load and save. A label's spaces are written as `_`
     /// and its words cut to 255 characters.
     #[must_use]
     pub fn layer_text(&self, layer: u8) -> String {
         use std::fmt::Write as _;
         let mut text = String::new();
+        // The program drops these (0x532bcd writes only lines and labels);
+        // this client keeps them, at the head of the file, where a map's
+        // comments usually stand.
+        for (_, line) in self.kept.iter().filter(|(kept, _)| *kept == layer) {
+            let _ = write!(text, "{line}\r\n");
+        }
         for line in self.lines.iter().filter(|line| line.layer == layer) {
             let ([x1, y1, z1], [x2, y2, z2], [red, green, blue]) = (line.from, line.to, line.color);
             let _ = write!(
@@ -173,9 +182,6 @@ impl ZoneMap {
                 text,
                 "P {x:.4}, {y:.4}, {z:.4},  {red}, {green}, {blue},  {size},  {words}\r\n"
             );
-        }
-        for (_, line) in self.kept.iter().filter(|(kept, _)| *kept == layer) {
-            let _ = write!(text, "{line}\r\n");
         }
         text
     }
@@ -322,8 +328,8 @@ mod tests {
         std::fs::create_dir_all(&maps).unwrap();
         // A Windows-1252 label, a line the reader can't take, and a layer
         // that is there but can't be read (here a folder).
-        let mut first = b"P 1.0000, 2.0000, 3.0000,  1, 2, 3,  2,  Caf\xe9\r\n".to_vec();
-        first.extend_from_slice(b"; drawn by hand\r\n");
+        let mut first = b"; drawn by hand\r\n".to_vec();
+        first.extend_from_slice(b"P 1.0000, 2.0000, 3.0000,  1, 2, 3,  2,  Caf\xe9\r\n");
         std::fs::write(maps.join("inside_1.txt"), &first).unwrap();
         std::fs::create_dir_all(maps.join("inside_2.txt")).unwrap();
         let mut map = ZoneMap::load(&folder, "inside").unwrap();
@@ -346,6 +352,31 @@ mod tests {
                 .ends_with(b",  1,  ?\r\n")
         );
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_comment_stays_at_the_head_when_a_label_is_added_first() {
+        let mut map = ZoneMap::default();
+        map.read(
+            "# Made by hand\r\nL 1, 2, 3, 4, 5, 6, 7, 8, 9\r\nP 1, 2, 3, 4, 5, 6, 1, Old\r\n",
+            1,
+        );
+        map.labels.insert(
+            0,
+            MapLabel {
+                at: [0.0; 3],
+                color: [0; 3],
+                size: 1,
+                text: "New one".into(),
+                layer: 1,
+            },
+        );
+        let text = map.layer_text(1);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "# Made by hand");
+        assert!(lines[1].starts_with("L "));
+        assert!(lines[2].ends_with("New_one"));
+        assert!(lines[3].ends_with("Old"));
     }
 
     #[test]

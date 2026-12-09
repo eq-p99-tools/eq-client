@@ -2965,8 +2965,41 @@ fn plain_label(
             theme::text("", font(label.font), theme::INK_DIM),
             geometry,
         ),
+        None if label.wraps => wrapped_in(window, node, label.align, text, geometry),
         None => aligned_in(window, node, label.align, text, geometry),
     }
+}
+
+/// Text whose skin label says `NoWrap` false: its words wrap within the
+/// label's width from the box's top, aligned as the skin aligns them. A
+/// label that says nothing stays on one line, as the program's label loader
+/// seeds `NoWrap` true (0x5d4bc3).
+fn wrapped_in(
+    window: &mut ChildSpawnerCommands,
+    mut node: Node,
+    align: Align,
+    text: impl Bundle,
+    geometry: Option<reflow::Geometry>,
+) {
+    let justify = match align {
+        Align::Left => Justify::Left,
+        Align::Center => Justify::Center,
+        Align::Right => Justify::Right,
+    };
+    node.align_items = AlignItems::FlexStart;
+    node.overflow = Overflow::clip();
+    let mut drawn = window.spawn(node);
+    if let Some(geometry) = geometry {
+        drawn.insert(geometry);
+    }
+    drawn.with_child((
+        text,
+        TextLayout::new(justify, LineBreak::WordBoundary),
+        Node {
+            width: percent(100),
+            ..default()
+        },
+    ));
 }
 
 /// Whether a label's text sits at the top of its box: one whose words wrap
