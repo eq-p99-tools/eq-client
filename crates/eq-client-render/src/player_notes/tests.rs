@@ -68,7 +68,7 @@ fn an_edit_settles_after_three_seconds_and_a_save_clears_it() {
     assert!(!notes.settled(edited + SETTLE));
     notes.text = "one\n".into();
     notes.edited = Some(edited);
-    assert!(!notes.settled(edited + SETTLE - std::time::Duration::from_millis(1)));
+    assert!(!notes.settled(edited + std::time::Duration::from_millis(2999)));
     assert!(notes.settled(edited + SETTLE));
     notes.save(edited + SETTLE);
     assert!(!notes.settled(edited + SETTLE * 2));

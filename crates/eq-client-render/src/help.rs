@@ -143,15 +143,12 @@ fn entities(text: &str) -> String {
             };
             Some((c, end + 1))
         });
-        match named {
-            Some((c, length)) => {
-                out.push(c);
-                rest = &after[length..];
-            }
-            None => {
-                out.push('&');
-                rest = after;
-            }
+        if let Some((c, length)) = named {
+            out.push(c);
+            rest = &after[length..];
+        } else {
+            out.push('&');
+            rest = after;
         }
     }
     out.push_str(rest);

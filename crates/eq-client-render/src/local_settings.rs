@@ -477,7 +477,7 @@ pub(crate) fn printed_lines(text: &str) -> Vec<String> {
 
 /// A said line as the print helper splits it, each part keeping whose
 /// words they are and their colour.
-fn printed(said: crate::chat::Said) -> Vec<crate::chat::Said> {
+fn printed(said: &crate::chat::Said) -> Vec<crate::chat::Said> {
     printed_lines(&said.words.text)
         .into_iter()
         .map(|text| crate::chat::Said {
@@ -500,7 +500,7 @@ fn browse_lines(
     said: &dyn Fn(u32, &[String], &str) -> crate::chat::Said,
 ) -> Vec<crate::chat::Said> {
     let Some(address) = address else {
-        return printed(if www {
+        return printed(&if www {
             said(WWW_USAGE, &[], "Usage: /www <address>")
         } else {
             said(URL_USAGE, &[], "Usage: /url <address>")
@@ -511,7 +511,7 @@ fn browse_lines(
     } else {
         address
     };
-    let lines = printed(said(
+    let lines = printed(&said(
         OPENING,
         std::slice::from_ref(&address),
         &format!("Opening {address}"),
