@@ -38,3 +38,21 @@ fn only_the_windows_input_box_is_the_notes_box() {
     assert!(!is_box(WindowId::Note, Some("PlayerNotesInput")));
     assert!(!is_box(WindowId::PlayerNotes, None));
 }
+
+#[test]
+fn notes_dropped_with_edits_save_them() {
+    let directory = std::env::temp_dir().join(format!("eq-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    {
+        let mut notes = Notes::default();
+        notes.store.open(Some(&directory));
+        notes.store.loaded_text(String::new());
+        notes.text = "one\ntwo\n".into();
+        notes.edited = Some(std::time::Instant::now());
+    }
+    assert_eq!(
+        std::fs::read_to_string(directory.join(FILE)).unwrap(),
+        "one\r\ntwo\r\n"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
