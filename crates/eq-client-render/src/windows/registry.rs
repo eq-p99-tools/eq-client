@@ -130,6 +130,8 @@ pub(crate) enum WindowId {
     EditLabel,
     /// The skin's colour picker, opened from the label dialog.
     ColorPicker,
+    /// The skin's Alarm window, offered at the run's first world entry.
+    Alarm,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -415,7 +417,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 54] = [
+    pub(crate) const ALL: [Self; 55] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -465,6 +467,7 @@ impl WindowId {
         Self::MapToolbar,
         Self::EditLabel,
         Self::ColorPicker,
+        Self::Alarm,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -529,6 +532,7 @@ impl WindowId {
             Self::MapToolbar => Some("MapToolbarWnd"),
             Self::EditLabel => Some("EditLabelWnd"),
             Self::ColorPicker => Some("ColorPickerWnd"),
+            Self::Alarm => Some("AlarmWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -623,6 +627,7 @@ impl WindowId {
             Self::MapToolbar => "map-toolbar",
             Self::EditLabel => "edit-label",
             Self::ColorPicker => "color-picker",
+            Self::Alarm => "alarm",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -965,6 +970,13 @@ impl WindowId {
                 layer: Layer::Popup,
                 persists: false,
                 ..floating("", Placement::TopLeft(260.0, 140.0), false, &[])
+            },
+            // Where the skin places it (EQUI_AlarmWnd.xml), above the
+            // windows as a dialog; the program offers it, so its Show is
+            // not kept.
+            Self::Alarm => Description {
+                layer: Layer::Popup,
+                ..floating("", Placement::TopLeft(150.0, 100.0), false, &[])
             },
             // Where the skin places its container window (EQUI_Container.xml).
             Self::WorldContainer => floating("", Placement::TopLeft(350.0, 100.0), false, &[]),

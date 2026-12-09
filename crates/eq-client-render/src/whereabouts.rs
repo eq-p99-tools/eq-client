@@ -18,14 +18,20 @@
 //! own words stand. A string the installation lacks gives no line. The Mac
 //! client's own answer wasn't read, so there it is refused for now.
 //!
-//! `/played` too (checklist 6.490b, read R49-8 a): the Titanium program
-//! answers from three profile fields, in line 0xe24 the account's entitled
-//! time in years (its days × 1/365, one decimal), in 0x32a8 when the
-//! character was made, and in 0x32af its played time in days, hours and
-//! minutes. It adds a minute each minute after the profile itself
-//! (0x422526), and so does this client. The creation time is shown as the
-//! program's `%#c` shows it in the C locale (inferred); the Mac client's
-//! `/played` wasn't read, so there it is refused for now.
+//! `/played` too (checklist 6.490b, read R49-8 a, order and words read
+//! eq-ka8, 0x46f9cb): the Titanium program says, in this order, the
+//! character's birthdate (12968), their total time played (12975, in days,
+//! hours and minutes), how long this run of the program has lasted (6683),
+//! the time left until the alarm while one is set (6684, see
+//! [`crate::alarm`]), and the account's entitled time in years (3620, its
+//! days × 1/365, one decimal). A time is said in its parts that aren't 0,
+//! largest first, each singular at 1 and plural otherwise (12969 to 12974,
+//! 6686 and 6687), joined by 6688 to 6691, and as "0 seconds" when all are
+//! 0; the played time has no seconds. The program adds a played minute
+//! each minute after the profile itself (0x422526), and so does this
+//! client. The creation time is shown as the program's `%#c` shows it in
+//! the C locale (inferred); the Mac client's `/played` wasn't read, so
+//! there it is refused for now.
 use super::chat::{ChatState, Said};
 use super::hud::messages::Messages;
 use bevy::prelude::*;
@@ -118,6 +124,7 @@ fn answer(
     messages: &Messages,
     installed: InstalledClient,
     now: std::time::Instant,
+    alarm: Option<&crate::alarm::Alarm>,
 ) -> Result<Vec<Said>, String> {
     let player = world.player().ok_or("Enter the world first")?;
     let clock = installed.clock();
@@ -134,10 +141,16 @@ fn answer(
         }
         Asked::Played => {
             let (time, at) = world.played().ok_or("Your played time is not known yet")?;
+            let session = Session {
+                lasted: alarm.map_or(std::time::Duration::ZERO, |alarm| alarm.session(now)),
+                left: alarm.and_then(|alarm| alarm.left(now)),
+            };
             played(
+                &player.name,
                 time,
                 now.saturating_duration_since(at),
                 &jiff::tz::TimeZone::system(),
+                session,
                 messages,
             )
         }
@@ -245,12 +258,22 @@ fn guild_status(world: &ClientWorld, named: Option<&str>, messages: &Messages) -
         .map(|line| Said::official(line).typed(GUILD_STATUS_TYPE))
 }
 
-/// The program's three `/played` lines (read R49-8 a), `elapsed` after
-/// the profile that gave `time`, with the creation time in `zone`.
+/// How long this run of the program has lasted, and how long until the
+/// alarm goes off while one is set.
+#[derive(Clone, Copy, Debug, Default)]
+struct Session {
+    lasted: std::time::Duration,
+    left: Option<std::time::Duration>,
+}
+
+/// The program's `/played` lines (read eq-ka8, 0x46f9cb), `elapsed`
+/// after the profile that gave `time`, with the creation time in `zone`.
 fn played(
+    name: &str,
     time: eq_client_core::played::PlayedTime,
     elapsed: std::time::Duration,
     zone: &jiff::tz::TimeZone,
+    session: Session,
     messages: &Messages,
 ) -> Vec<Said> {
     // The program's 1/365 ([0x6471c8]), shown "%.1f".
@@ -265,28 +288,98 @@ fn played(
     );
     // One played minute per minute since the profile, as the tick adds.
     let minutes = u64::from(time.played_minutes) + elapsed.as_secs() / 60;
-    let (days, hours, minutes) = (minutes / 1440, minutes % 1440 / 60, minutes % 60);
-    let spent = [days, hours, minutes].map(|part| part.to_string());
-    vec![
+    let spent = duration_words(minutes * 60, messages);
+    let mut lines = vec![
         messages.said_or(
-            0xe24,
-            std::slice::from_ref(&years),
-            &format!("This account has {years} years of entitled time."),
+            BIRTHDATE,
+            &[name.to_owned(), made.clone()],
+            &format!("{name}'s birthdate: {made}."),
         ),
         messages.said_or(
-            0x32a8,
-            std::slice::from_ref(&made),
-            &format!("This character was made {made}."),
+            TOTAL_PLAYED,
+            &[name.to_owned(), spent.clone()],
+            &format!("Total time playing {name}: {spent}"),
         ),
-        messages.said_or(
-            0x32af,
-            &spent,
-            &format!(
-                "You have played {} days, {} hours and {} minutes.",
-                spent[0], spent[1], spent[2]
-            ),
-        ),
-    ]
+    ];
+    let lasted = duration_words(session.lasted.as_secs(), messages);
+    lines.push(messages.said_or(
+        THIS_SESSION,
+        std::slice::from_ref(&lasted),
+        &format!("This session: {lasted}"),
+    ));
+    if let Some(left) = session.left {
+        let left = duration_words(left.as_secs(), messages);
+        lines.push(messages.said_or(
+            UNTIL_ALARM,
+            std::slice::from_ref(&left),
+            &format!("Time until alarm: {left}"),
+        ));
+    }
+    lines.push(messages.said_or(
+        ENTITLED,
+        std::slice::from_ref(&years),
+        &format!("Your total time entitled on this account is {years} years."),
+    ));
+    lines
+}
+
+/// `/played`'s lines (read eq-ka8).
+const BIRTHDATE: u32 = 12968;
+const TOTAL_PLAYED: u32 = 12975;
+const THIS_SESSION: u32 = 6683;
+const UNTIL_ALARM: u32 = 6684;
+const ENTITLED: u32 = 3620;
+
+/// A time in seconds in the program's words (0x46f767): its days, hours,
+/// minutes and seconds that aren't 0, largest first, each "%1 day" or "%1
+/// days" and so on, joined as "%1 and %2" or "%1, %2, and %3"; "0 seconds"
+/// when all are 0.
+fn duration_words(seconds: u64, messages: &Messages) -> String {
+    // Each part's size, its singular and plural strings and this client's
+    // words for them.
+    const PARTS: [(u64, u32, u32, &str); 4] = [
+        (86_400, 12969, 12970, "day"),
+        (3600, 12971, 12972, "hour"),
+        (60, 12973, 12974, "minute"),
+        (1, 6686, 6687, "second"),
+    ];
+    let word = |count: u64, (_, one, many, unit): (u64, u32, u32, &str)| {
+        let (id, fallback) = if count == 1 {
+            (one, format!("%1 {unit}"))
+        } else {
+            (many, format!("%1 {unit}s"))
+        };
+        let count = count.to_string();
+        messages
+            .formatted(id, std::slice::from_ref(&count))
+            .unwrap_or_else(|| fallback.replace("%1", &count))
+    };
+    let mut left = seconds;
+    let mut said: Vec<String> = Vec::new();
+    for part in PARTS {
+        let count = left / part.0;
+        left %= part.0;
+        if count > 0 {
+            said.push(word(count, part));
+        }
+    }
+    if said.is_empty() {
+        said.push(word(0, PARTS[3]));
+    }
+    let (id, fallback) = match said.len() {
+        1 => (6688, "%1"),
+        2 => (6689, "%1 and %2"),
+        3 => (6690, "%1, %2, and %3"),
+        _ => (6691, "%1, %2, %3, and %4"),
+    };
+    messages.formatted(id, &said).unwrap_or_else(|| {
+        said.iter()
+            .enumerate()
+            .rev()
+            .fold(fallback.to_owned(), |words, (index, part)| {
+                words.replace(&format!("%{}", index + 1), part)
+            })
+    })
 }
 
 /// The message type the program gives every guild status line (0x111).
@@ -302,6 +395,7 @@ pub(super) fn answers(
     messages: Option<Res<Messages>>,
     settings: Res<crate::ViewerSettings>,
     real: crate::real_clock::RealClock,
+    alarm: Option<Res<crate::alarm::Alarm>>,
 ) {
     let Some(asked) = chat.asked.take() else {
         return;
@@ -316,6 +410,7 @@ pub(super) fn answers(
         messages,
         settings.0.installed_client,
         real.now(),
+        alarm.as_deref(),
     ) {
         Ok(lines) => {
             for line in lines {

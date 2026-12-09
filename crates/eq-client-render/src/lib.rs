@@ -38,6 +38,7 @@ use gpu_assets::{bevy_texture_coordinates, create_image, generate_mip_chain};
 use scene_collision::{ZoneLiquids, build_collision, triangle_height_at};
 
 mod abilities;
+mod alarm;
 mod arrival;
 mod asset_loads;
 mod attention;
@@ -401,6 +402,7 @@ fn seed_official_options(
             (Toggle::EnvironmentSounds, official.env_sounds),
             (Toggle::CombatMusic, official.combat_music),
             (Toggle::InspectOthers, official.inspect_others),
+            (Toggle::ShowAlarmWindow, official.show_alarm_window),
             (Toggle::ReceiveGuildInvites, official.guild_invites),
             (Toggle::JoinGeneralChannels, official.autojoin_help),
             // A music volume of 0 is silent; another value leaves music on,

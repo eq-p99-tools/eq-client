@@ -137,6 +137,8 @@ pub(super) enum Does {
     StopsTracking,
     /// Answers the confirmation dialog's question: Yes (true) or No.
     Answers(bool),
+    /// Dismisses the confirmation dialog's notice: its Ok.
+    Acknowledges,
     /// A button of the bug report or feedback window.
     Report(crate::report_windows::ReportButton),
     Contact(crate::contacts::window::Action),
@@ -150,6 +152,8 @@ pub(super) enum Does {
     MapLabel(crate::map::LabelControl),
     /// A preset, the swatch or Accept of the colour picker.
     PicksColor(crate::map::PickerControl),
+    /// A button of the Alarm window.
+    Alarm(crate::alarm::Control),
     /// Uses the action bound to this slot of the action bar, and shows it.
     HotButton(usize),
     /// Selects the next (true) or previous page of the first hotbar.
@@ -263,7 +267,7 @@ fn social_button(id: &str, owner: WindowId) -> Option<Does> {
 }
 
 /// The map's, its toolbar's, the label dialog's and the colour picker's
-/// buttons. The toolbar's line tools, Auto Map and clearing buttons are not
+/// buttons, and the Alarm window's. The toolbar's line tools, Auto Map and clearing buttons are not
 /// built yet: drawn greyed.
 fn map_button(id: &str, owner: WindowId) -> Option<Does> {
     Some(match owner {
@@ -276,6 +280,7 @@ fn map_button(id: &str, owner: WindowId) -> Option<Does> {
         WindowId::EditLabel => {
             crate::map::LabelControl::of(id).map_or(Does::Nothing, Does::MapLabel)
         }
+        WindowId::Alarm => crate::alarm::Control::of(id).map_or(Does::Nothing, Does::Alarm),
         _ => return None,
     })
 }
@@ -344,11 +349,13 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
             _ => Does::Nothing,
         });
     }
-    // The dialog asks only Yes-or-No questions so far; its OK stays hidden.
+    // Yes and No answer a question; Ok shows alone for a notice
+    // ([`crate::confirm::faces`]).
     if owner == WindowId::Confirmation {
         return match id {
             "Yes_Button" => Some(Does::Answers(true)),
             "No_Button" => Some(Does::Answers(false)),
+            "OK_Button" | "CD_OK_Button" => Some(Does::Acknowledges),
             _ => None,
         };
     }

@@ -18,6 +18,10 @@ use eq_client_core::confirmations::{ConsentId, ConsentKind};
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnswerButton(pub(crate) bool);
 
+/// The confirmation dialog's Ok, shown only for a notice.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OkButton;
+
 /// The confirmation dialog's text, which says what is asked.
 #[derive(Component)]
 pub(crate) struct QuestionText;
@@ -155,6 +159,9 @@ pub(crate) struct Asked {
     question: Option<Question>,
     answer: Option<(Question, bool)>,
     presented: Option<ConsentId>,
+    /// Words the dialog shows with only its Ok, as the program's message
+    /// boxes do (0x548460 with buttons 1): waiting behind any question.
+    notices: std::collections::VecDeque<String>,
 }
 
 impl Asked {
@@ -182,6 +189,17 @@ impl Asked {
     /// The server offer whose question the confirmation window last drew.
     pub(crate) const fn presented(&self) -> Option<ConsentId> {
         self.presented
+    }
+
+    /// Shows these words with only Ok, after any question or notice
+    /// already waiting.
+    pub(crate) fn notify(&mut self, words: String) {
+        self.notices.push_back(words);
+    }
+
+    /// The notice the dialog shows when no question waits.
+    pub(crate) fn notice(&self) -> Option<&str> {
+        self.notices.front().map(String::as_str)
     }
 
     /// Takes back the waiting question, unanswered.
@@ -252,7 +270,9 @@ pub(crate) fn window(
     mut shown: ResMut<Shown>,
     options: Option<Res<crate::options::OptionsState>>,
 ) {
-    let asking = current_consent(&online, options.as_deref()).is_some() || asked.question.is_some();
+    let asking = current_consent(&online, options.as_deref()).is_some()
+        || asked.question.is_some()
+        || !asked.notices.is_empty();
     if asking != shown.is_open(WindowId::Confirmation) {
         if asking {
             shown.open(WindowId::Confirmation);
@@ -273,8 +293,17 @@ pub(crate) fn buttons(
         ResMut<crate::chat::ChatState>,
     ),
     (mut asked, options): (ResMut<Asked>, Option<Res<crate::options::OptionsState>>),
-    buttons: crate::clicks::Clicks<AnswerButton>,
+    (buttons, ok): (
+        crate::clicks::Clicks<AnswerButton>,
+        crate::clicks::Clicks<OkButton>,
+    ),
 ) {
+    if ok.any()
+        && current_consent(&online, options.as_deref()).is_none()
+        && asked.question.is_none()
+    {
+        asked.notices.pop_front();
+    }
     let Some(yes) = buttons.iter().next().map(|answer| answer.0) else {
         return;
     };
@@ -371,17 +400,46 @@ pub(crate) fn show(
             Some(Question::GuildManagement { request_id }) => guild_management
                 .map(|state| state.question(request_id))
                 .unwrap_or_default(),
-            question => question
-                .map(|question| {
-                    question.text(&names, &online, messages.as_deref(), titles.as_deref())
-                })
-                .unwrap_or_default(),
+            Some(question) => {
+                question.text(&names, &online, messages.as_deref(), titles.as_deref())
+            }
+            None => asked.notice().unwrap_or_default().to_owned(),
         },
     };
     for mut text in &mut texts {
         if text.0 != wanted {
             text.0.clone_from(&wanted);
         }
+    }
+}
+
+/// Shows Yes and No for a question and Ok alone for a notice, as the
+/// program's dialog shows the buttons its caller names.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+pub(crate) fn faces(
+    (online, asked, options): (
+        Res<OnlineState>,
+        Res<Asked>,
+        Option<Res<crate::options::OptionsState>>,
+    ),
+    mut answers: Query<&mut Visibility, (With<AnswerButton>, Without<OkButton>)>,
+    mut oks: Query<&mut Visibility, (With<OkButton>, Without<AnswerButton>)>,
+) {
+    let notice = current_consent(&online, options.as_deref()).is_none()
+        && asked.question.is_none()
+        && !asked.notices.is_empty();
+    let shown = |on: bool| {
+        if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
+    for mut visibility in &mut answers {
+        visibility.set_if_neq(shown(!notice));
+    }
+    for mut visibility in &mut oks {
+        visibility.set_if_neq(shown(notice));
     }
 }
 
@@ -459,6 +517,54 @@ mod tests {
                 .duel()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_notice_shows_with_ok_alone_until_ok_is_pressed() {
+        use crate::clicks::testing as clicks;
+
+        let mut app = crate::testing::app();
+        app.insert_resource(Outbox::new(None))
+            .insert_resource(OnlineState::new(true))
+            .init_resource::<Asked>()
+            .init_resource::<crate::chat::ChatState>()
+            .add_systems(Update, (buttons, window, show, faces).chain());
+        let yes = app
+            .world_mut()
+            .spawn((Interaction::None, AnswerButton(true), Visibility::Inherited))
+            .id();
+        let ok = app
+            .world_mut()
+            .spawn((Interaction::None, OkButton, Visibility::Hidden))
+            .id();
+        let text = app.world_mut().spawn((QuestionText, Text::default())).id();
+        {
+            let mut asked = app.world_mut().resource_mut::<Asked>();
+            asked.notify("First.".into());
+            asked.notify("Second.".into());
+        }
+        app.update();
+        let visible = |app: &App, entity| {
+            *app.world().get::<Visibility>(entity).unwrap() != Visibility::Hidden
+        };
+        assert!(
+            app.world()
+                .resource::<Shown>()
+                .is_open(WindowId::Confirmation)
+        );
+        assert_eq!(app.world().get::<Text>(text).unwrap().0, "First.");
+        assert!(visible(&app, ok) && !visible(&app, yes));
+        clicks::click(&mut app, ok);
+        app.update();
+        assert_eq!(app.world().get::<Text>(text).unwrap().0, "Second.");
+        clicks::click(&mut app, ok);
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<Shown>()
+                .is_open(WindowId::Confirmation)
+        );
+        assert!(visible(&app, yes) && !visible(&app, ok));
     }
 
     #[test]

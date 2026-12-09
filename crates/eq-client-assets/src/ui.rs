@@ -1483,6 +1483,10 @@ pub struct OfficialOptions {
     /// `InspectOthers` in `[Defaults]` (read R49-16), on when its first
     /// letter is t, T or 1 and off otherwise, TRUE when missing.
     pub inspect_others: Option<bool>,
+    /// Whether the Alarm window shows at the first world entry:
+    /// `ShowAlarmWindow` in `[Defaults]` (read eq-ka8), on when its first
+    /// letter is t, T or 1 and off otherwise, TRUE when missing.
+    pub show_alarm_window: Option<bool>,
     /// Whether spell-effect particles play: `ShowSpellEffects` in
     /// `[Defaults]`, or a non-zero `SpellParticleDensity` where that is the
     /// key the installation carries.
@@ -1599,6 +1603,8 @@ fn options_from_ini(text: &str) -> OfficialOptions {
         sound_realism: ini_value(text, "Options", "Realism")
             .and_then(|value| value.trim().parse().ok()),
         inspect_others: ini_value(text, "Defaults", "InspectOthers")
+            .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
+        show_alarm_window: ini_value(text, "Defaults", "ShowAlarmWindow")
             .map(|value| matches!(value.trim().chars().next(), Some('t' | 'T' | '1'))),
         particles: ["Spell", "Environment", "Actor"].map(|family| particle_options(text, family)),
         spell_effects: flag("Defaults", "ShowSpellEffects").or_else(|| {

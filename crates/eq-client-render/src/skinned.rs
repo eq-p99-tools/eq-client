@@ -130,6 +130,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::MapToolbar => "EQUI_MapToolbarWnd.xml",
         WindowId::EditLabel => "EQUI_EditLabelWnd.xml",
         WindowId::ColorPicker => "EQUI_ColorPickerWnd.xml",
+        WindowId::Alarm => "EQUI_AlarmWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1416,6 +1417,7 @@ fn behave(
         Does::Answers(accept) => {
             drawn.insert((Button, super::confirm::AnswerButton(accept), skin()))
         }
+        Does::Acknowledges => drawn.insert((Button, super::confirm::OkButton, skin())),
         // The skin lists the bug report's drop-down last, over the left of
         // Location (x 130-196 of both installed skins, live look 11-24). The
         // button stays on top so all of it takes a click; the program's own
@@ -1438,6 +1440,7 @@ fn behave(
         )),
         Does::Maps(action) => drawn.insert((Button, action, skin())),
         Does::MapLabel(control) => drawn.insert((Button, control, skin())),
+        Does::Alarm(control) => drawn.insert((Button, control, skin())),
         Does::PicksColor(control) => {
             if let crate::map::PickerControl::Preset(_) = control {
                 let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
@@ -1719,6 +1722,7 @@ fn caption(
         | Does::LinkLoot
         | Does::StopsTracking
         | Does::Answers(_)
+        | Does::Acknowledges
         | Does::Contact(_)
         | Does::Report(_)
         | Does::TurnsPage(_)
@@ -1726,6 +1730,7 @@ fn caption(
         | Does::Maps(_)
         | Does::MapLabel(_)
         | Does::PicksColor(_)
+        | Does::Alarm(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)
@@ -1864,6 +1869,7 @@ type Stateful<'w, 's> = Query<
             Option<&'static EmptyHotbutton>,
             Option<&'static crate::map::MapButton>,
             Option<&'static crate::map::LabelControl>,
+            Option<&'static crate::alarm::Control>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1898,7 +1904,10 @@ pub(crate) fn buttons(
         Option<Res<crate::map::LabelDialog>>,
     ),
     mut buttons: Stateful,
-    mut trace: Option<ResMut<crate::button_trace::Drawn>>,
+    (alarm, mut trace): (
+        Option<Res<crate::alarm::Alarm>>,
+        Option<ResMut<crate::button_trace::Drawn>>,
+    ),
 ) {
     let finding = guide
         .as_deref()
@@ -1927,6 +1936,7 @@ pub(crate) fn buttons(
             empty_face,
             map_button,
             label_control,
+            alarm_control,
         ),
         interaction,
         mut image,
@@ -1939,6 +1949,13 @@ pub(crate) fn buttons(
                 (map_button, label_control),
                 (view.as_deref(), label.as_deref()),
             ) =>
+            {
+                on
+            }
+            // The Alarm window's "do not show" box.
+            _ if let Some(on) = alarm_control
+                .zip(alarm.as_deref())
+                .and_then(|(control, alarm)| alarm.checked(*control)) =>
             {
                 on
             }

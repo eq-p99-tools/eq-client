@@ -4,7 +4,7 @@ use eq_client_assets::ui::InstalledClient::{EqMac as EQMAC, Titanium as TITANIUM
 use eq_client_core::WorldEvent;
 
 #[test]
-fn played_says_the_entitled_years_the_creation_and_the_played_time() {
+fn played_says_the_birthdate_the_played_time_the_session_and_the_entitled_years() {
     assert_eq!(Asked::typed("/played"), Some(Asked::Played));
     assert_eq!(Asked::typed("/PLAYED and more"), Some(Asked::Played));
     assert_eq!(Asked::typed("/playedx"), None);
@@ -17,38 +17,87 @@ fn played_says_the_entitled_years_the_creation_and_the_played_time() {
     let utc = jiff::tz::TimeZone::UTC;
     let messages = Messages::parse(
         "EQST0002
-0 3
+0 17
 3620 Entitled %1
-12968 Made %1
-12975 Played %1d %2h %3m
+6683 Session %1
+6684 Alarm in %1
+6686 %1 second
+6687 %1 seconds
+6688 %1
+6689 %1 and %2
+6690 %1, %2, and %3
+6691 %1, %2, %3, and %4
+12968 %1 born %2
+12969 %1 day
+12970 %1 days
+12971 %1 hour
+12972 %1 hours
+12973 %1 minute
+12974 %1 minutes
+12975 Played %1: %2
 ",
     );
-    let lines = |elapsed: u64, messages: &Messages| -> Vec<String> {
+    let lines = |elapsed: u64, session: Session, messages: &Messages| -> Vec<String> {
         played(
+            "Tester",
             time,
             std::time::Duration::from_secs(elapsed),
             &utc,
+            session,
             messages,
         )
         .into_iter()
         .map(|said| said.words.text)
         .collect()
     };
+    let seconds = std::time::Duration::from_secs;
+    let unset = Session {
+        lasted: seconds(3600 + 61),
+        left: None,
+    };
     assert_eq!(
-        lines(59, &messages),
+        lines(59, unset, &messages),
         [
+            "Tester born Tuesday, November 9, 2004, 13:20:00",
+            "Played Tester: 1 day, 2 hours, and 3 minutes",
+            "Session 1 hour, 1 minute, and 1 second",
             "Entitled 2.0",
-            "Made Tuesday, November 9, 2004, 13:20:00",
-            "Played 1d 2h 3m",
         ]
     );
     // A minute after the profile, the program's tick has added one.
-    assert_eq!(lines(60, &messages)[2], "Played 1d 2h 4m");
+    assert_eq!(
+        lines(60, unset, &messages)[1],
+        "Played Tester: 1 day, 2 hours, and 4 minutes"
+    );
+    // With an alarm set, the time left comes after the session's.
+    let set = Session {
+        lasted: seconds(0),
+        left: Some(seconds(86_400 + 7200 + 120 + 5)),
+    };
+    assert_eq!(
+        lines(0, set, &messages)[2..],
+        [
+            "Session 0 seconds",
+            "Alarm in 1 day, 2 hours, 2 minutes, and 5 seconds",
+            "Entitled 2.0",
+        ]
+    );
     // This client's words where the installation lacks the strings.
     assert_eq!(
-        lines(0, &Messages::default())[2],
-        "You have played 1 days, 2 hours and 3 minutes."
+        lines(0, set, &Messages::default()),
+        [
+            "Tester's birthdate: Tuesday, November 9, 2004, 13:20:00.",
+            "Total time playing Tester: 1 day, 2 hours, and 3 minutes",
+            "This session: 0 seconds",
+            "Time until alarm: 1 day, 2 hours, 2 minutes, and 5 seconds",
+            "Your total time entitled on this account is 2.0 years.",
+        ]
     );
+    assert_eq!(
+        duration_words(60 + 1, &Messages::default()),
+        "1 minute and 1 second"
+    );
+    assert_eq!(duration_words(7200, &Messages::default()), "2 hours");
 }
 
 #[test]
@@ -64,7 +113,8 @@ fn played_waits_for_the_profile_and_for_the_mac_read() {
             earth,
             &empty,
             TITANIUM,
-            std::time::Instant::now()
+            std::time::Instant::now(),
+            None,
         )
         .is_err()
     );
@@ -83,12 +133,13 @@ fn played_waits_for_the_profile_and_for_the_mac_read() {
         &empty,
         TITANIUM,
         std::time::Instant::now(),
+        None,
     )
     .unwrap();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 4);
     assert_eq!(
-        lines[0].words.text,
-        "This account has 1.0 years of entitled time."
+        lines[3].words.text,
+        "Your total time entitled on this account is 1.0 years."
     );
     assert!(
         answer(
@@ -97,7 +148,8 @@ fn played_waits_for_the_profile_and_for_the_mac_read() {
             earth,
             &empty,
             EQMAC,
-            std::time::Instant::now()
+            std::time::Instant::now(),
+            None,
         )
         .is_err()
     );
@@ -116,6 +168,7 @@ fn charinfo_says_the_bind_zone_in_this_clients_words() {
             &messages,
             TITANIUM,
             std::time::Instant::now(),
+            None,
         )
     };
     assert_eq!(said(&state), Err("Enter the world first".into()));
@@ -211,6 +264,7 @@ fn guild_status_answers_as_the_program_reads_in_the_installed_strings() {
             messages,
             TITANIUM,
             std::time::Instant::now(),
+            None,
         )
         .unwrap()
     };
@@ -304,6 +358,7 @@ fn guild_status_on_the_mac_client_answers_an_npc_and_names_the_guild_for_any_ran
             &messages,
             EQMAC,
             std::time::Instant::now(),
+            None,
         )
         .unwrap()
     };
@@ -372,7 +427,8 @@ fn loc_and_time_answer_in_the_installed_strings() {
             earth,
             &messages,
             TITANIUM,
-            std::time::Instant::now()
+            std::time::Instant::now(),
+            None,
         ),
         Err("Enter the world first".into())
     );
@@ -384,7 +440,8 @@ fn loc_and_time_answer_in_the_installed_strings() {
             earth,
             &messages,
             TITANIUM,
-            std::time::Instant::now()
+            std::time::Instant::now(),
+            None,
         ),
         Ok(vec![Said::official("At 1.00 2.00 3.00")])
     );
@@ -396,6 +453,7 @@ fn loc_and_time_answer_in_the_installed_strings() {
         &messages,
         TITANIUM,
         std::time::Instant::now(),
+        None,
     )
     .unwrap();
     assert_eq!(lines[0], Said::own("The time in Norrath is not known yet."));
@@ -420,6 +478,7 @@ fn loc_and_time_answer_in_the_installed_strings() {
         &messages,
         TITANIUM,
         std::time::Instant::now(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -434,6 +493,7 @@ fn loc_and_time_answer_in_the_installed_strings() {
         &Messages::default(),
         TITANIUM,
         std::time::Instant::now(),
+        None,
     )
     .unwrap();
     assert_eq!(lines, [Said::own("You stand at 1.00, 2.00, 3.00.")]);
@@ -453,6 +513,17 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
 ",
     );
     let earth = jiff::civil::date(2026, 10, 3).at(12, 0, 0, 0);
+    let time = |state: &OnlineState, messages: &Messages, installed| {
+        answer(
+            Asked::Time,
+            state.world(),
+            earth,
+            messages,
+            installed,
+            std::time::Instant::now(),
+            None,
+        )
+    };
     let mut state = OnlineState::new(true);
     testing::admit(&mut state, 1, testing::player(7));
     // Wire hour 13, the calendar's 12: the Mac client shows 1 PM.
@@ -466,15 +537,7 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
             year: 3200,
         })],
     );
-    let lines = answer(
-        Asked::Time,
-        state.world(),
-        earth,
-        &messages,
-        EQMAC,
-        std::time::Instant::now(),
-    )
-    .unwrap();
+    let lines = time(&state, &messages, EQMAC).unwrap();
     assert_eq!(
         lines[0],
         Said::official("Norrath February 3rd, 3200 - 1 PM")
@@ -483,15 +546,7 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
         lines[1],
         Said::official("Earth Saturday, October 03, 2026 12:00:00")
     );
-    let lines = answer(
-        Asked::Time,
-        state.world(),
-        earth,
-        &messages,
-        TITANIUM,
-        std::time::Instant::now(),
-    )
-    .unwrap();
+    let lines = time(&state, &messages, TITANIUM).unwrap();
     assert_eq!(
         lines[0],
         Said::official("Norrath Tuesday, February 3, 3200 - 12 PM")
@@ -511,36 +566,15 @@ fn the_mac_client_names_the_wire_hour_and_two_zones_are_timeless() {
         }],
     );
     assert_eq!(
-        answer(
-            Asked::Time,
-            state.world(),
-            earth,
-            &messages,
-            EQMAC,
-            std::time::Instant::now()
-        ),
+        time(&state, &messages, EQMAC),
         Ok(vec![Said::official("Timeless")])
     );
     assert_eq!(
-        answer(
-            Asked::Time,
-            state.world(),
-            earth,
-            &Messages::default(),
-            EQMAC,
-            std::time::Instant::now()
-        ),
+        time(&state, &Messages::default(), EQMAC),
         Ok(vec![Said::own("The time can't be told here.")])
     );
     assert_eq!(
-        answer(
-            Asked::Time,
-            state.world(),
-            earth,
-            &messages,
-            TITANIUM,
-            std::time::Instant::now()
-        ),
+        time(&state, &messages, TITANIUM),
         Ok(vec![Said::official("Timeless")])
     );
 }
