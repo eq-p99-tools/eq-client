@@ -369,6 +369,11 @@ pub(crate) fn update(
     ),
     mut bindings: ResMut<Bindings>,
 ) {
+    // This client's own bind and clear keys wait for the chat line to
+    // close, though the line passes other chords on to the key map.
+    if !keys.focused() {
+        return;
+    }
     if let Some(index) = slot_pressed(&keys, crate::keys::Act::ClearSlot) {
         bindings.0[index] = None;
     } else if let Some(index) = slot_pressed(&keys, crate::keys::Act::BindSlot)

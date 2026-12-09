@@ -560,6 +560,12 @@ fn opening_book_shows_server_slots_and_chat_typing_does_not_toggle_it() {
         app.world().get::<Node>(empty).unwrap().display,
         Display::None
     );
+    // Typing in the open chat line leaves the book alone. (A fresh Ctrl+B
+    // there would still toggle it: the chat edit passes Ctrl chords on to
+    // the key map.)
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
         .composing = true;

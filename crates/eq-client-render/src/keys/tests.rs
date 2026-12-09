@@ -393,3 +393,52 @@ fn key_help_stays_within_the_default_fonts_ascii() {
         assert!(map.named(*act, "it").is_ascii());
     }
 }
+
+#[test]
+fn the_open_chat_line_passes_left_alt_ctrl_and_f_key_chords_on_but_keeps_what_it_types() {
+    let held = |keys: &[KeyCode]| {
+        let mut input = ButtonInput::<KeyCode>::default();
+        for key in keys {
+            input.press(*key);
+        }
+        input
+    };
+    let left_alt = held(&[KeyCode::AltLeft, KeyCode::KeyK]);
+    assert!(super::passes_while_typing(
+        Chord::alt(KeyCode::KeyK),
+        &left_alt
+    ));
+    // Right Alt is the keyboard's Alt Gr.
+    let right_alt = held(&[KeyCode::AltRight, KeyCode::KeyK]);
+    assert!(!super::passes_while_typing(
+        Chord::alt(KeyCode::KeyK),
+        &right_alt
+    ));
+    let ctrl = held(&[KeyCode::ControlLeft]);
+    assert!(super::passes_while_typing(
+        Chord::ctrl(KeyCode::KeyB),
+        &ctrl
+    ));
+    assert!(!super::passes_while_typing(
+        Chord::ctrl(KeyCode::Home),
+        &ctrl
+    ));
+    assert!(!super::passes_while_typing(
+        Chord::ctrl(KeyCode::KeyV),
+        &ctrl
+    ));
+    let none = held(&[]);
+    assert!(super::passes_while_typing(Chord::key(KeyCode::F1), &none));
+    assert!(!super::passes_while_typing(
+        Chord::key(KeyCode::KeyI),
+        &none
+    ));
+    assert!(!super::passes_while_typing(
+        Chord::shift(KeyCode::KeyI),
+        &none
+    ));
+    assert!(super::held_back_while_typing(Act::ToggleTarget));
+    assert!(!super::held_back_while_typing(Act::Toggle(
+        crate::windows::WindowId::MusicPlayer
+    )));
+}

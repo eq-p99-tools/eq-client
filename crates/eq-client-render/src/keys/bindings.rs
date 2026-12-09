@@ -358,10 +358,10 @@ mod tests {
             .clear();
         app.update();
         assert!(on(&app));
-        app.world_mut().resource_mut::<Typing>().composing = true;
+        app.world_mut().resource_mut::<Typing>().counting = true;
         press(&mut app);
         assert!(on(&app));
-        app.world_mut().resource_mut::<Typing>().composing = false;
+        app.world_mut().resource_mut::<Typing>().counting = false;
         let window = {
             let world = app.world_mut();
             world

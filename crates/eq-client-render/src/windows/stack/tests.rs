@@ -285,11 +285,13 @@ fn keys_and_the_selector_open_and_close_the_toggled_windows() {
         .id();
     crate::clicks::testing::click(&mut app, button);
     assert!(!app.world().resource::<Shown>().is_open(WindowId::Inventory));
-    // Typing in chat never toggles a window.
+    // The open chat line passes Ctrl chords on to the key map, as
+    // Titanium's chat edit does (0x5b9730), but another text field keeps
+    // every key.
     app.world_mut().entity_mut(button).despawn();
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
-        .composing = true;
+        .counting = true;
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::ControlLeft);
@@ -298,6 +300,24 @@ fn keys_and_the_selector_open_and_close_the_toggled_windows() {
         .press(KeyCode::KeyB);
     app.update();
     assert!(!app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+    {
+        let world = app.world_mut();
+        world.resource_mut::<crate::keys::Typing>().counting = false;
+        world.resource_mut::<crate::keys::Typing>().composing = true;
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyB);
+    app.update();
+    assert!(app.world().resource::<Shown>().is_open(WindowId::Spellbook));
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .reset_all();
     // Escape closes the window it picked.
     app.world_mut()
         .resource_mut::<Shown>()
