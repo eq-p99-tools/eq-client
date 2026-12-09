@@ -816,6 +816,8 @@ pub(crate) struct Typing {
     pub reporting: bool,
     /// A social editor name or command has keyboard focus.
     pub editing_social: bool,
+    /// The map label dialog's text box has keyboard focus.
+    pub map_label: bool,
     /// The Friends window owns the keyboard.
     pub contacts: bool,
     /// The spellbook's local search owns text input.
@@ -859,6 +861,7 @@ impl Typing {
             && !self.map_search
             && !self.reporting
             && !self.editing_social
+            && !self.map_label
             && !self.contacts
             && !self.spell_search
             && !self.spell_set_name

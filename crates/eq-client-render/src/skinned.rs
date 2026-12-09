@@ -127,6 +127,9 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Book => "EQUI_BookWindow.xml",
         WindowId::Compass => "EQUI_CompassWnd.xml",
         WindowId::Map => "EQUI_MapViewWnd.xml",
+        WindowId::MapToolbar => "EQUI_MapToolbarWnd.xml",
+        WindowId::EditLabel => "EQUI_EditLabelWnd.xml",
+        WindowId::ColorPicker => "EQUI_ColorPickerWnd.xml",
         WindowId::Actions => "EQUI_HotButtonWnd.xml",
         WindowId::Chat | WindowId::ChatGroup(_) => "EQUI_ChatWindow.xml",
         WindowId::Status
@@ -1434,6 +1437,14 @@ fn behave(
             )),
         )),
         Does::Maps(action) => drawn.insert((Button, action, skin())),
+        Does::MapLabel(control) => drawn.insert((Button, control, skin())),
+        Does::PicksColor(control) => {
+            if let crate::map::PickerControl::Preset(_) = control {
+                let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
+                drawn.insert(crate::map::PickerPreset([r, g, b]));
+            }
+            drawn.insert((Button, control, skin()))
+        }
         Does::HotButton(index) => drawn.insert((
             Button,
             hotbar::Slot(index),
@@ -1662,6 +1673,23 @@ fn caption(
         // The item's picture is drawn over it (`trade::picture`,
         // `items::icon`).
         Does::Chosen | Does::ItemIcon => (),
+        // A preset's colour, or the colour chosen, painted inside it.
+        Does::PicksColor(
+            control @ (crate::map::PickerControl::Preset(_) | crate::map::PickerControl::Swatch),
+        ) => {
+            let [r, g, b] = button.text_color.unwrap_or([0, 0, 0]);
+            inner.spawn((
+                crate::map::PickerPaint(control),
+                BackgroundColor(Color::srgb_u8(r, g, b)),
+                bevy::ui::FocusPolicy::Pass,
+                at(
+                    2.0,
+                    2.0,
+                    (area.width - 4.0).max(0.0),
+                    (area.height - 4.0).max(0.0),
+                ),
+            ));
+        }
         Does::CharacterSlot(slot) => slot_name(inner, slot, (button, area), ink),
         Does::Nothing if button.decal.is_some() || button.decal_grid.is_some() => (),
         Does::Toggles(_)
@@ -1696,6 +1724,8 @@ fn caption(
         | Does::TurnsPage(_)
         | Does::Combines(_)
         | Does::Maps(_)
+        | Does::MapLabel(_)
+        | Does::PicksColor(_)
         | Does::Social(crate::socials::page::Control::Turn(_))
         | Does::SocialEdit(_)
         | Does::HotbarPage(_)
@@ -1832,6 +1862,8 @@ type Stateful<'w, 's> = Query<
             Option<&'static crate::report_windows::ReportButton>,
             Option<&'static actions_main::Button>,
             Option<&'static EmptyHotbutton>,
+            Option<&'static crate::map::MapButton>,
+            Option<&'static crate::map::LabelControl>,
         ),
         &'static Interaction,
         &'static mut ImageNode,
@@ -1843,6 +1875,7 @@ type Stateful<'w, 's> = Query<
 /// player attacks, its option is on or its character is chosen, lit under
 /// the pointer, and in its disabled look while greyed.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+#[allow(clippy::too_many_lines)] // One query's parts, unpacked in one place.
 pub(crate) fn buttons(
     (shown, options, online): (
         Res<super::windows::Shown>,
@@ -1859,7 +1892,11 @@ pub(crate) fn buttons(
         Option<Res<hotbar::Bindings>>,
     ),
     mut art: crate::sheets::Art,
-    map: Res<crate::map::Presentation>,
+    (map, view, label): (
+        Res<crate::map::Presentation>,
+        Option<Res<crate::map::MapView>>,
+        Option<Res<crate::map::LabelDialog>>,
+    ),
     mut buttons: Stateful,
     mut trace: Option<ResMut<crate::button_trace::Drawn>>,
 ) {
@@ -1877,12 +1914,34 @@ pub(crate) fn buttons(
         attack,
         checkbox,
         outline_checkbox,
-        (slash, filter, consent, greyed, latched, stealth, character, report, action, empty_face),
+        (
+            slash,
+            filter,
+            consent,
+            greyed,
+            latched,
+            stealth,
+            character,
+            report,
+            action,
+            empty_face,
+            map_button,
+            label_control,
+        ),
         interaction,
         mut image,
     ) in &mut buttons
     {
         let on = match (selector, checkbox, character) {
+            // The map's check boxes and the active layer's radio buttons,
+            // and the label dialog's size.
+            _ if let Some(on) = map_checked(
+                (map_button, label_control),
+                (view.as_deref(), label.as_deref()),
+            ) =>
+            {
+                on
+            }
             // The bug report's check boxes show what they carry.
             _ if let Some(report) = report => reports.checked(*report),
             _ if let Some(on) = slash.and_then(|slash| match slash.0 {
@@ -1949,6 +2008,28 @@ pub(crate) fn buttons(
         };
         paint_button(&mut image, wanted, empty_face.is_some());
     }
+}
+
+/// Whether a map check box, the active layer's radio button or a size of
+/// the label dialog shows as on; None for any other button.
+fn map_checked(
+    (button, control): (
+        Option<&crate::map::MapButton>,
+        Option<&crate::map::LabelControl>,
+    ),
+    (view, label): (
+        Option<&crate::map::MapView>,
+        Option<&crate::map::LabelDialog>,
+    ),
+) -> Option<bool> {
+    button
+        .zip(view)
+        .and_then(|(button, view)| view.checked(*button))
+        .or_else(|| {
+            control
+                .zip(label)
+                .and_then(|(control, label)| label.checked(*control))
+        })
 }
 
 fn paint_button(image: &mut ImageNode, wanted: Option<ImageNode>, swap_sheet: bool) {

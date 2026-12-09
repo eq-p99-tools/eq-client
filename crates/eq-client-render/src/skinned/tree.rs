@@ -277,6 +277,12 @@ pub(super) fn text_box(
         boxed.insert((Button, report));
     }
     let contact = crate::contacts::window::bind_field(&mut boxed, owner, text.id.as_deref());
+    if crate::map::label_box(owner, text.id.as_deref()) {
+        boxed.insert((Button, crate::map::LabelBox));
+    }
+    if let Some(channel) = crate::map::picker_box(owner, text.id.as_deref()) {
+        boxed.insert((Button, crate::map::PickerBox(channel)));
+    }
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -372,6 +378,12 @@ fn fill_words(
         }
         (WindowId::Item, Some("ItemDescription")) => {
             words.insert(crate::items::ItemText);
+        }
+        (WindowId::EditLabel, Some("ELW_LabelTextEditbox")) => {
+            words.insert(crate::map::LabelWords);
+        }
+        _ if let Some(channel) = crate::map::picker_box(owner, id) => {
+            words.insert(crate::map::PickerWords(channel));
         }
         _ if let Some(field) = social => {
             words.insert(crate::socials::editor::Words(field));

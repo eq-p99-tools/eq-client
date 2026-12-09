@@ -230,6 +230,8 @@ mod tests {
                 WindowId::Raid,
                 WindowId::CombatAbilities,
                 WindowId::Map,
+                // Kept, as the map's (mask 0xfffffdff, read eq-3cc).
+                WindowId::MapToolbar,
                 // Kept as the other toggled HUD windows are; the compass
                 // constructor's mask at eqgame.exe 0x5a3670 is not read yet.
                 WindowId::Compass,
@@ -242,13 +244,15 @@ mod tests {
         let directory = Directory::new();
         let mut app = app(&directory);
         play(&mut app, 1, "First");
-        // The pet, raid, map and combat abilities windows start hidden, as
+        // The pet, raid, map, map toolbar and combat abilities windows start
+        // hidden, as
         // the official client builds them; the rest start shown.
         let hidden = [
             WindowId::PetInfo,
             WindowId::Raid,
             WindowId::CombatAbilities,
             WindowId::Map,
+            WindowId::MapToolbar,
         ];
         for id in kept() {
             assert_eq!(chosen(&app, id), !hidden.contains(&id), "{id:?}");

@@ -123,6 +123,13 @@ pub(crate) enum WindowId {
     WorldContainer,
     /// The local map and known entities, available on every server.
     Map,
+    /// The skin's map toolbar: the map's line and label tools, opened from
+    /// the map's Toolbar button.
+    MapToolbar,
+    /// The skin's label dialog: a map label's words, size and colour.
+    EditLabel,
+    /// The skin's colour picker, opened from the label dialog.
+    ColorPicker,
     /// The compass showing the player’s current heading.
     Compass,
     /// The corner EQ menu that opens the other windows.
@@ -408,7 +415,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 51] = [
+    pub(crate) const ALL: [Self; 54] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -455,6 +462,9 @@ impl WindowId {
         Self::Book,
         Self::WorldContainer,
         Self::Map,
+        Self::MapToolbar,
+        Self::EditLabel,
+        Self::ColorPicker,
         Self::Compass,
         Self::Selector,
         Self::CharacterSelect,
@@ -516,6 +526,9 @@ impl WindowId {
             Self::Book => Some("BookWindow"),
             Self::Compass => Some("CompassWindow"),
             Self::Map => Some("MapViewWnd"),
+            Self::MapToolbar => Some("MapToolbarWnd"),
+            Self::EditLabel => Some("EditLabelWnd"),
+            Self::ColorPicker => Some("ColorPickerWnd"),
             Self::Selector => Some("SelectorWindow"),
             Self::CharacterSelect => Some("CharacterSelectWindow"),
             Self::Status
@@ -607,6 +620,9 @@ impl WindowId {
             Self::WorldContainer => "world-container",
             Self::Compass => "compass",
             Self::Map => "map",
+            Self::MapToolbar => "map-toolbar",
+            Self::EditLabel => "edit-label",
+            Self::ColorPicker => "color-picker",
             Self::Selector => "selector",
             Self::CharacterSelect => "character-select",
             Self::Scripts => "scripts",
@@ -928,6 +944,27 @@ impl WindowId {
             Self::Map => Description {
                 keeps_show: true,
                 ..floating("MAP", Placement::TopLeft(100.0, 80.0), true, &["MAP"])
+            },
+            // Where the skin places them (EQUI_MapToolbarWnd.xml,
+            // EQUI_EditLabelWnd.xml). The toolbar opens from the map's
+            // Toolbar button; the label dialog from its Add and Edit Label.
+            // The toolbar's Show is kept, as the map's (mask 0xfffffdff).
+            Self::MapToolbar => Description {
+                keeps_show: true,
+                ..floating("", Placement::TopLeft(0.0, 0.0), false, &[])
+            },
+            // Both dialogs draw above the windows, as popups do.
+            Self::EditLabel => Description {
+                layer: Layer::Popup,
+                persists: false,
+                ..floating("", Placement::TopLeft(0.0, 0.0), false, &[])
+            },
+            // Where the skin places it (EQUI_ColorPickerWnd.xml); its Show
+            // is not kept (mask 0xfffffeff).
+            Self::ColorPicker => Description {
+                layer: Layer::Popup,
+                persists: false,
+                ..floating("", Placement::TopLeft(260.0, 140.0), false, &[])
             },
             // Where the skin places its container window (EQUI_Container.xml).
             Self::WorldContainer => floating("", Placement::TopLeft(350.0, 100.0), false, &[]),

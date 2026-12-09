@@ -144,8 +144,12 @@ pub(super) enum Does {
     TurnsPage(bool),
     /// Combines what the tradeskill container in this pack slot holds.
     Combines(InventorySlot),
-    /// Zooms, pans or toggles the map.
+    /// Zooms, pans or toggles the map, or edits its labels.
     Maps(crate::map::MapButton),
+    /// A control of the map's label dialog.
+    MapLabel(crate::map::LabelControl),
+    /// A preset, the swatch or Accept of the colour picker.
+    PicksColor(crate::map::PickerControl),
     /// Uses the action bound to this slot of the action bar, and shows it.
     HotButton(usize),
     /// Selects the next (true) or previous page of the first hotbar.
@@ -258,6 +262,24 @@ fn social_button(id: &str, owner: WindowId) -> Option<Does> {
     }
 }
 
+/// The map's, its toolbar's, the label dialog's and the colour picker's
+/// buttons. The toolbar's line tools, Auto Map and clearing buttons are not
+/// built yet: drawn greyed.
+fn map_button(id: &str, owner: WindowId) -> Option<Does> {
+    Some(match owner {
+        WindowId::Map | WindowId::MapToolbar => {
+            crate::map::button_for_screen(id).map_or(Does::Nothing, Does::Maps)
+        }
+        WindowId::ColorPicker => {
+            crate::map::PickerControl::of(id).map_or(Does::Nothing, Does::PicksColor)
+        }
+        WindowId::EditLabel => {
+            crate::map::LabelControl::of(id).map_or(Does::Nothing, Does::MapLabel)
+        }
+        _ => return None,
+    })
+}
+
 /// What the client does with a skin's button; None for one it leaves out.
 pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     if let Some((place, coin)) = coin_box(id) {
@@ -302,8 +324,8 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     if owner == WindowId::Training && id == "TrainButton" {
         return Some(Does::Trains);
     }
-    if owner == WindowId::Map {
-        return Some(crate::map::button_for_screen(id).map_or(Does::Nothing, Does::Maps));
+    if let Some(does) = map_button(id, owner) {
+        return Some(does);
     }
     // The first hotbar's ten buttons and page arrows share ordinary behavior.
     if owner == WindowId::Actions {

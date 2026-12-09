@@ -123,6 +123,67 @@ impl ZoneMap {
     }
 }
 
+impl ZoneMap {
+    /// One layer's file as the original's Save Map writes it: that layer's
+    /// lines, then its labels, each on its own line ending in CR LF (the
+    /// file is written in text mode). A label's spaces are written as `_`
+    /// and its words cut to 255 characters.
+    #[must_use]
+    pub fn layer_text(&self, layer: u8) -> String {
+        use std::fmt::Write as _;
+        let mut text = String::new();
+        for line in self.lines.iter().filter(|line| line.layer == layer) {
+            let ([x1, y1, z1], [x2, y2, z2], [red, green, blue]) = (line.from, line.to, line.color);
+            let _ = write!(
+                text,
+                "L {x1:.4}, {y1:.4}, {z1:.4},  {x2:.4}, {y2:.4}, {z2:.4},  {red}, {green}, {blue}\r\n"
+            );
+        }
+        for label in self.labels.iter().filter(|label| label.layer == layer) {
+            let ([x, y, z], [red, green, blue], size) = (label.at, label.color, label.size);
+            let words: String = label
+                .text
+                .chars()
+                .take(255)
+                .map(|letter| if letter == ' ' { '_' } else { letter })
+                .collect();
+            let _ = write!(
+                text,
+                "P {x:.4}, {y:.4}, {z:.4},  {red}, {green}, {blue},  {size},  {words}\r\n"
+            );
+        }
+        text
+    }
+
+    /// Writes layers 1 to 3 to `maps/<zone>_1.txt` to `maps/<zone>_3.txt`,
+    /// replacing them, as the original's Save Map does; the base map
+    /// (`<zone>.txt`) is never written. Every layer is tried even when one
+    /// fails.
+    ///
+    /// # Errors
+    ///
+    /// The first layer that could not be written, or a zone name that could
+    /// reach outside the folder.
+    pub fn save(&self, eq_directory: &Path, zone: &str) -> std::io::Result<()> {
+        let zone = crate::zone_name(zone)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+        let folder = eq_directory.join("maps");
+        let mut first = Ok(());
+        for layer in 1..=3u8 {
+            let written = std::fs::create_dir_all(&folder).and_then(|()| {
+                std::fs::write(
+                    folder.join(format!("{zone}_{layer}.txt")),
+                    self.layer_text(layer),
+                )
+            });
+            if first.is_ok() {
+                first = written;
+            }
+        }
+        first
+    }
+}
+
 /// A colour channel or size written as a number.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Clamped first.
 fn channel(value: f32) -> u8 {
@@ -164,6 +225,49 @@ mod tests {
         assert_eq!(map.labels[0].text, "Example (Spells)");
         assert_eq!(map.labels[0].size, 3);
         assert_eq!(map.bounds(), Some(([-5.0, -2.0], [10.0, 20.0])));
+    }
+
+    #[test]
+    fn a_saved_layer_is_written_as_the_original_writes_it_and_reads_back() {
+        let mut map = ZoneMap::default();
+        map.read(
+            "L 1.5, -2.0, 0.0,  3.0, 4.0, 1.0,  64, 64, 64\n\
+             P 10.0, 20.0, -1.0,  0, 0, 0,  3,  Base_label\n",
+            0,
+        );
+        map.read(
+            "L 0, 0, 0, -5, 0, 0, 255, 0, 0\nP -1.25, 2, 3.33333, 240, 16, 8, 2, To the docks\n",
+            1,
+        );
+        assert_eq!(
+            map.layer_text(1),
+            "L 0.0000, 0.0000, 0.0000,  -5.0000, 0.0000, 0.0000,  255, 0, 0\r\n\
+             P -1.2500, 2.0000, 3.3333,  240, 16, 8,  2,  To_the_docks\r\n"
+        );
+        assert_eq!(map.layer_text(2), "");
+        let mut again = ZoneMap::default();
+        again.read(&map.layer_text(1), 1);
+        assert_eq!(again.labels[0].text, "To the docks");
+        assert_eq!(again.lines, map.lines[1..]);
+        map.labels[1].text = "x".repeat(300);
+        assert!(
+            map.layer_text(1)
+                .ends_with(&format!("  {}\r\n", "x".repeat(255)))
+        );
+
+        let folder =
+            std::env::temp_dir().join(format!("eq-client-map-save-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("maps")).unwrap();
+        std::fs::write(folder.join("maps").join("inside.txt"), "base kept\n").unwrap();
+        std::fs::write(folder.join("maps").join("inside_3.txt"), "replaced\n").unwrap();
+        map.save(&folder, "inside").unwrap();
+        let read = |name: &str| std::fs::read_to_string(folder.join("maps").join(name)).unwrap();
+        assert_eq!(read("inside.txt"), "base kept\n");
+        assert_eq!(read("inside_1.txt"), map.layer_text(1));
+        assert_eq!(read("inside_2.txt"), "");
+        assert_eq!(read("inside_3.txt"), "");
+        assert!(map.save(&folder, "../outside").is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
