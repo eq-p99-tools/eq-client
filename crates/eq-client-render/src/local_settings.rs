@@ -440,32 +440,84 @@ fn toggle_lines(
     said_lines
 }
 
+/// Longest line the program's print helper keeps before it starts another
+/// (0x42de64 fills a 256-byte buffer; one byte taken for its end) \[I\].
+const PRINTED_LINE: usize = 255;
+
+/// A line as the program's helper for `/url`, `/www` and `/system` prints
+/// it (0x42de64): a line feed or the two characters `\n` end a line, `\\`
+/// is one backslash, any other backslash stays, and a line that fills the
+/// buffer goes out as it stands.
+pub(crate) fn printed_lines(text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('\n', _) => lines.push(std::mem::take(&mut line)),
+            ('\\', Some('n')) => {
+                chars.next();
+                lines.push(std::mem::take(&mut line));
+            }
+            ('\\', Some('\\')) => {
+                chars.next();
+                line.push('\\');
+            }
+            _ => line.push(c),
+        }
+        if line.len() >= PRINTED_LINE {
+            lines.push(std::mem::take(&mut line));
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
+/// A said line as the print helper splits it, each part keeping whose
+/// words they are and their colour.
+fn printed(said: crate::chat::Said) -> Vec<crate::chat::Said> {
+    printed_lines(&said.words.text)
+        .into_iter()
+        .map(|text| crate::chat::Said {
+            words: eq_client_core::chat::RichText {
+                text,
+                item_links: Vec::new(),
+            },
+            source: said.source,
+            message_type: said.message_type,
+        })
+        .collect()
+}
+
 /// What `/url` or `/www` says, opening the address where one was typed:
-/// `/www` puts "http://" before it.
-fn browse_line(
+/// `/www` puts "http://" before it. Its lines go through the program's
+/// print helper ([`printed_lines`]).
+fn browse_lines(
     www: bool,
     address: Option<String>,
     said: &dyn Fn(u32, &[String], &str) -> crate::chat::Said,
-) -> crate::chat::Said {
+) -> Vec<crate::chat::Said> {
     let Some(address) = address else {
-        return if www {
+        return printed(if www {
             said(WWW_USAGE, &[], "Usage: /www <address>")
         } else {
             said(URL_USAGE, &[], "Usage: /url <address>")
-        };
+        });
     };
     let address = if www {
         format!("http://{address}")
     } else {
         address
     };
-    let line = said(
+    let lines = printed(said(
         OPENING,
         std::slice::from_ref(&address),
         &format!("Opening {address}"),
-    );
+    ));
     browse(address);
-    line
+    lines
 }
 
 /// Sets `/shadows` or `/dynamiclights` (`toggle`) as typed, and gives the
@@ -565,7 +617,7 @@ pub(crate) fn apply(
             user_color_lines(asked, &mut options, look.as_deref(), &mut lines);
         }
         LocalSetting::Browse { www, address } => {
-            lines.push(browse_line(www, address, &|id, arguments, fallback| {
+            lines.extend(browse_lines(www, address, &|id, arguments, fallback| {
                 said(id, arguments, fallback)
             }));
         }

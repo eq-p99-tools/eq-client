@@ -469,3 +469,17 @@ fn url_opens_only_web_addresses() {
     assert!(!opens("javascript:alert(1)"));
     assert!(!opens("httpx://example.com"));
 }
+
+#[test]
+fn printed_lines_split_at_escaped_and_real_line_ends_as_the_program_prints() {
+    assert_eq!(
+        printed_lines("Usage: /WWW <URL>\\nThis opens it.\\n"),
+        ["Usage: /WWW <URL>", "This opens it."]
+    );
+    assert_eq!(printed_lines("a\nb\\\\c\\d"), ["a", "b\\c\\d"]);
+    assert_eq!(printed_lines("one\\n\\ntwo"), ["one", "", "two"]);
+    let long = "x".repeat(300);
+    let lines = printed_lines(&long);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].len(), PRINTED_LINE);
+}
