@@ -166,8 +166,21 @@ fn cancel_answers_once_and_closes() {
 }
 
 #[test]
-fn the_top_lists_the_drives() {
-    let items = list(None);
-    assert_ne!(items, Vec::new());
-    assert!(items.iter().all(|item| item.folder && item.path.is_dir()));
+fn the_top_lists_the_drives_once_an_open_and_takes_no_bare_name() {
+    let mut files = FileWindow::default();
+    files.open(Mode::Save);
+    assert_ne!(files.items, Vec::new());
+    assert!(
+        files
+            .items
+            .iter()
+            .all(|item| item.folder && item.path.is_dir())
+    );
+    let probed = files.drives.clone();
+    files.up();
+    assert_eq!(files.drives, probed);
+    // A bare name at the top is no path: nothing is answered.
+    files.entry = "list".into();
+    files.accept(MULTIPLE_WORDS);
+    assert!(files.serving() && files.take_answer().is_none());
 }
