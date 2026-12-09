@@ -169,9 +169,16 @@ pub(crate) struct Help {
     runs: Vec<Run>,
     /// The pages read before it, the last most recent.
     history: Vec<String>,
+    /// The page the window last opened on, which Contents loads again.
+    home: Option<String>,
     /// Bumped with each page, so the box draws it again.
     revision: u64,
 }
+
+/// The most pages Back keeps. The program keeps every page loaded until
+/// the window is built again (read eq-1dl follow-up 5); this client keeps
+/// the latest ones.
+const KEPT: usize = 1024;
 
 /// What an STML box shows: its runs, and a number that changes with them.
 pub(crate) trait Shows: Resource {
@@ -198,6 +205,9 @@ impl Help {
             return;
         };
         if let Some(shown) = self.page.take() {
+            if self.history.len() == KEPT {
+                self.history.remove(0);
+            }
             self.history.push(shown);
         }
         self.show(page.to_owned(), &markup);
@@ -275,37 +285,53 @@ pub(crate) struct Page;
 #[derive(Component, Clone, Debug)]
 pub(crate) struct Link(pub(crate) String);
 
-/// Opens `help.html` each time the window opens, and runs Back, Contents
-/// and a clicked link. A link clicked elsewhere, in a tip, opens the window
-/// on its page.
+/// Runs the window's pages as the program does (read eq-1dl follow-up 5):
+/// each opening loads `help.html` and makes it the page Contents loads; a
+/// link in a tip opens the window on its page and makes that the one. Each
+/// page loaded goes on the Back history, the one already shown included;
+/// the history lasts until the player is back at the character list, where
+/// the program builds the window again.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 fn follow(
     clicks: crate::clicks::Clicks<Control>,
     (mut shown, mut stack): (ResMut<Shown>, ResMut<Stack>),
-    settings: Res<crate::ViewerSettings>,
+    (settings, online): (Res<crate::ViewerSettings>, Res<crate::online::OnlineState>),
     mut help: ResMut<Help>,
-    mut clicked: MessageReader<Clicked>,
+    (mut clicked, mut opened): (MessageReader<Clicked>, MessageReader<Opened>),
     (mut was_open, mut opening): (Local<bool>, Local<Option<String>>),
 ) {
+    if online.world().player().is_none() && (help.page.is_some() || help.home.is_some()) {
+        *help = Help::default();
+    }
     let directory = settings.0.eq_directory.as_deref();
     let open = shown.displayed(WINDOW);
-    if open && !*was_open {
-        let page = opening.take();
-        help.go(page.as_deref().unwrap_or(CONTENTS), directory);
-    }
-    *was_open = open;
-    if !open {
-        if let Some(Clicked(page)) = clicked.read().last() {
+    if let Some(Opened(page)) = opened.read().last() {
+        if open {
+            help.home = Some(page.clone());
+            help.go(page, directory);
+        } else {
             *opening = Some(page.clone());
             shown.open(WINDOW);
             stack.raise(WINDOW);
         }
+    }
+    if open && !*was_open {
+        let page = opening.take().unwrap_or_else(|| CONTENTS.to_owned());
+        help.go(&page, directory);
+        help.home = Some(page);
+    }
+    *was_open = open;
+    if !open {
+        clicked.clear();
         return;
     }
     for control in clicks.iter() {
         match control {
             Control::Back => help.back(directory),
-            Control::Contents => help.go(CONTENTS, directory),
+            Control::Contents => {
+                let home = help.home.clone();
+                help.go(home.as_deref().unwrap_or(CONTENTS), directory);
+            }
             // The Tip of the Day window answers it.
             Control::Tips => {}
         }
@@ -318,6 +344,22 @@ fn follow(
 /// A link clicked in the page, naming the page it loads.
 #[derive(Message, Clone, Debug)]
 pub(crate) struct Clicked(pub(crate) String);
+
+impl From<String> for Clicked {
+    fn from(page: String) -> Self {
+        Self(page)
+    }
+}
+
+/// A link clicked in a tip, naming the page the window opens on.
+#[derive(Message, Clone, Debug)]
+pub(crate) struct Opened(pub(crate) String);
+
+impl From<String> for Opened {
+    fn from(page: String) -> Self {
+        Self(page)
+    }
+}
 
 /// A box's text entities, with the font its spans take.
 type Pages<'w, 's, P> = Query<
@@ -374,7 +416,7 @@ pub(crate) fn draw<R: Shows, P: Component>(
 /// click is matched to the shaped text's runs, each wrapped part of a link
 /// included.
 #[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
-pub(crate) fn click<P: Component>(
+pub(crate) fn click<P: Component, M: Message + From<String>>(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     pages: Query<
@@ -390,7 +432,7 @@ pub(crate) fn click<P: Component>(
         With<P>,
     >,
     links: Query<&Link>,
-    mut clicked: MessageWriter<Clicked>,
+    mut clicked: MessageWriter<M>,
     pointer: crate::windows::pointer::PointerUi,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
@@ -429,7 +471,7 @@ pub(crate) fn click<P: Component>(
                     .ok()
             });
         if let Some(Link(page)) = hit {
-            clicked.write(Clicked(page.clone()));
+            clicked.write(M::from(page.clone()));
             return;
         }
     }
@@ -439,9 +481,14 @@ pub(crate) fn click<P: Component>(
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Help>()
         .add_message::<Clicked>()
+        .add_message::<Opened>()
         .add_systems(
             Update,
-            (click::<Page>, click::<crate::tips::Display>, follow)
+            (
+                click::<Page, Clicked>,
+                click::<crate::tips::Display, Opened>,
+                follow,
+            )
                 .chain()
                 .in_set(crate::Slot::Buttons),
         )
