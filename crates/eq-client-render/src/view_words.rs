@@ -1,7 +1,7 @@
 //! `/fontface`, `/viewport` and `/mcicontrol` (eqgame.exe 0x465d55,
 //! 0x46c352, 0x46bf63, read 12-08 and 12-09), as far as this client goes
-//! with them (Adam's card, 12-09): each says the program's lines where it
-//! has them and changes nothing.
+//! with them: each says the program's lines where it has them and changes
+//! nothing.
 //!
 //! - `/fontface` alone says 3378 in colour 0xf. With a name the program
 //!   writes the font to `eqclient.ini` and applies it, saying nothing; this
