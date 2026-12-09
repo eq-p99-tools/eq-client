@@ -178,6 +178,10 @@ pub(super) fn features(app: &mut App) {
     crate::file_window::install(app);
     crate::face_pick::install(app);
     crate::music_player::install(app);
+    app.add_systems(
+        Update,
+        crate::view_words::answer.in_set(crate::Slot::Answers),
+    );
     // The systems that keep a place between two of the listing's own.
     app.add_plugins((
         crate::unconscious::UnconsciousPlugin,

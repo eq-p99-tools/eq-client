@@ -1575,3 +1575,24 @@ fn spawn_effect_trace_distinguishes_decoded_dispatch_from_an_unresolved_actor() 
     assert!(text.contains("caster_found=true target_found=true"));
     assert!(text.contains("spawn_id=42 found=false"));
 }
+
+#[test]
+fn ping_times_come_with_the_news_and_a_new_session_starts_at_0() {
+    let (mut app, sender) = held_rules_receiver();
+    let ping = eq_client_core::PingTimes {
+        master: 90,
+        average: 85,
+        low: 70,
+        high: 120,
+        last: 90,
+        reliable_average: 110,
+    };
+    sender.send(WorldUpdate::PingTimes(ping)).unwrap();
+    app.update();
+    assert_eq!(app.world().resource::<OnlineState>().ping, ping);
+    app.world_mut().resource_mut::<OnlineState>().restart();
+    assert_eq!(
+        app.world().resource::<OnlineState>().ping,
+        eq_client_core::PingTimes::default()
+    );
+}

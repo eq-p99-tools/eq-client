@@ -255,6 +255,8 @@ impl OnlineState {
     /// in progress.
     pub(super) fn restart(&mut self) {
         self.movement_reports.reset();
+        // A session that measures nothing (EQMac's) shows 0s, not the last one's.
+        self.ping = eq_client_core::PingTimes::default();
         self.connection_revision = self.connection_revision.wrapping_add(1);
         self.deletion.ended();
         self.chat_link_expansion = None;

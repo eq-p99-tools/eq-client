@@ -344,6 +344,8 @@ pub(super) struct ChatState {
     pub(crate) note_asked: Option<super::player_notes::Asked>,
     /// An `/mp3`, waiting for [`super::music_player`].
     pub(crate) mp3_asked: Option<String>,
+    /// A `/viewport`'s words, waiting for [`super::view_words::answer`].
+    pub(crate) viewport_asked: Option<String>,
     /// A `/facepick`, waiting for [`super::face_pick`].
     pub(crate) face_pick_asked: Option<super::face_pick::Asked>,
     /// Words a key command puts in the chat line, which it opens with them
@@ -762,6 +764,7 @@ impl ChatState {
             note_asked,
             face_pick_asked,
             mp3_asked,
+            viewport_asked,
             prefill,
             assist_words,
             paced,
@@ -836,6 +839,7 @@ impl ChatState {
         disciplines.clear();
         (*motd_asked, *fastdrop_asked, *output_file_asked, *prefill) = (None, None, None, None);
         (*note_asked, *face_pick_asked, *mp3_asked) = (None, None, None);
+        *viewport_asked = None;
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
         (*report_echo, *report_window) = (None, None);
@@ -2414,6 +2418,9 @@ fn submit_line(
             || matches!(departure_request(&command), Some(Ok(_))))
     {
         state.report_lines.push(super::safe_lock::LOCKED);
+        return Ok(());
+    }
+    if super::view_words::run(&command, state) {
         return Ok(());
     }
     if super::net_stats::typed(&command) {
