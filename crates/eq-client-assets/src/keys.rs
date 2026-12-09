@@ -146,6 +146,9 @@ pub enum Command {
     SayLine,
     /// Opens the chat line with `:`, which emotes the rest (149).
     EmoteLine,
+    /// Opens the chat line with `;`, which sends the rest to a chat-server
+    /// channel (249).
+    ChannelLine,
     /// Shows the Actions window on this tab, from 0 (130-133: Abilities 1,
     /// Combat 2, Socials 3, Main 0; 0x4d22f2).
     ActionsPage(u8),
@@ -473,7 +476,7 @@ pub const TITANIUM: &[DefaultKey] = &[
     reserved(234, false, 0x22, 0),
     reserved(238, false, 0x2d, 4),
     reserved(246, false, 0x21, 5),
-    reserved(249, false, 0x27, 0),
+    primary(Command::ChannelLine, 0x27), // 249: ;
     reserved(250, false, 0x35, 0),
     reserved(256, false, 0x1c, 0),
     reserved(257, false, 0x1c, 4),

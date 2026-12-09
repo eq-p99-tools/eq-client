@@ -575,10 +575,19 @@ fn disband(
 ) {
     let world = online.world();
     if let Some((session_id, since)) = pending.asking {
-        if let Some(yes) = dialog.answer(Question::GuildDisband) {
+        // The wait is checked first, so a Yes given on the frame it runs out
+        // comes too late, like one given after.
+        if now.saturating_duration_since(since) >= DISBAND_WAIT
+            || world.session_id() != Some(session_id)
+        {
+            dialog.answer(Question::GuildDisband);
+            if dialog.question() == Some(Question::GuildDisband) {
+                dialog.withdraw();
+            }
+            pending.asking = None;
+        } else if let Some(yes) = dialog.answer(Question::GuildDisband) {
             pending.asking = None;
             if yes
-                && world.session_id() == Some(session_id)
                 && outbox
                     .send(
                         world,
@@ -591,13 +600,6 @@ fn disband(
                     "Your guild has been disbanded!  All members will be removed.",
                 )));
             }
-        } else if now.saturating_duration_since(since) >= DISBAND_WAIT
-            || world.session_id() != Some(session_id)
-        {
-            if dialog.question() == Some(Question::GuildDisband) {
-                dialog.withdraw();
-            }
-            pending.asking = None;
         }
     }
     if !asked {

@@ -491,6 +491,7 @@ const fn act_for(command: eq_client_assets::keys::Command) -> Option<Act> {
         Command::Reply => Act::Chat(crate::key_commands::ChatKey::Reply),
         Command::SayLine => Act::Chat(crate::key_commands::ChatKey::Say),
         Command::EmoteLine => Act::Chat(crate::key_commands::ChatKey::Emote),
+        Command::ChannelLine => Act::Chat(crate::key_commands::ChatKey::Channel),
         Command::ActionsPage(page) if page < 4 => Act::ActionsPage(page),
         Command::CombatSlot(slot) if slot < 8 => Act::CombatSlot(slot),
         Command::Gem(_)
@@ -912,14 +913,17 @@ pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bo
 /// Commands the program itself skips while the chat line is open (0x496aef):
 /// 128 Toggle Target, 15 Tell, 124 Reply, 148 and 149 the say and emote
 /// lines, and 166 Reply Target. The program also skips 140, `CLIP_IN`,
-/// which this client's key table leaves reserved.
+/// which this client's key table leaves reserved. The `;` line (249) opens
+/// only while the line is shut too (0x4619cd).
 fn held_back_while_typing(act: Act) -> bool {
     use crate::key_commands::ChatKey;
     matches!(
         act,
         Act::ToggleTarget
             | Act::Line(crate::key_lines::KeyLine::ReplyTarget)
-            | Act::Chat(ChatKey::Tell | ChatKey::Reply | ChatKey::Say | ChatKey::Emote)
+            | Act::Chat(
+                ChatKey::Tell | ChatKey::Reply | ChatKey::Say | ChatKey::Emote | ChatKey::Channel
+            )
     )
 }
 

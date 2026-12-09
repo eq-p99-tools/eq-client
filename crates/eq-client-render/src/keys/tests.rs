@@ -220,6 +220,10 @@ fn unsupported_native_commands_reserve_keys_against_unrelated_defaults() {
         titanium.chords(Act::Chat(crate::key_commands::ChatKey::Emote)),
         [Chord::shift(KeyCode::Semicolon)]
     );
+    assert_eq!(
+        titanium.chords(Act::Chat(crate::key_commands::ChatKey::Channel)),
+        [Chord::key(KeyCode::Semicolon)]
+    );
 }
 
 #[test]
