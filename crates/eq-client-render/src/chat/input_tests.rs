@@ -73,6 +73,17 @@ fn key(code: KeyCode, down: bool, repeat: bool) -> KeyboardInput {
         KeyCode::ArrowUp => (Key::ArrowUp, None),
         KeyCode::ArrowDown => (Key::ArrowDown, None),
         KeyCode::ShiftLeft => (Key::Shift, None),
+        KeyCode::ControlLeft => (Key::Control, None),
+        // With Ctrl held, the window reports the letter's control character.
+        KeyCode::KeyB => (Key::Character("b".into()), Some("\u{2}".into())),
+        KeyCode::KeyV => (Key::Character("v".into()), Some("\u{16}".into())),
+        KeyCode::KeyI => (Key::Character("i".into()), Some("i".into())),
+        KeyCode::F1 => (Key::F1, None),
+        KeyCode::AltLeft => (Key::Alt, None),
+        // Windows reports a Left Alt letter's character too (WM_SYSCHAR).
+        KeyCode::KeyK => (Key::Character("k".into()), Some("k".into())),
+        // Alt Gr+Q on a German layout, reported with Ctrl and Alt held.
+        KeyCode::KeyQ => (Key::Character("@".into()), Some("@".into())),
         _ => unreachable!(),
     };
     KeyboardInput {
@@ -438,4 +449,135 @@ fn each_window_recalls_its_own_lines_without_moving_composition() {
             .older(other)
             .is_none()
     );
+}
+
+/// Which of the test's bound commands the key map saw freshly pressed:
+/// Ctrl+B, Ctrl+V, a plain letter and F1.
+#[derive(Default, Resource, Debug, PartialEq, Eq)]
+struct Commands((bool, bool, bool, bool));
+
+#[test]
+fn the_open_line_passes_ctrl_chords_and_f_keys_on_and_keeps_letters_and_paste() {
+    let (mut app, _receiver) = app(false, "before");
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::Spellbook),
+        Chord::ctrl(KeyCode::KeyB),
+    );
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::Inventory),
+        Chord::ctrl(KeyCode::KeyV),
+    );
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::Map),
+        Chord::key(KeyCode::KeyI),
+    );
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::Options),
+        Chord::key(KeyCode::F1),
+    );
+    app.init_resource::<Commands>().add_systems(
+        Update,
+        (|keys: Keys, mut seen: ResMut<Commands>| {
+            *seen = Commands((
+                keys.pressed(Act::Toggle(WindowId::Spellbook)),
+                keys.pressed(Act::Toggle(WindowId::Inventory)),
+                keys.pressed(Act::Toggle(WindowId::Map)),
+                keys.pressed(Act::Toggle(WindowId::Options)),
+            ));
+        })
+        .in_set(crate::systems::Stage::Input),
+    );
+    let seen = |app: &App| app.world().resource::<Commands>().0;
+    frame(
+        &mut app,
+        [
+            key(KeyCode::ControlLeft, true, false),
+            key(KeyCode::KeyB, true, false),
+        ],
+    );
+    assert_eq!(seen(&app), (true, false, false, false));
+    frame(
+        &mut app,
+        [
+            key(KeyCode::KeyB, false, false),
+            key(KeyCode::KeyV, true, false),
+        ],
+    );
+    // Ctrl+V is the line's paste, not the key map's.
+    assert_eq!(seen(&app), (false, false, false, false));
+    frame(
+        &mut app,
+        [
+            key(KeyCode::KeyV, false, false),
+            key(KeyCode::ControlLeft, false, false),
+            key(KeyCode::KeyI, true, false),
+        ],
+    );
+    assert_eq!(seen(&app), (false, false, false, false));
+    frame(
+        &mut app,
+        [
+            key(KeyCode::KeyI, false, false),
+            key(KeyCode::F1, true, false),
+        ],
+    );
+    assert_eq!(seen(&app), (false, false, false, true));
+    let chat = app.world().resource::<ChatState>();
+    assert_eq!(chat.draft.text(), "beforei");
+    assert!(app.world().resource::<crate::keys::Typing>().composing);
+}
+
+#[test]
+fn the_open_line_passes_alt_chords_on_and_types_alt_gr() {
+    let (mut app, _receiver) = app(false, "before");
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::MusicPlayer),
+        Chord::alt(KeyCode::KeyK),
+    );
+    crate::keys::testing::bind(
+        &mut app,
+        Act::Toggle(WindowId::Map),
+        Chord {
+            ctrl: true,
+            ..Chord::alt(KeyCode::KeyQ)
+        },
+    );
+    app.init_resource::<Commands>().add_systems(
+        Update,
+        (|keys: Keys, mut seen: ResMut<Commands>| {
+            *seen = Commands((
+                keys.pressed(Act::Toggle(WindowId::MusicPlayer)),
+                keys.pressed(Act::Toggle(WindowId::Map)),
+                false,
+                false,
+            ));
+        })
+        .in_set(crate::systems::Stage::Input),
+    );
+    let seen = |app: &App| app.world().resource::<Commands>().0;
+    frame(
+        &mut app,
+        [
+            key(KeyCode::AltLeft, true, false),
+            key(KeyCode::KeyK, true, false),
+        ],
+    );
+    assert_eq!(seen(&app), (true, false, false, false));
+    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before");
+    frame(
+        &mut app,
+        [
+            key(KeyCode::KeyK, false, false),
+            key(KeyCode::ControlLeft, true, false),
+            key(KeyCode::KeyQ, true, false),
+        ],
+    );
+    // Alt Gr types its character and runs nothing.
+    assert_eq!(seen(&app), (false, false, false, false));
+    assert_eq!(app.world().resource::<ChatState>().draft.text(), "before@");
 }

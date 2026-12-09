@@ -854,11 +854,88 @@ pub(crate) struct Typing {
     pub escape_consumed: bool,
 }
 
+/// Whether the Titanium chat edit passes this press on to the key map
+/// rather than take it (handler 0x5b9730, key path 0x4b23c4): an Alt chord,
+/// whatever text the window reports with it (Windows reports a Left Alt
+/// letter's character too); Ctrl and Alt held together, which is how
+/// Windows reports Alt Gr, unless they type a character; a Ctrl chord but for the edit's own keys
+/// (Backspace, Delete, Enter, Home, End and the arrows) and Ctrl+V, which
+/// this client's line pastes with; and keys that type nothing, the F-keys
+/// and Page Up and Down. Anything else that types a character is the
+/// line's. The chat line claims only what this leaves it
+/// ([`crate::chat`]'s `compose`), and the key map reads only what the line
+/// did not claim.
+pub(crate) fn passes_while_typing(key: KeyCode, ctrl: bool, alt: bool, types: bool) -> bool {
+    let edit_key = matches!(
+        key,
+        KeyCode::Backspace
+            | KeyCode::Delete
+            | KeyCode::Enter
+            | KeyCode::NumpadEnter
+            | KeyCode::Home
+            | KeyCode::End
+            | KeyCode::ArrowUp
+            | KeyCode::ArrowDown
+            | KeyCode::ArrowLeft
+            | KeyCode::ArrowRight
+    );
+    if alt && ctrl {
+        !types
+    } else if alt {
+        true
+    } else if ctrl {
+        !edit_key && key != KeyCode::KeyV
+    } else {
+        matches!(
+            key,
+            KeyCode::F1
+                | KeyCode::F2
+                | KeyCode::F3
+                | KeyCode::F4
+                | KeyCode::F5
+                | KeyCode::F6
+                | KeyCode::F7
+                | KeyCode::F8
+                | KeyCode::F9
+                | KeyCode::F10
+                | KeyCode::F11
+                | KeyCode::F12
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+        )
+    }
+}
+
+/// Commands the program itself skips while the chat line is open (0x496aef):
+/// 128 Toggle Target, 15 Tell, 124 Reply, 148 and 149 the say and emote
+/// lines, and 166 Reply Target. The program also skips 140, `CLIP_IN`,
+/// which this client's key table leaves reserved.
+fn held_back_while_typing(act: Act) -> bool {
+    use crate::key_commands::ChatKey;
+    matches!(
+        act,
+        Act::ToggleTarget
+            | Act::Line(crate::key_lines::KeyLine::ReplyTarget)
+            | Act::Chat(ChatKey::Tell | ChatKey::Reply | ChatKey::Say | ChatKey::Emote)
+    )
+}
+
 impl Typing {
+    /// Whether the chat line, and no other text field or key editor, owns
+    /// native keyboard input.
+    pub(crate) fn only_chat_line(&self) -> bool {
+        self.composing && self.no_other_field()
+    }
+
     /// Whether a text field or key editor currently owns native keyboard input.
     pub(crate) fn gameplay_available(&self) -> bool {
-        !self.composing
-            && !self.creating_character
+        !self.composing && self.no_other_field()
+    }
+
+    /// Whether no text field or key editor other than the chat line owns
+    /// native keyboard input.
+    fn no_other_field(&self) -> bool {
+        !self.creating_character
             && !self.editing_inspect
             && !self.editing_script
             && !self.counting
@@ -996,9 +1073,22 @@ impl Keys<'_, '_> {
         self.typing.escape_consumed || self.typing.editing_script
     }
 
-    /// A fresh press of the action, while the game has the keyboard.
+    /// A fresh press of the action, while the game has the keyboard, or a
+    /// chord the open chat line passes on to the key map (see
+    /// [`passes_while_typing`]).
     pub(crate) fn pressed(&self, act: Act) -> bool {
-        self.focused() && self.map.just_pressed(&self.input, act, &self.presses)
+        if self.focused() {
+            return self.map.just_pressed(&self.input, act, &self.presses);
+        }
+        self.window_focused()
+            && self.typing.only_chat_line()
+            && !held_back_while_typing(act)
+            && self.map.bound(act).any(|chord| {
+                // What the line typed it claimed, and its key is no longer
+                // freshly pressed.
+                passes_while_typing(chord.key, chord.ctrl, chord.alt, false)
+                    && self.presses.matches(chord, &self.input)
+            })
     }
 
     /// Desktop chords work in text fields and before world entry. Return the

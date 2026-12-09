@@ -393,3 +393,25 @@ fn key_help_stays_within_the_default_fonts_ascii() {
         assert!(map.named(*act, "it").is_ascii());
     }
 }
+
+#[test]
+fn the_open_chat_line_passes_alt_ctrl_and_f_key_chords_on_but_keeps_what_it_types() {
+    use super::passes_while_typing as passes;
+    // Alt chords pass, even with the character Windows reports for them;
+    // Ctrl and Alt together are Alt Gr, which types when it makes a
+    // character.
+    assert!(passes(KeyCode::KeyK, false, true, false));
+    assert!(passes(KeyCode::KeyK, false, true, true));
+    assert!(!passes(KeyCode::KeyQ, true, true, true));
+    assert!(passes(KeyCode::KeyQ, true, true, false));
+    assert!(passes(KeyCode::KeyB, true, false, false));
+    assert!(!passes(KeyCode::Home, true, false, false));
+    assert!(!passes(KeyCode::KeyV, true, false, false));
+    assert!(passes(KeyCode::F1, false, false, false));
+    assert!(!passes(KeyCode::KeyI, false, false, true));
+    assert!(!passes(KeyCode::Enter, false, false, false));
+    assert!(super::held_back_while_typing(Act::ToggleTarget));
+    assert!(!super::held_back_while_typing(Act::Toggle(
+        crate::windows::WindowId::MusicPlayer
+    )));
+}

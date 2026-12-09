@@ -222,14 +222,15 @@ fn free_camera_crosses_walls_and_floor_and_returns_to_the_current_player() {
 #[test]
 fn free_camera_respects_typing_focus_and_vertical_keys() {
     let (mut app, camera, _) = free_app();
+    // A text field other than the chat line keeps even the F-keys.
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
-        .composing = true;
+        .counting = true;
     press(&mut app, KeyCode::F9);
     assert!(app.world().get::<FreeCamera>(camera).is_none());
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
-        .composing = false;
+        .counting = false;
     press(&mut app, KeyCode::F9);
     let before = app.world().get::<Transform>(camera).unwrap().translation;
     app.world_mut()

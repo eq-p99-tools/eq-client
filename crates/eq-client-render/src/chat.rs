@@ -1721,6 +1721,17 @@ fn compose(
             continue;
         }
         let chorded = crate::keys::modifiers::chorded(held);
+        // A press the Titanium chat edit passes on to the key map stays the
+        // game's, and the line does nothing with it.
+        let types = event
+            .text
+            .as_ref()
+            .is_some_and(|text| text.chars().any(|character| !character.is_control()));
+        if typing.composing
+            && crate::keys::passes_while_typing(event.key_code, held[0], held[2], types)
+        {
+            continue;
+        }
         let opens = matches!(&event.logical_key, Key::Enter) && !event.repeat
             || matches!(&event.logical_key, Key::Character(value) if value.as_str() == "/");
         // A held Shift, Ctrl or Alt stays the game's as well.
