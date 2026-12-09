@@ -2,5 +2,4 @@
   zone region's song, combat music, or none), so a run's log shows when
   combat music started and stopped without anyone listening. Combat music
   itself was already wired like Titanium (auto attack on, CombatMusic on,
-  music audible); the 12-07 look heard none because the test install's
-  eqclient.ini has Music=0 and CombatMusic=0.
+  music audible); with Music=0 or CombatMusic=0 in eqclient.ini none plays.
