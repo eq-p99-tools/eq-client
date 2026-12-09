@@ -43,6 +43,11 @@ pub(crate) mod roster;
 /// Yes, so the wait running out declines (inferred that the timeout
 /// reaches it; checklist 6.633).
 const DIALOG_WAIT: Duration = Duration::from_secs(10);
+/// How long `/guilddelete`'s question waits: 20000 ms (0x49c472); No or
+/// the wait running out sends nothing.
+const DISBAND_WAIT: Duration = Duration::from_secs(20);
+/// `/guilddelete`'s question to the leader, by `eqstr_us.txt` number.
+pub(crate) const DISBAND_QUESTION: u32 = 0x2364;
 
 /// The official client's lines for its guild, by `eqstr_us.txt` number.
 mod lines {
@@ -86,6 +91,10 @@ mod lines {
     pub(super) const PEACE_SENT: u32 = 0x2ff5;
     /// Peace asked for by anyone but the leader; nothing goes.
     pub(super) const PEACE_NOT_LEADER: u32 = 0x2ff6;
+    /// `/guilddelete` by anyone but the leader; nothing is asked.
+    pub(super) const DISBAND_NOT_LEADER: u32 = 0x2363;
+    /// Said as the disband goes, by the program itself.
+    pub(super) const DISBANDED: u32 = 0x2365;
 }
 
 /// The invitation the dialog asks about, since when, and its words.
@@ -277,6 +286,8 @@ pub(crate) enum Command {
     War(String),
     /// `/guildpeace [Name]`.
     Peace(String),
+    /// `/guilddelete`.
+    Disband,
 }
 
 impl Command {
@@ -302,6 +313,10 @@ impl Command {
             Some(Self::War(words))
         } else if abbreviates(name, "guildpeace", 6) {
             Some(Self::Peace(words))
+        } else if name.eq_ignore_ascii_case("guilddelete") {
+            // Only the whole word: the program's shortest form for it is
+            // unread, and "guildd" is no command of its.
+            Some(Self::Disband)
         } else {
             None
         }
@@ -372,6 +387,8 @@ fn command(
         Command::War(words) | Command::Peace(words) => {
             return war_or_peace(command, words, world, messages, (session_id, rank));
         }
+        // Asked on the dialog first ([`disband`]).
+        Command::Disband => return Err(None),
         Command::Remove(words) => {
             let name = match words.split_whitespace().next() {
                 Some(name) => name.to_owned(),
@@ -538,6 +555,78 @@ fn invite(
     ))
 }
 
+/// `/guilddelete`'s question while it waits: the admission it was asked
+/// in, and since when.
+#[derive(Resource, Default)]
+pub(crate) struct Disbanding {
+    asking: Option<(u64, Instant)>,
+}
+
+/// `/guilddelete` as the program runs it (0x49c472, Yes 0x499a49): anyone
+/// but the guild's leader hears 9059 and nothing is asked; the leader is
+/// asked 9060 for 20 seconds, and Yes sends the disband and says 9061 at
+/// once, before the server answers. No, the wait running out or the
+/// admission ending sends nothing.
+fn disband(
+    (online, outbox, chat): (&OnlineState, &Outbox, &mut ChatState),
+    (dialog, pending): (&mut Dialog, &mut Disbanding),
+    messages: &Messages,
+    (asked, now): (bool, Instant),
+) {
+    let world = online.world();
+    if let Some((session_id, since)) = pending.asking {
+        if let Some(yes) = dialog.answer(Question::GuildDisband) {
+            pending.asking = None;
+            if yes
+                && world.session_id() == Some(session_id)
+                && outbox
+                    .send(
+                        world,
+                        ClientCommand::Guild(Stamp::now(session_id).on(GuildCommand::Disband)),
+                    )
+                    .is_ok()
+            {
+                chat.history.push(system_line(messages.said_text(
+                    lines::DISBANDED,
+                    "Your guild has been disbanded!  All members will be removed.",
+                )));
+            }
+        } else if now.saturating_duration_since(since) >= DISBAND_WAIT
+            || world.session_id() != Some(session_id)
+        {
+            if dialog.question() == Some(Question::GuildDisband) {
+                dialog.withdraw();
+            }
+            pending.asking = None;
+        }
+    }
+    if !asked {
+        return;
+    }
+    let Some(player) = world.player() else {
+        chat.history
+            .push(system_line(Said::own("Enter the world first")));
+        return;
+    };
+    if player.listing.guild_rank.map_or(0, rank_number) < 2 {
+        chat.history.push(system_line(messages.said_text(
+            lines::DISBAND_NOT_LEADER,
+            "Only your guild's leader can disband it.",
+        )));
+        return;
+    }
+    if pending.asking.is_some() {
+        return;
+    }
+    if dialog.ask(Question::GuildDisband) {
+        pending.asking = Some((world.session_id().unwrap_or_default(), now));
+    } else {
+        chat.history.push(system_line(Said::own(
+            "Answer the question that is open first.",
+        )));
+    }
+}
+
 /// Runs the guild commands the chat noted.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn commands(
@@ -545,12 +634,21 @@ pub(crate) fn commands(
     outbox: ResMut<Outbox>,
     mut chat: ResMut<ChatState>,
     messages: Option<Res<Messages>>,
+    (mut dialog, mut disbanding): (ResMut<Dialog>, ResMut<Disbanding>),
+    real: crate::real_clock::RealClock,
 ) {
-    let Some(asked) = chat.guild_asked.take() else {
-        return;
-    };
     let empty = Messages::default();
     let messages = messages.as_deref().unwrap_or(&empty);
+    let asked = chat.guild_asked.take();
+    disband(
+        (&online, &outbox, &mut chat),
+        (&mut dialog, &mut disbanding),
+        messages,
+        (asked == Some(Command::Disband), real.now()),
+    );
+    let Some(asked) = asked else {
+        return;
+    };
     match command(&asked, online.world(), messages) {
         Ok((command, said)) => {
             if outbox.send(online.world(), command).is_ok()
@@ -567,6 +665,7 @@ pub(crate) fn commands(
 /// The guild's state, without its systems.
 pub(crate) fn state(app: &mut App) {
     app.init_resource::<Invitations>()
+        .init_resource::<Disbanding>()
         .init_resource::<management::State>()
         .init_resource::<notes::State>();
 }
@@ -593,6 +692,10 @@ impl Plugin for GuildPlugin {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "guild/disband_tests.rs"]
+mod disband_tests;
 
 #[cfg(test)]
 mod tests {
