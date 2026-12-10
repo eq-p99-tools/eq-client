@@ -390,6 +390,10 @@ pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
     if owner == WindowId::Options {
         return Some(options_button(id));
     }
+    common_button(id, owner)
+}
+
+fn common_button(id: &str, owner: WindowId) -> Option<Does> {
     Some(match id {
         "CSPW_SpellBook" => Does::Toggles(WindowId::Spellbook),
         "IW_Skills" => Does::Toggles(WindowId::Skills),

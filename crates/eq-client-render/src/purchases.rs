@@ -768,7 +768,10 @@ pub(crate) fn fill(
     mut lists: Query<(Entity, &mut List, Option<&Children>)>,
     mut lights: ParamSet<(
         Query<(&Row, &Interaction, &mut BackgroundColor)>,
-        Query<(&BuyButton, &Interaction, &mut BackgroundColor)>,
+        Query<
+            (&BuyButton, &Interaction, &mut BackgroundColor),
+            Without<crate::skinned::SkinButton>,
+        >,
     )>,
 ) {
     let world = online.world();

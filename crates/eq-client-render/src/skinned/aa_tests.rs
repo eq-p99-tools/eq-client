@@ -50,7 +50,9 @@ fn aa_skin_requires_a_drawable_train_button_list_and_feedback_box() {
     }
     assert_eq!(list_kind("List1"), Some(1));
     assert_eq!(list_kind("List11"), Some(11));
-    assert_eq!(list_kind("List0"), None);
+    for malformed in ["List0", "List01", "List+1", "List12"] {
+        assert_eq!(list_kind(malformed), None);
+    }
 }
 
 fn receive(app: &mut App, updates: Vec<AaUpdate>) {
@@ -227,6 +229,7 @@ fn aa_skin_keeps_the_fallback_after_an_incomplete_skin_and_respects_admission_av
     );
     app.update();
     assert!(app.world().resource::<Skinned>().has(AA));
+    crate::windows::reset_skin_placements(app.world_mut());
     app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = "incomplete".into();
     app.update();
     app.update();

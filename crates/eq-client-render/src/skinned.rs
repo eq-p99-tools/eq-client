@@ -562,11 +562,7 @@ pub(crate) fn apply(
         if *id == WindowId::AlternateAdvancement
             && !screen.is_some_and(crate::purchases::aa_skin::usable)
         {
-            // Recreate the ordinary purchase window after switching away from a usable skin.
-            if drawn.is_some() {
-                commands.entity(frame).despawn();
-            }
-            skinned.0.remove(id);
+            restore_aa_fallback(&mut commands, &mut skinned, frame, drawn.is_some());
             continue;
         }
         let Some(screen) = screen else {
@@ -743,6 +739,18 @@ fn arranged(
     }
     let hidden_too = qol.on(Fix::HiddenWindows);
     id.arranged(|other| drawn_size(screens, directory, (skin, other), hidden_too))
+}
+
+fn restore_aa_fallback(
+    commands: &mut Commands,
+    skinned: &mut Skinned,
+    frame: Entity,
+    was_drawn: bool,
+) {
+    // A skin reload can remove Drawn before replacing the old children.
+    if skinned.0.remove(&WindowId::AlternateAdvancement) || was_drawn {
+        commands.entity(frame).despawn();
+    }
 }
 
 /// Sizes the frame as the skin does. A window placed neither by the player

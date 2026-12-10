@@ -14,7 +14,7 @@ const AA: WindowId = WindowId::AlternateAdvancement;
 pub(crate) fn list_kind(id: &str) -> Option<u32> {
     let suffix = id.strip_prefix("List")?;
     let kind: u32 = suffix.parse().ok()?;
-    ((1..=11).contains(&kind) && !suffix.starts_with('0')).then_some(kind)
+    ((1..=11).contains(&kind) && !suffix.starts_with(['0', '+'])).then_some(kind)
 }
 
 pub(crate) fn usable(screen: &Screen) -> bool {
@@ -205,7 +205,7 @@ pub(crate) fn fill(
         return;
     };
     let aa = world.alternate_advancement();
-    let titles_changed = titles.as_ref().is_some_and(|titles| titles.is_changed());
+    let titles_changed = titles.as_ref().is_some_and(DetectChanges::is_changed);
     let fallback = Titles::default();
     let titles = titles.as_deref().unwrap_or(&fallback);
     for (entity, mut list) in &mut lists {

@@ -1345,16 +1345,17 @@ fn the_spellbooks_places_arrows_and_labels_are_its_open_pages() {
     assert_eq!(window_label(book, "SBW_SpellName16"), None);
 }
 
+const BOOK_NAME_AREA: Area = Area {
+    x: 0.0,
+    y: 0.0,
+    width: 370.0,
+    height: 221.0,
+};
+
 #[test]
 fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() {
     let mut app = App::new();
     app.add_systems(Update, |mut commands: Commands| {
-        let inside = Area {
-            x: 0.0,
-            y: 0.0,
-            width: 370.0,
-            height: 221.0,
-        };
         commands.spawn(Node::default()).with_children(|window| {
             // Velious and rustle2 give only the third left row 32px.
             for (place, x, y, height, wraps) in [
@@ -1386,7 +1387,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                         font: Some(2),
                         wraps,
                     },
-                    &inside,
+                    &BOOK_NAME_AREA,
                     WindowId::Spellbook,
                 );
             }
@@ -1410,7 +1411,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                     font: Some(1),
                     wraps: true,
                 },
-                &inside,
+                &BOOK_NAME_AREA,
                 WindowId::Spells,
             );
         });
