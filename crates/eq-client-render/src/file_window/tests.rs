@@ -183,7 +183,7 @@ fn the_top_probes_drives_once_per_open() {
     install(&mut app);
     // Count frame-time probes on this test's thread, independently of other tests.
     app.edit_schedule(Update, |schedule| {
-        schedule.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
     });
     app.world_mut().spawn(FileRows::default());
     DRIVE_PROBES.set(0);
