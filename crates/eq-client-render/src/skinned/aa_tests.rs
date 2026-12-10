@@ -252,3 +252,31 @@ fn aa_skin_keeps_the_fallback_after_an_incomplete_skin_and_respects_admission_av
         );
     }
 }
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
+fn aa_skin_draws_the_installed_default_and_velious_frames() {
+    let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    for skin in ["default", "velious"] {
+        let (mut app, _) = fixture(
+            GameDialect::Titanium,
+            vec![Capability::AlternateAdvancement],
+        );
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = skin.into();
+        app.update();
+        assert!(app.world().resource::<Skinned>().has(AA), "{skin}");
+        let lists = app
+            .world_mut()
+            .query::<&purchases::aa_skin::Rows>()
+            .iter(app.world())
+            .count();
+        assert_eq!(lists, 11, "{skin}");
+        let train = one::<purchases::BuyButton>(&mut app);
+        assert!(app.world().get::<SkinButton>(train).is_some(), "{skin}");
+        assert!(words(&mut app, "—"), "{skin}");
+    }
+}

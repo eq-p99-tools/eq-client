@@ -71,7 +71,7 @@ pub(crate) enum Words {
     Description,
 }
 
-/// Use the ScreenID so skins can rename or relocate a piece without losing its value.
+/// Use the `ScreenID` so skins can rename or relocate a piece without losing its value.
 pub(crate) fn label(window: &mut ChildSpawnerCommands, label: &Label, inside: &Area) -> bool {
     let words = match label.id.as_deref() {
         Some("CurrentCount") => Words::Unspent,
