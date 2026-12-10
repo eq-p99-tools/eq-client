@@ -1,0 +1,256 @@
+//! The AA skin supplies the frame, categories, columns and controls. Selection and
+//! training are shared with the ordinary purchase window.
+use super::{BuyButton, PurchaseState, Row, RowId, Titles, Tone};
+use crate::{online::OnlineState, skinned, theme, windows::WindowId};
+use bevy::prelude::*;
+use eq_client_assets::{
+    sidl::{Element, Label, Screen},
+    ui::Area,
+};
+
+const AA: WindowId = WindowId::AlternateAdvancement;
+
+/// The eleven native list IDs are one-based and match the received rank type.
+pub(crate) fn list_kind(id: &str) -> Option<u32> {
+    let suffix = id.strip_prefix("List")?;
+    let kind: u32 = suffix.parse().ok()?;
+    ((1..=11).contains(&kind) && !suffix.starts_with('0')).then_some(kind)
+}
+
+pub(crate) fn usable(screen: &Screen) -> bool {
+    fn contains(pieces: &[(String, Element)], test: fn(&Element) -> bool) -> bool {
+        pieces.iter().any(|(_, element)| {
+            test(element)
+                || match element {
+                    Element::View(view) => contains(&view.pieces, test),
+                    Element::Tabs(tabs) => {
+                        tabs.pages.iter().any(|page| contains(&page.pieces, test))
+                    }
+                    _ => false,
+                }
+        })
+    }
+    screen.area.width > 0.0
+        && screen.area.height > 0.0
+        && contains(
+            &screen.pieces,
+            |e| matches!(e, Element::Listbox(l) if l.id.as_deref().and_then(list_kind).is_some()),
+        )
+        && contains(
+            &screen.pieces,
+            |e| matches!(e, Element::Button(b) if b.id.as_deref() == Some("TrainButton") && (b.anchors.is_some() || (b.area.width > 0.0 && b.area.height > 0.0))),
+        )
+        && contains(
+            &screen.pieces,
+            |e| matches!(e, Element::TextBox(t) if t.id.as_deref() == Some("Description")),
+        )
+}
+
+#[derive(Component)]
+pub(crate) struct Rows {
+    kind: u32,
+    widths: Vec<f32>,
+    drawn: Option<(u64, u64)>,
+}
+
+impl Rows {
+    pub(crate) const fn new(kind: u32, widths: Vec<f32>) -> Self {
+        Self {
+            kind,
+            widths,
+            drawn: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Component)]
+pub(crate) enum Words {
+    Unspent,
+    Spent,
+    Split,
+    Description,
+}
+
+/// Use the ScreenID so skins can rename or relocate a piece without losing its value.
+pub(crate) fn label(window: &mut ChildSpawnerCommands, label: &Label, inside: &Area) -> bool {
+    let words = match label.id.as_deref() {
+        Some("CurrentCount") => Words::Unspent,
+        Some("TotalCount") => Words::Spent,
+        Some("ExpCount") => Words::Split,
+        // Monster missions and reuse countdowns have no presentation here.
+        Some("MonsterLabel" | "Timer") => return true,
+        _ => return false,
+    };
+    skinned::aligned(
+        window,
+        skinned::label_node(label, inside),
+        label.align,
+        (
+            words,
+            theme::text(
+                "",
+                skinned::font(label.font),
+                label.color.map_or(theme::INK_BRIGHT, skinned::rgb),
+            ),
+        ),
+    );
+    true
+}
+
+fn row(
+    commands: &mut Commands,
+    entity: Entity,
+    rows: &Rows,
+    id: RowId,
+    tone: Tone,
+    cells: &[String; 3],
+) {
+    commands
+        .spawn((
+            ChildOf(entity),
+            Button,
+            Row { window: AA, id },
+            crate::clicks::OnPress,
+            Node {
+                height: px(20),
+                flex_shrink: 0.0,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::NONE),
+        ))
+        .with_children(|row| {
+            if rows.widths.is_empty() {
+                row.spawn(theme::text(
+                    cells.join(" · "),
+                    theme::Size::Small,
+                    tone.ink(),
+                ));
+            } else {
+                for (words, width) in cells.iter().zip(&rows.widths) {
+                    row.spawn(Node {
+                        width: px(*width),
+                        flex_shrink: 0.0,
+                        overflow: Overflow::clip(),
+                        ..default()
+                    })
+                    .with_child((
+                        theme::text(words, theme::Size::Small, tone.ink()),
+                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                    ));
+                }
+            }
+        });
+}
+
+fn draw_ranks(
+    commands: &mut Commands,
+    entity: Entity,
+    list: &Rows,
+    aa: &eq_client_core::alternate_advancement::State,
+    titles: &Titles,
+    session: u64,
+) {
+    for rank in aa.definitions().filter(|rank| rank.kind == list.kind) {
+        let owned = aa.owned(rank);
+        let previous = u32::try_from(rank.last_id)
+            .ok()
+            .and_then(|id| aa.definition(id));
+        let current = match owned {
+            Some(true) => Some(rank.rank),
+            Some(false) if rank.last_id < 0 => Some(0),
+            Some(false) => previous
+                .filter(|p| aa.owned(p) == Some(true))
+                .map(|p| p.rank),
+            None => None,
+        };
+        let level = current.map_or_else(|| "—".into(), |n| n.to_string());
+        let tone = if owned == Some(true) {
+            Tone::Owned
+        } else if aa.can_train(rank) {
+            Tone::Buyable
+        } else {
+            Tone::Unavailable
+        };
+        row(
+            commands,
+            entity,
+            list,
+            RowId::Aa {
+                session,
+                rank: rank.id,
+            },
+            tone,
+            &[
+                titles.aa(rank),
+                format!("{level}/{}", rank.max_level),
+                rank.cost.to_string(),
+            ],
+        );
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)] // ECS system parameters.
+pub(crate) fn fill(
+    mut commands: Commands,
+    online: Res<OnlineState>,
+    titles: Option<Res<Titles>>,
+    state: Res<PurchaseState>,
+    mut lists: Query<(Entity, &mut Rows)>,
+    mut fields: Query<(&Words, &mut Text)>,
+    buttons: Query<(Entity, &BuyButton, Has<skinned::Greyed>), With<skinned::SkinButton>>,
+) {
+    let world = online.world();
+    let Some(session) = world.session_id() else {
+        return;
+    };
+    let aa = world.alternate_advancement();
+    let titles_changed = titles.as_ref().is_some_and(|titles| titles.is_changed());
+    let fallback = Titles::default();
+    let titles = titles.as_deref().unwrap_or(&fallback);
+    for (entity, mut list) in &mut lists {
+        let key = (session, aa.catalog_revision());
+        if list.drawn == Some(key) && !titles_changed {
+            continue;
+        }
+        commands.entity(entity).despawn_children();
+        draw_ranks(&mut commands, entity, &list, aa, titles, session);
+        list.drawn = Some(key);
+    }
+    for (field, mut text) in &mut fields {
+        let value = match field {
+            Words::Unspent => aa.unspent().map(|p| p.to_string()),
+            Words::Spent => aa.points().map(|p| p.aapoints_spent.to_string()),
+            Words::Split => aa.progress().map(|p| format!("{}%", p.percentage)),
+            Words::Description => {
+                let description = state
+                    .selection(AA)
+                    .and_then(|id| match id {
+                        RowId::Aa {
+                            session: visit,
+                            rank,
+                        } if visit == session => aa.definition(rank),
+                        _ => None,
+                    })
+                    .and_then(|rank| titles.0.as_ref()?.aa_description(rank.desc_sid));
+                let mut words = description.unwrap_or_default().to_owned();
+                state.append_feedback(&mut words, AA, session);
+                Some(words)
+            }
+        }
+        .unwrap_or_else(|| "—".into());
+        if text.0 != value {
+            text.0 = value;
+        }
+    }
+    for (entity, button, greyed) in &buttons {
+        let disabled = !state.buyable(world, button.0);
+        if disabled != greyed {
+            if disabled {
+                commands.entity(entity).insert(skinned::Greyed);
+            } else {
+                commands.entity(entity).remove::<skinned::Greyed>();
+            }
+        }
+    }
+}

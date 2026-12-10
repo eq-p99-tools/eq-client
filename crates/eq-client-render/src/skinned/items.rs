@@ -340,7 +340,11 @@ pub(crate) const fn framed_while_open(id: WindowId) -> bool {
 /// skills picker, whose own systems give them their frames and follow the
 /// closing ([`crate::tracking::window`], [`crate::abilities::picker`]).
 pub(crate) const fn closes_here(id: WindowId) -> bool {
-    framed_while_open(id) || matches!(id, WindowId::Tracking | WindowId::SkillSelect)
+    framed_while_open(id)
+        || matches!(
+            id,
+            WindowId::Tracking | WindowId::SkillSelect | WindowId::AlternateAdvancement
+        )
 }
 
 /// Opens and closes the windows that have no frame of their own until then:

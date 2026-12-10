@@ -77,6 +77,7 @@ pub(super) fn mark(page: &mut Page, id: &str, risk: bool, x: f32, y: f32, font: 
             align: Align::Left,
             wraps: false,
             eq_type: None,
+            id: None,
             client_value: None,
         }),
     ));
@@ -333,6 +334,7 @@ fn annotate(pieces: &mut Vec<Piece>) {
                 align: Align::Left,
                 wraps: false,
                 eq_type: None,
+                id: None,
                 client_value: None,
             }),
         ));

@@ -166,6 +166,7 @@ impl Rows<'_> {
             wraps: false,
             anchors: None,
             eq_type: None,
+            id: None,
             client_value: None,
         };
         self.page.pieces.push((id.into(), Element::Label(label)));

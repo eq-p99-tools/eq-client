@@ -471,6 +471,12 @@ pub(super) fn fraction_at(
         2 => stat(Stat::Mana),
         3 => stat(Stat::Stamina),
         4 => stat(Stat::Experience),
+        5 => world.alternate_advancement().progress().and_then(|p| {
+            let scaled = u16::try_from(p.experience)
+                .ok()
+                .filter(|&value| value <= 330)?;
+            Some(f32::from(scaled) / 330.0)
+        }),
         6 => target_health(world).map(|percent| f32::from(percent) / 100.0),
         // Native casting gauges count down, including those embedded in the
         // target window. Visual expiry leaves the server-owned hold intact.

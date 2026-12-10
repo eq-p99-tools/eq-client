@@ -129,6 +129,8 @@ pub(super) enum Does {
     Filter(eq_client_core::filters::FilterCategory),
     /// Practices the skill chosen in the Training window.
     Trains,
+    /// Trains the selected received alternate advancement rank.
+    TrainAa,
     /// Follows the spawn chosen in the track window.
     Tracks,
     /// Inserts received corpse item links into the active chat editor.
@@ -306,6 +308,13 @@ fn map_button(id: &str, owner: WindowId) -> Option<Does> {
 
 /// What the client does with a skin's button; None for one it leaves out.
 pub(super) fn does(id: &str, owner: WindowId) -> Option<Does> {
+    if owner == WindowId::AlternateAdvancement {
+        return Some(match id {
+            "TrainButton" => Does::TrainAa,
+            "DoneButton" => Does::Closes,
+            _ => Does::Nothing,
+        });
+    }
     if let Some((place, coin)) = coin_box(id) {
         return Some(Does::Coins(place, coin));
     }

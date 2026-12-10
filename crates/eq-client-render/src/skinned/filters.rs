@@ -148,6 +148,7 @@ pub(super) fn pages(pages: &[Page], owner: WindowId, page_width: f32) -> Cow<'_,
     let width = template.area.width.max(160.0);
     let label = |text: &str, area: Area, align: Align| {
         let mut label = label_template.clone().unwrap_or(Label {
+            id: None,
             client_value: None,
             area,
             anchors: None,

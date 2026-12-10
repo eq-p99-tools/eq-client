@@ -552,6 +552,8 @@ pub enum Align {
 /// A line of text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    /// Native control identifier, independent of the piece name.
+    pub id: Option<String>,
     /// Where the label sits in its window.
     pub area: Area,
     /// Where it sits when it stretches with its window instead
@@ -1298,6 +1300,7 @@ impl Library {
     /// Reads native label properties and the optional namespaced client value.
     fn label(node: roxmltree::Node<'_, '_>, area: Area) -> Label {
         Label {
+            id: text_of(node, "ScreenID").map(str::to_owned),
             client_value: node
                 .attribute(("https://eq-p99-tools.github.io/eq-client/skin", "value"))
                 .filter(|value| *value == "experience-percent")

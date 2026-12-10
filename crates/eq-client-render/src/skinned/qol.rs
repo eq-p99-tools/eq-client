@@ -302,6 +302,7 @@ impl Section {
         (
             id.to_owned(),
             Label {
+                id: None,
                 client_value: None,
                 area,
                 anchors: None,

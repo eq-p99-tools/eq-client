@@ -1,0 +1,254 @@
+//! Synthetic AA skin and ordinary row-selection, confirmation and training paths.
+use super::*;
+use crate::{
+    clicks::testing::click,
+    confirm::Asked,
+    online::{OnlineState, testing},
+    outbox::Outbox,
+    purchases,
+    windows::Shown,
+};
+use eq_client_core::{
+    Capability, ClientCommand, GameDialect, WorldEvent,
+    alternate_advancement::{
+        AdvancementAnswer, AdvancementCommand, Points, Rank, Update as AaUpdate,
+    },
+    stamp::{Admitted, Stamped},
+};
+use std::sync::mpsc;
+
+const AA: WindowId = WindowId::AlternateAdvancement;
+const XML: &str = r#"<XML>
+<Listbox item="CustomList"><ScreenID>List2</ScreenID><Columns><Width>88</Width><Heading>Title</Heading></Columns></Listbox>
+<Page item="CustomPage"><TabText>Abilities</TabText><Pieces>CustomList</Pieces></Page>
+<TabBox item="CustomTabs"><Size><CX>220</CX><CY>150</CY></Size><Pages>CustomPage</Pages></TabBox>
+<Button item="Learn"><ScreenID>TrainButton</ScreenID><Location><X>223</X><Y>31</Y></Location><Size><CX>42</CX><CY>20</CY></Size><Text>Learn</Text></Button>
+<Button item="Exit"><ScreenID>DoneButton</ScreenID><Size><CX>40</CX><CY>22</CY></Size></Button>
+<Label item="Unspent"><ScreenID>CurrentCount</ScreenID><Size><CX>32</CX><CY>20</CY></Size><Text>999</Text></Label>
+<STMLbox item="Detail"><ScreenID>Description</ScreenID><Size><CX>250</CX><CY>40</CY></Size></STMLbox>
+<Screen item="AAWindow"><Location><X>33</X><Y>45</Y></Location><Size><CX>350</CX><CY>220</CY></Size>
+<Pieces>Detail</Pieces><Pieces>Unspent</Pieces><Pieces>Learn</Pieces><Pieces>CustomTabs</Pieces><Pieces>Exit</Pieces></Screen></XML>"#;
+
+fn screen(xml: &str) -> Screen {
+    Library::parse("<XML/>", "<XML/>")
+        .unwrap()
+        .screen(xml, "AAWindow")
+        .unwrap()
+}
+
+#[test]
+fn aa_skin_requires_a_drawable_train_button_list_and_feedback_box() {
+    use purchases::aa_skin::{list_kind, usable};
+    assert!(usable(&screen(XML)));
+    for (old, new) in [
+        ("TrainButton", "Practice"),
+        ("List2", "List12"),
+        ("Description", "Other"),
+        ("<CX>42", "<CX>0"),
+    ] {
+        assert!(!usable(&screen(&XML.replace(old, new))));
+    }
+    assert_eq!(list_kind("List1"), Some(1));
+    assert_eq!(list_kind("List11"), Some(11));
+    assert_eq!(list_kind("List0"), None);
+}
+
+fn receive(app: &mut App, updates: Vec<AaUpdate>) {
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::AdvancementAnswer(Admitted {
+            session_id: 7,
+            event: AdvancementAnswer::Updated { updates },
+        })],
+    );
+}
+
+fn fixture(
+    generation: GameDialect,
+    capabilities: Vec<Capability>,
+) -> (App, mpsc::Receiver<ClientCommand>) {
+    let mut app = crate::testing::app();
+    let mut online = OnlineState::new(true);
+    testing::generation(&mut online, generation);
+    testing::news(
+        &mut online,
+        [WorldEvent::Entered {
+            capabilities,
+            choices: Vec::new(),
+            session_id: 7,
+            zone: "test".into(),
+            player: Box::new(testing::player(10)),
+            far_clip: None,
+            spell_landing_flag: None,
+            zone_id: 0,
+        }],
+    );
+    testing::connect(&mut online, true);
+    let directory = std::path::PathBuf::from("synthetic-aa-skins");
+    let mut screens = Screens::default();
+    for (name, screen) in [
+        ("custom", Some(screen(XML))),
+        (
+            "incomplete",
+            Some(screen(&XML.replace("TrainButton", "Other"))),
+        ),
+    ] {
+        let key = (directory.clone(), name.to_owned());
+        screens.libraries.insert(key.clone(), None);
+        screens.screens.insert((key, "AAWindow"), screen);
+    }
+    let (sender, receiver) = mpsc::sync_channel(4);
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some(directory);
+    app.world_mut().resource_mut::<Shown>().open(AA);
+    app.insert_resource(crate::skin::UiSkin("custom".into()))
+        .insert_resource(screens)
+        .insert_resource(online)
+        .insert_resource(Outbox::new(Some(sender)))
+        .insert_resource(purchases::Titles::parse(
+            "11^1^Ability title\n11^4^Ability detail",
+        ))
+        .add_systems(
+            Update,
+            (
+                purchases::window,
+                apply,
+                tabs,
+                purchases::input,
+                purchases::aa_skin::fill,
+            )
+                .chain(),
+        );
+    (app, receiver)
+}
+
+fn one<T: Component>(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<T>>()
+        .single(app.world())
+        .unwrap()
+}
+
+fn words(app: &mut App, wanted: &str) -> bool {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .any(|text| text.0 == wanted)
+}
+
+fn offered() -> AaUpdate {
+    AaUpdate::Definition {
+        id: 11,
+        rank: Some(Rank {
+            id: 11,
+            kind: 2,
+            rank: 1,
+            max_level: 3,
+            cost: 2,
+            title_sid: 11,
+            desc_sid: 11,
+            required_level: 1,
+            classes: 2,
+            sequence: 1,
+            hotkey_sid: 0,
+            hotkey_sid2: 0,
+            prereq_skill: 0,
+            prereq_minpoints: 0,
+            spellid: -1,
+            spell_type: 0,
+            spell_refresh: 0,
+            last_id: -1,
+            next_id: -1,
+            cost2: 2,
+            effects: Vec::new(),
+        }),
+    }
+}
+
+#[test]
+fn aa_skin_uses_authored_geometry_received_values_and_the_existing_train_confirmation() {
+    let (mut app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    app.update();
+    let frame = one::<purchases::Frame>(&mut app);
+    assert_eq!(app.world().get::<Node>(frame).unwrap().width, px(350));
+    assert!(words(&mut app, "—"));
+    assert!(!words(&mut app, "999"));
+    let train = one::<purchases::BuyButton>(&mut app);
+    let node = app.world().get::<Node>(train).unwrap();
+    assert_eq!((node.left, node.top, node.width), (px(223), px(31), px(42)));
+    assert!(app.world().get::<Greyed>(train).is_some());
+    receive(
+        &mut app,
+        vec![
+            offered(),
+            AaUpdate::Selections(Some(Vec::new())),
+            AaUpdate::Points(Some(Points {
+                aapoints: 7,
+                aapoints_spent: 4,
+                exp_aa: 123,
+            })),
+        ],
+    );
+    app.update();
+    assert!(words(&mut app, "7"));
+    assert!(words(&mut app, "Ability title"));
+    let row = one::<purchases::Row>(&mut app);
+    click(&mut app, row);
+    assert!(words(&mut app, "Ability detail"));
+    assert!(app.world().get::<Greyed>(train).is_none());
+    click(&mut app, train);
+    assert!(app.world().resource::<Asked>().question().is_some());
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    app.world_mut().resource_mut::<Asked>().give(true);
+    app.update();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(ClientCommand::Advancement(Stamped {
+            command: AdvancementCommand::Train { rank_id: 11 },
+            ..
+        }))
+    ));
+    assert!(app.world().get::<Greyed>(train).is_some());
+}
+
+#[test]
+fn aa_skin_keeps_the_fallback_after_an_incomplete_skin_and_respects_admission_availability() {
+    let (mut app, _) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    app.update();
+    assert!(app.world().resource::<Skinned>().has(AA));
+    app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = "incomplete".into();
+    app.update();
+    app.update();
+    let frame = one::<purchases::Frame>(&mut app);
+    assert_eq!(app.world().get::<Node>(frame).unwrap().width, px(390));
+    assert!(!app.world().resource::<Skinned>().has(AA));
+    let button = one::<purchases::BuyButton>(&mut app);
+    assert!(app.world().get::<SkinButton>(button).is_none());
+    for (generation, capabilities) in [
+        (GameDialect::Titanium, vec![]),
+        (GameDialect::EqMac, vec![Capability::AlternateAdvancement]),
+        (GameDialect::Rof2, vec![Capability::AlternateAdvancement]),
+    ] {
+        let (mut unavailable, _) = fixture(generation, capabilities);
+        unavailable.update();
+        assert_eq!(
+            unavailable
+                .world_mut()
+                .query::<&purchases::Frame>()
+                .iter(unavailable.world())
+                .count(),
+            0
+        );
+    }
+}
