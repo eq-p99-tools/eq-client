@@ -324,6 +324,8 @@ fn list(folder: &Path) -> Vec<Item> {
 
 /// The drives: each letter's root that exists; `/` elsewhere.
 fn roots() -> Vec<PathBuf> {
+    #[cfg(test)]
+    tests::DRIVE_PROBES.with(|count| count.set(count.get() + 1));
     if cfg!(windows) {
         (b'A'..=b'Z')
             .map(|letter| PathBuf::from(format!("{}:\\", char::from(letter))))

@@ -1,4 +1,9 @@
 use super::*;
+use std::cell::Cell;
+
+thread_local! {
+    pub(super) static DRIVE_PROBES: Cell<usize> = const { Cell::new(0) };
+}
 
 /// A scratch folder with two folders and two files, removed after.
 struct Scratch(PathBuf);
@@ -166,7 +171,46 @@ fn cancel_answers_once_and_closes() {
 }
 
 #[test]
-fn the_top_lists_the_drives_once_an_open_and_takes_no_bare_name() {
+fn the_top_probes_drives_once_per_open() {
+    let mut app = App::new();
+    app.init_resource::<Typing>()
+        .init_resource::<Shown>()
+        .init_resource::<Stack>()
+        .init_resource::<ButtonInput<Key>>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .add_message::<KeyboardInput>();
+    install(&mut app);
+    // Count frame-time probes on this test's thread, independently of other tests.
+    app.edit_schedule(Update, |schedule| {
+        schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    });
+    app.world_mut().spawn(FileRows::default());
+    DRIVE_PROBES.set(0);
+    app.update();
+    assert_eq!(DRIVE_PROBES.get(), 0);
+
+    for (mode, expected) in [(Mode::Add, 1), (Mode::Save, 2)] {
+        app.world_mut().resource_mut::<FileWindow>().open(mode);
+        assert_eq!(DRIVE_PROBES.get(), expected);
+        for _ in 0..3 {
+            app.update();
+            assert!(app.world().resource::<Shown>().is_open(WINDOW));
+            assert_eq!(DRIVE_PROBES.get(), expected);
+        }
+        // Reselect My Computer to refresh and redraw the cached rows.
+        app.world_mut().resource_mut::<FileWindow>().jump(0);
+        app.update();
+        assert_eq!(DRIVE_PROBES.get(), expected);
+        app.world_mut().resource_mut::<Shown>().close(WINDOW);
+        app.update();
+        assert!(!app.world().resource::<FileWindow>().serving());
+        assert_eq!(DRIVE_PROBES.get(), expected);
+    }
+}
+
+#[test]
+fn the_top_lists_the_drives_and_takes_no_bare_name() {
     let mut files = FileWindow::default();
     files.open(Mode::Save);
     assert_ne!(files.items, Vec::new());
@@ -176,9 +220,6 @@ fn the_top_lists_the_drives_once_an_open_and_takes_no_bare_name() {
             .iter()
             .all(|item| item.folder && item.path.is_dir())
     );
-    let probed = files.drives.clone();
-    files.up();
-    assert_eq!(files.drives, probed);
     // A bare name at the top is no path: nothing is answered.
     files.entry = "list".into();
     files.accept(MULTIPLE_WORDS);

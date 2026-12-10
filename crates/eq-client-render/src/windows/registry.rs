@@ -893,17 +893,12 @@ impl WindowId {
             // Where the skin places it, over the chat; the inventory's
             // Skills button opens it too.
             Self::Skills => floating("SKILLS", Placement::TopLeft(120.0, 445.0), true, &[]),
-            // Where the official client opens it is not read; here, right of
-            // the Actions window's place.
-            Self::AlternateAdvancement => Description {
-                opening: Opening::Own,
-                ..floating(
-                    "Alternate Advancement",
-                    Placement::TopLeft(280.0, 140.0),
-                    true,
-                    &[],
-                )
-            },
+            Self::AlternateAdvancement => floating(
+                "Alternate Advancement",
+                Placement::TopLeft(280.0, 140.0),
+                true,
+                &[],
+            ),
             Self::AdventureMerchant => Description {
                 opening: Opening::Own,
                 ..floating(

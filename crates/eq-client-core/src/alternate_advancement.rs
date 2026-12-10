@@ -20,6 +20,7 @@ const MAX_TIMERS: usize = 4096;
 pub struct State {
     selections: Option<Vec<Selection>>,
     definitions: BTreeMap<u32, Rank>,
+    catalog_revision: u64,
     points: Option<Points>,
     progress: Option<Progress>,
     /// The latest unspent points, from the profile's points or the latest
@@ -36,8 +37,22 @@ pub struct State {
 impl State {
     /// Applies the ordered fact stream belonging to this admission.
     pub fn apply(&mut self, update: &Update) {
+        if matches!(
+            update,
+            Update::Selections(_)
+                | Update::Definition { .. }
+                | Update::DefinitionsUnknown
+                | Update::Unknown
+        ) {
+            self.catalog_revision = self.catalog_revision.wrapping_add(1);
+        }
         match update {
-            Update::Unknown => *self = Self::default(),
+            Update::Unknown => {
+                *self = Self {
+                    catalog_revision: self.catalog_revision,
+                    ..Self::default()
+                }
+            }
             Update::Selections(selections) => {
                 self.selections = selections
                     .as_ref()
@@ -124,11 +139,28 @@ impl State {
     /// offered, for display; the session judges points, level and class
     /// again before anything is sent.
     pub fn trainable(&self) -> impl Iterator<Item = &Rank> {
-        self.definitions.values().filter(|rank| {
-            self.owned(rank) == Some(false)
-                && u32::try_from(rank.last_id)
-                    .map_or(true, |previous| self.definitions.contains_key(&previous))
-        })
+        self.definitions
+            .values()
+            .filter(|rank| self.can_train(rank))
+    }
+
+    /// The same received-offer check for a single selected definition.
+    #[must_use]
+    pub fn can_train(&self, rank: &Rank) -> bool {
+        self.owned(rank) == Some(false)
+            && u32::try_from(rank.last_id)
+                .map_or(true, |previous| self.definitions.contains_key(&previous))
+    }
+
+    /// The received definitions, in rank ID order, for the AA window.
+    pub fn definitions(&self) -> impl Iterator<Item = &Rank> {
+        self.definitions.values()
+    }
+
+    /// Changes when the definitions or the selections used to draw their rows change.
+    #[must_use]
+    pub const fn catalog_revision(&self) -> u64 {
+        self.catalog_revision
     }
 
     /// How many Titanium definitions are kept.

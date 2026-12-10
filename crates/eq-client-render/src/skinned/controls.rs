@@ -1366,6 +1366,8 @@ pub(crate) enum Listing {
     Keys,
     /// The skills a guildmaster teaches.
     Training,
+    /// Ranks for one received AA category.
+    Advancement(u32),
     /// The spawns Tracking finds.
     Tracking,
     /// What an Actions window ability button can hold.
@@ -1408,6 +1410,9 @@ fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
             Some(Listing::FilterCategories)
         }
         (WindowId::Options, Some(KEY_LIST)) => Some(Listing::Keys),
+        (WindowId::AlternateAdvancement, Some(id)) => {
+            crate::purchases::aa_skin::list_kind(id).map(Listing::Advancement)
+        }
         (WindowId::Training, Some("SkillList")) => Some(Listing::Training),
         (WindowId::Tracking, Some("TRW_TrackingList")) => Some(Listing::Tracking),
         (WindowId::SkillSelect, Some("SKSW_SkillSelectorList")) => Some(Listing::SkillSelect),
@@ -1557,6 +1562,9 @@ fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
             },
             wheel,
         )),
+        Listing::Advancement(kind) => {
+            rows.insert((crate::purchases::aa_skin::Rows::new(kind, columns), wheel))
+        }
         Listing::Training => rows.insert((crate::training::SkillRows::new(columns), wheel)),
         Listing::Tracking => rows.insert((crate::tracking::TrackRows::new(columns), wheel)),
         Listing::SkillSelect => {
@@ -1645,6 +1653,7 @@ pub(crate) fn fill_lists(
             // themselves.
             Listing::ChatColors
             | Listing::FilterCategories
+            | Listing::Advancement(_)
             | Listing::Training
             | Listing::Tracking
             | Listing::SkillSelect

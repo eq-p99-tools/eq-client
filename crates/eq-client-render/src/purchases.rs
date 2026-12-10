@@ -1,4 +1,6 @@
 //! Interactive point purchases using admission-stamped received offers.
+pub(crate) mod aa_skin;
+
 use eq_client_core::alternate_advancement::AdvancementCommand;
 use eq_client_core::purchases::PurchaseCommand;
 use std::time::{Duration, Instant};
@@ -114,7 +116,7 @@ pub(crate) struct Frame(WindowId);
 /// selection stays on its row after a purchase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowId {
-    Aa(u32),
+    Aa { session: u64, rank: u32 },
     Adventure(u32),
     Leadership(u8),
 }
@@ -171,7 +173,7 @@ pub(crate) struct Row {
 /// a purchase is out, so the second click of a double-click buys nothing
 /// until the server has answered the first.
 #[derive(Component, Clone, Copy, Debug)]
-pub(crate) struct BuyButton(WindowId);
+pub(crate) struct BuyButton(pub(crate) WindowId);
 
 /// A window's points line, the outstanding purchase and its result, in a
 /// fixed area above the rows.
@@ -202,10 +204,14 @@ fn current(world: &ClientWorld, key: OfferKey) -> bool {
     }
     let points = world.point_purchases();
     match key.purchase {
-        Purchase::Aa { rank, cost } => world
-            .alternate_advancement()
-            .trainable()
-            .any(|offer| offer.id == rank && offer.cost == cost),
+        Purchase::Aa { rank, cost } => {
+            world
+                .alternate_advancement()
+                .definition(rank)
+                .is_some_and(|offer| {
+                    offer.cost == cost && world.alternate_advancement().can_train(offer)
+                })
+        }
         Purchase::Points(Action::TrainLeadership {
             ability,
             rank,
@@ -277,6 +283,24 @@ pub(crate) fn question(world: &ClientWorld, key: OfferKey, titles: Option<&Title
 }
 
 impl PurchaseState {
+    fn append_feedback(&self, words: &mut String, which: WindowId, session: u64) {
+        if self
+            .submitted
+            .as_ref()
+            .is_some_and(|submitted| submitted.key.purchase.window() == which)
+        {
+            words.push_str("\nWaiting for the server.");
+        }
+        if let Some((_, _, feedback)) = self
+            .feedback
+            .as_ref()
+            .filter(|(visit, window, _)| *visit == session && *window == which)
+        {
+            words.push('\n');
+            words.push_str(feedback);
+        }
+    }
+
     fn selection(&self, window: WindowId) -> Option<RowId> {
         self.selected
             .iter()
@@ -293,6 +317,18 @@ impl PurchaseState {
     fn chosen(&self, world: &ClientWorld, window: WindowId) -> Option<OfferKey> {
         let id = self.selection(window)?;
         let session = world.session_id()?;
+        if let RowId::Aa {
+            session: selected,
+            rank,
+        } = id
+        {
+            let cost = world.alternate_advancement().definition(rank)?.cost;
+            let key = OfferKey {
+                session: selected,
+                purchase: Purchase::Aa { rank, cost },
+            };
+            return current(world, key).then_some(key);
+        }
         display(world, window, &Titles::default(), session)
             .1
             .into_iter()
@@ -408,7 +444,10 @@ pub(super) fn open_adventure(
 
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)] // ECS system parameters.
 pub(crate) fn input(
-    rows: crate::clicks::Clicks<Row>,
+    (rows, tabs): (
+        crate::clicks::Clicks<Row>,
+        crate::clicks::Clicks<crate::skinned::SkinTab>,
+    ),
     buttons: crate::clicks::Clicks<BuyButton>,
     online: Res<OnlineState>,
     outbox: ResMut<Outbox>,
@@ -420,6 +459,14 @@ pub(crate) fn input(
 ) {
     let world = online.world();
     purchases.reconcile(world, real.now());
+    if tabs
+        .iter()
+        .any(|tab| tab.window == WindowId::AlternateAdvancement)
+    {
+        purchases
+            .selected
+            .retain(|(window, _)| *window != WindowId::AlternateAdvancement);
+    }
     for row in rows.iter().filter(|row| shown.displayed(row.window)) {
         purchases.select(row.window, row.id);
     }
@@ -650,7 +697,10 @@ fn display(
                 .trainable()
                 .map(|rank| {
                     entry(
-                        RowId::Aa(rank.id),
+                        RowId::Aa {
+                            session,
+                            rank: rank.id,
+                        },
                         Purchase::Aa {
                             rank: rank.id,
                             cost: rank.cost,
@@ -718,7 +768,10 @@ pub(crate) fn fill(
     mut lists: Query<(Entity, &mut List, Option<&Children>)>,
     mut lights: ParamSet<(
         Query<(&Row, &Interaction, &mut BackgroundColor)>,
-        Query<(&BuyButton, &Interaction, &mut BackgroundColor)>,
+        Query<
+            (&BuyButton, &Interaction, &mut BackgroundColor),
+            Without<crate::skinned::SkinButton>,
+        >,
     )>,
 ) {
     let world = online.world();
@@ -729,21 +782,7 @@ pub(crate) fn fill(
     let titles = titles.as_deref().unwrap_or(&fallback);
     for (status, mut text) in &mut statuses {
         let mut words = display(world, status.0, titles, session).0;
-        if state
-            .submitted
-            .as_ref()
-            .is_some_and(|submitted| submitted.key.purchase.window() == status.0)
-        {
-            words.push_str("\nWaiting for the server.");
-        }
-        if let Some((_, _, feedback)) = state
-            .feedback
-            .as_ref()
-            .filter(|(visit, window, _)| *visit == session && *window == status.0)
-        {
-            words.push('\n');
-            words.push_str(feedback);
-        }
+        state.append_feedback(&mut words, status.0, session);
         if text.0 != words {
             text.0 = words;
         }
@@ -818,6 +857,7 @@ impl Plugin for PurchasesPlugin {
             (
                 window.in_set(crate::Slot::Frames),
                 fill.in_set(crate::Slot::Fill),
+                aa_skin::fill.in_set(crate::Slot::Fill),
             ),
         );
     }

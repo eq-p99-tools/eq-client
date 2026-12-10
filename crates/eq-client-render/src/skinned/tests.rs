@@ -967,6 +967,7 @@ fn a_containers_augment_section_is_not_drawn() {
 #[test]
 fn a_containers_augment_labels_go_with_its_buttons() {
     let label = Element::Label(eq_client_assets::sidl::Label {
+        id: None,
         client_value: None,
         area: Area {
             x: 0.0,
@@ -1344,16 +1345,17 @@ fn the_spellbooks_places_arrows_and_labels_are_its_open_pages() {
     assert_eq!(window_label(book, "SBW_SpellName16"), None);
 }
 
+const BOOK_NAME_AREA: Area = Area {
+    x: 0.0,
+    y: 0.0,
+    width: 370.0,
+    height: 221.0,
+};
+
 #[test]
 fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() {
     let mut app = App::new();
     app.add_systems(Update, |mut commands: Commands| {
-        let inside = Area {
-            x: 0.0,
-            y: 0.0,
-            width: 370.0,
-            height: 221.0,
-        };
         commands.spawn(Node::default()).with_children(|window| {
             // Velious and rustle2 give only the third left row 32px.
             for (place, x, y, height, wraps) in [
@@ -1369,6 +1371,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                     window,
                     &name,
                     &Label {
+                        id: None,
                         client_value: None,
                         area: Area {
                             x,
@@ -1384,7 +1387,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                         font: Some(2),
                         wraps,
                     },
-                    &inside,
+                    &BOOK_NAME_AREA,
                     WindowId::Spellbook,
                 );
             }
@@ -1392,6 +1395,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                 window,
                 "CSPW_Spell0_Name",
                 &Label {
+                    id: None,
                     client_value: None,
                     area: Area {
                         x: 25.0,
@@ -1407,7 +1411,7 @@ fn unwrapped_book_names_keep_their_row_top_without_changing_other_label_boxes() 
                     font: Some(1),
                     wraps: true,
                 },
-                &inside,
+                &BOOK_NAME_AREA,
                 WindowId::Spells,
             );
         });
@@ -2266,6 +2270,7 @@ fn draw_labels(app: &mut App, owner: WindowId, kinds: &[u32]) -> Vec<(Shows, Ent
             commands.spawn(Node::default()).with_children(|window| {
                 for kind in &kinds {
                     let words = Label {
+                        id: None,
                         client_value: None,
                         area: Area {
                             x: 25.0,
@@ -2365,6 +2370,7 @@ fn wrapping_words_in_a_box_stretching_down_the_window_start_at_its_top() {
         .run_system_once(move |mut commands: Commands| {
             commands.spawn(Node::default()).with_children(|window| {
                 let words = Label {
+                    id: None,
                     client_value: None,
                     area: Area {
                         x: 0.0,

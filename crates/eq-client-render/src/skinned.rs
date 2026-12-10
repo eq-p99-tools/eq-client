@@ -4,6 +4,8 @@
 //! frame and pieces, and what each gauge and label shows follows the
 //! official client's numbering. A skin without the window, or a viewer
 //! without an installation, keeps the client's own chrome.
+#[cfg(test)]
+mod aa_tests;
 mod extensions;
 mod filters;
 #[cfg(test)]
@@ -113,6 +115,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::ShortEffects => "EQUI_ShortDurationBuffWindow.xml",
         WindowId::Options => "EQUI_OptionsWindow.xml",
         WindowId::AdvancedDisplay => "EQUI_AdvancedDisplayOptionsWnd.xml",
+        WindowId::AlternateAdvancement => "EQUI_AAWindow.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
@@ -143,7 +146,6 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         | WindowId::Scripts
         | WindowId::Runbook
         | WindowId::CombatAbilities
-        | WindowId::AlternateAdvancement
         | WindowId::AdventureMerchant
         | WindowId::Leadership
         | WindowId::ServerDialog
@@ -556,7 +558,14 @@ pub(crate) fn apply(
                 &options.options.qol,
             )
         };
-        let Some(screen) = screens.get(directory, &from, *id) else {
+        let screen = screens.get(directory, &from, *id);
+        if *id == WindowId::AlternateAdvancement
+            && !screen.is_some_and(crate::purchases::aa_skin::usable)
+        {
+            restore_aa_fallback(&mut commands, &mut skinned, frame, drawn.is_some());
+            continue;
+        }
+        let Some(screen) = screen else {
             continue;
         };
         // Keep a recoverable chat if neither skin defines a usable screen.
@@ -732,6 +741,18 @@ fn arranged(
     id.arranged(|other| drawn_size(screens, directory, (skin, other), hidden_too))
 }
 
+fn restore_aa_fallback(
+    commands: &mut Commands,
+    skinned: &mut Skinned,
+    frame: Entity,
+    was_drawn: bool,
+) {
+    // A skin reload can remove Drawn before replacing the old children.
+    if skinned.0.remove(&WindowId::AlternateAdvancement) || was_drawn {
+        commands.entity(frame).despawn();
+    }
+}
+
 /// Sizes the frame as the skin does. A window placed neither by the player
 /// nor by the official client's UI file opens where it opens by default
 /// ([`open_by_default`]), unless its description declares a place of its
@@ -834,7 +855,8 @@ pub(crate) struct ScrolledView;
 pub(crate) const WORD_TAB_HEIGHT: f32 = 18.0;
 
 /// Windows whose tab boxes show every page, a tab for each.
-const TABBED: [WindowId; 3] = [
+const TABBED: [WindowId; 4] = [
+    WindowId::AlternateAdvancement,
     WindowId::ActionsWindow,
     WindowId::Options,
     WindowId::Friends,
@@ -1402,6 +1424,7 @@ fn behave(
                 None => drawn,
             }
         }
+        Does::TrainAa => drawn.insert((Button, crate::purchases::BuyButton(owner), skin())),
         Does::Trains => drawn.insert((
             Button,
             super::training::TrainButton,
@@ -1737,6 +1760,7 @@ fn caption(
         | Does::AutoConsent(_)
         | Does::Filter(_)
         | Does::Trains
+        | Does::TrainAa
         | Does::Tracks
         | Does::LinkLoot
         | Does::StopsTracking
@@ -2957,7 +2981,7 @@ fn numbered_label(owner: WindowId, kind: u32) -> Shows {
 }
 
 /// The authored label rectangle, including its wrapping anchor policy.
-fn label_node(label: &Label, inside: &Area) -> Node {
+pub(crate) fn label_node(label: &Label, inside: &Area) -> Node {
     let area = label.anchors.map_or(label.area, |anchors| {
         anchors.within(inside.width, inside.height)
     });

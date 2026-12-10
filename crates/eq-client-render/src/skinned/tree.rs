@@ -145,6 +145,9 @@ pub(super) fn pieces(
                 super::gauge_showing(window, art, gauge, &inside, Shows::SongTime);
             }
             Element::Gauge(gauge) => self::gauge(window, art, gauge, &inside),
+            Element::Label(label)
+                if context.id == WindowId::AlternateAdvancement
+                    && crate::purchases::aa_skin::label(window, label, &inside) => {}
             Element::Label(label) => self::label(window, name, label, &inside, context.id),
             Element::Image { id, area, piece } => {
                 let node = at(
@@ -390,6 +393,9 @@ fn fill_words(
         }
         (WindowId::Book, Some("Page1")) => {
             words.insert(crate::reading::Text::Page(1));
+        }
+        (WindowId::AlternateAdvancement, Some("Description")) => {
+            words.insert(crate::purchases::aa_skin::Words::Description);
         }
         (WindowId::Item, Some("ItemDescription")) => {
             words.insert(crate::items::ItemText);
@@ -818,7 +824,10 @@ pub(super) fn tabbed(
         std::borrow::Cow::Borrowed(tabs.pages.as_slice())
     };
     let pages = pages.as_ref();
-    if context.id == WindowId::Options {
+    if matches!(
+        context.id,
+        WindowId::Options | WindowId::AlternateAdvancement
+    ) {
         // Added client pages can exceed the skin's single row. As with chat's
         // tabs, let the row wrap at its measured intrinsic widths. Its height
         // participates in layout so no tab overlaps the page below it.
@@ -849,7 +858,10 @@ fn tabbed_pages(
     inside: &Area,
     context: &Context,
 ) {
-    let wrapping = context.id == WindowId::Options;
+    let wrapping = matches!(
+        context.id,
+        WindowId::Options | WindowId::AlternateAdvancement
+    );
     let tab_box: std::sync::Arc<str> = tabs.name.as_str().into();
     let tab = |index| SkinTab {
         window: context.id,

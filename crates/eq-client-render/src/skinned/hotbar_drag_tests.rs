@@ -60,6 +60,7 @@ fn fixture() -> pointer_tests::Fixture {
     pieces.push((
         "HB_CurrentPageLabel".into(),
         Element::Label(Label {
+            id: None,
             client_value: None,
             area: Area {
                 x: 110.0,
