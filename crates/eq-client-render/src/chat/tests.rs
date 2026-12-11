@@ -3069,8 +3069,14 @@ fn received_pet_responses_render_installed_nested_text_without_requiring_a_curre
     assert!(system.iter().all(|(_, line)| {
         line.source == Source::Official && line.message_type == Some(337) && line.sender.is_none()
     }));
-    assert!(history.lines(ChatTab::Tell).is_empty());
-    assert!(history.lines(ChatTab::Say).is_empty());
+    for tab in [ChatTab::Tell, ChatTab::Say] {
+        let ids = history
+            .lines(tab)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, Vec::<u64>::new());
+    }
     app.update();
     assert_eq!(shown(&mut app), expected, "received replies do not replay");
 }
