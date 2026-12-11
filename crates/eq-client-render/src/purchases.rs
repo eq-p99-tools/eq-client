@@ -909,4 +909,6 @@ impl Plugin for PurchasesPlugin {
 }
 
 #[cfg(test)]
+mod aa_rows_tests;
+#[cfg(test)]
 mod tests;

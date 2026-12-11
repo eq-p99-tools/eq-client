@@ -359,22 +359,6 @@ fn aa_one_ability_row_trains_the_next_rank_and_retains_its_selection_after_updat
     app.update();
     let row = one::<purchases::Row>(&mut app);
     assert!(words(&mut app, "2/15"));
-    let fallback = purchases::display(
-        app.world().resource::<OnlineState>().world(),
-        AA,
-        &app.world().resource::<purchases::Titles>(),
-        7,
-    )
-    .1;
-    assert_eq!(fallback.len(), 1);
-    assert!(fallback[0].caption.contains("2/15"));
-    assert!(matches!(
-        fallback[0].key,
-        Some(purchases::OfferKey {
-            purchase: purchases::Purchase::Aa { rank: 13, cost: 3 },
-            ..
-        })
-    ));
     click(&mut app, row);
     let train = one::<purchases::BuyButton>(&mut app);
     click(&mut app, train);
