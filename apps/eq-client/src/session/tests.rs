@@ -381,6 +381,45 @@ fn an_npcs_special_message_reads_as_its_kind_of_npc_line() {
 }
 
 #[test]
+fn pet_response_packets_preserve_received_strings_arguments_and_category() {
+    for (string_id, arguments) in [
+        (488_u32, vec!["57.25"]),
+        (554, vec!["Synthetic pet", "1132"]),
+        (5501, vec!["Synthetic pet", "Synthetic target"]),
+    ] {
+        let mut packet = vec![0; 4];
+        packet.extend_from_slice(&string_id.to_le_bytes());
+        packet.extend_from_slice(&337_u32.to_le_bytes());
+        for argument in &arguments {
+            packet.extend_from_slice(argument.as_bytes());
+            packet.push(0);
+        }
+        packet.push(0);
+        let event =
+            eq_network::chat::parse_for(eq_network::GameDialect::Titanium, 0x5a48, &packet, false)
+                .unwrap()
+                .unwrap();
+        let Some(WorldUpdate::ServerMessage {
+            string_id: received,
+            arguments: received_arguments,
+            message_type,
+        }) = chat_update(event)
+        else {
+            panic!("a pet response remains a received string-table message");
+        };
+        assert_eq!(received, string_id);
+        assert_eq!(
+            received_arguments,
+            arguments
+                .into_iter()
+                .map(eq_client_core::chat::RichText::from)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(message_type, Some(337));
+    }
+}
+
+#[test]
 fn ready_progress_keeps_the_just_delivered_admission_snapshot() {
     use eq_network::client::ConnectionStage;
     assert!(matches!(
