@@ -151,8 +151,9 @@ impl State {
         self.definition(rank.id) == Some(rank)
             && self.owned(rank) == Some(false)
             && self.unspent.is_some_and(|points| points >= rank.cost)
-            && u32::try_from(rank.last_id)
-                .map_or(true, |previous| self.definitions.contains_key(&previous))
+            && (rank.last_id <= 0
+                || u32::try_from(rank.last_id)
+                    .is_ok_and(|previous| self.definitions.contains_key(&previous)))
             && self.prerequisites(rank)
     }
 
@@ -489,6 +490,7 @@ mod tests {
         assert!(state.can_train_for(&offered, Some(1), 51, Some(0x40)));
         offered.kind = 1;
         offered.required_level = 12;
+        offered.last_id = 0; // Native also accepts zero as a first-rank sentinel.
         offer(&mut state, offered.clone());
         assert!(state.can_train_for(&offered, Some(1), 12, None));
         state.apply(&Update::Progress(Some(Progress {

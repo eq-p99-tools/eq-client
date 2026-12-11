@@ -168,7 +168,7 @@ fn draw_ranks(
             .and_then(|id| aa.definition(id));
         let current = match owned {
             Some(true) => Some(rank.rank),
-            Some(false) if rank.last_id < 0 => Some(0),
+            Some(false) if rank.last_id <= 0 => Some(0),
             Some(false) => previous
                 .filter(|p| aa.owned(p) == Some(true))
                 .map(|p| p.rank),
