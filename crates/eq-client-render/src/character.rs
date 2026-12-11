@@ -1707,6 +1707,9 @@ fn paced(
             own,
             clip = selected.0,
             speed,
+            forward = id
+                .and_then(|id| world.spawn(id))
+                .map(|spawn| spawn.state.forward),
             walk = record_speed(walk_speed),
             run = record_speed(run_speed),
             "Moving pace"

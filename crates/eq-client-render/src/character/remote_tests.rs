@@ -131,6 +131,13 @@ fn remote_player_zero_delta_input_is_carried_before_animation_and_stop_is_immedi
     update(&mut app, now + Duration::from_millis(100), [0.0; 3], 0.0);
     assert_eq!(testing::clip(app.world(), root), STANDING_CLIP);
     assert!((app.world().get::<AnimatedCharacter>(root).unwrap().rate - 1.0).abs() < 0.0001);
+    app.world_mut()
+        .get_mut::<Transform>(root)
+        .unwrap()
+        .translation
+        .x += 30.0;
+    frame(&mut app);
+    assert_eq!(testing::clip(app.world(), root), STANDING_CLIP);
 }
 
 #[test]

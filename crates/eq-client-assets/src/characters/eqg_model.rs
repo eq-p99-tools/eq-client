@@ -99,7 +99,7 @@ impl Model {
             pieces,
             source,
             luclin: false,
-            root_bone: super::has_root_bone(names.iter().copied()),
+            root_bone: rig.root_bone,
             catalog: HashMap::new(),
             parents: rig.parents.clone(),
             base_pose: Vec::new(),

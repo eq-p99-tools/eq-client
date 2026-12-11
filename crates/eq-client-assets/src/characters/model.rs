@@ -51,7 +51,7 @@ pub struct CharacterAsset {
     /// Whether it is a newer (Luclin) player model, which the classic
     /// dressing rules don't describe.
     luclin: bool,
-    /// The native controller flag, determined by an exact ROOT_BONE name.
+    /// The native controller flag, determined by an exact `ROOT_BONE` name.
     root_bone: bool,
     /// Every material in that archive by name: its texture file and blending.
     catalog: HashMap<String, (Option<String>, MaterialMode)>,
@@ -895,7 +895,7 @@ impl CharacterAsset {
         asset
     }
 
-    /// Uses the native ROOT_BONE controller for this synthetic test model.
+    /// Uses the native `ROOT_BONE` controller for this synthetic test model.
     #[must_use]
     pub fn testing_root_bone(mut self) -> Self {
         self.root_bone = true;
