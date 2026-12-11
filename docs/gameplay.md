@@ -344,8 +344,10 @@ The session bounds each axis of a Titanium swim by the water's steady
 rates; EQMac-era sessions keep a conservative single bound. Live P99 wet
 movement and a side-by-side check against the original client's sinking
 and swim speeds remain to be done. The Titanium air meter samples the character's
-model-dependent head reference separately. Drowning and lava reports are
-available on local-only EQEmu. See [settings](settings.md).
+model-dependent head reference separately. Drowning and lava reports go out
+on every Titanium session, P99 and public EQEmu included, as the original
+client reports them; Take Environmental Damage turns them off. See
+[settings](settings.md).
 
 On Titanium, Velious water (`VW` regions) at the body's origin is cold, as
 the program's liquid routine reads the origin's region kind: lava's heat
