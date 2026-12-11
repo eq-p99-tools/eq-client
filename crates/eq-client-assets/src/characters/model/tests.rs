@@ -2,6 +2,14 @@ use super::*;
 use libeq::wld::parser::FrameTransform;
 
 #[test]
+fn animation_controller_uses_the_exact_authored_root_bone_name() {
+    assert!(has_root_bone(["HEAD", "ROOT_BONE", "HAND"]));
+    for names in [["ROOT"], ["root_bone"], ["HUMROOT_BONE_TRACK"], [""]] {
+        assert!(!has_root_bone(names));
+    }
+}
+
+#[test]
 fn models_without_movements_borrow_from_the_listed_model() {
     assert_eq!(animation_source("COM"), Some("DWM"));
     assert_eq!(animation_source("COF"), Some("DWF"));

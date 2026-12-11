@@ -51,6 +51,8 @@ pub struct CharacterAsset {
     /// Whether it is a newer (Luclin) player model, which the classic
     /// dressing rules don't describe.
     luclin: bool,
+    /// The native controller flag, determined by an exact ROOT_BONE name.
+    root_bone: bool,
     /// Every material in that archive by name: its texture file and blending.
     catalog: HashMap<String, (Option<String>, MaterialMode)>,
     parents: Vec<Option<usize>>,
@@ -278,6 +280,14 @@ struct AnimationTrack {
 }
 
 impl CharacterAsset {
+    /// Whether the authored skeleton names a bone exactly `ROOT_BONE`.
+    /// Titanium uses this flag to choose its newer animation controller
+    /// (EQGraphicsDX9.dll 0x10047514, 0x10186fed; eqgame.exe 0x47c017).
+    #[must_use]
+    pub const fn has_root_bone(&self) -> bool {
+        self.root_bone
+    }
+
     /// Applies a material selection to this private model copy, decoding only
     /// changed textures. Call off the frame thread before uploading a preview.
     ///
@@ -812,6 +822,7 @@ impl CharacterAsset {
             pieces: vec![Piece::Body(0)],
             source: PathBuf::new(),
             luclin: false,
+            root_bone: false,
             catalog: HashMap::from([("TSTHE0301_MDF".into(), (None, MaterialMode::Opaque))]),
             parents: vec![None, Some(0)],
             base_pose: vec![still, raised],
@@ -882,6 +893,13 @@ impl CharacterAsset {
                 .insert((*code).into(), asset.clips["P01"].clone());
         }
         asset
+    }
+
+    /// Uses the native ROOT_BONE controller for this synthetic test model.
+    #[must_use]
+    pub fn testing_root_bone(mut self) -> Self {
+        self.root_bone = true;
+        self
     }
 
     /// The [`testing`](Self::testing) model with its triangle repeated, once
@@ -1087,6 +1105,9 @@ pub(super) fn load_with_source(
         pieces,
         source: path.to_owned(),
         luclin: false,
+        root_bone: has_root_bone(skeleton.dags.iter().filter_map(|bone| {
+            doc.get_string(libeq::wld::parser::StringReference(bone.name_reference))
+        })),
         catalog,
         parents,
         base_pose,
@@ -1104,6 +1125,10 @@ pub(super) fn load_with_source(
         primitive.normals = pose.normals;
     }
     Ok(asset)
+}
+
+fn has_root_bone<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    names.into_iter().any(|name| name == "ROOT_BONE")
 }
 
 /// Opens an archive and reads its WLD, named after the archive.

@@ -16,6 +16,7 @@ use eq_client_core::world::Motion;
 
 #[cfg(test)]
 mod own_jump_tests;
+mod remote;
 use std::sync::Arc;
 
 use super::{create_render_primitives, create_texture_images};
@@ -669,8 +670,28 @@ impl Fade {
 
     /// The pose of the clip left, where it has played on to.
     fn pose(self, asset: &CharacterAsset) -> eq_client_assets::characters::BonePose {
-        let (clip, held) = self.clip;
-        asset.bone_pose(clip, self.at, !held)
+        animation_pose(asset, self.clip, self.at)
+    }
+}
+
+/// Reverse locomotion wraps a looping track backwards; held clips retain
+/// their ordinary nonnegative timing.
+fn animation_pose(
+    asset: &CharacterAsset,
+    (clip, held): (&str, bool),
+    elapsed: f32,
+) -> eq_client_assets::characters::BonePose {
+    asset.bone_pose(clip, animation_time(asset, (clip, held), elapsed), !held)
+}
+
+fn animation_time(asset: &CharacterAsset, (clip, held): (&str, bool), elapsed: f32) -> f32 {
+    if !held && elapsed < 0.0 {
+        asset
+            .clip_seconds(clip)
+            .filter(|seconds| *seconds > 0.0)
+            .map_or(elapsed, |seconds| elapsed.rem_euclid(seconds))
+    } else {
+        elapsed
     }
 }
 
@@ -766,9 +787,15 @@ pub(super) fn animate(
         // takes gravity off the same field its picker reads each frame
         // (0x4bfe0f, 0x4868ee; read 12-01 remote-jump-anim). One the world
         // has no record of goes by its drawn motion.
+        let remote_motion = remote
+            .filter(|_| !own)
+            .and_then(|remote| remote::Motion::of(world, remote, now));
         let reported = remote.filter(|_| !own).and_then(|remote| {
             let spawn = world.spawn(remote.id)?;
-            Some(reported(&spawn.state, remote.carried_vertical()))
+            Some(remote_motion.as_ref().map_or_else(
+                || reported(&spawn.state, remote.carried_vertical()),
+                remote::Motion::reported,
+            ))
         });
         let moving = reported.map_or(drawn_moving, |reported| reported != Reported::Still);
         // How fast it moves across, for the swim: another spawn's report;
@@ -818,6 +845,8 @@ pub(super) fn animate(
         character.since_pose += dt;
         character.moving_for = if moving {
             0.15
+        } else if remote_motion.is_some() {
+            0.0
         } else {
             (character.moving_for - dt).max(0.0)
         };
@@ -841,7 +870,8 @@ pub(super) fn animate(
                     .and_then(super::motion::Controls::drawn_pose)
             })
             .flatten();
-        let stopped = own_pose == Some(super::motion::pose::Snapshot::default())
+        let stopped = (own_pose == Some(super::motion::pose::Snapshot::default())
+            || (remote_motion.is_some() && reported == Some(Reported::Still)))
             && matches!(character.clip.0, "L01" | "L02");
         let distance = remote
             .and(eye)
@@ -938,6 +968,7 @@ pub(super) fn animate(
             character.clip,
             &character.asset,
             (world, id, own, controls.as_deref()),
+            remote_motion.as_ref().map(remote::Motion::runs),
         );
         let selected = match reported {
             Some(Reported::Airborne(clip)) => in_the_air(selected, clip, |clip| {
@@ -961,7 +992,15 @@ pub(super) fn animate(
             character.clip = selected;
             character.elapsed = 0.0;
         }
-        character.rate = if selected.0 == SWIM_CLIP {
+        character.rate = if let Some(rate) = remote_motion.as_ref().and_then(|motion| {
+            motion.rate(
+                selected.0,
+                &character.asset,
+                character.scale * transform.scale.y,
+            )
+        }) {
+            rate
+        } else if selected.0 == SWIM_CLIP {
             swim_rate(swimming_speed)
         } else {
             1.0
@@ -971,7 +1010,7 @@ pub(super) fn animate(
         }
         let (clip, held) = selected;
         character.last_pose = Some(pinned.map_or(Timing::Running, Timing::Pinned));
-        let pose = character.asset.bone_pose(clip, character.elapsed, !held);
+        let pose = animation_pose(&character.asset, (clip, held), character.elapsed);
         let pose = match character.fade {
             Some(fade) => fade.pose(&character.asset).toward(&pose, fade.share()),
             None => pose,
@@ -1026,7 +1065,11 @@ impl AnimatedCharacter {
     pub(super) fn effect_pose(&self) -> (&'static str, f32, Option<f32>) {
         let (clip, held) = self.clip;
         let loop_length = (!held).then(|| self.asset.clip_seconds(clip)).flatten();
-        (clip, self.elapsed, loop_length)
+        (
+            clip,
+            animation_time(&self.asset, self.clip, self.elapsed),
+            loop_length,
+        )
     }
 
     pub(super) fn bone_entity(&self, index: usize) -> Option<Entity> {
@@ -1506,12 +1549,16 @@ enum Reported {
 /// the run or the stance. The standing rise is the models' L04, L03 for
 /// race 0x31 (inferred, 6.611).
 fn reported(state: &eq_client_core::SpawnState, carried: Option<f32>) -> Reported {
-    let [x, y, z] = state.velocity.map(|speed| speed / TICKS_PER_SECOND);
+    reported_motion(state.velocity, state.forward, state.race, carried)
+}
+
+fn reported_motion(velocity: [f32; 3], forward: f32, race: u32, carried: Option<f32>) -> Reported {
+    let [x, y, z] = velocity.map(|speed| speed / TICKS_PER_SECOND);
     let z = carried.filter(|speed| speed.is_finite()).unwrap_or(z);
     let strength = eq_client_assets::falls::JUMP_STRENGTH / TICKS_PER_SECOND;
-    if state.forward == 0.0 && x * x + y * y + z * z < 0.01 {
+    if forward == 0.0 && x * x + y * y + z * z < 0.01 {
         Reported::Still
-    } else if state.forward != 0.0 || x.abs() >= 0.001 || y.abs() >= 0.001 {
+    } else if forward != 0.0 || x.abs() >= 0.001 || y.abs() >= 0.001 {
         if z >= strength {
             Reported::Airborne("L03")
         } else if z < -3.2 {
@@ -1520,7 +1567,7 @@ fn reported(state: &eq_client_core::SpawnState, carried: Option<f32>) -> Reporte
             Reported::Moving
         }
     } else if z >= 0.5 * strength {
-        Reported::Airborne(if state.race == 0x31 { "L03" } else { "L04" })
+        Reported::Airborne(if race == 0x31 { "L03" } else { "L04" })
     } else if z < -2.25 {
         Reported::Airborne("L05")
     } else {
@@ -1642,6 +1689,7 @@ fn paced(
         bool,
         Option<&super::motion::Controls>,
     ),
+    remote_runs: Option<bool>,
 ) -> (&'static str, bool) {
     use eq_client_core::movement::{record_speed, runs};
     let (speed, walk_speed, run_speed) = pace(world, id, own, controls);
@@ -1650,7 +1698,7 @@ fn paced(
     let runs = if own {
         !controls.is_some_and(|controls| controls.choices.walking)
     } else {
-        runs(speed, walk_speed)
+        remote_runs.unwrap_or_else(|| runs(speed, walk_speed))
     };
     let selected = paced_clip(selected, runs, |clip| asset.clip_moves_body(clip));
     if selected != current && matches!(selected.0, "L01" | "L02") {
@@ -1940,5 +1988,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod blend_tests;
+#[cfg(test)]
+mod remote_tests;
 #[cfg(test)]
 mod tests;

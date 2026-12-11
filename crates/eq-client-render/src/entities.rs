@@ -150,6 +150,14 @@ impl RemoteEntity {
     pub(super) fn carried_vertical(&self) -> Option<f32> {
         self.soles.and_then(|soles| soles.fall)
     }
+
+    /// Live motion relative to its carrier, only for the current report.
+    pub(super) fn carried_velocity(&self, reported: std::time::Instant) -> Option<[f32; 3]> {
+        self.carried
+            .as_ref()
+            .filter(|_| self.seen == Some(reported))
+            .map(|carried| carried.velocity)
+    }
 }
 
 /// A model read in the background, and why its Luclin look could not be
