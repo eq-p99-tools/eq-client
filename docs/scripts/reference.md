@@ -500,6 +500,12 @@ admission. Compare tokens when reading these fields after a replacement or
 zone admission. Read the ordinary position, zone, admission and state reports
 for server movement or recovery.
 
+Sacrifice answers name the exact question from `report`'s `sacrifice_consent`:
+`answer_sacrifice(admission, sequence, True)` chooses Yes and `False` chooses No.
+Both IDs and the explicit boolean are required. A replaced question, even with
+the same caster, cannot inherit an earlier answer; observe its new sequence.
+Queue acceptance records the choice, while the server decides the outcome.
+
 ## Character-deletion report
 
 The `character_deletion` field in `Script report` and `Character deletion
@@ -557,9 +563,3 @@ binding and fresh-observation provenance; no account identity, transport generat
 or creation-request correlation is invented from cached facts. The existing
 `character_deletion` field and its observation-only contract remain separate.
 
-
-Sacrifice answers name the exact question from `report`'s `sacrifice_consent`:
-`answer_sacrifice(admission, sequence, True)` chooses Yes and `False` chooses No.
-Both IDs and the explicit boolean are required. A replaced question, even with
-the same caster, cannot inherit an earlier answer; observe its new sequence.
-Queue acceptance records the choice, while the server decides the outcome.

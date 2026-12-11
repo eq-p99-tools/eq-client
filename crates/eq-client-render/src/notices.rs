@@ -510,6 +510,9 @@ pub(super) fn ours_shown(notice: &Notice, generation: eq_client_core::GameDialec
             eq_client_core::GameDialect::Titanium => false,
             eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => true,
         },
+        Notice::ConsentExpired(eq_client_core::confirmations::ConsentKind::Sacrifice) => {
+            generation == eq_client_core::GameDialect::Titanium
+        }
         _ => true,
     }
 }

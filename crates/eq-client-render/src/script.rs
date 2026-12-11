@@ -3227,11 +3227,11 @@ pub(super) fn drive(
                 kind: eq_client_core::confirmations::ConsentKind::Sacrifice,
                 sequence: *sequence,
             };
-            match super::sacrifice::answer(
+            match super::sacrifice::answer_script(
                 &mut online,
-                &observed.1.for_script(script.chat_admission()),
-                id,
-                *accept,
+                &observed.1,
+                (id, *accept),
+                script.chat_admission(),
                 client,
                 messages.as_deref(),
             ) {

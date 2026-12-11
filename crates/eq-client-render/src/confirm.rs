@@ -1,6 +1,7 @@
 //! The skin's confirmation dialog, asking one Yes-or-No question at a time:
 //! a resurrection the server offers first, then a translocate where the
-//! installed client asks about one (`translocate`), then another player's
+//! installed client asks about one (`translocate`), then a registered Sacrifice
+//! question (`sacrifice`), then another player's
 //! challenge to a duel (`duel`), since the server waits for their answers,
 //! then a question of the client's own before something
 //! that cannot be undone, as Ask Before Deleting Spells asks before a spell
@@ -257,7 +258,8 @@ fn duel_card(options: Option<&crate::options::OptionsState>) -> bool {
 }
 
 /// The server question that takes precedence in the confirmation window of
-/// this world: a resurrection, then a translocate, then a duel where the
+/// this world: a resurrection, then a translocate, then a supported Sacrifice
+/// question, then a duel where the
 /// duel card is on. With it off, a challenge is only the program's chat
 /// line, answered with `/duel` (read R49-6a).
 pub(crate) fn consent_in(
