@@ -26,7 +26,7 @@ pub(crate) use presentation::target_name;
 pub(crate) struct HpFillTint(Color);
 pub(crate) use presentation::show;
 #[cfg(test)]
-use presentation::{fraction, gauge_text, label_text, raid_text, shown_now};
+use presentation::{fraction, gauge_text, raid_text, shown_now};
 
 pub(crate) mod actions_main;
 mod bindings;

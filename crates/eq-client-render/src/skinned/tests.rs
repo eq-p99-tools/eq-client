@@ -1,5 +1,21 @@
 use eq_client_core::SpellbookCommand;
 use eq_client_core::{CastAnswer, stamp::Admitted};
+
+fn label_text(
+    world: &eq_client_core::world::ClientWorld,
+    estimate: Option<(u32, u32)>,
+    load: Option<(u16, Option<u32>)>,
+    kind: u32,
+) -> String {
+    super::presentation::label_text(
+        world,
+        estimate,
+        load,
+        kind,
+        &crate::spellbook::SpellNames::default(),
+    )
+}
+
 #[test]
 fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() {
     use crate::{
