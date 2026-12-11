@@ -22,14 +22,23 @@ fn bounded(entries: impl Iterator<Item = Value>) -> Value {
 }
 
 /// A bounded snapshot of this admission's AA facts, both generations'.
-pub(super) fn state(facts: &State) -> Value {
+pub(super) fn state(world: &eq_client_core::world::ClientWorld) -> Value {
+    snapshot(world.alternate_advancement(), |rank| {
+        crate::purchases::aa_trainable(world, rank)
+    })
+}
+
+fn snapshot(
+    facts: &State,
+    trainable: impl Fn(&eq_client_core::alternate_advancement::Rank) -> bool,
+) -> Value {
     let titanium = json!({
         "definitions": facts.definition_count(),
         "selections": facts.selections().map(|selections| bounded(
             selections.iter().map(|selected| json!(selected.id)),
         )),
         "trainable": bounded(
-            facts.trainable().map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
+            facts.definitions().filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
         ),
         "activatable": bounded(facts.activatable().map(|rank| json!(rank.id))),
         "points": facts.points().map(|points| json!({
@@ -82,6 +91,9 @@ pub(super) fn state(facts: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn state(facts: &State) -> Value {
+        snapshot(facts, |rank| facts.can_train_for(rank, Some(12), 60, None))
+    }
     use eq_client_core::alternate_advancement::{
         MacPoints, MacProgress, MacRank, MacRanks, MacTimer, Points, Progress, Rank, Selection,
         Timer, Update,
@@ -103,7 +115,7 @@ mod tests {
                 cost,
                 prereq_skill: 0,
                 prereq_minpoints: 0,
-                kind: 0,
+                kind: 1,
                 spellid,
                 spell_type: 0,
                 spell_refresh: 0,

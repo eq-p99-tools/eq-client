@@ -188,6 +188,20 @@ pub(crate) fn aa_available(world: &ClientWorld) -> bool {
     titanium && world.connected() && world.can(Capability::AlternateAdvancement)
 }
 
+pub(crate) fn aa_trainable(
+    world: &ClientWorld,
+    rank: &eq_client_core::alternate_advancement::Rank,
+) -> bool {
+    world.player().is_some_and(|player| {
+        world.alternate_advancement().can_train_for(
+            rank,
+            player.class,
+            player.level,
+            world.expansions().map(|mask| mask.0),
+        )
+    })
+}
+
 fn available(world: &ClientWorld, window: WindowId) -> bool {
     match window {
         WindowId::AlternateAdvancement => aa_available(world),
@@ -204,14 +218,10 @@ fn current(world: &ClientWorld, key: OfferKey) -> bool {
     }
     let points = world.point_purchases();
     match key.purchase {
-        Purchase::Aa { rank, cost } => {
-            world
-                .alternate_advancement()
-                .definition(rank)
-                .is_some_and(|offer| {
-                    offer.cost == cost && world.alternate_advancement().can_train(offer)
-                })
-        }
+        Purchase::Aa { rank, cost } => world
+            .alternate_advancement()
+            .definition(rank)
+            .is_some_and(|offer| offer.cost == cost && aa_trainable(world, offer)),
         Purchase::Points(Action::TrainLeadership {
             ability,
             rank,
@@ -694,20 +704,30 @@ fn display(
                 |points| format!("Ability points: {points}"),
             );
             let offers = aa
-                .trainable()
+                .definitions()
                 .map(|rank| {
-                    entry(
-                        RowId::Aa {
+                    let eligible = aa_trainable(world, rank);
+                    Offer {
+                        id: RowId::Aa {
                             session,
                             rank: rank.id,
                         },
-                        Purchase::Aa {
-                            rank: rank.id,
-                            cost: rank.cost,
+                        key: eligible.then_some(OfferKey {
+                            session,
+                            purchase: Purchase::Aa {
+                                rank: rank.id,
+                                cost: rank.cost,
+                            },
+                        }),
+                        caption: format!("{} · {} points", titles.aa(rank), rank.cost),
+                        tone: if aa.owned(rank) == Some(true) {
+                            Tone::Owned
+                        } else if eligible {
+                            Tone::Buyable
+                        } else {
+                            Tone::Unavailable
                         },
-                        titles.aa(rank),
-                        rank.cost,
-                    )
+                    }
                 })
                 .collect();
             (caption, offers)

@@ -50,7 +50,16 @@ pub(crate) fn usable(screen: &Screen) -> bool {
 pub(crate) struct Rows {
     kind: u32,
     widths: Vec<f32>,
-    drawn: Option<(u64, u64)>,
+    drawn: Option<Drawn>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Drawn {
+    session: u64,
+    revision: u64,
+    points: Option<u32>,
+    character: Option<(Option<u32>, u8)>,
+    expansions: Option<u32>,
 }
 
 impl Rows {
@@ -147,10 +156,11 @@ fn draw_ranks(
     commands: &mut Commands,
     entity: Entity,
     list: &Rows,
-    aa: &eq_client_core::alternate_advancement::State,
+    world: &eq_client_core::world::ClientWorld,
     titles: &Titles,
     session: u64,
 ) {
+    let aa = world.alternate_advancement();
     for rank in aa.definitions().filter(|rank| rank.kind == list.kind) {
         let owned = aa.owned(rank);
         let previous = u32::try_from(rank.last_id)
@@ -167,7 +177,7 @@ fn draw_ranks(
         let level = current.map_or_else(|| "—".into(), |n| n.to_string());
         let tone = if owned == Some(true) {
             Tone::Owned
-        } else if aa.can_train(rank) {
+        } else if super::aa_trainable(world, rank) {
             Tone::Buyable
         } else {
             Tone::Unavailable
@@ -209,12 +219,18 @@ pub(crate) fn fill(
     let fallback = Titles::default();
     let titles = titles.as_deref().unwrap_or(&fallback);
     for (entity, mut list) in &mut lists {
-        let key = (session, aa.catalog_revision());
+        let key = Drawn {
+            session,
+            revision: aa.catalog_revision(),
+            points: aa.unspent(),
+            character: world.player().map(|p| (p.class, p.level)),
+            expansions: world.expansions().map(|mask| mask.0),
+        };
         if list.drawn == Some(key) && !titles_changed {
             continue;
         }
         commands.entity(entity).despawn_children();
-        draw_ranks(&mut commands, entity, &list, aa, titles, session);
+        draw_ranks(&mut commands, entity, &list, world, titles, session);
         list.drawn = Some(key);
     }
     for (field, mut text) in &mut fields {

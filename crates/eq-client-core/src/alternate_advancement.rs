@@ -135,21 +135,91 @@ impl State {
             .map(|selections| selections.iter().any(|selected| selected.id == rank.id))
     }
 
-    /// The offered ranks the player doesn't own and whose rank before is
-    /// offered, for display; the session judges points, level and class
-    /// again before anything is sent.
+    /// Affordable offered ranks with known prerequisites. Callers with a
+    /// character use [`Self::can_train_for`] for level/class/expansion checks;
+    /// the session still judges before anything is sent.
     pub fn trainable(&self) -> impl Iterator<Item = &Rank> {
         self.definitions
             .values()
             .filter(|rank| self.can_train(rank))
     }
 
-    /// The same received-offer check for a single selected definition.
+    /// Received offer, affordability and prerequisite checks. Character and
+    /// expansion eligibility are checked by [`Self::can_train_for`].
     #[must_use]
     pub fn can_train(&self, rank: &Rank) -> bool {
-        self.owned(rank) == Some(false)
+        self.definition(rank.id) == Some(rank)
+            && self.owned(rank) == Some(false)
+            && self.unspent.is_some_and(|points| points >= rank.cost)
             && u32::try_from(rank.last_id)
                 .map_or(true, |previous| self.definitions.contains_key(&previous))
+            && self.prerequisites(rank)
+    }
+
+    /// Titanium's Train eligibility from the current received character and
+    /// account expansion mask. Unknown required inputs do not enable Train.
+    /// There is no universal level-51 purchase rule: the offered rank supplies
+    /// its required level. Opening the window is a separate action.
+    #[must_use]
+    pub fn can_train_for(
+        &self,
+        rank: &Rank,
+        class: Option<u32>,
+        level: u8,
+        expansions: Option<u32>,
+    ) -> bool {
+        self.can_train(rank)
+            && level != 0
+            && u32::from(level) >= rank.required_level
+            && class
+                .filter(|class| (1..=16).contains(class))
+                .is_some_and(|class| rank.classes & (1 << class) != 0)
+            && (1..=11).contains(&rank.kind)
+            && match rank.kind {
+                6 => expansions.is_some_and(|mask| mask & 0x40 != 0),
+                7 => expansions.is_some_and(|mask| mask & 0x80 != 0),
+                11 => expansions.is_some_and(|mask| mask & 0x200 != 0),
+                // These native categories also require an account mode which
+                // the current received facts do not expose.
+                9 | 10 => false,
+                _ => true,
+            }
+    }
+
+    fn prerequisites(&self, rank: &Rank) -> bool {
+        let owned = || {
+            self.definitions
+                .values()
+                .filter(move |offer| self.owned(offer) == Some(true))
+        };
+        if rank.prereq_skill > 0
+            && !owned().any(|offer| {
+                i64::from(offer.sequence) == i64::from(rank.prereq_skill)
+                    && offer.rank >= rank.prereq_minpoints
+            })
+        {
+            return false;
+        }
+        let spent = |kind| -> Option<u32> {
+            // Native sums cumulative cost once per selected ability, not once
+            // per historical rank. Missing definitions retain uncertainty.
+            for selection in self.selections.as_ref()? {
+                self.definition(selection.id)?;
+            }
+            let mut abilities = BTreeMap::<u32, u32>::new();
+            for offer in owned().filter(|offer| offer.kind == kind) {
+                abilities
+                    .entry(offer.sequence)
+                    .and_modify(|cost| *cost = (*cost).max(offer.cost2))
+                    .or_insert(offer.cost2);
+            }
+            abilities
+                .values()
+                .try_fold(0u32, |sum, cost| sum.checked_add(*cost))
+        };
+        (!(rank.kind == 2 || rank.prereq_skill == -1) || spent(1).is_some_and(|points| points >= 6))
+            && (!(rank.kind == 3 || rank.prereq_skill == -2)
+                || spent(2).is_some_and(|points| points >= 12))
     }
 
     /// The received definitions, in rank ID order, for the AA window.
@@ -287,7 +357,7 @@ mod tests {
             cost: 0,
             prereq_skill: 0,
             prereq_minpoints: 0,
-            kind: 0,
+            kind: 1,
             spellid: 0,
             spell_type: 0,
             spell_refresh: 0,
@@ -331,7 +401,7 @@ mod tests {
             cost: 1,
             prereq_skill: 0,
             prereq_minpoints: 0,
-            kind: 0,
+            kind: 1,
             spellid: -1,
             spell_type: 0,
             spell_refresh: 0,
@@ -363,6 +433,11 @@ mod tests {
     /// The table shapes eq-network's train gate reads (checklist 6.556).
     fn table() -> State {
         let mut state = State::default();
+        state.apply(&Update::Points(Some(Points {
+            aapoints: 10,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        })));
         // The profile's form: an ability's first rank, by its id.
         selected(&mut state, &[10]);
         offer(&mut state, rank(10, -1));
@@ -385,6 +460,76 @@ mod tests {
         // Only the next rank and an unowned first rank may be trained; a
         // rank whose rank before is not offered may not.
         assert_eq!(trainable(&state), [11, 20]);
+    }
+
+    #[test]
+    fn train_checks_current_points_required_level_class_and_expansion() {
+        let mut state = table();
+        let mut offered = rank(20, -1);
+        offered.cost = 3;
+        offer(&mut state, offered.clone());
+        let allowed = |state: &State, level, class, expansions| {
+            state.can_train_for(&offered, class, level, expansions)
+        };
+        for points in [None, Some(0), Some(2), Some(3)] {
+            state.apply(&Update::Points(points.map(|aapoints| Points {
+                aapoints,
+                aapoints_spent: 0,
+                exp_aa: 0,
+            })));
+            assert_eq!(allowed(&state, 51, Some(1), None), points == Some(3));
+        }
+        assert!(!allowed(&state, 50, Some(1), None));
+        assert!(!allowed(&state, 51, None, None));
+        assert!(!allowed(&state, 51, Some(2), None));
+        offered.kind = 6;
+        offer(&mut state, offered.clone());
+        assert!(!state.can_train_for(&offered, Some(1), 51, None));
+        assert!(!state.can_train_for(&offered, Some(1), 51, Some(0)));
+        assert!(state.can_train_for(&offered, Some(1), 51, Some(0x40)));
+        offered.kind = 1;
+        offered.required_level = 12;
+        offer(&mut state, offered.clone());
+        assert!(state.can_train_for(&offered, Some(1), 12, None));
+        state.apply(&Update::Progress(Some(Progress {
+            experience: 0,
+            unspent: 0,
+            percentage: 0,
+        })));
+        assert!(!state.can_train_for(&offered, Some(1), 51, None));
+    }
+
+    #[test]
+    fn train_requires_sequence_rank_and_native_category_spend_without_double_counting() {
+        let mut state = table();
+        let mut offered = rank(20, -1);
+        offered.prereq_skill = 100;
+        offered.prereq_minpoints = 2;
+        offer(&mut state, offered.clone());
+        assert!(!state.can_train(&offered));
+        let mut required = rank(100, -1);
+        required.sequence = 100;
+        required.rank = 1;
+        required.cost2 = 3;
+        offer(&mut state, required.clone());
+        selected(&mut state, &[100]);
+        assert!(!state.can_train(&offered));
+        required.id = 101;
+        required.last_id = 100;
+        required.rank = 2;
+        required.cost2 = 5;
+        offer(&mut state, required.clone());
+        selected(&mut state, &[101]);
+        assert!(state.can_train(&offered));
+        offered.kind = 2;
+        offered.prereq_skill = 0;
+        offer(&mut state, offered.clone());
+        assert!(!state.can_train(&offered)); // 3+5 are ranks of one ability, not 8 spent.
+        required.cost2 = 6;
+        offer(&mut state, required);
+        assert!(state.can_train(&offered));
+        state.apply(&Update::Selections(None));
+        assert!(!state.can_train(&offered));
     }
 
     #[test]
