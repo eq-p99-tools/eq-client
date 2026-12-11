@@ -872,7 +872,7 @@ pub(super) fn animate(
             .flatten();
         let stopped = (own_pose == Some(super::motion::pose::Snapshot::default())
             || (remote_motion.is_some() && reported == Some(Reported::Still)))
-            && matches!(character.clip.0, "L01" | "L02");
+            && matches!(character.clip.0, "L01" | "L02" | "BWLK");
         let distance = remote
             .and(eye)
             .map(|eye| eye.distance(transform.translation));
@@ -979,6 +979,9 @@ pub(super) fn animate(
         let selected = held_jump(character.clip, character.elapsed, selected, |clip| {
             character.asset.clip_seconds(clip)
         });
+        let selected = remote_motion
+            .as_ref()
+            .map_or(selected, |motion| motion.clip(selected, &character.asset));
         let changed = selected != character.clip;
         if changed {
             character.fade = character.last_pose.map(|timing| {

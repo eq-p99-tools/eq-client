@@ -49,13 +49,31 @@ impl<'a> Motion<'a> {
         runs(self.state)
     }
 
+    pub(super) fn clip(
+        &self,
+        selected: (&'static str, bool),
+        asset: &eq_client_assets::characters::CharacterAsset,
+    ) -> (&'static str, bool) {
+        // 0x4868ee requests BWLK; 0x48960d reverses WALK only when the
+        // authored backward track is absent and lookup falls back to WALK.
+        if selected.0 == "L01"
+            && self.state.forward < 0.0
+            && asset.has_root_bone()
+            && asset.clip_seconds("BWLK").is_some()
+        {
+            ("BWLK", selected.1)
+        } else {
+            selected
+        }
+    }
+
     pub(super) fn rate(
         &self,
         clip: &str,
         asset: &eq_client_assets::characters::CharacterAsset,
         scale: f32,
     ) -> Option<f32> {
-        if !matches!(clip, "L01" | "L02") {
+        if !matches!(clip, "L01" | "L02" | "BWLK") {
             return None;
         }
         // Old controller (0x44fa8f): 1 + half the horizontal speed in
@@ -77,7 +95,7 @@ impl<'a> Motion<'a> {
         } else {
             1.0 + 0.5 * x.hypot(y)
         };
-        Some(if self.state.forward < 0.0 {
+        Some(if self.state.forward < 0.0 && clip != "BWLK" {
             -rate
         } else {
             rate

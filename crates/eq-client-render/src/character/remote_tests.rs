@@ -13,6 +13,19 @@ fn scene_with_model(
     luclin: bool,
     root_bone: bool,
 ) -> (App, Entity, Instant) {
+    let mut asset = CharacterAsset::testing_animations(&["L01", "L02", "L03", "L04", "L05"]);
+    asset.set_luclin(luclin);
+    if root_bone {
+        asset = asset.testing_root_bone();
+    }
+    scene_with_asset(generation, kind, asset)
+}
+
+fn scene_with_asset(
+    generation: GameDialect,
+    kind: SpawnKind,
+    asset: CharacterAsset,
+) -> (App, Entity, Instant) {
     let mut app = crate::testing::app();
     testing::stores(app.world_mut());
     app.add_systems(Update, animate);
@@ -29,11 +42,6 @@ fn scene_with_model(
         other.walk_speed = 0.7;
         other.run_speed = 1.4;
         session::spawns(&mut online, vec![other]);
-    }
-    let mut asset = CharacterAsset::testing_animations(&["L01", "L02", "L03", "L04", "L05"]);
-    asset.set_luclin(luclin);
-    if root_bone {
-        asset = asset.testing_root_bone();
     }
     let prepared = testing::prepared_from(app.world_mut(), asset);
     let root = testing::drawn(app.world_mut(), &prepared);
@@ -143,7 +151,7 @@ fn remote_player_zero_delta_input_is_carried_before_animation_and_stop_is_immedi
 #[test]
 fn remote_player_stops_without_report_smoothing_delay() {
     let (mut app, root, now) = scene(GameDialect::Titanium, SpawnKind::Player, false);
-    update(&mut app, now, [20.0, 0.0, 0.0], 0.7);
+    update(&mut app, now, [10.0, 0.0, 0.0], 0.7);
     assert_eq!(testing::clip(app.world(), root), "L01");
     update(&mut app, now + Duration::from_millis(100), [0.0; 3], 0.0);
     assert_eq!(testing::clip(app.world(), root), STANDING_CLIP);
@@ -192,4 +200,17 @@ fn remote_player_root_bone_rates_use_actor_scale_full_speed_and_distinct_paces()
             assert!((character.rate - 2.0_f32.sqrt() * factor / 2.0).abs() < 0.0001);
         }
     }
+}
+
+#[test]
+fn remote_player_uses_authored_backward_walk_before_reversing_forward_walk() {
+    let asset =
+        CharacterAsset::testing_animations(&["L01", "L02", "BWLK", "L03"]).testing_root_bone();
+    let (mut app, root, now) = scene_with_asset(GameDialect::Titanium, SpawnKind::Player, asset);
+    update(&mut app, now, [20.0, 0.0, 0.0], -0.7);
+    assert_eq!(testing::clip(app.world(), root), "BWLK");
+    assert!(app.world().get::<AnimatedCharacter>(root).unwrap().rate > 0.0);
+    update(&mut app, now, [20.0, 0.0, 27.0], -0.7);
+    assert_eq!(testing::clip(app.world(), root), "L03");
+    assert!((app.world().get::<AnimatedCharacter>(root).unwrap().rate - 1.0).abs() < 0.0001);
 }

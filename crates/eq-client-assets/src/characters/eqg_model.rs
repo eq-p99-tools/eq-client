@@ -353,6 +353,9 @@ fn read_clips(archive: &mut PfsReader<File>, stem: &str, rig: &mut Rig) -> Resul
 /// Semantic pose equivalents for verified installed names. The digits in an
 /// EQGA filename choose its variant, independently of wire animation IDs.
 fn clip_code(prefix: &str) -> Option<&'static str> {
+    if prefix == "bwlk" {
+        return Some("BWLK");
+    }
     let native = match prefix {
         "slpr" => 1,
         "blpr" => 2,
