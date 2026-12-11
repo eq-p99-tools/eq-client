@@ -116,7 +116,10 @@ pub(crate) struct Frame(WindowId);
 /// selection stays on its row after a purchase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowId {
-    Aa { session: u64, rank: u32 },
+    Aa {
+        session: u64,
+        ability: eq_client_core::alternate_advancement::Ability,
+    },
     Adventure(u32),
     Leadership(u8),
 }
@@ -329,13 +332,22 @@ impl PurchaseState {
         let session = world.session_id()?;
         if let RowId::Aa {
             session: selected,
-            rank,
+            ability,
         } = id
         {
-            let cost = world.alternate_advancement().definition(rank)?.cost;
+            let rank = world
+                .alternate_advancement()
+                .ability_rows()
+                .into_iter()
+                .find(|row| row.ability == ability)?
+                .next?;
+            let cost = rank.cost;
             let key = OfferKey {
                 session: selected,
-                purchase: Purchase::Aa { rank, cost },
+                purchase: Purchase::Aa {
+                    rank: rank.id,
+                    cost,
+                },
             };
             return current(world, key).then_some(key);
         }
@@ -704,25 +716,38 @@ fn display(
                 |points| format!("Ability points: {points}"),
             );
             let offers = aa
-                .definitions()
-                .map(|rank| {
-                    let eligible = aa_trainable(world, rank);
+                .ability_rows()
+                .into_iter()
+                .map(|row| {
+                    let next = row.next.filter(|rank| aa_trainable(world, rank));
+                    let level = row
+                        .current
+                        .map(|r| r.rank)
+                        .or_else(|| row.next.filter(|r| r.last_id < 0).map(|_| 0))
+                        .map_or_else(|| "—".to_owned(), |rank| rank.to_string());
+                    let price = row
+                        .next
+                        .map_or_else(|| "--".to_owned(), |r| r.cost.to_string());
                     Offer {
                         id: RowId::Aa {
                             session,
-                            rank: rank.id,
+                            ability: row.ability,
                         },
-                        key: eligible.then_some(OfferKey {
+                        key: next.map(|rank| OfferKey {
                             session,
                             purchase: Purchase::Aa {
                                 rank: rank.id,
                                 cost: rank.cost,
                             },
                         }),
-                        caption: format!("{} · {} points", titles.aa(rank), rank.cost),
-                        tone: if aa.owned(rank) == Some(true) {
+                        caption: format!(
+                            "{} · {level}/{} · {price} points",
+                            titles.aa(row.shown),
+                            row.shown.max_level
+                        ),
+                        tone: if row.current.is_some() {
                             Tone::Owned
-                        } else if eligible {
+                        } else if next.is_some() {
                             Tone::Buyable
                         } else {
                             Tone::Unavailable

@@ -8,7 +8,29 @@ pub use eq_network_game::alternate_advancement::{
     AdvancementAnswer, AdvancementCommand, Effect, MacPoints, MacProgress, MacRank, MacRanks,
     MacTimer, Points, Progress, Rank, Refusal, Selection, Timer, Update,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Stable received ability identity. A missing sequence does not merge
+/// unrelated definitions merely because their labels happen to match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ability {
+    /// The native ability sequence shared by its rank definitions.
+    Sequence(u32),
+    /// An individual definition whose sequence is unavailable (zero).
+    Definition(u32),
+}
+
+/// One AA ability's received current rank and unambiguous next offered rank.
+pub struct AbilityRow<'a> {
+    /// Stable selection identity across a received rank update.
+    pub ability: Ability,
+    /// Definition supplying this row's title, category and maximum.
+    pub shown: &'a Rank,
+    /// Highest rank known to be owned; absent does not invent ownership.
+    pub current: Option<&'a Rank>,
+    /// Next offered rank, independent of whether its price can be paid.
+    pub next: Option<&'a Rank>,
+}
 
 /// Local retention bound; exceeding it withdraws definitions, never supplies zeros.
 const MAX_DEFINITIONS: usize = 4096;
@@ -202,11 +224,10 @@ impl State {
             return false;
         }
         let spent = |kind| -> Option<u32> {
-            // Native sums cumulative cost once per selected ability, not once
-            // per historical rank. Missing definitions retain uncertainty.
-            for selection in self.selections.as_ref()? {
-                self.definition(selection.id)?;
-            }
+            // Native sums cumulative cost once per ability, not once per
+            // historical rank. Known owned costs are a lower bound: missing
+            // other definitions cannot invalidate a threshold already met.
+            self.selections.as_ref()?;
             let mut abilities = BTreeMap::<u32, u32>::new();
             for offer in owned().filter(|offer| offer.kind == kind) {
                 abilities
@@ -226,6 +247,62 @@ impl State {
     /// The received definitions, in rank ID order, for the AA window.
     pub fn definitions(&self) -> impl Iterator<Item = &Rank> {
         self.definitions.values()
+    }
+
+    /// One row per native ability sequence, with training aimed at its next
+    /// rank. Missing or branching chains do not invent a purchase target.
+    #[must_use]
+    pub fn ability_rows(&self) -> Vec<AbilityRow<'_>> {
+        let mut owned: BTreeSet<u32> = self
+            .definitions
+            .values()
+            .filter_map(|rank| u32::try_from(rank.last_id).ok())
+            .collect();
+        owned.extend(self.selections.iter().flatten().map(|selected| selected.id));
+        let mut groups = BTreeMap::<Ability, Vec<&Rank>>::new();
+        for rank in self.definitions.values() {
+            let ability = if rank.sequence == 0 {
+                Ability::Definition(rank.id)
+            } else {
+                Ability::Sequence(rank.sequence)
+            };
+            groups.entry(ability).or_default().push(rank);
+        }
+        groups
+            .into_iter()
+            .map(|(ability, ranks)| {
+                let current = ranks
+                    .iter()
+                    .copied()
+                    .filter(|rank| owned.contains(&rank.id))
+                    .max_by_key(|rank| rank.rank);
+                let mut candidates = ranks.iter().copied().filter(|rank| {
+                    self.selections.is_some()
+                        && !owned.contains(&rank.id)
+                        && current.map_or(rank.last_id < 0, |current| {
+                            i64::from(rank.last_id) == i64::from(current.id)
+                        })
+                });
+                let candidate = candidates.next();
+                let next = if candidates.next().is_none() {
+                    candidate
+                } else {
+                    None
+                };
+                let shown = current.or(next).unwrap_or_else(|| {
+                    *ranks
+                        .iter()
+                        .max_by_key(|rank| rank.rank)
+                        .expect("nonempty ability group")
+                });
+                AbilityRow {
+                    ability,
+                    shown,
+                    current,
+                    next,
+                }
+            })
+            .collect()
     }
 
     /// Changes when the definitions or the selections used to draw their rows change.
@@ -545,6 +622,84 @@ mod tests {
         assert!(state.can_train(&offered));
         state.apply(&Update::Selections(None));
         assert!(!state.can_train(&offered));
+    }
+
+    #[test]
+    fn ability_rows_consolidate_owned_ranks_and_target_only_the_next_rank() {
+        let mut state = State::default();
+        selected(&mut state, &[12]);
+        for (id, last, number) in [(11, -1, 1), (12, 11, 2), (13, 12, 3)] {
+            let mut offered = rank(id, last);
+            offered.sequence = 100;
+            offered.rank = number;
+            offered.max_level = 15;
+            offer(&mut state, offered);
+        }
+        let rows = state.ability_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].ability, Ability::Sequence(100));
+        assert_eq!(rows[0].current.map(|rank| rank.rank), Some(2));
+        assert_eq!(rows[0].next.map(|rank| rank.id), Some(13));
+        state.apply(&Update::Definition { id: 13, rank: None });
+        selected(&mut state, &[12]);
+        assert!(state.ability_rows()[0].next.is_none());
+        assert_eq!(
+            state.ability_rows()[0].current.map(|rank| rank.rank),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn ability_rows_do_not_merge_labels_or_guess_missing_and_branching_chains() {
+        let mut state = State::default();
+        selected(&mut state, &[]);
+        for id in [10, 20] {
+            let mut offered = rank(id, -1);
+            offered.title_sid = 99;
+            offered.sequence = 0;
+            offer(&mut state, offered);
+        }
+        assert_eq!(state.ability_rows().len(), 2);
+        let mut first = rank(30, -1);
+        first.sequence = 100;
+        offer(&mut state, first);
+        for id in [31, 32] {
+            let mut next = rank(id, 30);
+            next.sequence = 100;
+            next.rank = 2;
+            offer(&mut state, next);
+        }
+        let rows = state.ability_rows();
+        let row = rows
+            .iter()
+            .find(|row| row.ability == Ability::Sequence(100))
+            .unwrap();
+        assert_eq!(row.current.map(|rank| rank.id), Some(30));
+        assert!(row.next.is_none());
+        state.apply(&Update::Selections(None));
+        assert!(state.ability_rows().iter().all(|row| row.next.is_none()));
+    }
+
+    #[test]
+    fn current_rank_category_cost_proves_a_threshold_without_historical_definitions() {
+        let mut state = State::default();
+        selected(&mut state, &[10]); // Profile may name the first rank, not offered now.
+        state.apply(&Update::Points(Some(Points {
+            aapoints: 3,
+            aapoints_spent: 6,
+            exp_aa: 0,
+        })));
+        for (id, last, number, cost) in [(11, 10, 2, 6), (12, 11, 3, 9)] {
+            let mut current = rank(id, last);
+            current.sequence = 100;
+            current.rank = number;
+            current.cost2 = cost;
+            offer(&mut state, current);
+        }
+        let mut archetype = rank(20, -1);
+        archetype.kind = 2;
+        offer(&mut state, archetype.clone());
+        assert!(state.can_train_for(&archetype, Some(1), 51, None));
     }
 
     #[test]

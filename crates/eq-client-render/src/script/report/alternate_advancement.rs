@@ -38,7 +38,7 @@ fn snapshot(
             selections.iter().map(|selected| json!(selected.id)),
         )),
         "trainable": bounded(
-            facts.definitions().filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
+            facts.ability_rows().into_iter().filter_map(|row| row.next).filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
         ),
         "activatable": bounded(facts.activatable().map(|rank| json!(rank.id))),
         "points": facts.points().map(|points| json!({
@@ -106,8 +106,8 @@ mod tests {
                 id,
                 required_level: 51,
                 classes: 1 << 12,
-                sequence: id,
-                rank: 1,
+                sequence: u32::try_from(last_id).unwrap_or(id),
+                rank: if last_id < 0 { 1 } else { 2 },
                 hotkey_sid: 0,
                 hotkey_sid2: 0,
                 title_sid: 0,

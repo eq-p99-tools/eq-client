@@ -319,6 +319,103 @@ fn aa_confirmation_rechecks_points_before_sending_and_updates_without_reselectin
 }
 
 #[test]
+fn aa_one_ability_row_trains_the_next_rank_and_retains_its_selection_after_update() {
+    let (mut app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    let rank = |id, previous, number| {
+        let mut definition = offered();
+        if let AaUpdate::Definition {
+            id: key,
+            rank: Some(rank),
+        } = &mut definition
+        {
+            *key = id;
+            rank.id = id;
+            rank.last_id = previous;
+            rank.rank = number;
+            rank.max_level = 15;
+            rank.cost = number;
+        }
+        definition
+    };
+    receive(
+        &mut app,
+        vec![
+            rank(11, -1, 1),
+            rank(12, 11, 2),
+            rank(13, 12, 3),
+            AaUpdate::Selections(Some(vec![
+                eq_client_core::alternate_advancement::Selection { id: 12, value: 2 },
+            ])),
+            AaUpdate::Points(Some(Points {
+                aapoints: 7,
+                aapoints_spent: 3,
+                exp_aa: 0,
+            })),
+        ],
+    );
+    app.update();
+    let row = one::<purchases::Row>(&mut app);
+    assert!(words(&mut app, "2/15"));
+    let fallback = purchases::display(
+        app.world().resource::<OnlineState>().world(),
+        AA,
+        &app.world().resource::<purchases::Titles>(),
+        7,
+    )
+    .1;
+    assert_eq!(fallback.len(), 1);
+    assert!(fallback[0].caption.contains("2/15"));
+    assert!(matches!(
+        fallback[0].key,
+        Some(purchases::OfferKey {
+            purchase: purchases::Purchase::Aa { rank: 13, cost: 3 },
+            ..
+        })
+    ));
+    click(&mut app, row);
+    let train = one::<purchases::BuyButton>(&mut app);
+    click(&mut app, train);
+    app.world_mut().resource_mut::<Asked>().give(true);
+    app.update();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(ClientCommand::Advancement(Stamped {
+            command: AdvancementCommand::Train { rank_id: 13 },
+            ..
+        }))
+    ));
+    click(&mut app, train);
+    assert!(receiver.try_recv().is_err());
+    assert!(words(&mut app, "2/15")); // Local submission predicts no rank.
+    receive(
+        &mut app,
+        vec![
+            rank(14, 13, 4),
+            AaUpdate::Selections(Some(vec![
+                eq_client_core::alternate_advancement::Selection { id: 13, value: 3 },
+            ])),
+            AaUpdate::Points(Some(Points {
+                aapoints: 4,
+                aapoints_spent: 6,
+                exp_aa: 0,
+            })),
+        ],
+    );
+    app.update();
+    let _ = one::<purchases::Row>(&mut app);
+    assert!(words(&mut app, "3/15"));
+    assert!(app.world().get::<Greyed>(train).is_none());
+    click(&mut app, train);
+    assert!(app.world().resource::<Asked>().question().is_some());
+    app.world_mut().resource_mut::<Asked>().give(false);
+    app.update();
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
 fn aa_skin_keeps_the_fallback_after_an_incomplete_skin_and_respects_admission_availability() {
     let (mut app, _) = fixture(
         GameDialect::Titanium,
