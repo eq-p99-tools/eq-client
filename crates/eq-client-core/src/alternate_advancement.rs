@@ -279,7 +279,7 @@ impl State {
                 let mut candidates = ranks.iter().copied().filter(|rank| {
                     self.selections.is_some()
                         && !owned.contains(&rank.id)
-                        && current.map_or(rank.last_id < 0, |current| {
+                        && current.map_or(rank.last_id <= 0, |current| {
                             i64::from(rank.last_id) == i64::from(current.id)
                         })
                 });
@@ -652,11 +652,15 @@ mod tests {
         selected(&mut state, &[]);
         for id in [10, 20] {
             let mut offered = rank(id, -1);
+            if id == 10 {
+                offered.last_id = 0;
+            }
             offered.title_sid = 99;
             offered.sequence = 0;
             offer(&mut state, offered);
         }
         assert_eq!(state.ability_rows().len(), 2);
+        assert!(state.ability_rows().iter().all(|row| row.next.is_some()));
         let mut first = rank(30, -1);
         first.sequence = 100;
         offer(&mut state, first);

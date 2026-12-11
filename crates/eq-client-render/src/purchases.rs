@@ -723,7 +723,7 @@ fn display(
                     let level = row
                         .current
                         .map(|r| r.rank)
-                        .or_else(|| row.next.filter(|r| r.last_id < 0).map(|_| 0))
+                        .or_else(|| row.next.filter(|r| r.last_id <= 0).map(|_| 0))
                         .map_or_else(|| "—".to_owned(), |rank| rank.to_string());
                     let price = row
                         .next
