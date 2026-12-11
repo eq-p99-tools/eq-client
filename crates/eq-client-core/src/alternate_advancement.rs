@@ -270,7 +270,7 @@ impl State {
         }
         groups
             .into_iter()
-            .map(|(ability, ranks)| {
+            .filter_map(|(ability, ranks)| {
                 let current = ranks
                     .iter()
                     .copied()
@@ -289,18 +289,15 @@ impl State {
                 } else {
                     None
                 };
-                let shown = current.or(next).unwrap_or_else(|| {
-                    *ranks
-                        .iter()
-                        .max_by_key(|rank| rank.rank)
-                        .expect("nonempty ability group")
-                });
-                AbilityRow {
+                let shown = current
+                    .or(next)
+                    .or_else(|| ranks.iter().copied().max_by_key(|rank| rank.rank))?;
+                Some(AbilityRow {
                     ability,
                     shown,
                     current,
                     next,
-                }
+                })
             })
             .collect()
     }
