@@ -113,3 +113,22 @@ fn runs(state: &SpawnState) -> bool {
     };
     state.forward > walk
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_player_mount_midpoint_does_not_change_the_normal_walk_threshold() {
+        let mut state = crate::online::testing::pet(5, 7);
+        state.walk_speed = 0.5;
+        state.run_speed = 1.5;
+        for race in [1, 216, 472] {
+            state.race = race;
+            for input in [0.75, 1.0, 1.0_f32.next_up()] {
+                state.forward = input;
+                assert_eq!(runs(&state), race == 1 || input > 1.0);
+            }
+        }
+    }
+}
