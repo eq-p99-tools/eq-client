@@ -180,8 +180,8 @@ impl State {
                 6 => expansions.is_some_and(|mask| mask & 0x40 != 0),
                 7 => expansions.is_some_and(|mask| mask & 0x80 != 0),
                 11 => expansions.is_some_and(|mask| mask & 0x200 != 0),
-                // These native categories also require an account mode which
-                // the current received facts do not expose.
+                // These categories require an additional native mode whose
+                // meaning/provider is not established by the received facts.
                 9 | 10 => false,
                 _ => true,
             }
@@ -461,6 +461,19 @@ mod tests {
         // Only the next rank and an unowned first rank may be trained; a
         // rank whose rank before is not offered may not.
         assert_eq!(trainable(&state), [11, 20]);
+    }
+
+    #[test]
+    fn zero_previous_rank_does_not_require_a_definition_zero() {
+        let mut state = table();
+        assert!(state.definition(0).is_none());
+        for previous in [0, -1] {
+            let first = rank(20, previous);
+            offer(&mut state, first.clone());
+            assert!(state.can_train(&first));
+            assert!(state.can_train_for(&first, Some(1), 51, None));
+        }
+        assert!(!state.can_train(state.definition(31).unwrap()));
     }
 
     #[test]
