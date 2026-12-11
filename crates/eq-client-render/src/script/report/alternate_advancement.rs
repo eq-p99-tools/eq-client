@@ -273,6 +273,11 @@ mod tests {
     fn a_long_list_gives_its_first_sixty_four_and_its_count() {
         let mut facts = State::default();
         facts.apply(&Update::Selections(Some(Vec::new())));
+        facts.apply(&Update::Points(Some(Points {
+            aapoints: 1,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        })));
         for id in 1..=100 {
             facts.apply(&rank(id, -1, 1, -1));
         }
