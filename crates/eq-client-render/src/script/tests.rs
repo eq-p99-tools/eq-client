@@ -5319,3 +5319,59 @@ fn a_window_the_menu_does_not_list_ends_the_script_without_opening_the_menu() {
         Some("the EQ menu does not list the alarm window")
     );
 }
+
+#[test]
+fn sacrifice_script_dispatch_uses_observed_identity_and_explicit_choice() {
+    for accept in [false, true] {
+        let source = format!("answer_sacrifice(1, 1, {accept})");
+        let steps = eq_client_script::parse::parse(&source, std::path::Path::new(".")).unwrap();
+        let (mut app, _) = background(steps);
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
+        let mut online = crate::online::OnlineState::new(true);
+        crate::online::testing::enter_with(
+            &mut online,
+            1,
+            crate::online::testing::player(7),
+            None,
+            vec![eq_client_core::Capability::Sacrifice],
+        );
+        let body = [581u32, 7, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        crate::online::testing::news(
+            &mut online,
+            [eq_client_core::WorldEvent::SacrificeQuestion(
+                eq_client_core::confirmations::ConsentOffer {
+                    id: eq_client_core::confirmations::ConsentId {
+                        session_id: 1,
+                        kind: eq_client_core::confirmations::ConsentKind::Sacrifice,
+                        sequence: 1,
+                    },
+                    offer: eq_client_core::confirmations::sacrifice(&body).unwrap(),
+                    expires_at: std::time::Instant::now() + Duration::from_secs(3600),
+                },
+            )],
+        );
+        app.insert_resource(online);
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .installed_client = InstalledClient::Titanium;
+        for ms in [0, 10, 20, 30] {
+            frame_at(&mut app, ms);
+        }
+        assert!(
+            matches!(rx.try_recv(),Ok(eq_client_core::ClientCommand::Consent(Stamped{command:eq_client_core::confirmations::ConsentCommand::Sacrifice{offer_id,accept:chosen},..})) if offer_id.sequence==1 && chosen==accept)
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(
+            app.world()
+                .resource::<crate::online::OnlineState>()
+                .world()
+                .sacrifice()
+                .is_none()
+        );
+    }
+}

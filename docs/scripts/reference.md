@@ -556,3 +556,10 @@ list is labeled complete. Otherwise reliance still requires exclusive runner/log
 binding and fresh-observation provenance; no account identity, transport generation
 or creation-request correlation is invented from cached facts. The existing
 `character_deletion` field and its observation-only contract remain separate.
+
+
+Sacrifice answers name the exact question from `report`'s `sacrifice_consent`:
+`answer_sacrifice(admission, sequence, True)` chooses Yes and `False` chooses No.
+Both IDs and the explicit boolean are required. A replaced question, even with
+the same caster, cannot inherit an earlier answer; observe its new sequence.
+Queue acceptance records the choice, while the server decides the outcome.

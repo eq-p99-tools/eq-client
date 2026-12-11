@@ -479,17 +479,13 @@ impl ClientWorld {
         }
     }
 
-    /// An offer the session refused to answer for the player. A refused
-    /// sacrifice is not shown yet, whatever its admission: the reducer
-    /// counts it in the gap file, so this says whether the answer was read.
+    /// An offer the session refused to answer for the player. Returns whether
+    /// the answer was read, including a stale admission deliberately ignored.
     pub(super) fn offer_answer(
         &mut self,
         answer: &Admitted<OfferAnswer>,
         news: &mut Changes,
     ) -> bool {
-        if matches!(answer.event, OfferAnswer::SacrificeRefused { .. }) {
-            return false;
-        }
         let Some(event) = self.admitted(answer, news) else {
             return true;
         };
@@ -504,7 +500,9 @@ impl ClientWorld {
             OfferAnswer::TranslocateRefused { offer_id, reason } => {
                 (offer_id, Notice::TranslocateRefused(reason.clone()))
             }
-            OfferAnswer::SacrificeRefused { .. } => return false,
+            OfferAnswer::SacrificeRefused { offer_id, reason } => {
+                (offer_id, Notice::SacrificeRefused(reason.clone()))
+            }
         };
         self.consents.refused(*offer_id);
         news.notices.push(notice);

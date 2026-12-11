@@ -1,8 +1,10 @@
 //! The questions that wait for the player's consent: a resurrection, a
-//! translocate and a duel, with the session's last word on one it closed
+//! translocate, sacrifice and a duel, with the session's last word on one it closed
 //! and the last one it refused to answer. [`Consents`] owns them.
 use crate::{
-    confirmations::{ConsentClosure, ConsentId, ConsentKind, ConsentOffer, TranslocateOffer},
+    confirmations::{
+        ConsentClosure, ConsentId, ConsentKind, ConsentOffer, SacrificeOffer, TranslocateOffer,
+    },
     resurrection::ResurrectionOffer,
     socials::DuelQuestion,
 };
@@ -14,6 +16,8 @@ pub(super) struct Consents {
     resurrection: Option<ConsentOffer<ResurrectionOffer>>,
     /// The translocate offered and not yet answered.
     translocate: Option<ConsentOffer<TranslocateOffer>>,
+    /// The session-owned sacrifice question waiting for an explicit answer.
+    sacrifice: Option<ConsentOffer<SacrificeOffer>>,
     /// The challenge to a duel waiting for the player's answer.
     duel: Option<DuelQuestion>,
     /// The session's last reported disposition of a consent prompt.
@@ -31,6 +35,11 @@ impl Consents {
     /// The translocate offered and not yet answered.
     pub(super) const fn translocate(&self) -> Option<&ConsentOffer<TranslocateOffer>> {
         self.translocate.as_ref()
+    }
+
+    /// The sacrifice offered and not yet answered.
+    pub(super) const fn sacrifice(&self) -> Option<&ConsentOffer<SacrificeOffer>> {
+        self.sacrifice.as_ref()
     }
 
     /// The challenge to a duel waiting for the player's answer.
@@ -58,6 +67,11 @@ impl Consents {
         self.translocate = Some(offer.clone());
     }
 
+    /// The session issued an answerable sacrifice question.
+    pub(super) fn offer_sacrifice(&mut self, offer: &ConsentOffer<SacrificeOffer>) {
+        self.sacrifice = Some(offer.clone());
+    }
+
     /// The player was challenged to a duel.
     pub(super) const fn challenge(&mut self, question: DuelQuestion) {
         self.duel = Some(question);
@@ -71,6 +85,9 @@ impl Consents {
             }
             ConsentKind::Translocate => {
                 let _ = self.translocate.take_if(|current| current.id == id);
+            }
+            ConsentKind::Sacrifice => {
+                let _ = self.sacrifice.take_if(|current| current.id == id);
             }
             ConsentKind::Duel => {
                 let _ = self.duel.take_if(|current| current.id == id);
@@ -93,6 +110,7 @@ impl Consents {
     pub(super) fn withdraw(&mut self) {
         self.resurrection = None;
         self.translocate = None;
+        self.sacrifice = None;
         self.duel = None;
     }
 

@@ -946,7 +946,6 @@ impl ClientWorld {
             | WorldEvent::Spun
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
-            | WorldEvent::SacrificeOffer(_)
             | WorldEvent::SkillReset(_)
             | WorldEvent::Popup(_)
             | WorldEvent::VoiceMacro(_)
@@ -1343,6 +1342,18 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
+            // Raw decoder observations never authorize a prompt (including
+            // protocols whose session policy holds Sacrifice).
+            WorldEvent::SacrificeOffer(_) => news.ignored = true,
+            WorldEvent::SacrificeQuestion(offer) => {
+                if self.in_world() && self.session_id == Some(offer.id.session_id)
+                    && offer.id.kind == ConsentKind::Sacrifice
+                {
+                    self.consents.offer_sacrifice(offer);
+                } else {
+                    news.ignored = true;
+                }
+            }
             WorldEvent::DuelOffer(question) => {
                 if self.in_world() && self.session_id == Some(question.id.session_id) {
                     self.consents.challenge(*question);
@@ -1419,7 +1430,7 @@ impl ClientWorld {
                     // A duel's question has no prompt yet (the duel slice), so
                     // its end says nothing, as before the repin (6.561).
                     let prompted = match id.kind {
-                        ConsentKind::Resurrection | ConsentKind::Translocate => true,
+                        ConsentKind::Resurrection | ConsentKind::Translocate | ConsentKind::Sacrifice => true,
                         ConsentKind::Duel => false,
                     };
                     if *closure == ConsentClosure::Expired && prompted {

@@ -548,6 +548,8 @@ pub enum Notice {
     ResurrectionRefused(String),
     /// An answer to a translocate was not sent, and why.
     TranslocateRefused(String),
+    /// An answer to a sacrifice question was not sent, and why.
+    SacrificeRefused(String),
     /// The worker could not send the inspection request.
     PlayerInspectionRefused(String),
     /// A consent prompt reached its local deadline.

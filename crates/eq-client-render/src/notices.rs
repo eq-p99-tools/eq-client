@@ -802,6 +802,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         | Notice::CombatRefused(reason)
         | Notice::ResurrectionRefused(reason)
         | Notice::TranslocateRefused(reason)
+        | Notice::SacrificeRefused(reason)
         | Notice::PlayerInspectionRefused(reason)
         | Notice::ReadRefused(reason)
         | Notice::AlternateAdvancementRefused { reason, .. } => chat(reason.as_str().into()),
@@ -880,6 +881,10 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             chat(match kind {
                 ConsentKind::Resurrection => "The resurrection offer expired.".into(),
                 ConsentKind::Translocate => "The translocate offer expired.".into(),
+                ConsentKind::Sacrifice => messages.map_or_else(
+                    || crate::chat::Said::own("Server message 9056"),
+                    |messages| messages.said(9056, &[]),
+                ),
                 // A duel's question has no local deadline; worded all the same.
                 ConsentKind::Duel => "The challenge to a duel expired.".into(),
             })

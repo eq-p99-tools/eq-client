@@ -557,6 +557,12 @@ impl ClientWorld {
         self.consents.translocate()
     }
 
+    /// The session-owned sacrifice question, never a raw wire observation.
+    #[must_use]
+    pub const fn sacrifice(&self) -> Option<&ConsentOffer<crate::confirmations::SacrificeOffer>> {
+        self.consents.sacrifice()
+    }
+
     /// The challenge to a duel waiting for the player's answer.
     #[must_use]
     pub const fn duel(&self) -> Option<&crate::socials::DuelQuestion> {

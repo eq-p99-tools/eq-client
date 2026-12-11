@@ -917,6 +917,21 @@ impl InstalledClient {
         }
     }
 
+    /// Sacrifice's native confirmation strings, read for Titanium at
+    /// `eqgame.exe` 0x453062 and callback 0x499a49 (question 0x65).
+    /// Other generations remain unread rather than borrowing these IDs.
+    #[must_use]
+    pub const fn sacrifice_offer(self) -> Option<SacrificeQuestion> {
+        match self {
+            Self::Titanium => Some(SacrificeQuestion {
+                named: 9054,
+                accepted: 9055,
+                declined: 9056,
+            }),
+            Self::EqMac | Self::Rof2 => None,
+        }
+    }
+
     /// The installed client's string for its question about another
     /// player's challenge to a duel (`%1` the challenger), where it is
     /// read; None asks in this client's words. Not read for any generation
@@ -981,6 +996,17 @@ pub struct IdleSwings {
     /// second: unread, so `EQEmu`'s hand-to-hand delay for most classes
     /// (recording checklist 6.356).
     pub bare_hand_tenths: u32,
+}
+
+/// Native strings for a Sacrifice question and the player's explicit choice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SacrificeQuestion {
+    /// The question, with the caster's name as its first argument.
+    pub named: u32,
+    /// The client's acknowledgement of Yes, not a server-confirmed death.
+    pub accepted: u32,
+    /// The client's acknowledgement of No (also the native expiry choice).
+    pub declined: u32,
 }
 
 /// How an installed client asks the player about a translocate: in its
