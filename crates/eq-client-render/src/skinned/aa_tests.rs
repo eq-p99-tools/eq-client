@@ -19,7 +19,7 @@ use std::sync::mpsc;
 
 const AA: WindowId = WindowId::AlternateAdvancement;
 const XML: &str = r#"<XML>
-<Listbox item="CustomList"><ScreenID>List1</ScreenID><Columns><Width>88</Width><Heading>Title</Heading></Columns></Listbox>
+<Listbox item="CustomList"><ScreenID>List1</ScreenID><Columns><Width>88</Width><Heading>Title</Heading></Columns><Columns><Width>55</Width><Heading>Rank</Heading></Columns><Columns><Width>55</Width><Heading>Cost</Heading></Columns></Listbox>
 <Page item="CustomPage"><TabText>Abilities</TabText><Pieces>CustomList</Pieces></Page>
 <TabBox item="CustomTabs"><Size><CX>220</CX><CY>150</CY></Size><Pages>CustomPage</Pages></TabBox>
 <Button item="Learn"><ScreenID>TrainButton</ScreenID><Location><X>223</X><Y>31</Y></Location><Size><CX>42</CX><CY>20</CY></Size><Text>Learn</Text></Button>
