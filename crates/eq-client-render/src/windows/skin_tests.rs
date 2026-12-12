@@ -24,7 +24,7 @@ fn rectangle(app: &App, entity: Entity) -> [Val; 4] {
 
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
-fn installed_loot_skins_keep_authored_first_open_and_cached_reopen_positions() {
+fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() {
     use eq_client_assets::{sidl::Library, ui::InstalledClient};
     let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     let defaults = InstalledClient::Titanium

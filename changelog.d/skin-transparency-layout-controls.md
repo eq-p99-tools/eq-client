@@ -1,1 +1,1 @@
-Added regression coverage for skin artwork transparency, saved and option-controlled background opacity, and installed default/Velious loot layouts retaining explicit player placements. These checks cover existing rendering behavior.
+Newly skinned windows now keep their effective opening location when replacing unplaced fallback chrome. Explicit saved player positions still win. Added regression coverage for skin artwork transparency, background opacity and installed default/Velious loot layout continuity.
