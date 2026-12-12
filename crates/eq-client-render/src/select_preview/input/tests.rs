@@ -298,7 +298,7 @@ fn preview_wheel_respects_ui_scroll_ownership_focus_option_and_preview_lifetime(
                 app.world_mut()
                     .resource_mut::<options::OptionsState>()
                     .options
-                    .wheel_zoom = false
+                    .wheel_zoom = false;
             }
             4 => app.world_mut().resource_mut::<Preview>().shown = None,
             5 => app

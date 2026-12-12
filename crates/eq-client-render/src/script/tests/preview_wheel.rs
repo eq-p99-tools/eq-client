@@ -173,7 +173,7 @@ fn preview_wheel_is_withdrawn_on_same_frame_highlight_list_or_connection_replace
                     online.selection = Some(crate::character_select::Selection::new(
                         8,
                         vec![choice(2, "First")],
-                    ))
+                    ));
                 }
                 _ => online.connection_revision += 1,
             })
