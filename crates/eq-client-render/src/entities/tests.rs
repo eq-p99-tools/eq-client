@@ -5,6 +5,28 @@ mod appearance;
 mod zero_speed;
 
 #[test]
+fn animation_reads_carried_velocity_only_for_its_current_report() {
+    use eq_client_core::{GameDialect, SpawnKind, WorldPosition, movement::Carried};
+    let now = std::time::Instant::now();
+    let mut entity = RemoteEntity::new(5, None, 6.0);
+    assert_eq!(entity.carried_velocity(now), None);
+    entity.carried = Some(Carried::reported(
+        GameDialect::Titanium,
+        SpawnKind::Player,
+        1,
+        WorldPosition::default(),
+        [3.0, 4.0, 0.0],
+        0.7,
+    ));
+    entity.seen = Some(now);
+    assert_eq!(entity.carried_velocity(now), Some([3.0, 4.0, 0.0]));
+    assert_eq!(
+        entity.carried_velocity(now + std::time::Duration::from_millis(50)),
+        None
+    );
+}
+
+#[test]
 fn a_frozen_remote_spawn_still_plays_its_authoritative_death_pose() {
     use bevy::{ecs::system::RunSystemOnce, mesh::skinning::SkinnedMesh};
     use eq_client_core::{Death, PostureState, WorldEvent};

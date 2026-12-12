@@ -100,6 +100,7 @@ pub(super) struct Clip {
 #[derive(Clone, Debug)]
 pub(super) struct Rig {
     pub names: Vec<String>,
+    pub root_bone: bool,
     pub parents: Vec<Option<usize>>,
     pub inverse_bind: Vec<Mat4>,
     pub emitters: Vec<crate::items::ItemEmitter>,
@@ -113,11 +114,14 @@ impl Rig {
             return None;
         }
         let mut names = Vec::with_capacity(count);
+        let mut root_bone = false;
         let mut hierarchy = Vec::with_capacity(count);
         let mut bind = Vec::with_capacity(count);
         for row in bytes.as_chunks::<BONE_BYTES>().0 {
             let mut input = Input::new(row);
-            names.push(name(strings, input.word()?)?.to_ascii_uppercase());
+            let bone = name(strings, input.word()?)?;
+            root_bone |= super::has_root_bone([bone]);
+            names.push(bone.to_ascii_uppercase());
             hierarchy.push((input.word()?, input.count()?, input.word()?));
             bind.push(Local::read(&mut input)?);
         }
@@ -132,6 +136,7 @@ impl Rig {
         }
         Some(Self {
             names,
+            root_bone,
             parents,
             inverse_bind,
             emitters: Vec::new(),
@@ -351,5 +356,28 @@ impl<'a> Input<'a> {
             *value = f32::from_bits(self.word()?);
         }
         Some(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animation_controller_checks_authored_names_before_normalizing_for_lookup() {
+        let mut bone: Vec<u8> = [0_u32, u32::MAX, 0, u32::MAX]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        bone.extend(
+            [0_f32, 0., 0., 0., 0., 0., 1., 1., 1., 1.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        for (name, root_bone) in [(b"ROOT_BONE\0", true), (b"root_bone\0", false)] {
+            let rig = Rig::read(&bone, name, 1).unwrap();
+            assert_eq!(rig.names, ["ROOT_BONE"]);
+            assert_eq!(rig.root_bone, root_bone);
+        }
     }
 }
