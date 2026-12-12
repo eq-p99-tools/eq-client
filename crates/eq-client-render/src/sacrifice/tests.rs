@@ -52,7 +52,7 @@ fn app() -> (App, Receiver<ClientCommand>, Entity, Entity) {
         .init_resource::<Asked>()
         .init_resource::<crate::chat::ChatState>()
         .insert_resource(Messages::parse(
-            "9054 Question for %1?\n9055 Chose yes.\n9056 Chose no.\n",
+            "EQST0002\n0 3\n9054 Question for %1?\n9055 Chose yes.\n9056 Chose no.\n",
         ))
         .add_systems(
             Update,
@@ -226,7 +226,8 @@ fn sacrifice_uses_the_named_caster_and_native_choice_strings_without_claiming_de
     caster.name = "Caster_00".into();
     testing::spawns(&mut online, vec![caster]);
     testing::news(&mut online, [offer(1)]);
-    let messages = Messages::parse("9054 Question for %1?\n9055 Chose yes.\n9056 Chose no.\n");
+    let messages =
+        Messages::parse("EQST0002\n0 3\n9054 Question for %1?\n9055 Chose yes.\n9056 Chose no.\n");
     assert_eq!(
         question(online.world(), InstalledClient::Titanium, Some(&messages)),
         "Question for Caster?"
@@ -323,7 +324,7 @@ fn sacrifice_script_old_admission_and_held_policy_cannot_submit_an_answer() {
 #[test]
 fn sacrifice_caster_name_is_frozen_across_despawn_and_id_reuse() {
     let mut online = admitted();
-    let messages = Messages::parse("9054 Question for %1?\n");
+    let messages = Messages::parse("EQST0002\n0 1\n9054 Question for %1?\n");
     let mut caster = testing::pet(581, 7);
     caster.name = "Original00".into();
     testing::spawns(&mut online, vec![caster.clone()]);

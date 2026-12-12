@@ -1522,6 +1522,8 @@ fn sacrifice_answer_requires_exact_identity_and_a_deliberate_yes_or_no() {
     );
     for text in [
         "answer_sacrifice(True)",
+        "answer_sacrifice(True, 14, False)",
+        "answer_sacrifice(6, True, False)",
         "answer_sacrifice(6, 14)",
         "answer_sacrifice(0, 14, True)",
         "answer_sacrifice(6, 0, True)",
