@@ -1563,3 +1563,6 @@ fn bmp_color_key(bytes: &[u8]) -> Option<[u8; 3]> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mesh_attribute_tests;
