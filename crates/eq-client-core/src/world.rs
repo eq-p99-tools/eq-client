@@ -1349,7 +1349,8 @@ impl ClientWorld {
                 if self.in_world() && self.session_id == Some(offer.id.session_id)
                     && offer.id.kind == ConsentKind::Sacrifice
                 {
-                    self.consents.offer_sacrifice(offer);
+                    let caster = self.spawn(offer.offer.caster_id).map(|spawn| spawn.state.name.clone());
+                    self.consents.offer_sacrifice(offer, caster);
                 } else {
                     news.ignored = true;
                 }

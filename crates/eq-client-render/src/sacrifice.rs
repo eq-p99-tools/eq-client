@@ -14,12 +14,12 @@ pub(crate) fn question(
     client: InstalledClient,
     messages: Option<&Messages>,
 ) -> String {
-    let Some((question, rules)) = world.sacrifice().zip(client.sacrifice_offer()) else {
+    let Some((_, rules)) = world.sacrifice().zip(client.sacrifice_offer()) else {
         return String::new();
     };
-    let caster = world.spawn(question.offer.caster_id).map_or_else(
+    let caster = world.sacrifice_caster().map_or_else(
         || "Someone".to_owned(),
-        |spawn| eq_client_core::entities::display_name(&spawn.state.name),
+        eq_client_core::entities::display_name,
     );
     messages
         .unwrap_or(&Messages::default())

@@ -563,6 +563,13 @@ impl ClientWorld {
         self.consents.sacrifice()
     }
 
+    /// The Sacrifice caster's name as observed when the question arrived.
+    /// Unknown then remains unknown across later spawn ID reuse.
+    #[must_use]
+    pub fn sacrifice_caster(&self) -> Option<&str> {
+        self.consents.sacrifice_caster()
+    }
+
     /// The challenge to a duel waiting for the player's answer.
     #[must_use]
     pub const fn duel(&self) -> Option<&crate::socials::DuelQuestion> {

@@ -319,3 +319,31 @@ fn sacrifice_script_old_admission_and_held_policy_cannot_submit_an_answer() {
     assert!(held.try_recv().is_err());
     assert_eq!(online.world().sacrifice().unwrap().id, current);
 }
+
+#[test]
+fn sacrifice_caster_name_is_frozen_across_despawn_and_id_reuse() {
+    let mut online = admitted();
+    let messages = Messages::parse("9054 Question for %1?\n");
+    let mut caster = testing::pet(581, 7);
+    caster.name = "Original00".into();
+    testing::spawns(&mut online, vec![caster.clone()]);
+    testing::news(&mut online, [offer(1)]);
+    caster.name = "Replacement00".into();
+    testing::spawns(&mut online, vec![caster]);
+    assert_eq!(
+        question(online.world(), InstalledClient::Titanium, Some(&messages)),
+        "Question for Original?"
+    );
+    testing::news(&mut online, [offer(2)]);
+    assert_eq!(
+        question(online.world(), InstalledClient::Titanium, Some(&messages)),
+        "Question for Replacement?"
+    );
+    let mut missing = admitted();
+    testing::news(&mut missing, [offer(1)]);
+    testing::spawns(&mut missing, vec![testing::pet(581, 7)]);
+    assert_eq!(
+        question(missing.world(), InstalledClient::Titanium, Some(&messages)),
+        "Question for Someone?"
+    );
+}
