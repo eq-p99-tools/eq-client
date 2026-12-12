@@ -156,6 +156,9 @@ pub(crate) fn coins_question(coins: Coins) -> String {
 /// (`eqgame.exe` 0x517dc3, read R49-11 b).
 pub(crate) const COINS_QUESTION: u32 = 0x80d;
 
+/// Installed question for destroying the current item, with its name as %1.
+pub(crate) const ITEM_QUESTION: u32 = 2043;
+
 /// What a server that doesn't take destroying coins answers the control.
 const COINS_UNOFFERED: &str = "This server does not take destroying coins.";
 
@@ -288,7 +291,7 @@ impl InventoryState {
         if let Some(error) = error {
             self.refuse(format!("Destroy refused: {error}"));
         } else {
-            self.actions.message = "Destroy sent; removal is a local prediction until received inventory state arrives".into();
+            self.actions.message.clear();
         }
         self.revision = self.revision.wrapping_add(1);
         true
@@ -308,33 +311,45 @@ impl InventoryState {
             self.actions.message.clear();
             return Ok(());
         }
-        ensure!(
-            self.destruction.pending.is_none(),
-            "Wait for the destroy submission result"
-        );
-        ensure!(
-            !self.ground_drop.waiting(),
-            "Wait for the drop submission result"
-        );
+        // An extra press is not consent for an item that arrives later.
+        // Keep the in-process command hold quiet and never replay it.
+        if self.destruction.pending.is_some()
+            || self.ground_drop.waiting()
+            || online.world().inventory_moves_pending()
+        {
+            return Ok(());
+        }
         match action {
             Action::Select => {
                 self.cancel_destruction(asked);
                 if let Some(coins) = cursor_coins(online.world(), now) {
                     return self.ask_coin_destroy(coins, online, asked);
                 }
+                if !online
+                    .world()
+                    .inventory()
+                    .items()
+                    .contains_key(&InventorySlot::CURSOR)
+                {
+                    self.actions.message.clear();
+                    return Ok(());
+                }
+                if !online
+                    .world()
+                    .inventory()
+                    .cursor_destruction_custody_known()
+                {
+                    self.actions.message.clear();
+                    return Ok(());
+                }
                 let request = online.world().prepare_cursor_destruction()?;
-                let prompt = format!(
-                    "Destroy all {} of {}? This cannot be undone. Empty containers only.",
-                    request.command.item.stack_count.unwrap_or(1),
-                    request.command.item.details.name
-                );
                 ensure!(
                     asked.ask(question(&request)),
                     "Answer the current confirmation first"
                 );
                 self.actions.auto_store = false;
                 self.actions.split = None;
-                self.actions.message = prompt;
+                self.actions.message.clear();
                 self.destruction.selected = Some(request);
             }
             Action::Confirm => {
@@ -361,7 +376,7 @@ impl InventoryState {
                 )?;
                 self.destruction.pending =
                     Some((request.stamp.session_id, request.command.revision));
-                self.actions.message = "Destroy queued once; waiting for submission result".into();
+                self.actions.message.clear();
             }
             Action::Cancel => unreachable!(),
         }

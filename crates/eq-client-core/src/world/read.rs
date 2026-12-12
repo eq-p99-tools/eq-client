@@ -136,6 +136,9 @@ impl ClientWorld {
                 .ground_drop_weight_tenths(self.carried_coin_count()?)
                 .map(weight);
         }
+        if self.inventory.destroyed_items_pending() {
+            return self.movement_weight().ok().map(weight);
+        }
         Some(
             self.movement_weight()
                 .map_or_else(|_| self.carried_weight(), weight),

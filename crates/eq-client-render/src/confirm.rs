@@ -107,8 +107,12 @@ impl Question {
                 inventory.items().get(&eq_client_core::inventory::InventorySlot::CURSOR)
                     .filter(|item| online.world().session_id() == Some(session_id)
                         && inventory.revision() == revision && item.details.id == item_id)
-                    .map_or_else(String::new, |item| format!("Destroy all {} of {}? This cannot be undone.",
-                        item.stack_count.unwrap_or(1), item.details.name))
+                    .map_or_else(String::new, |item| {
+                        let fallback = format!("Are you absolutely sure you want to destroy your {}?", item.details.name);
+                        messages.map_or_else(|| fallback.clone(), |messages|
+                            messages.official(crate::inventory::destruction::ITEM_QUESTION,
+                                std::slice::from_ref(&item.details.name), &fallback))
+                    })
             }
             Self::DestroyCoins { session_id, coins } => {
                 let world = online.world();
