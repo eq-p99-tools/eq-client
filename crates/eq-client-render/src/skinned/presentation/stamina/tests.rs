@@ -290,3 +290,5 @@ fn other_dialects_keep_base_stamina_and_titanium_requires_current_inputs() {
     aa(&mut online, vec![Update::Unknown]);
     assert_eq!(shown(&online, &names, 6), "");
 }
+
+mod landings;
