@@ -82,6 +82,7 @@ use eq_client_core::{
     buffs::EffectWindow,
     inventory::InventorySlot,
     money::{Coin, CoinPlace},
+    qol::Fix,
 };
 use std::collections::HashMap;
 
@@ -556,10 +557,7 @@ pub(crate) fn apply(
     };
     let defaults = screens.defaults(&settings);
     let viewport = windows.single().ok().map(Window::physical_size);
-    let hidden_too = options
-        .options
-        .qol
-        .on(eq_client_core::qol::Fix::HiddenWindows);
+    let hidden_too = options.options.qol.on(Fix::HiddenWindows);
     for (frame, id, mut node, mut background, mut border, drawn, mut state) in &mut frames {
         let from = drawn_from(
             &mut screens,
