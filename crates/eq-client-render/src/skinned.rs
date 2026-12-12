@@ -556,7 +556,7 @@ pub(crate) fn apply(
         return;
     };
     let defaults = screens.defaults(&settings);
-    let viewport = windows.single().ok().map(Window::physical_size);
+    let viewport = DefaultViewports::new(windows.single().ok(), &options);
     let hidden_too = options.options.qol.on(Fix::HiddenWindows);
     for (frame, id, mut node, mut background, mut border, drawn, mut state) in &mut frames {
         let from = drawn_from(
@@ -617,7 +617,8 @@ pub(crate) fn apply(
             effective.area.height = size.y;
         }
         let screen = &effective;
-        let arranged = default_place(defaults.as_deref(), viewport, *id, screen.area).or(arranged);
+        let arranged =
+            default_place(defaults.as_deref(), viewport.size(*id), *id, screen.area).or(arranged);
         commands.entity(frame).insert(Drawn(from.clone(), places));
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
@@ -654,6 +655,53 @@ pub(crate) fn apply(
         art.draw_in(None);
         state.drawn_from_skin(&mut node, title_bottom);
     }
+}
+
+struct DefaultViewports {
+    game: Option<UVec2>,
+    screen: Option<UVec2>,
+}
+
+impl DefaultViewports {
+    fn new(window: Option<&Window>, options: &crate::options::OptionsState) -> Self {
+        // HUD frames can be constructed hidden under an official loading
+        // screen. Its temporary pixel scale must not become their cached place.
+        let game_scale = f32::from(
+            options
+                .options
+                .level(eq_client_core::options::Level::UiScale),
+        ) / 100.0;
+        Self {
+            game: window.and_then(|window| default_viewport(window, game_scale)),
+            // Preserve the existing full-screen defaults convention.
+            screen: window.map(Window::physical_size),
+        }
+    }
+
+    fn size(&self, id: WindowId) -> Option<UVec2> {
+        match id.describe().layer {
+            crate::windows::Layer::Screen => self.screen,
+            crate::windows::Layer::Hud
+            | crate::windows::Layer::Floating
+            | crate::windows::Layer::Popup
+            | crate::windows::Layer::Dialog
+            | crate::windows::Layer::Tool => self.game,
+        }
+    }
+}
+
+/// Skin positions, sizes and saved placements use UI units. `Window::size` has
+/// already removed desktop DPI; remove the user's UI scale once as well. The
+/// ordinary skinned windows use the full-window UI target, whose measured
+/// inverse scale later constrains them after layout.
+fn default_viewport(window: &Window, ui_scale: f32) -> Option<UVec2> {
+    if !ui_scale.is_finite() || ui_scale <= 0.0 {
+        return None;
+    }
+    let logical = window.size() / ui_scale;
+    // INI resolution keys and the native remap use integral extents. Do not
+    // select a larger logical canvas when DPI leaves a fractional last unit.
+    (logical.is_finite() && logical.min_element() >= 1.0).then(|| logical.floor().as_uvec2())
 }
 
 /// An installed first-run position takes precedence over the client's arrangement.
