@@ -22,6 +22,34 @@ fn rectangle(app: &App, entity: Entity) -> [Val; 4] {
     [node.left, node.top, node.width, node.height]
 }
 
+fn skin_app(directory: &std::path::Path) -> App {
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some(directory.to_owned());
+    app.init_resource::<Moves>()
+        .add_systems(Update, crate::skinned::apply)
+        .add_systems(
+            PostUpdate,
+            (
+                layout::remember,
+                scripted_moves,
+                crate::skinned::reflow_layout,
+            )
+                .chain(),
+        );
+    assert!(
+        app.world()
+            .resource::<crate::options::OptionsState>()
+            .options
+            .qol
+            .on(eq_client_core::qol::Fix::WindowsApart)
+    );
+    assert!(WindowId::Loot.arranged(|_| Vec2::ZERO).is_none());
+    app
+}
+
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
 fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() {
@@ -31,30 +59,7 @@ fn installed_loot_skins_keep_effective_first_open_and_cached_reopen_positions() 
         .settings(&directory)
         .window_defaults();
     for saved in [false, true] {
-        let mut app = crate::testing::app();
-        app.world_mut()
-            .resource_mut::<crate::ViewerSettings>()
-            .0
-            .eq_directory = Some(directory.clone());
-        app.init_resource::<Moves>()
-            .add_systems(Update, crate::skinned::apply)
-            .add_systems(
-                PostUpdate,
-                (
-                    layout::remember,
-                    scripted_moves,
-                    crate::skinned::reflow_layout,
-                )
-                    .chain(),
-            );
-        assert!(
-            app.world()
-                .resource::<crate::options::OptionsState>()
-                .options
-                .qol
-                .on(eq_client_core::qol::Fix::WindowsApart)
-        );
-        assert!(WindowId::Loot.arranged(|_| Vec2::ZERO).is_none());
+        let mut app = skin_app(&directory);
         if saved {
             app.world_mut().resource_mut::<Layouts>().0.insert(
                 WindowId::Loot,
