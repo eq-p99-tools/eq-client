@@ -308,6 +308,11 @@ pub(super) fn text_box(
         area.width,
         area.height,
     ));
+    if owner == WindowId::Raid
+        && matches!(text.id.as_deref(), Some("MOTDViewer" | "RAID_MOTDViewer"))
+    {
+        boxed.insert(crate::raid::details::MotdSurface::Viewer);
+    }
     if number {
         boxed.insert((Button, controls::AmountBox));
     }
