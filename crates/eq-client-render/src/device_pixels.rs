@@ -23,10 +23,12 @@ use eq_client_core::options::Level;
 pub(crate) fn install(app: &mut App) {
     app.add_systems(
         Update,
-        (request, fit)
+        (
+            request.before(crate::skinned::apply),
+            fit.after(crate::loading::Shown),
+        )
             .chain()
-            .in_set(crate::Stage::Present)
-            .after(crate::loading::Shown),
+            .in_set(crate::Stage::Present),
     );
 }
 

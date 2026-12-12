@@ -230,6 +230,12 @@ Walk stall logs use `waiting` for an outstanding Move or crossing. For a
 Move, the worker's local result releases that wait. Server placement is
 reported separately.
 
+`wheel("preview", lines)` zooms the loaded character-select preview using
+background input ownership and the normal preview wheel option and bounds.
+It finds uncovered preview space and rechecks UI geometry before applying
+the gesture. A highlight/list change, model still loading, or full UI cover
+refuses the gesture. `wheel("world", lines)` still requires world space.
+
 ## Diagnostics and commands
 
 Use `popup(admission, serial, "ok"|"yes"|"no"|"close")` for the matching server

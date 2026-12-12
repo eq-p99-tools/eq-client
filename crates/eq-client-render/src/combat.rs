@@ -429,7 +429,6 @@ pub(super) fn input(
     if !live || !keys.focused() {
         return;
     }
-    let mut feedback = |said: super::chat::Said| chat.refuse(said);
     // The outbox shows why a request did not leave.
     if keys.pressed(Act::Consider) {
         match spawn {
@@ -441,7 +440,20 @@ pub(super) fn input(
                     }))
                 });
             }
-            None => feedback(messages.said(12240, &[])),
+            None => match world.generation() {
+                eq_client_core::GameDialect::Titanium => {
+                    // A fresh Consider press is its own local response, just
+                    // like the typed command, not a repeated per-frame refusal.
+                    chat.history.push(super::chat::system_line(messages.said_or(
+                        13063,
+                        &[],
+                        "Consider whom?",
+                    )));
+                }
+                eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => {
+                    chat.refuse(messages.said(12240, &[]));
+                }
+            },
         }
     }
     if keys.pressed(Act::Hail) {

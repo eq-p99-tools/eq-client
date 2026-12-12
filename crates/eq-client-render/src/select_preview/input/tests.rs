@@ -1,6 +1,9 @@
 use super::*;
 use crate::{Player, PlayerBody, chat, inventory, items, online};
-use bevy::math::DVec2;
+use bevy::{
+    input::mouse::{MouseScrollUnit, MouseWheel},
+    math::DVec2,
+};
 
 fn app() -> (App, Entity, Entity, Entity) {
     let mut app = App::new();
@@ -11,6 +14,7 @@ fn app() -> (App, Entity, Entity, Entity) {
         .init_resource::<items::ItemState>()
         .init_resource::<inventory::InventoryState>()
         .init_resource::<windows::pointer::Wheel>()
+        .add_message::<MouseWheel>()
         .insert_resource(Preview {
             wanted: Some((0, 7, 2)),
             shown: Some((0, 7, 2)),
@@ -21,7 +25,16 @@ fn app() -> (App, Entity, Entity, Entity) {
     online.selection = Some(crate::character_select::Selection::new(7, Vec::new()));
     app.insert_resource(online);
     camera::testing::install_look(&mut app);
-    app.add_systems(Update, (orbit_input, camera::orbit_camera).chain());
+    app.add_systems(
+        Update,
+        (
+            super::super::turn,
+            windows::pointer::wheel,
+            orbit_input,
+            camera::orbit_camera,
+        )
+            .chain(),
+    );
     let mut window = Window {
         focused: true,
         ..default()
@@ -202,4 +215,196 @@ fn preview_pitch_uses_saved_inversion_and_stays_clear_of_the_poles() {
         drag(&mut app, Vec2::new(0.0, 1_000_000.0));
         assert_eq!(angles(&app, camera).1, if invert { 1.45 } else { -1.45 });
     }
+}
+
+fn wheel(app: &mut App, window: Entity, unit: MouseScrollUnit, y: f32) {
+    app.world_mut().write_message(MouseWheel {
+        unit,
+        phase: bevy::input::touch::TouchPhase::Moved,
+        x: 0.0,
+        y,
+        window,
+    });
+    app.update();
+}
+
+#[test]
+fn preview_wheel_zooms_like_play_and_stops_auto_turn_without_moving_the_character() {
+    for (unit, y) in [(MouseScrollUnit::Line, 1.0), (MouseScrollUnit::Pixel, 24.0)] {
+        let (mut app, camera, player, window) = app();
+        app.update();
+        let body = *app.world().get::<Transform>(player).unwrap();
+        wheel(&mut app, window, unit, y);
+        let orbit = app.world().get::<OrbitCamera>(camera).unwrap();
+        assert!((orbit.radius - 25.0 * (-0.12_f32).exp()).abs() < 1e-4);
+        assert_eq!(angles(&app, camera), (1.0, -0.2));
+        assert!(!orbit.is_first_person());
+        assert!(!app.world().resource::<Preview>().turning);
+        let radius = orbit.radius;
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(5));
+        app.update();
+        assert_eq!(angles(&app, camera), (1.0, -0.2));
+        assert_eq!(
+            app.world().get::<OrbitCamera>(camera).unwrap().radius,
+            radius
+        );
+        assert_eq!(*app.world().get::<Transform>(player).unwrap(), body);
+        assert!(!app.world().resource::<camera::MouseLook>().held);
+        assert_eq!(
+            app.world()
+                .resource::<online::OnlineState>()
+                .selection
+                .as_ref()
+                .unwrap()
+                .id(),
+            7
+        );
+    }
+}
+
+#[test]
+fn preview_wheel_respects_ui_scroll_ownership_focus_option_and_preview_lifetime() {
+    for boundary in 0..8 {
+        let (mut app, camera, _, window) = app();
+        app.update();
+        match boundary {
+            0 => {
+                app.world_mut().spawn((
+                    Button,
+                    ComputedNode {
+                        size: Vec2::splat(100.0),
+                        ..default()
+                    },
+                    UiGlobalTransform::from_translation(Vec2::splat(50.0)),
+                    InheritedVisibility::VISIBLE,
+                ));
+            }
+            1 => {
+                app.world_mut().spawn((
+                    windows::pointer::TakesWheel,
+                    ComputedNode {
+                        size: Vec2::splat(100.0),
+                        ..default()
+                    },
+                    UiGlobalTransform::from_translation(Vec2::splat(50.0)),
+                    bevy::ui::ComputedStackIndex(1),
+                    InheritedVisibility::VISIBLE,
+                ));
+            }
+            2 => app.world_mut().get_mut::<Window>(window).unwrap().focused = false,
+            3 => {
+                app.world_mut()
+                    .resource_mut::<options::OptionsState>()
+                    .options
+                    .wheel_zoom = false;
+            }
+            4 => app.world_mut().resource_mut::<Preview>().shown = None,
+            5 => app
+                .world_mut()
+                .get_mut::<Window>(window)
+                .unwrap()
+                .set_physical_cursor_position(None),
+            6 => {
+                app.world_mut().write_message(WindowFocused {
+                    window,
+                    focused: false,
+                });
+            }
+            _ => app
+                .world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape),
+        }
+        wheel(&mut app, window, MouseScrollUnit::Line, 1.0);
+        assert_eq!(
+            app.world().get::<OrbitCamera>(camera).unwrap().radius,
+            25.0,
+            "boundary {boundary}"
+        );
+        assert!(
+            app.world().resource::<Preview>().turning,
+            "boundary {boundary}"
+        );
+        if boundary == 1 {
+            assert!(
+                app.world()
+                    .resource::<windows::pointer::Wheel>()
+                    .surface
+                    .is_some()
+            );
+        }
+    }
+}
+
+#[test]
+fn preview_wheel_clamps_near_and_far_and_does_not_expand_its_limit_each_notch() {
+    let (mut app, camera, _, window) = app();
+    app.update();
+    wheel(&mut app, window, MouseScrollUnit::Line, 100_000.0);
+    assert_eq!(
+        app.world().get::<OrbitCamera>(camera).unwrap().radius,
+        eq_client_core::select_spots::MIN_DISTANCE
+    );
+    app.world_mut().resource_mut::<Preview>().turning = true;
+    wheel(&mut app, window, MouseScrollUnit::Line, 1.0);
+    assert!(!app.world().resource::<Preview>().turning);
+    for _ in 0..3 {
+        wheel(&mut app, window, MouseScrollUnit::Line, -100_000.0);
+        assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 50.0);
+    }
+}
+
+#[test]
+fn preview_new_highlight_reframes_restarts_turning_and_resets_the_wheel_limit() {
+    let (mut app, camera, _, window) = app();
+    app.update();
+    wheel(&mut app, window, MouseScrollUnit::Line, -100_000.0);
+    assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 50.0);
+    // The completed highlight load supplies these same fields in show().
+    {
+        let mut preview = app.world_mut().resource_mut::<Preview>();
+        preview.wanted = Some((0, 7, 3));
+        preview.shown = preview.wanted;
+        preview.frame = Some((3.0, -0.3, 20.7));
+        preview.turning = true;
+    }
+    app.update();
+    assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 20.7);
+    assert_eq!(angles(&app, camera), (3.0, -0.3));
+    assert!(app.world().resource::<Preview>().turning);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_secs(5));
+    app.update();
+    assert!((angles(&app, camera).0 - (3.0 + std::f32::consts::FRAC_PI_2)).abs() < 1e-4);
+    wheel(&mut app, window, MouseScrollUnit::Line, -100_000.0);
+    assert!((app.world().get::<OrbitCamera>(camera).unwrap().radius - 41.4).abs() < 1e-4);
+    assert!(!app.world().resource::<Preview>().turning);
+}
+
+#[test]
+fn preview_zero_or_invalid_wheel_does_not_take_control() {
+    for lines in [0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (mut app, camera, _, window) = app();
+        app.update();
+        wheel(&mut app, window, MouseScrollUnit::Line, lines);
+        assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 25.0);
+        assert!(app.world().resource::<Preview>().turning);
+    }
+}
+
+#[test]
+fn stale_preview_script_input_cannot_fall_back_to_native_wheel_routing() {
+    let (mut app, camera, _, window) = app();
+    app.update();
+    app.insert_resource(crate::script::WorldInput {
+        active: true,
+        preview: Some(((0, 8, 2), Vec2::splat(50.0))),
+        ..default()
+    });
+    wheel(&mut app, window, MouseScrollUnit::Line, 1.0);
+    assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 25.0);
+    assert!(app.world().resource::<Preview>().turning);
 }

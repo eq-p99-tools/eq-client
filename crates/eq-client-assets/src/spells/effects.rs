@@ -260,7 +260,7 @@ pub fn effect_image(eq_directory: &Path, name: &str) -> Result<image::RgbaImage,
     ImageFamily::Spell.read(eq_directory, name)
 }
 
-/// Installed directory for the three independent particle families.
+/// The particle family requested by an emitter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ImageFamily {
     /// Spell effects on their casters and targets.
@@ -272,7 +272,8 @@ pub enum ImageFamily {
 }
 
 impl ImageFamily {
-    /// Reads an image from this family's texture directory.
+    /// Reads an image for this family. Environment emitters use the installed
+    /// particle search order: spell, environment, then actor textures.
     ///
     /// # Errors
     ///
@@ -281,13 +282,52 @@ impl ImageFamily {
         if !crate::ui::plain_name(name) || name.chars().all(|c| c == '.') {
             return Err(EffectsError::InvalidImage(name.to_owned()));
         }
+        if self == Self::Environment {
+            return particle_image(eq_directory, "SpellEffects", name)
+                .or_else(|_| particle_image(eq_directory, "EnvEmitterEffects", name))
+                .or_else(|_| particle_image(eq_directory, "ActorEffects", name));
+        }
         let folder = match self {
             Self::Spell => "SpellEffects",
-            Self::Environment => "EnvEmitterEffects",
+            Self::Environment => unreachable!("environment search handled above"),
             Self::Actor => "ActorEffects",
         };
         let path = eq_directory.join(folder).join(name);
         crate::dds::open_image(&path).map_err(|source| EffectsError::Image { path, source })
+    }
+}
+
+/// The installed particle loader tries each directory until an image loads.
+/// Match Windows filename case even when reading an installation elsewhere.
+fn particle_image(
+    eq_directory: &Path,
+    folder: &str,
+    name: &str,
+) -> Result<image::RgbaImage, EffectsError> {
+    let directory = eq_directory.join(folder);
+    let path = directory.join(name);
+    match crate::dds::open_image(&path) {
+        Ok(image) => Ok(image),
+        Err(source) => {
+            if matches!(&source, image::ImageError::IoError(error) if error.kind() == io::ErrorKind::NotFound)
+                && let Some(path) = std::fs::read_dir(&directory).ok().and_then(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| {
+                            entry
+                                .file_name()
+                                .to_str()
+                                .is_some_and(|file| file.eq_ignore_ascii_case(name))
+                        })
+                        .map(|entry| entry.path())
+                        .min()
+                })
+            {
+                return crate::dds::open_image(&path)
+                    .map_err(|source| EffectsError::Image { path, source });
+            }
+            Err(EffectsError::Image { path, source })
+        }
     }
 }
 
@@ -614,3 +654,6 @@ mod tests {
         assert_eq!(pixels.get_pixel(0, 0).0, [9, 8, 7, 255]);
     }
 }
+
+#[cfg(test)]
+mod image_tests;

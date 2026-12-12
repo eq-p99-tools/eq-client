@@ -2,6 +2,8 @@
 use super::*;
 use bevy::ecs::system::RunSystemOnce;
 
+mod scaled;
+
 #[test]
 fn first_run_defaults_precede_skin_and_arrangement_but_saved_layouts_win() {
     let directory =
@@ -148,7 +150,7 @@ fn exact_negative_defaults_wait_for_the_measured_scaled_viewport_constraint() {
         "[LootWnd]\nXPos1600x900=-1\nYPos1600x900=-1\n",
     )
     .unwrap();
-    for scale in [1.0, 1.5] {
+    for (scale, physical) in [(1.0, (1600, 900)), (1.5, (2400, 1350))] {
         let mut app = crate::testing::app();
         app.world_mut()
             .resource_mut::<crate::ViewerSettings>()
@@ -159,8 +161,8 @@ fn exact_negative_defaults_wait_for_the_measured_scaled_viewport_constraint() {
             .query_filtered::<&mut Window, With<PrimaryWindow>>()
             .single_mut(world)
             .unwrap()
-            .resolution =
-            bevy::window::WindowResolution::new(1600, 900).with_scale_factor_override(scale);
+            .resolution = bevy::window::WindowResolution::new(physical.0, physical.1)
+            .with_scale_factor_override(scale);
         app.add_systems(Update, crate::skinned::apply);
         let entity = app
             .world_mut()

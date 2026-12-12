@@ -2,11 +2,11 @@
 //! the client's own words where the installation has none.
 use crate::chat::Said;
 use bevy::prelude::Resource;
-use eq_client_assets::strings::StringTable;
+use eq_client_assets::{db_strings::DbStrings, strings::StringTable};
 use std::path::Path;
 
 #[derive(Resource, Default)]
-pub(crate) struct Messages(StringTable);
+pub(crate) struct Messages(StringTable, DbStrings);
 
 impl Messages {
     /// The installed `client`'s table; missing or incompatible local files
@@ -19,13 +19,21 @@ impl Messages {
             directory
                 .and_then(|directory| StringTable::read(directory, client).ok())
                 .unwrap_or_default(),
+            directory
+                .and_then(|directory| DbStrings::read(directory, client).ok())
+                .unwrap_or_default(),
         )
     }
 
     /// A table from the text of a string file.
     #[cfg(test)]
     pub(crate) fn parse(text: &str) -> Self {
-        Self(StringTable::parse(text))
+        Self::parse_with_database(text, "")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parse_with_database(text: &str, database: &str) -> Self {
+        Self(StringTable::parse(text), DbStrings::parse(database))
     }
 
     /// A string that takes no arguments, in the installed client's words;
@@ -46,7 +54,9 @@ impl Messages {
     /// A string with these arguments in it, in the installed client's words;
     /// None where the installation lacks it.
     pub(crate) fn formatted(&self, id: u32, arguments: &[String]) -> Option<String> {
-        self.0.format(id, arguments)
+        self.0
+            .format_with_database(id, arguments, &self.1)
+            .map(|formatted| formatted.text)
     }
 
     /// A string with the server's arguments in it. Missing strings stay
@@ -59,7 +69,7 @@ impl Messages {
     /// client's words, or, where the installation lacks the string, this
     /// client's words naming it.
     pub(crate) fn said(&self, id: u32, arguments: &[String]) -> Said {
-        self.0.format(id, arguments).map_or_else(
+        self.formatted(id, arguments).map_or_else(
             || {
                 Said::own(if arguments.is_empty() {
                     format!("Server message {id}")
@@ -78,7 +88,7 @@ impl Messages {
             .iter()
             .map(|argument| argument.text.clone())
             .collect();
-        if let Some(formatted) = self.0.format_with_spans(id, &plain) {
+        if let Some(formatted) = self.0.format_with_database(id, &plain, &self.1) {
             let mut words = RichText::from(formatted.text);
             for span in formatted.arguments {
                 words.insert_links(&arguments[span.index], span.range.start);
@@ -107,8 +117,7 @@ impl Messages {
     /// The installed client's words for a string with what it names, or
     /// the fallback, in this client's words, where the installation lacks it.
     pub(crate) fn said_or(&self, id: u32, arguments: &[String], fallback: &str) -> Said {
-        self.0
-            .format(id, arguments)
+        self.formatted(id, arguments)
             .map_or_else(|| Said::own(fallback), Said::official)
     }
 
@@ -142,8 +151,7 @@ impl Messages {
     /// The official words for a string with what it names, or the fallback
     /// when the installation lacks the string.
     pub(crate) fn official(&self, id: u32, arguments: &[String], fallback: &str) -> String {
-        self.0
-            .format(id, arguments)
+        self.formatted(id, arguments)
             .unwrap_or_else(|| fallback.to_owned())
     }
 
@@ -158,6 +166,28 @@ impl Messages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires EQ_PROBE_INSTALL with Titanium string and database files"]
+    fn installed_aa_purchase_templates_resolve_the_same_database_titles_as_rows() {
+        use eq_client_assets::ui::InstalledClient;
+        let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+        let database = DbStrings::read(&directory, InstalledClient::Titanium).unwrap();
+        let table = StringTable::read(&directory, InstalledClient::Titanium).unwrap();
+        let messages = Messages::load(Some(&directory), InstalledClient::Titanium);
+        for (id, args) in [
+            (410, vec!["12", "1", "point"]),
+            (411, vec!["2", "2", "1", "point"]),
+        ] {
+            let mut raw = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            let title = database.aa_title(raw[0].parse().unwrap()).unwrap();
+            let result =
+                messages.linked(id, &raw.iter().cloned().map(Into::into).collect::<Vec<_>>());
+            raw[0] = title.to_owned();
+            assert_eq!(result, Said::official(table.format(id, &raw).unwrap()));
+            assert!(result.words.text.contains(title));
+        }
+    }
 
     #[test]
     fn a_notice_says_what_the_table_calls_said() {

@@ -1533,3 +1533,23 @@ fn sacrifice_answer_requires_exact_identity_and_a_deliberate_yes_or_no() {
         assert!(parse(text, Path::new(".")).is_err(), "{text}");
     }
 }
+
+#[test]
+fn preview_wheel_is_a_separate_bounded_target_from_world_wheel() {
+    assert_eq!(
+        parse(
+            "wheel(\"preview\", -2.5)\nwheel(\"world\", 1)",
+            Path::new(".")
+        )
+        .unwrap(),
+        [Step::PreviewWheel(-2.5), Step::WorldWheel(1.0)]
+    );
+    for source in [
+        "wheel(\"preview\", 65)",
+        "wheel(\"preview\", -65)",
+        "wheel(\"preview\", \"NaN\")",
+        "wheel(\"preview\")",
+    ] {
+        assert!(parse(source, Path::new(".")).is_err(), "{source}");
+    }
+}

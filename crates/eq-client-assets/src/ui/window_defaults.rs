@@ -43,6 +43,7 @@ impl WindowDefaults {
     /// size. Exact resolution keys win; missing axes use the 640x480 position
     /// (or authored position), retaining its left/right/centre relationship.
     /// A window without position defaults leaves the caller's arrangement intact.
+    /// `screen` and the authored rectangle must use the same coordinate units.
     #[must_use]
     #[allow(clippy::cast_precision_loss)] // UI positions and viewport dimensions.
     pub fn position(&self, window: &str, screen: (u32, u32), authored: Area) -> Option<(f32, f32)> {

@@ -9,6 +9,7 @@ pub use eq_network_game::alternate_advancement::{
     MacTimer, Points, Progress, Rank, Refusal, Selection, Timer, Update,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 /// Stable received ability identity. A missing sequence does not merge
 /// unrelated definitions merely because their labels happen to match.
@@ -32,6 +33,16 @@ pub struct AbilityRow<'a> {
     pub next: Option<&'a Rank>,
 }
 
+/// Cached identities, resolved against the same catalog when borrowed. Keeping
+/// IDs here avoids self references while allowing several UI queries to share
+/// the grouping work. Eligibility is deliberately evaluated from live facts.
+struct CatalogRow {
+    ability: Ability,
+    shown: u32,
+    current: Option<u32>,
+    next: Option<u32>,
+}
+
 /// Local retention bound; exceeding it withdraws definitions, never supplies zeros.
 const MAX_DEFINITIONS: usize = 4096;
 /// The most reuse timers kept, by timer id; a new one past it is dropped.
@@ -43,6 +54,7 @@ pub struct State {
     selections: Option<Vec<Selection>>,
     definitions: BTreeMap<u32, Rank>,
     catalog_revision: u64,
+    rows: OnceLock<Vec<CatalogRow>>,
     points: Option<Points>,
     progress: Option<Progress>,
     /// The latest unspent points, from the profile's points or the latest
@@ -67,6 +79,7 @@ impl State {
                 | Update::Unknown
         ) {
             self.catalog_revision = self.catalog_revision.wrapping_add(1);
+            self.rows.take();
         }
         match update {
             Update::Unknown => {
@@ -251,8 +264,26 @@ impl State {
 
     /// One row per native ability sequence, with training aimed at its next
     /// rank. Missing or branching chains do not invent a purchase target.
-    #[must_use]
-    pub fn ability_rows(&self) -> Vec<AbilityRow<'_>> {
+    ///
+    /// Like [`Self::owned`], this assumes the server offers the current and
+    /// next rank, rather than every historical and future rank. A follower
+    /// proves its predecessor owned only in that sparse catalog; receiving a
+    /// full catalog would require a distinct ownership source before using it.
+    /// Grouping is cached for this catalog revision. Points, character and
+    /// expansion eligibility remain live checks, not cached row properties.
+    pub fn ability_rows(&self) -> impl ExactSizeIterator<Item = AbilityRow<'_>> {
+        self.rows
+            .get_or_init(|| self.build_ability_rows())
+            .iter()
+            .map(|row| AbilityRow {
+                ability: row.ability,
+                shown: &self.definitions[&row.shown],
+                current: row.current.map(|id| &self.definitions[&id]),
+                next: row.next.map(|id| &self.definitions[&id]),
+            })
+    }
+
+    fn build_ability_rows(&self) -> Vec<CatalogRow> {
         let mut owned: BTreeSet<u32> = self
             .definitions
             .values()
@@ -292,11 +323,11 @@ impl State {
                 let shown = current
                     .or(next)
                     .or_else(|| ranks.iter().copied().max_by_key(|rank| rank.rank))?;
-                Some(AbilityRow {
+                Some(CatalogRow {
                     ability,
-                    shown,
-                    current,
-                    next,
+                    shown: shown.id,
+                    current: current.map(|rank| rank.id),
+                    next: next.map(|rank| rank.id),
                 })
             })
             .collect()
@@ -632,18 +663,84 @@ mod tests {
             offered.max_level = 15;
             offer(&mut state, offered);
         }
-        let rows = state.ability_rows();
+        let rows = state.ability_rows().collect::<Vec<_>>();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].ability, Ability::Sequence(100));
         assert_eq!(rows[0].current.map(|rank| rank.rank), Some(2));
         assert_eq!(rows[0].next.map(|rank| rank.id), Some(13));
         state.apply(&Update::Definition { id: 13, rank: None });
         selected(&mut state, &[12]);
-        assert!(state.ability_rows()[0].next.is_none());
+        assert!(state.ability_rows().next().unwrap().next.is_none());
         assert_eq!(
-            state.ability_rows()[0].current.map(|rank| rank.rank),
+            state
+                .ability_rows()
+                .next()
+                .unwrap()
+                .current
+                .map(|rank| rank.rank),
             Some(2)
         );
+    }
+
+    #[test]
+    fn ability_catalog_cache_invalidates_on_ownership_and_definitions_not_live_points() {
+        let mut state = State::default();
+        selected(&mut state, &[]);
+        offer(&mut state, rank(10, 0));
+        let next = |state: &State| {
+            state
+                .ability_rows()
+                .next()
+                .and_then(|row| row.next)
+                .map(|r| r.id)
+        };
+        assert_eq!(next(&state), Some(10));
+        assert!(state.rows.get().is_some());
+        let mut replacement = rank(10, 0);
+        replacement.sequence = 200;
+        offer(&mut state, replacement);
+        assert!(state.rows.get().is_none());
+        assert_eq!(
+            state.ability_rows().next().unwrap().ability,
+            Ability::Sequence(200)
+        );
+        state.apply(&Update::Points(Some(Points {
+            aapoints: 0,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        })));
+        let revision = state.catalog_revision();
+        assert!(!state.can_train(state.definition(10).unwrap()));
+        assert!(state.rows.get().is_some());
+        state.apply(&Update::Points(Some(Points {
+            aapoints: 1,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        })));
+        assert_eq!(state.catalog_revision(), revision);
+        assert!(state.can_train(state.definition(10).unwrap()));
+        assert!(state.rows.get().is_some());
+        let offered = state.definition(10).unwrap();
+        assert!(state.can_train_for(offered, Some(1), 51, None));
+        assert!(!state.can_train_for(offered, Some(2), 51, None));
+        assert!(!state.can_train_for(offered, Some(1), 50, None));
+        assert!(state.rows.get().is_some());
+
+        selected(&mut state, &[10]);
+        assert!(state.rows.get().is_none());
+        assert_eq!(next(&state), None);
+        assert_eq!(state.ability_rows().next().unwrap().current.unwrap().id, 10);
+        state.apply(&Update::Definition { id: 10, rank: None });
+        assert!(state.rows.get().is_none());
+        assert_eq!(state.ability_rows().len(), 0);
+        offer(&mut state, rank(20, 0));
+        assert_eq!(next(&state), Some(20));
+        state.apply(&Update::DefinitionsUnknown);
+        assert_eq!(state.ability_rows().len(), 0);
+        offer(&mut state, rank(30, 0));
+        assert_eq!(next(&state), Some(30));
+        state.apply(&Update::Unknown);
+        assert_eq!(state.ability_rows().len(), 0);
     }
 
     #[test]
@@ -660,7 +757,7 @@ mod tests {
             offer(&mut state, offered);
         }
         assert_eq!(state.ability_rows().len(), 2);
-        assert!(state.ability_rows().iter().all(|row| row.next.is_some()));
+        assert!(state.ability_rows().all(|row| row.next.is_some()));
         let mut first = rank(30, -1);
         first.sequence = 100;
         offer(&mut state, first);
@@ -670,15 +767,14 @@ mod tests {
             next.rank = 2;
             offer(&mut state, next);
         }
-        let rows = state.ability_rows();
-        let row = rows
-            .iter()
+        let row = state
+            .ability_rows()
             .find(|row| row.ability == Ability::Sequence(100))
             .unwrap();
         assert_eq!(row.current.map(|rank| rank.id), Some(30));
         assert!(row.next.is_none());
         state.apply(&Update::Selections(None));
-        assert!(state.ability_rows().iter().all(|row| row.next.is_none()));
+        assert!(state.ability_rows().all(|row| row.next.is_none()));
     }
 
     #[test]

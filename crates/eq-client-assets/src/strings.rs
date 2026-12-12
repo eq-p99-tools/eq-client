@@ -97,8 +97,9 @@ impl StringTable {
 
     /// A string with the server's arguments in its `%1` to `%9`
     /// placeholders, or nothing if the table lacks it. `%T1` names another
-    /// string, formatted with the same arguments; `%B1(...)` is a bold
-    /// argument. Placeholders without an argument stay as written.
+    /// string, formatted with the same arguments. Database placeholders
+    /// `%B1(type)` retain the argument unless [`Self::format_with_database`]
+    /// supplies its installed database strings. Missing arguments stay written.
     #[must_use]
     pub fn format(&self, id: u32, arguments: &[String]) -> Option<String> {
         self.format_with_spans(id, arguments)
@@ -109,10 +110,30 @@ impl StringTable {
     /// arguments. Literal template text does not receive an argument span.
     #[must_use]
     pub fn format_with_spans(&self, id: u32, arguments: &[String]) -> Option<FormattedString> {
-        self.format_nested(id, arguments, 0)
+        self.format_nested(id, arguments, 0, None)
     }
 
-    fn format_nested(&self, id: u32, arguments: &[String], depth: u8) -> Option<FormattedString> {
+    /// Formats with installed database lookups for `%B1(type)` through
+    /// `%B9(type)`. The argument is a string ID of the explicit type, not an AA
+    /// rank ID. Unknown IDs or types and nonnumeric arguments remain readable.
+    /// Resolved database text is literal and carries no argument item links.
+    #[must_use]
+    pub fn format_with_database(
+        &self,
+        id: u32,
+        arguments: &[String],
+        database: &crate::db_strings::DbStrings,
+    ) -> Option<FormattedString> {
+        self.format_nested(id, arguments, 0, Some(database))
+    }
+
+    fn format_nested(
+        &self,
+        id: u32,
+        arguments: &[String],
+        depth: u8,
+        database: Option<&crate::db_strings::DbStrings>,
+    ) -> Option<FormattedString> {
         let template = self.0.get(&id)?;
         let mut text = String::with_capacity(template.len());
         let mut spans = Vec::new();
@@ -135,11 +156,13 @@ impl StringTable {
                 continue;
             };
             let mut consumed = marker + 1;
+            let mut database_kind = after.starts_with('B').then_some(0);
             if marker == 1
                 && after.as_bytes().first() == Some(&b'B')
                 && digits[1..].starts_with('(')
                 && let Some(close) = digits[1..].find(')')
             {
+                database_kind = digits[2..=close].parse::<u32>().ok();
                 consumed += close + 1;
             }
             let nested = |argument: &String| {
@@ -147,13 +170,17 @@ impl StringTable {
                     .parse::<u32>()
                     .ok()
                     .filter(|_| depth < 2)
-                    .and_then(|nested| self.format_nested(nested, arguments, depth + 1))
+                    .and_then(|nested| self.format_nested(nested, arguments, depth + 1, database))
             };
             let index = usize::try_from(index - 1).unwrap_or(usize::MAX);
             match arguments.get(index) {
                 Some(argument) => {
                     let start = text.len();
-                    if let Some(formatted) =
+                    if let Some(resolved) = database_kind
+                        .and_then(|kind| database?.text(kind, argument.parse::<u32>().ok()?))
+                    {
+                        text.push_str(resolved);
+                    } else if let Some(formatted) =
                         after.starts_with('T').then(|| nested(argument)).flatten()
                     {
                         text.push_str(&formatted.text);
@@ -184,6 +211,39 @@ impl StringTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_markers_resolve_the_explicit_type_and_keep_unknown_arguments() {
+        let table = StringTable::parse("EQST0002\n0 0\n1 %B1(1) / %B1(4) / %1 / %T2\n2 %B1(1)!\n");
+        let database =
+            crate::db_strings::DbStrings::parse("37^1^Synthetic title\n37^4^Literal %2\n");
+        let args = ["37", "2"].map(str::to_owned);
+        let formatted = table.format_with_database(1, &args, &database).unwrap();
+        assert_eq!(
+            formatted.text,
+            "Synthetic title / Literal %2 / 37 / Synthetic title!"
+        );
+        assert_eq!(formatted.arguments.len(), 1);
+        assert_eq!(formatted.arguments[0].index, 0);
+        assert_eq!(&formatted.text[formatted.arguments[0].range.clone()], "37");
+        for argument in ["unknown", "999", "-1"] {
+            assert_eq!(
+                table
+                    .format_with_database(2, &[argument.into()], &database)
+                    .unwrap()
+                    .text,
+                format!("{argument}!")
+            );
+        }
+        let table = StringTable::parse("EQST0002\n0 0\n1 %B1(9) / %B1(bad) / %B9(1)\n");
+        assert_eq!(
+            table
+                .format_with_database(1, &["37".into()], &database)
+                .unwrap()
+                .text,
+            "37 / 37 / %B9(1)"
+        );
+    }
 
     #[test]
     fn each_generation_reads_its_own_string_file() {

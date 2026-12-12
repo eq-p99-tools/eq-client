@@ -2839,6 +2839,60 @@ fn received_chat_app() -> (App, std::sync::mpsc::Sender<eq_client_core::WorldUpd
 }
 
 #[test]
+fn repeated_default_consider_key_responses_reach_history_and_render_as_distinct_lines() {
+    use crate::real_clock::TestNow;
+    use std::time::{Duration, Instant};
+    let (mut app, _tx) = received_chat_app();
+    app.insert_resource(crate::hud::messages::Messages::parse(
+        "EQST0002\n0 0\n13063 synthetic command prompt\n12240 synthetic received prompt\n",
+    ))
+    .init_resource::<crate::combat::CombatState>()
+    .init_resource::<crate::options::OptionsState>()
+    .add_systems(
+        Update,
+        (
+            follow_options.before(crate::combat::input),
+            crate::combat::input.after(input).before(refresh),
+        ),
+    );
+    app.world_mut()
+        .resource_mut::<crate::online::OnlineState>()
+        .select_target(None);
+    let start = Instant::now();
+    for seconds in [0, 2, 4] {
+        app.insert_resource(TestNow(start + Duration::from_secs(seconds)));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.update(); // A held key must not append another line.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyC);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+    }
+    assert_eq!(shown(&mut app), vec!["synthetic command prompt"; 3]);
+    let lines = app
+        .world()
+        .resource::<ChatState>()
+        .history
+        .lines(ChatTab::System);
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines
+            .iter()
+            .all(|(_, line)| line.source == Source::Official)
+    );
+    assert!(lines.windows(2).all(|pair| pair[0].0 != pair[1].0));
+}
+
+#[test]
 fn the_servers_answer_to_a_cast_short_of_mana_prints_as_it_comes_and_ends_the_hold() {
     use eq_client_core::{SpellUpdate, WorldEvent, WorldUpdate};
     // No cast is held back for mana here (read R49-34 g): the server
@@ -3079,6 +3133,50 @@ fn received_pet_responses_render_installed_nested_text_without_requiring_a_curre
     }
     app.update();
     assert_eq!(shown(&mut app), expected, "received replies do not replay");
+}
+
+#[test]
+fn received_aa_purchase_names_use_database_ids_without_a_catalog_or_local_purchase() {
+    use eq_client_core::WorldUpdate;
+    let (mut app, tx) = received_chat_app();
+    app.insert_resource(crate::hud::messages::Messages::parse_with_database(
+        "EQST0002\n0 0\n410 gained %B1(1), cost %2 %T3\n411 improved %B1(1) rank %2, cost %3 %T4\n900 points\n",
+        "12^1^Synthetic ability\n2^1^Another ability\n12^4^Not the title",
+    ));
+    for (string_id, arguments) in [
+        (410, vec!["12", "1", "900"]),
+        (411, vec!["2", "2", "1", "900"]),
+        (410, vec!["999", "1", "900"]),
+    ] {
+        tx.send(WorldUpdate::ServerMessage {
+            string_id,
+            arguments: arguments.into_iter().map(Into::into).collect(),
+            message_type: Some(15),
+        })
+        .unwrap();
+    }
+    app.update();
+    let expected = [
+        "gained Synthetic ability, cost 1 points",
+        "improved Another ability rank 2, cost 1 points",
+        "gained 999, cost 1 points",
+    ];
+    assert_eq!(shown(&mut app), expected);
+    let history = &app.world().resource::<ChatState>().history;
+    assert!(
+        history
+            .lines(ChatTab::System)
+            .iter()
+            .all(|(_, line)| line.source == Source::Official
+                && line.message_type == Some(15)
+                && line.sender.is_none())
+    );
+    app.update();
+    assert_eq!(
+        shown(&mut app),
+        expected,
+        "received purchase text does not replay"
+    );
 }
 
 #[test]

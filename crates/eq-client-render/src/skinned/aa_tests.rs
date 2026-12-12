@@ -169,6 +169,304 @@ fn offered() -> AaUpdate {
     }
 }
 
+fn train_appearance(app: &mut App, disabled: bool) {
+    let train = one::<purchases::BuyButton>(app);
+    assert_eq!(app.world().get::<Greyed>(train).is_some(), disabled);
+    let caption = one::<purchases::aa_skin::TrainCaption>(app);
+    let authored = app
+        .world()
+        .get::<purchases::aa_skin::TrainCaption>(caption)
+        .unwrap()
+        .0;
+    assert_eq!(
+        app.world().get::<TextColor>(caption).unwrap().0,
+        if disabled { theme::INK_DIM } else { authored }
+    );
+    // Genuine installed artwork must follow the same state, independently of its caption.
+    if let Some(image) = app.world().get::<ImageNode>(train) {
+        let look = &app.world().get::<SkinButton>(train).unwrap().0;
+        let piece = if disabled {
+            look.disabled.as_ref()
+        } else if *app.world().get::<Interaction>(train).unwrap() == Interaction::Hovered {
+            look.flyby.as_ref().or(look.normal.as_ref())
+        } else {
+            look.normal.as_ref()
+        }
+        .unwrap();
+        assert_eq!(
+            image.rect,
+            Some(Rect::new(
+                to_f32(piece.x),
+                to_f32(piece.y),
+                to_f32(piece.x + piece.width),
+                to_f32(piece.y + piece.height)
+            ))
+        );
+    }
+}
+
+fn exercise_train_appearance(mut app: App, receiver: &mpsc::Receiver<ClientCommand>) {
+    app.add_systems(Update, buttons.after(purchases::aa_skin::fill));
+    app.update();
+    train_appearance(&mut app, true);
+    receive(
+        &mut app,
+        vec![offered(), AaUpdate::Selections(Some(Vec::new()))],
+    );
+    app.update();
+    let row = one::<purchases::Row>(&mut app);
+    click(&mut app, row);
+    train_appearance(&mut app, true); // Unknown points.
+    for (points, disabled) in [(0, true), (1, true), (2, false), (1, true), (2, false)] {
+        receive(
+            &mut app,
+            vec![AaUpdate::Points(Some(Points {
+                aapoints: points,
+                aapoints_spent: 0,
+                exp_aa: 0,
+            }))],
+        );
+        app.update();
+        train_appearance(&mut app, disabled);
+    }
+    let train = one::<purchases::BuyButton>(&mut app);
+    click(&mut app, train);
+    train_appearance(&mut app, true); // Confirmation owns the action.
+    app.world_mut().resource_mut::<Asked>().give(false);
+    app.update();
+    assert_eq!(
+        *app.world().get::<Interaction>(train).unwrap(),
+        Interaction::Hovered
+    );
+    train_appearance(&mut app, false);
+    *app.world_mut().get_mut::<Interaction>(train).unwrap() = Interaction::None;
+    app.update();
+    train_appearance(&mut app, false); // Leaving the button restores Normal art.
+    receive(
+        &mut app,
+        vec![AaUpdate::Selections(Some(vec![
+            eq_client_core::alternate_advancement::Selection { id: 11, value: 1 },
+        ]))],
+    );
+    app.update();
+    train_appearance(&mut app, true);
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn aa_train_caption_tracks_eligibility_and_confirmation_without_artwork() {
+    let (app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    exercise_train_appearance(app, &receiver);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
+fn aa_train_caption_and_disabled_art_follow_eligibility_in_both_installed_skins() {
+    let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    for skin in ["default", "velious"] {
+        let (mut app, receiver) = fixture(
+            GameDialect::Titanium,
+            vec![Capability::AlternateAdvancement],
+        );
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = skin.into();
+        exercise_train_appearance(app, &receiver);
+    }
+}
+
+fn class_catalog() -> Vec<AaUpdate> {
+    let AaUpdate::Definition {
+        rank: Some(mut current),
+        ..
+    } = offered()
+    else {
+        unreachable!()
+    };
+    current.kind = 3;
+    let mut next = current.clone();
+    next.id = 12;
+    next.rank = 2;
+    next.last_id = 11;
+    next.required_level = 2;
+    let mut prerequisite = current.clone();
+    prerequisite.id = 50;
+    prerequisite.sequence = 50;
+    prerequisite.kind = 2;
+    prerequisite.title_sid = 50;
+    prerequisite.cost2 = 12;
+    vec![current, next, prerequisite]
+        .into_iter()
+        .map(|rank| AaUpdate::Definition {
+            id: rank.id,
+            rank: Some(rank),
+        })
+        .chain([AaUpdate::Selections(Some(vec![
+            eq_client_core::alternate_advancement::Selection { id: 11, value: 1 },
+            eq_client_core::alternate_advancement::Selection { id: 50, value: 1 },
+        ]))])
+        .collect()
+}
+
+fn class_row(app: &mut App) -> Entity {
+    let mut entity = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, text)| text.0 == "Ability title")
+        .unwrap()
+        .0;
+    while app.world().get::<purchases::Row>(entity).is_none() {
+        entity = app.world().get::<ChildOf>(entity).unwrap().parent();
+    }
+    entity
+}
+
+fn class_row_ink(app: &mut App, eligible: bool) {
+    let row = class_row(app);
+    let mut count = 0;
+    for (entity, ink) in app
+        .world_mut()
+        .query::<(Entity, &TextColor)>()
+        .iter(app.world())
+    {
+        let mut parent = entity;
+        while let Some(relationship) = app.world().get::<ChildOf>(parent) {
+            parent = relationship.parent();
+            if parent == row {
+                assert_eq!(
+                    ink.0,
+                    if eligible {
+                        Color::WHITE
+                    } else {
+                        Color::srgb_u8(192, 192, 192)
+                    }
+                );
+                count += 1;
+                break;
+            }
+        }
+    }
+    assert_eq!(count, 3, "title, rank and price use the same eligibility");
+}
+
+fn exercise_class_row_eligibility(mut app: App) {
+    app.add_systems(Update, buttons.after(purchases::aa_skin::fill));
+    receive(&mut app, class_catalog());
+    app.update();
+    let class_tab = app
+        .world_mut()
+        .query_filtered::<(Entity, &SkinTab), With<Button>>()
+        .iter(app.world())
+        .find(|(_, tab)| tab.window == AA && tab.index == 2)
+        .map(|(entity, _)| entity);
+    if let Some(class_tab) = class_tab {
+        click(&mut app, class_tab);
+    }
+    class_row_ink(&mut app, false);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Level {
+            current: 2,
+            previous: 1,
+            experience: 0,
+        }],
+    );
+    for (points, eligible) in [(1, false), (2, true), (0, false), (2, true)] {
+        receive(
+            &mut app,
+            vec![AaUpdate::Points(Some(Points {
+                aapoints: points,
+                aapoints_spent: 12,
+                exp_aa: 0,
+            }))],
+        );
+        app.update();
+        class_row_ink(&mut app, eligible);
+    }
+    let selected = class_row(&mut app);
+    click(&mut app, selected);
+    train_appearance(&mut app, false);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Level {
+            current: 1,
+            previous: 2,
+            experience: 0,
+        }],
+    );
+    app.update();
+    class_row_ink(&mut app, false);
+    train_appearance(&mut app, true);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Level {
+            current: 2,
+            previous: 1,
+            experience: 0,
+        }],
+    );
+    app.update();
+    class_row_ink(&mut app, true);
+    train_appearance(&mut app, false);
+    receive(
+        &mut app,
+        vec![AaUpdate::Selections(Some(vec![
+            eq_client_core::alternate_advancement::Selection { id: 12, value: 2 },
+            eq_client_core::alternate_advancement::Selection { id: 50, value: 1 },
+        ]))],
+    );
+    app.update();
+    class_row_ink(&mut app, false); // Owned with no next offered rank.
+    train_appearance(&mut app, true);
+}
+
+#[test]
+fn aa_class_row_colors_refresh_with_points_level_and_ownership_in_authored_columns() {
+    let (mut app, _) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    let key = (
+        (
+            std::path::PathBuf::from("synthetic-aa-skins"),
+            "custom".to_owned(),
+        ),
+        "AAWindow",
+    );
+    app.world_mut()
+        .resource_mut::<Screens>()
+        .screens
+        .insert(key, Some(screen(&XML.replace("List1", "List3"))));
+    exercise_class_row_eligibility(app);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
+fn aa_class_row_colors_follow_eligibility_in_both_installed_skins() {
+    let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    for skin in ["default", "velious"] {
+        let (mut app, _) = fixture(
+            GameDialect::Titanium,
+            vec![Capability::AlternateAdvancement],
+        );
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = skin.into();
+        exercise_class_row_eligibility(app);
+    }
+}
+
 #[test]
 fn aa_skin_uses_authored_geometry_received_values_and_the_existing_train_confirmation() {
     let (mut app, receiver) = fixture(

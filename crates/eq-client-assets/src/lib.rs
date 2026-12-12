@@ -1279,7 +1279,7 @@ fn stage_mesh(
                 material.name().map(str::to_ascii_uppercase),
             )
         };
-        let positions = primitive
+        let positions: Vec<_> = primitive
             .positions()
             .into_iter()
             .map(|position| {
@@ -1290,16 +1290,28 @@ fn stage_mesh(
                 ]
             })
             .collect();
+        // Attribute rows belong to this mesh's vertices, including before posing
+        // and material merging. Surplus rows must not shift the next primitive;
+        // absent rows retain no authored normal or texture displacement.
+        let mut normals = primitive.normals();
+        normals.resize(positions.len(), [0.0; 3]);
+        let mut texture_coordinates = primitive.texture_coordinates();
+        texture_coordinates.resize(positions.len(), [0.0; 2]);
+        let light = if light.len() == positions.len() {
+            light.to_vec()
+        } else {
+            Vec::new()
+        };
         primitives.push(StagedPrimitive {
             positions,
-            normals: primitive.normals(),
-            texture_coordinates: primitive.texture_coordinates(),
+            normals,
+            texture_coordinates,
             indices: primitive.indices(),
             material_mode,
             texture,
             material: name,
             material_reference,
-            light: light.to_vec(),
+            light,
         });
     }
     Ok(primitives)
@@ -1563,3 +1575,6 @@ fn bmp_color_key(bytes: &[u8]) -> Option<[u8; 3]> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mesh_attribute_tests;
