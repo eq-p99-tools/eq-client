@@ -473,6 +473,7 @@ pub(super) fn schedule(app: &mut App) {
                     map::ensure_window,
                     skinned::place_own,
                     skinned::looks::load,
+                    skinned::looks::lock,
                     skinned::looks::dress,
                 )
                     .chain(),

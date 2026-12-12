@@ -6,6 +6,8 @@ use crate::theme::{self, Size};
 use bevy::{prelude::*, ui::FocusPolicy, window::PrimaryWindow};
 pub(crate) mod context;
 #[cfg(test)]
+mod defaults_tests;
+#[cfg(test)]
 mod dialog_tests;
 mod layout;
 pub(super) mod menu;
@@ -14,6 +16,8 @@ mod registry;
 mod resize;
 pub(crate) mod selector;
 mod show;
+#[cfg(test)]
+mod skin_tests;
 mod stack;
 mod store;
 pub(super) use layout::Layouts;

@@ -13,11 +13,16 @@ use std::{collections::BTreeMap, time::Duration};
 #[derive(Resource, Default)]
 pub(crate) struct Looks {
     looks: BTreeMap<WindowId, WindowLook>,
+    locks: BTreeMap<WindowId, bool>,
 }
 
 /// A skinned window's background, which its look tints and fades.
 #[derive(Component, Clone, Copy, Debug)]
 pub(crate) struct Backdrop(pub(crate) WindowId);
+
+/// A position lock installed here, rather than owned by another window feature.
+#[derive(Component)]
+pub(crate) struct InstalledLock;
 
 /// Reads the character's window looks again when the character or world
 /// changes, and only then.
@@ -35,6 +40,22 @@ pub(crate) fn load(
         .zip(settings.0.official_settings())
         .map(|((character, world), official)| official.window_looks(character, world))
         .unwrap_or_default();
+    let immovable = profile
+        .names()
+        .zip(settings.0.official_settings())
+        .map(|((character, world), official)| official.window_locks(character, world))
+        .unwrap_or_default();
+    looks.locks = WindowId::ALL
+        .into_iter()
+        .chain(WindowId::bags())
+        .filter_map(|id| {
+            let section = id.section()?;
+            immovable
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&section))
+                .map(|(_, locked)| (id, *locked))
+        })
+        .collect();
     looks.looks = WindowId::ALL
         .into_iter()
         .chain(WindowId::bags())
@@ -46,6 +67,40 @@ pub(crate) fn load(
             Some((id, look.clone()))
         })
         .collect();
+}
+
+/// Applies installed position locks to newly built frames as well as reloads.
+#[allow(clippy::needless_pass_by_value, clippy::type_complexity)] // Bevy system wrappers.
+pub(crate) fn lock(
+    mut commands: Commands,
+    looks: Res<Looks>,
+    frames: Query<
+        (
+            Entity,
+            &WindowId,
+            Has<InstalledLock>,
+            Has<crate::windows::PositionLocked>,
+        ),
+        With<crate::windows::Frame>,
+    >,
+) {
+    for (entity, id, ours, locked) in &frames {
+        // The map's lock is already managed by its own saved controls.
+        if *id == WindowId::Map {
+            continue;
+        }
+        if looks.locks.get(id) == Some(&true) {
+            if !locked {
+                commands
+                    .entity(entity)
+                    .insert((InstalledLock, crate::windows::PositionLocked));
+            }
+        } else if ours {
+            commands
+                .entity(entity)
+                .remove::<(InstalledLock, crate::windows::PositionLocked)>();
+        }
+    }
 }
 
 /// The opacity a look gives its window's background: its own while the
@@ -199,5 +254,140 @@ mod tests {
             ..look
         };
         assert_eq!(opacity(&still, away(9000)), 255);
+    }
+
+    #[test]
+    fn installed_locks_follow_new_frames_and_release_only_locks_they_own() {
+        let mut app = crate::testing::app();
+        app.add_systems(Update, lock);
+        app.world_mut()
+            .resource_mut::<Looks>()
+            .locks
+            .insert(WindowId::Loot, true);
+        let frame = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                crate::windows::Frame::default(),
+                WindowId::Loot,
+            ))
+            .id();
+        let other = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                crate::windows::Frame::default(),
+                WindowId::Inventory,
+                crate::windows::PositionLocked,
+            ))
+            .id();
+        app.update();
+        assert!(
+            app.world()
+                .get::<crate::windows::PositionLocked>(frame)
+                .is_some()
+        );
+        app.world_mut().resource_mut::<Looks>().locks.clear();
+        app.update();
+        assert!(
+            app.world()
+                .get::<crate::windows::PositionLocked>(frame)
+                .is_none()
+        );
+        assert!(
+            app.world()
+                .get::<crate::windows::PositionLocked>(other)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn saved_and_option_alpha_change_the_backdrop_without_dimming_content() {
+        for flat in [false, true] {
+            let mut app = crate::testing::app();
+            app.add_systems(Update, dress);
+            let look = WindowLook {
+                window: "LootWnd".into(),
+                alpha: 96,
+                fades: false,
+                flat,
+                tint: [17, 31, 49],
+                ..WindowLook::new("")
+            };
+            app.world_mut()
+                .resource_mut::<Looks>()
+                .looks
+                .insert(WindowId::Loot, look);
+            let backdrop = app
+                .world_mut()
+                .spawn((
+                    Node::default(),
+                    Backdrop(WindowId::Loot),
+                    ImageNode::default(),
+                ))
+                .id();
+            let content = app
+                .world_mut()
+                .spawn((Text::new("An item"), TextColor(Color::WHITE)))
+                .id();
+            app.world_mut().entity_mut(backdrop).add_child(content);
+            for (override_alpha, expected) in
+                [(None, 96), (Some(37), 37), (Some(0), 0), (Some(255), 255)]
+            {
+                app.world_mut()
+                    .resource_mut::<crate::options::OptionsState>()
+                    .options
+                    .window_alpha = override_alpha;
+                app.update();
+                let image = app.world().get::<ImageNode>(backdrop).unwrap();
+                let background = app.world().get::<BackgroundColor>(backdrop).unwrap();
+                if flat {
+                    assert_eq!(image.color, Color::NONE);
+                    assert_eq!(background.0, Color::srgba_u8(17, 31, 49, expected));
+                } else {
+                    assert_eq!(image.color, Color::srgba_u8(255, 255, 255, expected));
+                    assert_eq!(background.0, Color::NONE);
+                }
+                assert_eq!(
+                    app.world().get::<TextColor>(content).unwrap().0,
+                    Color::WHITE
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn option_fade_uses_the_same_delay_and_duration_as_the_saved_background() {
+        let mut app = crate::testing::app();
+        app.add_systems(Update, dress);
+        app.world_mut()
+            .resource_mut::<Looks>()
+            .looks
+            .insert(WindowId::Loot, look(255, 55));
+        {
+            let mut options = app
+                .world_mut()
+                .resource_mut::<crate::options::OptionsState>();
+            options.options.fade_delay_ms = Some(100);
+            options.options.fade_duration_ms = Some(200);
+            options.options.window_alpha = Some(200);
+            options.options.fade_to_alpha = Some(40);
+        }
+        let backdrop = app
+            .world_mut()
+            .spawn((Node::default(), Backdrop(WindowId::Loot)))
+            .id();
+        // No pointer over this frame: the first update starts the away clock.
+        app.update();
+        for (advance, expected) in [(99, 200), (1, 200), (100, 120), (100, 40), (1000, 40)] {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_millis(advance));
+            app.update();
+            assert_eq!(
+                app.world().get::<BackgroundColor>(backdrop).unwrap().0,
+                Color::srgba_u8(0, 0, 0, expected)
+            );
+        }
     }
 }

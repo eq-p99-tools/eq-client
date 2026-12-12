@@ -93,7 +93,7 @@ pub(crate) fn constrain(
 #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
 pub(crate) fn remember(
     keys: Query<(&LayoutKey, &DragHandle)>,
-    mut frames: Query<(&mut Node, &mut Frame)>,
+    mut frames: Query<(&mut Node, &mut Frame, Has<crate::skinned::Drawn>)>,
     children: Query<&Children>,
     titles: Query<(), With<TitleBar>>,
     mut body: Query<&mut Node, Without<Frame>>,
@@ -101,7 +101,7 @@ pub(crate) fn remember(
     mut layouts: ResMut<Layouts>,
 ) {
     for (key, handle) in &keys {
-        let Ok((mut node, mut frame)) = frames.get_mut(handle.0) else {
+        let Ok((mut node, mut frame, skinned)) = frames.get_mut(handle.0) else {
             continue;
         };
         if let Some(saved) = layouts
@@ -109,9 +109,14 @@ pub(crate) fn remember(
             .get(&key.0)
             .filter(|saved| saved.entity != handle.0)
         {
-            [node.left, node.top, node.right, node.bottom] = saved.edges;
-            node.margin = saved.margin;
-            node.position_type = saved.position_type;
+            // An unplaced fallback snapshot has no authority over a newly
+            // loaded skin's location. Explicit choices still win, and windows
+            // retaining fallback chrome keep their in-memory continuity.
+            if saved.placed || !skinned {
+                [node.left, node.top, node.right, node.bottom] = saved.edges;
+                node.margin = saved.margin;
+                node.position_type = saved.position_type;
+            }
             frame.placed |= saved.placed;
             frame.size = saved.size.filter(|size| size.valid());
             if let Some(size) = frame.preferred_size() {
