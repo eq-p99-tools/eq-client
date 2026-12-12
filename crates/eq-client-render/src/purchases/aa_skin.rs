@@ -177,16 +177,11 @@ fn draw_ranks(
             .map(|rank| rank.rank)
             .or_else(|| ability.next.filter(|rank| rank.last_id <= 0).map(|_| 0));
         let level = current.map_or_else(|| "—".into(), |n| n.to_string());
-        let tone = if ability.current.is_some() {
-            Tone::Owned
-        } else if ability
-            .next
-            .is_some_and(|rank| super::aa_trainable(world, rank))
-        {
-            Tone::Buyable
-        } else {
-            Tone::Unavailable
-        };
+        let tone = Tone::Advancement(
+            ability
+                .next
+                .is_some_and(|rank| super::aa_trainable(world, rank)),
+        );
         row(
             commands,
             entity,

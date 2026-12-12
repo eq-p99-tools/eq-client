@@ -124,13 +124,14 @@ enum RowId {
     Leadership(u8),
 }
 
-/// How a row's words are coloured, after the official Leadership window's
-/// rows: owned ranks gold, buyable white, anything else grey.
+/// Leadership distinguishes owned ranks. AA uses eligibility for every cell,
+/// including an owned ability whose next rank cannot currently be trained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Owned,
     Buyable,
     Unavailable,
+    Advancement(bool),
 }
 
 impl Tone {
@@ -139,6 +140,8 @@ impl Tone {
             Self::Owned => theme::INK_WARM,
             Self::Buyable => theme::INK_BRIGHT,
             Self::Unavailable => theme::INK_DIM,
+            Self::Advancement(true) => Color::WHITE,
+            Self::Advancement(false) => Color::srgb_u8(192, 192, 192),
         }
     }
 }
@@ -743,13 +746,7 @@ fn display(
                             titles.aa(row.shown),
                             row.shown.max_level
                         ),
-                        tone: if row.current.is_some() {
-                            Tone::Owned
-                        } else if next.is_some() {
-                            Tone::Buyable
-                        } else {
-                            Tone::Unavailable
-                        },
+                        tone: Tone::Advancement(next.is_some()),
                     }
                 })
                 .collect();
