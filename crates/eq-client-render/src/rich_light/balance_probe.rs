@@ -133,4 +133,20 @@ fn offscreen_materials_match_ldr_grading_at_noon_dusk_and_night() {
                 "glow must not introduce a color cast: {glowing:?} vs {hdr_rich:?}");
         }
     }
+    verify_tone_pass(&mut app, camera, &image);
+}
+
+/// The engine still owns temperature/tint when a real HDR tone pass is active.
+fn verify_tone_pass(app: &mut App, camera: Entity, image: &Handle<Image>) {
+    app.world_mut().entity_mut(camera).remove::<Bloom>()
+        .insert((Hdr, Tonemapping::ReinhardLuminance, ColorGrading::default()));
+    let neutral = pixel(app, image);
+    let mut cold = ColorGrading::default();
+    cold.global.temperature = -0.12;
+    app.world_mut().entity_mut(camera).insert(cold);
+    let balanced = pixel(app, image);
+    println!("HDR tone pass neutral={neutral:?} cold={balanced:?}");
+    assert!(neutral[..3].iter().zip(&balanced[..3])
+        .any(|(before, after)| before.abs_diff(*after) > 2),
+        "the ordinary engine tone pass must retain its white balance");
 }

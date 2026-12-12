@@ -30,7 +30,7 @@ fn curve_free_hdr_matches_the_ldr_material_grading_feature_subset() {
     }
 }
 
-pub(super) fn daylight_grade(minute: u16) -> ColorGrading {
+fn daylight_grade(minute: u16) -> ColorGrading {
     let sky = ZoneSky {
         sky: 1,
         time_type: 1,

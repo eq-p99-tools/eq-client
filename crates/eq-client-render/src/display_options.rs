@@ -217,7 +217,7 @@ mod tests {
                 exponent: 0.5,
                 exposure: 0.25,
                 saturation: 0.6,
-                    }
+            }
         );
     }
 
