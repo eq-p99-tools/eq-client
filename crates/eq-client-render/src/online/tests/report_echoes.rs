@@ -85,7 +85,10 @@ fn a_received_new_admission_clears_old_report_attribution_and_ticket_actions() {
     app.world_mut()
         .resource_mut::<ChatState>()
         .petition_window
-        .push(crate::help::PetitionAction::View);
+        .extend([
+            crate::help::PetitionAction::View,
+            crate::help::PetitionAction::PetitionEntry,
+        ]);
     sender.send(held_entry(2)).unwrap();
     app.update();
     assert_eq!(

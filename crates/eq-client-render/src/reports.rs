@@ -11,7 +11,9 @@
 //! - `/petition` (0x4683af) takes the form the world sets
 //!   ([`eq_client_core::world::ClientWorld::petition_form`]). In its text
 //!   form it sends the words and echoes them in the installed line 0x3025;
-//!   with no words it prints 0x3332 and sends nothing. `/guidehelp`
+//!   with no words it prints 0x3332 and sends nothing. In window mode it
+//!   toggles `TicketWindow`, opening Knowledge Base and ignoring the words;
+//!   no petition is submitted by that entry point. `/guidehelp`
 //!   (0x46844e) is the same text form, with lines 0xde8 and 0xde3.
 //! - This client submits `/bugreport` and `/feedback` when the command has
 //!   words, and opens the matching window for a bare/blank command. This
@@ -198,7 +200,7 @@ pub(crate) enum Answer {
     Nothing,
     /// Opens the program's window for it, which ignores the words.
     Open(super::report_windows::Report),
-    /// Toggles the existing Help/Ticket window in the world's window mode.
+    /// Toggles the existing Help/Ticket window; this does not submit a ticket.
     Ticket(crate::help::PetitionAction),
 }
 
@@ -247,6 +249,11 @@ pub(crate) fn answer(
     world: &ClientWorld,
     stamp: crate::outbox::Stamp,
 ) -> Result<Answer, String> {
+    // Window mode is an entry point, even for a bare command. The typed
+    // words are ignored; opening the window does not submit a petition.
+    if matches!(asked, Asked::Petition(_)) && world.petition_form() == PetitionForm::Window {
+        return Ok(Answer::Ticket(crate::help::PetitionAction::PetitionEntry));
+    }
     // The queue words take no text and print nothing.
     if matches!(asked, Asked::ViewPetition | Asked::DeletePetition) {
         if world.petition_form() == PetitionForm::Window {
@@ -277,17 +284,6 @@ pub(crate) fn answer(
         if let Some(report) = report {
             offered(asked, world)?;
             return Ok(Answer::Open(report));
-        }
-    }
-    if let Asked::Petition(_) = asked {
-        match world.petition_form() {
-            PetitionForm::Text => {}
-            // TODO(6.511, C1b): submitting a petition in window mode still
-            // takes this client's existing text route. The local View/Delete
-            // toggles above do not implement ticket submission/management.
-            PetitionForm::Window => bevy::log::debug!(
-                "Window-mode petition submission is not implemented; the petition takes the text form (6.511 departure)"
-            ),
         }
     }
     let empty = asked.words().is_empty();

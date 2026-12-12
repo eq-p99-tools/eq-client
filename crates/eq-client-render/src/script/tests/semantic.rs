@@ -1277,6 +1277,61 @@ fn normal_script_view_delete_toggle_ticket_mode_and_keep_text_mode_on_the_comman
 }
 
 #[test]
+fn normal_script_petition_window_entry_ignores_words_without_a_packet_or_echo() {
+    for on in [false, true] {
+        for initial_open in [false, true] {
+            for line in ["petition", "petition Synthetic words"] {
+                let (mut app, sent) = slash_step(line, |app| {
+                    session::generation(
+                        &mut app.world_mut().resource_mut::<OnlineState>(),
+                        eq_client_core::GameDialect::Titanium,
+                    );
+                    session::news(
+                        &mut app.world_mut().resource_mut::<OnlineState>(),
+                        [WorldEvent::Rules(eq_client_core::rules::WorldRules {
+                            petition_window: Some(on),
+                            ..default()
+                        })],
+                    );
+                    if !app.world().contains_resource::<crate::help::Help>() {
+                        crate::help::install(app);
+                    }
+                    let mut shown = app.world_mut().resource_mut::<Shown>();
+                    if initial_open {
+                        shown.open(WindowId::Help);
+                    } else {
+                        shown.close(WindowId::Help);
+                    }
+                });
+                frame_at(&mut app, 20);
+                assert_eq!(
+                    app.world().resource::<Shown>().displayed(WindowId::Help),
+                    if on { !initial_open } else { initial_open }
+                );
+                if !on && line != "petition" {
+                    assert_eq!(sent.len(), 1);
+                    assert!(matches!(&sent[0], ClientCommand::Report(Stamped { command:
+                        eq_client_core::reports::ReportCommand::Petition { text }, .. })
+                        if text == "Synthetic words"));
+                    assert_eq!(app.world().resource::<ChatState>().report_echo.len(), 1);
+                } else {
+                    assert_eq!(sent, []);
+                    assert_eq!(app.world().resource::<ChatState>().report_echo.len(), 0);
+                }
+                if on {
+                    assert_eq!(app.world().resource::<ChatState>().report_lines.len(), 0);
+                }
+                frame_at(&mut app, 180_000);
+                assert_eq!(
+                    app.world().resource::<Shown>().displayed(WindowId::Help),
+                    if on { !initial_open } else { initial_open }
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn fixed_qol_retired_options_are_not_script_click_targets() {
     for key in ["free_chase_tilt", "typed_reports"] {
         assert!(Program::parse(&format!("click(\"option\", \"{key}\")"), Path::new(".")).is_err());

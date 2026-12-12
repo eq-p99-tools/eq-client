@@ -127,6 +127,16 @@ fn selected(app: &mut App, kind: TicketTab) -> bool {
 }
 
 fn toggles(app: &mut App, rx: &mpsc::Receiver<ClientCommand>) {
+    for line in ["/petition", "/petition ignored words", "/PETITION   "] {
+        choose(app, TicketTab::NewTicket);
+        typed(app, line);
+        assert!(app.world().resource::<Shown>().displayed(WINDOW));
+        assert!(selected(app, TicketTab::KnowledgeBase));
+        choose(app, TicketTab::NewTicket);
+        typed(app, line);
+        assert!(!app.world().resource::<Shown>().displayed(WINDOW));
+        assert!(selected(app, TicketTab::NewTicket)); // Closing does not select.
+    }
     choose(app, TicketTab::NewTicket);
     typed(app, "/deletepetition");
     assert!(app.world().resource::<Shown>().displayed(WINDOW));
@@ -144,6 +154,13 @@ fn toggles(app: &mut App, rx: &mpsc::Receiver<ClientCommand>) {
     app.update();
     assert!(selected(app, TicketTab::Help));
     assert!(rx.try_recv().is_err());
+    assert_eq!(
+        app.world()
+            .resource::<crate::chat::ChatState>()
+            .report_lines
+            .len(),
+        0
+    );
     assert_eq!(
         app.world()
             .resource::<crate::chat::ChatState>()
@@ -260,6 +277,12 @@ fn a_received_mode_change_updates_service_pages_on_the_same_cached_frame_and_ski
 fn missing_ticket_page_never_falls_back_to_a_name_send_and_server_off_keeps_its_wire_route() {
     let input = Install::new("missing", &["HelpPage", "NewTicketPage"]);
     let (mut on, rx) = app(&input.0, "default", true);
+    typed(&mut on, "/petition ignored words");
+    assert!(on.world().resource::<Shown>().displayed(WINDOW));
+    assert!(selected(&mut on, TicketTab::Help));
+    assert!(rx.try_recv().is_err());
+    typed(&mut on, "/petition");
+    assert!(!on.world().resource::<Shown>().displayed(WINDOW));
     typed(&mut on, "/viewpetition");
     assert!(on.world().resource::<Shown>().displayed(WINDOW));
     assert!(selected(&mut on, TicketTab::Help));
@@ -287,4 +310,76 @@ fn installed_ticket_window_mode_on_reuses_both_skins_without_name_packets() {
         let (mut app, rx) = app(&root, skin, true);
         toggles(&mut app, &rx);
     }
+}
+
+#[test]
+fn text_mode_petition_keeps_words_empty_prompt_and_guidehelp_independent() {
+    let input = Install::new("submission-text", &["HelpPage", "KnowledgeBasePage"]);
+    for mode in [false, true] {
+        let (mut app, rx) = app(&input.0, "default", mode);
+        typed(&mut app, "/petition   ");
+        typed(&mut app, "/petition Synthetic words");
+        typed(&mut app, "/guidehelp Separate guide words");
+        let reports = rx
+            .try_iter()
+            .map(|c| match c {
+                ClientCommand::Report(s) => s.command,
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>();
+        let guide = ReportCommand::Petition {
+            text: "Separate guide words".into(),
+        };
+        if mode {
+            assert_eq!(reports, [guide]);
+            assert!(!app.world().resource::<Shown>().displayed(WINDOW));
+        } else {
+            assert_eq!(
+                reports,
+                [
+                    ReportCommand::Petition {
+                        text: "Synthetic words".into()
+                    },
+                    guide
+                ]
+            );
+            assert!(!app.world().resource::<Shown>().displayed(WINDOW));
+        }
+        let chat = app.world().resource::<crate::chat::ChatState>();
+        assert_eq!(chat.report_echo.len(), if mode { 1 } else { 2 });
+        assert_eq!(chat.report_lines.len(), usize::from(!mode));
+    }
+}
+
+#[test]
+fn queued_petition_entry_is_discarded_at_the_admission_boundary_before_help_follow() {
+    let input = Install::new("submission-reset", &["HelpPage", "KnowledgeBasePage"]);
+    let (mut app, rx) = app(&input.0, "default", true);
+    app.world_mut()
+        .run_system_once(
+            |mut chat: ResMut<crate::chat::ChatState>,
+             mut online: ResMut<crate::online::OnlineState>,
+             outbox: ResMut<crate::outbox::Outbox>| {
+                crate::chat::submit_typed_line(
+                    "/petition ignored",
+                    &mut chat,
+                    &mut online,
+                    &outbox,
+                    &eq_client_core::qol::Settings::default(),
+                )
+                .unwrap();
+                assert_eq!(chat.petition_window, [PetitionAction::PetitionEntry]);
+                chat.forget_admission();
+            },
+        )
+        .unwrap();
+    app.update();
+    assert!(!app.world().resource::<Shown>().displayed(WINDOW));
+    assert_eq!(
+        app.world()
+            .resource::<crate::chat::ChatState>()
+            .petition_window,
+        Vec::<PetitionAction>::new()
+    );
+    assert!(rx.try_recv().is_err());
 }

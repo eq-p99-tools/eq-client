@@ -10,8 +10,8 @@
 //! - The title label stays blank, because the program never sets it.
 //! - The other three tabs are the server's petition pages, which the
 //!   program only offers when the server asks for them; here they are
-//!   drawn; petition view/delete can toggle this window and select the named
-//!   Open Tickets page. Ticket management requests are not implemented here.
+//!   drawn; petition commands can toggle this window, selecting Knowledge Base
+//!   or Open Tickets on opening. Ticket management requests are not implemented here.
 //! - Reset Tips turns the tips back on and shows the Tip of the Day window
 //!   ([`crate::tips`]).
 //! - A link in a tip opens this window on its page.
@@ -30,9 +30,12 @@ const CONTENTS: &str = "help.html";
 /// The page text's colour where no `<c>` sets one, as an STML box starts.
 const INK: [u8; 3] = [255, 255, 255];
 
-/// The two native slash commands share a window, with different opening pages.
+/// Petition commands share a window, with different opening pages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PetitionAction {
+    /// `/petition` opens Knowledge Base or closes the window, ignoring words.
+    /// This is the service entry point, not a ticket submission.
+    PetitionEntry,
     View,
     Delete,
 }
@@ -424,8 +427,10 @@ fn follow(
                 shown.open(WINDOW);
                 stack.raise(WINDOW);
                 ticket_opened = true;
-                if action == PetitionAction::View {
-                    choose(TicketTab::OpenTickets);
+                match action {
+                    PetitionAction::PetitionEntry => choose(TicketTab::KnowledgeBase),
+                    PetitionAction::View => choose(TicketTab::OpenTickets),
+                    PetitionAction::Delete => {}
                 }
             }
         }

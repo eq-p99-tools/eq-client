@@ -1,0 +1,1 @@
+- Ask for confirmation by item name when the installed Destroy prompt is missing.
