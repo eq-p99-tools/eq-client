@@ -22,14 +22,23 @@ fn bounded(entries: impl Iterator<Item = Value>) -> Value {
 }
 
 /// A bounded snapshot of this admission's AA facts, both generations'.
-pub(super) fn state(facts: &State) -> Value {
+pub(super) fn state(world: &eq_client_core::world::ClientWorld) -> Value {
+    snapshot(world.alternate_advancement(), |rank| {
+        crate::purchases::aa_trainable(world, rank)
+    })
+}
+
+fn snapshot(
+    facts: &State,
+    trainable: impl Fn(&eq_client_core::alternate_advancement::Rank) -> bool,
+) -> Value {
     let titanium = json!({
         "definitions": facts.definition_count(),
         "selections": facts.selections().map(|selections| bounded(
             selections.iter().map(|selected| json!(selected.id)),
         )),
         "trainable": bounded(
-            facts.trainable().map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
+            facts.ability_rows().into_iter().filter_map(|row| row.next).filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
         ),
         "activatable": bounded(facts.activatable().map(|rank| json!(rank.id))),
         "points": facts.points().map(|points| json!({
@@ -82,6 +91,9 @@ pub(super) fn state(facts: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn state(facts: &State) -> Value {
+        snapshot(facts, |rank| facts.can_train_for(rank, Some(12), 60, None))
+    }
     use eq_client_core::alternate_advancement::{
         MacPoints, MacProgress, MacRank, MacRanks, MacTimer, Points, Progress, Rank, Selection,
         Timer, Update,
@@ -94,8 +106,8 @@ mod tests {
                 id,
                 required_level: 51,
                 classes: 1 << 12,
-                sequence: id,
-                rank: 1,
+                sequence: u32::try_from(last_id).unwrap_or(id),
+                rank: if last_id < 0 { 1 } else { 2 },
                 hotkey_sid: 0,
                 hotkey_sid2: 0,
                 title_sid: 0,
@@ -103,7 +115,7 @@ mod tests {
                 cost,
                 prereq_skill: 0,
                 prereq_minpoints: 0,
-                kind: 0,
+                kind: 1,
                 spellid,
                 spell_type: 0,
                 spell_refresh: 0,
@@ -261,6 +273,11 @@ mod tests {
     fn a_long_list_gives_its_first_sixty_four_and_its_count() {
         let mut facts = State::default();
         facts.apply(&Update::Selections(Some(Vec::new())));
+        facts.apply(&Update::Points(Some(Points {
+            aapoints: 1,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        })));
         for id in 1..=100 {
             facts.apply(&rank(id, -1, 1, -1));
         }

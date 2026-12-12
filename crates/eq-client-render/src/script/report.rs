@@ -138,7 +138,7 @@ pub(super) fn state(
     info!(
         label,
         alternate_advancement = %alternate_advancement::state(
-            online.world().alternate_advancement()
+            online.world()
         ),
         "Script alternate advancement report"
     );

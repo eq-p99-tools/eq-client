@@ -19,7 +19,7 @@ use std::sync::mpsc;
 
 const AA: WindowId = WindowId::AlternateAdvancement;
 const XML: &str = r#"<XML>
-<Listbox item="CustomList"><ScreenID>List2</ScreenID><Columns><Width>88</Width><Heading>Title</Heading></Columns></Listbox>
+<Listbox item="CustomList"><ScreenID>List1</ScreenID><Columns><Width>88</Width><Heading>Title</Heading></Columns><Columns><Width>55</Width><Heading>Rank</Heading></Columns><Columns><Width>55</Width><Heading>Cost</Heading></Columns></Listbox>
 <Page item="CustomPage"><TabText>Abilities</TabText><Pieces>CustomList</Pieces></Page>
 <TabBox item="CustomTabs"><Size><CX>220</CX><CY>150</CY></Size><Pages>CustomPage</Pages></TabBox>
 <Button item="Learn"><ScreenID>TrainButton</ScreenID><Location><X>223</X><Y>31</Y></Location><Size><CX>42</CX><CY>20</CY></Size><Text>Learn</Text></Button>
@@ -42,7 +42,7 @@ fn aa_skin_requires_a_drawable_train_button_list_and_feedback_box() {
     assert!(usable(&screen(XML)));
     for (old, new) in [
         ("TrainButton", "Practice"),
-        ("List2", "List12"),
+        ("List1", "List12"),
         ("Description", "Other"),
         ("<CX>42", "<CX>0"),
     ] {
@@ -145,7 +145,7 @@ fn offered() -> AaUpdate {
         id: 11,
         rank: Some(Rank {
             id: 11,
-            kind: 2,
+            kind: 1,
             rank: 1,
             max_level: 3,
             cost: 2,
@@ -219,6 +219,184 @@ fn aa_skin_uses_authored_geometry_received_values_and_the_existing_train_confirm
         }))
     ));
     assert!(app.world().get::<Greyed>(train).is_some());
+}
+
+#[test]
+fn aa_train_is_grey_for_unknown_zero_under_cost_and_under_level_offers() {
+    for (points, required, enabled) in [
+        (None, 1, false),
+        (Some(0), 1, false),
+        (Some(1), 1, false),
+        (Some(2), 51, false),
+        (Some(2), 1, true),
+    ] {
+        let (mut app, receiver) = fixture(
+            GameDialect::Titanium,
+            vec![Capability::AlternateAdvancement],
+        );
+        let mut definition = offered();
+        if let AaUpdate::Definition {
+            rank: Some(rank), ..
+        } = &mut definition
+        {
+            rank.required_level = required;
+        }
+        receive(
+            &mut app,
+            vec![
+                definition,
+                AaUpdate::Selections(Some(Vec::new())),
+                AaUpdate::Points(points.map(|aapoints| Points {
+                    aapoints,
+                    aapoints_spent: 0,
+                    exp_aa: 0,
+                })),
+            ],
+        );
+        app.update();
+        let row = one::<purchases::Row>(&mut app);
+        click(&mut app, row);
+        let train = one::<purchases::BuyButton>(&mut app);
+        assert_eq!(app.world().get::<Greyed>(train).is_none(), enabled);
+        click(&mut app, train);
+        assert_eq!(
+            app.world().resource::<Asked>().question().is_some(),
+            enabled
+        );
+        assert!(receiver.try_recv().is_err());
+        // Level-one characters still have a window; purchase uses rank.required_level.
+        let frame = one::<purchases::Frame>(&mut app);
+        assert!(app.world().get::<Node>(frame).is_some());
+    }
+}
+
+#[test]
+fn aa_confirmation_rechecks_points_before_sending_and_updates_without_reselecting() {
+    let (mut app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    receive(
+        &mut app,
+        vec![
+            offered(),
+            AaUpdate::Selections(Some(Vec::new())),
+            AaUpdate::Points(Some(Points {
+                aapoints: 2,
+                aapoints_spent: 0,
+                exp_aa: 0,
+            })),
+        ],
+    );
+    app.update();
+    let row = one::<purchases::Row>(&mut app);
+    click(&mut app, row);
+    let train = one::<purchases::BuyButton>(&mut app);
+    click(&mut app, train);
+    assert!(app.world().resource::<Asked>().question().is_some());
+    receive(
+        &mut app,
+        vec![AaUpdate::Points(Some(Points {
+            aapoints: 0,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        }))],
+    );
+    app.world_mut().resource_mut::<Asked>().give(true);
+    app.update();
+    assert!(receiver.try_recv().is_err());
+    assert!(app.world().get::<Greyed>(train).is_some());
+    receive(
+        &mut app,
+        vec![AaUpdate::Points(Some(Points {
+            aapoints: 2,
+            aapoints_spent: 0,
+            exp_aa: 0,
+        }))],
+    );
+    app.update();
+    assert!(app.world().get::<Greyed>(train).is_none());
+}
+
+#[test]
+fn aa_one_ability_row_trains_the_next_rank_and_retains_its_selection_after_update() {
+    let (mut app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    let rank = |id, previous, number| {
+        let mut definition = offered();
+        if let AaUpdate::Definition {
+            id: key,
+            rank: Some(rank),
+        } = &mut definition
+        {
+            *key = id;
+            rank.id = id;
+            rank.last_id = previous;
+            rank.rank = number;
+            rank.max_level = 15;
+            rank.cost = number;
+        }
+        definition
+    };
+    receive(
+        &mut app,
+        vec![
+            rank(11, -1, 1),
+            rank(12, 11, 2),
+            rank(13, 12, 3),
+            AaUpdate::Selections(Some(vec![
+                eq_client_core::alternate_advancement::Selection { id: 12, value: 2 },
+            ])),
+            AaUpdate::Points(Some(Points {
+                aapoints: 7,
+                aapoints_spent: 3,
+                exp_aa: 0,
+            })),
+        ],
+    );
+    app.update();
+    let row = one::<purchases::Row>(&mut app);
+    assert!(words(&mut app, "2/15"));
+    click(&mut app, row);
+    let train = one::<purchases::BuyButton>(&mut app);
+    click(&mut app, train);
+    app.world_mut().resource_mut::<Asked>().give(true);
+    app.update();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(ClientCommand::Advancement(Stamped {
+            command: AdvancementCommand::Train { rank_id: 13 },
+            ..
+        }))
+    ));
+    click(&mut app, train);
+    assert!(receiver.try_recv().is_err());
+    assert!(words(&mut app, "2/15")); // Local submission predicts no rank.
+    receive(
+        &mut app,
+        vec![
+            rank(14, 13, 4),
+            AaUpdate::Selections(Some(vec![
+                eq_client_core::alternate_advancement::Selection { id: 13, value: 3 },
+            ])),
+            AaUpdate::Points(Some(Points {
+                aapoints: 4,
+                aapoints_spent: 6,
+                exp_aa: 0,
+            })),
+        ],
+    );
+    app.update();
+    let _ = one::<purchases::Row>(&mut app);
+    assert!(words(&mut app, "3/15"));
+    assert!(app.world().get::<Greyed>(train).is_none());
+    click(&mut app, train);
+    assert!(app.world().resource::<Asked>().question().is_some());
+    app.world_mut().resource_mut::<Asked>().give(false);
+    app.update();
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

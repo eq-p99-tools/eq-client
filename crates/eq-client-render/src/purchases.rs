@@ -116,7 +116,10 @@ pub(crate) struct Frame(WindowId);
 /// selection stays on its row after a purchase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowId {
-    Aa { session: u64, rank: u32 },
+    Aa {
+        session: u64,
+        ability: eq_client_core::alternate_advancement::Ability,
+    },
     Adventure(u32),
     Leadership(u8),
 }
@@ -188,6 +191,20 @@ pub(crate) fn aa_available(world: &ClientWorld) -> bool {
     titanium && world.connected() && world.can(Capability::AlternateAdvancement)
 }
 
+pub(crate) fn aa_trainable(
+    world: &ClientWorld,
+    rank: &eq_client_core::alternate_advancement::Rank,
+) -> bool {
+    world.player().is_some_and(|player| {
+        world.alternate_advancement().can_train_for(
+            rank,
+            player.class,
+            player.level,
+            world.expansions().map(|mask| mask.0),
+        )
+    })
+}
+
 fn available(world: &ClientWorld, window: WindowId) -> bool {
     match window {
         WindowId::AlternateAdvancement => aa_available(world),
@@ -204,14 +221,10 @@ fn current(world: &ClientWorld, key: OfferKey) -> bool {
     }
     let points = world.point_purchases();
     match key.purchase {
-        Purchase::Aa { rank, cost } => {
-            world
-                .alternate_advancement()
-                .definition(rank)
-                .is_some_and(|offer| {
-                    offer.cost == cost && world.alternate_advancement().can_train(offer)
-                })
-        }
+        Purchase::Aa { rank, cost } => world
+            .alternate_advancement()
+            .definition(rank)
+            .is_some_and(|offer| offer.cost == cost && aa_trainable(world, offer)),
         Purchase::Points(Action::TrainLeadership {
             ability,
             rank,
@@ -319,13 +332,22 @@ impl PurchaseState {
         let session = world.session_id()?;
         if let RowId::Aa {
             session: selected,
-            rank,
+            ability,
         } = id
         {
-            let cost = world.alternate_advancement().definition(rank)?.cost;
+            let rank = world
+                .alternate_advancement()
+                .ability_rows()
+                .into_iter()
+                .find(|row| row.ability == ability)?
+                .next?;
+            let cost = rank.cost;
             let key = OfferKey {
                 session: selected,
-                purchase: Purchase::Aa { rank, cost },
+                purchase: Purchase::Aa {
+                    rank: rank.id,
+                    cost,
+                },
             };
             return current(world, key).then_some(key);
         }
@@ -694,20 +716,43 @@ fn display(
                 |points| format!("Ability points: {points}"),
             );
             let offers = aa
-                .trainable()
-                .map(|rank| {
-                    entry(
-                        RowId::Aa {
+                .ability_rows()
+                .into_iter()
+                .map(|row| {
+                    let next = row.next.filter(|rank| aa_trainable(world, rank));
+                    let level = row
+                        .current
+                        .map(|r| r.rank)
+                        .or_else(|| row.next.filter(|r| r.last_id <= 0).map(|_| 0))
+                        .map_or_else(|| "—".to_owned(), |rank| rank.to_string());
+                    let price = row
+                        .next
+                        .map_or_else(|| "--".to_owned(), |r| r.cost.to_string());
+                    Offer {
+                        id: RowId::Aa {
                             session,
-                            rank: rank.id,
+                            ability: row.ability,
                         },
-                        Purchase::Aa {
-                            rank: rank.id,
-                            cost: rank.cost,
+                        key: next.map(|rank| OfferKey {
+                            session,
+                            purchase: Purchase::Aa {
+                                rank: rank.id,
+                                cost: rank.cost,
+                            },
+                        }),
+                        caption: format!(
+                            "{} · {level}/{} · {price} points",
+                            titles.aa(row.shown),
+                            row.shown.max_level
+                        ),
+                        tone: if row.current.is_some() {
+                            Tone::Owned
+                        } else if next.is_some() {
+                            Tone::Buyable
+                        } else {
+                            Tone::Unavailable
                         },
-                        titles.aa(rank),
-                        rank.cost,
-                    )
+                    }
                 })
                 .collect();
             (caption, offers)
@@ -863,5 +908,7 @@ impl Plugin for PurchasesPlugin {
     }
 }
 
+#[cfg(test)]
+mod aa_rows_tests;
 #[cfg(test)]
 mod tests;

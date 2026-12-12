@@ -50,7 +50,16 @@ pub(crate) fn usable(screen: &Screen) -> bool {
 pub(crate) struct Rows {
     kind: u32,
     widths: Vec<f32>,
-    drawn: Option<(u64, u64)>,
+    drawn: Option<Drawn>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Drawn {
+    session: u64,
+    revision: u64,
+    points: Option<u32>,
+    character: Option<(Option<u32>, u8)>,
+    expansions: Option<u32>,
 }
 
 impl Rows {
@@ -147,27 +156,28 @@ fn draw_ranks(
     commands: &mut Commands,
     entity: Entity,
     list: &Rows,
-    aa: &eq_client_core::alternate_advancement::State,
+    world: &eq_client_core::world::ClientWorld,
     titles: &Titles,
     session: u64,
 ) {
-    for rank in aa.definitions().filter(|rank| rank.kind == list.kind) {
-        let owned = aa.owned(rank);
-        let previous = u32::try_from(rank.last_id)
-            .ok()
-            .and_then(|id| aa.definition(id));
-        let current = match owned {
-            Some(true) => Some(rank.rank),
-            Some(false) if rank.last_id < 0 => Some(0),
-            Some(false) => previous
-                .filter(|p| aa.owned(p) == Some(true))
-                .map(|p| p.rank),
-            None => None,
-        };
+    let aa = world.alternate_advancement();
+    for ability in aa
+        .ability_rows()
+        .into_iter()
+        .filter(|row| row.shown.kind == list.kind)
+    {
+        let rank = ability.shown;
+        let current = ability
+            .current
+            .map(|rank| rank.rank)
+            .or_else(|| ability.next.filter(|rank| rank.last_id <= 0).map(|_| 0));
         let level = current.map_or_else(|| "—".into(), |n| n.to_string());
-        let tone = if owned == Some(true) {
+        let tone = if ability.current.is_some() {
             Tone::Owned
-        } else if aa.can_train(rank) {
+        } else if ability
+            .next
+            .is_some_and(|rank| super::aa_trainable(world, rank))
+        {
             Tone::Buyable
         } else {
             Tone::Unavailable
@@ -178,13 +188,15 @@ fn draw_ranks(
             list,
             RowId::Aa {
                 session,
-                rank: rank.id,
+                ability: ability.ability,
             },
             tone,
             &[
                 titles.aa(rank),
                 format!("{level}/{}", rank.max_level),
-                rank.cost.to_string(),
+                ability
+                    .next
+                    .map_or_else(|| "--".to_owned(), |rank| rank.cost.to_string()),
             ],
         );
     }
@@ -209,12 +221,18 @@ pub(crate) fn fill(
     let fallback = Titles::default();
     let titles = titles.as_deref().unwrap_or(&fallback);
     for (entity, mut list) in &mut lists {
-        let key = (session, aa.catalog_revision());
+        let key = Drawn {
+            session,
+            revision: aa.catalog_revision(),
+            points: aa.unspent(),
+            character: world.player().map(|p| (p.class, p.level)),
+            expansions: world.expansions().map(|mask| mask.0),
+        };
         if list.drawn == Some(key) && !titles_changed {
             continue;
         }
         commands.entity(entity).despawn_children();
-        draw_ranks(&mut commands, entity, &list, aa, titles, session);
+        draw_ranks(&mut commands, entity, &list, world, titles, session);
         list.drawn = Some(key);
     }
     for (field, mut text) in &mut fields {
@@ -228,8 +246,12 @@ pub(crate) fn fill(
                     .and_then(|id| match id {
                         RowId::Aa {
                             session: visit,
-                            rank,
-                        } if visit == session => aa.definition(rank),
+                            ability,
+                        } if visit == session => aa
+                            .ability_rows()
+                            .into_iter()
+                            .find(|row| row.ability == ability)
+                            .map(|row| row.next.unwrap_or(row.shown)),
                         _ => None,
                     })
                     .and_then(|rank| titles.0.as_ref()?.aa_description(rank.desc_sid));
