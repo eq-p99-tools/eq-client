@@ -912,6 +912,8 @@ mod meter;
 
 #[cfg(test)]
 mod capture;
+#[cfg(test)]
+mod balance_probe;
 /// Registers Rich Lighting's systems in their order, between the zone's
 /// lighting and the lying characters as the scene is built.
 pub(crate) struct RichLightPlugin;
