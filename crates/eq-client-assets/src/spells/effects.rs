@@ -217,7 +217,8 @@ impl SpellEffects {
     }
 
     /// Looks up the emitter referenced by an authored environment placement.
-    /// Returns the emitter and its EQ position for each well-formed row.
+    /// Returns the emitter and its raw zone-mesh position (world Y, X, Z)
+    /// for each well-formed row, without converting it to server-world axes.
     /// Invalid rows and missing definitions do not affect the other placements.
     #[must_use]
     pub fn environment_placements(&self, text: &str) -> Vec<(&Emitter, [f32; 3], f32)> {
