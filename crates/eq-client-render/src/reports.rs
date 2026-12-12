@@ -12,7 +12,7 @@
 //!   ([`eq_client_core::world::ClientWorld::petition_form`]). In its text
 //!   form it sends the words and echoes them in the installed line 0x3025;
 //!   with no words it prints 0x3332 and sends nothing. In window mode it
-//!   toggles TicketWindow, opening Knowledge Base and ignoring the words;
+//!   toggles `TicketWindow`, opening Knowledge Base and ignoring the words;
 //!   no petition is submitted by that entry point. `/guidehelp`
 //!   (0x46844e) is the same text form, with lines 0xde8 and 0xde3.
 //! - This client submits `/bugreport` and `/feedback` when the command has
