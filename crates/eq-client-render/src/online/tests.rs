@@ -4,6 +4,8 @@ use super::*;
 use eq_client_core::stamp::Stamped;
 use eq_client_core::{CastAnswer, ZoningAnswer};
 
+mod report_echoes;
+
 #[test]
 fn memorization_polls_only_active_admitted_preparation_with_the_update_timestamp() {
     use eq_client_core::{BookActionStatus, ClientCommand, MemorizationProgress};
@@ -64,7 +66,8 @@ fn a_reports_echo_stands_for_the_sent_line_and_a_refusal_drops_it() {
         panic!("a petition sends");
     };
     let mut chat = super::super::chat::ChatState::default();
-    chat.report_echo.clone_from(&echo);
+    chat.report_echo
+        .remember(Some(ReportKind::Petition), echo.clone());
     let sent = Notice::ReportSent(ReportKind::Petition);
     assert!(echoed(&sent, None, &mut chat));
     assert_eq!(
@@ -76,12 +79,13 @@ fn a_reports_echo_stands_for_the_sent_line_and_a_refusal_drops_it() {
     );
     // Spent: the next notice says this client's own line.
     assert!(!echoed(&sent, None, &mut chat));
-    chat.report_echo = echo;
+    chat.report_echo.remember(Some(ReportKind::Petition), echo);
     let refused = Notice::ReportRefused {
+        report: ReportKind::Petition,
         reason: "Not now.".into(),
     };
     assert!(!echoed(&refused, None, &mut chat));
-    assert!(chat.report_echo.is_none());
+    assert_eq!(chat.report_echo.len(), 0);
 }
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use eq_client_core::PlayerState;

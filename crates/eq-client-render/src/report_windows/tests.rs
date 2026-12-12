@@ -1,7 +1,10 @@
 use super::*;
 use crate::online::testing;
 use eq_client_core::{SpawnKind, WorldEvent, WorldPosition};
-use eq_client_core::{reports::ReportCommand, stamp::Stamped};
+use eq_client_core::{
+    reports::{ReportCommand, ReportKind},
+    stamp::Stamped,
+};
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 
 /// An admitted Titanium world: the player (7) stands at a place with
@@ -74,6 +77,64 @@ fn the_skins_pieces_name_the_windows_controls_in_their_own_window_only() {
     );
     assert_eq!(ReportBox::of(Some("Prompt"), WindowId::BugReport), None);
     assert_eq!(ReportBox::of(Some("Edit"), WindowId::Feedback), None);
+}
+
+#[test]
+fn ordinary_bug_and_silent_feedback_deliveries_preserve_other_report_echoes() {
+    let (mut online, stamp) = world(None);
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let outbox = crate::outbox::Outbox::new(Some(tx));
+    let mut chat = ChatState::default();
+    crate::chat::submit_typed_line(
+        "/petition Synthetic request.",
+        &mut chat,
+        &mut online,
+        &outbox,
+        &eq_client_core::qol::Settings::default(),
+    )
+    .unwrap();
+    let mut windows = ReportWindows::default();
+    windows.bug.text = "Synthetic report.".into();
+    let bug = windows.send(Report::Bug, online.world(), Some(stamp));
+    deliver(bug, false, online.world(), &outbox, &mut chat);
+    assert_eq!(chat.report_echo.len(), 2);
+    windows.feedback = "Synthetic note.".into();
+    let feedback = windows.send(Report::Feedback, online.world(), Some(stamp));
+    deliver(feedback, false, online.world(), &outbox, &mut chat);
+    assert_eq!(chat.report_echo.len(), 2);
+    assert_eq!(rx.try_iter().count(), 3);
+    assert!(chat.report_echo.take(ReportKind::PetitionQueue).is_none());
+    assert!(chat.report_echo.take(ReportKind::Feedback).is_none());
+    assert!(chat.report_echo.take(ReportKind::Bug).is_some());
+    assert!(chat.report_echo.take(ReportKind::Petition).is_some());
+    assert_eq!(chat.report_echo.len(), 0);
+}
+
+#[test]
+fn silent_typed_bug_result_cannot_consume_a_later_window_bug_echo() {
+    let (mut online, stamp) = world(None);
+    testing::generation(&mut online, eq_client_core::GameDialect::EqMac);
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let outbox = crate::outbox::Outbox::new(Some(tx));
+    let mut chat = ChatState::default();
+    crate::chat::submit_typed_line(
+        "/bugreport Silent typed report",
+        &mut chat,
+        &mut online,
+        &outbox,
+        &eq_client_core::qol::Settings::default(),
+    )
+    .unwrap();
+    let mut windows = ReportWindows::default();
+    windows.bug.text = "Later window report".into();
+    let bug = windows.send(Report::Bug, online.world(), Some(stamp));
+    deliver(bug, false, online.world(), &outbox, &mut chat);
+    assert_eq!(rx.try_iter().count(), 2);
+    assert_eq!(chat.report_echo.len(), 1);
+    assert!(chat.report_echo.take(ReportKind::Bug).is_none());
+    assert_eq!(chat.report_echo.len(), 1);
+    assert!(chat.report_echo.take(ReportKind::Bug).is_some());
+    assert_eq!(chat.report_echo.len(), 0);
 }
 
 #[test]
@@ -207,7 +268,7 @@ fn sending_the_bug_report_carries_its_boxes_and_clears_its_words() {
             character_flags: true,
         }
     );
-    assert_eq!(echo, Some(crate::reports::bug_sent()));
+    assert_eq!(echo, Some(crate::reports::PendingEcho::bug()));
     assert_eq!(windows.bug.text, "");
     assert_eq!(windows.editing, None);
     assert!(!shown.displayed(WindowId::BugReport));

@@ -447,6 +447,10 @@ pub(crate) fn cursor_look(
 #[derive(Component)]
 pub(crate) struct Drawn(String, Option<u8>);
 
+/// Help's service-page mode when drawn; other windows have no such mode.
+#[derive(Component)]
+pub(crate) struct TicketMode(Option<bool>);
+
 /// The windows drawn from the skin.
 #[derive(Resource, Default)]
 pub(crate) struct Skinned(std::collections::BTreeSet<WindowId>);
@@ -509,6 +513,7 @@ type Frames<'w, 's> = Query<
         &'static mut BorderColor,
         Option<&'static Drawn>,
         &'static mut super::windows::Frame,
+        Option<&'static TicketMode>,
     ),
     Without<crate::map::FallbackMap>,
 >;
@@ -558,7 +563,7 @@ pub(crate) fn apply(
     let defaults = screens.defaults(&settings);
     let viewport = DefaultViewports::new(windows.single().ok(), &options);
     let hidden_too = options.options.qol.on(Fix::HiddenWindows);
-    for (frame, id, mut node, mut background, mut border, drawn, mut state) in &mut frames {
+    for (frame, id, mut node, mut background, mut border, drawn, mut state, mode) in &mut frames {
         let from = drawn_from(
             &mut screens,
             directory,
@@ -568,7 +573,10 @@ pub(crate) fn apply(
         let places = online
             .as_deref()
             .and_then(|online| fit::places(online.world(), *id));
-        if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places) {
+        let ticket_mode = crate::help::frame_mode(*id, online.as_deref());
+        if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
+            && mode.and_then(|mode| mode.0) == ticket_mode
+        {
             continue;
         }
         let arranged = if state.placed() {
@@ -597,10 +605,7 @@ pub(crate) fn apply(
         }
         let fitted = places.and_then(|places| fit::fitted(screen, places));
         let screen = fitted.as_ref().unwrap_or(screen);
-        let mut effective = screen.clone();
-        let size = effects_size(*id, screen);
-        effective.area.width = size.x;
-        effective.area.height = size.y;
+        let mut effective = effective_screen(screen, *id, ticket_mode);
         // Retain the authored frame/list while offering only received roster
         // fields. Unimplemented management widgets and sample labels are omitted.
         if *id == WindowId::Guild && !crate::guild::roster::adapt(&mut effective) {
@@ -623,6 +628,7 @@ pub(crate) fn apply(
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
         reshape(&mut node, screen, state.placed(), (*id, arranged));
+        commands.entity(frame).insert(TicketMode(ticket_mode));
         if *id == WindowId::Map {
             node.min_width = px(400);
             node.min_height = px(340);
@@ -760,6 +766,18 @@ fn drawn_size(
         .map_or(Vec2::ZERO, |screen| {
             effects_size(id, screen).max(Vec2::ZERO)
         })
+}
+
+/// Apply the window's existing effective size and its received content mode.
+fn effective_screen(screen: &Screen, id: WindowId, ticket_mode: Option<bool>) -> Screen {
+    let mut effective = screen.clone();
+    if ticket_mode == Some(false) {
+        crate::help::text_mode_screen(&mut effective);
+    }
+    let size = effects_size(id, screen);
+    effective.area.width = size.x;
+    effective.area.height = size.y;
+    effective
 }
 
 /// Leave room for a skin's fixed buff rows and columns inside the clipped client area.
@@ -939,11 +957,12 @@ pub(crate) struct ScrolledView;
 pub(crate) const WORD_TAB_HEIGHT: f32 = 18.0;
 
 /// Windows whose tab boxes show every page, a tab for each.
-const TABBED: [WindowId; 4] = [
+const TABBED: [WindowId; 5] = [
     WindowId::AlternateAdvancement,
     WindowId::ActionsWindow,
     WindowId::Options,
     WindowId::Friends,
+    WindowId::Help,
 ];
 
 /// A tab of a skinned window's tab box: the page it shows. Each tab box
@@ -983,6 +1002,10 @@ pub(crate) struct TabWords {
 pub(crate) struct Tabs(std::collections::BTreeMap<(WindowId, std::sync::Arc<str>), usize>);
 
 impl Tabs {
+    /// Selects a page by the identity attached while the actual skin was built.
+    pub(crate) fn choose_page(&mut self, page: &SkinPage) {
+        self.choose(&page.0, page.0.index);
+    }
     /// Shows this page of the tab's tab box.
     pub(crate) fn choose(&mut self, tab: &SkinTab, index: usize) {
         self.0.insert((tab.window, tab.tab_box.clone()), index);

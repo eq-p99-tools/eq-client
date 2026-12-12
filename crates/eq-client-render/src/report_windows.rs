@@ -389,7 +389,7 @@ enum Pressed {
     /// Say this line.
     Say(ReportLine),
     /// Send this, and say the line once the session says it went.
-    Send(Box<ClientCommand>, Option<ReportLine>),
+    Send(Box<ClientCommand>, Option<crate::reports::PendingEcho>),
     /// Ask the bug report's question.
     Ask,
 }
@@ -487,7 +487,7 @@ impl ReportWindows {
                     Box::new(ClientCommand::Report(
                         stamp.on(ReportCommand::Bug { report: bug }),
                     )),
-                    Some(crate::reports::bug_sent()),
+                    Some(crate::reports::PendingEcho::bug()),
                 )
             }
             Report::Feedback => {
@@ -621,17 +621,20 @@ fn deliver(
     match pressed {
         Pressed::Done | Pressed::Ask => {}
         Pressed::Say(line) => chat.report_lines.push(line),
-        Pressed::Send(command, echo) => match outbox.send(world, *command) {
-            Ok(()) => {
-                chat.report_echo = echo;
-                if note {
-                    // A departure: the program sends the machine's details.
-                    chat.history
-                        .push(crate::chat::system_line(NO_SYSTEM_INFO.to_owned()));
+        Pressed::Send(command, echo) => {
+            let kind = crate::reports::echo_kind(&command);
+            match outbox.send(world, *command) {
+                Ok(()) => {
+                    chat.report_echo.remember(kind, echo);
+                    if note {
+                        // A departure: the program sends the machine's details.
+                        chat.history
+                            .push(crate::chat::system_line(NO_SYSTEM_INFO.to_owned()));
+                    }
                 }
+                Err(refusal) => chat.history.push(crate::chat::system_line(refusal.text())),
             }
-            Err(refusal) => chat.history.push(crate::chat::system_line(refusal.text())),
-        },
+        }
     }
 }
 

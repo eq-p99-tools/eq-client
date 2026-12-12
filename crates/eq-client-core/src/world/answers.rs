@@ -68,8 +68,9 @@ impl ClientWorld {
             ReportAnswer::Sent { report } => {
                 news.notices.push(Notice::ReportSent(*report));
             }
-            ReportAnswer::Refused { reason, .. } => {
+            ReportAnswer::Refused { report, reason } => {
                 news.notices.push(Notice::ReportRefused {
+                    report: *report,
                     reason: reason.clone(),
                 });
             }

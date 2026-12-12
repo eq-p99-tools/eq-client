@@ -33,6 +33,10 @@ use eq_client_core::{
     world::ClientWorld,
 };
 
+mod echoes;
+pub(crate) use echoes::kind as echo_kind;
+pub(crate) use echoes::{PendingEcho, ReportEchoes};
+
 // The lines are the installation's, by their ids; the fallbacks are this
 // client's own words where an installation lacks them.
 
@@ -62,11 +66,11 @@ pub(crate) enum Asked {
     Bug(String),
     /// Feedback, with its words.
     Feedback(String),
-    /// `/viewpetition`. Titanium's program (0x470c6a) shows a GM the
-    /// petition queue window and sends anyone else's name; this client has
-    /// no queue window, so it sends for a GM too (a departure).
+    /// `/viewpetition`: toggles the ticket window when the world enables it,
+    /// selecting Open Tickets on opening; otherwise sends the player's name.
     ViewPetition,
-    /// `/deletepetition` (0x470ce3), as `/viewpetition` is.
+    /// `/deletepetition`: toggles without selecting a page in window mode,
+    /// otherwise sends the player's name through its distinct command.
     DeletePetition,
 }
 
@@ -187,13 +191,15 @@ pub(super) fn say(
 pub(crate) enum Answer {
     /// Sends the command, then, once the session says it went, prints the
     /// echo where the program has one.
-    Send(Box<ClientCommand>, Option<ReportLine>),
+    Send(Box<ClientCommand>, Option<PendingEcho>),
     /// Prints a line and sends nothing.
     Say(ReportLine),
     /// Does nothing, as the program's empty feedback window does.
     Nothing,
     /// Opens the program's window for it, which ignores the words.
     Open(super::report_windows::Report),
+    /// Toggles the existing Help/Ticket window in the world's window mode.
+    Ticket(crate::help::PetitionAction),
 }
 
 /// The bug report window's line for an empty box.
@@ -243,6 +249,13 @@ pub(crate) fn answer(
 ) -> Result<Answer, String> {
     // The queue words take no text and print nothing.
     if matches!(asked, Asked::ViewPetition | Asked::DeletePetition) {
+        if world.petition_form() == PetitionForm::Window {
+            return Ok(Answer::Ticket(if matches!(asked, Asked::ViewPetition) {
+                crate::help::PetitionAction::View
+            } else {
+                crate::help::PetitionAction::Delete
+            }));
+        }
         offered(asked, world)?;
         return Ok(Answer::Send(Box::new(command(asked, world, stamp)), None));
     }
@@ -269,12 +282,11 @@ pub(crate) fn answer(
     if let Asked::Petition(_) = asked {
         match world.petition_form() {
             PetitionForm::Text => {}
-            // TODO(6.511, C1b): the program shows or hides its petition
-            // window here ([0x9928a8]) and ignores the words. Which skin
-            // screen that is is unread, so this client takes the text form:
-            // a departure, labelled.
+            // TODO(6.511, C1b): submitting a petition in window mode still
+            // takes this client's existing text route. The local View/Delete
+            // toggles above do not implement ticket submission/management.
             PetitionForm::Window => bevy::log::debug!(
-                "The world turns the petition window on; this client has none yet, so the petition takes the text form (6.511 departure)"
+                "Window-mode petition submission is not implemented; the petition takes the text form (6.511 departure)"
             ),
         }
     }
@@ -300,7 +312,10 @@ pub(crate) fn answer(
         });
     }
     offered(asked, world)?;
-    let echo = program.then(|| echo(asked)).flatten();
+    let echo = program
+        .then(|| echo(asked))
+        .flatten()
+        .map(|line| PendingEcho::new(asked, line));
     Ok(Answer::Send(Box::new(command(asked, world, stamp)), echo))
 }
 
@@ -541,17 +556,21 @@ mod tests {
         };
         let petition = echo(Asked::Petition("I am stuck".into())).unwrap();
         assert_eq!(
-            (petition.id, petition.colour, petition.arguments.as_slice()),
+            (
+                petition.line.id,
+                petition.line.colour,
+                petition.line.arguments.as_slice()
+            ),
             (PETITION_SENT, 0, ["I am stuck".to_owned()].as_slice())
         );
         let guide = echo(Asked::GuideHelp("where is the bank".into())).unwrap();
-        assert_eq!((guide.id, guide.colour), (GUIDE_SENT, 0));
+        assert_eq!((guide.line.id, guide.line.colour), (GUIDE_SENT, 0));
         let bug = echo(Asked::Bug("pathing: the guard".into())).unwrap();
-        assert_eq!((bug.id, bug.colour), (BUG_SENT, PROGRAM_COLOUR));
-        assert_eq!(bug.arguments, Vec::<String>::new());
+        assert_eq!((bug.line.id, bug.line.colour), (BUG_SENT, PROGRAM_COLOUR));
+        assert_eq!(bug.line.arguments, Vec::<String>::new());
         // The program's feedback window prints nothing once it sends.
         assert_eq!(echo(Asked::Feedback("a note".into())), None);
         // Without an installation's lines, this client's words stand in.
-        assert_eq!(bug.said(None).words.text, "Your bug report was sent.");
+        assert_eq!(bug.line.said(None).words.text, "Your bug report was sent.");
     }
 }
