@@ -1,0 +1,1 @@
+- Show effective Stamina immediately after a landed buff when the native buff model establishes its record, without waiting for a server slot update or re-entry. Preserve refresh/replacement selection, fade handling, received-copy deduplication and unresolved-input safeguards. HP values and authority are unchanged.

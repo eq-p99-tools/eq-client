@@ -17,6 +17,19 @@ impl Bonuses {
         }
     }
 
+    fn record(&mut self, names: &SpellNames, buff: &eq_client_core::Buff) -> Option<()> {
+        if buff.effect_type == 0 {
+            return None;
+        }
+        self.spell(
+            names,
+            buff.spell_id,
+            u16::from(buff.caster_level),
+            u32::from(buff.bard_modifier),
+            buff.effect_type == 4,
+        )
+    }
+
     fn spell(
         &mut self,
         names: &SpellNames,
@@ -114,18 +127,10 @@ pub(super) fn total(world: &ClientWorld, names: &SpellNames) -> Option<i64> {
 fn add_buffs(world: &ClientWorld, names: &SpellNames, bonuses: &mut Bonuses) -> Option<()> {
     let slots = world.buffs().slots()?;
     for buff in slots.values() {
-        if buff.effect_type == 0 {
-            return None;
-        }
-        bonuses.spell(
-            names,
-            buff.spell_id,
-            u16::from(buff.caster_level),
-            u32::from(buff.bard_modifier),
-            buff.effect_type == 4,
-        )?;
+        bonuses.record(names, buff)?;
     }
-    // A landing without a resolved slot may replace an existing contribution.
+    // A proven native model has already selected the record's level, type and
+    // refresh choice. Its numeric value does not require a received slot.
     for effect in world.buffs().effects().values() {
         if slots
             .values()
@@ -133,6 +138,12 @@ fn add_buffs(world: &ClientWorld, names: &SpellNames, bonuses: &mut Bonuses) -> 
         {
             continue;
         }
+        if let Some(record) = world.buffs().modelled_effect_record(effect.spell_id) {
+            bonuses.record(names, record)?;
+            continue;
+        }
+        // An unresolved landing may replace an existing contributor. Keep that
+        // ambiguity separate from a model whose native record is established.
         let mut pending = Bonuses::default();
         pending.spell(
             names,
