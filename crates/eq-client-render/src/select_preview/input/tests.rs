@@ -220,6 +220,7 @@ fn preview_pitch_uses_saved_inversion_and_stays_clear_of_the_poles() {
 fn wheel(app: &mut App, window: Entity, unit: MouseScrollUnit, y: f32) {
     app.world_mut().write_message(MouseWheel {
         unit,
+        phase: bevy::input::touch::TouchPhase::Moved,
         x: 0.0,
         y,
         window,
