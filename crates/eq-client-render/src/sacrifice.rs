@@ -47,7 +47,7 @@ pub(crate) fn answer(
         return Err("The Sacrifice question is no longer current");
     }
     outbox
-        .try_post(online.world(), |stamp| {
+        .post(online.world(), |stamp| {
             ClientCommand::Consent(stamp.on(ConsentCommand::Sacrifice {
                 offer_id: id,
                 accept,
