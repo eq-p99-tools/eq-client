@@ -178,9 +178,18 @@ movement/jump requests; character gravity and server updates still run. Zone or
 session changes restore the attached view. Detaching does not turn camera
 coordinates into character movement packets.
 
+`/viewport x y width height` sets the 3D view in physical window pixels.
+Widths and heights are capped to the window first, then the origin is moved
+inside it. The HUD, windows and cursor keep the full window; world labels,
+outlines and scripted world gestures follow the view. `/viewport reset`
+restores the whole world view. Bare `/viewport` or invalid input reports the
+current `x=... y=... w=... h=...` and usage; successful changes are silent.
+Choices are saved per character and resolution in this client's settings.
+A zero width or height hides the world while leaving the HUD usable.
+
 Drag a framed window's titlebar to move it; use its minimize/restore button when
 present. Passive panels move by dragging their surface. Layouts are constrained
-to the viewport and saved per character. A newly opened window uses saved
+to the full window and saved per character. A newly opened window uses saved
 positions, compatible installed-client positions, or its default layout.
 An installed chat screen that explicitly enables `Style_Sizable` also resizes
 from its edges and corners. Its frame, nested chat content and scrollbar follow

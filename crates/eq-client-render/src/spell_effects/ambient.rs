@@ -8,6 +8,9 @@ use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Resource, Default)]
 pub(crate) struct Environment {
     zone: String,
@@ -40,7 +43,8 @@ fn placements(directory: &Path, zone: &str) -> std::io::Result<Vec<Placed>> {
         .into_iter()
         .enumerate()
         .map(|(i, (emitter, xyz, lifespan))| Placed {
-            position: Vec3::from_array(eq_client_core::render_vector(xyz)),
+            // Environment lists share the zone mesh coordinate frame.
+            position: eq_client_core::axes::from_wld(Vec3::from_array(xyz)),
             seconds: lifespan * 0.001,
             spray: Spray {
                 emitter: emitter.clone(),

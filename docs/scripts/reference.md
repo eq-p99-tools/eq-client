@@ -373,6 +373,10 @@ or occluded. The counters are independent of damage and inventory.
   Reports setting: on Titanium they open their windows unless that setting is on (see
   `report` and `button bug-report ...` in [targets](targets.md)). A person on the staff
   reads each report.
+  `slash("viewport 100 80 800 600")` changes the local world view, and
+  `slash("viewport reset")` restores it. These use the typed local handler,
+  leave the HUD full-window and send no server command. World gestures choose
+  an uncovered point inside the resulting view.
   `slash("follow")` queues the ordinary local follow request for the targeted group
   member. Its deferred request keeps the script's expected admission and zone;
   a changed world withdraws it before movement handles it. Completion of the

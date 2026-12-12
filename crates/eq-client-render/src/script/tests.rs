@@ -5376,3 +5376,81 @@ fn sacrifice_script_dispatch_uses_observed_identity_and_explicit_choice() {
         );
     }
 }
+
+#[test]
+fn viewport_slash_changes_the_same_local_state_and_world_aim_stays_inside_it() {
+    use bevy::{
+        camera::{ComputedCameraValues, RenderTargetInfo},
+        ecs::system::RunSystemOnce,
+    };
+    let (mut app, _) = background(vec![Step::Slash("/viewport 100 120 400 300".into())]);
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::admit(&mut online, 7, crate::online::testing::player(9));
+    app.insert_resource(online);
+    app.add_systems(Update, crate::view_words::answer);
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
+    for ms in [0, 1, 10, 20] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+    let size = app
+        .world_mut()
+        .query_filtered::<&Window, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap()
+        .physical_size();
+    assert_eq!(
+        app.world_mut()
+            .resource_mut::<crate::viewport::State>()
+            .command("", size, std::time::Instant::now())
+            .as_deref(),
+        Some("x=100 y=120 w=400 h=300")
+    );
+    assert!(rx.try_recv().is_err());
+    let main = app
+        .world_mut()
+        .spawn((
+            Camera {
+                viewport: Some(bevy::camera::Viewport {
+                    physical_position: UVec2::new(100, 120),
+                    physical_size: UVec2::new(400, 300),
+                    ..default()
+                }),
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(1280, 720),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+            crate::OrbitCamera {
+                focus: Vec3::ZERO,
+                radius: 10.0,
+                yaw: 0.0,
+                pitch: 0.0,
+                pulled: None,
+                view: default(),
+                look: 0.0,
+            },
+        ))
+        .id();
+    assert_eq!(
+        app.world_mut()
+            .run_system_once(|aim: pointer::Aim| aim.world_at())
+            .unwrap(),
+        Some(Vec2::new(300.0, 270.0))
+    );
+    app.world_mut().get_mut::<Camera>(main).unwrap().is_active = false;
+    assert_eq!(
+        app.world_mut()
+            .run_system_once(|aim: pointer::Aim| aim.world_at())
+            .unwrap(),
+        None
+    );
+}

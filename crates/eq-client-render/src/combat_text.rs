@@ -199,7 +199,7 @@ pub(crate) fn update(
                 let at = camera
                     .world_to_viewport(&GlobalTransform::from(*view), number.position)
                     .ok()?;
-                Some(at / scale.as_ref().map_or(1.0, |scale| scale.0))
+                crate::viewport::local(camera, at, scale.as_ref().map_or(1.0, |scale| scale.0))
             });
         *visibility = if let Some(at) = place {
             node.left = px(at.x);
@@ -237,6 +237,7 @@ fn draw(
 ) {
     commands
         .spawn((
+            crate::viewport::WorldOverlay,
             Number {
                 session,
                 position: hit.position,

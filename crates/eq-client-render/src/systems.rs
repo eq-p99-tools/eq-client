@@ -75,6 +75,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<skinned::looks::Looks>()
         .init_resource::<skinned::KeyFilter>()
         .init_resource::<skinned::option_lists::Selection>()
+        .init_resource::<crate::viewport::State>()
         .init_resource::<chat::ChatState>()
         .init_resource::<chat::ChatLook>()
         .init_resource::<profile_files::Profile>()
@@ -535,7 +536,7 @@ pub(super) fn schedule(app: &mut App) {
                 outfit::dress,
                 character::animate,
                 target::marker::update,
-                (combat_text::update, crate::marquee::present),
+                crate::marquee::present,
                 (schedule_screenshot, select_preview::next_capture).chain(),
                 exit_after_screenshot,
             )
@@ -688,6 +689,13 @@ pub(super) fn install_overlays(app: &mut App) {
     windows::register_layout(app);
     paperdoll::register(app);
     crate::creation_preview::register(app);
+    crate::viewport::register(app);
+    app.add_systems(
+        PostUpdate,
+        combat_text::update
+            .after(crate::viewport::Ready)
+            .before(bevy::ui::UiSystems::Prepare),
+    );
     entities::outline::register(app);
     crate::rich_light::register(app);
     crate::water::register(app);

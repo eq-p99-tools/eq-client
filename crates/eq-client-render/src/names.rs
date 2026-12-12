@@ -179,7 +179,8 @@ pub(crate) fn update(
                 .world_to_viewport(&GlobalTransform::from(*view), above)
                 .ok()?;
             let size = camera.logical_viewport_size()?;
-            Some(Vec2::new(at.x, size.y - at.y) / factor)
+            let local = crate::viewport::local(camera, at, factor)?;
+            Some(Vec2::new(local.x, size.y / factor - local.y))
         });
         let Some(&tag) = drawn.0.get(&root) else {
             drawn
@@ -292,6 +293,7 @@ fn spawn_tag(commands: &mut Commands, words: String, colour: Color) -> Entity {
     commands
         .spawn((
             NameTag,
+            crate::viewport::WorldOverlay,
             Text::new(words),
             crate::theme::font(crate::theme::Size::Label),
             TextColor(colour),
@@ -320,14 +322,13 @@ pub(crate) struct NamesPlugin;
 
 impl Plugin for NamesPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(Update, request.in_set(crate::Stage::Present));
         app.add_systems(
-            Update,
-            (request, update)
-                .chain()
-                .after(crate::target::marker::update)
+            PostUpdate,
+            update
+                .after(crate::viewport::Ready)
                 .before(crate::combat_text::update)
-                .before(crate::marquee::present)
-                .in_set(crate::Stage::Present),
+                .before(bevy::ui::UiSystems::Prepare),
         );
     }
 }
