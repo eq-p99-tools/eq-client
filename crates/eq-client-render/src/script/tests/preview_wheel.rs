@@ -92,6 +92,41 @@ fn preview_wheel_parsed_action_reaches_the_ui_consumer_once_and_obeys_its_option
 }
 
 #[test]
+fn preview_wheel_public_background_ownership_needs_no_focus_or_world_admission() {
+    for focused in [false, true] {
+        let steps = parse::parse("wheel(\"preview\", 1)\nwait(100)", Path::new(".")).unwrap();
+        let (mut app, camera) = fixture(steps);
+        app.world_mut().resource_mut::<Script>().offline = false;
+        app.world_mut().resource_mut::<Script>().local = false;
+        app.world_mut()
+            .resource_mut::<crate::online::OnlineState>()
+            .enabled = true;
+        let mut windows = app.world_mut().query::<&mut Window>();
+        windows.single_mut(app.world_mut()).unwrap().focused = focused;
+        frame(&mut app, 0);
+        // Background ownership explicitly works without native window focus,
+        // including public-session models; it still uses preview UI routing.
+        let expected = 25.0 * (-0.12_f32).exp();
+        assert!(
+            (app.world()
+                .get::<crate::OrbitCamera>(camera)
+                .unwrap()
+                .radius
+                - expected)
+                .abs()
+                < 1e-4
+        );
+        assert!(
+            app.world()
+                .resource::<crate::online::OnlineState>()
+                .world()
+                .session_id()
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn preview_wheel_rejects_full_ui_cover_and_world_wheel_keeps_its_world_requirement() {
     for covered in [false, true] {
         let step = if covered {
