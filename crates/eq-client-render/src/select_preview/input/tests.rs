@@ -393,3 +393,17 @@ fn preview_zero_or_invalid_wheel_does_not_take_control() {
         assert!(app.world().resource::<Preview>().turning);
     }
 }
+
+#[test]
+fn stale_preview_script_input_cannot_fall_back_to_native_wheel_routing() {
+    let (mut app, camera, _, window) = app();
+    app.update();
+    app.insert_resource(crate::script::WorldInput {
+        active: true,
+        preview: Some(((0, 8, 2), Vec2::splat(50.0))),
+        ..default()
+    });
+    wheel(&mut app, window, MouseScrollUnit::Line, 1.0);
+    assert_eq!(app.world().get::<OrbitCamera>(camera).unwrap().radius, 25.0);
+    assert!(app.world().resource::<Preview>().turning);
+}

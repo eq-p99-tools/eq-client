@@ -61,6 +61,9 @@ pub(crate) fn orbit_input(
     // A captured RMB drag can cross UI; its wheel still belongs to the UI
     // beneath the pointer. Reuse the in-game exponential notch scale without
     // entering its first-person modes or altering the character's heading.
+    let preview_gesture = scripted
+        .as_deref()
+        .is_some_and(|input| input.preview.is_some());
     let scripted_point = scripted
         .as_deref()
         .filter(|input| input.active)
@@ -72,16 +75,19 @@ pub(crate) fn orbit_input(
     let scripted_clear = scripted_point.is_some_and(|point| {
         window.is_some_and(|(_, window)| !ui.covers(point * window.scale_factor()))
     });
-    if (available || scripted_clear)
+    let wheel_ready = if preview_gesture {
+        scripted_clear
+    } else {
+        available
+            && window
+                .and_then(|(_, window)| window.physical_cursor_position())
+                .is_some_and(|cursor| !ui.contains(cursor))
+    };
+    if wheel_ready
         && options.options.wheel_zoom
         && wheel.surface.is_none()
         && wheel.lines != 0.0
         && wheel.lines.is_finite()
-        && (scripted_clear
-            || (scripted_point.is_none()
-                && window
-                    .and_then(|(_, window)| window.physical_cursor_position())
-                    .is_some_and(|cursor| !ui.contains(cursor))))
         && let Ok(mut camera) = cameras.single_mut()
     {
         camera.radius = (camera.radius * (-wheel.lines * 0.12).exp()).clamp(
