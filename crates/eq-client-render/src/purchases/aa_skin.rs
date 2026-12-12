@@ -161,11 +161,7 @@ fn draw_ranks(
     session: u64,
 ) {
     let aa = world.alternate_advancement();
-    for ability in aa
-        .ability_rows()
-        .into_iter()
-        .filter(|row| row.shown.kind == list.kind)
-    {
+    for ability in aa.ability_rows().filter(|row| row.shown.kind == list.kind) {
         let rank = ability.shown;
         let current = ability
             .current
@@ -249,7 +245,6 @@ pub(crate) fn fill(
                             ability,
                         } if visit == session => aa
                             .ability_rows()
-                            .into_iter()
                             .find(|row| row.ability == ability)
                             .map(|row| row.next.unwrap_or(row.shown)),
                         _ => None,

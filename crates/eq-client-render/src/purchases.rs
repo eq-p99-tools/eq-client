@@ -338,7 +338,6 @@ impl PurchaseState {
             let rank = world
                 .alternate_advancement()
                 .ability_rows()
-                .into_iter()
                 .find(|row| row.ability == ability)?
                 .next?;
             let cost = rank.cost;
@@ -717,7 +716,6 @@ fn display(
             );
             let offers = aa
                 .ability_rows()
-                .into_iter()
                 .map(|row| {
                     let next = row.next.filter(|rank| aa_trainable(world, rank));
                     let level = row

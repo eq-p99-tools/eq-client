@@ -38,7 +38,7 @@ fn snapshot(
             selections.iter().map(|selected| json!(selected.id)),
         )),
         "trainable": bounded(
-            facts.ability_rows().into_iter().filter_map(|row| row.next).filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
+            facts.ability_rows().filter_map(|row| row.next).filter(|rank| trainable(rank)).map(|rank| json!({ "id": rank.id, "cost": rank.cost })),
         ),
         "activatable": bounded(facts.activatable().map(|rank| json!(rank.id))),
         "points": facts.points().map(|points| json!({
