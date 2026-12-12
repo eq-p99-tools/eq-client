@@ -1,5 +1,7 @@
 use super::*;
 
+mod petitions;
+
 fn runs(markup: &str) -> Vec<(String, [u8; 3], Option<String>)> {
     parse(markup)
         .into_iter()

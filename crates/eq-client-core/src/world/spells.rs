@@ -295,10 +295,20 @@ impl ClientWorld {
         // R20 (d): caster spawn +0x24c, plus effect 0x110's total for a Bard
         // song, which this client does not know: a Bard caster's is left
         // unknown.
-        let caster_level = self
-            .spawn(effect.caster_id)
-            .filter(|caster| caster.state.class.is_some_and(|class| class != 8))
-            .map(|caster| caster.state.level)
+        // Our admitted player is stored separately from the other spawns.
+        // Resolve that same caster identity without borrowing the target's
+        // level or treating the action's level as a native record.
+        let caster = self
+            .player()
+            .filter(|player| player.spawn_id == effect.caster_id)
+            .map(|player| (player.class, player.level))
+            .or_else(|| {
+                self.spawn(effect.caster_id)
+                    .map(|caster| (caster.state.class.map(u32::from), caster.state.level))
+            });
+        let caster_level = caster
+            .filter(|(class, _)| class.is_some_and(|class| class != 8))
+            .map(|(_, level)| level)
             .filter(|level| *level != 0);
         // What step 4 compares, from the spell data (read R49-22e); each
         // held spell's level comes from its record in the tracker.

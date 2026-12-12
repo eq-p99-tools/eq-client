@@ -2198,6 +2198,7 @@ fn a_typed_line_sends_a_report_to_the_staff() {
         Ok(ClientCommand::Report(Stamped { stamp: Stamp { session_id: 1, .. }, command: ReportCommand::Petition { text, .. } }))
             if text == "I am stuck in the wall."
     ));
+    assert_eq!(app.world().resource::<ChatState>().report_echo.len(), 1);
     // `/bug` is `/bugreport`, as the official parser resolves it.
     send_typed(&mut app, "/bug doors: it will not open");
     match receiver.try_recv() {
@@ -2212,8 +2213,8 @@ fn a_typed_line_sends_a_report_to_the_staff() {
         }
         other => panic!("{other:?}"),
     }
-    // The program's echo waits for the session to say the report went.
-    assert!(app.world().resource::<ChatState>().report_echo.is_some());
+    // The petition and bug report each keep their own pending line.
+    assert_eq!(app.world().resource::<ChatState>().report_echo.len(), 2);
     // Petition and guidehelp keep their existing empty-line responses.
     for line in ["/petition", "/guidehelp   "] {
         send_typed(&mut app, line);
@@ -2265,6 +2266,57 @@ fn a_typed_line_sends_a_report_to_the_staff() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn typed_petition_view_delete_dispatch_in_order_without_local_queue_success() {
+    let (mut app, receiver) = slash_app(true);
+    for line in [
+        "/petition Synthetic request.",
+        "/viewpetition",
+        "/deletepetition",
+    ] {
+        send_typed(&mut app, line);
+    }
+    let sent = receiver.try_iter().collect::<Vec<_>>();
+    assert_eq!(sent.len(), 3);
+    let mut kinds = Vec::new();
+    for command in sent {
+        let ClientCommand::Report(Stamped { stamp, command }) = command else {
+            panic!("expected a normal report command");
+        };
+        assert_eq!(stamp.session_id, 1);
+        kinds.push(command);
+    }
+    assert_eq!(
+        kinds,
+        [
+            ReportCommand::Petition {
+                text: "Synthetic request.".into()
+            },
+            ReportCommand::ViewPetition,
+            ReportCommand::DeletePetition
+        ]
+    );
+    assert_eq!(app.world().resource::<ChatState>().report_lines.len(), 0);
+    assert_eq!(
+        app.world()
+            .resource::<ChatState>()
+            .history
+            .lines(ChatTab::All)
+            .len(),
+        0
+    );
+    // Fresh queue requests keep taking the ordinary route, without a UI timer.
+    for line in [
+        "/viewpetition",
+        "/deletepetition",
+        "/viewpetition",
+        "/deletepetition",
+    ] {
+        send_typed(&mut app, line);
+    }
+    assert_eq!(receiver.try_iter().count(), 4);
 }
 
 #[test]

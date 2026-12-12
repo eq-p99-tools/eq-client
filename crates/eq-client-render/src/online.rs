@@ -1068,7 +1068,11 @@ pub(super) fn receive(
                 state.movement_reports.reset();
                 chat.socials = super::socials::Inbox::default();
                 match reason {
-                    Reset::Entered => chat.admit_links(&state),
+                    Reset::Entered => {
+                        chat.report_echo.clear();
+                        chat.petition_window.clear();
+                        chat.admit_links(&state);
+                    }
                     Reset::Camped | Reset::Lost { ended: true, .. } => chat.end_session(),
                     _ => (),
                 }
@@ -1375,6 +1379,17 @@ fn start_entry(
     }
 }
 
+fn trace_spell_effect(effect: &eq_client_core::SpellEffect) {
+    debug!(
+        caster_id = effect.caster_id,
+        target_id = effect.target_id,
+        spell_id = effect.spell_id,
+        caster_level = effect.caster_level,
+        effect_flag = effect.effect_flag,
+        "Own spell effect"
+    );
+}
+
 fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: &ClientWorld) {
     let event = match update {
         WorldUpdate::Game(event) => event,
@@ -1443,12 +1458,7 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
             removed = update.buff.is_none(),
             "Own buff slot update"
         ),
-        WorldEvent::SpellEffect(effect) if !changes.ignored => debug!(
-            spell_id = effect.spell_id,
-            caster_level = effect.caster_level,
-            effect_flag = effect.effect_flag,
-            "Own spell effect"
-        ),
+        WorldEvent::SpellEffect(effect) if !changes.ignored => trace_spell_effect(effect),
         // Hunger and thirst, and each bite the session takes for them.
         WorldEvent::Nourishment(nourishment) => debug!(
             food = nourishment.food,
@@ -1492,15 +1502,15 @@ fn echoed(
     chat: &mut super::chat::ChatState,
 ) -> bool {
     match notice {
-        eq_client_core::world::Notice::ReportSent(_) => {
-            chat.report_echo.take().is_some_and(|echo| {
+        eq_client_core::world::Notice::ReportSent(report) => {
+            chat.report_echo.take(*report).is_some_and(|echo| {
                 chat.history
                     .push(super::chat::system_line(echo.said(messages)));
                 true
             })
         }
-        eq_client_core::world::Notice::ReportRefused { .. } => {
-            chat.report_echo = None;
+        eq_client_core::world::Notice::ReportRefused { report, .. } => {
+            let _ = chat.report_echo.take(*report);
             false
         }
         _ => false,

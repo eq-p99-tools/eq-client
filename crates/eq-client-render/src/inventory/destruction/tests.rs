@@ -556,12 +556,12 @@ fn cancel_and_confirm_use_one_frozen_whole_cursor_and_never_remove_locally() {
                 &mut asked,
                 Instant::now()
             )
-            .is_err()
+            .is_ok()
     );
     assert!(
         state
             .destroy_action(Action::Select, &online, &outbox, &mut asked, Instant::now())
-            .is_err()
+            .is_ok()
     );
     assert!(rx.try_recv().is_err());
     assert_eq!(online.world().inventory(), &before);
@@ -646,13 +646,12 @@ fn queue_failure_releases_confirmation_and_reset_does_not_replay() {
 }
 
 #[test]
-fn unsupported_provider_contents_and_cursor_queue_never_open_confirmation() {
-    for case in 0..3 {
+fn unsupported_provider_and_populated_containers_never_open_confirmation() {
+    for unsupported_provider in [true, false] {
         let mut online = online();
-        if case == 0 {
+        if unsupported_provider {
             online.plan_inventory_as(Some(MoveRules::Quarm));
-        }
-        if case == 1 {
+        } else {
             let mut bag = online.world().inventory().items()[&InventorySlot::CURSOR].clone();
             bag.bag_slots = 4;
             bag.stack_count = None;
@@ -660,10 +659,6 @@ fn unsupported_provider_contents_and_cursor_queue_never_open_confirmation() {
             content.slot = InventorySlot(331);
             content.bag_slots = 0;
             testing::inventory(&mut online, InventoryUpdate::Set(vec![bag, content]));
-        }
-        if case == 2 {
-            let item = online.world().inventory().items()[&InventorySlot::CURSOR].clone();
-            testing::inventory(&mut online, InventoryUpdate::Cursor(vec![item]));
         }
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let outbox = Outbox::new(Some(tx));
@@ -676,4 +671,350 @@ fn unsupported_provider_contents_and_cursor_queue_never_open_confirmation() {
         assert!(asked.question().is_none());
         assert!(rx.try_recv().is_err());
     }
+}
+
+#[test]
+fn empty_cursor_and_inflight_destroy_presses_are_quiet_and_never_queue_future_items() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let mut app = crate::testing::app();
+    let mut online = online();
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+    app.insert_resource(online)
+        .insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<InventoryState>()
+        .init_resource::<Asked>()
+        .add_systems(Update, (input, crate::confirm::buttons).chain());
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Inventory);
+    let select = app
+        .world_mut()
+        .spawn((Button, Interaction::None, Node::default(), Action::Select))
+        .id();
+    let yes = app
+        .world_mut()
+        .spawn((
+            Button,
+            Interaction::None,
+            crate::confirm::AnswerButton(true),
+        ))
+        .id();
+    crate::clicks::testing::click(&mut app, select);
+    assert_eq!(app.world().resource::<InventoryState>().actions.message, "");
+    assert!(app.world().resource::<Asked>().question().is_none());
+    assert!(rx.try_recv().is_err());
+
+    let item = self::online().world().inventory().items()[&InventorySlot::CURSOR].clone();
+    testing::inventory(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        InventoryUpdate::Cursor(vec![item.clone()]),
+    );
+    app.update();
+    assert!(
+        rx.try_recv().is_err(),
+        "an empty press cannot bind a later arrival"
+    );
+    crate::clicks::testing::click(&mut app, select);
+    crate::clicks::testing::click(&mut app, yes);
+    app.update();
+    let ClientCommand::Inventory(Stamped {
+        stamp,
+        command: InventoryCommand::Destroy(request),
+    }) = rx.try_recv().unwrap()
+    else {
+        panic!("one explicit destroy expected");
+    };
+    assert_eq!(request.item, item);
+    crate::clicks::testing::click(&mut app, select);
+    app.update();
+    assert!(rx.try_recv().is_err());
+    assert!(app.world().resource::<Asked>().question().is_none());
+    assert_eq!(app.world().resource::<InventoryState>().actions.message, "");
+    assert!(
+        app.world_mut()
+            .resource_mut::<InventoryState>()
+            .destruction_result(stamp.session_id, request.revision, None)
+    );
+    assert_eq!(app.world().resource::<InventoryState>().actions.message, "");
+}
+
+#[test]
+fn item_destroy_question_uses_installed_2043_with_the_current_name() {
+    let online = online();
+    let item = &online.world().inventory().items()[&InventorySlot::CURSOR];
+    let request = online.world().prepare_cursor_destruction().unwrap();
+    let messages =
+        crate::hud::messages::Messages::parse("EQST0002\n0 0\n2043 Installed destroy %1?\n");
+    let names = crate::spellbook::SpellNames::default();
+    assert_eq!(
+        question(&request).text(&names, &online, Some(&messages), None),
+        format!("Installed destroy {}?", item.details.name)
+    );
+    assert_eq!(
+        question(&request).text(&names, &online, None, None),
+        format!(
+            "Are you absolutely sure you want to destroy your {}?",
+            item.details.name
+        )
+    );
+}
+
+fn two_item_dialog(outbox: Outbox) -> (App, Entity, Entity) {
+    let mut app = crate::testing::app();
+    let mut online = online();
+    let mut first = online.world().inventory().items()[&InventorySlot::CURSOR].clone();
+    first.slot = InventorySlot(23);
+    let mut second = first.clone();
+    second.slot = InventorySlot(24);
+    second.details.id += 1;
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![first, second]));
+    app.insert_resource(online)
+        .insert_resource(outbox)
+        .init_resource::<InventoryState>()
+        .init_resource::<Asked>()
+        .add_systems(Update, (input, crate::confirm::buttons).chain());
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Inventory);
+    let select = app
+        .world_mut()
+        .spawn((Button, Interaction::None, Node::default(), Action::Select))
+        .id();
+    let yes = app
+        .world_mut()
+        .spawn((
+            Button,
+            Interaction::None,
+            crate::confirm::AnswerButton(true),
+        ))
+        .id();
+    (app, select, yes)
+}
+
+#[test]
+fn two_real_slot_pickups_and_dialog_confirmations_send_independent_destroys() {
+    use eq_client_core::{inventory::InventoryAnswer, stamp::Admitted};
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let pickup_sender = Outbox::new(Some(tx.clone()));
+    let (mut app, select, yes) = two_item_dialog(Outbox::new(Some(tx)));
+    for slot in [23, 24] {
+        app.world_mut()
+            .resource_scope(|world, mut state: Mut<InventoryState>| {
+                state.left_click_slot(
+                    InventorySlot(slot),
+                    true,
+                    false,
+                    &mut world.resource_mut::<OnlineState>(),
+                    &pickup_sender,
+                );
+            });
+        let ClientCommand::Inventory(Stamped {
+            stamp,
+            command: InventoryCommand::Move(pickup),
+        }) = rx.try_recv().unwrap()
+        else {
+            panic!("ordinary pickup expected");
+        };
+        let update = InventoryUpdate::Prediction(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .inventory()
+                .items()
+                .values()
+                .cloned()
+                .collect(),
+        );
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::InventoryAnswer(Admitted {
+                session_id: stamp.session_id,
+                event: InventoryAnswer::Action {
+                    revision: pickup.revision,
+                    sequence: pickup.sequence,
+                    update: Some(update),
+                    error: None,
+                },
+            })],
+        );
+        app.world_mut()
+            .resource_scope(|world, mut state: Mut<InventoryState>| {
+                state.action_result(
+                    stamp.session_id,
+                    pickup.revision,
+                    None,
+                    true,
+                    world.resource::<OnlineState>().world().inventory(),
+                );
+            });
+        crate::clicks::testing::click(&mut app, select);
+        assert!(app.world().resource::<Asked>().question().is_some());
+        crate::clicks::testing::click(&mut app, yes);
+        app.update();
+        let ClientCommand::Inventory(Stamped {
+            stamp,
+            command: InventoryCommand::Destroy(destroy),
+        }) = rx.try_recv().unwrap()
+        else {
+            panic!("explicit destroy expected");
+        };
+        testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [WorldEvent::InventoryAnswer(Admitted {
+                session_id: stamp.session_id,
+                event: InventoryAnswer::Action {
+                    revision: destroy.revision,
+                    sequence: None,
+                    update: Some(InventoryUpdate::DestroyCursor),
+                    error: None,
+                },
+            })],
+        );
+        assert!(
+            app.world_mut()
+                .resource_mut::<InventoryState>()
+                .destruction_result(stamp.session_id, destroy.revision, None)
+        );
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<OnlineState>()
+                .world()
+                .inventory()
+                .items()
+                .contains_key(&InventorySlot::CURSOR)
+        );
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn queued_items_do_not_replace_the_current_item_in_destroy_consent_or_submission() {
+    let online = queued_cursor_online();
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = crate::testing::app();
+    app.insert_resource(online)
+        .insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<InventoryState>()
+        .init_resource::<Asked>()
+        .add_systems(Update, (input, crate::confirm::buttons).chain());
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Inventory);
+    let select = app
+        .world_mut()
+        .spawn((Button, Interaction::None, Node::default(), Action::Select))
+        .id();
+    let no = app
+        .world_mut()
+        .spawn((
+            Button,
+            Interaction::None,
+            crate::confirm::AnswerButton(false),
+        ))
+        .id();
+    let yes = app
+        .world_mut()
+        .spawn((
+            Button,
+            Interaction::None,
+            crate::confirm::AnswerButton(true),
+        ))
+        .id();
+    crate::clicks::testing::click(&mut app, select);
+    assert!(matches!(
+        app.world().resource::<Asked>().question(),
+        Some(Question::DestroyItem {
+            session_id: 7,
+            item_id: 12056,
+            ..
+        })
+    ));
+    assert!(rx.try_recv().is_err());
+    crate::clicks::testing::click(&mut app, no);
+    app.update();
+    assert!(app.world().resource::<Asked>().question().is_none());
+    assert!(rx.try_recv().is_err());
+    crate::clicks::testing::click(&mut app, select);
+    crate::clicks::testing::click(&mut app, yes);
+    app.update();
+    let ClientCommand::Inventory(Stamped {
+        command: InventoryCommand::Destroy(request),
+        ..
+    }) = rx.try_recv().unwrap()
+    else {
+        panic!("expected the current item's explicit Destroy request");
+    };
+    assert_eq!(request.item.details.id, 12056);
+    // Submission is not a received deletion. No queued successor is destroyed.
+    let inventory = app.world().resource::<OnlineState>().world().inventory();
+    assert_eq!(inventory.items()[&InventorySlot::CURSOR].details.id, 12056);
+    assert_eq!(inventory.queued().count(), 2);
+    app.update();
+    assert!(rx.try_recv().is_err());
+}
+
+fn queued_cursor_online() -> OnlineState {
+    let mut online = online();
+    let mut current = online.world().inventory().items()[&InventorySlot::CURSOR].clone();
+    current.details.id = 12056;
+    current.details.name = "Held item fixture".into();
+    let mut first = current.clone();
+    first.details.id = 24990;
+    first.details.name = "First queued fixture".into();
+    let mut second = current.clone();
+    second.details.id = 14751;
+    second.details.name = "Second queued fixture".into();
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![current]));
+    testing::inventory(&mut online, InventoryUpdate::Cursor(vec![first]));
+    testing::inventory(&mut online, InventoryUpdate::Cursor(vec![second]));
+    online
+}
+
+#[test]
+fn a_current_item_question_cannot_destroy_a_successor_promoted_before_yes() {
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    let mut app = crate::testing::app();
+    app.insert_resource(queued_cursor_online())
+        .insert_resource(Outbox::new(Some(tx)))
+        .init_resource::<InventoryState>()
+        .init_resource::<Asked>()
+        .add_systems(Update, (input, crate::confirm::buttons).chain());
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Inventory);
+    let select = app
+        .world_mut()
+        .spawn((Button, Interaction::None, Node::default(), Action::Select))
+        .id();
+    let yes = app
+        .world_mut()
+        .spawn((
+            Button,
+            Interaction::None,
+            crate::confirm::AnswerButton(true),
+        ))
+        .id();
+    crate::clicks::testing::click(&mut app, select);
+    assert!(matches!(
+        app.world().resource::<Asked>().question(),
+        Some(Question::DestroyItem { item_id: 12056, .. })
+    ));
+    testing::inventory(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        InventoryUpdate::Remove(InventorySlot::CURSOR),
+    );
+    crate::clicks::testing::click(&mut app, yes);
+    app.update();
+    assert!(rx.try_recv().is_err());
+    assert!(app.world().resource::<Asked>().question().is_none());
+    let inventory = app.world().resource::<OnlineState>().world().inventory();
+    assert_eq!(inventory.items()[&InventorySlot::CURSOR].details.id, 24990);
+    assert_eq!(inventory.queued().count(), 1);
+    crate::clicks::testing::click(&mut app, select);
+    assert!(matches!(
+        app.world().resource::<Asked>().question(),
+        Some(Question::DestroyItem { item_id: 24990, .. })
+    ));
+    assert!(rx.try_recv().is_err());
 }

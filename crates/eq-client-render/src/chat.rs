@@ -266,12 +266,14 @@ pub(super) struct ChatState {
     pub(crate) paced: Option<(std::time::Instant, String)>,
     /// The line to print once the session says the typed report went
     /// (read R49-23): the program's echo.
-    pub(crate) report_echo: Option<super::reports::ReportLine>,
+    pub(crate) report_echo: super::reports::ReportEchoes,
     /// Lines a report command prints at once, for [`super::reports::say`].
     pub(crate) report_lines: Vec<super::reports::ReportLine>,
     /// The report window a typed command asked to open, for
     /// [`super::report_windows::open`].
     pub(crate) report_window: Option<super::report_windows::Report>,
+    /// Native view/delete requests for the existing Ticket/Help window.
+    pub(crate) petition_window: Vec<crate::help::PetitionAction>,
     /// A `/safelock` password, while set ([`super::safe_lock`]).
     pub(crate) safe_lock: Option<super::safe_lock::Lock>,
     /// A `/loc` or `/time`, waiting to be answered.
@@ -771,6 +773,7 @@ impl ChatState {
             shield_words,
             report_echo,
             report_window,
+            petition_window,
             safe_lock,
             // Cleared elsewhere: the link scope, the message of the day and
             // recall by `end_session`, the social inbox at every reset, and
@@ -842,7 +845,9 @@ impl ChatState {
         *viewport_asked = None;
         (*assist_words, *shield_words) = (None, None);
         // An echo waits on the ended session's answer.
-        (*report_echo, *report_window) = (None, None);
+        report_echo.clear();
+        *report_window = None;
+        petition_window.clear();
         // The lock is the zone entry's, and so the session's.
         *safe_lock = None;
     }
@@ -2367,11 +2372,13 @@ fn typed_report(
     let stamp = outbox.stamp(world)?;
     match super::reports::answer(asked, world, stamp)? {
         Answer::Send(command, echo) => {
+            let kind = super::reports::echo_kind(&command);
             outbox.send(world, *command)?;
-            state.report_echo = echo;
+            state.report_echo.remember(kind, echo);
         }
         Answer::Say(line) => state.report_lines.push(line),
         Answer::Open(report) => state.report_window = Some(report),
+        Answer::Ticket(action) => state.petition_window.push(action),
         Answer::Nothing => {}
     }
     Ok(())

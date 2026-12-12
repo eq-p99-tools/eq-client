@@ -12,7 +12,9 @@ use bevy::{
     ecs::system::BoxedSystem,
     prelude::*,
     render::{
-        extract_component::ExtractComponent, render_resource::ShaderType, view::ColorGrading,
+        extract_component::ExtractComponent,
+        render_resource::ShaderType,
+        view::{ColorGrading, ColorGradingUniform},
     },
     shader::ShaderRef,
 };
@@ -25,6 +27,7 @@ struct DisplayGrade {
     exponent: f32,
     exposure: f32,
     saturation: f32,
+    balance: Mat3,
 }
 
 impl DisplayGrade {
@@ -32,6 +35,7 @@ impl DisplayGrade {
         exponent: 1.0,
         exposure: 1.0,
         saturation: 1.0,
+        balance: Mat3::IDENTITY,
     };
 
     fn for_view(
@@ -43,17 +47,29 @@ impl DisplayGrade {
         // In LDR, the materials already grade themselves. In HDR, Bevy's
         // tonemapping pass normally grades the image, but it returns early
         // for None. Rich Lighting's outdoor glow requires that HDR path.
-        let (exposure, saturation) = if hdr && matches!(tone, Some(Tonemapping::None)) {
-            grade.map_or((1.0, 1.0), |grade| {
-                (grade.global.exposure.exp2(), grade.global.post_saturation)
+        let (balance, exposure, saturation) = if hdr && matches!(tone, Some(Tonemapping::None)) {
+            grade.map_or((Mat3::IDENTITY, 1.0, 1.0), |grade| {
+                // Use the same conversion and zero-temperature/tint feature gate
+                // as Bevy's ordinary grading pass; do not compensate with a tint.
+                let balance = if grade.global.temperature != 0.0 || grade.global.tint != 0.0 {
+                    ColorGradingUniform::from(grade.clone()).balance
+                } else {
+                    Mat3::IDENTITY
+                };
+                (
+                    balance,
+                    grade.global.exposure.exp2(),
+                    grade.global.post_saturation,
+                )
             })
         } else {
-            (1.0, 1.0)
+            (Mat3::IDENTITY, 1.0, 1.0)
         };
         Self {
             exponent: gamma_exponent(gamma),
             exposure,
             saturation,
+            balance,
         }
     }
 }
@@ -212,7 +228,8 @@ mod tests {
             DisplayGrade {
                 exponent: 0.5,
                 exposure: 0.25,
-                saturation: 0.6
+                saturation: 0.6,
+                balance: Mat3::IDENTITY,
             }
         );
     }
@@ -234,3 +251,6 @@ mod tests {
 
 #[cfg(test)]
 mod gpu_probe;
+
+#[cfg(test)]
+mod white_balance_tests;

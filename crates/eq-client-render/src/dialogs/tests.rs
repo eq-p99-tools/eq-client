@@ -367,6 +367,7 @@ fn escape_on_a_received_server_dialog_only_dismisses_the_displayed_offer() {
                 duration: None,
                 popup_id: 10,
                 negative_id: 11,
+                timeout_id: 0,
             },
         })],
     );
@@ -415,6 +416,7 @@ fn a_received_popup_presents_colored_grid_cells_and_scoped_controls() {
                 duration: None,
                 popup_id: 10,
                 negative_id: 0,
+                timeout_id: 0,
             },
         })],
     );

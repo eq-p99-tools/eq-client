@@ -159,10 +159,63 @@ fn verify_curve_free_hdr(app: &mut App, camera: Entity, image: &Handle<Image>, n
     let mut night = ColorGrading::default();
     night.global.exposure = -2.0;
     night.global.post_saturation = 0.6;
-    app.world_mut().entity_mut(camera).insert((Hdr, night));
+    app.world_mut()
+        .entity_mut(camera)
+        .insert((Hdr, night.clone()));
     let hdr_night = pixel(app, image);
     println!("Curve-free HDR with -2 stops RGBA {hdr_night:?}");
     assert!(hdr_night[0] > 15 && hdr_night[0] < neutral[0] - 20);
+    verify_white_balance(app, camera, image, &night, hdr_night);
     app.world_mut().entity_mut(camera).remove::<Hdr>();
     assert_eq!(pixel(app, image), neutral);
+}
+
+/// Read real pixels from the same fullscreen shader; the expected value uses
+/// the normal engine's white-balance conversion, before the retained night grade.
+fn verify_white_balance(
+    app: &mut App,
+    camera: Entity,
+    image: &Handle<Image>,
+    night: &ColorGrading,
+    neutral: [u8; 4],
+) {
+    let source = CLEAR.to_linear();
+    let source = Vec3::new(source.red, source.green, source.blue);
+    for (temperature, tint) in [(-0.12, 0.0), (0.15, 0.0), (0.0, 0.05), (0.0, 0.0)] {
+        let mut grade = night.clone();
+        grade.global.temperature = temperature;
+        grade.global.tint = tint;
+        app.world_mut().entity_mut(camera).insert(grade.clone());
+        let actual = pixel(app, image);
+        let balance = if temperature == 0.0 && tint == 0.0 {
+            Mat3::IDENTITY
+        } else {
+            ColorGradingUniform::from(grade.clone()).balance
+        };
+        let exposed = (balance * source).max(Vec3::ZERO) * grade.global.exposure.exp2();
+        let luminance = exposed.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+        let rgb = Vec3::splat(luminance).lerp(exposed, grade.global.post_saturation);
+        let expected = Color::linear_rgb(rgb.x, rgb.y, rgb.z)
+            .to_srgba()
+            .to_u8_array();
+        println!(
+            "HDR white balance {temperature}/{tint}: actual={actual:?}, expected={expected:?}"
+        );
+        for channel in 0..3 {
+            assert!(actual[channel].abs_diff(expected[channel]) <= 2);
+        }
+        assert_eq!(actual[3], 255);
+        if temperature == 0.0 && tint == 0.0 {
+            assert_eq!(
+                actual, neutral,
+                "restoring neutral balance must retain #885"
+            );
+        } else {
+            assert_ne!(
+                actual[..3],
+                neutral[..3],
+                "white balance did not reach GPU pixels"
+            );
+        }
+    }
 }

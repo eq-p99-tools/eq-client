@@ -682,6 +682,8 @@ pub enum Notice {
     /// A petition, bug report or feedback was not sent, and why, in the
     /// session's words, which never repeat the report.
     ReportRefused {
+        /// Which local report was not submitted.
+        report: eq_network_game::reports::ReportKind,
         /// Why, in the session's words.
         reason: String,
     },

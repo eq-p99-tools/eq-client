@@ -178,6 +178,7 @@ fn guards_589_abort_a_held_action_on_observed_hp_height_popup_or_disconnect() {
                         duration: None,
                         popup_id: 1,
                         negative_id: 0,
+                        timeout_id: 0,
                     },
                 })],
             ),

@@ -934,9 +934,7 @@ fn tabbed_pages(
                 ..node
             },
         ));
-        if page.name == super::filters::PAGE || page.pieces.iter().any(|(_,e)| matches!(e, Element::Listbox(l) if matches!(l.id.as_deref(),Some("FilterList" | "OFP_FilterList")))) {
-            viewport.insert(super::filters::FiltersPage);
-        }
+        tag_page(&mut viewport, context.id, page);
         if wrapping {
             viewport.insert((
                 ScrollPosition::default(),
@@ -957,6 +955,18 @@ fn tabbed_pages(
                 .unwrap_or(&fallback);
             scrollbar::page(window, art, look, &area, scrolled);
         }
+    }
+}
+
+/// Attach page behavior by its authored identity, independently of tab order.
+fn tag_page(viewport: &mut EntityCommands, id: WindowId, page: &eq_client_assets::sidl::Page) {
+    if id == WindowId::Help
+        && let Some(page) = crate::help::TicketTab::of(&page.name)
+    {
+        viewport.insert(page);
+    }
+    if page.name == super::filters::PAGE || page.pieces.iter().any(|(_,e)| matches!(e, Element::Listbox(l) if matches!(l.id.as_deref(),Some("FilterList" | "OFP_FilterList")))) {
+        viewport.insert(super::filters::FiltersPage);
     }
 }
 

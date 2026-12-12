@@ -404,6 +404,7 @@ fn a_report_says_this_clients_line_only_where_the_server_says_none() {
     assert_eq!(line(Notice::ReportSent(ReportKind::Feedback)), []);
     assert_eq!(
         line(Notice::ReportRefused {
+            report: ReportKind::Petition,
             reason: "Wait a little before sending another petition.".into()
         }),
         [(

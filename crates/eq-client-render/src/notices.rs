@@ -909,7 +909,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
                 ReportKind::Feedback | ReportKind::PetitionQueue => Vec::new(),
             }
         }
-        Notice::ReportRefused { reason } | Notice::ChatRefused { reason } => {
+        Notice::ReportRefused { reason, .. } | Notice::ChatRefused { reason } => {
             chat(Said::own(reason.clone()))
         }
         // eqstr 1406, where the installation has it.

@@ -10,7 +10,8 @@
 //! - The title label stays blank, because the program never sets it.
 //! - The other three tabs are the server's petition pages, which the
 //!   program only offers when the server asks for them; here they are
-//!   drawn and do nothing.
+//!   drawn; petition view/delete can toggle this window and select the named
+//!   Open Tickets page. Ticket management requests are not implemented here.
 //! - Reset Tips turns the tips back on and shows the Tip of the Day window
 //!   ([`crate::tips`]).
 //! - A link in a tip opens this window on its page.
@@ -28,6 +29,63 @@ const WINDOW: WindowId = WindowId::Help;
 const CONTENTS: &str = "help.html";
 /// The page text's colour where no `<c>` sets one, as an STML box starts.
 const INK: [u8; 3] = [255, 255, 255];
+
+/// The two native slash commands share a window, with different opening pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PetitionAction {
+    View,
+    Delete,
+}
+
+/// Named pages, resolved against the skin rather than its authored tab order.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TicketTab {
+    Help,
+    KnowledgeBase,
+    NewTicket,
+    OpenTickets,
+}
+
+impl TicketTab {
+    pub(crate) fn of(name: &str) -> Option<Self> {
+        match name {
+            "HelpPage" => Some(Self::Help),
+            "KnowledgeBasePage" => Some(Self::KnowledgeBase),
+            "NewTicketPage" => Some(Self::NewTicket),
+            "OpenTicketsPage" => Some(Self::OpenTickets),
+            _ => None,
+        }
+    }
+}
+
+/// The program removes these three named service pages in text mode. Keep
+/// ordinary Help and any unrelated custom page; do not guess management actions.
+pub(crate) fn text_mode_screen(screen: &mut eq_client_assets::sidl::Screen) {
+    for (_, element) in &mut screen.pieces {
+        if let eq_client_assets::sidl::Element::Tabs(tabs) = element {
+            tabs.pages
+                .retain(|page| matches!(TicketTab::of(&page.name), None | Some(TicketTab::Help)));
+        }
+    }
+}
+
+/// Only this window's rendered pages depend on the received petition mode.
+pub(crate) fn frame_mode(
+    id: WindowId,
+    online: Option<&crate::online::OnlineState>,
+) -> Option<bool> {
+    (id == WINDOW).then(|| {
+        online.is_some_and(|online| {
+            online.world().petition_form() == eq_client_core::reports::PetitionForm::Window
+        })
+    })
+}
+
+type TicketInputs<'w, 's> = (
+    Option<ResMut<'w, crate::chat::ChatState>>,
+    ResMut<'w, crate::skinned::Tabs>,
+    Query<'w, 's, (&'static TicketTab, &'static crate::skinned::SkinPage)>,
+);
 
 /// Adds text to the last run when it has the same look, else as a run.
 fn push(runs: &mut Vec<Run>, text: &str, color: [u8; 3], link: Option<&String>) {
@@ -334,14 +392,47 @@ fn follow(
     (settings, online): (Res<crate::ViewerSettings>, Res<crate::online::OnlineState>),
     mut help: ResMut<Help>,
     (mut clicked, mut opened): (MessageReader<Clicked>, MessageReader<Opened>),
-    (mut was_open, mut opening): (Local<bool>, Local<Option<String>>),
+    (mut was_open, mut opening, mut ticket_mode): (
+        Local<bool>,
+        Local<Option<String>>,
+        Local<Option<bool>>,
+    ),
+    (mut chat, mut chosen, pages): TicketInputs,
 ) {
     if online.world().player().is_none() && (help.page.is_some() || help.home.is_some()) {
         *help = Help::default();
     }
     let directory = settings.0.eq_directory.as_deref();
+    let mut choose = |wanted| {
+        for (kind, page) in &pages {
+            if *kind == wanted {
+                chosen.choose_page(page);
+            }
+        }
+    };
+    let mode = online.world().petition_form() == eq_client_core::reports::PetitionForm::Window;
+    if *ticket_mode != Some(mode) {
+        choose(TicketTab::Help);
+        *ticket_mode = Some(mode);
+    }
+    let mut ticket_opened = false;
+    if let Some(chat) = chat.as_deref_mut() {
+        for action in std::mem::take(&mut chat.petition_window) {
+            if shown.displayed(WINDOW) {
+                shown.close(WINDOW);
+            } else {
+                shown.open(WINDOW);
+                stack.raise(WINDOW);
+                ticket_opened = true;
+                if action == PetitionAction::View {
+                    choose(TicketTab::OpenTickets);
+                }
+            }
+        }
+    }
     let open = shown.displayed(WINDOW);
     if let Some(Opened(page)) = opened.read().last() {
+        choose(TicketTab::Help);
         if open {
             help.home = Some(page.clone());
             help.go(page, directory);
@@ -352,6 +443,9 @@ fn follow(
         }
     }
     if open && !*was_open {
+        if !ticket_opened {
+            choose(TicketTab::Help);
+        }
         let page = opening.take().unwrap_or_else(|| CONTENTS.to_owned());
         help.go(&page, directory);
         help.home = Some(page);
@@ -516,6 +610,7 @@ pub(crate) fn click<P: Component, M: Message + From<String>>(
 /// Registers the Quick Help page.
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<Help>()
+        .init_resource::<crate::skinned::Tabs>()
         .add_message::<Clicked>()
         .add_message::<Opened>()
         .add_systems(
