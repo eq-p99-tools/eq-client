@@ -375,11 +375,11 @@ fn queued_petition_entry_is_discarded_at_the_admission_boundary_before_help_foll
         .unwrap();
     app.update();
     assert!(!app.world().resource::<Shown>().displayed(WINDOW));
-    assert!(
+    assert_eq!(
         app.world()
             .resource::<crate::chat::ChatState>()
-            .petition_window
-            .is_empty()
+            .petition_window,
+        Vec::<PetitionAction>::new()
     );
     assert!(rx.try_recv().is_err());
 }
