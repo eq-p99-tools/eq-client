@@ -108,7 +108,7 @@ impl Question {
                     .filter(|item| online.world().session_id() == Some(session_id)
                         && inventory.revision() == revision && item.details.id == item_id)
                     .map_or_else(String::new, |item| {
-                        let fallback = format!("Are you absolutely sure you want to destroy your {}?", item.details.name);
+                        let fallback = format!("Permanently destroy {}?", item.details.name);
                         messages.map_or_else(|| fallback.clone(), |messages|
                             messages.official(crate::inventory::destruction::ITEM_QUESTION,
                                 std::slice::from_ref(&item.details.name), &fallback))

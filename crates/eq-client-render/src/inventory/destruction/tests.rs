@@ -750,13 +750,13 @@ fn item_destroy_question_uses_installed_2043_with_the_current_name() {
         question(&request).text(&names, &online, Some(&messages), None),
         format!("Installed destroy {}?", item.details.name)
     );
-    assert_eq!(
-        question(&request).text(&names, &online, None, None),
-        format!(
-            "Are you absolutely sure you want to destroy your {}?",
-            item.details.name
-        )
-    );
+    let missing = crate::hud::messages::Messages::parse("EQST0002\n0 0\n2044 Another prompt\n");
+    for catalog in [None, Some(&missing)] {
+        assert_eq!(
+            question(&request).text(&names, &online, catalog, None),
+            format!("Permanently destroy {}?", item.details.name)
+        );
+    }
 }
 
 fn two_item_dialog(outbox: Outbox) -> (App, Entity, Entity) {
