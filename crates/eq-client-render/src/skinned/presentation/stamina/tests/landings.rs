@@ -279,3 +279,37 @@ fn modelled_reverse_and_unknown_formula_records_keep_their_existing_semantics() 
     land(&mut unknown, &unknown_formula, 279, 9, 4);
     assert_eq!(shown(&unknown, &unknown_formula, 6), "");
 }
+
+#[test]
+fn a_new_admission_cannot_retain_the_previous_landings_bonus() {
+    let names = SpellNames::parse(&row(279, 8, 101, 15, 5));
+    let mut online = fixture();
+    land(&mut online, &names, 279, 9, 4);
+    assert_eq!(shown(&online, &names, 6), "97");
+    let player = online.world().player().unwrap().clone();
+    testing::admit(&mut online, 2, player);
+    assert!(online.world().buffs().effects().is_empty());
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+    testing::news(&mut online, [WorldEvent::BuffSnapshot(vec![None; 25])]);
+    assert_eq!(
+        shown(&online, &names, 6),
+        "",
+        "AA from the old admission is not current"
+    );
+    testing::news(
+        &mut online,
+        [WorldEvent::AdvancementAnswer(Admitted {
+            session_id: 2,
+            event: AdvancementAnswer::Updated {
+                updates: vec![
+                    Update::Selections(Some(vec![Selection { id: 42, value: 1 }])),
+                    Update::Definition {
+                        id: 42,
+                        rank: Some(rank(2, 0)),
+                    },
+                ],
+            },
+        })],
+    );
+    assert_eq!(shown(&online, &names, 6), "82");
+}
