@@ -17,9 +17,11 @@ impl<'a> Motion<'a> {
         now: Instant,
     ) -> Option<Self> {
         let spawn = world.spawn(remote.id)?;
-        if world.generation() != eq_client_core::GameDialect::Titanium
-            || spawn.state.kind != eq_client_core::SpawnKind::Player
-        {
+        match world.generation() {
+            eq_client_core::GameDialect::Titanium => (),
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => return None,
+        }
+        if spawn.state.kind != eq_client_core::SpawnKind::Player {
             return None;
         }
         let carried = remote.carried_velocity(spawn.reported);
