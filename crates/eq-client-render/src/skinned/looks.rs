@@ -40,7 +40,7 @@ pub(crate) fn load(
         .zip(settings.0.official_settings())
         .map(|((character, world), official)| official.window_looks(character, world))
         .unwrap_or_default();
-    let locks = profile
+    let immovable = profile
         .names()
         .zip(settings.0.official_settings())
         .map(|((character, world), official)| official.window_locks(character, world))
@@ -50,7 +50,7 @@ pub(crate) fn load(
         .chain(WindowId::bags())
         .filter_map(|id| {
             let section = id.section()?;
-            locks
+            immovable
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(&section))
                 .map(|(_, locked)| (id, *locked))

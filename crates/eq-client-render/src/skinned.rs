@@ -269,6 +269,7 @@ type SkinKey = (std::path::PathBuf, String);
 /// The skin's windows as read, by installation folder, skin and screen:
 /// read once, whatever rebuilds the frames they are drawn in.
 #[derive(Resource, Default)]
+#[allow(clippy::struct_field_names)] // The screen cache is distinct from libraries and defaults.
 pub(crate) struct Screens {
     libraries: HashMap<SkinKey, Option<Library>>,
     screens: HashMap<(SkinKey, &'static str), Option<Screen>>,
@@ -277,6 +278,23 @@ pub(crate) struct Screens {
 }
 
 impl Screens {
+    fn defaults(
+        &mut self,
+        settings: &crate::ViewerSettings,
+    ) -> Option<std::sync::Arc<eq_client_assets::ui::WindowDefaults>> {
+        let directory = settings.0.eq_directory.as_ref()?;
+        self.defaults
+            .entry(directory.clone())
+            .or_insert_with(|| {
+                settings
+                    .0
+                    .official_settings()?
+                    .window_defaults()
+                    .map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+
     /// A window as this skin defines it, if it does.
     fn get(&mut self, directory: &std::path::Path, skin: &str, id: WindowId) -> Option<&Screen> {
         let (file, name) = source(id)?;
@@ -536,17 +554,7 @@ pub(crate) fn apply(
     let Some(directory) = settings.0.eq_directory.as_deref() else {
         return;
     };
-    let defaults = screens
-        .defaults
-        .entry(directory.to_owned())
-        .or_insert_with(|| {
-            settings
-                .0
-                .official_settings()?
-                .window_defaults()
-                .map(std::sync::Arc::new)
-        })
-        .clone();
+    let defaults = screens.defaults(&settings);
     let viewport = windows.single().ok().map(Window::physical_size);
     let hidden_too = options
         .options
@@ -611,27 +619,11 @@ pub(crate) fn apply(
             effective.area.height = size.y;
         }
         let screen = &effective;
-        let default_position =
-            defaults
-                .as_deref()
-                .zip(viewport)
-                .and_then(|(defaults, viewport)| {
-                    defaults.position(&id.section()?, (viewport.x, viewport.y), screen.area)
-                });
+        let arranged = default_place(defaults.as_deref(), viewport, *id, screen.area).or(arranged);
         commands.entity(frame).insert(Drawn(from.clone(), places));
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
         reshape(&mut node, screen, state.placed(), (*id, arranged));
-        if !state.placed()
-            && id.describe().opening == super::windows::Opening::Skin
-            && let Some((left, top)) = default_position
-        {
-            node.left = px(left);
-            node.top = px(top);
-            node.right = Val::Auto;
-            node.bottom = Val::Auto;
-            node.margin = UiRect::ZERO;
-        }
         if *id == WindowId::Map {
             node.min_width = px(400);
             node.min_height = px(340);
@@ -664,6 +656,18 @@ pub(crate) fn apply(
         art.draw_in(None);
         state.drawn_from_skin(&mut node, title_bottom);
     }
+}
+
+/// An installed first-run position takes precedence over the client's arrangement.
+fn default_place(
+    defaults: Option<&eq_client_assets::ui::WindowDefaults>,
+    viewport: Option<UVec2>,
+    id: WindowId,
+    area: Area,
+) -> Option<crate::windows::Placement> {
+    let (defaults, viewport) = defaults.zip(viewport)?;
+    let (left, top) = defaults.position(&id.section()?, (viewport.x, viewport.y), area)?;
+    Some(crate::windows::Placement::TopLeft(left, top))
 }
 
 /// Shared frame controls accompany the authored window contents.
