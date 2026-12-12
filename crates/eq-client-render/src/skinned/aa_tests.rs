@@ -169,6 +169,120 @@ fn offered() -> AaUpdate {
     }
 }
 
+fn train_appearance(app: &mut App, disabled: bool) {
+    let train = one::<purchases::BuyButton>(app);
+    assert_eq!(app.world().get::<Greyed>(train).is_some(), disabled);
+    let caption = one::<purchases::aa_skin::TrainCaption>(app);
+    let authored = app
+        .world()
+        .get::<purchases::aa_skin::TrainCaption>(caption)
+        .unwrap()
+        .0;
+    assert_eq!(
+        app.world().get::<TextColor>(caption).unwrap().0,
+        if disabled { theme::INK_DIM } else { authored }
+    );
+    // Genuine installed artwork must follow the same state, independently of its caption.
+    if let Some(image) = app.world().get::<ImageNode>(train) {
+        let look = &app.world().get::<SkinButton>(train).unwrap().0;
+        let piece = if disabled {
+            look.disabled.as_ref()
+        } else if *app.world().get::<Interaction>(train).unwrap() == Interaction::Hovered {
+            look.flyby.as_ref().or(look.normal.as_ref())
+        } else {
+            look.normal.as_ref()
+        }
+        .unwrap();
+        assert_eq!(
+            image.rect,
+            Some(Rect::new(
+                to_f32(piece.x),
+                to_f32(piece.y),
+                to_f32(piece.x + piece.width),
+                to_f32(piece.y + piece.height)
+            ))
+        );
+    }
+}
+
+fn exercise_train_appearance(mut app: App, receiver: &mpsc::Receiver<ClientCommand>) {
+    app.add_systems(Update, buttons.after(purchases::aa_skin::fill));
+    app.update();
+    train_appearance(&mut app, true);
+    receive(
+        &mut app,
+        vec![offered(), AaUpdate::Selections(Some(Vec::new()))],
+    );
+    app.update();
+    let row = one::<purchases::Row>(&mut app);
+    click(&mut app, row);
+    train_appearance(&mut app, true); // Unknown points.
+    for (points, disabled) in [(0, true), (1, true), (2, false), (1, true), (2, false)] {
+        receive(
+            &mut app,
+            vec![AaUpdate::Points(Some(Points {
+                aapoints: points,
+                aapoints_spent: 0,
+                exp_aa: 0,
+            }))],
+        );
+        app.update();
+        train_appearance(&mut app, disabled);
+    }
+    let train = one::<purchases::BuyButton>(&mut app);
+    click(&mut app, train);
+    train_appearance(&mut app, true); // Confirmation owns the action.
+    app.world_mut().resource_mut::<Asked>().give(false);
+    app.update();
+    assert_eq!(
+        *app.world().get::<Interaction>(train).unwrap(),
+        Interaction::Hovered
+    );
+    train_appearance(&mut app, false);
+    *app.world_mut().get_mut::<Interaction>(train).unwrap() = Interaction::None;
+    app.update();
+    train_appearance(&mut app, false); // Leaving the button restores Normal art.
+    receive(
+        &mut app,
+        vec![AaUpdate::Selections(Some(vec![
+            eq_client_core::alternate_advancement::Selection { id: 11, value: 1 },
+        ]))],
+    );
+    app.update();
+    train_appearance(&mut app, true);
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn aa_train_caption_tracks_eligibility_and_confirmation_without_artwork() {
+    let (app, receiver) = fixture(
+        GameDialect::Titanium,
+        vec![Capability::AlternateAdvancement],
+    );
+    exercise_train_appearance(app, &receiver);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
+fn aa_train_caption_and_disabled_art_follow_eligibility_in_both_installed_skins() {
+    let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    for skin in ["default", "velious"] {
+        let (mut app, receiver) = fixture(
+            GameDialect::Titanium,
+            vec![Capability::AlternateAdvancement],
+        );
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        app.world_mut().resource_mut::<crate::skin::UiSkin>().0 = skin.into();
+        exercise_train_appearance(app, &receiver);
+    }
+}
+
 #[test]
 fn aa_skin_uses_authored_geometry_received_values_and_the_existing_train_confirmation() {
     let (mut app, receiver) = fixture(

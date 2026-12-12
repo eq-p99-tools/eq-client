@@ -80,6 +80,15 @@ pub(crate) enum Words {
     Description,
 }
 
+/// The enabled caption ink is authored independently of the button artwork.
+#[derive(Component)]
+pub(crate) struct TrainCaption(pub(crate) Color);
+
+type TextFields<'w, 's> = (
+    Query<'w, 's, (&'static Words, &'static mut Text)>,
+    Query<'w, 's, (&'static TrainCaption, &'static mut TextColor)>,
+);
+
 /// Use the `ScreenID` so skins can rename or relocate a piece without losing its value.
 pub(crate) fn label(window: &mut ChildSpawnerCommands, label: &Label, inside: &Area) -> bool {
     let words = match label.id.as_deref() {
@@ -205,7 +214,7 @@ pub(crate) fn fill(
     titles: Option<Res<Titles>>,
     state: Res<PurchaseState>,
     mut lists: Query<(Entity, &mut Rows)>,
-    mut fields: Query<(&Words, &mut Text)>,
+    (mut fields, mut captions): TextFields,
     buttons: Query<(Entity, &BuyButton, Has<skinned::Greyed>), With<skinned::SkinButton>>,
 ) {
     let world = online.world();
@@ -268,6 +277,13 @@ pub(crate) fn fill(
             } else {
                 commands.entity(entity).remove::<skinned::Greyed>();
             }
+        }
+    }
+    let disabled = !state.buyable(world, AA);
+    for (TrainCaption(enabled), mut ink) in &mut captions {
+        let wanted = if disabled { theme::INK_DIM } else { *enabled };
+        if ink.0 != wanted {
+            ink.0 = wanted;
         }
     }
 }

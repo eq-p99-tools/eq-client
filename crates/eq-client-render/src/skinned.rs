@@ -1679,6 +1679,21 @@ fn caption(
         )
     };
     match does {
+        Does::TrainAa => {
+            if let Some(text) = &button.text {
+                let caption = crate::purchases::aa_skin::TrainCaption(ink);
+                if area.height >= 30.0 && area.width < area.height * 1.5 {
+                    inner.spawn((words(text), caption));
+                } else {
+                    aligned(
+                        inner,
+                        at(0.0, (area.height - 12.0) / 2.0, area.width, 12.0),
+                        Align::Center,
+                        (theme::text(text.as_str(), Size::Small, ink), caption),
+                    );
+                }
+            }
+        }
         Does::Coins(place, coin) => coin_count(inner, area, Shows::Coins(place, coin), ink),
         Does::Offered(coin) => coin_count(inner, area, Shows::Offered(coin), ink),
         Does::BagIcon => {
@@ -1796,7 +1811,6 @@ fn caption(
         | Does::AutoConsent(_)
         | Does::Filter(_)
         | Does::Trains
-        | Does::TrainAa
         | Does::Tracks
         | Does::LinkLoot
         | Does::StopsTracking
