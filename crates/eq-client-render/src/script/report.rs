@@ -102,6 +102,23 @@ pub(super) fn state(
         .iter()
         .map(|(slot, spell)| (*slot, *spell))
         .collect();
+    // Numeric model evidence is separate from received slot membership.
+    let buff_model_records: Vec<_> = online
+        .world()
+        .buffs()
+        .modelled()
+        .values()
+        .map(|spell| {
+            let buffs = online.world().buffs();
+            (
+                *spell,
+                buffs
+                    .modelled_record(*spell)
+                    .map(|record| (record.effect_type, record.caster_level)),
+                buffs.modelled_effect_record(*spell).is_some(),
+            )
+        })
+        .collect();
     // Each landing without a modelled slot, as it landed, and why.
     let unslotted_reasons: Vec<(u16, Option<eq_client_core::buffs::NoSlot>)> = online
         .world()
@@ -249,6 +266,7 @@ pub(super) fn state(
         ?buff_slot_records,
         buff_slot_durations = %buff_slot_durations,
         ?modelled_slots,
+        ?buff_model_records,
         ?unslotted_reasons,
         buff_slot_mismatches = online.world().buffs().slot_mismatches(),
         buff_cancellation = ?online.world().buffs().cancellation(),

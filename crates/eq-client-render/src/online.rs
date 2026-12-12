@@ -1375,6 +1375,17 @@ fn start_entry(
     }
 }
 
+fn trace_spell_effect(effect: &eq_client_core::SpellEffect) {
+    debug!(
+        caster_id = effect.caster_id,
+        target_id = effect.target_id,
+        spell_id = effect.spell_id,
+        caster_level = effect.caster_level,
+        effect_flag = effect.effect_flag,
+        "Own spell effect"
+    );
+}
+
 fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: &ClientWorld) {
     let event = match update {
         WorldUpdate::Game(event) => event,
@@ -1443,12 +1454,7 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
             removed = update.buff.is_none(),
             "Own buff slot update"
         ),
-        WorldEvent::SpellEffect(effect) if !changes.ignored => debug!(
-            spell_id = effect.spell_id,
-            caster_level = effect.caster_level,
-            effect_flag = effect.effect_flag,
-            "Own spell effect"
-        ),
+        WorldEvent::SpellEffect(effect) if !changes.ignored => trace_spell_effect(effect),
         // Hunger and thirst, and each bite the session takes for them.
         WorldEvent::Nourishment(nourishment) => debug!(
             food = nourishment.food,

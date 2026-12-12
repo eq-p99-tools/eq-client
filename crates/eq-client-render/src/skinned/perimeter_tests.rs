@@ -842,3 +842,5 @@ fn installed_map_skins_reflow_through_the_real_window_tree() {
         check_map_reflow(screen);
     }
 }
+
+mod stamina_hover;

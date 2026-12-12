@@ -294,3 +294,5 @@ fn other_dialects_keep_base_stamina_and_titanium_requires_current_inputs() {
 mod landings;
 
 mod estimates;
+
+mod self_landing;

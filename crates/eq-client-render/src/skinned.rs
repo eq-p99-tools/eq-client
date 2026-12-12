@@ -3020,17 +3020,11 @@ fn label(
             (text, hotbar::page::Number),
             geometry,
         ),
-        (Some(6), _) => aligned_in(
+        (Some(6), _) => stamina_label(
             window,
             node,
             label.align,
-            (
-                text,
-                numbered_label(owner, 6),
-                Interaction::None,
-                bevy::ui::FocusPolicy::Pass,
-                crate::tooltip::Tooltip("Stamina. ~ marks an estimate from known stats.".into()),
-            ),
+            (text, numbered_label(owner, 6)),
             geometry,
         ),
         (Some(kind), _) => aligned_in(
@@ -3215,6 +3209,38 @@ pub(crate) fn aligned(
     text: impl Bundle,
 ) {
     aligned_in(window, node, align, text, None);
+}
+
+/// Help belongs to the authored value box, including space around its glyphs.
+fn stamina_label(
+    window: &mut ChildSpawnerCommands,
+    mut node: Node,
+    align: Align,
+    text: impl Bundle,
+    geometry: Option<reflow::Geometry>,
+) {
+    node.justify_content = match align {
+        Align::Left => JustifyContent::FlexStart,
+        Align::Center => JustifyContent::Center,
+        Align::Right => JustifyContent::FlexEnd,
+    };
+    node.align_items = AlignItems::Center;
+    node.overflow = Overflow::clip();
+    let mut drawn = window.spawn((
+        node,
+        Interaction::None,
+        // Preserve the ordinary label container's blocking of controls behind it.
+        bevy::ui::FocusPolicy::Block,
+        crate::tooltip::Tooltip("Stamina. ~ marks an estimate from known stats.".into()),
+    ));
+    if let Some(geometry) = geometry {
+        drawn.insert(geometry);
+    }
+    drawn.with_child((
+        text,
+        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+        bevy::ui::FocusPolicy::Pass,
+    ));
 }
 
 fn aligned_in(
