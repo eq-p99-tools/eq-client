@@ -72,7 +72,8 @@ pub(crate) fn register(app: &mut App) {
             .after(crate::camera::orbit_camera)
             .after(crate::camera::fly_camera)
             .after(crate::camera::show_player)
-            .after(crate::character::animate),
+            .after(crate::character::animate)
+            .after(crate::viewport::prepare),
     );
 }
 

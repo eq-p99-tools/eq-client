@@ -91,6 +91,7 @@ type Nodes<'w, 's> = Query<
 pub(crate) struct Aim<'w, 's> {
     pointer: Option<ResMut<'w, ScriptPointer>>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    cameras: Query<'w, 's, &'static Camera, With<crate::OrbitCamera>>,
     nodes: Nodes<'w, 's>,
     world_ui: crate::windows::pointer::WorldUi<'w, 's>,
     clipping: Query<
@@ -119,10 +120,21 @@ impl Aim<'_, '_> {
     /// A visible world point, using the same blocking geometry as native
     /// world input. Prefer the center, then a small finite viewport grid.
     pub(super) fn world_at(&self) -> Option<Vec2> {
-        let size = self.windows.single().ok()?.size();
+        let bounds = if self.cameras.is_empty() {
+            Rect::from_corners(Vec2::ZERO, self.windows.single().ok()?.size())
+        } else {
+            let camera = self.cameras.single().ok()?;
+            if !camera.is_active {
+                return None;
+            }
+            camera.logical_viewport_rect()?
+        };
+        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return None;
+        }
         for y in [0.5, 0.25, 0.75, 0.1, 0.9] {
             for x in [0.5, 0.25, 0.75, 0.1, 0.9] {
-                let at = size * Vec2::new(x, y);
+                let at = bounds.min + bounds.size() * Vec2::new(x, y);
                 if self.world_ui.top_at(at * self.scale()).is_none() {
                     return Some(at);
                 }

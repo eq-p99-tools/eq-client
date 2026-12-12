@@ -2625,3 +2625,43 @@ fn a_shown_box_is_measured_in_screen_pixels() {
     // A corner off the view's front shows no box.
     assert!(shown_rect(&posed, |p| (p.z > 0.0).then_some(Vec2::ZERO)).is_none());
 }
+
+#[test]
+fn viewport_bounds_and_inactive_world_gate_real_scene_picking() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (mut app, ..) = target_app();
+    scene_camera(&mut app);
+    let main = app
+        .world_mut()
+        .query_filtered::<Entity, With<crate::OrbitCamera>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut().get_mut::<Camera>(main).unwrap().viewport = Some(bevy::camera::Viewport {
+        physical_position: UVec2::new(200, 100),
+        physical_size: UVec2::new(400, 300),
+        ..default()
+    });
+    let bounds = app
+        .world_mut()
+        .run_system_once(|scene: Scene| {
+            (
+                scene.in_view(Vec2::new(100.0, 200.0)),
+                scene.in_view(Vec2::new(400.0, 250.0)),
+            )
+        })
+        .unwrap();
+    assert_eq!(bounds, (false, true));
+    // An empty command state suppresses the camera and clears its GPU viewport;
+    // that must not accidentally reopen the full target to a click.
+    let mut camera = app.world_mut().get_mut::<Camera>(main).unwrap();
+    camera.is_active = false;
+    camera.viewport = None;
+    assert!(
+        app.world_mut()
+            .run_system_once(|scene: Scene, online: Res<OnlineState>| {
+                !scene.in_view(Vec2::new(400.0, 250.0))
+                    && scene.pick(&online, Vec2::new(400.0, 250.0), true).is_none()
+            })
+            .unwrap()
+    );
+}

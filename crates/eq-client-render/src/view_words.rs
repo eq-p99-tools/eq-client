@@ -1,20 +1,5 @@
-//! `/fontface`, `/viewport` and `/mcicontrol` (eqgame.exe 0x465d55,
-//! 0x46c352, 0x46bf63, read 12-08 and 12-09), as far as this client goes
-//! with them: each says the program's lines where it has them and changes
-//! nothing.
-//!
-//! - `/fontface` alone says 3378 in colour 0xf. With a name the program
-//!   writes the font to `eqclient.ini` and applies it, saying nothing; this
-//!   client never writes `eqclient.ini`, so a name does nothing here.
-//! - `/viewport` alone says the 3D view's place, `x %d y %d w %d h %d`
-//!   (the program's own words), then 15008, both in colour 0x111; here the
-//!   view is always the whole window. Words that are not `reset` or four
-//!   numbers say 15008. `reset` and four numbers shrink the program's 3D
-//!   view and echo it; this client draws its windows through the 3D
-//!   camera, so it does not shrink it and says nothing (a departure).
-//! - `/mcicontrol` hands its words to Windows' MCI and shows the reply;
-//!   this client sends nothing there and says nothing.
-
+//! Local font/MCI words and the viewport command's native report/usage path.
+//! View changes use this client's own settings and leave installed files alone.
 use crate::chat::{ChatState, Said, system_line};
 use crate::reports::ReportLine;
 use bevy::{prelude::*, window::PrimaryWindow};
@@ -41,61 +26,28 @@ pub(crate) fn run(command: &str, chat: &mut ChatState) -> bool {
             chat.report_lines.push(FONT_USAGE);
         }
     } else if word.eq_ignore_ascii_case("viewport") {
-        chat.viewport_asked = Some(words.to_owned());
+        chat.viewport_asked.push(words.to_owned());
     } else if !word.eq_ignore_ascii_case("mcicontrol") {
         return false;
     }
     true
 }
 
-/// What `/viewport`'s words ask.
-#[derive(Debug, PartialEq, Eq)]
-enum Asked {
-    /// Nothing: say where the view is.
-    Where,
-    /// `reset` or a place: a change this client does not make.
-    Change,
-    /// Anything else.
-    Wrong,
-}
-
-fn asked(words: &str) -> Asked {
-    let parts: Vec<&str> = words.split_whitespace().collect();
-    match parts.as_slice() {
-        [] => Asked::Where,
-        [word] if word.eq_ignore_ascii_case("reset") => Asked::Change,
-        [_, _, _, _] if parts.iter().all(|part| part.parse::<i32>().is_ok()) => Asked::Change,
-        _ => Asked::Wrong,
-    }
-}
-
-/// The lines `/viewport` says for `words`, with the view `width` by `height`.
-fn lines(words: &str, width: u32, height: u32) -> (Option<Said>, Option<ReportLine>) {
-    match asked(words) {
-        Asked::Where => (
-            Some(Said::official(format!("x 0 y 0 w {width} h {height}")).typed(COLOUR)),
-            Some(VIEW_USAGE),
-        ),
-        Asked::Change => (None, None),
-        Asked::Wrong => (None, Some(VIEW_USAGE)),
-    }
-}
-
-/// Answers a typed `/viewport`.
-#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
-pub(crate) fn answer(mut chat: ResMut<ChatState>, windows: Query<&Window, With<PrimaryWindow>>) {
-    let Some(words) = chat.viewport_asked.take() else {
-        return;
-    };
-    let (width, height) = windows.single().map_or((0, 0), |window| {
-        (window.physical_width(), window.physical_height())
-    });
-    let (place, usage) = lines(&words, width, height);
-    if let Some(place) = place {
-        chat.history.push(system_line(place));
-    }
-    if let Some(usage) = usage {
-        chat.report_lines.push(usage);
+/// Apply each deferred command in order, using the same route as typed input.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are wrappers.
+pub(crate) fn answer(
+    mut chat: ResMut<ChatState>,
+    mut state: ResMut<crate::viewport::State>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    real: crate::real_clock::RealClock,
+) {
+    let size = windows.single().map_or(UVec2::ZERO, Window::physical_size);
+    for words in std::mem::take(&mut chat.viewport_asked) {
+        if let Some(place) = state.command(&words, size, real.now()) {
+            chat.history
+                .push(system_line(Said::official(place).typed(COLOUR)));
+            chat.report_lines.push(VIEW_USAGE);
+        }
     }
 }
 
@@ -112,24 +64,36 @@ mod tests {
         assert!(run("/mcicontrol play cdaudio", &mut chat));
         assert_eq!(chat.report_lines.len(), 1);
         assert!(!run("/fontfaces", &mut chat));
-        assert!(chat.viewport_asked.is_none());
+        assert_eq!(chat.viewport_asked, Vec::<String>::new());
         assert!(run("/viewport 1 2 3 4", &mut chat));
-        assert_eq!(chat.viewport_asked.as_deref(), Some("1 2 3 4"));
+        assert_eq!(chat.viewport_asked, ["1 2 3 4"]);
     }
 
     #[test]
-    fn viewport_alone_says_the_whole_window_then_its_usage() {
-        let (place, usage) = lines("", 1920, 1080);
-        let place = place.unwrap();
-        assert_eq!(place.words.text, "x 0 y 0 w 1920 h 1080");
-        assert_eq!(place.message_type, Some(0x111));
-        assert!(usage.is_some());
-        for words in ["reset", "RESET", "0 0 800 600", "-5 0 800 600"] {
-            assert_eq!(lines(words, 1920, 1080), (None, None), "{words}");
+    fn viewport_change_then_query_preserves_order_and_success_stays_silent() {
+        let mut chat = ChatState::default();
+        let mut state = crate::viewport::State::default();
+        assert!(run("/viewport 1900 1000 800 600", &mut chat));
+        assert!(run("/viewport", &mut chat));
+        let mut replies = Vec::new();
+        for words in std::mem::take(&mut chat.viewport_asked) {
+            if let Some(reply) =
+                state.command(&words, UVec2::new(1920, 1080), std::time::Instant::now())
+            {
+                replies.push(reply);
+            }
         }
-        for words in ["big", "1 2 3", "1 2 3 x", "1 2 3 4 5"] {
-            let (place, usage) = lines(words, 1920, 1080);
-            assert!(place.is_none() && usage.is_some(), "{words}");
-        }
+        assert_eq!(replies, ["x=1120 y=480 w=800 h=600"]);
+        assert!(
+            state
+                .command("reset", UVec2::new(1920, 1080), std::time::Instant::now())
+                .is_none()
+        );
+        assert_eq!(
+            state
+                .command("invalid", UVec2::new(1920, 1080), std::time::Instant::now())
+                .as_deref(),
+            Some("x=0 y=0 w=1920 h=1080")
+        );
     }
 }

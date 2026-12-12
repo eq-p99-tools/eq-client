@@ -646,6 +646,7 @@ impl Scene<'_, '_> {
         self.cameras
             .single()
             .ok()
+            .filter(|(camera, _)| camera.is_active)
             .and_then(|(camera, _)| camera.logical_viewport_rect())
             .is_some_and(|viewport| viewport.contains(point))
     }
@@ -662,6 +663,9 @@ impl Scene<'_, '_> {
     /// world camera or a ray through the point.
     fn pick(&self, online: &OnlineState, cursor: Vec2, with_doors: bool) -> Option<Picked> {
         let (camera, camera_transform) = self.cameras.single().ok()?;
+        if !camera.is_active {
+            return None;
+        }
         let ray = camera.viewport_to_world(camera_transform, cursor).ok()?;
         // A click meets every drawn spawn it could target, and also the ones
         // the program's target setter refuses by body type, which then keep
