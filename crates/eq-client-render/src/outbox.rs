@@ -679,6 +679,10 @@ pub(crate) enum Needs {
     AutomaticLoot,
     /// A Titanium session offering interactive AA rank training.
     InteractiveAa,
+    /// Native raid editing is restricted to the current raid leader.
+    RaidLeader,
+    /// Early-looter controls also require the explicit selected-looters mode.
+    RaidLooter,
     /// An installed selector button whose window is gated by the client.
     Selector(crate::windows::selector::Gate),
     /// The local air simulation belongs to Titanium.
@@ -719,6 +723,16 @@ impl Needs {
                     && world.corpse_auto_consent(audience).is_some()
             }
             Self::InteractiveAa => crate::purchases::aa_available(world),
+            Self::RaidLeader => offered(world, Capability::Raiding) && world.leads_raid(),
+            Self::RaidLooter => {
+                Self::RaidLeader.offered(world)
+                    && world.raid().is_some_and(|r| {
+                        r.requested_loot_type
+                            .map(eq_client_core::raid::LootType::value)
+                            .or(r.loot_type)
+                            == Some(3)
+                    })
+            }
             Self::Selector(gate) => gate.offered(world),
             Self::AutomaticLoot => {
                 offered(world, Capability::Looting) && world.loot_continuation().automatic()
@@ -761,6 +775,8 @@ impl Needs {
             Self::Capability(_)
             | Self::Selector(_)
             | Self::InteractiveAa
+            | Self::RaidLeader
+            | Self::RaidLooter
             | Self::Ability(_)
             | Self::KnightAbility(_)
             | Self::Discipline(_)

@@ -572,3 +572,33 @@ list is labeled complete. Otherwise reliance still requires exclusive runner/log
 binding and fresh-observation provenance; no account identity, transport generation
 or creation-request correlation is invented from cached facts. The existing
 `character_deletion` field and its observation-only contract remain separate.
+
+### Raid controls (Titanium EQEmu)
+
+Open the normal Raid window with `slash("raidwindow")`. Its existing invite,
+accept/decline, lock, group and leader controls keep their usual script clicks.
+Choose a member with `click("raid_row", "grouped", 1)` or the ungrouped list
+before `click("raid", "addlooter")` or `click("raid", "removelooter")`.
+`slash("addraidlooter")` and `slash("removeraidlooter")` use that same Raid-window
+selection, as Titanium does; they do not use the world target or a name argument.
+
+`slash("setloottype 1")`, `2` or `3` requests a native loot rule. Alternatively,
+`click("raid", "options")` opens the installed Raid Options window;
+`click("button", "raid-options", "RAIDOPTIONS_SetLootTypeCombo")` opens its
+native dropdown, and `click("choice", 3)` selects its third rule. The dropdown
+shows the queued selection; Current Loot Type and the early-looter list show
+only received state. Some EQEmu servers do not send those updates.
+
+`raid_motd(admission, "text")` fills the open Raid MOTD editor.
+`raid_note(admission, "SelectedName", "text")` fills the selected member's
+editor; the name and current admission must still match. These operations
+change drafts. Send them with the actual buttons:
+`click("button", "raid", "UpdateMOTDButton")` or
+`click("button", "raid", "NoteUpdateButton")`.
+MOTD is at most 1023 encoded bytes and notes at most 63; neither accepts NUL.
+A roster replacement, changed selected member, closed window or lost leadership
+invalidates an old editor. Received text remains separate from a queued update.
+The local server may ignore empty clears or omit their updates.
+
+These controls require the session to offer raids. P99 raid interaction stays
+held. This client does not infer server success from chat or queue acceptance.

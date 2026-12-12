@@ -46,6 +46,7 @@ fn player() -> PlayerState {
     PlayerState {
         name: "Example".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: Some(BaseAttributes {
             strength: 75,
             stamina: 75,

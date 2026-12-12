@@ -1553,3 +1553,44 @@ fn preview_wheel_is_a_separate_bounded_target_from_world_wheel() {
         assert!(parse(source, Path::new(".")).is_err(), "{source}");
     }
 }
+#[test]
+fn raid_editors_and_native_selected_looter_clicks_have_script_routes() {
+    let steps = parse(
+        concat!(
+            "raid_motd(7, \"Assemble\")\n",
+            "raid_note(7, \"Friend\", \"Healer\")\n",
+            "click(\"raid\", \"addlooter\")\n",
+            "click(\"raid\", \"removelooter\")\n",
+            "click(\"raid\", \"options\")\n",
+            "click(\"button\", \"raid\", \"UpdateMOTDButton\")\n"
+        ),
+        Path::new("."),
+    )
+    .unwrap();
+    assert_eq!(
+        steps,
+        [
+            Step::RaidText {
+                admission: 7,
+                member: None,
+                text: "Assemble".into()
+            },
+            Step::RaidText {
+                admission: 7,
+                member: Some("Friend".into()),
+                text: "Healer".into()
+            },
+            Step::Click(ClickTarget::Raid(RaidClick::Looter(true))),
+            Step::Click(ClickTarget::Raid(RaidClick::Looter(false))),
+            Step::Click(ClickTarget::Toggle("raid-options")),
+            Step::Click(ClickTarget::Button("raid", "UpdateMOTDButton")),
+        ]
+    );
+    for bad in [
+        "raid_motd(7)",
+        "raid_note(7, \"Friend\")",
+        "raid_motd(\"old\", \"Text\")",
+    ] {
+        assert!(parse(bad, Path::new(".")).is_err(), "{bad}");
+    }
+}

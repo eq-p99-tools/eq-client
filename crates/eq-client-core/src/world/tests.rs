@@ -17,6 +17,7 @@ mod pet_buffs;
 mod qol;
 mod sacrifice;
 mod spell_impact;
+mod spell_scribe;
 mod stealth;
 mod target_end;
 mod wear;
@@ -70,6 +71,7 @@ fn player(spawn_id: u16) -> PlayerState {
     PlayerState {
         name: "Example".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: None,
         deity: None,
         class: Some(1),

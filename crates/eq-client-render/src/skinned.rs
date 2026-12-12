@@ -108,6 +108,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::PetInfo => "EQUI_PetInfoWindow.xml",
         WindowId::Group => "EQUI_GroupWindow.xml",
         WindowId::Raid => "EQUI_RaidWindow.xml",
+        WindowId::RaidOptions => "EQUI_RaidOptionsWindow.xml",
         WindowId::Guild => "EQUI_GuildManagementWnd.xml",
         WindowId::Selector => "EQUI_SelectorWnd.xml",
         WindowId::CastBar => "EQUI_CastingWindow.xml",
@@ -1404,6 +1405,9 @@ fn behave(
     let skin = || SkinButton(button.look.clone());
     match does {
         Does::Toggles(toggles) => {
+            if toggles == WindowId::RaidOptions {
+                drawn.insert(crate::outbox::Needs::Capability(Capability::Raiding));
+            }
             if let Some(gate) = crate::windows::selector::Gate::for_target(toggles) {
                 drawn.insert(crate::outbox::Needs::Selector(gate));
             }
@@ -1482,11 +1486,18 @@ fn behave(
             skin(),
             crate::outbox::Needs::Capability(Capability::Raiding),
         )),
+        Does::RaidText(action) => {
+            drawn.insert((Button, action, skin(), crate::outbox::Needs::RaidLeader))
+        }
         Does::RaidAction(action) => drawn.insert((
             Button,
             action,
             skin(),
-            crate::outbox::Needs::Capability(Capability::Raiding),
+            if matches!(action, crate::raid::RaidAction::Looter(_)) {
+                crate::outbox::Needs::RaidLooter
+            } else {
+                crate::outbox::Needs::Capability(Capability::Raiding)
+            },
         )),
         Does::Unoffered(capability) => {
             drawn.insert((Button, skin(), crate::outbox::Needs::Capability(capability)))
@@ -1868,6 +1879,7 @@ fn caption(
         | Does::Slash(_)
         | Does::Group(_)
         | Does::Raid(_)
+        | Does::RaidText(_)
         | Does::RaidAction(_)
         | Does::Unoffered(_)
         | Does::ChatColor(_)
@@ -2972,6 +2984,23 @@ fn label(
             label.align,
             (
                 part,
+                theme::text(
+                    "",
+                    font(label.font),
+                    label.color.map_or(theme::INK_BRIGHT, rgb),
+                ),
+            ),
+            None::<reflow::Geometry>,
+        );
+        return;
+    }
+    if owner == WindowId::RaidOptions && name == "RAIDOPTIONS_CurrentLootType" {
+        aligned_in(
+            window,
+            label_node(label, inside),
+            label.align,
+            (
+                crate::raid::details::Mode,
                 theme::text(
                     "",
                     font(label.font),

@@ -284,6 +284,15 @@ pub enum Step {
         /// The worker-confirmed target revision from a report.
         revision: u64,
     },
+    /// Fill an actual open Raid editor; the script must still click its Update button.
+    RaidText {
+        /// Current admission.
+        admission: u64,
+        /// Exact selected member for a note; None for the raid MOTD.
+        member: Option<String>,
+        /// Bounded native text.
+        text: String,
+    },
     /// Replaces the editable note on the player's open self-inspection.
     InspectNote {
         /// Admission in which the own report was received.
@@ -675,6 +684,8 @@ pub enum RaidClick {
     Move(Option<u8>),
     /// Make Leader.
     MakeLeader,
+    /// Add or remove the selected current raid member as an early looter.
+    Looter(bool),
 }
 
 /// The Actions window's pages that hold ability buttons.
@@ -840,6 +851,8 @@ pub const COMMANDS: &[&str] = &[
     "popup",
     "answer_sacrifice",
     "inspect_player",
+    "raid_motd",
+    "raid_note",
     "inspect_note",
     "inspect_link",
     "compose_link",
@@ -1083,6 +1096,16 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             spawn: spawn.parse().map_err(|_| "expected a spawn ID")?,
             revision: revision.parse().map_err(|_| "expected a target revision")?,
         },
+        ("raid_motd", [admission, text]) => Step::RaidText {
+            admission: admission.parse().map_err(|_| "expected an admission ID")?,
+            member: None,
+            text: (*text).to_owned(),
+        },
+        ("raid_note", [admission, member, text]) => Step::RaidText {
+            admission: admission.parse().map_err(|_| "expected an admission ID")?,
+            member: Some((*member).to_owned()),
+            text: (*text).to_owned(),
+        },
         ("inspect_note", [admission, text]) => Step::InspectNote {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
             text: (*text).to_owned(),
@@ -1186,6 +1209,9 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
             ["unlock"] => ClickTarget::Raid(RaidClick::Lock(false)),
             ["nogroup"] => ClickTarget::Raid(RaidClick::Move(None)),
             ["makeleader"] => ClickTarget::Raid(RaidClick::MakeLeader),
+            ["addlooter"] => ClickTarget::Raid(RaidClick::Looter(true)),
+            ["removelooter"] => ClickTarget::Raid(RaidClick::Looter(false)),
+            ["options"] => ClickTarget::Toggle("raid-options"),
             ["group", number] => ClickTarget::Raid(RaidClick::Move(Some(
                 number
                     .parse::<u8>()
@@ -1197,7 +1223,7 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
             _ => {
                 return Err(concat!(
                     "expected invite, accept, decline, disband, lock, unlock, ",
-                    "nogroup, makeleader or group and its number"
+                    "nogroup, makeleader, addlooter, removelooter, options or group and its number"
                 )
                 .into());
             }
@@ -1682,7 +1708,7 @@ pub fn gm_command(words: &[&str]) -> Result<String, String> {
 
 /// The windows a script may name, by the keys the client's window registry
 /// gives them and in its order. The client holds the two lists equal.
-pub const WINDOW_KEYS: [&str; 61] = [
+pub const WINDOW_KEYS: [&str; 62] = [
     "status",
     "target",
     "player",
@@ -1706,6 +1732,7 @@ pub const WINDOW_KEYS: [&str; 61] = [
     "pet-info",
     "group",
     "raid",
+    "raid-options",
     "guild",
     "friends",
     "options",

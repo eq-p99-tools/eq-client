@@ -562,6 +562,7 @@ fn nearby_doors_reuse_meshes_and_disappear_on_disconnect_or_model_change() {
         eq_client_core::PlayerState {
             name: "Example".into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             spawn_id: 1,
             race: 1,

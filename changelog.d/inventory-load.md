@@ -1,0 +1,1 @@
+- Titanium keeps inventory weight and known carrying capacity visible when an item effect prevents an exact movement calculation.

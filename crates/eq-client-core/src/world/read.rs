@@ -238,6 +238,22 @@ impl ClientWorld {
         eq_network_game::reports::petition_form(self.generation(), Some(&rules))
     }
 
+    /// The native utility's received world and active-profile checks.
+    /// Unknown inputs stay unknown; this does not predict server acceptance.
+    #[must_use]
+    pub fn spell_scribe_eligibility(&self) -> Option<bool> {
+        let rules = eq_network_game::rules::WorldRules {
+            spell_scribe_selector: self.rules.spell_scribe_selector(),
+            ..eq_network_game::rules::WorldRules::default()
+        };
+        eq_network_game::spell_scribe::eligibility(
+            self.generation(),
+            Some(&rules),
+            self.player()
+                .and_then(|player| player.titanium_profile_type),
+        )
+    }
+
     /// Whether the world enables its generation UI (unknown means allowed).
     pub const fn name_generator(&self) -> bool {
         self.rules.name_generator()

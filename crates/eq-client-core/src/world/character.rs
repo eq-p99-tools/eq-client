@@ -32,6 +32,32 @@ pub(super) const fn separate_spawn_level(dialect: crate::GameDialect) -> bool {
 }
 
 impl ClientWorld {
+    /// A recognized native aggregate makes only this admission's cached
+    /// profile guard unknown. It confirms no replacement or other state.
+    pub(super) fn profile_type_invalidated(
+        &mut self,
+        answer: &eq_network_game::stamp::Admitted<u32>,
+        changes: &mut Changes,
+    ) {
+        let titanium = match self.generation {
+            crate::GameDialect::Titanium => true,
+            crate::GameDialect::EqMac | crate::GameDialect::Rof2 => false,
+        };
+        if !titanium || !self.accepts_reply(answer.session_id) {
+            changes.ignored = true;
+            return;
+        }
+        if let Some(player) = self
+            .player
+            .as_mut()
+            .filter(|player| u32::from(player.spawn_id) == answer.event)
+        {
+            player.titanium_profile_type = None;
+        } else {
+            changes.ignored = true;
+        }
+    }
+
     /// The player's level and experience; what items give can depend on
     /// the level.
     pub(super) fn level_news(&mut self, current: u8, experience: u32, changes: &mut Changes) {

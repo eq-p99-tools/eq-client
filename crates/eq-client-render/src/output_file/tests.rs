@@ -200,7 +200,7 @@ fn the_raid_file_writes_the_grouped_members_by_group_then_the_rest_as_group_0() 
             raider("Second", Some(1), true),
             raider("Lead", Some(0), true),
         ],
-        locked: false,
+        ..Raid::default()
     };
     let rank = |rank: RaidRank| format!("{rank:?}");
     assert_eq!(

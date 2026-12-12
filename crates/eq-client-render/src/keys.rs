@@ -859,6 +859,8 @@ pub(crate) struct Typing {
     pub editing_script: bool,
     /// The message on the player’s own inspection holds the keyboard.
     pub editing_inspect: bool,
+    /// A native Raid text field holds the keyboard.
+    pub editing_raid: bool,
     /// The character creation form owns the keyboard.
     pub creating_character: bool,
     /// This frame's Escape closed the chat line, dismissed a dropdown or
@@ -971,6 +973,7 @@ impl Typing {
     fn no_other_field(&self) -> bool {
         !self.creating_character
             && !self.editing_inspect
+            && !self.editing_raid
             && !self.editing_script
             && !self.counting
             && !self.logging_in

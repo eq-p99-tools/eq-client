@@ -89,6 +89,7 @@ pub(crate) fn player(spawn_id: u16, position: WorldPosition) -> PlayerState {
     PlayerState {
         name: "Example".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: None,
         deity: None,
         class: Some(1),

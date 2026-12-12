@@ -12,6 +12,7 @@ fn state() -> super::super::online::OnlineState {
         eq_client_core::PlayerState {
             name: "Example".into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             spawn_id: 1,
             race: 1,

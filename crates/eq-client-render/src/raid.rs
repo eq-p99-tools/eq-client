@@ -9,6 +9,8 @@
 //! and `/raidwindow` open and close it, as those notes say, as the window
 //! stack toggles any window, and a raid invitation opens it (inferred: the
 //! installed line for one points the player to its Accept button).
+pub(crate) mod details;
+
 use super::{
     Slot,
     hud::messages::Messages,
@@ -31,6 +33,10 @@ pub(crate) enum RaidList {
     Grouped,
     /// The members in none.
     Ungrouped,
+    /// Current members with their received notes.
+    Notes,
+    /// Received early looters, without invented defaults.
+    Looters,
 }
 
 /// A list of the Raid window, which the client fills from the player's
@@ -47,7 +53,7 @@ pub(crate) struct RaidRows {
 /// The member chosen in the Raid window, by the name the server gave them:
 /// the one Disband, the group buttons and Make Leader act on.
 #[derive(Resource, Default)]
-pub(crate) struct RaidChoice(pub(crate) Option<String>);
+pub(crate) struct RaidChoice(pub(crate) Option<String>, Option<(Option<u64>, u64)>);
 
 /// The Raid window's state, without its systems.
 pub(crate) fn state(app: &mut App) {
@@ -61,6 +67,7 @@ pub(crate) struct RaidPlugin;
 impl Plugin for RaidPlugin {
     fn build(&self, app: &mut App) {
         state(app);
+        details::install(app);
         app.add_systems(
             Update,
             (
@@ -79,6 +86,7 @@ pub(crate) struct RaidRow {
     pub(crate) list: RaidList,
     pub(crate) index: usize,
     name: String,
+    identity: (Option<u64>, u64),
 }
 
 /// What a Raid window button does that no slash command does.
@@ -93,6 +101,8 @@ pub(crate) enum RaidAction {
     Move(Option<u8>),
     /// Hands the member chosen the lead.
     MakeLeader,
+    /// Add or remove the current Raid-window selection.
+    Looter(bool),
 }
 
 impl RaidAction {
@@ -113,6 +123,10 @@ impl RaidAction {
                 group,
             },
             Self::MakeLeader => RaidCommand::MakeLeader { name: name() },
+            Self::Looter(allowed) => RaidCommand::SetLooter {
+                name: name(),
+                allowed,
+            },
         }
     }
 }
@@ -189,12 +203,42 @@ fn lines(
     let members: Vec<&RaidMember> = match list {
         RaidList::Grouped => raid.grouped(),
         RaidList::Ungrouped => raid.ungrouped().collect(),
+        RaidList::Notes => raid.members.iter().collect(),
+        RaidList::Looters => {
+            return raid
+                .looters
+                .iter()
+                .map(|name| Line {
+                    name: name.clone(),
+                    row: [
+                        name.clone(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    ],
+                    chosen: false,
+                })
+                .collect();
+        }
     };
     members
         .into_iter()
         .map(|member| Line {
             name: member.name.clone(),
-            row: row(raid, member, messages),
+            row: if list == RaidList::Notes {
+                [
+                    member.name.clone(),
+                    raid.note(&member.name).unwrap_or_default().to_owned(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                ]
+            } else {
+                row(raid, member, messages)
+            },
             chosen: chosen == Some(member.name.as_str()),
         })
         .collect()
@@ -241,6 +285,7 @@ pub(crate) fn fill(
                         list: list.list,
                         index,
                         name: wanted.name.clone(),
+                        identity: (online.world().session_id(), online.world().raid_revision()),
                     },
                     Node {
                         height: px(ROW_HEIGHT),
@@ -282,12 +327,21 @@ pub(crate) fn buttons(
     rows: Query<(&Interaction, &RaidRow), Changed<Interaction>>,
     actions: crate::clicks::Clicks<RaidAction>,
 ) {
+    let world = online.world();
+    let identity = (world.session_id(), world.raid_revision());
+    if choice.1 != Some(identity) {
+        choice.0 = None;
+        choice.1 = Some(identity);
+    }
     for (interaction, row) in &rows {
-        if *interaction == Interaction::Pressed && choice.0.as_deref() != Some(row.name.as_str()) {
+        if row.identity == identity
+            && row.list != RaidList::Looters
+            && *interaction == Interaction::Pressed
+            && choice.0.as_deref() != Some(row.name.as_str())
+        {
             choice.0 = Some(row.name.clone());
         }
     }
-    let world = online.world();
     let gone = choice.0.as_ref().is_some_and(|name| {
         !world
             .raid()
@@ -403,6 +457,10 @@ mod tests {
         };
         let disband = spawn(RaidAction::Disband);
         let first_group = spawn(RaidAction::Move(Some(0)));
+        let identity = {
+            let online = app.world().resource::<OnlineState>();
+            (online.world().session_id(), online.world().raid_revision())
+        };
         let row = app
             .world_mut()
             .spawn((
@@ -412,6 +470,7 @@ mod tests {
                     list: RaidList::Ungrouped,
                     index: 1,
                     name: "Friend".into(),
+                    identity,
                 },
             ))
             .id();

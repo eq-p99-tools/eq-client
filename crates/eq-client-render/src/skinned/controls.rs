@@ -650,6 +650,8 @@ const SELECTED_AMOUNT: Color = Color::srgba(0.2, 0.4, 0.85, 0.85);
 pub(crate) enum Choosing {
     /// Which keys the Keyboard page lists.
     KeyFilter,
+    /// The explicit native raid leader loot-rule choice.
+    RaidLoot,
     /// A sort or player-list choice in the Tracking window.
     Track(crate::tracking::skin::Select),
     /// Stock dropdown whose selected index is stored in the character options.
@@ -755,6 +757,7 @@ type ChoiceInput<'w> = (
 /// What a drop-down chooses, if the client keeps a choice for it.
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
     match (owner, id) {
+        (WindowId::RaidOptions, Some("RAIDOPTIONS_SetLootTypeCombo")) => Some(Choosing::RaidLoot),
         (WindowId::Tracking, Some("TRW_TrackPlayersCombobox")) => {
             Some(Choosing::Track(crate::tracking::skin::Select::Players))
         }
@@ -815,6 +818,7 @@ fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
 fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
     match choosing {
         Choosing::KeyFilter | Choosing::OptionLevel(_) => combobox.choices.clone(),
+        Choosing::RaidLoot => ["1", "2", "3"].map(str::to_owned).into(),
         Choosing::FilterMode(_)
         | Choosing::Font
         | Choosing::Track(_)
@@ -862,6 +866,9 @@ pub(super) fn combobox(
         area.height,
     ));
     if let Some(choosing) = choosing {
+        if choosing == Choosing::RaidLoot {
+            node.insert(crate::outbox::Needs::RaidLeader);
+        }
         if let Some(id) = &combobox.id {
             node.insert(super::SkinId {
                 window: owner,
@@ -938,6 +945,20 @@ pub(super) fn combobox(
     });
 }
 
+fn select_player_trade(options: Option<&mut OptionsState>, index: usize) {
+    use eq_client_core::exchange::PlayerTrade;
+    if let Some(options) = options
+        && let Some(policy) = [
+            PlayerTrade::Everyone,
+            PlayerTrade::PartyOnly,
+            PlayerTrade::NoOne,
+        ]
+        .get(index)
+    {
+        options.options.player_trade = *policy;
+    }
+}
+
 /// Opens and closes drop-downs, and takes a choice from an open one. An
 /// open list is drawn in its box's skin: its background and border, with
 /// the choices inside.
@@ -983,19 +1004,7 @@ pub(crate) fn drop_downs(
                     }
                 }
             }
-            Choosing::PlayerTrade => {
-                use eq_client_core::exchange::PlayerTrade;
-                if let Some(options) = options.as_deref_mut()
-                    && let Some(policy) = [
-                        PlayerTrade::Everyone,
-                        PlayerTrade::PartyOnly,
-                        PlayerTrade::NoOne,
-                    ]
-                    .get(choice.index)
-                {
-                    options.options.player_trade = *policy;
-                }
-            }
+            Choosing::PlayerTrade => select_player_trade(options.as_deref_mut(), choice.index),
             Choosing::Track(select) => {
                 if online
                     .as_deref()
@@ -1003,6 +1012,14 @@ pub(crate) fn drop_downs(
                     && let Some(chat) = chat.as_deref_mut()
                 {
                     chat.track_option = select.action(choice.index, messages.as_deref());
+                }
+            }
+            Choosing::RaidLoot => {
+                if let (Some(chat), Some(choice)) = (
+                    chat.as_deref_mut(),
+                    crate::raid::details::loot_choice(choice.index),
+                ) {
+                    chat.queue_raid(crate::raid::details::Asked::Loot(choice), None);
                 }
             }
             Choosing::KeyFilter => filter.0 = Some(choice.choice.clone()),
@@ -1268,7 +1285,10 @@ pub(crate) fn show_choices(
         Option<Res<super::option_lists::Selection>>,
     ),
     filter: Res<KeyFilter>,
-    reports: Res<crate::report_windows::ReportWindows>,
+    (online, reports): (
+        Option<Res<crate::online::OnlineState>>,
+        Res<crate::report_windows::ReportWindows>,
+    ),
     (fonts, playlist, files): ShownLists,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
@@ -1319,6 +1339,11 @@ pub(crate) fn show_choices(
                 crate::tracking::Choices::of(options.as_deref()),
                 messages.as_deref(),
             ),
+            Choosing::RaidLoot => online
+                .as_ref()
+                .and_then(|online| online.world().raid())
+                .and_then(|raid| raid.requested_loot_type)
+                .map(|choice| choice.value().to_string()),
             Choosing::KeyFilter => filter
                 .0
                 .clone()
@@ -1430,6 +1455,12 @@ fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
         (WindowId::Merchant, Some("ItemList")) => Some(Listing::Merchant),
         (WindowId::Raid, Some("RAID_PlayerList")) => {
             Some(Listing::Raid(crate::raid::RaidList::Grouped))
+        }
+        (WindowId::Raid, Some("RAID_NoteList")) => {
+            Some(Listing::Raid(crate::raid::RaidList::Notes))
+        }
+        (WindowId::RaidOptions, Some("RAIDOPTIONS_LooterList")) => {
+            Some(Listing::Raid(crate::raid::RaidList::Looters))
         }
         (WindowId::Raid, Some("RAID_NotInGroupPlayerList")) => {
             Some(Listing::Raid(crate::raid::RaidList::Ungrouped))

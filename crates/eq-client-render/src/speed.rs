@@ -617,18 +617,21 @@ fn readiness_reason(world: &ClientWorld, reason: Missing) -> &'static str {
     }
 }
 
-/// A displayable load only when its inputs are established.
+/// Inventory and script display only. Titanium shows load and strength
+/// independently of movement readiness. Use the current projection's known
+/// terms even if an effect could not be evaluated. Missing inventory, coins,
+/// buff membership or an unresolved move still fail the calculation.
 pub(crate) fn load(
     world: &ClientWorld,
     spells: &crate::spellbook::SpellNames,
 ) -> Option<(u16, Option<u32>)> {
-    // Load and capacity are the same whatever a root does to the rate.
-    match inputs(world, spells, false) {
-        SpeedInputState::Ready(inputs) => {
-            Some((inputs.weight, Some(effective_capacity(world, inputs))))
-        }
-        SpeedInputState::Bounded { .. } | SpeedInputState::Unavailable(_) => None,
-    }
+    let projected = calculate(world, mechanics(spells, false)).ok()?;
+    let display = match world.generation() {
+        GameDialect::Titanium => true,
+        GameDialect::EqMac | GameDialect::Rof2 => projected.exact,
+    };
+    let inputs = projected.inputs;
+    display.then(|| (inputs.weight, Some(effective_capacity(world, inputs))))
 }
 
 /// Whether the session grants the player positive movement now, kept or

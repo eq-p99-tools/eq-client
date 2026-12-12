@@ -518,6 +518,7 @@ fn a_zone_entry_batch_keeps_doors_postures_and_the_new_session() {
     let player = PlayerState {
         name: "Example".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: None,
         deity: None,
         class: Some(1),
@@ -1089,6 +1090,7 @@ fn only_own_death_disables_targeting_and_zone_entry_clears_death() {
     let player = PlayerState {
         name: "Example".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: None,
         deity: None,
         class: Some(1),

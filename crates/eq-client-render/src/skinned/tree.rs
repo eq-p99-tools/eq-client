@@ -255,6 +255,24 @@ fn tag_picture(picture: &mut EntityCommands, owner: WindowId, id: Option<&str>) 
     }
 }
 
+fn tag_input_box(boxed: &mut EntityCommands, owner: WindowId, id: Option<&str>) {
+    if crate::map::label_box(owner, id) {
+        boxed.insert((Button, crate::map::LabelBox));
+    }
+    if let Some(channel) = crate::map::picker_box(owner, id) {
+        boxed.insert((Button, crate::map::PickerBox(channel)));
+    }
+    if let Some(field) = crate::alarm::Field::of(owner, id) {
+        boxed.insert((Button, field));
+    }
+    if crate::player_notes::is_box(owner, id) {
+        boxed.insert((Button, crate::player_notes::NotesBox));
+    }
+    if crate::file_window::is_box(owner, id) {
+        boxed.insert((Button, crate::file_window::EntryBox));
+    }
+}
+
 /// A box of text the client fills: the confirmation dialog's question,
 /// wrapped inside the box's frame, or the quantity window's number, which a
 /// click on the box lets the player type. Words longer than the box scroll
@@ -269,6 +287,20 @@ pub(super) fn text_box(
     let area = text.anchors.map_or(text.area, |anchors| {
         anchors.within(inside.width, inside.height)
     });
+    if let Some(field) = crate::raid::details::of(owner, text.id.as_deref()) {
+        crate::raid::details::field(
+            window,
+            field,
+            at(
+                inside.x + area.x,
+                inside.y + area.y,
+                area.width,
+                area.height,
+            ),
+            text.id.as_deref().unwrap_or_default(),
+        );
+        return;
+    }
     let number = owner == WindowId::Quantity && text.id.as_deref() == Some(controls::AMOUNT_BOX);
     let mut boxed = window.spawn(at(
         inside.x + area.x,
@@ -286,21 +318,7 @@ pub(super) fn text_box(
         boxed.insert((Button, report));
     }
     let contact = crate::contacts::window::bind_field(&mut boxed, owner, text.id.as_deref());
-    if crate::map::label_box(owner, text.id.as_deref()) {
-        boxed.insert((Button, crate::map::LabelBox));
-    }
-    if let Some(channel) = crate::map::picker_box(owner, text.id.as_deref()) {
-        boxed.insert((Button, crate::map::PickerBox(channel)));
-    }
-    if let Some(field) = crate::alarm::Field::of(owner, text.id.as_deref()) {
-        boxed.insert((Button, field));
-    }
-    if crate::player_notes::is_box(owner, text.id.as_deref()) {
-        boxed.insert((Button, crate::player_notes::NotesBox));
-    }
-    if crate::file_window::is_box(owner, text.id.as_deref()) {
-        boxed.insert((Button, crate::file_window::EntryBox));
-    }
+    tag_input_box(&mut boxed, owner, text.id.as_deref());
     boxed.with_children(|frame| {
         let mut client = Area {
             x: 0.0,
@@ -384,6 +402,9 @@ fn fill_words(
     match (owner, id) {
         (WindowId::Confirmation, _) => {
             words.insert(crate::confirm::QuestionText);
+        }
+        (WindowId::Raid, Some("MOTDViewer" | "RAID_MOTDViewer")) => {
+            words.insert(crate::raid::details::Viewer);
         }
         (WindowId::Note, _) => {
             words.insert(crate::reading::Text::Note);
