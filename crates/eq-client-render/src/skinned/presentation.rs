@@ -607,9 +607,7 @@ pub(super) fn label_text(
         // reported to the client.
         5 => attribute(|attributes| attributes.strength),
         6 => match world.generation() {
-            eq_client_core::GameDialect::Titanium => {
-                stamina::total(world, names).map_or_else(String::new, |value| value.to_string())
-            }
+            eq_client_core::GameDialect::Titanium => stamina::text(world, names),
             eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => {
                 attribute(|attributes| attributes.stamina)
             }

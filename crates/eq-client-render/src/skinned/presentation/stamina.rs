@@ -2,6 +2,8 @@
 use crate::spellbook::SpellNames;
 use eq_client_core::{GameDialect, world::ClientWorld};
 
+mod estimate;
+
 #[derive(Default)]
 struct Bonuses {
     stamina: i64,
@@ -17,6 +19,21 @@ impl Bonuses {
         }
     }
 
+    fn record(&mut self, names: &SpellNames, buff: &eq_client_core::Buff) -> Option<()> {
+        if buff.effect_type == 0 {
+            return None;
+        }
+        self.spell(
+            names,
+            buff.spell_id,
+            u16::from(buff.caster_level),
+            u32::from(buff.bard_modifier),
+            buff.effect_type == 4,
+        )
+    }
+
+    // Retain evaluable terms for the marked UI estimate, while returning None
+    // unless every relevant term resolves for the complete calculation.
     fn spell(
         &mut self,
         names: &SpellNames,
@@ -25,29 +42,48 @@ impl Bonuses {
         instrument: u32,
         reverse: bool,
     ) -> Option<()> {
+        let mut complete = true;
         for effect in &names.mechanics(id)?.effects {
             if !matches!(effect.id, 7 | 159 | 262) {
                 continue;
             }
-            if matches!(effect.formula, 60 | 70)
-                || (level == 0 && !matches!(effect.formula, 0 | 100))
-            {
-                return None;
+            if let Some(value) = amount(effect, level, instrument, reverse) {
+                self.add(effect.id, value, effect.limit);
+            } else {
+                complete = false;
             }
-            let value = effect.base_magnitude(level)?;
-            let value = eq_client_core::buffs::scale_instrument_effect(
-                GameDialect::Titanium,
-                value,
-                instrument,
-            )?;
-            self.add(
-                effect.id,
-                if reverse { -value } else { value },
-                effect.limit,
-            );
         }
-        Some(())
+        complete.then_some(())
     }
+}
+
+fn amount(
+    effect: &eq_client_assets::spells::Effect,
+    level: u16,
+    instrument: u32,
+    reverse: bool,
+) -> Option<i64> {
+    if matches!(effect.formula, 60 | 70) || (level == 0 && !matches!(effect.formula, 0 | 100)) {
+        return None;
+    }
+    let value = eq_client_core::buffs::scale_instrument_effect(
+        GameDialect::Titanium,
+        effect.base_magnitude(level)?,
+        instrument,
+    )?;
+    Some(if reverse { -value } else { value })
+}
+
+/// A present character always gets a numeric label. The marker means only
+/// independently known inputs were included, not a complete or authoritative STA.
+pub(super) fn text(world: &ClientWorld, names: &SpellNames) -> String {
+    let Some(player) = world.player() else {
+        return String::new();
+    };
+    total(world, names).map_or_else(
+        || format!("~{}", estimate::known(world, names, player)),
+        |value| value.to_string(),
+    )
 }
 
 /// Calculates display Stamina only when all contributing values are known.
@@ -114,18 +150,10 @@ pub(super) fn total(world: &ClientWorld, names: &SpellNames) -> Option<i64> {
 fn add_buffs(world: &ClientWorld, names: &SpellNames, bonuses: &mut Bonuses) -> Option<()> {
     let slots = world.buffs().slots()?;
     for buff in slots.values() {
-        if buff.effect_type == 0 {
-            return None;
-        }
-        bonuses.spell(
-            names,
-            buff.spell_id,
-            u16::from(buff.caster_level),
-            u32::from(buff.bard_modifier),
-            buff.effect_type == 4,
-        )?;
+        bonuses.record(names, buff)?;
     }
-    // A landing without a resolved slot may replace an existing contribution.
+    // A proven native model has already selected the record's level, type and
+    // refresh choice. Its numeric value does not require a received slot.
     for effect in world.buffs().effects().values() {
         if slots
             .values()
@@ -133,6 +161,12 @@ fn add_buffs(world: &ClientWorld, names: &SpellNames, bonuses: &mut Bonuses) -> 
         {
             continue;
         }
+        if let Some(record) = world.buffs().modelled_effect_record(effect.spell_id) {
+            bonuses.record(names, record)?;
+            continue;
+        }
+        // An unresolved landing may replace an existing contributor. Keep that
+        // ambiguity separate from a model whose native record is established.
         let mut pending = Bonuses::default();
         pending.spell(
             names,
