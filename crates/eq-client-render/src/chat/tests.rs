@@ -3020,6 +3020,68 @@ fn received_item_link_identity_is_cleared_on_admission_change() {
 }
 
 #[test]
+fn received_pet_responses_render_installed_nested_text_without_requiring_a_current_pet() {
+    use eq_client_core::WorldUpdate;
+
+    let (mut app, tx) = received_chat_app();
+    app.insert_resource(crate::hud::messages::Messages::parse(
+        "EQST0002\n0 0\n488 synthetic health %1\n554 %1 says '%T2'\n\
+         1130 synthetic position\n1131 synthetic back off\n1132 synthetic follow\n\
+         1134 synthetic guard\n5501 %1 attacks %2\n",
+    ));
+    assert!(
+        app.world()
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .pet_intent()
+            .is_none()
+    );
+    // A response can arrive after the pet is gone. Its received words and
+    // category must survive independently of current ownership or selection.
+    for (string_id, arguments) in [
+        (488, vec!["57.25"]),
+        (554, vec!["Synthetic pet", "1130"]),
+        (554, vec!["Synthetic pet", "1131"]),
+        (554, vec!["Synthetic pet", "1132"]),
+        (554, vec!["Synthetic pet", "1134"]),
+        (5501, vec!["Synthetic pet", "Synthetic target"]),
+    ] {
+        tx.send(WorldUpdate::ServerMessage {
+            string_id,
+            arguments: arguments.into_iter().map(Into::into).collect(),
+            message_type: Some(337),
+        })
+        .unwrap();
+    }
+    app.update();
+    let expected = [
+        "synthetic health 57.25",
+        "Synthetic pet says 'synthetic position'",
+        "Synthetic pet says 'synthetic back off'",
+        "Synthetic pet says 'synthetic follow'",
+        "Synthetic pet says 'synthetic guard'",
+        "Synthetic pet attacks Synthetic target",
+    ];
+    assert_eq!(shown(&mut app), expected);
+    let history = &app.world().resource::<ChatState>().history;
+    let system = history.lines(ChatTab::System);
+    assert_eq!(system.len(), expected.len());
+    assert!(system.iter().all(|(_, line)| {
+        line.source == Source::Official && line.message_type == Some(337) && line.sender.is_none()
+    }));
+    for tab in [ChatTab::Tell, ChatTab::Say] {
+        let ids = history
+            .lines(tab)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, Vec::<u64>::new());
+    }
+    app.update();
+    assert_eq!(shown(&mut app), expected, "received replies do not replay");
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "Keep the ordered receive and tab-switch rendering scenario together"
