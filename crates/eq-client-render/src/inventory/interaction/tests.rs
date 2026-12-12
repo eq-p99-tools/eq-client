@@ -962,6 +962,68 @@ fn autoinventory_wears_what_fits_then_takes_the_first_general_slot() {
 }
 
 #[test]
+fn autoinventory_keeps_weight_and_known_strength_through_a_zone_with_an_unresolved_worn_effect() {
+    use eq_client_core::{
+        BaseAttributes, EquipmentRules, GameDialect, ItemBonuses, SpeedInputState,
+        SpeedInputUnavailable, WorldEvent,
+    };
+    use eq_network_game::items::WornEffect;
+
+    let mut bench = Bench::demo(1);
+    bench.state.demo = false;
+    testing::generation(&mut bench.online, GameDialect::Titanium);
+    let mut sword = preview(1);
+    sword.slot = InventorySlot::CURSOR;
+    sword.details.weight_tenths = 37;
+    sword.details.bonuses = Some(ItemBonuses {
+        strength: 5,
+        ..ItemBonuses::default()
+    });
+    sword.details.equipment = Some(EquipmentRules {
+        worn: Some(WornEffect {
+            spell_id: 42,
+            effect_type: 2,
+            level: 0,
+            level2: 0,
+        }),
+        ..EquipmentRules::default()
+    });
+    sword.details.classes = u32::MAX;
+    sword.details.races = u32::MAX;
+    let names = crate::spellbook::SpellNames::default();
+    let load = |bench: &Bench| crate::speed::load(bench.online.world(), &names);
+    for (admission, strength) in [(2, 80), (3, 90)] {
+        let mut player = test_player();
+        player.base_attributes = Some(BaseAttributes {
+            strength,
+            ..BaseAttributes::default()
+        });
+        testing::admit(&mut bench.online, admission, player);
+        testing::empty_carried_coins(&mut bench.online);
+        testing::news(&mut bench.online, [WorldEvent::BuffSnapshot(Vec::new())]);
+        if admission == 2 {
+            bench.tell(InventoryUpdate::Snapshot(vec![sword.clone()]));
+            assert_eq!(load(&bench), Some((3, Some(80))));
+            let (result, moves) = auto_move(&mut bench);
+            assert!(result.unwrap());
+            assert_eq!(moves, [(InventorySlot::CURSOR, InventorySlot(13))]);
+            assert_eq!(load(&bench), Some((3, Some(80))));
+            sword.slot = InventorySlot(13);
+        }
+        // The new equipment is received. Movement still needs the missing effect.
+        bench.tell(InventoryUpdate::Snapshot(vec![sword.clone()]));
+        assert!(matches!(
+            crate::speed::inputs(bench.online.world(), &names, false),
+            SpeedInputState::Unavailable(SpeedInputUnavailable::Effects)
+        ));
+        assert_eq!(
+            load(&bench),
+            Some((3, Some(if admission == 2 { 85 } else { 95 })))
+        );
+    }
+}
+
+#[test]
 fn autoinventory_with_no_room_sends_nothing_and_an_empty_cursor_is_nothing_to_do() {
     let mut bench = with_cursor(preview(5), |item| !item.slot.is_carried());
     let mut fillers: Vec<_> = (22..=29)

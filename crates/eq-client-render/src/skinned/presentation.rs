@@ -617,9 +617,8 @@ pub(super) fn label_text(
         9 => attribute(|attributes| attributes.wisdom),
         10 => attribute(|attributes| attributes.intelligence),
         11 => attribute(|attributes| attributes.charisma),
-        // What the player carries, cut toward zero, and can carry, as the
-        // speed inputs the session is told count them; shown bare, as the
-        // official format for them is not yet found (inferred, 6.296).
+        // Titanium reads carried weight and strength for these labels.
+        // An unavailable movement rate need not hide either number.
         24 => number(load.map(|(weight, _)| u32::from(weight))),
         25 => number(load.and_then(|(_, capacity)| capacity)),
         // Titanium EQType 17 prints the signed HP getter, up to the maximum
