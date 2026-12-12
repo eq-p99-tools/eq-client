@@ -504,10 +504,11 @@ fn confirmation_stays_above_entity_info_and_popups_in_world_and_at_login() {
         .world_mut()
         .spawn((WindowId::Item, GlobalZIndex(Layer::Popup.base())))
         .id();
-    for online in [
-        crate::online::OnlineState::new(false),
-        crate::online::OnlineState::new(true),
-    ] {
+    for in_world in [false, true] {
+        let mut online = crate::online::OnlineState::new(true);
+        if in_world {
+            crate::online::testing::admit(&mut online, 1, crate::online::testing::player(7));
+        }
         app.insert_resource(online);
         app.world_mut()
             .resource_mut::<Stack>()
