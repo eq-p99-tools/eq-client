@@ -1305,6 +1305,7 @@ type DriverContext<'w, 's> = (
             &'static mut bevy::text::EditableText,
         ),
     >,
+    Option<Res<'w, crate::hud::messages::Messages>>,
 );
 
 /// The keyboard as a script presses it: each press and release sets the
@@ -1569,7 +1570,16 @@ pub(super) fn drive(
         pointer::Aim,
         Option<ResMut<crate::target::ScenePointer>>,
     ),
-    (windows, settings, mut control, detached_camera, real, mut bridge, mut inspect_editors): DriverContext,
+    (
+        windows,
+        settings,
+        mut control,
+        detached_camera,
+        real,
+        mut bridge,
+        mut inspect_editors,
+        messages,
+    ): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
     mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<AppExit>,
@@ -3204,6 +3214,30 @@ pub(super) fn drive(
                 real.now(),
             ) {
                 script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
+        Step::AnswerSacrifice {
+            admission,
+            sequence,
+            accept,
+        } => {
+            let id = eq_client_core::confirmations::ConsentId {
+                session_id: *admission,
+                kind: eq_client_core::confirmations::ConsentKind::Sacrifice,
+                sequence: *sequence,
+            };
+            match super::sacrifice::answer_script(
+                &mut online,
+                &observed.1,
+                (id, *accept),
+                script.chat_admission(),
+                client,
+                messages.as_deref(),
+            ) {
+                Ok(Some(line)) => chat.history.push(line),
+                Ok(None) => (),
+                Err(reason) => script.stop(&mut keys, &mut mouse, reason),
             }
             return;
         }

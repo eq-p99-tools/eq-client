@@ -1368,9 +1368,10 @@ fn arguments(command: &str, call: &str) -> Result<(Vec<Written>, Range<usize>), 
         } else {
             let width = unquoted(rest);
             let token = rest[..width].trim_end();
-            let drop_choice =
-                command == "with_drops" && matches!(token, "True" | "False" | "true" | "false");
-            if number(token) || drop_choice {
+            let boolean_choice = (command == "with_drops"
+                || (command == "answer_sacrifice" && written.len() == 2))
+                && matches!(token, "True" | "False" | "true" | "false");
+            if number(token) || boolean_choice {
                 (Written::Word(token.to_owned()), width)
             } else if free {
                 return Err(Fault::at(

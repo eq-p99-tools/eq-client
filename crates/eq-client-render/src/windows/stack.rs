@@ -309,7 +309,7 @@ pub(crate) fn restack(
             continue;
         }
         let wanted = stack.z_among(*id, |other| drawn.contains(&other))
-            + if layer == Layer::Tool && !in_world {
+            + if layer == Layer::Tool && (!in_world || *id == WindowId::Confirmation) {
                 Layer::Tool.base() - Layer::Floating.base()
             } else {
                 0

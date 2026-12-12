@@ -1,6 +1,7 @@
 //! The skin's confirmation dialog, asking one Yes-or-No question at a time:
 //! a resurrection the server offers first, then a translocate where the
-//! installed client asks about one (`translocate`), then another player's
+//! installed client asks about one (`translocate`), then a registered Sacrifice
+//! question (`sacrifice`), then another player's
 //! challenge to a duel (`duel`), since the server waits for their answers,
 //! then a question of the client's own before something
 //! that cannot be undone, as Ask Before Deleting Spells asks before a spell
@@ -236,8 +237,13 @@ impl Asked {
 fn current_consent(
     online: &OnlineState,
     options: Option<&crate::options::OptionsState>,
+    client: Option<eq_client_assets::ui::InstalledClient>,
 ) -> Option<ConsentId> {
-    consent_in(online.world(), duel_card(options))
+    consent_in(
+        online.world(),
+        duel_card(options),
+        client.is_some_and(|client| client.sacrifice_offer().is_some()),
+    )
 }
 
 /// Whether a challenge to a duel is asked on a card
@@ -252,17 +258,25 @@ fn duel_card(options: Option<&crate::options::OptionsState>) -> bool {
 }
 
 /// The server question that takes precedence in the confirmation window of
-/// this world: a resurrection, then a translocate, then a duel where the
+/// this world: a resurrection, then a translocate, then a supported Sacrifice
+/// question, then a duel where the
 /// duel card is on. With it off, a challenge is only the program's chat
 /// line, answered with `/duel` (read R49-6a).
 pub(crate) fn consent_in(
     world: &eq_client_core::world::ClientWorld,
     duel_card: bool,
+    sacrifice: bool,
 ) -> Option<ConsentId> {
     world
         .resurrection()
         .map(|question| question.id)
         .or_else(|| world.translocate().map(|question| question.id))
+        .or_else(|| {
+            world
+                .sacrifice()
+                .filter(|_| sacrifice)
+                .map(|question| question.id)
+        })
         .or_else(|| {
             world
                 .duel()
@@ -278,8 +292,14 @@ pub(crate) fn window(
     asked: Res<Asked>,
     mut shown: ResMut<Shown>,
     options: Option<Res<crate::options::OptionsState>>,
+    settings: Option<Res<crate::ViewerSettings>>,
 ) {
-    let asking = current_consent(&online, options.as_deref()).is_some()
+    let asking = current_consent(
+        &online,
+        options.as_deref(),
+        settings.as_ref().map(|s| s.0.installed_client),
+    )
+    .is_some()
         || asked.question.is_some()
         || !asked.notices.is_empty();
     if asking != shown.is_open(WindowId::Confirmation) {
@@ -308,7 +328,12 @@ pub(crate) fn buttons(
     ),
 ) {
     if ok.any()
-        && current_consent(&online, options.as_deref()).is_none()
+        && current_consent(
+            &online,
+            options.as_deref(),
+            Some(settings.0.installed_client),
+        )
+        .is_none()
         && asked.question.is_none()
     {
         asked.notices.pop_front();
@@ -316,7 +341,11 @@ pub(crate) fn buttons(
     let Some(yes) = buttons.iter().next().map(|answer| answer.0) else {
         return;
     };
-    let current = current_consent(&online, options.as_deref());
+    let current = current_consent(
+        &online,
+        options.as_deref(),
+        Some(settings.0.installed_client),
+    );
     // A frame may have received a replacement before it draws the question.
     if current != asked.presented {
         return;
@@ -330,6 +359,18 @@ pub(crate) fn buttons(
             let declined = rules.declined.zip(messages.as_deref());
             if let Some(line) = super::translocate::answer(&mut online, &outbox, id, yes, declined)
             {
+                chat.history.push(line);
+            }
+        }
+        Some((id, ConsentKind::Sacrifice)) => {
+            if let Ok(Some(line)) = super::sacrifice::answer(
+                &mut online,
+                &outbox,
+                id,
+                yes,
+                settings.0.installed_client,
+                messages.as_deref(),
+            ) {
                 chat.history.push(line);
             }
         }
@@ -371,7 +412,11 @@ pub(crate) fn show(
     let current = if texts.is_empty() {
         None
     } else {
-        current_consent(&online, options.as_deref())
+        current_consent(
+            &online,
+            options.as_deref(),
+            Some(settings.0.installed_client),
+        )
     };
     if asked.presented != current {
         // A press that began on the old question must not answer a new one.
@@ -392,6 +437,11 @@ pub(crate) fn show(
         Some(ConsentKind::Translocate) => super::translocate::question(
             online.world(),
             settings.0.installed_client.translocate_offer(),
+            messages.as_deref(),
+        ),
+        Some(ConsentKind::Sacrifice) => super::sacrifice::question(
+            online.world(),
+            settings.0.installed_client,
             messages.as_deref(),
         ),
         Some(ConsentKind::Duel) => super::duel::question(
@@ -431,10 +481,16 @@ pub(crate) fn faces(
         Res<Asked>,
         Option<Res<crate::options::OptionsState>>,
     ),
+    settings: Option<Res<crate::ViewerSettings>>,
     mut answers: Query<&mut Visibility, (With<AnswerButton>, Without<OkButton>)>,
     mut oks: Query<&mut Visibility, (With<OkButton>, Without<AnswerButton>)>,
 ) {
-    let notice = current_consent(&online, options.as_deref()).is_none()
+    let notice = current_consent(
+        &online,
+        options.as_deref(),
+        settings.as_ref().map(|s| s.0.installed_client),
+    )
+    .is_none()
         && asked.question.is_none()
         && !asked.notices.is_empty();
     let shown = |on: bool| {
@@ -475,9 +531,9 @@ mod tests {
         );
         // On, the default, the card asks; off, the program's chat line is
         // all, and /duel answers.
-        assert_eq!(current_consent(&online, None), Some(id));
-        assert_eq!(consent_in(online.world(), true), Some(id));
-        assert_eq!(consent_in(online.world(), false), None);
+        assert_eq!(current_consent(&online, None, None), Some(id));
+        assert_eq!(consent_in(online.world(), true, true), Some(id));
+        assert_eq!(consent_in(online.world(), false, true), None);
     }
 
     #[test]

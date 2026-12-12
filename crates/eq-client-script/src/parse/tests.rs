@@ -1498,3 +1498,38 @@ fn travel_and_guard_forms_589_are_bounded() {
     assert!(parse_words("abort_if", &["popup", "1"]).is_err());
     assert!(parse_words("runbook_mark", &["0", "x"]).is_err());
 }
+
+#[test]
+fn sacrifice_answer_requires_exact_identity_and_a_deliberate_yes_or_no() {
+    assert_eq!(
+        parse(
+            "answer_sacrifice(6, 14, True)\nanswer_sacrifice(6, 15, False)",
+            Path::new(".")
+        )
+        .unwrap(),
+        [
+            Step::AnswerSacrifice {
+                admission: 6,
+                sequence: 14,
+                accept: true
+            },
+            Step::AnswerSacrifice {
+                admission: 6,
+                sequence: 15,
+                accept: false
+            },
+        ]
+    );
+    for text in [
+        "answer_sacrifice(True)",
+        "answer_sacrifice(True, 14, False)",
+        "answer_sacrifice(6, True, False)",
+        "answer_sacrifice(6, 14)",
+        "answer_sacrifice(0, 14, True)",
+        "answer_sacrifice(6, 0, True)",
+        "answer_sacrifice(6, 14, 1)",
+        "answer_sacrifice(6, 14, auto)",
+    ] {
+        assert!(parse(text, Path::new(".")).is_err(), "{text}");
+    }
+}

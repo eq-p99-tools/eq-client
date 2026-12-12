@@ -264,6 +264,15 @@ pub enum Step {
         /// The displayed button to choose.
         action: eq_client_core::popups::PopupAction,
     },
+    /// Answers the exact Sacrifice identity observed in a report, once.
+    AnswerSacrifice {
+        /// Admission of the observed question.
+        admission: u64,
+        /// Sequence of that question (including identical replacements).
+        sequence: u64,
+        /// Deliberate Yes or No, never inferred from omission.
+        accept: bool,
+    },
     /// Requests an inspection for a confirmed selection.
     InspectPlayer {
         /// Current admission.
@@ -827,6 +836,7 @@ pub const COMMANDS: &[&str] = &[
     "give",
     "interact",
     "popup",
+    "answer_sacrifice",
     "inspect_player",
     "inspect_note",
     "inspect_link",
@@ -1046,6 +1056,23 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
                 "no" => eq_client_core::popups::PopupAction::Negative,
                 "close" => eq_client_core::popups::PopupAction::Dismiss,
                 _ => return Err("popup button must be ok, yes, no or close".into()),
+            },
+        },
+        ("answer_sacrifice", [admission, sequence, choice]) => Step::AnswerSacrifice {
+            admission: admission
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0)
+                .ok_or("expected a nonzero admission ID")?,
+            sequence: sequence
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0)
+                .ok_or("expected a nonzero question sequence")?,
+            accept: match *choice {
+                "True" | "true" => true,
+                "False" | "false" => false,
+                _ => return Err("answer_sacrifice needs an explicit True or False".into()),
             },
         },
         ("inspect_player", [admission, spawn, revision]) => Step::InspectPlayer {

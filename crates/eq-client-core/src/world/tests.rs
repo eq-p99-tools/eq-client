@@ -15,6 +15,7 @@ mod own_unconscious;
 mod p99_gems;
 mod pet_buffs;
 mod qol;
+mod sacrifice;
 mod spell_impact;
 mod stealth;
 mod target_end;
@@ -8271,19 +8272,32 @@ fn news_the_world_does_not_show_is_named_for_the_gap_file() {
     // A ding has its own line since read R49-6 (#622).
     assert_eq!(game(&mut world, WorldEvent::Ding).unshown, None);
     assert_eq!(game(&mut world, WorldEvent::Spun).unshown, Some("Spun"));
-    // A refused sacrifice is not shown yet, whatever its admission.
+    // Refusals are shown only in the current admission.
     for session_id in [0, 1] {
         let changes = game(
             &mut world,
             WorldEvent::OfferAnswer(Admitted {
                 session_id,
                 event: OfferAnswer::SacrificeRefused {
+                    offer_id: crate::confirmations::ConsentId {
+                        session_id,
+                        kind: crate::confirmations::ConsentKind::Sacrifice,
+                        sequence: 1,
+                    },
                     reason: "not sent".into(),
                 },
             }),
         );
-        assert_eq!(changes.unshown, Some("OfferAnswer"));
-        assert!(!changes.ignored);
+        assert_eq!(changes.unshown, None);
+        assert_eq!(changes.ignored, session_id != 1);
+        assert_eq!(
+            changes.notices,
+            if session_id == 1 {
+                vec![Notice::SacrificeRefused("not sent".into())]
+            } else {
+                Vec::new()
+            }
+        );
     }
 }
 

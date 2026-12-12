@@ -487,3 +487,35 @@ fn every_window_the_eq_menu_lists_has_a_name() {
         assert!(!name(id).trim().is_empty(), "{id:?} has no menu name");
     }
 }
+
+#[test]
+fn confirmation_stays_above_entity_info_and_popups_in_world_and_at_login() {
+    let mut app = crate::testing::app();
+    app.add_systems(Update, restack);
+    let confirm = app
+        .world_mut()
+        .spawn((WindowId::Confirmation, GlobalZIndex(0)))
+        .id();
+    let dialog = app
+        .world_mut()
+        .spawn((WindowId::ServerDialog, GlobalZIndex(Layer::Dialog.base())))
+        .id();
+    let popup = app
+        .world_mut()
+        .spawn((WindowId::Item, GlobalZIndex(Layer::Popup.base())))
+        .id();
+    for in_world in [false, true] {
+        let mut online = crate::online::OnlineState::new(true);
+        if in_world {
+            crate::online::testing::admit(&mut online, 1, crate::online::testing::player(7));
+        }
+        app.insert_resource(online);
+        app.world_mut()
+            .resource_mut::<Stack>()
+            .raise(WindowId::ServerDialog);
+        app.update();
+        let z = |id| app.world().get::<GlobalZIndex>(id).unwrap().0;
+        assert!(z(confirm) > z(dialog));
+        assert!(z(confirm) > z(popup));
+    }
+}

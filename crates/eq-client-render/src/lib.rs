@@ -139,6 +139,7 @@ mod reports;
 mod resources;
 mod resurrection;
 mod rich_light;
+mod sacrifice;
 mod safe_lock;
 mod screenshot_key;
 pub mod script;

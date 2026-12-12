@@ -510,6 +510,12 @@ pub(super) fn ours_shown(notice: &Notice, generation: eq_client_core::GameDialec
             eq_client_core::GameDialect::Titanium => false,
             eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => true,
         },
+        Notice::ConsentExpired(eq_client_core::confirmations::ConsentKind::Sacrifice) => {
+            match generation {
+                eq_client_core::GameDialect::Titanium => true,
+                eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => false,
+            }
+        }
         _ => true,
     }
 }
@@ -802,6 +808,7 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         | Notice::CombatRefused(reason)
         | Notice::ResurrectionRefused(reason)
         | Notice::TranslocateRefused(reason)
+        | Notice::SacrificeRefused(reason)
         | Notice::PlayerInspectionRefused(reason)
         | Notice::ReadRefused(reason)
         | Notice::AlternateAdvancementRefused { reason, .. } => chat(reason.as_str().into()),
@@ -880,6 +887,10 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
             chat(match kind {
                 ConsentKind::Resurrection => "The resurrection offer expired.".into(),
                 ConsentKind::Translocate => "The translocate offer expired.".into(),
+                ConsentKind::Sacrifice => messages.map_or_else(
+                    || crate::chat::Said::own("Server message 9056"),
+                    |messages| messages.said(9056, &[]),
+                ),
                 // A duel's question has no local deadline; worded all the same.
                 ConsentKind::Duel => "The challenge to a duel expired.".into(),
             })
