@@ -1,7 +1,7 @@
 //! The world's own rules as the world keeps them. They stay with the world
 //! across zones and characters, and a new session forgets them.
 //! [`Ruleset`] owns them.
-use crate::rules::{Expansions, LanguageZeroSelector, WorldRules};
+use crate::rules::{Expansions, LanguageZeroSelector, SpellScribeSelector, WorldRules};
 
 /// What the world keeps of the world server's rules.
 #[derive(Default)]
@@ -21,6 +21,8 @@ pub(super) struct Ruleset {
     /// Whether the world turns the petition window on (Titanium's
     /// log-server byte), for [`eq_network_game::reports::petition_form`].
     petition_window: Option<bool>,
+    /// The received Titanium utility gate, independent of account role.
+    spell_scribe_selector: Option<SpellScribeSelector>,
     /// The world's expansion mask, when it reported one.
     expansions: Option<Expansions>,
 }
@@ -51,6 +53,10 @@ impl Ruleset {
         self.petition_window
     }
 
+    pub(super) const fn spell_scribe_selector(&self) -> Option<SpellScribeSelector> {
+        self.spell_scribe_selector
+    }
+
     /// Expansions the world lets this account use; unknown until reported.
     pub(super) const fn expansions(&self) -> Option<Expansions> {
         self.expansions
@@ -76,6 +82,9 @@ impl Ruleset {
         }
         if let Some(on) = rules.petition_window {
             self.petition_window = Some(on);
+        }
+        if let Some(selector) = rules.spell_scribe_selector {
+            self.spell_scribe_selector = Some(selector);
         }
         if let Some(on) = rules.listener_garble.or(rules.gibberish) {
             self.listener_garble = Some(on);

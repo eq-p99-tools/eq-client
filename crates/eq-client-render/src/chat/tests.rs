@@ -1,4 +1,5 @@
 use super::*;
+mod spell_scribe;
 use bevy::{
     ecs::system::RunSystemOnce,
     text::{ComputedTextBlock, LineBreak, RunGeometry, TextBounds, TextLayoutInfo, TextPipeline},

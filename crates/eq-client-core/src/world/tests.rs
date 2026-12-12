@@ -17,6 +17,7 @@ mod pet_buffs;
 mod qol;
 mod sacrifice;
 mod spell_impact;
+mod spell_scribe;
 mod stealth;
 mod target_end;
 mod wear;

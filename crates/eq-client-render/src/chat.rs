@@ -3218,6 +3218,13 @@ fn social_commands(
             };
             stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(command))])
         }
+        "spellscribe" if online.world().spell_scribe_eligibility() == Some(false) => Ok(Vec::new()),
+        "spellscribe"
+            if online.world().spell_scribe_eligibility() == Some(true)
+                && online.world().can(Capability::SpellScribeUtility) =>
+        {
+            stamp().map(|stamp| vec![ClientCommand::Social(stamp.on(SocialCommand::SpellScribe))])
+        }
         // A die from 0 to 100, from 0 to the number given, or between the
         // two given; the server orders them.
         "random" => random_range(words).and_then(|(low, high)| {

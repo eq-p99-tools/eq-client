@@ -12,6 +12,7 @@ mod exchange_buttons;
 mod preview_wheel;
 mod private;
 mod semantic;
+mod spell_scribe;
 mod travel;
 mod world_input;
 use super::*;
