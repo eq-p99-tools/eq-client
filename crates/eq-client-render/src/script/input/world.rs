@@ -1,4 +1,4 @@
-//! Bounded semantic world gestures. No OS pointer or camera pose is changed.
+//! Bounded semantic world and selection-preview gestures. No OS pointer or camera pose is changed.
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -12,11 +12,14 @@ pub(crate) struct WorldInput {
     pub(crate) active: bool,
     pub(crate) held: bool,
     pub(crate) delta: Vec2,
+    /// Selection key and hit-tested logical UI point; never a world gesture.
+    pub(crate) preview: Option<(crate::select_preview::Listed, Vec2)>,
 }
 
 /// Owned by the executor, so all ordinary release/cancel paths withdraw it.
 pub(in crate::script) struct WorldGesture {
     scope: Option<ExpectedWorld>,
+    preview: Option<(crate::select_preview::Listed, Vec2)>,
     pub(in crate::script) held: bool,
     pub(in crate::script) delta: Vec2,
     pub(in crate::script) scroll: f32,
@@ -27,6 +30,7 @@ impl WorldGesture {
     pub(in crate::script) fn new(online: &OnlineState, held: bool, scroll: f32) -> Self {
         Self {
             scope: crate::script::scope::current(online),
+            preview: None,
             held,
             delta: Vec2::ZERO,
             scroll,
@@ -34,7 +38,26 @@ impl WorldGesture {
         }
     }
 
+    pub(in crate::script) fn for_preview(
+        listed: crate::select_preview::Listed,
+        point: Vec2,
+        scroll: f32,
+    ) -> Self {
+        Self {
+            scope: None,
+            preview: Some((listed, point)),
+            held: false,
+            delta: Vec2::ZERO,
+            scroll,
+            sampled: Duration::ZERO,
+        }
+    }
+
     pub(in crate::script) fn refusal(&self, online: &OnlineState) -> Option<String> {
+        if let Some((listed, _)) = self.preview {
+            return (crate::select_preview::current_listed(online) != Some(listed))
+                .then(|| "Preview gesture lost its selected character".to_owned());
+        }
         match &self.scope {
             Some(scope) => crate::script::scope::refusal(scope, online),
             None if online.enabled => Some("World gesture lost its offline input scope".into()),
@@ -89,17 +112,23 @@ pub(crate) fn apply(
                 .as_ref()
                 .filter(|gesture| {
                     gesture.refusal(&online).is_none()
-                        && online.selection.is_none()
-                        && !online.world().is_dead()
-                        && !online.world().is_unconscious()
-                        && (!online.enabled || online.in_world())
+                        && (gesture.preview.is_some()
+                            || (online.selection.is_none()
+                                && !online.world().is_dead()
+                                && !online.world().is_unconscious()
+                                && (!online.enabled || online.in_world())))
                 })
-                .map(|gesture| (gesture.held, gesture.delta, gesture.scroll))
+                .map(|gesture| (gesture.held, gesture.delta, gesture.scroll, gesture.preview))
         });
-    if let Some((held, delta, scroll)) = gesture {
+    if let Some((held, delta, scroll, preview)) = gesture {
         input.active = true;
         input.held = held;
         input.delta = delta;
+        input.preview = preview;
+        if preview.is_some() && was_held && !mouse.pressed(MouseButton::Right) {
+            look.right(false, false, false);
+            aim.interrupted = true;
+        }
         if held {
             // The executor already hit-tested the drawn script pointer over
             // visible world space. Once captured, ordinary look stays held.

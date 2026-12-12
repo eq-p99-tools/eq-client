@@ -3,7 +3,7 @@ use super::*;
 use crate::camera::{MouseAim, MouseLook};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 
-fn fixture(steps: Vec<Step>) -> (App, Entity, Entity) {
+pub(super) fn fixture(steps: Vec<Step>) -> (App, Entity, Entity) {
     let (mut app, window) = background(steps);
     app.world_mut().resource_mut::<Script>().offline = true;
     crate::systems::configure_stages(&mut app);
@@ -59,7 +59,7 @@ fn look(duration: u64) -> Step {
     }
 }
 
-fn frame(app: &mut App, ms: u64) {
+pub(super) fn frame(app: &mut App, ms: u64) {
     app.world_mut()
         .resource_mut::<Time>()
         .advance_by(Duration::from_millis(10));

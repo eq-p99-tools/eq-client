@@ -1285,6 +1285,7 @@ type Observed<'w> = (
         Option<Res<'w, crate::abilities::picker::Picker>>,
         Option<Res<'w, crate::keys::Typing>>,
         Option<Res<'w, crate::report_windows::ReportWindows>>,
+        Option<Res<'w, crate::select_preview::Preview>>,
     ),
 );
 
@@ -3450,19 +3451,35 @@ pub(super) fn drive(
             }
             return;
         }
-        Step::WorldWheel(_) | Step::WorldLook { .. } => {
+        Step::PreviewWheel(_) | Step::WorldWheel(_) | Step::WorldLook { .. } => {
+            let preview_wheel = matches!(step, Step::PreviewWheel(_));
             if !script.background_owns_input() {
                 script.stop(
                     &mut keys,
                     &mut mouse,
-                    "world gestures require background input ownership",
+                    if preview_wheel {
+                        "preview wheel requires background input ownership"
+                    } else {
+                        "world gestures require background input ownership"
+                    },
                 );
                 return;
             }
-            if (online.enabled && scope::current(&online).is_none())
-                || online.selection.is_some()
-                || online.world().is_dead()
-                || online.world().is_unconscious()
+            let preview_key = preview_wheel
+                .then(|| {
+                    observed
+                        .15
+                        .4
+                        .as_deref()
+                        .and_then(|preview| preview.input_key(&online))
+                })
+                .flatten();
+            if (preview_wheel && preview_key.is_none())
+                || (!preview_wheel
+                    && ((online.enabled && scope::current(&online).is_none())
+                        || online.selection.is_some()
+                        || online.world().is_dead()
+                        || online.world().is_unconscious()))
                 || players.single().is_err()
                 || cameras.single().is_err()
                 || detached_camera.iter().any(|free| free)
@@ -3470,7 +3487,11 @@ pub(super) fn drive(
                 script.stop(
                     &mut keys,
                     &mut mouse,
-                    "world gestures need an admitted player and attached camera",
+                    if preview_wheel {
+                        "preview wheel needs the loaded selected character and attached camera"
+                    } else {
+                        "world gestures need an admitted player and attached camera"
+                    },
                 );
                 return;
             }
@@ -3478,7 +3499,11 @@ pub(super) fn drive(
                 script.stop(
                     &mut keys,
                     &mut mouse,
-                    "world gesture needs visible uncovered world space",
+                    if preview_wheel {
+                        "preview wheel needs visible uncovered preview space"
+                    } else {
+                        "world gesture needs visible uncovered world space"
+                    },
                 );
                 return;
             };
@@ -3489,7 +3514,14 @@ pub(super) fn drive(
                 Step::WorldWheel(lines) => (false, *lines),
                 _ => (true, 0.0),
             };
-            script.world_gesture = Some(input::world::WorldGesture::new(&online, held, scroll));
+            script.world_gesture = Some(if let Some(listed) = preview_key {
+                let Step::PreviewWheel(scroll) = &step else {
+                    unreachable!()
+                };
+                input::world::WorldGesture::for_preview(listed, at, *scroll)
+            } else {
+                input::world::WorldGesture::new(&online, held, scroll)
+            });
         }
         Step::FaceHeading(heading) => script.facing = Some(*heading),
         Step::Move(command, _) => {

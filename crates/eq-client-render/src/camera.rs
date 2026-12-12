@@ -508,6 +508,9 @@ pub(super) fn orbit_camera(
     // A turn over a window scrolls the window, never the camera too; with
     // the wheel's zoom turned off, it does nothing here.
     let scroll = if !playing
+        // A selection gesture can never turn into a world-wheel request,
+        // even if the scene changes after this frame's input publication.
+        || scripted.as_ref().is_some_and(|input| input.preview.is_some())
         || !accepts_input
         || !options.options.wheel_zoom
         || wheel.surface.is_some()

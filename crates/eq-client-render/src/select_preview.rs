@@ -103,7 +103,7 @@ pub(super) struct Look {
 }
 
 /// A listed character: the list's identity and the character's slot.
-type Listed = (u64, u64, u8);
+pub(crate) type Listed = (u64, u64, u8);
 
 /// The camera's yaw, pitch and distance.
 type View = (f32, f32, f32);
@@ -143,6 +143,22 @@ impl Preview {
         self.wanted.is_some() && self.wanted == self.shown
     }
 
+    /// A script gesture must still name the currently highlighted, loaded model.
+    pub(crate) fn input_key(&self, online: &OnlineState) -> Option<Listed> {
+        current_listed(online).filter(|listed| self.showing() && self.shown == Some(*listed))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests(listed: Listed, distance: f32) -> Self {
+        Self {
+            wanted: Some(listed),
+            shown: Some(listed),
+            frame: Some((1.0, -0.2, distance)),
+            turning: true,
+            ..Self::default()
+        }
+    }
+
     /// Cap zoom-out at twice the initial framing distance, keeping the limit
     /// proportional to the selected spot rather than using a global far view.
     /// Current built-in frames span 20.7..25 units: their far limits are
@@ -154,6 +170,22 @@ impl Preview {
             * 2.0)
             .clamp(eq_client_core::select_spots::MIN_DISTANCE, MAX_DISTANCE)
     }
+}
+
+/// Logical list identity, separate from whether its preview finished loading.
+pub(crate) fn current_listed(online: &OnlineState) -> Option<Listed> {
+    if online.world().session_id().is_some() {
+        return None;
+    }
+    let selection = online
+        .selection
+        .as_ref()
+        .filter(|selection| !selection.entering())?;
+    Some((
+        online.connection_revision,
+        selection.id(),
+        selection.chosen()?,
+    ))
 }
 
 /// Loads the highlighted character's zone and model off the frame when the

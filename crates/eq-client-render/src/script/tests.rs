@@ -9,6 +9,7 @@ use eq_client_core::{
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 mod background_pointer;
 mod exchange_buttons;
+mod preview_wheel;
 mod private;
 mod semantic;
 mod travel;

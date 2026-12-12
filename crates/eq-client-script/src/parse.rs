@@ -154,6 +154,8 @@ pub enum Step {
     KeyUp(Vec<KeyCode>),
     /// Turns the wheel over visible world space, upward positive, in lines.
     WorldWheel(f32),
+    /// Turns the wheel over the currently loaded character-select preview.
+    PreviewWheel(f32),
     /// Holds right over visible world space and distributes a bounded mouse
     /// displacement, in physical pixels, over the duration before releasing.
     WorldLook {
@@ -962,6 +964,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("key_down", [keys]) => Step::KeyDown(chord(keys)?),
         ("key_up", [keys]) => Step::KeyUp(chord(keys)?),
         ("wheel", ["world", lines]) => Step::WorldWheel(number(lines, -64.0, 64.0)?),
+        ("wheel", ["preview", lines]) => Step::PreviewWheel(number(lines, -64.0, 64.0)?),
         ("look", ["world", x, y, duration]) => {
             let duration = millis(duration, MAX_HOLD)?;
             if duration.is_zero() {
