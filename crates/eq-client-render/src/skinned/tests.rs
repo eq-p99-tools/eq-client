@@ -355,6 +355,7 @@ fn an_unplaced_window_opens_where_the_skin_puts_it_unless_it_says_otherwise() {
     // Pop-ups open at the skin's place as the HUD does.
     for id in [
         WindowId::Give,
+        WindowId::Loot,
         WindowId::Merchant,
         WindowId::Inventory,
         WindowId::Player,

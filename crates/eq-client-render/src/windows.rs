@@ -16,6 +16,8 @@ mod registry;
 mod resize;
 pub(crate) mod selector;
 mod show;
+#[cfg(test)]
+mod skin_tests;
 mod stack;
 mod store;
 pub(super) use layout::Layouts;

@@ -946,6 +946,43 @@ fn a_skin_picture_is_transparent_where_it_is_opaque_magenta() {
 }
 
 #[test]
+fn dds_skin_art_keys_only_opaque_magenta_through_default_skin_fallback() {
+    let install = std::env::temp_dir().join(format!("eq-ui-dds-key-{}", std::process::id()));
+    std::fs::create_dir_all(install.join("uifiles/default")).unwrap();
+    let mut dds = vec![0_u8; 128];
+    dds[..4].copy_from_slice(b"DDS ");
+    for (offset, value) in [
+        (4, 124_u32),
+        (12, 1),
+        (16, 4),
+        (76, 32),
+        (80, 0x41),
+        (88, 32),
+        (92, 0x00ff_0000),
+        (96, 0x0000_ff00),
+        (100, 0x0000_00ff),
+        (104, 0xff00_0000),
+    ] {
+        dds[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    for pixel in [0xffff_00ff_u32, 0xc8ff_00ff, 0xfffe_00ff, 0x0001_0203] {
+        dds.extend_from_slice(&pixel.to_le_bytes());
+    }
+    std::fs::write(install.join("uifiles/default/background.dds"), dds).unwrap();
+    let pixels = texture(&install, "custom", "background.dds").unwrap();
+    std::fs::remove_dir_all(install).unwrap();
+    assert_eq!(
+        pixels.pixels().map(|pixel| pixel.0).collect::<Vec<_>>(),
+        [
+            [0, 0, 0, 0],
+            [255, 0, 255, 200],
+            [254, 0, 255, 255],
+            [1, 2, 3, 0]
+        ]
+    );
+}
+
+#[test]
 fn icon_sheets_come_from_the_skin_then_the_default_one() {
     let install = std::env::temp_dir().join(format!("eq-ui-sheets-{}", std::process::id()));
     std::fs::create_dir_all(install.join("uifiles/default")).unwrap();

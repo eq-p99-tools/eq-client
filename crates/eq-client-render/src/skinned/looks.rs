@@ -300,4 +300,94 @@ mod tests {
                 .is_some()
         );
     }
+
+    #[test]
+    fn saved_and_option_alpha_change_the_backdrop_without_dimming_content() {
+        for flat in [false, true] {
+            let mut app = crate::testing::app();
+            app.add_systems(Update, dress);
+            let look = WindowLook {
+                window: "LootWnd".into(),
+                alpha: 96,
+                fades: false,
+                flat,
+                tint: [17, 31, 49],
+                ..WindowLook::new("")
+            };
+            app.world_mut()
+                .resource_mut::<Looks>()
+                .looks
+                .insert(WindowId::Loot, look);
+            let backdrop = app
+                .world_mut()
+                .spawn((
+                    Node::default(),
+                    Backdrop(WindowId::Loot),
+                    ImageNode::default(),
+                ))
+                .id();
+            let content = app
+                .world_mut()
+                .spawn((Text::new("An item"), TextColor(Color::WHITE)))
+                .id();
+            app.world_mut().entity_mut(backdrop).add_child(content);
+            for (override_alpha, expected) in
+                [(None, 96), (Some(37), 37), (Some(0), 0), (Some(255), 255)]
+            {
+                app.world_mut()
+                    .resource_mut::<crate::options::OptionsState>()
+                    .options
+                    .window_alpha = override_alpha;
+                app.update();
+                let image = app.world().get::<ImageNode>(backdrop).unwrap();
+                let background = app.world().get::<BackgroundColor>(backdrop).unwrap();
+                if flat {
+                    assert_eq!(image.color, Color::NONE);
+                    assert_eq!(background.0, Color::srgba_u8(17, 31, 49, expected));
+                } else {
+                    assert_eq!(image.color, Color::srgba_u8(255, 255, 255, expected));
+                    assert_eq!(background.0, Color::NONE);
+                }
+                assert_eq!(
+                    app.world().get::<TextColor>(content).unwrap().0,
+                    Color::WHITE
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn option_fade_uses_the_same_delay_and_duration_as_the_saved_background() {
+        let mut app = crate::testing::app();
+        app.add_systems(Update, dress);
+        app.world_mut()
+            .resource_mut::<Looks>()
+            .looks
+            .insert(WindowId::Loot, look(255, 55));
+        {
+            let mut options = app
+                .world_mut()
+                .resource_mut::<crate::options::OptionsState>();
+            options.options.fade_delay_ms = Some(100);
+            options.options.fade_duration_ms = Some(200);
+            options.options.window_alpha = Some(200);
+            options.options.fade_to_alpha = Some(40);
+        }
+        let backdrop = app
+            .world_mut()
+            .spawn((Node::default(), Backdrop(WindowId::Loot)))
+            .id();
+        // No pointer over this frame: the first update starts the away clock.
+        app.update();
+        for (advance, expected) in [(99, 200), (1, 200), (100, 120), (100, 40), (1000, 40)] {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(Duration::from_millis(advance));
+            app.update();
+            assert_eq!(
+                app.world().get::<BackgroundColor>(backdrop).unwrap().0,
+                Color::srgba_u8(0, 0, 0, expected)
+            );
+        }
+    }
 }

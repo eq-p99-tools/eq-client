@@ -1,0 +1,1 @@
+Added regression coverage for skin artwork transparency, saved and option-controlled background opacity, and installed default/Velious loot layouts retaining explicit player placements. These checks cover existing rendering behavior.
