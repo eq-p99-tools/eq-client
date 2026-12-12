@@ -17,8 +17,10 @@ use std::time::Duration;
 fn effects(placement: u32) -> (SpellEffects, crate::spellbook::SpellNames) {
     let mut eff = vec![0; 268 * 2];
     eff[268 + 68..268 + 72].copy_from_slice(&1_u32.to_le_bytes());
+    eff[268 + 76..268 + 80].copy_from_slice(&1_u32.to_le_bytes());
     eff[268 + 80..268 + 84].copy_from_slice(&placement.to_le_bytes());
     eff[268 + 204..268 + 208].copy_from_slice(&1_u32.to_le_bytes());
+    eff[268 + 212..268 + 216].copy_from_slice(&3_u32.to_le_bytes());
     eff[268 + 216..268 + 220].copy_from_slice(&placement.to_le_bytes());
     let mut edd = b"EDD\0".to_vec();
     edd.extend(b"110\0");
@@ -219,15 +221,24 @@ fn nonlethal_spell_target_particles_update_and_complete_their_finite_lifetime() 
     assert!(world.get_entity(root).is_ok());
 }
 
-/// Move the actual model and its hand attachment; no fake particle pose.
+/// Move the actual model and the named spell point used by the fixture.
 fn pose(world: &mut World, root: Entity, origin: Vec3, hand: Vec3) {
-    let model = {
-        let mut character = world.get_mut::<character::AnimatedCharacter>(root).unwrap();
-        character.attachments[eq_client_assets::characters::Attachment::LeftHand.index()] =
-            Some(Mat4::from_translation(hand));
-        character.model
+    pose_at(world, root, 3, origin, hand);
+}
+
+fn pose_at(world: &mut World, root: Entity, slot: u8, origin: Vec3, point: Vec3) {
+    let (model, bone) = {
+        let character = world.get::<character::AnimatedCharacter>(root).unwrap();
+        let point = character
+            .asset
+            .spell_point(slot)
+            .or_else(|| character.asset.spell_point(0))
+            .unwrap();
+        (character.model, character.bone_entity(point).unwrap())
     };
     *world.get_mut::<GlobalTransform>(model).unwrap() = GlobalTransform::from_translation(origin);
+    *world.get_mut::<GlobalTransform>(bone).unwrap() =
+        GlobalTransform::from_translation(origin + point);
 }
 
 fn centers(world: &World, visual: Entity) -> Vec<Vec3> {
@@ -333,28 +344,97 @@ fn a_delayed_corpse_model_keeps_the_effects_original_deadline() {
 }
 
 #[test]
-fn floor_placements_stay_at_the_impact_point_when_the_corpse_moves() {
-    // These are the existing inferred EFF floor placements. R422's classic
-    // types5/6 do not establish a new EFF numeric mapping.
-    for placement in [0, 3] {
-        let (mut world, root) = fixture_for(placement);
-        news(&mut world, [impact(), damage(), death()]);
-        tick(&mut world);
-        let visual = visuals(&mut world)[0];
-        let floor = centers(&world, visual)[0];
-        world.despawn(root);
-        let corpse = model(&mut world);
-        pose(
-            &mut world,
-            corpse,
-            Vec3::new(20.0, 10.0, 0.0),
-            Vec3::Y * 4.0,
-        );
-        tick(&mut world);
-        assert_eq!(visuals(&mut world), vec![visual]);
-        assert_eq!(*centers(&world, visual).last().unwrap(), floor);
-        finish(&mut world);
-    }
+fn point_zero_stays_detached_at_impact_when_the_corpse_moves() {
+    let (mut world, root) = fixture_for(0);
+    news(&mut world, [impact(), damage(), death()]);
+    tick(&mut world);
+    let visual = visuals(&mut world)[0];
+    let initial = centers(&world, visual)[0];
+    world.despawn(root);
+    let corpse = model(&mut world);
+    pose(
+        &mut world,
+        corpse,
+        Vec3::new(20.0, 10.0, 0.0),
+        Vec3::Y * 4.0,
+    );
+    tick(&mut world);
+    assert_eq!(visuals(&mut world), vec![visual]);
+    assert_eq!(*centers(&world, visual).last().unwrap(), initial);
+    finish(&mut world);
+}
+
+#[test]
+fn point_three_follows_the_measured_head_through_corpse_model_replacement() {
+    let (mut world, root) = fixture_for(3);
+    assert!(
+        world
+            .get::<character::AnimatedCharacter>(root)
+            .unwrap()
+            .asset
+            .spell_point(2)
+            .is_some()
+    );
+    pose_at(&mut world, root, 2, Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0));
+    news(&mut world, [impact(), damage(), death()]);
+    tick(&mut world);
+    let visual = visuals(&mut world)[0];
+    assert_eq!(centers(&world, visual)[0], Vec3::new(1.0, 2.0, 3.0));
+    world.despawn(root);
+    let corpse = model(&mut world);
+    pose_at(
+        &mut world,
+        corpse,
+        2,
+        Vec3::X * 20.0,
+        Vec3::new(2.0, 4.0, 6.0),
+    );
+    tick(&mut world);
+    assert_eq!(visuals(&mut world), vec![visual]);
+    let points = centers(&world, visual);
+    assert_eq!(points[0], Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(*points.last().unwrap(), Vec3::new(22.0, 4.0, 6.0));
+    finish(&mut world);
+}
+
+#[test]
+fn point_twelve_pins_chest_horizontal_and_offset_terrain_result_across_replacement() {
+    let (mut world, root) = fixture_for(12);
+    world.insert_resource(crate::scene_collision::TerrainSurface(vec![
+        [
+            Vec3::new(-1.0, 0.05, -1.0),
+            Vec3::new(-1.0, 0.05, 1.0),
+            Vec3::new(1.0, 0.05, 1.0),
+        ],
+        [
+            Vec3::new(-1.0, 0.05, -1.0),
+            Vec3::new(1.0, 0.05, 1.0),
+            Vec3::new(1.0, 0.05, -1.0),
+        ],
+    ]));
+    pose_at(&mut world, root, 1, Vec3::ZERO, Vec3::new(5.0, 20.0, 6.0));
+    news(&mut world, [impact(), damage(), death()]);
+    tick(&mut world);
+    let visual = visuals(&mut world)[0];
+    let expected = Vec3::new(5.0, 0.05, 6.0);
+    assert!(centers(&world, visual)[0].distance(expected) < 0.00001);
+    world.despawn(root);
+    let corpse = model(&mut world);
+    pose_at(
+        &mut world,
+        corpse,
+        1,
+        Vec3::X * 20.0,
+        Vec3::new(2.0, 4.0, 6.0),
+    );
+    tick(&mut world);
+    assert_eq!(visuals(&mut world), vec![visual]);
+    assert!(
+        centers(&world, visual)
+            .iter()
+            .all(|at| at.distance(expected) < 0.00001)
+    );
+    finish(&mut world);
 }
 
 #[test]

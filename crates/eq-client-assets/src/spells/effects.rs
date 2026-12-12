@@ -4,10 +4,10 @@
 //! `SpellEffects` folder. A spell names its effect in field 145 of
 //! `spells_us.txt`.
 //!
-//! Only the names, images and slot numbers are certain. What each emitter
-//! number means, where a placement sits on the body and what a slot's level
-//! gates were inferred by comparing records, so they are read here and
-//! nowhere else.
+//! Origin and point selectors use Titanium's native dispatch rules. Model
+//! coordinates come from the selected installed skeleton, never body-height
+//! fractions. [I] Emitter simulation fields below still include approximations;
+//! decoding an image or point does not establish all particle motion semantics.
 use std::{io, path::Path, path::PathBuf};
 use thiserror::Error;
 
@@ -51,34 +51,8 @@ pub enum EffectsError {
     },
 }
 
-/// Where on a body a slot's emitter sits (inferred from which slots pair up
-/// and from the emitters' names; a recording item).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Placement {
-    /// The left hand.
-    LeftHand,
-    /// The right hand.
-    RightHand,
-    /// Over the head.
-    Head,
-    /// The middle of the body.
-    Chest,
-    /// The ground under the body.
-    Feet,
-}
-
-impl Placement {
-    /// The placement a slot's number names.
-    const fn from_number(number: u32) -> Self {
-        match number {
-            0 | 3 => Self::Feet,
-            1 => Self::Head,
-            4 => Self::LeftHand,
-            5 => Self::RightHand,
-            _ => Self::Chest,
-        }
-    }
-}
+mod placement;
+pub use placement::{Origin, Placement};
 
 /// One emitter an effect stage runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
