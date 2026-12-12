@@ -21,6 +21,9 @@ pub(super) use input::orbit_input;
 /// starts again when another character is highlighted.
 const TURN: f32 = std::f32::consts::TAU / 20.0;
 
+/// Existing ceiling for an authored selection frame, also bounding zoom.
+const MAX_DISTANCE: f32 = 20_000.0;
+
 /// A serial offline screenshot queue. The one-shot screenshot path remains
 /// unchanged unless an offline selection explicitly supplies further views.
 #[derive(Resource)]
@@ -126,6 +129,8 @@ pub(super) struct Preview {
     loading: Background<Result<Loaded, String>>,
     /// The view to give the camera once the character stands.
     frame: Option<View>,
+    /// The initial distance of this highlight, independent of later wheel input.
+    framed_distance: Option<f32>,
     /// The view last seen, so a change the player makes stops the turning.
     seen: Option<View>,
     turning: bool,
@@ -136,6 +141,18 @@ impl Preview {
     /// cover gives way to it.
     pub(crate) fn showing(&self) -> bool {
         self.wanted.is_some() && self.wanted == self.shown
+    }
+
+    /// Cap zoom-out at twice the initial framing distance, keeping the limit
+    /// proportional to the selected spot rather than using a global far view.
+    /// Current built-in frames span 20.7..25 units: their far limits are
+    /// 41.4..50. Custom frames retain the existing 20,000-unit safety ceiling.
+    fn zoom_limit(&self) -> f32 {
+        (self
+            .framed_distance
+            .unwrap_or(eq_client_core::select_spots::DISTANCE)
+            * 2.0)
+            .clamp(eq_client_core::select_spots::MIN_DISTANCE, MAX_DISTANCE)
     }
 }
 
@@ -159,6 +176,7 @@ pub(super) fn show(
         preview.wanted = listed;
         preview.profile.clone_from(&profile);
         preview.shown = None;
+        preview.framed_distance = None;
         preview.loading.clear();
         preview.job += 1;
         if let Some((_, zone, look, directory)) = wanted {
@@ -309,7 +327,8 @@ pub(super) fn turn(
         // player didn't.
         camera.yaw = yaw;
         camera.pitch = pitch.clamp(-1.45, -0.15);
-        camera.radius = distance.clamp(eq_client_core::select_spots::MIN_DISTANCE, 20_000.0);
+        camera.radius = distance.clamp(eq_client_core::select_spots::MIN_DISTANCE, MAX_DISTANCE);
+        preview.framed_distance = Some(camera.radius);
         preview.seen = Some((camera.yaw, camera.pitch, camera.radius));
         return;
     }

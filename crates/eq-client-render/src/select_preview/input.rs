@@ -1,4 +1,4 @@
-//! Preview-only camera capture: never turns or selects the character.
+//! Preview-only orbit and wheel zoom: never turns or selects the character.
 use super::{Listed, Preview};
 use crate::{OrbitCamera, camera, options, windows};
 use bevy::{
@@ -27,6 +27,7 @@ pub(crate) fn orbit_input(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     ui: windows::pointer::PointerUi,
     options: Res<options::OptionsState>,
+    wheel: Res<windows::pointer::Wheel>,
     mut cameras: Query<&mut OrbitCamera>,
 ) {
     let window = windows.single().ok();
@@ -54,6 +55,27 @@ pub(crate) fn orbit_input(
                 preview.turning = false;
             }
         }
+    }
+    // A captured RMB drag can cross UI; its wheel still belongs to the UI
+    // beneath the pointer. Reuse the in-game exponential notch scale without
+    // entering its first-person modes or altering the character's heading.
+    if available
+        && options.options.wheel_zoom
+        && wheel.surface.is_none()
+        && wheel.lines != 0.0
+        && wheel.lines.is_finite()
+        && window
+            .and_then(|(_, window)| window.physical_cursor_position())
+            .is_some_and(|cursor| !ui.contains(cursor))
+        && let Ok(mut camera) = cameras.single_mut()
+    {
+        camera.radius = (camera.radius * (-wheel.lines * 0.12).exp()).clamp(
+            eq_client_core::select_spots::MIN_DISTANCE,
+            preview.zoom_limit(),
+        );
+        // Taking control stops the turn even at a zoom bound, just as a
+        // captured RMB press does before it has moved.
+        preview.turning = false;
     }
     if !drag.held {
         motion.clear();
