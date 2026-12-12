@@ -103,8 +103,8 @@ fn inventory_stamina_uses_received_aa_effects_once_and_rechecks_their_identity()
     );
     assert_eq!(
         shown(&online, &names, 6),
-        "",
-        "missing selected definition is not zero AA"
+        "~80",
+        "missing selected definition is not silently zero AA"
     );
     aa(
         &mut online,
@@ -141,7 +141,7 @@ fn inventory_stamina_uses_received_aa_effects_once_and_rechecks_their_identity()
     aa(&mut online, vec![Update::Selections(Some(Vec::new()))]);
     assert_eq!(shown(&online, &names, 6), "80");
     testing::connect(&mut online, false);
-    assert_eq!(shown(&online, &names, 6), "");
+    assert_eq!(shown(&online, &names, 6), "~80");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn inventory_stamina_uses_received_buff_membership_and_worn_effects() {
     assert_eq!(shown(&online, &names, 6), "83");
     testing::buffs(&mut online, std::collections::BTreeMap::default());
     assert_eq!(shown(&online, &names, 6), "88");
-    assert_eq!(shown(&online, &spell_names(7, 5, 9999), 6), "");
+    assert_eq!(shown(&online, &spell_names(7, 5, 9999), 6), "~83");
 }
 
 #[test]
@@ -288,7 +288,9 @@ fn other_dialects_keep_base_stamina_and_titanium_requires_current_inputs() {
         assert_eq!(shown(&other, &names, 6), "80");
     }
     aa(&mut online, vec![Update::Unknown]);
-    assert_eq!(shown(&online, &names, 6), "");
+    assert_eq!(shown(&online, &names, 6), "~85");
 }
 
 mod landings;
+
+mod estimates;

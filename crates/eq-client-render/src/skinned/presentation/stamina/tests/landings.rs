@@ -6,7 +6,7 @@ use eq_client_core::{
 };
 use std::time::Instant;
 
-fn row(id: u16, base: i32, formula: u32, maximum: i32, target: u32) -> String {
+pub(super) fn row(id: u16, base: i32, formula: u32, maximum: i32, target: u32) -> String {
     let mut fields = vec!["0".to_owned(); 210];
     fields[0] = id.to_string();
     fields[1] = "Synthetic stamina landing".into();
@@ -28,7 +28,7 @@ fn row(id: u16, base: i32, formula: u32, maximum: i32, target: u32) -> String {
     fields.join("^")
 }
 
-fn caster(online: &mut OnlineState, id: u16, level: u8, class: Option<u8>) {
+pub(super) fn caster(online: &mut OnlineState, id: u16, level: u8, class: Option<u8>) {
     let player = online.world().player().unwrap().clone();
     testing::spawns(
         online,
@@ -58,7 +58,7 @@ fn caster(online: &mut OnlineState, id: u16, level: u8, class: Option<u8>) {
     );
 }
 
-fn fixture() -> OnlineState {
+pub(super) fn fixture() -> OnlineState {
     let mut online = state(80, 55, 0);
     aa(
         &mut online,
@@ -75,7 +75,13 @@ fn fixture() -> OnlineState {
     online
 }
 
-fn land(online: &mut OnlineState, names: &SpellNames, spell_id: u16, caster_id: u16, flag: u8) {
+pub(super) fn land(
+    online: &mut OnlineState,
+    names: &SpellNames,
+    spell_id: u16,
+    caster_id: u16,
+    flag: u8,
+) {
     testing::news_with(
         online,
         [WorldEvent::SpellEffect(SpellEffect {
@@ -247,7 +253,7 @@ fn pending_and_ambiguous_observations_do_not_invent_a_stamina_total() {
             .modelled_effect_record(279)
             .is_none()
     );
-    assert_eq!(shown(&unknown, &names, 6), "");
+    assert_eq!(shown(&unknown, &names, 6), "~82");
     let mut blocked = fixture();
     land(&mut blocked, &names, 9999, 9, 4);
     land(&mut blocked, &names, 279, 9, 4);
@@ -255,7 +261,7 @@ fn pending_and_ambiguous_observations_do_not_invent_a_stamina_total() {
         blocked.world().buffs().unplaced_reason(279),
         Some(NoSlot::OccupancyUnknown)
     );
-    assert_eq!(shown(&blocked, &names, 6), "");
+    assert_eq!(shown(&blocked, &names, 6), "~82");
 }
 
 #[test]
@@ -277,7 +283,7 @@ fn modelled_reverse_and_unknown_formula_records_keep_their_existing_semantics() 
     let mut unknown = fixture();
     let unknown_formula = SpellNames::parse(&row(279, 15, 9999, 0, 5));
     land(&mut unknown, &unknown_formula, 279, 9, 4);
-    assert_eq!(shown(&unknown, &unknown_formula, 6), "");
+    assert_eq!(shown(&unknown, &unknown_formula, 6), "~82");
 }
 
 #[test]
@@ -293,7 +299,7 @@ fn a_new_admission_cannot_retain_the_previous_landings_bonus() {
     testing::news(&mut online, [WorldEvent::BuffSnapshot(vec![None; 25])]);
     assert_eq!(
         shown(&online, &names, 6),
-        "",
+        "~80",
         "AA from the old admission is not current"
     );
     testing::news(
