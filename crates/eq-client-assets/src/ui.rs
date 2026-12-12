@@ -9,6 +9,8 @@ use std::{
 use thiserror::Error;
 mod socials;
 pub use socials::CharacterSocial;
+mod window_defaults;
+pub use window_defaults::WindowDefaults;
 
 /// The skin a character uses until it chooses another, and the one the official
 /// client reads any window file from that a custom skin leaves out.
@@ -1114,6 +1116,11 @@ pub trait OfficialSettings {
         Vec::new()
     }
 
+    /// First-run window positions from this generation's checked defaults reader.
+    fn window_defaults(&self) -> Option<WindowDefaults> {
+        None
+    }
+
     /// Whether the client last left each of a character's windows showing
     /// on a world, by the window's name there, such as `GroupWindow`.
     fn window_shows(&self, _character: &str, _world: &str) -> Vec<(String, bool)> {
@@ -1123,6 +1130,11 @@ pub trait OfficialSettings {
     /// How the client last drew a character's windows' backgrounds on a
     /// world, and how they fade.
     fn window_looks(&self, _character: &str, _world: &str) -> Vec<WindowLook> {
+        Vec::new()
+    }
+
+    /// Position locks from the checked defaults and character UI readers.
+    fn window_locks(&self, _character: &str, _world: &str) -> Vec<(String, bool)> {
         Vec::new()
     }
 
@@ -1178,6 +1190,23 @@ pub struct LoginMemory {
 
 /// An installed Titanium client's settings files, in its installation.
 struct Titanium<'a>(&'a Path);
+
+impl Titanium<'_> {
+    fn window_ini(&self, character: &str, world: &str) -> String {
+        if !plain_name(character) || !plain_name(world) {
+            return String::new();
+        }
+        [
+            "defaults.ini".to_owned(),
+            format!("UI_{character}_{world}.ini"),
+        ]
+        .into_iter()
+        .filter_map(|file| std::fs::read(self.0.join(file)).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+}
 
 impl OfficialSettings for Titanium<'_> {
     /// `eqclient.ini`, the options the client keeps for every character.
@@ -1295,6 +1324,12 @@ impl OfficialSettings for Titanium<'_> {
             .unwrap_or_default()
     }
 
+    fn window_defaults(&self) -> Option<WindowDefaults> {
+        std::fs::read(self.0.join("defaults.ini"))
+            .ok()
+            .map(|bytes| WindowDefaults::parse(&String::from_utf8_lossy(&bytes)))
+    }
+
     /// `Show` in the same sections, which the client reads and writes for
     /// the windows that keep it (eqgame.exe 0x5a2660, 0x5a1cd0); none when
     /// the file is missing.
@@ -1307,15 +1342,13 @@ impl OfficialSettings for Titanium<'_> {
             .unwrap_or_default()
     }
 
-    /// The same sections' backgrounds and fading; none when the file is
-    /// missing.
+    /// Background defaults followed by the character's individual keys.
     fn window_looks(&self, character: &str, world: &str) -> Vec<WindowLook> {
-        if !plain_name(character) || !plain_name(world) {
-            return Vec::new();
-        }
-        std::fs::read(self.0.join(format!("UI_{character}_{world}.ini")))
-            .map(|bytes| looks_from_ini(&String::from_utf8_lossy(&bytes)))
-            .unwrap_or_default()
+        looks_from_ini(&self.window_ini(character, world))
+    }
+
+    fn window_locks(&self, character: &str, world: &str) -> Vec<(String, bool)> {
+        window_defaults::locks_from_ini(&self.window_ini(character, world))
     }
 
     /// `[TextColors]` of `eqclient.ini`: `User_<n>_Red`, `_Green` and
@@ -1963,12 +1996,14 @@ fn looks_from_ini(text: &str) -> Vec<WindowLook> {
         if !known {
             continue;
         }
-        if looks.last().is_none_or(|look| look.window != section) {
-            looks.push(WindowLook::new(section));
-        }
-        let Some(look) = looks.last_mut() else {
-            continue;
-        };
+        let index = looks
+            .iter()
+            .position(|look| look.window.eq_ignore_ascii_case(section))
+            .unwrap_or_else(|| {
+                looks.push(WindowLook::new(section));
+                looks.len() - 1
+            });
+        let look = &mut looks[index];
         match key {
             "Alpha" => look.alpha = byte().unwrap_or(look.alpha),
             "Fades" => {

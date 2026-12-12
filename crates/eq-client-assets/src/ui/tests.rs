@@ -139,6 +139,62 @@ fn a_windows_section_gives_its_background_and_fading() {
 }
 
 #[test]
+fn titanium_window_look_and_lock_defaults_yield_to_individual_character_keys() {
+    let install = std::env::temp_dir().join(format!("eq-window-defaults-{}", std::process::id()));
+    std::fs::create_dir_all(install.join("uifiles/velious")).unwrap();
+    std::fs::write(install.join("defaults.ini"), "[ActionsWindow]\nAlpha=97\nFadeToAlpha=22\nFades=false\nBGType=2\nBGTint.red=11\nLocked=true\nXPos1920x1200=1700\nYPos1920x1200=1000\n").unwrap();
+    // A skin-folder file is not a verified fallback for the top-level reader.
+    std::fs::write(
+        install.join("uifiles/velious/defaults.ini"),
+        "[ActionsWindow]\nAlpha=1\nLocked=false\n",
+    )
+    .unwrap();
+    let settings = InstalledClient::Titanium.settings(&install);
+    let first = settings.window_looks("Example", "World");
+    assert_eq!(first[0].alpha, 97);
+    assert_eq!(first[0].fade_to_alpha, 22);
+    assert!(!first[0].fades);
+    assert!(first[0].flat);
+    assert_eq!(first[0].tint, [11, 255, 255]);
+    assert_eq!(
+        settings.window_locks("Example", "World"),
+        [("ActionsWindow".into(), true)]
+    );
+    std::fs::write(
+        install.join("UI_Example_World.ini"),
+        "[ActionsWindow]\nAlpha=43\nLocked=false\nXPos1920x1200=31\nYPos1920x1200=47\n",
+    )
+    .unwrap();
+    let saved = settings.window_looks("Example", "World");
+    assert_eq!(saved[0].alpha, 43);
+    assert_eq!(saved[0].fade_to_alpha, 22);
+    assert_eq!(
+        settings.window_locks("Example", "World"),
+        [("ActionsWindow".into(), false)]
+    );
+    assert_eq!(
+        settings.window_positions("Example", "World"),
+        [WindowPosition {
+            window: "ActionsWindow".into(),
+            screen: (1920, 1200),
+            x: 31,
+            y: 47
+        }]
+    );
+    assert!(
+        InstalledClient::EqMac
+            .settings(&install)
+            .window_defaults()
+            .is_none()
+    );
+    assert_eq!(
+        settings.window_looks("../escape", "World"),
+        Vec::<WindowLook>::new()
+    );
+    std::fs::remove_dir_all(install).unwrap();
+}
+
+#[test]
 fn eqclient_ini_says_whether_the_chat_is_logged() {
     let log = |text| options_from_ini(text).log;
     assert_eq!(

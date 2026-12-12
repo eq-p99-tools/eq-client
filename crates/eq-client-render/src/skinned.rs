@@ -272,6 +272,8 @@ type SkinKey = (std::path::PathBuf, String);
 pub(crate) struct Screens {
     libraries: HashMap<SkinKey, Option<Library>>,
     screens: HashMap<(SkinKey, &'static str), Option<Screen>>,
+    defaults:
+        HashMap<std::path::PathBuf, Option<std::sync::Arc<eq_client_assets::ui::WindowDefaults>>>,
 }
 
 impl Screens {
@@ -518,7 +520,10 @@ fn drawn_from(
 pub(crate) fn apply(
     mut commands: Commands,
     (skin, options): (Res<super::skin::UiSkin>, Res<super::options::OptionsState>),
-    settings: Res<super::ViewerSettings>,
+    (settings, windows): (
+        Res<super::ViewerSettings>,
+        Query<&Window, With<bevy::window::PrimaryWindow>>,
+    ),
     mut screens: ResMut<Screens>,
     mut frames: Frames,
     mut art: crate::sheets::Art,
@@ -531,6 +536,18 @@ pub(crate) fn apply(
     let Some(directory) = settings.0.eq_directory.as_deref() else {
         return;
     };
+    let defaults = screens
+        .defaults
+        .entry(directory.to_owned())
+        .or_insert_with(|| {
+            settings
+                .0
+                .official_settings()?
+                .window_defaults()
+                .map(std::sync::Arc::new)
+        })
+        .clone();
+    let viewport = windows.single().ok().map(Window::physical_size);
     let hidden_too = options
         .options
         .qol
@@ -594,10 +611,27 @@ pub(crate) fn apply(
             effective.area.height = size.y;
         }
         let screen = &effective;
+        let default_position =
+            defaults
+                .as_deref()
+                .zip(viewport)
+                .and_then(|(defaults, viewport)| {
+                    defaults.position(&id.section()?, (viewport.x, viewport.y), screen.area)
+                });
         commands.entity(frame).insert(Drawn(from.clone(), places));
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
         reshape(&mut node, screen, state.placed(), (*id, arranged));
+        if !state.placed()
+            && id.describe().opening == super::windows::Opening::Skin
+            && let Some((left, top)) = default_position
+        {
+            node.left = px(left);
+            node.top = px(top);
+            node.right = Val::Auto;
+            node.bottom = Val::Auto;
+            node.margin = UiRect::ZERO;
+        }
         if *id == WindowId::Map {
             node.min_width = px(400);
             node.min_height = px(340);

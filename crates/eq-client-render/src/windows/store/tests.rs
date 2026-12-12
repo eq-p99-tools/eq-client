@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn character_ui_positions_override_first_run_defaults_without_replacing_own_layouts() {
+    use eq_client_assets::ui::InstalledClient;
+    let directory = std::env::temp_dir().join(format!(
+        "eq-character-default-placement-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("defaults.ini"),
+        "[ActionsWindow]\nXPos1920x1200=1700\nYPos1920x1200=1000\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("UI_Example_World.ini"),
+        "[ActionsWindow]\nXPos1920x1200=31\nYPos1920x1200=47\n",
+    )
+    .unwrap();
+    let official = InstalledClient::Titanium.settings(&directory);
+    let mut layouts = BTreeMap::new();
+    seed(
+        &mut layouts,
+        &official.window_positions("Example", "World"),
+        Vec2::new(1920.0, 1200.0),
+    );
+    let saved = layouts[&super::super::WindowId::ActionsWindow];
+    assert_eq!(&saved.edges[..2], &[px(31), px(47)]);
+    assert!(saved.placed);
+    layouts
+        .get_mut(&super::super::WindowId::ActionsWindow)
+        .unwrap()
+        .edges[0] = px(91);
+    seed(
+        &mut layouts,
+        &official.window_positions("Example", "World"),
+        Vec2::new(1920.0, 1200.0),
+    );
+    assert_eq!(
+        layouts[&super::super::WindowId::ActionsWindow].edges[0],
+        px(91)
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_new_character_starts_where_the_official_client_put_its_windows() {
     use super::super::WindowId;
     use eq_client_assets::ui::WindowPosition;
