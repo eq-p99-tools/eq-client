@@ -54,11 +54,11 @@ impl WindowDefaults {
             let base = values
                 .get(&format!("{axis}{}x{}", 640, 480))
                 .map_or(authored, |v| *v as f32);
-            let fallback = remap(base, size, old, extent);
+            let fallback =
+                remap(base, size, old, extent).clamp(0.0, (extent as f32 - size).max(0.0));
             values
                 .get(&format!("{axis}{}x{}", screen.0, screen.1))
                 .map_or(fallback, |v| *v as f32)
-                .clamp(0.0, (extent as f32 - size).max(0.0))
         };
         Some((
             coordinate("xpos", authored.width, authored.x, 640, screen.0),
@@ -135,13 +135,14 @@ mod tests {
     }
 
     #[test]
-    fn defaults_axes_are_independent_case_insensitive_and_clamped() {
+    #[allow(clippy::float_cmp)] // These are exact integral pixel coordinates.
+    fn default_axes_preserve_exact_values_and_clamp_only_the_fallback() {
         let defaults = WindowDefaults::parse(
             "[ACTIONSWINDOW]\nxpos640x480=10\nypos640x480=230\nxpos1600x900=-1\n",
         );
         assert_eq!(
             defaults.position("ActionsWindow", (1600, 900), AREA),
-            Some((0.0, 440.0))
+            Some((-1.0, 440.0))
         );
         assert_eq!(
             defaults.position("ActionsWindow", (50, 50), AREA),

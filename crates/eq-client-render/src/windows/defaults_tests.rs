@@ -132,3 +132,54 @@ fn installed_first_run_defaults_place_actions_group_and_loot_at_both_screen_size
         }
     }
 }
+
+#[test]
+fn exact_negative_defaults_wait_for_the_measured_scaled_viewport_constraint() {
+    let directory =
+        std::env::temp_dir().join(format!("eq-default-window-clamp-{}", std::process::id()));
+    let skin = directory.join("uifiles/default");
+    std::fs::create_dir_all(&skin).unwrap();
+    for file in ["EQUI_Animations.xml", "EQUI_Templates.xml"] {
+        std::fs::write(skin.join(file), "<XML/>").unwrap();
+    }
+    std::fs::write(skin.join("EQUI_LootWnd.xml"), "<XML><Screen item=\"LootWnd\"><Location><X>37</X><Y>49</Y></Location><Size><CX>200</CX><CY>150</CY></Size></Screen></XML>").unwrap();
+    std::fs::write(
+        directory.join("defaults.ini"),
+        "[LootWnd]\nXPos1600x900=-1\nYPos1600x900=-1\n",
+    )
+    .unwrap();
+    for scale in [1.0, 1.5] {
+        let mut app = crate::testing::app();
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        let world = app.world_mut();
+        world
+            .query_filtered::<&mut Window, With<PrimaryWindow>>()
+            .single_mut(world)
+            .unwrap()
+            .resolution =
+            bevy::window::WindowResolution::new(1600, 900).with_scale_factor_override(scale);
+        app.add_systems(Update, crate::skinned::apply);
+        let entity = app
+            .world_mut()
+            .run_system_once(|mut commands: Commands| {
+                frame(&mut commands, WindowId::Loot, Node::default())
+            })
+            .unwrap();
+        app.update();
+        let node = app.world().get::<Node>(entity).unwrap();
+        assert_eq!((node.left, node.top), (px(-1), px(-1)));
+        // Supply the measured physical bounds that the UI layout pass owns.
+        {
+            let mut measured = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
+            measured.size = Vec2::new(200.0, 150.0) * scale;
+            measured.inverse_scale_factor = 1.0 / scale;
+        }
+        app.world_mut().run_system_once(layout::constrain).unwrap();
+        let node = app.world().get::<Node>(entity).unwrap();
+        assert_eq!((node.left, node.top), (px(0), px(0)));
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -70,7 +70,7 @@ pub(crate) fn load(
 }
 
 /// Applies installed position locks to newly built frames as well as reloads.
-#[allow(clippy::needless_pass_by_value)] // Bevy system wrappers.
+#[allow(clippy::needless_pass_by_value, clippy::type_complexity)] // Bevy system wrappers.
 pub(crate) fn lock(
     mut commands: Commands,
     looks: Res<Looks>,
