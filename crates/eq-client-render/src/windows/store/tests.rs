@@ -41,7 +41,7 @@ fn character_ui_positions_override_first_run_defaults_without_replacing_own_layo
         layouts[&super::super::WindowId::ActionsWindow].edges[0],
         px(91)
     );
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]

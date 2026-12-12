@@ -191,7 +191,7 @@ fn titanium_window_look_and_lock_defaults_yield_to_individual_character_keys() {
         settings.window_looks("../escape", "World"),
         Vec::<WindowLook>::new()
     );
-    std::fs::remove_dir_all(install).unwrap();
+    std::fs::remove_dir_all(&install).unwrap();
 }
 
 #[test]
