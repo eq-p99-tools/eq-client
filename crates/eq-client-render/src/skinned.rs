@@ -2922,6 +2922,19 @@ fn label(
             (text, hotbar::page::Number),
             geometry,
         ),
+        (Some(6), _) => aligned_in(
+            window,
+            node,
+            label.align,
+            (
+                text,
+                numbered_label(owner, 6),
+                Interaction::None,
+                bevy::ui::FocusPolicy::Pass,
+                crate::tooltip::Tooltip("Stamina. ~ marks an estimate from known stats.".into()),
+            ),
+            geometry,
+        ),
         (Some(kind), _) => aligned_in(
             window,
             node,

@@ -2,6 +2,8 @@
 use crate::spellbook::SpellNames;
 use eq_client_core::{GameDialect, world::ClientWorld};
 
+mod estimate;
+
 #[derive(Default)]
 struct Bonuses {
     stamina: i64,
@@ -30,6 +32,8 @@ impl Bonuses {
         )
     }
 
+    // Retain evaluable terms for the marked UI estimate, while returning None
+    // unless every relevant term resolves for the complete calculation.
     fn spell(
         &mut self,
         names: &SpellNames,
@@ -38,29 +42,48 @@ impl Bonuses {
         instrument: u32,
         reverse: bool,
     ) -> Option<()> {
+        let mut complete = true;
         for effect in &names.mechanics(id)?.effects {
             if !matches!(effect.id, 7 | 159 | 262) {
                 continue;
             }
-            if matches!(effect.formula, 60 | 70)
-                || (level == 0 && !matches!(effect.formula, 0 | 100))
-            {
-                return None;
+            if let Some(value) = amount(effect, level, instrument, reverse) {
+                self.add(effect.id, value, effect.limit);
+            } else {
+                complete = false;
             }
-            let value = effect.base_magnitude(level)?;
-            let value = eq_client_core::buffs::scale_instrument_effect(
-                GameDialect::Titanium,
-                value,
-                instrument,
-            )?;
-            self.add(
-                effect.id,
-                if reverse { -value } else { value },
-                effect.limit,
-            );
         }
-        Some(())
+        complete.then_some(())
     }
+}
+
+fn amount(
+    effect: &eq_client_assets::spells::Effect,
+    level: u16,
+    instrument: u32,
+    reverse: bool,
+) -> Option<i64> {
+    if matches!(effect.formula, 60 | 70) || (level == 0 && !matches!(effect.formula, 0 | 100)) {
+        return None;
+    }
+    let value = eq_client_core::buffs::scale_instrument_effect(
+        GameDialect::Titanium,
+        effect.base_magnitude(level)?,
+        instrument,
+    )?;
+    Some(if reverse { -value } else { value })
+}
+
+/// A present character always gets a numeric label. The marker means only
+/// independently known inputs were included, not a complete or authoritative STA.
+pub(super) fn text(world: &ClientWorld, names: &SpellNames) -> String {
+    let Some(player) = world.player() else {
+        return String::new();
+    };
+    total(world, names).map_or_else(
+        || format!("~{}", estimate::known(world, names, player)),
+        |value| value.to_string(),
+    )
 }
 
 /// Calculates display Stamina only when all contributing values are known.

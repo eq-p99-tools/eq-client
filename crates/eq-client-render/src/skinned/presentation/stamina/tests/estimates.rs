@@ -71,6 +71,7 @@ fn estimates_exclude_ineligible_and_non_equipment_items() {
     wrong_class.details.classes = 1 << 1;
     let mut carried = equipped(100, 0);
     carried.slot = InventorySlot(24);
+    carried.rules.item_type = 0;
     testing::inventory(
         &mut online,
         InventoryUpdate::Snapshot(vec![wrong_class, carried]),
