@@ -12,9 +12,7 @@ use bevy::{
     ecs::system::BoxedSystem,
     prelude::*,
     render::{
-        extract_component::ExtractComponent,
-        render_resource::ShaderType,
-        view::ColorGrading,
+        extract_component::ExtractComponent, render_resource::ShaderType, view::ColorGrading,
     },
     shader::ShaderRef,
 };
