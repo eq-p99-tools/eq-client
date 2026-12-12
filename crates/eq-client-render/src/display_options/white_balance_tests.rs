@@ -1,9 +1,9 @@
-//! The curve-free HDR path must retain the same view white balance as normal rendering.
+//! Curve-free HDR restores the grading features used by ordinary LDR materials.
 use super::*;
 use eq_client_core::clock::{Fog, ZoneSky};
 
 #[test]
-fn curve_free_hdr_preserves_temperature_and_tint_with_other_grading_held_equal() {
+fn curve_free_hdr_matches_the_ldr_material_grading_feature_subset() {
     let mut neutral = ColorGrading::default();
     neutral.global.exposure = -2.0;
     neutral.global.post_saturation = 0.6;
@@ -12,10 +12,10 @@ fn curve_free_hdr_preserves_temperature_and_tint_with_other_grading_held_equal()
         let mut changed = neutral.clone();
         changed.global.temperature = temperature;
         changed.global.tint = tint;
-        assert_ne!(
+        assert_eq!(
             DisplayGrade::for_view(100, true, Some(&Tonemapping::None), Some(&changed)),
             before,
-            "white balance {temperature}/{tint} was discarded"
+            "LDR material specialization does not enable white balance"
         );
         for (hdr, tone) in [
             (false, Tonemapping::None),
@@ -24,14 +24,13 @@ fn curve_free_hdr_preserves_temperature_and_tint_with_other_grading_held_equal()
             assert_eq!(
                 DisplayGrade::for_view(100, hdr, Some(&tone), Some(&changed)),
                 DisplayGrade::NEUTRAL,
-                "the existing material/tone path already applies white balance"
+                "leave material grading and the separate HDR tone pass alone"
             );
         }
     }
 }
 
-#[test]
-fn noon_dusk_and_night_keep_the_production_daylight_white_balance() {
+fn daylight_grade(minute: u16) -> ColorGrading {
     let sky = ZoneSky {
         sky: 1,
         time_type: 1,
@@ -42,45 +41,33 @@ fn noon_dusk_and_night_keep_the_production_daylight_white_balance() {
         }; 4],
     };
     let look = crate::daylight::day_night(eq_client_assets::clock::TITANIUM);
-    let dusk = u16::midpoint(look.dusk.0, look.dusk.1);
-    for minute in [12 * 60, dusk, 0] {
-        let lit = crate::daylight::lighting(&sky, Some(minute), &look);
-        let mut grade = ColorGrading::default();
-        grade.global.exposure = lit.exposure;
-        grade.global.post_saturation = lit.saturation;
-        grade.global.temperature = lit.temperature;
-        let actual = DisplayGrade::for_view(100, true, Some(&Tonemapping::None), Some(&grade));
-        grade.global.temperature = 0.0;
-        let without_balance =
-            DisplayGrade::for_view(100, true, Some(&Tonemapping::None), Some(&grade));
-        if minute == 12 * 60 {
-            assert_eq!(actual, DisplayGrade::NEUTRAL);
-        } else {
-            assert_ne!(
-                actual, without_balance,
-                "time {minute} lost its temperature"
-            );
-        }
-    }
+    let lit = crate::daylight::lighting(&sky, Some(minute), &look);
+    let mut grade = ColorGrading::default();
+    grade.global.exposure = lit.exposure;
+    grade.global.post_saturation = lit.saturation;
+    grade.global.temperature = lit.temperature;
+    grade
 }
 
 #[test]
-fn curve_free_hdr_uses_the_engine_balance_matrix_and_keeps_noon_exactly_neutral() {
-    assert_eq!(
-        DisplayGrade::for_view(100, true, Some(&Tonemapping::None), None),
-        DisplayGrade::NEUTRAL
-    );
-    let mut grade = ColorGrading::default();
-    for (temperature, tint) in [(-0.12, 0.0), (0.15, 0.0), (0.0, 0.05), (0.0, 0.0)] {
-        grade.global.temperature = temperature;
-        grade.global.tint = tint;
+fn noon_dusk_and_night_retain_exposure_and_saturation_without_an_extra_color_cast() {
+    let look = crate::daylight::day_night(eq_client_assets::clock::TITANIUM);
+    let dusk = u16::midpoint(look.dusk.0, look.dusk.1);
+    for minute in [12 * 60, dusk, 0] {
+        let mut grade = daylight_grade(minute);
         let actual = DisplayGrade::for_view(100, true, Some(&Tonemapping::None), Some(&grade));
-        let expected = if temperature == 0.0 && tint == 0.0 {
-            Mat3::IDENTITY
+        assert_eq!(actual.exposure, grade.global.exposure.exp2());
+        assert_eq!(actual.saturation, grade.global.post_saturation);
+        grade.global.temperature = 0.0;
+        assert_eq!(
+            actual,
+            DisplayGrade::for_view(100, true, Some(&Tonemapping::None), Some(&grade)),
+            "time {minute} must use the same grading subset as LDR"
+        );
+        if minute == 12 * 60 {
+            assert_eq!(actual, DisplayGrade::NEUTRAL);
         } else {
-            ColorGradingUniform::from(grade.clone()).balance
-        };
-        assert_eq!(actual.balance, expected);
-        assert!(actual.balance.is_finite());
+            assert!(actual.exposure < 1.0, "night exposure repair must remain");
+        }
     }
 }

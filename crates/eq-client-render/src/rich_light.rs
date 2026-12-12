@@ -911,6 +911,8 @@ pub(super) fn grade(
 mod meter;
 
 #[cfg(test)]
+mod balance_probe;
+#[cfg(test)]
 mod capture;
 /// Registers Rich Lighting's systems in their order, between the zone's
 /// lighting and the lying characters as the scene is built.
