@@ -2,6 +2,21 @@ use super::*;
 use crate::online::{OnlineState, testing};
 use eq_client_core::{GameDialect, WorldEvent, listing::ListingChange, world::ClientWorld};
 
+fn label_text(
+    world: &ClientWorld,
+    estimate: Option<(u32, u32)>,
+    load: Option<(u16, Option<u32>)>,
+    kind: u32,
+) -> String {
+    super::label_text(
+        world,
+        estimate,
+        load,
+        kind,
+        &crate::spellbook::SpellNames::default(),
+    )
+}
+
 #[test]
 fn eqmac_level_labels_use_the_shown_spawn_level_while_gates_keep_character_level() {
     let mut online = OnlineState::new(true);

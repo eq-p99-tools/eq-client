@@ -3,6 +3,8 @@ use super::{Shows, Step, gem_name};
 use crate::theme;
 use bevy::prelude::*;
 
+mod stamina;
+
 #[cfg(test)]
 mod level_tests;
 
@@ -147,7 +149,10 @@ fn show_labels(
                     .map_or_else(String::new, |spell| names.label(spell)),
                 None,
             ),
-            Shows::Label(kind) => (label_text(world, hud.resource_estimate, load, kind), None),
+            Shows::Label(kind) => (
+                label_text(world, hud.resource_estimate, load, kind, names),
+                None,
+            ),
             Shows::BuffName(window, index) => (
                 world
                     .buffs()
@@ -570,6 +575,7 @@ pub(super) fn label_text(
     estimate: Option<(u32, u32)>,
     load: Option<(u16, Option<u32>)>,
     kind: u32,
+    names: &crate::spellbook::SpellNames,
 ) -> String {
     let percent = |fraction: Option<f32>| {
         fraction.map_or_else(String::new, |fraction| {
@@ -600,7 +606,14 @@ pub(super) fn label_text(
         // The profile's base attributes; what items and spells add is not
         // reported to the client.
         5 => attribute(|attributes| attributes.strength),
-        6 => attribute(|attributes| attributes.stamina),
+        6 => match world.generation() {
+            eq_client_core::GameDialect::Titanium => {
+                stamina::total(world, names).map_or_else(String::new, |value| value.to_string())
+            }
+            eq_client_core::GameDialect::EqMac | eq_client_core::GameDialect::Rof2 => {
+                attribute(|attributes| attributes.stamina)
+            }
+        },
         7 => attribute(|attributes| attributes.dexterity),
         8 => attribute(|attributes| attributes.agility),
         9 => attribute(|attributes| attributes.wisdom),
