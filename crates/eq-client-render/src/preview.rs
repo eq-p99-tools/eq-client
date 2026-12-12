@@ -202,6 +202,7 @@ pub(crate) fn player(
     eq_client_core::PlayerState {
         name: "Preview".into(),
         titanium_environment: None,
+        titanium_profile_type: None,
         base_attributes: None,
         deity: None,
         class: Some(1),

@@ -454,6 +454,7 @@ fn a_window_closes_only_once_the_server_is_told() {
         eq_client_core::PlayerState {
             name: "Example".into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             spawn_id: 7,
             race: 1,

@@ -34,6 +34,7 @@ fn enter(app: &mut App, name: &str) {
         eq_client_core::PlayerState {
             name: name.into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             deity: None,
             class: Some(1),

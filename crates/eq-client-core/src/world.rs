@@ -1148,6 +1148,7 @@ impl ClientWorld {
             } => self.level_news(*current, *experience, news),
             WorldEvent::Skill { skill_id, value } => self.skill_news(*skill_id, *value, news),
             WorldEvent::Disciplines(list) => self.disciplines_news(list, news),
+            WorldEvent::ProfileTypeInvalidated(answer) => self.profile_type_invalidated(answer, news),
             WorldEvent::AdvancementAnswer(answer) => self.advancement_answer(answer, news),
             WorldEvent::DisciplineReuse(reuse) => self.casting.discipline_timers.set(*reuse, now),
             WorldEvent::LinkedReuse(reuse) => self.casting.linked_timers.set(*reuse, now),

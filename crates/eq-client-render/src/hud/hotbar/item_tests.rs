@@ -35,6 +35,7 @@ fn item_binding_uses_current_inventory_and_never_activates_replacement_items() {
         eq_client_core::PlayerState {
             name: "Example".into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             deity: None,
             class: Some(1),

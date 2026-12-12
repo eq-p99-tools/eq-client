@@ -1238,6 +1238,7 @@ fn camp_sits_first_and_game_commands_never_become_chat() {
         eq_client_core::PlayerState {
             name: "Example".into(),
             titanium_environment: None,
+            titanium_profile_type: None,
             base_attributes: None,
             deity: None,
             class: Some(2),

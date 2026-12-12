@@ -20,7 +20,7 @@ use super::{
 };
 use crate::PlayerState;
 use crate::{
-    raid::{RaidMember, RaidRefusal, RaidUpdate},
+    raid::{LootType, RaidMember, RaidRefusal, RaidUpdate},
     stamp::Admitted,
 };
 
@@ -35,6 +35,16 @@ pub struct Raid {
     /// Whether it is locked, so that its leader may move members between
     /// raid groups.
     pub locked: bool,
+    /// The last loot mode explicitly received; unknown modes remain representable.
+    pub loot_type: Option<u32>,
+    /// A locally queued selection, separate from received server state.
+    pub requested_loot_type: Option<LootType>,
+    /// Early looters explicitly reported by the server.
+    pub looters: Vec<String>,
+    /// The last received raid message, if the server sent one.
+    pub motd: Option<String>,
+    /// Received member notes, keyed by the current roster's canonical names.
+    pub notes: Vec<(String, String)>,
 }
 
 /// A member's rank in the raid, as the official client's notes on raids
@@ -51,6 +61,50 @@ pub enum RaidRank {
 }
 
 impl Raid {
+    /// A current member's received note, matched without case.
+    #[must_use]
+    pub fn note(&self, name: &str) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name))
+            .map(|(_, text)| text.as_str())
+    }
+
+    /// Follows detail updates without treating a queued request as a server result.
+    fn details(&mut self, update: &RaidUpdate) {
+        match update {
+            RaidUpdate::LootType { value } => {
+                self.loot_type = Some(*value);
+                self.requested_loot_type = None;
+                if matches!(*value, 1 | 2) {
+                    self.looters.clear();
+                }
+            }
+            RaidUpdate::LootTypeRequested { choice } => self.requested_loot_type = Some(*choice),
+            RaidUpdate::Looter { name, allowed } => {
+                self.looters
+                    .retain(|known| !known.eq_ignore_ascii_case(name));
+                if *allowed && self.looters.len() < crate::raid::MAX_LOOTERS {
+                    self.looters.push(name.clone());
+                }
+            }
+            RaidUpdate::Motd { text } => self.motd = Some(text.clone()),
+            RaidUpdate::Note { name, text } => {
+                if let Some(member) = self
+                    .members
+                    .iter()
+                    .find(|member| member.name.eq_ignore_ascii_case(name))
+                {
+                    let name = member.name.clone();
+                    self.notes
+                        .retain(|(known, _)| !known.eq_ignore_ascii_case(&name));
+                    self.notes.push((name, text.clone()));
+                }
+            }
+            // Queuing a looter request supplies no received list entry.
+            _ => {}
+        }
+    }
     /// The members in a raid group, by group from the first, each group's
     /// in the order the server added them. In what order the official
     /// client lists them is not checked yet.
@@ -149,9 +203,17 @@ pub(super) struct Raids {
     /// Raid news on the way: an invitation sent or accepted, and the list
     /// the server is sending.
     flow: RaidFlow,
+    /// Local roster incarnation; a received replacement invalidates editors.
+    revision: u64,
 }
 
 impl ClientWorld {
+    /// Local incarnation of the received raid roster, scoped to this admission.
+    #[must_use]
+    pub const fn raid_revision(&self) -> u64 {
+        self.raids.revision
+    }
+
     /// The player's raid, while they are in one.
     #[must_use]
     pub const fn raid(&self) -> Option<&Raid> {
@@ -222,6 +284,17 @@ impl Raids {
                 self.invitation = Some(inviter.clone());
                 Some(RaidNotice::Invited(inviter.clone()))
             }
+            RaidUpdate::LootType { .. }
+            | RaidUpdate::LootTypeRequested { .. }
+            | RaidUpdate::Looter { .. }
+            | RaidUpdate::LooterRequested { .. }
+            | RaidUpdate::Motd { .. }
+            | RaidUpdate::Note { .. } => {
+                if let Some(raid) = self.raid.as_mut() {
+                    raid.details(update);
+                }
+                None
+            }
             RaidUpdate::Created { leader } => self.created(leader, player),
             RaidUpdate::Added(member) => self.added(member, false, player),
             RaidUpdate::Listed(member) => self.added(member, true, player),
@@ -231,6 +304,10 @@ impl Raids {
                     self.raid = None;
                 } else if let Some(raid) = self.raid.as_mut() {
                     raid.members.retain(|known| known.name != *member);
+                    raid.looters
+                        .retain(|known| !known.eq_ignore_ascii_case(member));
+                    raid.notes
+                        .retain(|(known, _)| !known.eq_ignore_ascii_case(member));
                 }
                 Some(RaidNotice::Left(party))
             }
@@ -285,11 +362,12 @@ impl Raids {
     /// follow. A raid listed again as the player moves stays as locked as it
     /// was.
     fn created(&mut self, leader: &str, player: Option<&PlayerState>) -> Option<RaidNotice> {
+        self.revision = self.revision.wrapping_add(1);
         let locked = self.raid.as_ref().is_some_and(|raid| raid.locked);
         self.raid = Some(Raid {
             leader: Some(leader.to_owned()),
-            members: Vec::new(),
             locked,
+            ..Raid::default()
         });
         let flow = std::mem::take(&mut self.flow);
         if flow.inviting && named(player, leader) {
@@ -319,5 +397,127 @@ impl Raids {
     /// Forgets the raid, its invitation and the news on the way.
     pub(super) fn forget(&mut self) {
         *self = Self::default();
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn created() -> Raids {
+        let mut raids = Raids::default();
+        raids.apply(
+            &RaidUpdate::Created {
+                leader: "Leader".into(),
+            },
+            None,
+        );
+        raids.apply(
+            &RaidUpdate::Listed(RaidMember {
+                name: "Member".into(),
+                group: None,
+                class: 1,
+                level: 10,
+                group_leader: false,
+            }),
+            None,
+        );
+        raids
+    }
+
+    #[test]
+    fn raid_detail_requests_do_not_invent_received_loot_or_text() {
+        let mut raids = created();
+        raids.apply(
+            &RaidUpdate::LootTypeRequested {
+                choice: LootType::Selected,
+            },
+            None,
+        );
+        raids.apply(
+            &RaidUpdate::LooterRequested {
+                name: "Member".into(),
+                allowed: true,
+            },
+            None,
+        );
+        let raid = raids.raid.as_ref().unwrap();
+        assert_eq!(raid.loot_type, None);
+        assert_eq!(raid.requested_loot_type, Some(LootType::Selected));
+        assert_eq!(raid.looters, Vec::<String>::new());
+        assert_eq!(raid.motd, None);
+        assert_eq!(raid.notes, Vec::<(String, String)>::new());
+        raids.apply(&RaidUpdate::LootType { value: 4 }, None);
+        let raid = raids.raid.as_ref().unwrap();
+        assert_eq!(raid.loot_type, Some(4));
+        assert_eq!(raid.requested_loot_type, None);
+        raids.apply(
+            &RaidUpdate::Created {
+                leader: "Other".into(),
+            },
+            None,
+        );
+        let raid = raids.raid.as_ref().unwrap();
+        assert_eq!(raid.loot_type, None);
+        assert_eq!(raid.requested_loot_type, None);
+    }
+
+    #[test]
+    fn received_raid_details_follow_membership_and_replacement() {
+        let mut raids = created();
+        for name in ["Member", "mEmBeR"] {
+            raids.apply(
+                &RaidUpdate::Looter {
+                    name: name.into(),
+                    allowed: true,
+                },
+                None,
+            );
+        }
+        raids.apply(
+            &RaidUpdate::Motd {
+                text: "Assemble".into(),
+            },
+            None,
+        );
+        raids.apply(
+            &RaidUpdate::Note {
+                name: "member".into(),
+                text: "Healer".into(),
+            },
+            None,
+        );
+        raids.apply(
+            &RaidUpdate::Note {
+                name: "Missing".into(),
+                text: "Stale".into(),
+            },
+            None,
+        );
+        let raid = raids.raid.as_ref().unwrap();
+        assert_eq!(raid.looters, ["mEmBeR"]);
+        assert_eq!(raid.motd.as_deref(), Some("Assemble"));
+        assert_eq!(raid.note("MEMBER"), Some("Healer"));
+        assert_eq!(
+            raid.notes,
+            [(String::from("Member"), String::from("Healer"))]
+        );
+        raids.apply(
+            &RaidUpdate::Removed {
+                member: "Member".into(),
+            },
+            None,
+        );
+        let raid = raids.raid.as_ref().unwrap();
+        assert_eq!(raid.looters, Vec::<String>::new());
+        assert_eq!(raid.note("Member"), None);
+        raids.apply(
+            &RaidUpdate::Created {
+                leader: "Other".into(),
+            },
+            None,
+        );
+        assert_eq!(raids.raid.as_ref().unwrap().motd, None);
+        raids.forget();
+        assert_eq!(raids.raid, None);
     }
 }

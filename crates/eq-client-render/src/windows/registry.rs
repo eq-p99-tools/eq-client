@@ -68,6 +68,8 @@ pub(crate) enum WindowId {
     /// The skin's Raid window: the raid's members, by raid group, and
     /// buttons to invite, leave, accept and decline.
     Raid,
+    /// The installed raid loot-rule and early-looter window.
+    RaidOptions,
     /// The received guild roster, with no membership or rank controls.
     Guild,
     /// The local Friends and Ignore lists.
@@ -431,7 +433,7 @@ impl WindowId {
     /// Every singleton window, in the order the selector lists the toggled ones.
     /// Bags are left out: there is one for each slot that can hold a bag
     /// (see [`WindowId::bags`]), and none of them is toggled.
-    pub(crate) const ALL: [Self; 61] = [
+    pub(crate) const ALL: [Self; 62] = [
         Self::Status,
         Self::Target,
         Self::Player,
@@ -455,6 +457,7 @@ impl WindowId {
         Self::PetInfo,
         Self::Group,
         Self::Raid,
+        Self::RaidOptions,
         Self::Guild,
         Self::Friends,
         Self::Options,
@@ -529,6 +532,7 @@ impl WindowId {
             Self::PetInfo => Some("PetInfoWindow"),
             Self::Group => Some("GroupWindow"),
             Self::Raid => Some("RaidWindow"),
+            Self::RaidOptions => Some("RaidOptionsWindow"),
             Self::Guild => Some("GuildManagementWnd"),
             Self::Friends => Some("FriendsWindow"),
             Self::Options => Some("OptionsWindow"),
@@ -626,6 +630,7 @@ impl WindowId {
             Self::PetInfo => "pet-info",
             Self::Group => "group",
             Self::Raid => "raid",
+            Self::RaidOptions => "raid-options",
             Self::Guild => "guild",
             Self::Friends => "friends",
             Self::Options => "options",
@@ -865,6 +870,9 @@ impl WindowId {
                 keeps_show: true,
                 ..floating("RAID", Placement::TopLeft(100.0, 78.0), true, &[])
             },
+            Self::RaidOptions => {
+                floating("Raid Options", Placement::TopLeft(160.0, 110.0), true, &[])
+            }
             Self::Friends => floating("FRIENDS", Placement::TopLeft(196.0, 50.0), true, &[]),
             Self::Guild => floating("GUILD", Placement::TopLeft(100.0, 80.0), true, &[]),
             // Where the skin places it; Alt+O opens and closes it, as in the

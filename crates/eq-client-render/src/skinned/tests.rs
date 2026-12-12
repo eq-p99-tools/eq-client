@@ -3170,8 +3170,7 @@ fn raid_buttons_run_the_raid_commands_and_the_labels_count_the_raid() {
         action("RAID_MakeLeaderButton"),
         Some(RaidAction::MakeLeader)
     );
-    // No server type takes a group leader's mark; the looting buttons do
-    // nothing yet.
+    // No server type takes a group leader's mark.
     assert!(matches!(
         does("RAID_RemoveLeaderButton", WindowId::Raid),
         Some(Does::Unoffered(
@@ -3180,7 +3179,7 @@ fn raid_buttons_run_the_raid_commands_and_the_labels_count_the_raid() {
     ));
     assert!(matches!(
         does("RAID_AddLooterButton", WindowId::Raid),
-        Some(Does::Nothing)
+        Some(Does::RaidAction(RaidAction::Looter(true)))
     ));
     // Accept and Decline take Invite's and Disband's places while an
     // invitation waits, and Unlock takes Lock's while the raid is locked.

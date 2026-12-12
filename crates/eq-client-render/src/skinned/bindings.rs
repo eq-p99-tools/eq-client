@@ -104,6 +104,7 @@ pub(super) enum Does {
     Raid(RaidButton),
     /// Does a Raid window button's work for the member chosen in it.
     RaidAction(crate::raid::RaidAction),
+    RaidText(crate::raid::details::EditAction),
     /// Something no server type offers yet, which the client has no command
     /// for: drawn under the veil of what the session does not offer.
     Unoffered(eq_client_core::Capability),
@@ -717,8 +718,8 @@ pub(super) fn group_button(id: &str) -> Option<Does> {
 /// The Raid window's buttons: Invite, Accept and Decline run the raid slash
 /// commands; Disband, Lock and Unlock, the twelve group buttons, No Group
 /// and Make Leader act for the member chosen. Taking a group leader's mark
-/// is offered by no server type, and the looting, options, assist, mark,
-/// find and dump buttons do nothing yet.
+/// is offered by no server type. Loot, options and text controls use the
+/// native leader/selection paths; assist, mark, find and dump remain separate.
 pub(super) fn raid_button(id: &str) -> Does {
     use crate::raid::RaidAction;
     match id {
@@ -730,6 +731,15 @@ pub(super) fn raid_button(id: &str) -> Does {
         "RAID_UnlockButton" => Does::RaidAction(RaidAction::Lock(false)),
         "RAID_NoGroupButton" => Does::RaidAction(RaidAction::Move(None)),
         "RAID_MakeLeaderButton" => Does::RaidAction(RaidAction::MakeLeader),
+        "RAID_AddLooterButton" => Does::RaidAction(RaidAction::Looter(true)),
+        "RAID_RemoveLooterButton" => Does::RaidAction(RaidAction::Looter(false)),
+        "RAID_OptionsButton" => Does::Toggles(WindowId::RaidOptions),
+        "RAID_UpdateMOTDButton" | "UpdateMOTDButton" => {
+            Does::RaidText(crate::raid::details::EditAction::Motd)
+        }
+        "RAID_NoteUpdateButton" | "NoteUpdateButton" => {
+            Does::RaidText(crate::raid::details::EditAction::Note)
+        }
         "RAID_RemoveLeaderButton" => Does::Unoffered(eq_client_core::Capability::RaidGroupLeaders),
         _ => raid_group(id).map_or(Does::Nothing, |group| {
             Does::RaidAction(RaidAction::Move(Some(group)))

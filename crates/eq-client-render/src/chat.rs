@@ -355,6 +355,8 @@ pub(super) struct ChatState {
     pub(crate) prefill: Option<String>,
     /// A guild command typed, for [`super::guild::commands`] to run.
     pub(crate) guild_asked: Option<super::guild::Command>,
+    /// Native raid loot commands, resolved against the Raid-window selection.
+    pub(crate) raid_asked: Option<super::raid::details::Asked>,
     /// A sharing command typed, for [`super::sharing::commands`] to run.
     pub(crate) sharing_asked: Option<super::sharing::Command>,
     /// Deferred boat acquire/release, resolved against current floor support.
@@ -397,6 +399,7 @@ pub(super) struct ChatState {
 struct ScriptRequests {
     target: Option<crate::script::ExpectedWorld>,
     guild: Option<crate::script::ExpectedWorld>,
+    raid: Option<crate::script::ExpectedWorld>,
     sharing: Option<crate::script::ExpectedWorld>,
     follow: Option<crate::script::ExpectedWorld>,
     boat: Option<crate::script::ExpectedWorld>,
@@ -420,6 +423,11 @@ pub(crate) fn guard_script_requests(
     let mut refusal = None;
     if let Some(reason) = withdraw(&mut chat.script_requests.target, &online)
         && chat.requested_target.take().is_some()
+    {
+        refusal = Some(reason);
+    }
+    if let Some(reason) = withdraw(&mut chat.script_requests.raid, &online)
+        && chat.raid_asked.take().is_some()
     {
         refusal = Some(reason);
     }
@@ -501,7 +509,7 @@ impl ChatState {
             "tell_recipient": self.groups.conversation(owner).map(|(peer, _)| peer),
             "other_text_input_active": typing.color_hex || typing.counting || typing.logging_in || typing.map_search || typing.reporting || typing.editing_social || typing.map_label || typing.alarm || typing.notes || typing.contacts
                 || typing.spell_search || typing.spell_search_claimed || typing.spell_set_name
-                || typing.rebinding || typing.editing_script || typing.editing_inspect || typing.creating_character,
+                || typing.rebinding || typing.editing_script || typing.editing_inspect || typing.editing_raid || typing.creating_character,
         })
     }
 
@@ -717,6 +725,15 @@ impl ChatState {
         self.groups.owner()
     }
 
+    pub(crate) fn queue_raid(
+        &mut self,
+        asked: super::raid::details::Asked,
+        scope: Option<crate::script::ExpectedWorld>,
+    ) {
+        self.script_requests.raid = scope;
+        self.raid_asked = Some(asked);
+    }
+
     /// Forgets every ask made in a session and read by a system later, so
     /// none acts after the session ends, in the next login or on another
     /// character (6.535). A typed ask still survives a zone change within the
@@ -734,6 +751,7 @@ impl ChatState {
             zone_who,
             asked,
             guild_asked,
+            raid_asked,
             sharing_asked,
             boat_asked,
             boat_interacted,
@@ -814,6 +832,7 @@ impl ChatState {
         *zone_who = None;
         *asked = None;
         *guild_asked = None;
+        *raid_asked = None;
         *sharing_asked = None;
         *boat_asked = None;
         *boat_interacted = None;
@@ -1498,7 +1517,7 @@ pub(super) fn input(
 ) {
     typing.escape_consumed = drag.as_ref().is_some_and(|drag| drag.escaped);
     typing.chat_events.clear();
-    if typing.editing_script || typing.editing_inspect {
+    if typing.editing_script || typing.editing_inspect || typing.editing_raid {
         paste.clear();
         keyboard.clear();
         typing.composing = false;
@@ -2837,6 +2856,9 @@ pub(super) fn client_request_in_scope(
             state.script_requests.target = scope;
             state.requested_target = Some(name);
         }));
+    }
+    if let Some(asked) = super::raid::details::Asked::typed(input) {
+        return Some(asked.map(|asked| state.queue_raid(asked, scope)));
     }
     if let Some(guild) = super::guild::Command::typed(input) {
         state.script_requests.guild = scope;

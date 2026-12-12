@@ -1306,6 +1306,7 @@ type DriverContext<'w, 's> = (
             &'static mut bevy::text::EditableText,
         ),
     >,
+    crate::raid::details::Editors<'w, 's>,
     Option<Res<'w, crate::hud::messages::Messages>>,
 );
 
@@ -1579,6 +1580,7 @@ pub(super) fn drive(
         real,
         mut bridge,
         mut inspect_editors,
+        mut raid_editors,
         messages,
     ): DriverContext,
     mut focus: MessageReader<bevy::window::WindowFocused>,
@@ -3254,6 +3256,23 @@ pub(super) fn drive(
             }
             return;
         }
+        Step::RaidText {
+            admission,
+            member,
+            text,
+        } => {
+            if let Err(reason) = super::raid::details::set(
+                &online,
+                &shown,
+                *admission,
+                member.as_deref(),
+                text,
+                &mut raid_editors,
+            ) {
+                script.stop(&mut keys, &mut mouse, reason);
+            }
+            return;
+        }
         Step::InspectNote { admission, text } => {
             if let Err(reason) =
                 super::dialogs::note::set(&online, &shown, *admission, text, &mut inspect_editors)
@@ -3992,6 +4011,7 @@ const fn raid(click: RaidClick) -> super::raid::RaidAction {
         RaidClick::Lock(locked) => RaidAction::Lock(locked),
         RaidClick::Move(group) => RaidAction::Move(group),
         RaidClick::MakeLeader => RaidAction::MakeLeader,
+        RaidClick::Looter(allowed) => RaidAction::Looter(allowed),
     }
 }
 
@@ -4240,7 +4260,13 @@ fn find(target: ClickTarget, buttons: &Buttons, layout: &Layout) -> Option<Entit
             }
             ClickTarget::Raid(click) => raid_action.is_some_and(|action| *action == raid(click)),
             ClickTarget::RaidRow(grouped, index) => raid_row.is_some_and(|row| {
-                row.index == index && (row.list == super::raid::RaidList::Grouped) == grouped
+                row.index == index
+                    && row.list
+                        == if grouped {
+                            super::raid::RaidList::Grouped
+                        } else {
+                            super::raid::RaidList::Ungrouped
+                        }
             }),
             ClickTarget::TrackRow(_) | ClickTarget::Track | ClickTarget::SkillRow(_) => {
                 tracking_control(target, tracking)
