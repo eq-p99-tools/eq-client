@@ -614,3 +614,6 @@ mod tests {
         assert_eq!(pixels.get_pixel(0, 0).0, [9, 8, 7, 255]);
     }
 }
+
+#[cfg(test)]
+mod image_tests;
