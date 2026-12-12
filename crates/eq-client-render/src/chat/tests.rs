@@ -3082,6 +3082,50 @@ fn received_pet_responses_render_installed_nested_text_without_requiring_a_curre
 }
 
 #[test]
+fn received_aa_purchase_names_use_database_ids_without_a_catalog_or_local_purchase() {
+    use eq_client_core::WorldUpdate;
+    let (mut app, tx) = received_chat_app();
+    app.insert_resource(crate::hud::messages::Messages::parse_with_database(
+        "EQST0002\n0 0\n410 gained %B1(1), cost %2 %T3\n411 improved %B1(1) rank %2, cost %3 %T4\n900 points\n",
+        "12^1^Synthetic ability\n2^1^Another ability\n12^4^Not the title",
+    ));
+    for (string_id, arguments) in [
+        (410, vec!["12", "1", "900"]),
+        (411, vec!["2", "2", "1", "900"]),
+        (410, vec!["999", "1", "900"]),
+    ] {
+        tx.send(WorldUpdate::ServerMessage {
+            string_id,
+            arguments: arguments.into_iter().map(Into::into).collect(),
+            message_type: Some(15),
+        })
+        .unwrap();
+    }
+    app.update();
+    let expected = [
+        "gained Synthetic ability, cost 1 points",
+        "improved Another ability rank 2, cost 1 points",
+        "gained 999, cost 1 points",
+    ];
+    assert_eq!(shown(&mut app), expected);
+    let history = &app.world().resource::<ChatState>().history;
+    assert!(
+        history
+            .lines(ChatTab::System)
+            .iter()
+            .all(|(_, line)| line.source == Source::Official
+                && line.message_type == Some(15)
+                && line.sender.is_none())
+    );
+    app.update();
+    assert_eq!(
+        shown(&mut app),
+        expected,
+        "received purchase text does not replay"
+    );
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "Keep the ordered receive and tab-switch rendering scenario together"
