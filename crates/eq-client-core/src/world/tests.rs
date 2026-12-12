@@ -6728,6 +6728,7 @@ fn what_other_players_ask_of_the_player_changes_nothing_yet() {
             duration: None,
             popup_id: 1,
             negative_id: 0,
+            timeout_id: 0,
         }),
         WorldEvent::VoiceMacro(VoiceMacro {
             from: "Example".into(),
@@ -7209,6 +7210,7 @@ fn dialogs_follow_the_current_receipt_and_disappear_on_disconnect() {
                 duration: None,
                 popup_id: 10,
                 negative_id: 0,
+                timeout_id: 0,
             },
         })
     };
@@ -7225,9 +7227,22 @@ fn dialogs_follow_the_current_receipt_and_disappear_on_disconnect() {
     );
     assert_eq!(world.popup(now).unwrap().serial, 2);
     assert!(game(&mut world, offer(admission, 1)).ignored);
+    let deadline = now + std::time::Duration::from_secs(5);
+    assert_eq!(
+        world
+            .popup(
+                deadline
+                    .checked_sub(std::time::Duration::from_nanos(1))
+                    .unwrap()
+            )
+            .unwrap()
+            .serial,
+        2
+    );
+    assert_eq!(world.popup(deadline).unwrap().serial, 2);
     assert!(
         world
-            .popup(now + std::time::Duration::from_secs(5))
+            .popup(deadline + std::time::Duration::from_nanos(1))
             .is_none()
     );
     connection(&mut world, false, true);

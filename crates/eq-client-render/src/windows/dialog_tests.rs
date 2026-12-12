@@ -28,6 +28,7 @@ fn receive(app: &mut App, serial: u64) {
                 duration: None,
                 popup_id: 10,
                 negative_id: 0,
+                timeout_id: 0,
             },
         })],
     );

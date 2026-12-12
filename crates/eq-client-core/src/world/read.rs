@@ -36,7 +36,8 @@ impl ClientWorld {
     #[must_use]
     pub fn popup(&self, now: std::time::Instant) -> Option<&crate::popups::PopupOffer> {
         self.popup.open().filter(|offer| {
-            self.accepts_reply(offer.session_id) && offer.expires_at.is_none_or(|until| now < until)
+            self.accepts_reply(offer.session_id)
+                && offer.expires_at.is_none_or(|until| now <= until)
         })
     }
 
