@@ -715,3 +715,6 @@ mod tests {
         assert_eq!(texts.iter(world).count(), 0);
     }
 }
+
+#[cfg(test)]
+mod queue_tests;

@@ -1028,3 +1028,54 @@ fn a_removed_unknown_mass_cannot_use_the_lighter_visible_fall_fallback() {
     assert!(world.inventory().destroyed_items_pending());
     assert_eq!(world.fall_weight(), None);
 }
+
+#[test]
+fn queued_successor_never_makes_an_unresolved_augmented_removal_light_for_falls() {
+    let mut world = setup();
+    world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
+    let mut current = world.inventory().items()[&InventorySlot(22)].clone();
+    current.slot = InventorySlot::CURSOR;
+    current.bag_slots = 0;
+    current.stack_count = None;
+    current.details.id = 12056;
+    current.augments[0] = Some(42);
+    let mut successor = current.clone();
+    successor.details.id = 24990;
+    successor.augments[0] = None;
+    game(
+        &mut world,
+        WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![current])),
+    );
+    game(
+        &mut world,
+        WorldEvent::Inventory(InventoryUpdate::Cursor(vec![successor.clone()])),
+    );
+    let destroy = world.prepare_cursor_destruction().unwrap();
+    assert_eq!(destroy.command.item.details.id, 12056);
+    game(
+        &mut world,
+        WorldEvent::InventoryAnswer(Admitted {
+            session_id: destroy.stamp.session_id,
+            event: InventoryAnswer::Action {
+                revision: destroy.command.revision,
+                sequence: None,
+                update: Some(InventoryUpdate::DestroyCursor),
+                error: None,
+            },
+        }),
+    );
+    assert_eq!(world.inventory().items()[&InventorySlot::CURSOR], successor);
+    assert!(world.inventory().destroyed_items_pending());
+    assert_eq!(world.fall_weight(), None);
+    let fresh = world.prepare_cursor_destruction().unwrap();
+    assert_eq!(fresh.command.item.details.id, 24990);
+    // Preparing a new explicit choice does not consume the successor.
+    assert_eq!(world.inventory().items()[&InventorySlot::CURSOR], successor);
+    game(
+        &mut world,
+        WorldEvent::Inventory(InventoryUpdate::Remove(InventorySlot::CURSOR)),
+    );
+    assert!(world.inventory().stale());
+    assert_eq!(world.inventory().items()[&InventorySlot::CURSOR], successor);
+    assert_eq!(world.fall_weight(), None);
+}
