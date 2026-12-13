@@ -7,7 +7,8 @@ fn layout(app: &mut App) {
         app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
         camera::{ComputedCameraValues, RenderTargetInfo},
         ui::{
-            ui_layout_system, ui_surface::UiSurface,
+            ui_layout_system,
+            ui_surface::UiSurface,
             update::{propagate_ui_target_cameras, update_clipping_system},
         },
     };
@@ -89,7 +90,9 @@ fn no_status(app: &mut App) {
 fn authored(app: &mut App, directory: &Path, skin: &str) {
     let size = {
         let mut screens = app.world_mut().resource_mut::<Screens>();
-        let screen = screens.get(directory, skin, WindowId::BazaarSearch).unwrap();
+        let screen = screens
+            .get(directory, skin, WindowId::BazaarSearch)
+            .unwrap();
         Vec2::new(screen.area.width, screen.area.height)
     };
     let frame = frame(app);
@@ -156,9 +159,13 @@ fn bazaar_authored_frame_has_no_local_footer_and_keeps_reordered_anchors() {
         let node = app.world().get::<Node>(query).unwrap();
         assert_eq!((node.left, node.top), (px(10), px(255)));
         outside_then_inside(&mut app, &received);
-        app.world_mut().resource_mut::<Shown>().close(WindowId::BazaarSearch);
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .close(WindowId::BazaarSearch);
         app.update();
-        app.world_mut().resource_mut::<Shown>().open(WindowId::BazaarSearch);
+        app.world_mut()
+            .resource_mut::<Shown>()
+            .open(WindowId::BazaarSearch);
         app.update();
         authored(&mut app, directory, "custom");
         assert!(received.try_recv().is_err());
@@ -170,16 +177,26 @@ fn bazaar_fallback_retains_both_status_lines_and_its_own_footer() {
     let (mut app, received) = fixture(Path::new("synthetic-no-bazaar-skin"), "missing", None);
     let frame = frame(&mut app);
     assert_eq!(app.world().get::<Node>(frame).unwrap().height, px(516));
-    let defaults = app.world_mut().query::<&Text>().iter(app.world())
-        .filter(|text| text.0.starts_with("Empty/0 max price")).count();
+    let defaults = app
+        .world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .filter(|text| text.0.starts_with("Empty/0 max price"))
+        .count();
     assert_eq!(defaults, 1);
-    *app.world_mut().resource_mut::<Form>().words_mut(Field::Name) = "Synthetic".into();
+    *app.world_mut()
+        .resource_mut::<Form>()
+        .words_mut(Field::Name) = "Synthetic".into();
     app.update();
     let query = named(&mut app, "BZR_QueryButton").unwrap();
     click(&mut app, query);
     assert!(matches!(received.try_recv(), Ok(ClientCommand::Bazaar(_))));
-    let queued = app.world_mut().query::<&Text>().iter(app.world())
-        .filter(|text| text.0.starts_with("Request queued locally;")).count();
+    let queued = app
+        .world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .filter(|text| text.0.starts_with("Request queued locally;"))
+        .count();
     assert_eq!(queued, 1);
     click(&mut app, query);
     assert!(received.try_recv().is_err());
