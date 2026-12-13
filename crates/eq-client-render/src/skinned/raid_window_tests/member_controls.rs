@@ -22,15 +22,22 @@ const BUTTONS: &[&str] = &[
 ];
 
 fn xml() -> String {
-    let mut xml = drawing::xml();
+    let mut xml = drawing::xml().replace(
+        "<ScreenID>RAID_OptionsButton</ScreenID><Size>",
+        "<ScreenID>RAID_OptionsButton</ScreenID><Location><X>240</X><Y>90</Y></Location><Size>",
+    );
     let mut pieces = String::new();
     let mut buttons = String::new();
-    for id in BUTTONS
+    for (index, id) in BUTTONS
         .iter()
         .map(|id| (*id).to_owned())
         .chain((1..=12).map(|group| format!("RAID_Group{group}Button")))
+        .enumerate()
     {
-        write!(&mut buttons, r#"<Button item="{id}"><ScreenID>{id}</ScreenID><Size><CX>20</CX><CY>20</CY></Size></Button>"#).unwrap();
+        // Keep actual pointer targets clear of the roster and one another.
+        let x = (index % 8) * 30;
+        let y = 90 + (index / 8) * 26;
+        write!(&mut buttons, r#"<Button item="{id}"><ScreenID>{id}</ScreenID><Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>20</CX><CY>20</CY></Size></Button>"#).unwrap();
         write!(&mut pieces, "<Pieces>{id}</Pieces>").unwrap();
     }
     xml = xml.replace(
@@ -241,12 +248,33 @@ fn raid_member_controls_installed_default_hides_motd_update_and_velious_stays_ze
     );
 }
 
-#[test]
-fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
+/// This single-window synthetic fixture uses disjoint sibling rectangles. Give
+/// its headless pointer the ordinary parent-before-child painter order too.
+fn pointer_stack(app: &mut App) {
+    let ordered: Vec<_> = app
+        .world_mut()
+        .query_filtered::<Entity, With<Node>>()
+        .iter(app.world())
+        .map(|entity| {
+            let mut depth = 0;
+            let mut ancestor = entity;
+            while let Some(parent) = app.world().get::<ChildOf>(ancestor) {
+                depth += 1;
+                ancestor = parent.parent();
+            }
+            (entity, depth)
+        })
+        .collect();
+    for (entity, depth) in ordered {
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(bevy::ui::ComputedStackIndex(depth));
+    }
+}
+
+fn run_script(app: &mut App, source: &str) {
     use crate::script::{Phase, Program, RunStatus, Script};
-    let (mut app, receiver) = setup();
-    drawing::leader(&mut app, "Friend");
-    state(&mut app, "RAID_LockButton", false, true);
+    pointer_stack(app);
     app.init_resource::<crate::windows::Moves>()
         .init_resource::<RunStatus>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
@@ -263,20 +291,10 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
         window,
         focused: true,
     });
-    let lock = named(&mut app, WindowId::Raid, "RAID_LockButton");
-    assert!(app.world().get::<InheritedVisibility>(lock).unwrap().get());
-    assert!(
-        app.world()
-            .get::<ComputedNode>(lock)
-            .unwrap()
-            .size()
-            .min_element()
-            > 0.0
-    );
     app.insert_resource(Script::from_program(
-        Program::parse(r#"click("raid", "lock")"#, Path::new(".")).unwrap(),
+        Program::parse(source, Path::new(".")).unwrap(),
     ));
-    for ms in (0..=512).step_by(16) {
+    for ms in (0..=1536).step_by(16) {
         let mut time = app.world_mut().resource_mut::<Time<Real>>();
         let start = time.startup();
         time.update_with_instant(start + std::time::Duration::from_millis(ms));
@@ -288,6 +306,24 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
         "{:?}",
         app.world().resource::<RunStatus>()
     );
+}
+
+#[test]
+fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
+    let (mut app, receiver) = setup();
+    drawing::leader(&mut app, "Friend");
+    state(&mut app, "RAID_LockButton", false, true);
+    let lock = named(&mut app, WindowId::Raid, "RAID_LockButton");
+    assert!(app.world().get::<InheritedVisibility>(lock).unwrap().get());
+    assert!(
+        app.world()
+            .get::<ComputedNode>(lock)
+            .unwrap()
+            .size()
+            .min_element()
+            > 0.0
+    );
+    run_script(&mut app, r#"click("raid", "lock")"#);
     assert!(receiver.try_recv().is_err());
     assert!(
         !app.world()
@@ -298,6 +334,31 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
             .locked
     );
     state(&mut app, "RAID_LockButton", false, true);
+}
+
+#[test]
+fn raid_member_scripted_leader_draft_then_update_uses_a_fresh_eligible_press() {
+    let (mut app, receiver) = setup();
+    choose_notes(&mut app);
+    run_script(
+        &mut app,
+        r#"raid_motd(1, "Scripted MOTD")
+click("button", "raid", "UpdateMOTDButton")"#,
+    );
+    assert!(
+        matches!(receiver.try_recv(), Ok(ClientCommand::Raid(s)) if s.command == RaidCommand::SetMotd { text: "Scripted MOTD".into() })
+    );
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .raid()
+            .unwrap()
+            .motd
+            .as_deref(),
+        Some("Received MOTD")
+    );
 }
 
 #[test]
