@@ -8,6 +8,7 @@ use crate::{
 };
 use eq_client_core::{ClientCommand, bazaar::BazaarCommand};
 use std::{
+    fmt::Write as _,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Instant,
@@ -29,10 +30,10 @@ fn xml(reversed: bool, missing: bool) -> String {
     if missing {
         pieces.retain(|name| !matches!(*name, "Query" | "Name" | "Class"));
     }
-    let pieces = pieces
-        .into_iter()
-        .map(|name| format!("<Pieces>{name}</Pieces>"))
-        .collect::<String>();
+    let mut authored = String::new();
+    for name in pieces {
+        write!(authored, "<Pieces>{name}</Pieces>").unwrap();
+    }
     format!(
         r#"<XML>
 <Editbox item="Name"><ScreenID>BZR_ItemNameInput</ScreenID><Location><X>17</X><Y>35</Y></Location><Size><CX>180</CX><CY>22</CY></Size></Editbox>
@@ -42,7 +43,7 @@ fn xml(reversed: bool, missing: bool) -> String {
 <Button item="Welcome"><ScreenID>BZR_WelcomeButton</ScreenID><Location><X>100</X><Y>60</Y></Location><Size><CX>80</CX><CY>20</CY></Size></Button>
 <Button item="Reset"><ScreenID>BZR_Default</ScreenID><Location><X>190</X><Y>60</Y></Location><Size><CX>80</CX><CY>20</CY></Size></Button>
 <Button item="Unsupported"><ScreenID>BZR_RequestItemButton</ScreenID><Location><X>280</X><Y>60</Y></Location><Size><CX>80</CX><CY>20</CY></Size></Button>
-<Screen item="BazaarSearchWnd"><Location><X>57</X><Y>43</Y></Location><Size><CX>460</CX><CY>280</CY></Size>{pieces}</Screen>
+<Screen item="BazaarSearchWnd"><Location><X>57</X><Y>43</Y></Location><Size><CX>460</CX><CY>280</CY></Size>{authored}</Screen>
 </XML>"#
     )
 }
