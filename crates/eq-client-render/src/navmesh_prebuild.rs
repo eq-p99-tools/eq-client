@@ -602,12 +602,15 @@ mod tests {
             "qeynos.s3d",
             "ecommons_obj.s3d",
             "nowhere.s3d",
+            "bazaar.eqg",
+            "bazaar.s3d",
+            "poknowledge.eqg",
         ] {
             std::fs::write(folder.join(file), b"").unwrap();
         }
         // Qeynos is zone 1, East Commons 22; an archive the table doesn't
         // name is no zone.
-        assert_eq!(installed_zones(&folder), ["qeynos", "ecommons"]);
+        assert_eq!(installed_zones(&folder), ["qeynos", "ecommons", "bazaar"]);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

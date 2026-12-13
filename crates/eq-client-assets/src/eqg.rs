@@ -426,6 +426,7 @@ mod tests {
     use libeq::pfs::PfsWriter;
     use std::io::Cursor;
 
+    mod ordinary_loading;
     mod zone_models;
 
     /// A string table and the offset of each string in it.
@@ -880,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn classic_zone_loading_never_reads_an_eqg_archive() {
+    fn the_explicit_reader_keeps_its_old_missing_definition_fixture() {
         // An installation with only the EQG archive has no classic zone.
         let terrain = mesh(*b"EQGT");
         let dir = install(&[
