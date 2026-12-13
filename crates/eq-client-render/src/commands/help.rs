@@ -42,10 +42,10 @@ pub(crate) fn request(input: &str, chat: &mut ChatState, world: &ClientWorld) ->
     let Some(command) = input.strip_prefix('/') else {
         return false;
     };
-    let (word, tail) = command
+    let (command_name, tail) = command
         .split_once(char::is_whitespace)
         .unwrap_or((command, ""));
-    if !word.eq_ignore_ascii_case("help") {
+    if !command_name.eq_ignore_ascii_case("help") {
         return false;
     }
     // The dispatcher skips separators before the tail, not trailing words.
