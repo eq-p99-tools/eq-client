@@ -6,7 +6,7 @@ use std::time::Instant;
 pub(super) fn state(world: &ClientWorld, now: Instant) -> Value {
     let search = world.bazaar();
     json!({
-        "offered": world.generation() == eq_client_core::GameDialect::Titanium && world.can(eq_client_core::Capability::BazaarSearching),
+        "offered": world.bazaar_ui_supported() && world.can(eq_client_core::Capability::BazaarSearching),
         "status": format!("{:?}", search.status()),
         "request": search.request().map(|request|format!("{request:?}")),
         "received_rows": search.rows().len(),

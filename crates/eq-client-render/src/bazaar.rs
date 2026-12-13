@@ -15,8 +15,9 @@ use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
 };
+#[cfg(test)]
+use eq_client_core::GameDialect;
 use eq_client_core::{
-    GameDialect,
     bazaar::BazaarCommand,
     world::{BazaarRequest, ClientWorld},
 };
@@ -117,7 +118,7 @@ impl Action {
                 .criteria()
                 .is_ok_and(|criteria| world.bazaar_search_ready(&criteria, now)),
             Self::Welcome => world.bazaar_ready(BazaarRequest::Welcome, now),
-            Self::Reset | Self::RefreshTraders => world.generation() == GameDialect::Titanium,
+            Self::Reset | Self::RefreshTraders => world.bazaar_ui_supported(),
         }
     }
 }
@@ -139,7 +140,7 @@ fn follow(
             dropdown.clear_bazaar(&mut commands);
         }
     }
-    chat.bazaar.titanium = online.world().generation() == GameDialect::Titanium;
+    chat.bazaar.titanium = online.world().bazaar_ui_supported();
 }
 
 /// `/bazaar` opens; the ordinary window key separately toggles.

@@ -8,7 +8,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{
-    Capability, GameDialect,
+    Capability,
     bazaar::BazaarListing,
     world::{BazaarStatus, ClientWorld},
 };
@@ -91,7 +91,7 @@ fn status(world: &ClientWorld, form: &Form) -> String {
     if !world.in_world() {
         return "Read-only search is unavailable outside an admitted zone.".into();
     }
-    if world.generation() != GameDialect::Titanium || !world.can(Capability::BazaarSearching) {
+    if !world.bazaar_ui_supported() || !world.can(Capability::BazaarSearching) {
         return "Read-only search is not offered by this session.".into();
     }
     if world.zone() != "bazaar" {
@@ -150,7 +150,7 @@ pub(crate) fn window(
     mut shown: ResMut<Shown>,
     frames: Query<Entity, With<Frame>>,
 ) {
-    if !online.world().in_world() || online.world().generation() != GameDialect::Titanium {
+    if !online.world().in_world() || !online.world().bazaar_ui_supported() {
         shown.close(WindowId::BazaarSearch);
     }
     if !shown.displayed(WindowId::BazaarSearch) {

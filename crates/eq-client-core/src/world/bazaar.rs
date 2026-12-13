@@ -168,6 +168,16 @@ impl BazaarSearch {
 }
 
 impl ClientWorld {
+    /// Whether this generation has the read-only search presentation. Session
+    /// capability, admission and request readiness remain separate checks.
+    #[must_use]
+    pub const fn bazaar_ui_supported(&self) -> bool {
+        match self.generation {
+            GameDialect::Titanium => true,
+            GameDialect::EqMac | GameDialect::Rof2 => false,
+        }
+    }
+
     /// Current-admission read-only Bazaar facts and local progress.
     #[must_use]
     pub const fn bazaar(&self) -> &BazaarSearch {
@@ -213,7 +223,7 @@ impl ClientWorld {
     #[must_use]
     pub fn bazaar_ready(&self, request: BazaarRequest, now: Instant) -> bool {
         self.in_world()
-            && self.generation == GameDialect::Titanium
+            && self.bazaar_ui_supported()
             && self.can(Capability::BazaarSearching)
             && self.zone_number() == Some(bazaar::ZONE_ID)
             && self.bazaar.ready(request, now)
@@ -283,9 +293,7 @@ impl ClientWorld {
     }
 
     pub(super) fn bazaar_event(&mut self, event: &BazaarEvent, now: Instant, news: &mut Changes) {
-        if !self.in_world()
-            || self.generation != GameDialect::Titanium
-            || !self.can(Capability::BazaarSearching)
+        if !self.in_world() || !self.bazaar_ui_supported() || !self.can(Capability::BazaarSearching)
         {
             news.ignored = true;
             return;
