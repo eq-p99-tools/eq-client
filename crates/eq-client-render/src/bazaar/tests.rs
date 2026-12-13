@@ -334,3 +334,47 @@ fn bazaar_admission_and_dialect_changes_clear_queued_form_work_without_sending()
     assert!(!app.world().resource::<ChatState>().bazaar_titanium);
     assert!(received.try_recv().is_err());
 }
+
+#[test]
+fn bazaar_expired_selected_trader_blocks_query_instead_of_broadening_to_any() {
+    let (mut app, received, start) = app();
+    let query = query(&mut app);
+    {
+        let world = app.world_mut();
+        let online = world.remove_resource::<OnlineState>().unwrap();
+        let mut form = world.resource_mut::<Form>();
+        form.open_choices(Filter::Trader, online.world(), None);
+        assert!(form.choose(Filter::Trader, 1, online.world()));
+        world.insert_resource(online);
+    }
+    let mut replacement = testing::pet(5, 12);
+    replacement.kind = eq_client_core::SpawnKind::Player;
+    replacement.pet_owner = None;
+    testing::news_at(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [
+            WorldEvent::Spawns(vec![replacement]),
+            WorldEvent::Bazaar(BazaarEvent::TraderSign { spawn: 5, on: true }),
+        ],
+        start,
+    );
+    app.update();
+    assert!(app.world().resource::<Form>().criteria().is_err());
+    assert!(app.world().get::<Greyed>(query).is_some());
+    click(&mut app, query);
+    assert!(received.try_recv().is_err());
+    {
+        let world = app.world_mut();
+        let online = world.remove_resource::<OnlineState>().unwrap();
+        let mut form = world.resource_mut::<Form>();
+        form.open_choices(Filter::Trader, online.world(), None);
+        assert!(form.choose(Filter::Trader, 0, online.world()));
+        world.insert_resource(online);
+    }
+    click(&mut app, query);
+    assert!(
+        matches!(received.try_recv().unwrap(), ClientCommand::Bazaar(request)
+        if matches!(request.command, BazaarCommand::Search { criteria } if criteria.trader.is_none()))
+    );
+    assert!(received.try_recv().is_err());
+}

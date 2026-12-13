@@ -54,6 +54,7 @@ pub(crate) struct Form {
     words: [String; 5],
     selected: [Option<u32>; 5],
     trader: Option<(u16, u64)>,
+    stale_trader: bool,
     pub(super) editing: Option<Field>,
     pub(super) submit: bool,
     pub(super) feedback: Option<String>,
@@ -86,6 +87,7 @@ impl Default for Form {
             ],
             selected: [None; 5],
             trader: None,
+            stale_trader: false,
             editing: None,
             submit: false,
             feedback: None,
@@ -111,7 +113,10 @@ impl Form {
                     .spawn(id)
                     .is_none_or(|spawn| spawn.incarnation != incarnation)
         }) {
-            self.trader = None;
+            // Do not silently turn an explicit trader filter into Any when
+            // the old incarnation disappears while a button is held.
+            self.stale_trader = true;
+            self.opened = None;
         }
         changed
     }
@@ -152,6 +157,10 @@ impl Form {
     }
 
     pub(crate) fn criteria(&self) -> anyhow::Result<BazaarCriteria> {
+        anyhow::ensure!(
+            !self.stale_trader,
+            "The selected trader changed; choose a trader again"
+        );
         let criteria = BazaarCriteria {
             trader: self.trader.map(|(id, _)| id),
             name: self.words(Field::Name).to_owned(),
@@ -236,7 +245,10 @@ impl Form {
             return false;
         };
         match (filter, value) {
-            (Filter::Trader, Value::Any) => self.trader = None,
+            (Filter::Trader, Value::Any) => {
+                self.trader = None;
+                self.stale_trader = false;
+            }
             (Filter::Trader, Value::Trader(id, incarnation)) => {
                 if !world.bazaar_traders().contains(&id)
                     || world
@@ -246,6 +258,7 @@ impl Form {
                     return false;
                 }
                 self.trader = Some((id, incarnation));
+                self.stale_trader = false;
             }
             (filter, Value::Any) => {
                 if let Some(index) = filter.index() {
@@ -269,6 +282,9 @@ impl Form {
         world: &ClientWorld,
         messages: Option<&Messages>,
     ) -> String {
+        if filter == Filter::Trader && self.stale_trader {
+            return "Choose trader again".into();
+        }
         let value = if filter == Filter::Trader {
             self.trader
                 .map_or(Value::Any, |(id, inc)| Value::Trader(id, inc))
