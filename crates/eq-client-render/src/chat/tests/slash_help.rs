@@ -52,7 +52,10 @@ fn typed_help_reaches_history_with_separator_and_colour_for_both_roles() {
             );
         }
         assert!(receiver.try_recv().is_err());
-        assert!(app.world().resource::<ChatState>().help_asked.is_empty());
+        assert_eq!(
+            app.world().resource::<ChatState>().help_asked,
+            Vec::<String>::new()
+        );
         let revision = app.world().resource::<ChatState>().history.revision();
         app.update();
         assert_eq!(
@@ -157,7 +160,10 @@ fn other_generations_keep_their_existing_unsupported_help_route() {
             generation,
         );
         send_typed(&mut app, "/help normal");
-        assert!(app.world().resource::<ChatState>().help_asked.is_empty());
+        assert_eq!(
+            app.world().resource::<ChatState>().help_asked,
+            Vec::<String>::new()
+        );
         assert_eq!(history(&app).len(), 1);
         assert!(history(&app)[0].0.contains("does not take /help"));
         assert!(receiver.try_recv().is_err());
@@ -224,7 +230,10 @@ fn deferred_help_keeps_request_order_and_discards_a_changed_generation() {
     );
     app.update();
     assert_eq!(history(&app).len(), 18);
-    assert!(app.world().resource::<ChatState>().help_asked.is_empty());
+    assert_eq!(
+        app.world().resource::<ChatState>().help_asked,
+        Vec::<String>::new()
+    );
     assert!(receiver.try_recv().is_err());
 }
 
