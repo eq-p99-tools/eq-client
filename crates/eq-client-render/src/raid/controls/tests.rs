@@ -180,7 +180,7 @@ fn native_raid_context_does_not_treat_group_leadership_as_raid_leadership() {
 
 #[test]
 fn native_raid_assist_assignment_does_not_enable_leader_controls() {
-    use eq_client_core::raid::delegation::{Assignment, Role};
+    use eq_client_core::raid::delegation::{Role, Update as Assignment};
     let mut online = OnlineState::new(true);
     testing::admit(&mut online, 1, testing::player(7));
     testing::news(

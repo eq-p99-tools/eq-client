@@ -240,7 +240,7 @@ fn raid_member_controls_installed_default_hides_motd_update_and_velious_stays_ze
 
 #[test]
 fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
-    use crate::script::{Program, RunStatus, Script};
+    use crate::script::{Phase, Program, RunStatus, Script};
     let (mut app, receiver) = setup();
     drawing::leader(&mut app, "Friend");
     state(&mut app, "RAID_LockButton", false, true);
@@ -269,6 +269,10 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
         time.update_with_instant(start + std::time::Duration::from_millis(ms));
         app.update();
     }
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
     assert!(receiver.try_recv().is_err());
     assert!(
         !app.world()
