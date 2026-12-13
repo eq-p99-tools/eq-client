@@ -3,16 +3,14 @@
 //!
 //! [`load_eqg_zone`] reads a zone's descriptor (`<zone>.zon`, `EQGZ`), its
 //! terrain and model meshes (`EQGT`, `EQGM`) and the placements of its models
-//! into the same [`ZoneAsset`] the classic S3D loader gives. Nothing calls it
-//! yet: [`crate::load_zone`] reads S3D archives alone, and no installed
-//! client generation that ships EQG zones can be chosen.
+//! into the same [`ZoneAsset`] the classic S3D loader gives. It is an explicit
+//! reader: the ordinary scene, collision and region loaders still use S3D.
 //!
-//! What is read here comes from the files' layout alone, with no read of the
-//! program that draws them, so each choice the format leaves open is inferred
-//! (6.498): the coordinate frame (`render`, `placement_rotation`), which
-//! file a model name names, what a triangle's material and flags mean, and
-//! which material property names the diffuse texture. Regions and lights are
-//! not read: the zone has none.
+//! EQGT root face orientation follows the original terrain import and plane
+//! construction. Other choices remain inferred (6.498), including model
+//! winding, placement rotation, filename fallbacks and material handling.
+//! Regions and lights are not decoded here; the empty output collections
+//! describe this reader's incomplete support, not the archive's contents.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -302,7 +300,13 @@ impl Staged {
             let [Some(a), Some(b), Some(c)] = corners else {
                 continue;
             };
-            let corners = eq_client_axes::wld_triangle([a, b, c]);
+            // EQGraphicsDX9.dll 0x100213d8 imports [a,c,b], then 0x100045a0
+            // builds the opposite of the conventional cross-product normal.
+            // The renderer and collision library use conventional normals.
+            let corners = match mesh.kind {
+                MeshKind::Terrain => [a, b, c],
+                MeshKind::Model => eq_client_axes::wld_triangle([a, b, c]),
+            };
             if triangle.flags & PASSABLE == 0 {
                 collision.push(corners.map(|vertex| render(vertex.position)));
             }
