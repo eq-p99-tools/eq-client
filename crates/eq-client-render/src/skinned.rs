@@ -635,11 +635,6 @@ pub(crate) fn apply(
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
         reshape(&mut node, screen, state.placed(), (*id, arranged));
-        if *id == WindowId::BazaarSearch
-            && let Some(height) = bazaar_fit::minimum_height(screen)
-        {
-            node.height = px(height);
-        }
         commands.entity(frame).insert(TicketMode(ticket_mode));
         if *id == WindowId::Map {
             node.min_width = px(400);
@@ -887,6 +882,11 @@ fn reshape(
 ) {
     node.width = px(screen.area.width);
     node.height = px(screen.area.height);
+    if id == WindowId::BazaarSearch
+        && let Some(height) = bazaar_fit::minimum_height(screen)
+    {
+        node.height = px(height);
+    }
     // The skin's size is the window's: no caps or scrolling of the client's own.
     node.min_width = Val::Auto;
     node.min_height = Val::Auto;
