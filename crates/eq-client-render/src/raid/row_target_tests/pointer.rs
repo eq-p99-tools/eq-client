@@ -16,13 +16,20 @@ enum Interference {
     MissingMarker,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ReleaseTarget {
+    #[default]
+    Waiting,
+    Seen(Option<u16>),
+}
+
 #[derive(Resource, Default)]
 struct Witness {
     interference: Interference,
     changed: bool,
     captures: Vec<(bool, bool, bool, bool)>,
     last_left: Option<Entity>,
-    after_release: Option<Option<u16>>,
+    after_release: ReleaseTarget,
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -104,7 +111,7 @@ fn observe_release(
     online: Res<OnlineState>,
     mut witness: ResMut<Witness>,
 ) {
-    if witness.after_release.is_some() {
+    if witness.after_release != ReleaseTarget::Waiting {
         return;
     }
     if let Some(row) = witness.last_left
@@ -112,7 +119,7 @@ fn observe_release(
             !script.pressing(MouseButton::Left, row) && !script.pressing(MouseButton::Right, row)
         })
     {
-        witness.after_release = Some(online.world().target().selected);
+        witness.after_release = ReleaseTarget::Seen(online.world().target().selected);
     }
 }
 
@@ -554,7 +561,7 @@ wait(0)"#,
     exactly_target(&receiver);
     assert_eq!(
         app.world().resource::<Witness>().after_release,
-        Some(Some(8)),
+        ReleaseTarget::Seen(Some(8)),
         "the next PreUpdate already released/advanced this click before the target owner runs"
     );
 }
