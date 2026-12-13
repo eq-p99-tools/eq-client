@@ -164,8 +164,8 @@ fn cpu_ui(app: &mut App) {
     .add_systems(
         Update,
         (
-            crate::script::pointer::turn.before(crate::target::input),
-            capture.after(crate::target::input).before(buttons),
+            crate::script::pointer::turn.before(capture_target),
+            capture.after(capture_target).before(crate::target::input),
             crate::script::observe.after(buttons),
         ),
     );

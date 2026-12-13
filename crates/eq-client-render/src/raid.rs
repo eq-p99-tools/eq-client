@@ -86,6 +86,9 @@ impl Plugin for RaidPlugin {
             Update,
             (
                 window.in_set(Slot::Answers),
+                capture_target
+                    .in_set(crate::Stage::Input)
+                    .before(crate::target::input),
                 buttons.in_set(Slot::Buttons),
                 dump.in_set(Slot::Buttons),
                 fill.in_set(Slot::Fill),
@@ -465,18 +468,37 @@ type DisbandInput<'w, 's> = (
     Local<'s, Option<DisbandPress>>,
 );
 
+/// Captures the accepted press after world/scope updates and before the
+/// ordinary target owner, so a following script step sees this frame's intent.
+#[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
+pub(crate) fn capture_target(
+    online: Res<OnlineState>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    rows: RowInputs<'_, '_>,
+    mut targeting: crate::target::raid_row::Input,
+) {
+    let world = online.world();
+    let identity = (world.session_id(), world.raid_revision());
+    for (entity, interaction, row, scripted) in &rows {
+        if row.identity == identity
+            && row.list != RaidList::Looters
+            && *interaction == Interaction::Pressed
+            && targeting.left_press(entity, scripted, &mouse)
+        {
+            targeting.queue(&online, &row.name);
+        }
+    }
+}
+
 /// Chooses the member whose row is clicked, forgets one no longer in the
 /// raid, and sends what a pressed button asks for the member chosen.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
 pub(crate) fn buttons(
     (online, outbox): (Res<OnlineState>, ResMut<Outbox>),
     mut choice: ResMut<RaidChoice>,
-    rows: RowInputs<'_, '_>,
+    rows: Query<(&Interaction, &RaidRow), Changed<Interaction>>,
     actions: crate::clicks::Clicks<RaidAction>,
-    (mut find, mut targeting): (
-        Option<ResMut<find_pc::Inbox>>,
-        crate::target::raid_row::Input,
-    ),
+    mut find: Option<ResMut<find_pc::Inbox>>,
     mut chat: Option<ResMut<crate::chat::ChatState>>,
     (messages, mouse, mut disband): DisbandInput<'_, '_>,
 ) {
@@ -490,16 +512,13 @@ pub(crate) fn buttons(
             find.clear_selection();
         }
     }
-    for (entity, interaction, row, scripted) in &rows {
+    for (interaction, row) in &rows {
         if row.identity == identity
             && row.list != RaidList::Looters
             && *interaction == Interaction::Pressed
         {
             if let Some(find) = find.as_deref_mut() {
                 find.select(world, &row.name);
-            }
-            if targeting.left_press(entity, scripted, &mouse) {
-                targeting.queue(&online, &row.name);
             }
             choice.0 = Some(row.name.clone());
         }

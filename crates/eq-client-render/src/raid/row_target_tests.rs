@@ -7,6 +7,25 @@ use crate::{
 use eq_client_core::{SpawnKind, WorldEvent, raid::RaidUpdate, targets::TargetCommand};
 use std::sync::mpsc;
 
+type Change = Box<dyn FnOnce(&mut World) + Send + Sync>;
+
+#[derive(Resource)]
+struct Intervene(Option<Change>);
+
+// An explicit same-frame boundary, not an assumed whole frame of deferral.
+fn intervene(world: &mut World) {
+    let change = world
+        .get_resource_mut::<Intervene>()
+        .and_then(|mut next| next.0.take());
+    if let Some(change) = change {
+        change(world);
+    }
+}
+
+fn before_dispatch(app: &mut App, change: impl FnOnce(&mut World) + Send + Sync + 'static) {
+    app.insert_resource(Intervene(Some(Box::new(change))));
+}
+
 fn unstarted(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
     let mut app = crate::testing::app();
     app.world_mut()
@@ -38,7 +57,10 @@ fn unstarted(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
     let (sender, receiver) = mpsc::sync_channel(8);
     app.insert_resource(online)
         .insert_resource(Outbox::new(Some(sender)))
-        .add_systems(Update, (crate::target::input, buttons).chain());
+        .add_systems(
+            Update,
+            (capture_target, intervene, crate::target::input, buttons).chain(),
+        );
     let row = app
         .world_mut()
         .spawn((
@@ -150,9 +172,8 @@ fn raid_row_looters_blank_and_nonmember_do_not_request_a_target() {
 fn raid_row_pending_request_rejects_changed_roster_or_recycled_actor() {
     for replace_actor in [false, true] {
         let (mut app, row, receiver) = fixture(RaidList::Grouped);
-        press(&mut app, Some(row));
-        {
-            let mut online = app.world_mut().resource_mut::<OnlineState>();
+        before_dispatch(&mut app, move |world| {
+            let mut online = world.resource_mut::<OnlineState>();
             if replace_actor {
                 let incarnation = online.world().spawn(8).unwrap().incarnation;
                 let actor = online.world().spawn(8).unwrap().state.clone();
@@ -166,8 +187,8 @@ fn raid_row_pending_request_rejects_changed_roster_or_recycled_actor() {
                     })],
                 );
             }
-        }
-        release(&mut app, Some(row));
+        });
+        click(&mut app, row);
         assert!(receiver.try_recv().is_err());
         assert_eq!(
             app.world()
@@ -185,17 +206,17 @@ fn raid_row_old_admission_or_row_revision_cannot_target() {
     for admission in [false, true] {
         let (mut app, row, receiver) = fixture(RaidList::Grouped);
         if admission {
-            press(&mut app, Some(row));
-            testing::admit(
-                &mut app.world_mut().resource_mut::<OnlineState>(),
-                2,
-                testing::player(7),
-            );
-            release(&mut app, Some(row));
+            before_dispatch(&mut app, |world| {
+                testing::admit(
+                    &mut world.resource_mut::<OnlineState>(),
+                    2,
+                    testing::player(7),
+                );
+            });
         } else {
             app.world_mut().get_mut::<RaidRow>(row).unwrap().identity.1 += 1;
-            click(&mut app, row);
         }
+        click(&mut app, row);
         assert!(receiver.try_recv().is_err());
         assert_eq!(
             app.world()
@@ -212,13 +233,21 @@ fn raid_row_old_admission_or_row_revision_cannot_target() {
 fn raid_row_cast_or_safe_lock_discards_instead_of_replaying() {
     for locked in [false, true] {
         let (mut app, row, receiver) = fixture(RaidList::Grouped);
-        press(&mut app, Some(row));
-        if locked {
-            app.insert_resource(crate::safe_lock::SafeLocked(true));
-        } else {
-            testing::pending_cast(&mut app.world_mut().resource_mut::<OnlineState>(), Some(10));
-        }
-        release(&mut app, Some(row));
+        before_dispatch(&mut app, move |world| {
+            if locked {
+                world.insert_resource(crate::safe_lock::SafeLocked(true));
+            } else {
+                testing::pending_cast(&mut world.resource_mut::<OnlineState>(), Some(10));
+                assert!(
+                    world
+                        .resource::<OnlineState>()
+                        .world()
+                        .casting()
+                        .holds_actions()
+                );
+            }
+        });
+        click(&mut app, row);
         assert!(receiver.try_recv().is_err());
         app.insert_resource(crate::safe_lock::SafeLocked(false));
         testing::pending_cast(&mut app.world_mut().resource_mut::<OnlineState>(), None);
@@ -269,22 +298,22 @@ fn raid_row_marker_without_current_script_origin_fails_closed() {
 fn raid_row_confirmation_at_capture_or_consume_discards_the_request() {
     for at_capture in [false, true] {
         let (mut app, row, receiver) = fixture(RaidList::Grouped);
-        if !at_capture {
-            press(&mut app, Some(row));
-        }
-        assert!(
-            app.world_mut()
-                .resource_mut::<crate::confirm::Asked>()
-                .ask(crate::confirm::Question::DeleteSpell { slot: 0, spell: 1 })
-        );
+        let ask = |world: &mut World| {
+            assert!(
+                world
+                    .resource_mut::<crate::confirm::Asked>()
+                    .ask(crate::confirm::Question::DeleteSpell { slot: 0, spell: 1 })
+            );
+        };
         if at_capture {
-            press(&mut app, Some(row));
+            ask(app.world_mut());
+        } else {
+            before_dispatch(&mut app, ask);
         }
-        if at_capture {
-            app.insert_resource(crate::confirm::Asked::default());
-        }
-        release(&mut app, Some(row));
+        press(&mut app, Some(row));
+        assert!(receiver.try_recv().is_err());
         app.insert_resource(crate::confirm::Asked::default());
+        release(&mut app, Some(row));
         app.update();
         assert!(
             receiver.try_recv().is_err(),
@@ -302,19 +331,20 @@ fn raid_row_stun_before_dispatch_discards_without_later_replay() {
         stamp::Admitted,
     };
     let (mut app, row, receiver) = fixture(RaidList::Grouped);
-    press(&mut app, Some(row));
-    testing::news(
-        &mut app.world_mut().resource_mut::<OnlineState>(),
-        [WorldEvent::ControlAnswer(Admitted {
-            session_id: 1,
-            event: ControlAnswer::Stun {
-                revision: 1,
-                state: StunState::Stunned,
-            },
-        })],
-    );
-    assert!(app.world().resource::<OnlineState>().world().is_stunned());
-    release(&mut app, Some(row));
+    before_dispatch(&mut app, |world| {
+        testing::news(
+            &mut world.resource_mut::<OnlineState>(),
+            [WorldEvent::ControlAnswer(Admitted {
+                session_id: 1,
+                event: ControlAnswer::Stun {
+                    revision: 1,
+                    state: StunState::Stunned,
+                },
+            })],
+        );
+        assert!(world.resource::<OnlineState>().world().is_stunned());
+    });
+    click(&mut app, row);
     assert!(receiver.try_recv().is_err());
     testing::news(
         &mut app.world_mut().resource_mut::<OnlineState>(),
@@ -369,11 +399,10 @@ fn raid_row_typed_target_has_precedence_and_does_not_replay_the_row() {
     other.name = "Other".into();
     other.kind = SpawnKind::Player;
     testing::spawn_entry(&mut app.world_mut().resource_mut::<OnlineState>(), 9, other);
-    press(&mut app, Some(row));
     app.world_mut()
         .resource_mut::<crate::chat::ChatState>()
         .requested_target = Some("Other".into());
-    release(&mut app, Some(row));
+    click(&mut app, row);
     assert!(
         matches!(receiver.try_recv(), Ok(ClientCommand::Target(stamped))
         if matches!(stamped.command, TargetCommand::Select { spawn_id: Some(9), .. }))
