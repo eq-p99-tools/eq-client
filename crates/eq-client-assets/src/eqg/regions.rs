@@ -107,7 +107,8 @@ fn native_rotation(angles: [f32; 3]) -> Option<[Vec3; 3]> {
 fn native_sin_cos(angle: f32) -> Option<(f32, f32)> {
     // EQGraphicsDX9.dll 0x10184500/0x10184520 truncate then mask with 511.
     // 0x101848a0 builds cosine and phase-shifts it for sine, fixing cardinals.
-    // This follows those units/table choices, without claiming x87 bit identity.
+    // The step is the original f64 at 0x101ec4b0, not ideal TAU/512. This
+    // follows the table choices without claiming x87 bit identity.
     if !(-2_147_483_648.0..2_147_483_648.0).contains(&f64::from(angle)) {
         return None;
     }
@@ -116,7 +117,7 @@ fn native_sin_cos(angle: f32) -> Option<(f32, f32)> {
         0 => 1.0,
         128 | 384 => 0.0,
         256 => -1.0,
-        _ => (f64::from(at) * (std::f64::consts::TAU / 512.0)).cos() as f32,
+        _ => (f64::from(at) * f64::from_bits(0x3f89_21fb_5441_1744)).cos() as f32,
     };
     Some((cosine((index + 384) & 511), cosine(index)))
 }
@@ -125,6 +126,13 @@ fn native_sin_cos(angle: f32) -> Option<(f32, f32)> {
 mod tests {
     use super::*;
     use libeq::pfs::PfsReader;
+    #[test]
+    fn native_region_table_spacing_keeps_the_stored_cosine_entry() {
+        let (sine, _) = native_sin_cos(4.0).unwrap();
+        assert_eq!(sine.to_bits(), 0x3d48_fb2f);
+        assert_eq!(native_sin_cos(-508.9).unwrap().0.to_bits(), sine.to_bits());
+        assert!(native_sin_cos(f32::MAX).is_none());
+    }
     use std::{fs::File, path::PathBuf};
 
     #[test]

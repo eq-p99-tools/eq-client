@@ -1034,7 +1034,7 @@ mod tests {
         let points = zone
             .regions
             .zone_line_floor_points(&floors, 0.5, |_| true, &|| false);
-        assert!(!points.is_empty());
+        assert_ne!(points, [] as [[f32; 3]; 0]);
         for point in points {
             let origin = (Vec3::from_array(point) + Vec3::Y * 0.5).to_array();
             assert_eq!(
