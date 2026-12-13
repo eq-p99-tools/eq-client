@@ -44,6 +44,7 @@ pub(crate) mod gem;
 mod items;
 #[cfg(test)]
 pub(crate) use items::testing_loot_slot;
+mod bazaar_fit;
 #[cfg(test)]
 mod bazaar_tests;
 pub(crate) mod looks;
@@ -634,6 +635,11 @@ pub(crate) fn apply(
         art.draw_in((from != skin.0).then(|| from.clone()));
         skinned.0.insert(*id);
         reshape(&mut node, screen, state.placed(), (*id, arranged));
+        if *id == WindowId::BazaarSearch
+            && let Some(height) = bazaar_fit::minimum_height(screen)
+        {
+            node.height = px(height);
+        }
         commands.entity(frame).insert(TicketMode(ticket_mode));
         if *id == WindowId::Map {
             node.min_width = px(400);

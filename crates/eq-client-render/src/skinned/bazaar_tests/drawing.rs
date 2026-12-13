@@ -87,7 +87,7 @@ fn no_status(app: &mut App) {
     }
 }
 
-fn authored(app: &mut App, directory: &Path, skin: &str) {
+fn authored(app: &mut App, directory: &Path, skin: &str, height: Option<f32>) {
     let size = {
         let mut screens = app.world_mut().resource_mut::<Screens>();
         let screen = screens
@@ -97,7 +97,10 @@ fn authored(app: &mut App, directory: &Path, skin: &str) {
     };
     let frame = frame(app);
     let node = app.world().get::<Node>(frame).unwrap();
-    assert_eq!((node.width, node.height), (px(size.x), px(size.y)));
+    assert_eq!(
+        (node.width, node.height),
+        (px(size.x), px(height.unwrap_or(size.y)))
+    );
     no_status(app);
     let query = named(app, "BZR_QueryButton").unwrap();
     let measured = app.world().get::<ComputedNode>(query).unwrap();
@@ -158,7 +161,7 @@ fn bazaar_authored_frame_has_no_local_footer_and_keeps_reordered_anchors() {
         let directory = Path::new("synthetic-bazaar-authored-drawing");
         let (mut app, received) = fixture(directory, "custom", Some(&xml));
         layout(&mut app);
-        authored(&mut app, directory, "custom");
+        authored(&mut app, directory, "custom", None);
         let query = named(&mut app, "BZR_QueryButton").unwrap();
         let node = app.world().get::<Node>(query).unwrap();
         assert_eq!((node.left, node.top), (px(10), px(255)));
@@ -171,7 +174,7 @@ fn bazaar_authored_frame_has_no_local_footer_and_keeps_reordered_anchors() {
             .resource_mut::<Shown>()
             .open(WindowId::BazaarSearch);
         app.update();
-        authored(&mut app, directory, "custom");
+        authored(&mut app, directory, "custom", None);
         assert!(received.try_recv().is_err());
     }
 }
@@ -205,9 +208,10 @@ fn installed(skin: &str) {
     let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     let (mut app, received) = fixture(&directory, skin, None);
     layout(&mut app);
-    authored(&mut app, &directory, skin);
+    let expected = if skin == "default" { 425.0 } else { 431.0 };
+    authored(&mut app, &directory, skin, Some(expected));
     outside_then_inside(&mut app, &received);
-    authored(&mut app, &directory, skin);
+    authored(&mut app, &directory, skin, Some(expected));
 }
 
 #[test]
