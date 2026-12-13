@@ -113,3 +113,20 @@ fn server_order_unknown_slot_and_empty_second_fade_do_not_create_hints() {
         assert_eq!(state.slot_of(51), Some(0));
     }
 }
+
+#[test]
+fn server_order_song_pulse_without_fade_keeps_its_short_slot() {
+    let mut state = BuffTracker::default();
+    state.replace_snapshot(BTreeMap::from([(25, buff(50))]), 25, now());
+    let song = lands(Some(Band {
+        beneficial: true,
+        short: true,
+        last: false,
+    }));
+    for _ in 0..2 {
+        state.observe_effect(effect(50), &song, now());
+        assert_eq!(state.slot_of(50), Some(25));
+        assert!(matches!(state.in_window(EffectWindow::Short, 0),
+            Some(Shown::Modelled(25, effect)) if effect.spell_id == 50));
+    }
+}

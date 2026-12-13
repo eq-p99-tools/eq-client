@@ -620,18 +620,19 @@ fn a_real_slot_fade_corrects_type_mismatch_while_unknown_slot_keeps_native_match
 #[test]
 fn a_real_slot_update_by_spell_corrects_location_and_missing_membership() {
     let mut state = BuffTracker::default();
-    state.replace_snapshot(BTreeMap::from([(3, buff(60))]), 25, now());
+    state.replace_snapshot(BTreeMap::from([(0, buff(61)), (3, buff(60))]), 25, now());
     state.observe_effect(effect(50), &lands(NORMAL), now());
-    // EQEmu's duration correction names its own slot, 7.
+    assert_eq!(state.slot_of(50), Some(1));
+    // The duration correction names the server's slot, 4.
     let mut corrected = buff(50);
     corrected.duration_ticks = 99;
     assert!(state.apply(
-        titanium(Applies::BySpell, 7, 50, Some(corrected.clone())),
+        titanium(Applies::BySpell, 4, 50, Some(corrected.clone())),
         now()
     ));
     assert_eq!(state.slot_of(50), None);
-    assert_eq!(state.slots().unwrap()[&7], corrected);
-    assert!(state.received_duration(7, now()).is_some());
+    assert_eq!(state.slots().unwrap()[&4], corrected);
+    assert!(state.received_duration(4, now()).is_some());
     // A received record is updated in its own slot.
     let mut received = buff(60);
     received.duration_ticks = 5;

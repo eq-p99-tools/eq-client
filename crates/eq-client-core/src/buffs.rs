@@ -516,22 +516,7 @@ impl BuffTracker {
                     .map(|(slot, spell)| (*slot, u32::from(*spell))),
             )
             .collect();
-        // The record step 3 would refresh: the spell's first slot's.
-        let old = held
-            .iter()
-            .find(|(_, held)| **held == u32::from(spell))
-            .and_then(|(slot, _)| {
-                self.slots
-                    .as_ref()
-                    .and_then(|slots| slots.get(slot))
-                    .map(|buff| Model {
-                        record: buff.clone(),
-                        type_known: true,
-                        level_known: true,
-                        choice_known: true,
-                    })
-                    .or_else(|| self.models.get(&spell).cloned())
-            });
+        let old = self.held_model(spell, &held);
         let unslotted = self
             .landed
             .iter()
@@ -611,6 +596,21 @@ impl BuffTracker {
         if self.effects.insert(spell, effect).is_none() {
             self.landed.push(spell);
         }
+    }
+
+    /// The record step 3 would refresh: the spell's first slot's.
+    fn held_model(&self, spell: u16, held: &BTreeMap<u32, u32>) -> Option<Model> {
+        let (slot, _) = held.iter().find(|(_, held)| **held == u32::from(spell))?;
+        self.slots
+            .as_ref()
+            .and_then(|slots| slots.get(slot))
+            .map(|buff| Model {
+                record: buff.clone(),
+                type_known: true,
+                level_known: true,
+                choice_known: true,
+            })
+            .or_else(|| self.models.get(&spell).cloned())
     }
 
     fn faded_placement(
