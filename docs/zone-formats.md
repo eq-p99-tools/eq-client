@@ -17,8 +17,9 @@ share that choice. The supported EQGZ1 profile requires one raw terrain root,
 complete boneless model definitions, supported ordinary/passable face flags,
 finite geometry and representable positive-scale placements. Unread skeletons,
 actor lists, extra terrain roots, ambiguous model identities and unsupported
-region forms are refused. Navigation checks the current geometry and region
-identity rather than trusting a cache entry from a different source.
+region forms are refused. Navigation checks the current geometry and liquid
+identity rather than trusting a cache entry from a different source. Moving
+an ATP boundary alone does not alter the walkable mesh.
 
 The actor catalog includes supported model definitions from the selected
 archive even when the descriptor does not place them. Catalog membership does

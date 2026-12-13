@@ -186,7 +186,7 @@ fn prebuild_bazaar_rechecks_geometry_even_when_a_stale_cache_is_counted_present(
 }
 
 #[test]
-fn ordinary_bazaar_region_planes_participate_in_navigation_identity() {
+fn ordinary_bazaar_teleport_routes_preserve_navigation_identity() {
     let directory = Install::new();
     let settings = crate::zone_navmesh::settings(
         eq_client_assets::ui::InstalledClient::Titanium,
@@ -196,12 +196,24 @@ fn ordinary_bazaar_region_planes_participate_in_navigation_identity() {
         write_eqg_with_region(&directory.0, 8.0, Some(x));
         let asset = eq_client_assets::load_zone_collision(&directory.0, "bazaar").unwrap();
         assert_eq!(asset.regions.boundary_region_count(), 1);
+        assert_eq!(asset.regions.liquid_region_count(), 0);
         let triangles = crate::collision_triangles(&asset);
         let world = crate::collision_world(&asset, triangles.clone(), None);
-        cache::key(&triangles, world.as_ref(), &settings).unwrap()
+        (
+            cache::key(&triangles, world.as_ref(), &settings).unwrap(),
+            asset.regions.zone_line_at([1.0, 0.5, -0.75]),
+        )
     };
-    assert_eq!(key(0.0), key(0.0));
-    assert_ne!(key(0.0), key(20.0));
+    let original = key(0.0);
+    assert_eq!(original, key(0.0));
+    let shifted = key(20.0);
+    assert_eq!(
+        original.1,
+        Some(eq_client_assets::regions::ZoneLine::Reference(10))
+    );
+    assert_eq!(shifted.1, None);
+    // ATP destinations do not change walkable geometry or liquid admission.
+    assert_eq!(original.0, shifted.0);
 }
 
 #[test]
