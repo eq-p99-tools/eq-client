@@ -1670,59 +1670,141 @@ fn normal_script_help_lists_locally_once_and_keeps_petition_commands_for_both_ro
         let mut player = session::player(7);
         player.appearance.titanium_gm = Some(u32::from(gm));
         player.listing.game_master = gm;
-        session::admit(&mut app.world_mut().resource_mut::<OnlineState>(), ADMISSION, player);
-        session::generation(&mut app.world_mut().resource_mut::<OnlineState>(), GameDialect::Titanium);
+        session::admit(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            ADMISSION,
+            player,
+        );
+        session::generation(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            GameDialect::Titanium,
+        );
         app.add_systems(Update, crate::commands::help::answer);
-        start(&mut app, "slash(\"help normal\")\nslash(\"petition Synthetic request\")\nslash(\"viewpetition\")\nslash(\"deletepetition\")");
-        let zone = app.world().resource::<OnlineState>().world().zone().to_owned();
-        app.world_mut().resource_mut::<Script>().progress.expected_world = Some(crate::script::ExpectedWorld { admission_id: ADMISSION, zone });
+        start(
+            &mut app,
+            "slash(\"help normal\")\nslash(\"petition Synthetic request\")\nslash(\"viewpetition\")\nslash(\"deletepetition\")",
+        );
+        let zone = app
+            .world()
+            .resource::<OnlineState>()
+            .world()
+            .zone()
+            .to_owned();
+        app.world_mut()
+            .resource_mut::<Script>()
+            .progress
+            .expected_world = Some(crate::script::ExpectedWorld {
+            admission_id: ADMISSION,
+            zone,
+        });
         for ms in (0..=500).step_by(16) {
             frame_at(&mut app, ms);
         }
-        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Completed);
-        let sent: Vec<_> = receiver.try_iter().map(|command| {
-            let ClientCommand::Report(Stamped { stamp, command }) = command else { panic!("expected a petition command") };
-            assert_eq!(stamp.session_id, ADMISSION);
-            command
-        }).collect();
-        assert_eq!(sent, [ReportCommand::Petition { text: "Synthetic request".into() }, ReportCommand::ViewPetition, ReportCommand::DeletePetition]);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+        let sent: Vec<_> = receiver
+            .try_iter()
+            .map(|command| {
+                let ClientCommand::Report(Stamped { stamp, command }) = command else {
+                    panic!("expected a petition command")
+                };
+                assert_eq!(stamp.session_id, ADMISSION);
+                command
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ReportCommand::Petition {
+                    text: "Synthetic request".into()
+                },
+                ReportCommand::ViewPetition,
+                ReportCommand::DeletePetition
+            ]
+        );
         let chat = app.world().resource::<ChatState>();
         let rows = chat.history.lines(eq_client_core::chat::ChatTab::All);
         assert_eq!(rows.len(), 153);
         assert_eq!(rows[1].1.message.text, "-".repeat(80));
         assert!(rows.iter().all(|(_, row)| row.message_type == Some(0x111)));
-        for name in ["/petition", "/viewpetition", "/deletepetition", "/selfkill", "/adventure"] {
-            assert!(rows.iter().any(|(_, row)| row.message.text == format!("  {name}")));
+        for name in [
+            "/petition",
+            "/viewpetition",
+            "/deletepetition",
+            "/selfkill",
+            "/adventure",
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|(_, row)| row.message.text == format!("  {name}"))
+            );
         }
         let revision = chat.history.revision();
         frame_at(&mut app, 180_000);
-        assert_eq!(app.world().resource::<ChatState>().history.revision(), revision);
+        assert_eq!(
+            app.world().resource::<ChatState>().history.revision(),
+            revision
+        );
         assert!(receiver.try_recv().is_err());
     }
 }
 
 #[test]
 fn normal_script_help_uses_localized_usage_and_category_without_sending() {
-    for (line, expected) in [("help OrDiNaRy", 153), ("help", 6), ("help normal", 6), ("help ordinary extra", 6)] {
+    for (line, expected) in [
+        ("help OrDiNaRy", 153),
+        ("help", 6),
+        ("help normal", 6),
+        ("help ordinary extra", 6),
+    ] {
         let (mut app, receiver) = app();
-        session::generation(&mut app.world_mut().resource_mut::<OnlineState>(), eq_client_core::GameDialect::Titanium);
+        session::generation(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            eq_client_core::GameDialect::Titanium,
+        );
         app.insert_resource(crate::hud::messages::Messages::parse("EQST0002\n0 0\n13120 ordinary\n13131 synthetic heading\n13125 usage-one\n13126 usage-two\n13127 usage-three\n13128 usage-four\n13129 usage-five\n13130 usage-six\n"));
         app.add_systems(Update, crate::commands::help::answer);
         start(&mut app, &format!("slash(\"{line}\")"));
-        let zone = app.world().resource::<OnlineState>().world().zone().to_owned();
-        app.world_mut().resource_mut::<Script>().progress.expected_world = Some(crate::script::ExpectedWorld { admission_id: ADMISSION, zone });
+        let zone = app
+            .world()
+            .resource::<OnlineState>()
+            .world()
+            .zone()
+            .to_owned();
+        app.world_mut()
+            .resource_mut::<Script>()
+            .progress
+            .expected_world = Some(crate::script::ExpectedWorld {
+            admission_id: ADMISSION,
+            zone,
+        });
         for ms in (0..=100).step_by(10) {
             frame_at(&mut app, ms);
         }
-        assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Completed);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
         let chat = app.world().resource::<ChatState>();
         let rows = chat.history.lines(eq_client_core::chat::ChatTab::All);
         assert_eq!(rows.len(), expected, "{line}");
-        assert_eq!(rows[0].1.message.text, if expected == 6 { "usage-one" } else { "synthetic heading" });
+        assert_eq!(
+            rows[0].1.message.text,
+            if expected == 6 {
+                "usage-one"
+            } else {
+                "synthetic heading"
+            }
+        );
         assert_eq!(rows[0].1.source, Source::Official);
         assert!(receiver.try_recv().is_err());
         let revision = chat.history.revision();
         frame_at(&mut app, 180_000);
-        assert_eq!(app.world().resource::<ChatState>().history.revision(), revision);
+        assert_eq!(
+            app.world().resource::<ChatState>().history.revision(),
+            revision
+        );
     }
 }

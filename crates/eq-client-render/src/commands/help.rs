@@ -9,6 +9,13 @@ use eq_client_core::{GameDialect, world::ClientWorld};
 
 const COLOUR: u32 = 0x111;
 
+fn reads_help(generation: GameDialect) -> bool {
+    match generation {
+        GameDialect::Titanium => true,
+        GameDialect::EqMac | GameDialect::Rof2 => false,
+    }
+}
+
 /// The five categories accepted by Titanium's help handler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Category {
@@ -29,7 +36,7 @@ const CATEGORIES: [(Category, u32, &str); 5] = [
 
 /// Queue the local response after normal command spelling, never a send.
 pub(crate) fn request(input: &str, chat: &mut ChatState, world: &ClientWorld) -> bool {
-    if world.generation() != GameDialect::Titanium {
+    if !reads_help(world.generation()) {
         return false;
     }
     let Some(command) = input.strip_prefix('/') else {
@@ -111,7 +118,7 @@ pub(crate) fn answer(
     messages: Option<Res<Messages>>,
 ) {
     let requests = std::mem::take(&mut chat.help_asked);
-    if online.world().generation() != GameDialect::Titanium {
+    if !reads_help(online.world().generation()) {
         return;
     }
     for request in requests {
