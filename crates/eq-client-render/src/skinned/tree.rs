@@ -349,10 +349,7 @@ pub(super) fn text_box(
             aligned(frame, node, Align::Left, words);
             return;
         }
-        if let Some(field) = crate::bazaar::Field::of(owner, text.id.as_deref())
-            .filter(|field| *field != crate::bazaar::Field::Name)
-        {
-            bazaar_number(frame, client, field, ink);
+        if bazaar_number(frame, client, owner, text.id.as_deref(), ink) {
             return;
         }
         let bar = text.scrollbar.as_ref();
@@ -402,9 +399,15 @@ pub(super) fn text_box(
 fn bazaar_number(
     parent: &mut ChildSpawnerCommands,
     client: Area,
-    field: crate::bazaar::Field,
+    owner: WindowId,
+    id: Option<&str>,
     ink: Color,
-) {
+) -> bool {
+    let Some(field) =
+        crate::bazaar::Field::of(owner, id).filter(|field| *field != crate::bazaar::Field::Name)
+    else {
+        return false;
+    };
     aligned(
         parent,
         at(client.x + 4.0, client.y, client.width - 8.0, client.height),
@@ -420,6 +423,7 @@ fn bazaar_number(
             },
         ),
     );
+    true
 }
 
 /// Marks a client-filled box's words with what fills them: the dialog's
