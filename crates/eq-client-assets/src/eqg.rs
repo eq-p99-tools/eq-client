@@ -634,10 +634,9 @@ mod tests {
             [[11.0, 3.0, 9.0], [17.0, 3.0, 9.0], [11.0, 3.0, -1.0]]
         );
         assert!(
-            primitive
-                .texture_coordinates
-                .iter()
-                .all(|uv| *uv == [0.25, 0.75])
+            primitive.texture_coordinates.iter().all(
+                |uv| (uv[0] - 0.25).abs() < f32::EPSILON && (uv[1] - 0.75).abs() < f32::EPSILON
+            )
         );
     }
 
@@ -700,12 +699,16 @@ mod tests {
         let (sa, ca) = a.sin_cos();
         let (sb, cb) = b.sin_cos();
         let (sc, cc) = c.sin_cos();
-        let [x, y, z] = [11.0, -9.0, 3.0];
+        let [point_x, point_y, point_z] = [11.0, -9.0, 3.0];
         // Direct matrix coefficients, independent of the quaternion constructor.
         let rotated = Vec3::new(
-            cb * ca * x + (sc * sb * ca - cc * sa) * y + (cc * sb * ca + sc * sa) * z,
-            cb * sa * x + (sc * sb * sa + cc * ca) * y + (cc * sb * sa - sc * ca) * z,
-            -sb * x + sc * cb * y + cc * cb * z,
+            cb * ca * point_x
+                + (sc * sb * ca - cc * sa) * point_y
+                + (cc * sb * ca + sc * sa) * point_z,
+            cb * sa * point_x
+                + (sc * sb * sa + cc * ca) * point_y
+                + (cc * sb * sa - sc * ca) * point_z,
+            -sb * point_x + sc * cb * point_y + cc * cb * point_z,
         );
         let world = rotated * 2.0 + Vec3::new(7.0, 11.0, 13.0);
         let expected = Vec3::new(world.x, world.z, -world.y);
