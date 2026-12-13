@@ -16,6 +16,8 @@ use bevy::{
     },
 };
 
+mod edits;
+
 fn shaping(app: &mut App, scale: f32) {
     app.add_plugins((
         TaskPoolPlugin::default(),
@@ -241,18 +243,43 @@ fn verify_glyph_face(atlases: &FontAtlasSet, texture: AssetId<Image>, regular_id
 
 fn assert_ink_visible(app: &mut App, scale: f32) {
     settle(app);
-    let fields = words(app);
-    assert_eq!(fields.len(), 2);
+    assert_values_visible(
+        app,
+        scale,
+        &[(Field::MinPrice, "0"), (Field::MaxLevel, "70")],
+        false,
+    );
+}
+
+fn assert_values_visible(
+    app: &mut App,
+    scale: f32,
+    values: &[(Field, &str)],
+    horizontal_clip: bool,
+) {
+    let fields: Vec<_> = app
+        .world_mut()
+        .query::<(Entity, &crate::bazaar::Words)>()
+        .iter(app.world())
+        .filter_map(|(entity, words)| {
+            values
+                .iter()
+                .find_map(|(field, value)| (*field == words.0).then_some((entity, *field, *value)))
+        })
+        .collect();
+    assert_eq!(fields.len(), values.len());
     let mut failures = Vec::new();
-    for (entity, field) in fields {
+    for (entity, field, expected) in fields {
         let world = app.world();
         let text = world.get::<Text>(entity).unwrap();
-        let expected = if field == Field::MinPrice { "0" } else { "70" };
         assert_eq!(text.0, expected);
         let font = world.get::<TextFont>(entity).unwrap();
         let (regular_id, face) = verified_face(world, font);
         let layout = world.get::<TextLayoutInfo>(entity).unwrap();
         assert_eq!(layout.glyphs.len(), expected.chars().count());
+        if expected.is_empty() {
+            continue;
+        }
         assert_eq!(layout.scale_factor.to_bits(), scale.to_bits());
         let node = world.get::<ComputedNode>(entity).unwrap();
         // Match Bevy's UI text extraction: glyph positions are already physical
@@ -290,7 +317,9 @@ fn assert_ink_visible(app: &mut App, scale: f32) {
                 "field={field:?} value={expected} face={face} size={:?} scale={scale} ink={bounds:?} clip={clip:?}",
                 font.font_size
             );
-            if !(bounds.min.cmpge(clip.min).all() && bounds.max.cmple(clip.max).all()) {
+            let vertical = bounds.min.y >= clip.min.y && bounds.max.y <= clip.max.y;
+            let horizontal = bounds.min.x >= clip.min.x && bounds.max.x <= clip.max.x;
+            if !vertical || (!horizontal_clip && !horizontal) {
                 failures.push((field, bounds, clip));
             }
         }
@@ -307,7 +336,10 @@ fn custom(height: f32, scale: f32, installed: bool) -> (App, mpsc::Receiver<Clie
         r#"<XML>
 <Editbox item="Min"><ScreenID>BZR_MinPriceInput</ScreenID><Location><X>10</X><Y>20</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
 <Editbox item="Max"><ScreenID>BZR_MaxLevelInput</ScreenID><Location><X>90</X><Y>20</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
-<Screen item="BazaarSearchWnd"><Size><CX>200</CX><CY>150</CY></Size><Pieces>Min</Pieces><Pieces>Max</Pieces></Screen></XML>"#
+<Editbox item="MaxPrice"><ScreenID>BZR_MaxPriceInput</ScreenID><Location><X>10</X><Y>70</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
+<Editbox item="MinLevel"><ScreenID>BZR_MinLevelInput</ScreenID><Location><X>90</X><Y>70</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
+<Editbox item="Name"><ScreenID>BZR_ItemNameInput</ScreenID><Location><X>10</X><Y>120</Y></Location><Size><CX>180</CX><CY>20</CY></Size></Editbox>
+<Screen item="BazaarSearchWnd"><Size><CX>200</CX><CY>150</CY></Size><Pieces>Min</Pieces><Pieces>Max</Pieces><Pieces>MaxPrice</Pieces><Pieces>MinLevel</Pieces><Pieces>Name</Pieces></Screen></XML>"#
     );
     let mut screen = Library::parse("<XML/>", "<XML/>")
         .unwrap()
@@ -383,6 +415,7 @@ fn installed(skin: &str, scale: f32) {
     });
     assert_ink_visible(&mut app, scale);
     assert!(received.try_recv().is_err());
+    edits::exercise(&mut app, &received, scale);
 }
 
 #[test]
