@@ -323,7 +323,7 @@ fn incompatible_descriptor(descriptor: &mut Vec<u8>, reason: &str) {
     let instance = 28 + strings + 8 + 36;
     match reason {
         "null-placement" => {
-            descriptor[instance..instance + 4].copy_from_slice(&u32::MAX.to_le_bytes())
+            descriptor[instance..instance + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         }
         "overflow-origin" => {
             descriptor[instance + 8..instance + 12].copy_from_slice(&f32::MAX.to_le_bytes());
