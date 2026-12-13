@@ -20,6 +20,7 @@ pub(super) fn prepare(app: &mut App) {
         (
             crate::raid::buttons.in_set(crate::Slot::Buttons),
             crate::raid::fill.in_set(crate::Slot::Fill),
+            crate::skinned::show.in_set(crate::Stage::Present),
         ),
     );
     testing::news(
@@ -57,34 +58,39 @@ fn layout(app: &mut App) {
         camera::{ComputedCameraValues, RenderTargetInfo},
         ui::{ui_layout_system, ui_surface::UiSurface, update::propagate_ui_target_cameras},
     };
-    app.add_plugins(TaskPoolPlugin::default())
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
-            PostUpdate,
-        ))
-        .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
-            PostUpdate,
-        ))
-        .init_resource::<UiSurface>()
-        .init_resource::<bevy::text::TextPipeline>()
-        .init_resource::<bevy::text::FontCx>()
-        .init_resource::<bevy::text::ScaleCx>()
-        .insert_resource(UiScale(1.0))
-        .add_systems(
-            PostUpdate,
-            (propagate_ui_target_cameras, ui_layout_system).chain(),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiTargetCamera>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        )
-        .configure_sets(
-            PostUpdate,
-            PropagateSet::<ComputedUiRenderTargetInfo>::default()
-                .after(propagate_ui_target_cameras)
-                .before(ui_layout_system),
-        );
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        bevy::camera::visibility::VisibilityPlugin,
+    ))
+    .init_resource::<Assets<Mesh>>()
+    .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+    .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+        PostUpdate,
+    ))
+    .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+        PostUpdate,
+    ))
+    .init_resource::<UiSurface>()
+    .init_resource::<bevy::text::TextPipeline>()
+    .init_resource::<bevy::text::FontCx>()
+    .init_resource::<bevy::text::ScaleCx>()
+    .insert_resource(UiScale(1.0))
+    .add_systems(
+        PostUpdate,
+        (propagate_ui_target_cameras, ui_layout_system).chain(),
+    )
+    .configure_sets(
+        PostUpdate,
+        PropagateSet::<ComputedUiTargetCamera>::default()
+            .after(propagate_ui_target_cameras)
+            .before(ui_layout_system),
+    )
+    .configure_sets(
+        PostUpdate,
+        PropagateSet::<ComputedUiRenderTargetInfo>::default()
+            .after(propagate_ui_target_cameras)
+            .before(ui_layout_system),
+    );
     app.world_mut().spawn((
         Camera2d,
         Camera {

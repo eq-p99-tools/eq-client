@@ -50,6 +50,7 @@ fn setup() -> (App, mpsc::Receiver<ClientCommand>) {
     (app, receiver)
 }
 
+#[track_caller]
 fn state(app: &mut App, id: &str, enabled: bool, shown: bool) {
     let entity = named(app, WindowId::Raid, id);
     assert_eq!(
@@ -146,7 +147,9 @@ fn raid_member_motd_update_hides_whole_button_and_rechecks_role_on_release() {
     drawing::surfaces(&mut app, Some(details::MotdSurface::Viewer));
     assert!(receiver.try_recv().is_err());
     drawing::leader(&mut app, "Example");
-    state(&mut app, "UpdateMOTDButton", false, true);
+    // Existing draft storage survives a leadership-only update. Availability is
+    // restored, but the earlier release was still rejected while not leader.
+    state(&mut app, "UpdateMOTDButton", true, true);
     assert_eq!(draft(&mut app, 1, None), Ok(()));
     click(&mut app, update);
     assert!(
@@ -260,6 +263,16 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
         window,
         focused: true,
     });
+    let lock = named(&mut app, WindowId::Raid, "RAID_LockButton");
+    assert!(app.world().get::<InheritedVisibility>(lock).unwrap().get());
+    assert!(
+        app.world()
+            .get::<ComputedNode>(lock)
+            .unwrap()
+            .size()
+            .min_element()
+            > 0.0
+    );
     app.insert_resource(Script::from_program(
         Program::parse(r#"click("raid", "lock")"#, Path::new(".")).unwrap(),
     ));
@@ -271,7 +284,9 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
     }
     assert_eq!(
         app.world().resource::<RunStatus>().phase(),
-        Phase::Completed
+        Phase::Completed,
+        "{:?}",
+        app.world().resource::<RunStatus>()
     );
     assert!(receiver.try_recv().is_err());
     assert!(
@@ -283,4 +298,25 @@ fn raid_member_scripted_lock_release_cannot_queue_a_leader_command() {
             .locked
     );
     state(&mut app, "RAID_LockButton", false, true);
+}
+
+#[test]
+fn raid_member_disabled_press_cannot_become_a_leader_click_after_promotion() {
+    let (mut app, receiver) = setup();
+    drawing::leader(&mut app, "Friend");
+    let lock = named(&mut app, WindowId::Raid, "RAID_LockButton");
+    state(&mut app, "RAID_LockButton", false, true);
+    crate::clicks::testing::press(&mut app, Some(lock));
+    drawing::leader(&mut app, "Example");
+    state(&mut app, "RAID_LockButton", true, true);
+    crate::clicks::testing::release(&mut app, Some(lock));
+    assert!(
+        receiver.try_recv().is_err(),
+        "the disabled press must not arm a later command"
+    );
+    click(&mut app, lock);
+    assert!(
+        matches!(receiver.try_recv(), Ok(ClientCommand::Raid(s)) if s.command == RaidCommand::Lock { locked: true })
+    );
+    assert!(receiver.try_recv().is_err());
 }
