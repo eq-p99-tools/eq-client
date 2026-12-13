@@ -590,7 +590,10 @@ mod tests {
 
     fn surface_zone() -> ZoneAsset {
         let dir = install(&[
-            ("example.zon", &descriptor(&["surface.ter"])),
+            (
+                "example.zon",
+                &descriptor_with_placements(1, &["surface.ter"], &[]),
+            ),
             ("surface.ter", &surfaces(*b"EQGT")),
         ]);
         load_eqg_zone(dir.path(), "example").unwrap()
