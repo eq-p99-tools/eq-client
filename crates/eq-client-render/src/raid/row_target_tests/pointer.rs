@@ -89,8 +89,7 @@ fn window(app: &mut App) -> Entity {
         .unwrap()
 }
 
-fn fixture(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
-    let (mut app, row, receiver) = super::unstarted(list);
+fn cpu_ui(app: &mut App) {
     app.add_plugins((
         bevy::app::TaskPoolPlugin::default(),
         bevy::asset::AssetPlugin::default(),
@@ -128,10 +127,16 @@ fn fixture(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
     .add_systems(
         Update,
         (
+            crate::script::pointer::turn.before(crate::target::input),
             capture.after(crate::target::input).before(buttons),
             crate::script::observe.after(buttons),
         ),
     );
+}
+
+fn fixture(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
+    let (mut app, row, receiver) = super::unstarted(list);
+    cpu_ui(&mut app);
     let primary = window(&mut app);
     app.world_mut()
         .get_mut::<Window>(primary)

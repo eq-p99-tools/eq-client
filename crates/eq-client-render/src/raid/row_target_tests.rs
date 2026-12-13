@@ -9,6 +9,10 @@ use std::sync::mpsc;
 
 fn unstarted(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
     let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .installed_client = eq_client_assets::ui::InstalledClient::Titanium;
     let mut online = OnlineState::new(true);
     testing::admit(&mut online, 1, testing::player(7));
     testing::news(
@@ -147,21 +151,22 @@ fn raid_row_pending_request_rejects_changed_roster_or_recycled_actor() {
     for replace_actor in [false, true] {
         let (mut app, row, receiver) = fixture(RaidList::Grouped);
         press(&mut app, Some(row));
-        let mut online = app.world_mut().resource_mut::<OnlineState>();
-        if replace_actor {
-            let incarnation = online.world().spawn(8).unwrap().incarnation;
-            let actor = online.world().spawn(8).unwrap().state.clone();
-            testing::spawn_entry(&mut online, 8, actor);
-            assert_ne!(online.world().spawn(8).unwrap().incarnation, incarnation);
-        } else {
-            testing::news(
-                &mut online,
-                [WorldEvent::Raid(RaidUpdate::Removed {
-                    member: "Friend".into(),
-                })],
-            );
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            if replace_actor {
+                let incarnation = online.world().spawn(8).unwrap().incarnation;
+                let actor = online.world().spawn(8).unwrap().state.clone();
+                testing::spawn_entry(&mut online, 8, actor);
+                assert_ne!(online.world().spawn(8).unwrap().incarnation, incarnation);
+            } else {
+                testing::news(
+                    &mut online,
+                    [WorldEvent::Raid(RaidUpdate::Removed {
+                        member: "Friend".into(),
+                    })],
+                );
+            }
         }
-        drop(online);
         release(&mut app, Some(row));
         assert!(receiver.try_recv().is_err());
         assert_eq!(
@@ -308,6 +313,7 @@ fn raid_row_stun_before_dispatch_discards_without_later_replay() {
             },
         })],
     );
+    assert!(app.world().resource::<OnlineState>().world().is_stunned());
     release(&mut app, Some(row));
     assert!(receiver.try_recv().is_err());
     testing::news(
