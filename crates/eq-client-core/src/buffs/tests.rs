@@ -606,7 +606,7 @@ fn a_real_slot_fade_corrects_type_mismatch_while_unknown_slot_keeps_native_match
     // Against a type-2 record, or one whose type is unknown, it goes.
     state.apply(titanium(Applies::FadeBySpell, 1, 51, None), now());
     state.apply(titanium(Applies::FadeBySpell, 2, 52, None), now());
-    assert!(spells(&state).is_empty());
+    assert_eq!(spells(&state), [] as [u32; 0]);
     assert_eq!(state.slot_mismatches(), 1);
     // A received type-4 record stays for a type-2 fade too.
     let mut inverse = buff(60);
