@@ -448,19 +448,44 @@ mod tests {
 
     /// A version 1 descriptor naming `models` and placing model 1 once.
     fn descriptor(models: &[&str]) -> Vec<u8> {
+        descriptor_with_placements(
+            1,
+            models,
+            &[
+                (1, [1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 2.0]),
+                (u32::MAX, [0.0; 7]),
+            ],
+        )
+    }
+
+    fn descriptor_with_placements(
+        version: u32,
+        models: &[&str],
+        placements: &[(u32, [f32; 7])],
+    ) -> Vec<u8> {
         let mut names: Vec<&str> = models.to_vec();
         names.push("Tree01");
         let (table, at) = strings(&names);
         let mut bytes = b"EQGZ".to_vec();
-        words(&mut bytes, &[1, u32::try_from(table.len()).unwrap()]);
-        words(&mut bytes, &[u32::try_from(models.len()).unwrap(), 2, 0, 0]);
+        words(&mut bytes, &[version, u32::try_from(table.len()).unwrap()]);
+        words(
+            &mut bytes,
+            &[
+                u32::try_from(models.len()).unwrap(),
+                u32::try_from(placements.len()).unwrap(),
+                0,
+                0,
+            ],
+        );
         bytes.extend(&table);
         words(&mut bytes, &at[..models.len()]);
-        words(&mut bytes, &[1, at[models.len()]]);
-        floats(&mut bytes, &[1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 2.0]);
-        // A placement of no model.
-        words(&mut bytes, &[u32::MAX, at[models.len()]]);
-        floats(&mut bytes, &[0.0; 7]);
+        for (model, transform) in placements {
+            words(&mut bytes, &[*model, at[models.len()]]);
+            floats(&mut bytes, transform);
+            if version == 2 {
+                words(&mut bytes, &[0]);
+            }
+        }
         bytes
     }
 
@@ -628,6 +653,93 @@ mod tests {
             rig_geometry(&mesh, &mut archive, &mut Vec::new(), &mut HashMap::new()).unwrap();
         assert_eq!(geometry[0].1[..3], [0, 2, 1]);
         assert_eq!(geometry[0].0.positions[..3], expected);
+    }
+
+    fn placed_model(version: u32, angles: [f32; 3]) -> ZoneAsset {
+        let [heading, pitch, roll] = angles;
+        let dir = install(&[
+            (
+                "example.zon",
+                &descriptor_with_placements(
+                    version,
+                    &["surface.mod"],
+                    &[(0, [7.0, 11.0, 13.0, heading, pitch, roll, 2.0])],
+                ),
+            ),
+            ("surface.mod", &surfaces(*b"EQGM")),
+        ]);
+        load_eqg_zone(dir.path(), "example").unwrap()
+    }
+
+    fn placed_first_point(zone: &ZoneAsset) -> Vec3 {
+        let object = &zone.objects[0];
+        let point = Vec3::from_array(zone.models[object.model].primitives[0].positions[0]);
+        Quat::from_array(object.rotation) * (point * Vec3::from_array(object.scale))
+            + Vec3::from_array(object.translation)
+    }
+
+    #[test]
+    fn eqgz1_placed_heading_turns_about_graphics_up_before_translation() {
+        let zone = placed_model(1, [std::f32::consts::FRAC_PI_2, 0.0, 0.0]);
+        // Graphics (11,-9,3) -> (9,11,3), scaled2 and translated(7,11,13).
+        assert!((placed_first_point(&zone) - Vec3::new(25.0, 19.0, -33.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn eqgz1_placed_three_angle_rotation_keeps_component_order_and_uniform_scale() {
+        let angles = [0.3_f32, -0.5, 1.1];
+        let zone = placed_model(1, angles);
+        let [a, b, c] = angles;
+        let (sa, ca) = a.sin_cos();
+        let (sb, cb) = b.sin_cos();
+        let (sc, cc) = c.sin_cos();
+        let [x, y, z] = [11.0, -9.0, 3.0];
+        // Direct matrix coefficients, independent of the quaternion constructor.
+        let rotated = Vec3::new(
+            cb * ca * x + (sc * sb * ca - cc * sa) * y + (cc * sb * ca + sc * sa) * z,
+            cb * sa * x + (sc * sb * sa + cc * ca) * y + (cc * sb * sa - sc * ca) * z,
+            -sb * x + sc * cb * y + cc * cb * z,
+        );
+        let world = rotated * 2.0 + Vec3::new(7.0, 11.0, 13.0);
+        let expected = Vec3::new(world.x, world.z, -world.y);
+        assert!((placed_first_point(&zone) - expected).length() < 1e-5);
+        assert_eq!(zone.objects[0].scale, [2.0; 3]);
+    }
+
+    #[test]
+    fn eqgz2_unread_placement_rotation_keeps_the_existing_policy() {
+        let zone = placed_model(2, [0.3, -0.5, 1.1]);
+        let existing =
+            eq_client_axes::wld_rotation(Quat::from_euler(EulerRot::XYZ, 0.3, -0.5, 1.1));
+        assert!(Quat::from_array(zone.objects[0].rotation).abs_diff_eq(existing, 1e-6));
+    }
+
+    #[test]
+    fn eqgz1_root_and_missing_definition_slots_never_become_placed_models() {
+        let dir = install(&[
+            (
+                "example.zon",
+                &descriptor_with_placements(
+                    1,
+                    &["root.ter", "missing.mod", "surface.mod"],
+                    &[
+                        (0, [50.0, -70.0, 90.0, 0.3, -0.5, 1.1, 3.0]),
+                        (1, [50.0, -70.0, 90.0, 0.3, -0.5, 1.1, 3.0]),
+                        (2, [7.0, 11.0, 13.0, 0.0, 0.0, 0.0, 2.0]),
+                    ],
+                ),
+            ),
+            ("root.ter", &surfaces(*b"EQGT")),
+            ("surface.mod", &surfaces(*b"EQGM")),
+        ]);
+        let zone = load_eqg_zone(dir.path(), "example").unwrap();
+        assert_eq!(zone.models.len(), 1);
+        assert_eq!(zone.objects.len(), 1);
+        assert_eq!(zone.objects[0].model, 0);
+        assert_eq!(zone.objects[0].translation, [7.0, 13.0, -11.0]);
+        assert_eq!(zone.objects_unplaced, 2);
+        assert_eq!(zone.collision[0][0], [11.0, 3.0, 9.0]);
+        assert_eq!(zone.primitives[0].positions[0], [11.0, 3.0, 9.0]);
     }
 
     #[test]
