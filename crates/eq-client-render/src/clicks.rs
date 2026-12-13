@@ -103,6 +103,7 @@ type Control<'a, T> = (
     &'a T,
     Has<crate::hud::hotbar::Pickable>,
     Has<OnPress>,
+    Option<&'a crate::raid::controls::Control>,
 );
 
 /// The controls of one kind clicked this frame: one a hold picks up from as
@@ -120,7 +121,10 @@ impl<T: Component> Clicks<'_, '_, T> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
         self.controls
             .iter()
-            .filter(move |(control, interaction, _, pickable, on_press)| {
+            .filter(move |(control, interaction, _, pickable, on_press, raid)| {
+                if raid.is_some_and(|control| !control.enabled()) {
+                    return false;
+                }
                 let pressed = || interaction.is_changed() && **interaction == Interaction::Pressed;
                 let let_go = || {
                     self.button

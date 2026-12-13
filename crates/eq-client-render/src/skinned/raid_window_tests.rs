@@ -99,6 +99,7 @@ fn fixture_xml(
 }
 
 mod drawing;
+mod member_controls;
 
 fn named(app: &mut App, owner: WindowId, name: &str) -> Entity {
     app.world_mut()
