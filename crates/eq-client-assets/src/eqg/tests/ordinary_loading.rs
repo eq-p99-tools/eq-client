@@ -293,6 +293,62 @@ fn ordinary_bazaar_actor_catalog_never_invents_a_static_placement() {
     }
 }
 
+fn incompatible_model(model: &mut Vec<u8>, reason: &str) {
+    match reason {
+        "skeletal" => model[24..28].copy_from_slice(&1_u32.to_le_bytes()),
+        "version" => model[4..8].copy_from_slice(&3_u32.to_le_bytes()),
+        "flags" => {
+            let at = model.len() - 4;
+            model[at..].copy_from_slice(&4_u32.to_le_bytes());
+        }
+        "suffix" => model.push(1),
+        "nonfinite" | "overflow-face" => {
+            let value = if reason == "nonfinite" {
+                f32::NAN
+            } else {
+                f32::MAX
+            };
+            let strings =
+                usize::try_from(u32::from_le_bytes(model[8..12].try_into().unwrap())).unwrap();
+            let at = 28 + strings + 28 + 16;
+            model[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        _ => {}
+    }
+}
+
+fn incompatible_descriptor(descriptor: &mut Vec<u8>, reason: &str) {
+    let strings =
+        usize::try_from(u32::from_le_bytes(descriptor[8..12].try_into().unwrap())).unwrap();
+    let instance = 28 + strings + 8 + 36;
+    match reason {
+        "null-placement" => {
+            descriptor[instance..instance + 4].copy_from_slice(&u32::MAX.to_le_bytes())
+        }
+        "overflow-origin" => {
+            descriptor[instance + 8..instance + 12].copy_from_slice(&f32::MAX.to_le_bytes());
+        }
+        "zero-scale" | "overflow-scale" => {
+            let scale = if reason == "zero-scale" {
+                0.0_f32
+            } else {
+                f32::MAX
+            };
+            descriptor[instance + 32..instance + 36].copy_from_slice(&scale.to_le_bytes());
+        }
+        "region" => {
+            let at = descriptor
+                .windows(6)
+                .position(|bytes| bytes == b"ATP_01")
+                .unwrap();
+            descriptor[at..at + 3].copy_from_slice(b"UNK");
+        }
+        "descriptor-suffix" => descriptor.push(1),
+        "descriptor-version" => descriptor[4..8].copy_from_slice(&2_u32.to_le_bytes()),
+        _ => {}
+    }
+}
+
 #[test]
 fn ordinary_bazaar_refuses_unread_geometry_in_every_consumer() {
     for reason in [
@@ -301,46 +357,24 @@ fn ordinary_bazaar_refuses_unread_geometry_in_every_consumer() {
         "flags",
         "suffix",
         "nonfinite",
+        "overflow-face",
         "actor-list",
         "null-placement",
+        "zero-scale",
+        "overflow-scale",
+        "overflow-origin",
         "region",
         "descriptor-suffix",
+        "descriptor-version",
+        "actor-alias",
+        "malformed-extra",
     ] {
         let dir = ordinary_install(&texture(), true);
         let mut descriptor = ordinary_descriptor();
         let terrain = mesh(*b"EQGT");
         let mut model = mesh(*b"EQGM");
-        match reason {
-            "skeletal" => model[24..28].copy_from_slice(&1_u32.to_le_bytes()),
-            "version" => model[4..8].copy_from_slice(&3_u32.to_le_bytes()),
-            "flags" => {
-                let at = model.len() - 4;
-                model[at..].copy_from_slice(&4_u32.to_le_bytes());
-            }
-            "suffix" => model.push(1),
-            "nonfinite" => {
-                let bytes = f32::NAN.to_le_bytes();
-                // The mesh fixture's first vertex follows its material records.
-                let table = u32::from_le_bytes(model[8..12].try_into().unwrap()) as usize;
-                let at = 28 + table + 28 + 16;
-                model[at..at + 4].copy_from_slice(&bytes);
-            }
-            "null-placement" => {
-                let strings = u32::from_le_bytes(descriptor[8..12].try_into().unwrap()) as usize;
-                let at = 28 + strings + 8 + 36;
-                descriptor[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-            }
-            "region" => {
-                let offset = descriptor
-                    .windows(6)
-                    .position(|bytes| bytes == b"ATP_01")
-                    .unwrap();
-                descriptor[offset..offset + 3].copy_from_slice(b"UNK");
-            }
-            "descriptor-suffix" => descriptor.push(1),
-            "actor-list" => {}
-            _ => unreachable!(),
-        }
+        incompatible_model(&mut model, reason);
+        incompatible_descriptor(&mut descriptor, reason);
         let png = texture();
         let mut files = vec![
             ("bazaar.zon", descriptor.as_slice()),
@@ -348,8 +382,11 @@ fn ordinary_bazaar_refuses_unread_geometry_in_every_consumer() {
             ("bench.mod", model.as_slice()),
             ("wall.dds", png.as_slice()),
         ];
-        if reason == "actor-list" {
-            files.push(("bench.lod", b"EQLOD\n"));
+        match reason {
+            "actor-list" => files.push(("bench.lod", b"EQLOD\n")),
+            "actor-alias" => files.push(("bench_ACTORDEF.mod", model.as_slice())),
+            "malformed-extra" => files.push(("onlydoor.mod", b"not a mesh")),
+            _ => {}
         }
         overwrite_bazaar(dir.path(), &files);
         classic_archive(dir.path(), "bazaar");
