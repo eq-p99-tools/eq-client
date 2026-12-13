@@ -53,7 +53,7 @@ const DEFAULTS: &str = "[GroupWindow]\nXPos1920x1200=1700\nYPos1920x1200=69\n";
 
 fn app(directory: &std::path::Path, skin: &str, screen: UVec2) -> (App, [Entity; 3]) {
     let mut app = crate::testing::app();
-    app.init_resource::<DragState>();
+    app.init_resource::<DragState>().init_resource::<UiScale>();
     app.world_mut()
         .resource_mut::<crate::ViewerSettings>()
         .0
