@@ -1,7 +1,16 @@
 //! Refuse unread geometry instead of returning a partial ordinary world.
 use std::collections::BTreeSet;
+use std::fs::File;
 
-use super::*;
+use glam::{Quat, Vec3};
+use libeq::pfs::PfsReader;
+use libeq_eqg::{
+    mesh::{Mesh, MeshKind},
+    zone,
+};
+
+use super::super::{render, unreadable};
+use crate::{LoadError, ZoneObject};
 
 pub(super) fn files(archive: &mut PfsReader<File>, zone: &str) -> Result<Vec<String>, LoadError> {
     let mut names = BTreeSet::new();

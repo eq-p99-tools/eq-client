@@ -1,10 +1,19 @@
 //! Bounded ordinary Bazaar geometry and regions; no skeletal or external actors.
 mod validate;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::path::Path;
 
-use super::*;
-use crate::Textures;
+use glam::Vec3;
+use libeq::pfs::PfsReader;
+use libeq_eqg::{mesh::MeshKind, zone};
+
+use super::{Failure, Staged, lights, mesh, placement_rotation, regions, render, unreadable};
+use crate::{
+    LoadError, ObjectMaterial, TerrainMaterial, Textures, ZoneAsset, ZoneModel, ZoneObject,
+    ZoneTexture,
+};
 
 #[derive(Clone, Copy)]
 enum Definition {
@@ -65,9 +74,9 @@ pub(super) fn read(directory: &Path, name: &str, mode: Textures) -> Result<ZoneA
     // invented static placements. Preserve descriptor order before this sorted
     // catalog so its model ordinal mapping cannot be shifted by extra files.
     for file in files {
-        if file.ends_with(".mod") && !read.definitions.contains_key(&file) {
+        if has_extension(&file, "mod") && !read.definitions.contains_key(&file) {
             read.definition(&file)?;
-        } else if file.ends_with(".ter") && !read.definitions.contains_key(&file) {
+        } else if has_extension(&file, "ter") && !read.definitions.contains_key(&file) {
             return Err(unreadable(
                 name,
                 &"unreferenced terrain root is unsupported",
@@ -164,7 +173,7 @@ impl<'a> Read<'a> {
         })?;
         let definition = match mesh.kind {
             MeshKind::Terrain => {
-                if !file.ends_with(".ter") {
+                if !has_extension(file, "ter") {
                     return Err(unreadable(
                         self.name,
                         &"terrain definition has a non-terrain name",
@@ -213,4 +222,9 @@ impl<'a> Read<'a> {
         self.definitions.insert(file.to_owned(), definition);
         Ok(definition)
     }
+}
+
+fn has_extension(file: &str, extension: &str) -> bool {
+    file.rsplit_once('.')
+        .is_some_and(|(_, actual)| actual.eq_ignore_ascii_case(extension))
 }
