@@ -1,9 +1,9 @@
-use super::{floor, moved, Bench, PLAYER};
+use super::{Bench, PLAYER, floor, moved};
 use crate::AirborneController;
 use eq_client_core::{
-    movement::{keys::Act, CollisionWorld},
-    outfit::FlyMode,
     WorldEvent,
+    movement::{CollisionWorld, keys::Act},
+    outfit::FlyMode,
 };
 use eq_network_game::appearance::AppearanceChange;
 use glam::Vec3;
