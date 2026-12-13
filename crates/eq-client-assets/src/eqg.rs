@@ -9,8 +9,11 @@
 //! EQGT root face orientation and EQGZ1 placed-model rotation follow the
 //! original terrain and actor paths. Other choices remain inferred (6.498),
 //! including model winding, EQGZ2 rotations, filename fallbacks and materials.
-//! Regions and lights are not decoded here; the empty output collections
-//! describe this reader's incomplete support, not the archive's contents.
+//! EQGZ1 ATP boundary volumes are decoded; other region tags are rejected.
+//! Lights remain omitted. This explicit reader is still incomplete and does
+//! not change ordinary zone-format admission.
+
+mod regions;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -87,7 +90,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let mut textures = Vec::new();
     let mut texture_indices = HashMap::new();
     let mut asset = ZoneAsset {
-        regions: crate::regions::ZoneRegions::default(),
+        regions: regions::from_descriptor(&descriptor, short_name)?,
         short_name: short_name.to_owned(),
         primitives: Vec::new(),
         terrain_materials: Vec::new(),
@@ -1039,5 +1042,30 @@ mod tests {
                 Some(ZoneLine::Reference(40))
             );
         }
+    }
+    #[test]
+    fn eqgz1_regions_apply_negated_pitch_and_third_axis_roll() {
+        use crate::regions::ZoneLine;
+        let pitched = region_zone(
+            1,
+            &[("ATP_01_pitch", [0., 0., 0., 64.9, 64.1, 0., 8., 0.5, 0.5])],
+        )
+        .unwrap();
+        // A long local X points equally along graphics X/Y and toward +Z.
+        assert_eq!(
+            region_at_graphics(&pitched, [3.5, 3.5, 4.9]),
+            Some(ZoneLine::Reference(10))
+        );
+        assert_eq!(region_at_graphics(&pitched, [3.5, 3.5, -4.9]), None);
+        let rolled = region_zone(
+            1,
+            &[("ATP_02_roll", [0., 0., 0., 0., 0., 64.9, 0.5, 8., 0.5])],
+        )
+        .unwrap();
+        assert_eq!(
+            region_at_graphics(&rolled, [0., 4.9, 4.9]),
+            Some(ZoneLine::Reference(20))
+        );
+        assert_eq!(region_at_graphics(&rolled, [0., 4.9, -4.9]), None);
     }
 }
