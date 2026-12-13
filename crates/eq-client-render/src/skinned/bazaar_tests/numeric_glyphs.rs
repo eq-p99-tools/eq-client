@@ -1,0 +1,308 @@
+//! Test-only ink witnesses: real theme font shaping and final UI clipping.
+use super::*;
+use bevy::{
+    app::{HierarchyPropagatePlugin, PropagateSet, TaskPoolPlugin},
+    asset::AssetPlugin,
+    camera::{ComputedCameraValues, RenderTargetInfo},
+    image::ImagePlugin,
+    math::Affine2,
+    render::render_resource::TextureFormat,
+    text::{TextLayoutInfo, TextPlugin},
+    ui::{
+        CalculatedClip, ui_layout_system,
+        ui_surface::UiSurface,
+        update::{propagate_ui_target_cameras, update_clipping_system},
+        widget::{TextScroll, measure_text_system, text_system},
+    },
+};
+
+fn shaping(app: &mut App, scale: f32) {
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin::default(),
+        ImagePlugin::default(),
+        TextPlugin,
+        bevy::camera::visibility::VisibilityPlugin,
+    ))
+    .init_resource::<Assets<Mesh>>()
+    .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+    .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
+        PostUpdate,
+    ))
+    .add_plugins(HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(
+        PostUpdate,
+    ))
+    .init_resource::<UiSurface>()
+    .insert_resource(UiScale(scale))
+    .add_systems(
+        PostUpdate,
+        (
+            propagate_ui_target_cameras,
+            reflow::update,
+            measure_text_system,
+            ui_layout_system,
+            text_system,
+            pixel_edges::snap,
+            update_clipping_system,
+        )
+            .chain()
+            .after(bevy::text::load_font_assets_into_font_collection)
+            .after(bevy::text::detect_text_needs_rerender),
+    )
+    .configure_sets(
+        PostUpdate,
+        PropagateSet::<ComputedUiTargetCamera>::default()
+            .after(propagate_ui_target_cameras)
+            .before(measure_text_system),
+    )
+    .configure_sets(
+        PostUpdate,
+        PropagateSet::<ComputedUiRenderTargetInfo>::default()
+            .after(propagate_ui_target_cameras)
+            .before(measure_text_system),
+    );
+    app.world_mut().spawn((
+        Camera2d,
+        Camera {
+            computed: ComputedCameraValues {
+                target_info: Some(RenderTargetInfo {
+                    physical_size: UVec2::new(1024, 768),
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            ..default()
+        },
+    ));
+}
+
+fn words(app: &mut App) -> Vec<(Entity, Field)> {
+    app.world_mut()
+        .query::<(Entity, &crate::bazaar::Words)>()
+        .iter(app.world())
+        .filter_map(|(entity, words)| {
+            matches!(words.0, Field::MinPrice | Field::MaxLevel).then_some((entity, words.0))
+        })
+        .collect()
+}
+
+fn settle(app: &mut App) {
+    // Bounded font/asset setup, not a retry of a failed visibility assertion.
+    for _ in 0..8 {
+        app.update();
+        let fields = words(app);
+        if fields.len() == 2
+            && fields.iter().all(|(entity, _)| {
+                app.world()
+                    .get::<TextLayoutInfo>(*entity)
+                    .is_some_and(|layout| !layout.glyphs.is_empty())
+            })
+        {
+            return;
+        }
+    }
+    panic!("The production theme font did not produce numeric glyphs");
+}
+
+/// Read nonzero atlas alpha, excluding padding, rather than equating a glyph's
+/// texture quad or the Text node's size with its actual visible ink.
+fn ink(image: &Image, rect: Rect) -> Rect {
+    assert_eq!(
+        image.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb
+    );
+    let width = image.texture_descriptor.size.width;
+    let data = image.data.as_ref().expect("CPU glyph atlas pixels");
+    let start = rect.min.as_uvec2();
+    let end = rect.max.as_uvec2();
+    assert!(
+        end.cmple(UVec2::new(width, image.texture_descriptor.size.height))
+            .all()
+    );
+    let mut min = UVec2::splat(u32::MAX);
+    let mut max = UVec2::ZERO;
+    for y in start.y..end.y {
+        for x in start.x..end.x {
+            let pixel = (u64::from(y) * u64::from(width) + u64::from(x)) * 4 + 3;
+            if data[usize::try_from(pixel).unwrap()] != 0 {
+                min = min.min(UVec2::new(x, y));
+                max = max.max(UVec2::new(x + 1, y + 1));
+            }
+        }
+    }
+    assert_ne!(min, UVec2::splat(u32::MAX), "Numeric glyph has no ink");
+    Rect::from_corners(min.as_vec2() - rect.min, max.as_vec2() - rect.min)
+}
+
+fn glyph_rect(transform: Affine2, local: Rect) -> Rect {
+    let corners = [
+        local.min,
+        Vec2::new(local.max.x, local.min.y),
+        local.max,
+        Vec2::new(local.min.x, local.max.y),
+    ]
+    .map(|p| transform.transform_point2(p));
+    Rect::from_corners(
+        corners
+            .into_iter()
+            .fold(Vec2::splat(f32::INFINITY), Vec2::min),
+        corners
+            .into_iter()
+            .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max),
+    )
+}
+
+fn assert_ink_visible(app: &mut App, scale: f32) {
+    settle(app);
+    let fields = words(app);
+    assert_eq!(fields.len(), 2);
+    let mut failures = Vec::new();
+    for (entity, field) in fields {
+        let world = app.world();
+        let text = world.get::<Text>(entity).unwrap();
+        let expected = if field == Field::MinPrice { "0" } else { "70" };
+        assert_eq!(text.0, expected);
+        let font = world.get::<TextFont>(entity).unwrap();
+        let theme = crate::theme::font(crate::theme::Size::Body);
+        assert_eq!(font.font, theme.font);
+        assert_eq!(font.font_size, theme.font_size);
+        let layout = world.get::<TextLayoutInfo>(entity).unwrap();
+        assert_eq!(layout.glyphs.len(), expected.chars().count());
+        assert_eq!(layout.scale_factor.to_bits(), scale.to_bits());
+        let node = world.get::<ComputedNode>(entity).unwrap();
+        // Match Bevy's UI text extraction: glyph positions are already physical
+        // pixels; the content-box translation must not apply UI scale twice.
+        let global = Affine2::from(*world.get::<UiGlobalTransform>(entity).unwrap());
+        let scroll = world.get::<TextScroll>(entity);
+        let transform = global
+            * Affine2::from_translation(
+                node.content_box().min - scroll.map_or(Vec2::ZERO, |s| s.0),
+            );
+        let mut clip = world
+            .get::<CalculatedClip>(entity)
+            .expect("Final scroller clip")
+            .clip;
+        if scroll.is_some() {
+            clip = clip.intersect(Rect::from_center_size(
+                global.translation + node.content_box().center(),
+                node.content_box().size(),
+            ));
+        }
+        let images = world.resource::<Assets<Image>>();
+        for glyph in &layout.glyphs {
+            let local = ink(
+                images.get(glyph.atlas_info.texture).unwrap(),
+                glyph.atlas_info.rect,
+            );
+            let top_left = glyph.position - glyph.atlas_info.rect.size() / 2.0;
+            let bounds = glyph_rect(
+                transform,
+                Rect::from_corners(local.min + top_left, local.max + top_left),
+            );
+            eprintln!(
+                "field={field:?} value={expected} font={font:?} scale={scale} ink={bounds:?} clip={clip:?}"
+            );
+            if !(bounds.min.cmpge(clip.min).all() && bounds.max.cmple(clip.max).all()) {
+                failures.push((field, bounds, clip));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "Shaped numeric ink is clipped: {failures:?}"
+    );
+}
+
+fn custom(height: f32, scale: f32) -> App {
+    use eq_client_assets::sidl::{Border, Piece, WindowTemplate};
+    let xml = format!(
+        r#"<XML>
+<Editbox item="Min"><ScreenID>BZR_MinPriceInput</ScreenID><Location><X>10</X><Y>20</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
+<Editbox item="Max"><ScreenID>BZR_MaxLevelInput</ScreenID><Location><X>90</X><Y>20</Y></Location><Size><CX>62</CX><CY>{height}</CY></Size></Editbox>
+<Screen item="BazaarSearchWnd"><Size><CX>200</CX><CY>150</CY></Size><Pieces>Min</Pieces><Pieces>Max</Pieces></Screen></XML>"#
+    );
+    let mut screen = Library::parse("<XML/>", "<XML/>")
+        .unwrap()
+        .screen(&xml, "BazaarSearchWnd")
+        .unwrap();
+    let edge = Piece {
+        texture: "synthetic-numeric-border.tga".into(),
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 2,
+    };
+    for (_, element) in &mut screen.pieces {
+        if let Element::TextBox(text) = element {
+            text.template = Some(WindowTemplate {
+                border: Border {
+                    top: Some(edge.clone()),
+                    bottom: Some(edge.clone()),
+                    ..default()
+                },
+                ..default()
+            });
+        }
+    }
+    let directory = Path::new("synthetic-bazaar-numeric-ink");
+    let (app, received) = fixture_with_setup(directory, "custom", None, move |app| {
+        shaping(app, scale);
+        let mut screens = Screens::default();
+        let key = (directory.to_owned(), "custom".to_owned());
+        screens.libraries.insert(key.clone(), None);
+        screens
+            .screens
+            .insert((key, "BazaarSearchWnd"), Some(screen));
+        app.insert_resource(screens);
+    });
+    assert!(received.try_recv().is_err());
+    app
+}
+
+#[test]
+fn bazaar_numeric_ink_fits_healthy_custom_edits_at_both_scales() {
+    for scale in [1.0, 1.5] {
+        assert_ink_visible(&mut custom(44.0, scale), scale);
+    }
+}
+
+#[test]
+fn bazaar_numeric_twenty_pixel_edits_keep_all_ink_at_scale_one() {
+    assert_ink_visible(&mut custom(20.0, 1.0), 1.0);
+}
+
+#[test]
+fn bazaar_numeric_twenty_pixel_edits_keep_all_ink_at_scale_one_and_a_half() {
+    assert_ink_visible(&mut custom(20.0, 1.5), 1.5);
+}
+
+fn installed(skin: &str, scale: f32) {
+    let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    let (mut app, received) = fixture_with_setup(&directory, skin, None, |app| shaping(app, scale));
+    assert_ink_visible(&mut app, scale);
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine default Bazaar skin"]
+fn bazaar_numeric_installed_default_ink_at_scale_one() {
+    installed("default", 1.0);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine default Bazaar skin"]
+fn bazaar_numeric_installed_default_ink_at_scale_one_and_a_half() {
+    installed("default", 1.5);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine Velious Bazaar skin"]
+fn bazaar_numeric_installed_velious_ink_at_scale_one() {
+    installed("velious", 1.0);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine Velious Bazaar skin"]
+fn bazaar_numeric_installed_velious_ink_at_scale_one_and_a_half() {
+    installed("velious", 1.5);
+}
