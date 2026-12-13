@@ -299,6 +299,11 @@ fn run_script(app: &mut App, source: &str) {
         let start = time.startup();
         time.update_with_instant(start + std::time::Duration::from_millis(ms));
         app.update();
+        // This headless app has no InputPlugin to clear per-frame edges. A
+        // release must not retain the preceding frame's just-pressed bit.
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
     }
     assert_eq!(
         app.world().resource::<RunStatus>().phase(),
