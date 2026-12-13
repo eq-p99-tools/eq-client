@@ -218,7 +218,7 @@ fn cells(app: &mut App, list: RaidList, index: usize, words: &[&str], widths: &[
     let children = app.world().get::<Children>(row).unwrap();
     assert_eq!(children.len(), words.len());
     let mut x = None;
-    for ((child, expected), width) in children.iter().copied().zip(words).zip(widths) {
+    for ((child, expected), width) in children.iter().zip(words).zip(widths) {
         assert_eq!(app.world().get::<Text>(child).unwrap().0, *expected);
         assert_eq!(app.world().get::<Node>(child).unwrap().width, px(*width));
         let measured = app.world().get::<ComputedNode>(child).unwrap().size().x;
