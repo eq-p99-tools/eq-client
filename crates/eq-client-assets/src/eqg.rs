@@ -513,6 +513,119 @@ mod tests {
         png
     }
 
+    /// Separate horizontal, overhead and sloped faces, in graphics coordinates.
+    fn surfaces(magic: [u8; 4]) -> Vec<u8> {
+        let (table, at) = strings(&["Surface"]);
+        let mut bytes = magic.to_vec();
+        words(
+            &mut bytes,
+            &[1, u32::try_from(table.len()).unwrap(), 1, 9, 3],
+        );
+        if &magic == b"EQGM" {
+            words(&mut bytes, &[0]);
+        }
+        bytes.extend(&table);
+        words(&mut bytes, &[0, at[0], u32::MAX, 0]);
+        for (points, normal) in [
+            (
+                [[11.0, -9.0, 3.0], [17.0, -9.0, 3.0], [11.0, 1.0, 3.0]],
+                Vec3::Z,
+            ),
+            (
+                [[11.0, -9.0, 13.0], [11.0, 1.0, 13.0], [17.0, -9.0, 13.0]],
+                Vec3::NEG_Z,
+            ),
+            (
+                [[31.0, -9.0, 3.0], [37.0, -9.0, 5.0], [31.0, 1.0, 3.0]],
+                Vec3::new(-1.0, 0.0, 3.0).normalize(),
+            ),
+        ] {
+            for point in points {
+                floats(&mut bytes, &point);
+                floats(&mut bytes, &normal.to_array());
+                floats(&mut bytes, &[0.25, 0.75]);
+            }
+        }
+        for first in [0, 3, 6] {
+            words(&mut bytes, &[first, first + 1, first + 2, 0, 0]);
+        }
+        bytes
+    }
+
+    fn surface_zone() -> ZoneAsset {
+        let dir = install(&[
+            ("example.zon", &descriptor(&["surface.ter"])),
+            ("surface.ter", &surfaces(*b"EQGT")),
+        ]);
+        load_eqg_zone(dir.path(), "example").unwrap()
+    }
+
+    fn normal(points: [[f32; 3]; 3]) -> Vec3 {
+        let [a, b, c] = points.map(Vec3::from_array);
+        (b - a).cross(c - a).normalize()
+    }
+
+    #[test]
+    fn eqgt_root_floor_and_ceiling_keep_their_authored_facing() {
+        let zone = surface_zone();
+        assert_eq!(zone.collision.len(), 3);
+        assert_eq!(normal(zone.collision[0]), Vec3::Y);
+        assert_eq!(normal(zone.collision[1]), Vec3::NEG_Y);
+        let primitive = &zone.primitives[0];
+        for (indices, solid) in primitive
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(&zone.collision)
+        {
+            let drawn = indices.map(|index| primitive.positions[index as usize]);
+            assert_eq!(drawn, *solid);
+        }
+        assert!(!zone.terrain_materials[0].double_sided);
+    }
+
+    #[test]
+    fn eqgt_sloped_root_faces_its_stored_normal_after_the_graphics_basis() {
+        let zone = surface_zone();
+        let primitive = &zone.primitives[0];
+        let expected = Vec3::new(-1.0, 3.0, 0.0).normalize();
+        assert!((normal(zone.collision[2]) - expected).length() < 1e-6);
+        assert!((Vec3::from_array(primitive.normals[6]) - expected).length() < 1e-6);
+        // Positions are already in the world root; no descriptor pose belongs here.
+        assert_eq!(
+            zone.collision[0],
+            [[11.0, 3.0, 9.0], [17.0, 3.0, 9.0], [11.0, 3.0, -1.0]]
+        );
+        assert!(
+            primitive
+                .texture_coordinates
+                .iter()
+                .all(|uv| *uv == [0.25, 0.75])
+        );
+    }
+
+    #[test]
+    fn eqgm_model_and_rig_winding_keep_their_existing_order() {
+        let dir = install(&[
+            ("example.zon", &descriptor(&["surface.mod", "surface.mod"])),
+            ("surface.mod", &surfaces(*b"EQGM")),
+        ]);
+        let zone = load_eqg_zone(dir.path(), "example").unwrap();
+        let expected = [[11.0, 3.0, 9.0], [11.0, 3.0, -1.0], [17.0, 3.0, 9.0]];
+        assert_eq!(zone.models[0].collision[0], expected);
+        let mut archive =
+            PfsReader::open(File::open(dir.path().join("example.eqg")).unwrap()).unwrap();
+        let (primitives, _) = rigid_item(&mut archive, "surface").unwrap().unwrap();
+        assert_eq!(primitives[0].positions[..3], expected);
+        let bytes = surfaces(*b"EQGM");
+        let mesh = mesh::parse(&bytes).unwrap();
+        let geometry =
+            rig_geometry(&mesh, &mut archive, &mut Vec::new(), &mut HashMap::new()).unwrap();
+        assert_eq!(geometry[0].1[..3], [0, 2, 1]);
+        assert_eq!(geometry[0].0.positions[..3], expected);
+    }
+
     #[test]
     fn an_eqg_zone_reads_its_terrain_models_placements_and_textures() {
         let terrain = mesh(*b"EQGT");
