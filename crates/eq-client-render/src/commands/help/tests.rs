@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat::Source;
+use eq_client_core::chat::Source;
 
 fn text(lines: Vec<Said>) -> Vec<String> {
     lines.into_iter().map(|line| line.words.text).collect()
