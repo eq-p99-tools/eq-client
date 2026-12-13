@@ -1956,6 +1956,7 @@ fn caption(
         | Does::Answers(_)
         | Does::Acknowledges
         | Does::Contact(_)
+        | Does::Bazaar(_)
         | Does::Report(_)
         | Does::TurnsPage(_)
         | Does::Combines(_)

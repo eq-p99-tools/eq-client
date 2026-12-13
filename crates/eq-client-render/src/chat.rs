@@ -796,6 +796,8 @@ impl ChatState {
             report_echo,
             report_window,
             petition_window,
+            bazaar_open,
+            bazaar_titanium,
             safe_lock,
             // Cleared elsewhere: the link scope, the message of the day and
             // recall by `end_session`, the social inbox at every reset, and
@@ -871,6 +873,7 @@ impl ChatState {
         report_echo.clear();
         *report_window = None;
         petition_window.clear();
+        (*bazaar_open, *bazaar_titanium) = (false, false);
         // The lock is the zone entry's, and so the session's.
         *safe_lock = None;
     }

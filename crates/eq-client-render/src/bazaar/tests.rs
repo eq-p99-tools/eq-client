@@ -309,6 +309,13 @@ fn bazaar_seller_rows_keep_exact_incarnation_and_explicit_timeout_discards_parti
 #[test]
 fn bazaar_admission_and_dialect_changes_clear_queued_form_work_without_sending() {
     let (mut app, received, _) = app();
+    {
+        let mut chat = app.world_mut().resource_mut::<ChatState>();
+        chat.bazaar_open = true;
+        chat.bazaar_titanium = true;
+        chat.forget_admission();
+        assert!(!chat.bazaar_open && !chat.bazaar_titanium);
+    }
     let _ = query(&mut app);
     {
         let mut form = app.world_mut().resource_mut::<Form>();
