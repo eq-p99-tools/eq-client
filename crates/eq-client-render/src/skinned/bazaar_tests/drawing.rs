@@ -188,13 +188,8 @@ fn bazaar_fallback_retains_both_status_lines_and_its_own_footer() {
         .filter(|text| text.0.starts_with("Empty/0 max price"))
         .count();
     assert_eq!(defaults, 1);
-    *app.world_mut()
-        .resource_mut::<Form>()
-        .words_mut(Field::Name) = "Synthetic".into();
-    app.update();
+    class_and_query(&mut app, &received);
     let query = named(&mut app, "BZR_QueryButton").unwrap();
-    click(&mut app, query);
-    assert!(matches!(received.try_recv(), Ok(ClientCommand::Bazaar(_))));
     let queued = app
         .world_mut()
         .query::<&Text>()
