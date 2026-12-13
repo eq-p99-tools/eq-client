@@ -105,6 +105,8 @@ fn server_order_ambiguous_occupant_is_preserved_but_not_cancellable() {
 fn server_order_unknown_slot_and_empty_second_fade_do_not_create_hints() {
     for slot in [placement::TITANIUM_PLAYER_SLOTS, u32::MAX] {
         let mut state = BuffTracker::empty_snapshot();
+        state.apply(titanium(Applies::BySpell, slot, 70, Some(buff(70))), now());
+        assert!(state.slots().unwrap().is_empty());
         fade(&mut state, slot, 50);
         fade(&mut state, 3, u32::MAX);
         state.observe_effect(effect(51), &lands(NORMAL), now());
