@@ -212,7 +212,10 @@ fn installed_bazaar_ordinary_render_collision_matches_texture_free_source() {
     let solids = eq_client_assets::load_zone_collision(&directory, "bazaar").unwrap();
     let drawn = crate::collision_triangles(&whole);
     let bare = crate::collision_triangles(&solids);
-    assert!(drawn == bare);
+    assert_eq!(drawn.len(), bare.len());
+    for (index, (drawn, bare)) in drawn.iter().zip(&bare).enumerate() {
+        assert_eq!(drawn, bare, "triangle {index}");
+    }
     let placed = whole
         .objects
         .iter()
