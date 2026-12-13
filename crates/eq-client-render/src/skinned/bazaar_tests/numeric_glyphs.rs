@@ -213,7 +213,7 @@ fn assert_ink_visible(app: &mut App, scale: f32) {
     );
 }
 
-fn custom(height: f32, scale: f32) -> App {
+fn custom(height: f32, scale: f32) -> (App, mpsc::Receiver<ClientCommand>) {
     use eq_client_assets::sidl::{Border, Piece, WindowTemplate};
     let xml = format!(
         r#"<XML>
@@ -256,24 +256,28 @@ fn custom(height: f32, scale: f32) -> App {
         app.insert_resource(screens);
     });
     assert!(received.try_recv().is_err());
-    app
+    (app, received)
 }
 
 #[test]
 fn bazaar_numeric_ink_fits_healthy_custom_edits_at_both_scales() {
     for scale in [1.0, 1.5] {
-        assert_ink_visible(&mut custom(44.0, scale), scale);
+        let (mut app, received) = custom(44.0, scale);
+        assert_ink_visible(&mut app, scale);
+        assert!(received.try_recv().is_err());
     }
 }
 
 #[test]
 fn bazaar_numeric_twenty_pixel_edits_keep_all_ink_at_scale_one() {
-    assert_ink_visible(&mut custom(20.0, 1.0), 1.0);
+    let (mut app, _received) = custom(20.0, 1.0);
+    assert_ink_visible(&mut app, 1.0);
 }
 
 #[test]
 fn bazaar_numeric_twenty_pixel_edits_keep_all_ink_at_scale_one_and_a_half() {
-    assert_ink_visible(&mut custom(20.0, 1.5), 1.5);
+    let (mut app, _received) = custom(20.0, 1.5);
+    assert_ink_visible(&mut app, 1.5);
 }
 
 fn installed(skin: &str, scale: f32) {
