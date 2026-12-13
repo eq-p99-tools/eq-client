@@ -126,7 +126,7 @@ fn class_and_query(app: &mut App, received: &mpsc::Receiver<ClientCommand>) {
     assert!(app.world().get::<Greyed>(query).is_none());
     click(app, query);
     assert!(
-        matches!(received.try_recv().unwrap(),ClientCommand::Bazaar(request) if matches!(request.command,BazaarCommand::Search {criteria} if criteria.class==Some(1)))
+        matches!(received.try_recv().unwrap(),ClientCommand::Bazaar(request) if matches!(&request.command,BazaarCommand::Search {criteria} if criteria.class==Some(1)))
     );
     click(app, query);
     assert!(received.try_recv().is_err());

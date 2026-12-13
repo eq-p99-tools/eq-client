@@ -381,7 +381,7 @@ fn bazaar_expired_selected_trader_blocks_query_instead_of_broadening_to_any() {
     click(&mut app, query);
     assert!(
         matches!(received.try_recv().unwrap(), ClientCommand::Bazaar(request)
-        if matches!(request.command, BazaarCommand::Search { criteria } if criteria.trader.is_none()))
+        if matches!(&request.command, BazaarCommand::Search { criteria } if criteria.trader.is_none()))
     );
     assert!(received.try_recv().is_err());
 }
