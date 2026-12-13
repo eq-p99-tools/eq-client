@@ -6,9 +6,9 @@
 //! into the same [`ZoneAsset`] the classic S3D loader gives. It is an explicit
 //! reader: the ordinary scene, collision and region loaders still use S3D.
 //!
-//! EQGT root face orientation follows the original terrain import and plane
-//! construction. Other choices remain inferred (6.498), including model
-//! winding, placement rotation, filename fallbacks and material handling.
+//! EQGT root face orientation and EQGZ1 placed-model rotation follow the
+//! original terrain and actor paths. Other choices remain inferred (6.498),
+//! including model winding, EQGZ2 rotations, filename fallbacks and materials.
 //! Regions and lights are not decoded here; the empty output collections
 //! describe this reader's incomplete support, not the archive's contents.
 
@@ -168,7 +168,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
         asset.objects.push(ZoneObject {
             model,
             translation: render(placement.position),
-            rotation: placement_rotation(placement.rotation),
+            rotation: placement_rotation(descriptor.version, placement.rotation),
             scale: [placement.scale; 3],
             light: None,
         });
@@ -369,11 +369,18 @@ fn render(vector: [f32; 3]) -> [f32; 3] {
     eq_client_axes::from_wld(Vec3::from_array(vector)).to_array()
 }
 
-/// Converts a placement's rotation to an `(x, y, z, w)` quaternion in the
-/// renderer's frame, taking it as radians about the WLD axes (inferred,
-/// 6.498).
-fn placement_rotation([x, y, z]: [f32; 3]) -> [f32; 4] {
-    eq_client_axes::wld_rotation(Quat::from_euler(EulerRot::XYZ, x, y, z)).to_array()
+/// Converts a placement's rotation to a quaternion in the renderer's frame.
+fn placement_rotation(version: u32, [first, second, third]: [f32; 3]) -> [f32; 4] {
+    let rotation = if version == 1 {
+        // EQGraphicsDX9.dll 0x100537a3 and 0x1018fe36: the first angle is
+        // graphics Z, the second Y and the third X, applied X then Y then Z.
+        Quat::from_euler(EulerRot::ZYX, first, second, third)
+    } else {
+        // [I] Preserve the existing EQGZ2 interpretation until its actor path
+        // is read. The descriptor's extension words are not interpreted here.
+        Quat::from_euler(EulerRot::XYZ, first, second, third)
+    };
+    eq_client_axes::wld_rotation(rotation).to_array()
 }
 
 #[cfg(test)]
