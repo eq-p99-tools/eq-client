@@ -57,9 +57,9 @@ fn fixture(leader: &str, selected: Option<&str>) -> (App, Entity, mpsc::Receiver
     (app, button, receiver)
 }
 
-fn exactly(receiver: &mpsc::Receiver<ClientCommand>, expected: RaidCommand) {
+fn exactly(receiver: &mpsc::Receiver<ClientCommand>, expected: &RaidCommand) {
     assert!(
-        matches!(receiver.try_recv(), Ok(ClientCommand::Raid(stamped)) if stamped.command == expected)
+        matches!(receiver.try_recv(), Ok(ClientCommand::Raid(stamped)) if &stamped.command == expected)
     );
     assert!(
         receiver.try_recv().is_err(),
@@ -78,7 +78,7 @@ fn raid_disband_member_with_another_selected_leaves_without_predicting_membershi
         .raid()
         .cloned();
     click(&mut app, button);
-    exactly(&receiver, RaidCommand::Leave);
+    exactly(&receiver, &RaidCommand::Leave);
     assert_eq!(
         app.world().resource::<OnlineState>().world().raid(),
         before.as_ref()
@@ -106,7 +106,7 @@ fn raid_disband_group_leader_and_assist_remain_members_for_disband() {
         }
         assert!(!app.world().resource::<OnlineState>().world().leads_raid());
         click(&mut app, button);
-        exactly(&receiver, RaidCommand::Leave);
+        exactly(&receiver, &RaidCommand::Leave);
     }
 }
 
@@ -127,7 +127,7 @@ fn raid_disband_leader_removes_another_but_self_or_no_selection_leaves() {
     ] {
         let (mut app, button, receiver) = fixture(leader, selected);
         click(&mut app, button);
-        exactly(&receiver, expected);
+        exactly(&receiver, &expected);
         release(&mut app, Some(button));
         assert!(receiver.try_recv().is_err());
     }
@@ -173,7 +173,7 @@ fn raid_disband_role_changes_cancel_the_press_and_fresh_click_uses_current_role(
             "a held click must not change intent with the role"
         );
         click(&mut app, button);
-        exactly(&receiver, expected);
+        exactly(&receiver, &expected);
     }
 }
 
@@ -206,7 +206,7 @@ fn raid_disband_restored_role_or_selection_does_not_rearm_a_held_press() {
         click(&mut app, button);
         exactly(
             &receiver,
-            RaidCommand::Remove {
+            &RaidCommand::Remove {
                 name: "Friend".into(),
             },
         );
@@ -238,7 +238,7 @@ fn raid_disband_replacement_or_admission_change_cancels_the_armed_click() {
         release(&mut app, Some(button));
         assert!(receiver.try_recv().is_err());
         click(&mut app, button);
-        exactly(&receiver, RaidCommand::Leave);
+        exactly(&receiver, &RaidCommand::Leave);
     }
 }
 
@@ -249,5 +249,5 @@ fn raid_disband_missing_selection_is_not_converted_to_a_fresh_leave() {
     click(&mut app, button);
     assert!(receiver.try_recv().is_err());
     click(&mut app, button);
-    exactly(&receiver, RaidCommand::Leave);
+    exactly(&receiver, &RaidCommand::Leave);
 }
