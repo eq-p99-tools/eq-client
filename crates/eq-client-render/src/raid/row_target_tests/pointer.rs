@@ -21,6 +21,8 @@ struct Witness {
     interference: Interference,
     changed: bool,
     captures: Vec<(bool, bool, bool, bool)>,
+    last_left: Option<Entity>,
+    after_release: Option<Option<u16>>,
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -86,7 +88,31 @@ fn capture(
                     .as_ref()
                     .is_some_and(|script| script.pressing(MouseButton::Right, row)),
             ));
+            if script
+                .as_ref()
+                .is_some_and(|script| script.pressing(MouseButton::Left, row))
+            {
+                witness.last_left = Some(row);
+            }
         }
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn observe_release(
+    script: Option<Res<Script>>,
+    online: Res<OnlineState>,
+    mut witness: ResMut<Witness>,
+) {
+    if witness.after_release.is_some() {
+        return;
+    }
+    if let Some(row) = witness.last_left
+        && script.as_ref().is_none_or(|script| {
+            !script.pressing(MouseButton::Left, row) && !script.pressing(MouseButton::Right, row)
+        })
+    {
+        witness.after_release = Some(online.world().target().selected);
     }
 }
 
@@ -128,6 +154,9 @@ fn cpu_ui(app: &mut App) {
                 .after(bevy::ui::UiSystems::Focus)
                 .before(crate::clicks::track),
             interfere
+                .after(crate::script::drive)
+                .before(crate::clicks::track),
+            observe_release
                 .after(crate::script::drive)
                 .before(crate::clicks::track),
         ),
@@ -292,8 +321,18 @@ fn raid_row_physical_left_uses_normal_ui_focus_and_targets_on_press_only() {
             app.world().resource::<Witness>().captures,
             [(true, false, false, false)]
         );
-        tick(&mut app);
+        // The ordinary target request must exist in the press frame, before
+        // the next PreUpdate may release the click and advance a script.
         exactly_target(&receiver);
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .target()
+                .selected,
+            Some(8)
+        );
+        tick(&mut app);
         for _ in 0..8 {
             tick(&mut app);
         }
@@ -347,9 +386,10 @@ fn raid_row_scripted_left_observes_exact_origin_after_preupdate_flush() {
                 .captures
                 .contains(&(true, true, true, false))
         );
-        let script = app.world().resource::<Script>();
-        assert!(!script.pressing(MouseButton::Left, row));
-        assert!(!script.pressing(MouseButton::Right, row));
+        // A completed executor may have retired its resource entirely.
+        assert!(app.world().get_resource::<Script>().is_none_or(|script| {
+            !script.pressing(MouseButton::Left, row) && !script.pressing(MouseButton::Right, row)
+        }));
     }
 }
 
@@ -501,4 +541,20 @@ fn raid_row_targeting_does_not_require_raid_leadership() {
     app.world_mut().get_mut::<RaidRow>(row).unwrap().identity = identity;
     run(&mut app, &format!("click({})", selector(RaidList::Notes)));
     exactly_target(&receiver);
+}
+
+#[test]
+fn raid_row_press_target_exists_before_script_release_and_next_statement() {
+    let (mut app, _, receiver) = fixture(RaidList::Grouped);
+    run(
+        &mut app,
+        r#"click("raid_row", "grouped", 1)
+wait(0)"#,
+    );
+    exactly_target(&receiver);
+    assert_eq!(
+        app.world().resource::<Witness>().after_release,
+        Some(Some(8)),
+        "the next PreUpdate already released/advanced this click before the target owner runs"
+    );
 }
