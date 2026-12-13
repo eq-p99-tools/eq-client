@@ -237,6 +237,23 @@ fn server_order_click_off_uses_corrected_slots_and_refuses_ambiguous_occupants()
             assert!(receiver.try_recv().is_err());
         }
         let (mut app, button, receiver) = cancellation_fixture(skinned, Some(true));
+        // The ordinary Titanium profile has 25 long slots. The generic helper
+        // above only pads through its last occupied slot, which would make
+        // index 4 a short-window button instead of the long slot tested here.
+        let mut table = vec![None; 25];
+        table[3] = Some(synthetic_buff(42));
+        crate::online::testing::news(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [eq_client_core::WorldEvent::BuffSnapshot(table)],
+        );
+        assert_eq!(
+            app.world()
+                .resource::<OnlineState>()
+                .world()
+                .buffs()
+                .long_slots(),
+            25
+        );
         crate::online::testing::news(
             &mut app.world_mut().resource_mut::<OnlineState>(),
             [eq_client_core::WorldEvent::Buff(
