@@ -61,7 +61,8 @@ pub(crate) struct RaidChoice(pub(crate) Option<String>, Option<(Option<u64>, u64
 
 /// The Raid window's state, without its systems.
 pub(crate) fn state(app: &mut App) {
-    app.init_resource::<RaidChoice>();
+    app.init_resource::<RaidChoice>()
+        .init_resource::<crate::target::raid_row::Pending>();
 }
 
 /// Registers the Raid window: an invitation opens it, its buttons act, and
@@ -461,6 +462,7 @@ pub(crate) fn buttons(
     rows: Query<(&Interaction, &RaidRow), Changed<Interaction>>,
     actions: crate::clicks::Clicks<RaidAction>,
     mut find: Option<ResMut<find_pc::Inbox>>,
+    mut targeting: crate::target::raid_row::Input,
     mut chat: Option<ResMut<crate::chat::ChatState>>,
     (messages, mouse, mut disband): DisbandInput<'_, '_>,
 ) {
@@ -481,6 +483,9 @@ pub(crate) fn buttons(
         {
             if let Some(find) = find.as_deref_mut() {
                 find.select(world, &row.name);
+            }
+            if mouse.just_pressed(MouseButton::Left) {
+                targeting.queue(&online, &row.name);
             }
             choice.0 = Some(row.name.clone());
         }
@@ -797,3 +802,6 @@ mod tests {
 
 #[cfg(test)]
 mod disband_tests;
+
+#[cfg(test)]
+mod row_target_tests;
