@@ -28,9 +28,33 @@ pub(crate) struct Input<'w> {
     pending: Option<ResMut<'w, Pending>>,
     settings: Option<Res<'w, crate::ViewerSettings>>,
     safe_lock: Option<Res<'w, crate::safe_lock::SafeLocked>>,
+    script: Option<Res<'w, crate::script::Script>>,
+    asked: Option<Res<'w, crate::confirm::Asked>>,
 }
 
 impl Input<'_> {
+    /// The marker and the current executor must agree about synthetic input.
+    /// Missing/mismatched metadata never turns a scripted right press into left.
+    pub(crate) fn left_press(
+        &self,
+        entity: Entity,
+        scripted: bool,
+        mouse: &ButtonInput<MouseButton>,
+    ) -> bool {
+        if !mouse.just_pressed(MouseButton::Left) {
+            return false;
+        }
+        let left = self
+            .script
+            .as_ref()
+            .is_some_and(|script| script.pressing(MouseButton::Left, entity));
+        let right = self
+            .script
+            .as_ref()
+            .is_some_and(|script| script.pressing(MouseButton::Right, entity));
+        if scripted { left } else { !left && !right }
+    }
+
     pub(crate) fn queue(&mut self, online: &OnlineState, name: &str) {
         let rule = self
             .settings
@@ -40,7 +64,15 @@ impl Input<'_> {
             });
         let locked = self.safe_lock.as_ref().is_some_and(|lock| lock.0);
         if let Some(pending) = self.pending.as_deref_mut() {
-            pending.0 = Request::current(online, name, rule, locked);
+            pending.0 = if self
+                .asked
+                .as_ref()
+                .is_some_and(|asked| asked.question().is_some() || asked.has_pending_answer())
+            {
+                None
+            } else {
+                Request::current(online, name, rule, locked)
+            };
         }
     }
 }

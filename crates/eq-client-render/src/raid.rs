@@ -447,6 +447,18 @@ impl DisbandPress {
     }
 }
 
+type RowInputs<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Interaction,
+        &'static RaidRow,
+        Has<crate::tooltip::ScriptPressed>,
+    ),
+    Changed<Interaction>,
+>;
+
 type DisbandInput<'w, 's> = (
     Option<Res<'w, Messages>>,
     Res<'w, ButtonInput<MouseButton>>,
@@ -459,7 +471,7 @@ type DisbandInput<'w, 's> = (
 pub(crate) fn buttons(
     (online, outbox): (Res<OnlineState>, ResMut<Outbox>),
     mut choice: ResMut<RaidChoice>,
-    rows: Query<(&Interaction, &RaidRow), Changed<Interaction>>,
+    rows: RowInputs<'_, '_>,
     actions: crate::clicks::Clicks<RaidAction>,
     mut find: Option<ResMut<find_pc::Inbox>>,
     mut targeting: crate::target::raid_row::Input,
@@ -476,7 +488,7 @@ pub(crate) fn buttons(
             find.clear_selection();
         }
     }
-    for (interaction, row) in &rows {
+    for (entity, interaction, row, scripted) in &rows {
         if row.identity == identity
             && row.list != RaidList::Looters
             && *interaction == Interaction::Pressed
@@ -484,7 +496,7 @@ pub(crate) fn buttons(
             if let Some(find) = find.as_deref_mut() {
                 find.select(world, &row.name);
             }
-            if mouse.just_pressed(MouseButton::Left) {
+            if targeting.left_press(entity, scripted, &mouse) {
                 targeting.queue(&online, &row.name);
             }
             choice.0 = Some(row.name.clone());
