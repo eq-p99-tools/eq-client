@@ -1,0 +1,1 @@
+- Keep the Bazaar search skin's authored controls clear of the fallback-only status footer; detailed progress remains available in script reports.

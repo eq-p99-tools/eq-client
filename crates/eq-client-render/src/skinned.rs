@@ -671,15 +671,10 @@ pub(crate) fn apply(
 
 /// Keep local footer space separate from the skin's authored control area.
 fn footer_height(id: WindowId, screen: &Screen) -> Option<f32> {
-    if screen.area.width <= 0.0 || screen.area.height <= 0.0 {
+    if id != WindowId::Spellbook || screen.area.width <= 0.0 || screen.area.height <= 0.0 {
         return None;
     }
-    let footer = match id {
-        WindowId::Spellbook => crate::spellbook::search::FOOTER_HEIGHT,
-        WindowId::BazaarSearch => crate::bazaar::FOOTER_HEIGHT,
-        _ => return None,
-    };
-    Some(screen.area.height + footer)
+    Some(screen.area.height + crate::spellbook::search::FOOTER_HEIGHT)
 }
 
 struct DefaultViewports {
@@ -755,9 +750,6 @@ fn draw_frame_controls(
     }
     if id == WindowId::Guild {
         crate::guild::roster::labels(window, screen.area.width, screen.area.height);
-    }
-    if id == WindowId::BazaarSearch {
-        crate::bazaar::labels(window, screen.area.width, screen.area.height);
     }
     if book_footer {
         let base_height = screen.area.height + crate::spellbook::search::FOOTER_HEIGHT;
