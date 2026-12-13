@@ -446,6 +446,12 @@ impl DisbandPress {
     }
 }
 
+type DisbandInput<'w, 's> = (
+    Option<Res<'w, Messages>>,
+    Res<'w, ButtonInput<MouseButton>>,
+    Local<'s, Option<DisbandPress>>,
+);
+
 /// Chooses the member whose row is clicked, forgets one no longer in the
 /// raid, and sends what a pressed button asks for the member chosen.
 #[allow(clippy::needless_pass_by_value)] // Bevy system parameters are value wrappers.
@@ -456,11 +462,7 @@ pub(crate) fn buttons(
     actions: crate::clicks::Clicks<RaidAction>,
     mut find: Option<ResMut<find_pc::Inbox>>,
     mut chat: Option<ResMut<crate::chat::ChatState>>,
-    (messages, mouse, mut disband): (
-        Option<Res<Messages>>,
-        Res<ButtonInput<MouseButton>>,
-        Local<Option<DisbandPress>>,
-    ),
+    (messages, mouse, mut disband): DisbandInput<'_, '_>,
 ) {
     let world = online.world();
     let identity = (world.session_id(), world.raid_revision());
@@ -503,7 +505,7 @@ pub(crate) fn buttons(
         *disband = None;
     }
     if mouse.just_pressed(MouseButton::Left) && !replaced_selection && !gone {
-        *disband = current.clone();
+        (*disband).clone_from(&current);
     }
     for action in actions.iter() {
         if *action == RaidAction::Disband && (disband.is_none() || *disband != current) {
