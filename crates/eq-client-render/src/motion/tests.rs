@@ -9445,7 +9445,12 @@ fn a_held_key_covers_the_grant_with_each_round_trip_included() {
         assert!(moved <= 6.0 * elapsed + 0.0001);
 
         // The outstanding request still owns the slot before its answer.
-        clock(&mut app, sample_at + round_trip - Duration::from_millis(1));
+        clock(
+            &mut app,
+            (sample_at + round_trip)
+                .checked_sub(Duration::from_millis(1))
+                .unwrap(),
+        );
         app.update();
         assert!(receiver.try_recv().is_err());
         assert_eq!(
@@ -9460,7 +9465,12 @@ fn a_held_key_covers_the_grant_with_each_round_trip_included() {
         assert_eq!(controls.sample.last_sent, Some(sample_at));
         assert!(controls.sample.pending.is_none());
         // The next sample is still gated one millisecond before 100 ms.
-        clock(&mut app, answered_at + gate - Duration::from_millis(1));
+        clock(
+            &mut app,
+            (answered_at + gate)
+                .checked_sub(Duration::from_millis(1))
+                .unwrap(),
+        );
         app.update();
         assert!(receiver.try_recv().is_err());
         assert_eq!(
