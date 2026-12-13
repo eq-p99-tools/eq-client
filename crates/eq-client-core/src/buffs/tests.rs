@@ -298,8 +298,8 @@ fn received_duration_reads_keep_raw_ticks_and_only_received_news_renews_age() {
             .observation_age,
         Duration::from_secs(5)
     );
-    // A matching by-spell correction reaches the held slot, not its named
-    // slot. A different spell or record type must not renew this record.
+    // A full real-slot correction moves the record and renews its age.
+    // An unrelated spell does not renew the old slot's duration.
     for (at, spell, record_type, applies) in [
         (31, 43, 2, Applies::BySpell),
         (32, 42, 4, Applies::BySpell),
@@ -307,19 +307,23 @@ fn received_duration_reads_keep_raw_ticks_and_only_received_news_renews_age() {
         (40, 42, 2, Applies::BySlot),
         (45, 42, 2, Applies::Received),
     ] {
+        let mut record = buff(spell);
+        record.effect_type = record_type;
         state.apply(
             BuffUpdate {
                 slot: if applies == Applies::BySpell { 9 } else { 3 },
                 applies,
                 record_type,
+                buff: Some(record),
                 ..update(3, spell, true)
             },
             later(at),
         );
-        let expected_age = if at < 35 { at - 25 } else { 0 };
+        let expected_age = if at == 31 { at - 25 } else { 0 };
+        let slot = if matches!(at, 32 | 35) { 9 } else { 3 };
         assert_eq!(
             state
-                .received_duration(3, later(at))
+                .received_duration(slot, later(at))
                 .unwrap()
                 .observation_age,
             Duration::from_secs(expected_age)
@@ -332,7 +336,7 @@ fn received_duration_reads_keep_raw_ticks_and_only_received_news_renews_age() {
 }
 
 #[test]
-fn received_duration_does_not_promote_modelled_records_or_special_ticks() {
+fn received_duration_needs_explicit_records_and_preserves_special_ticks() {
     let start = Instant::now();
     let mut state = BuffTracker::default();
     let mut special = buff(43);
@@ -345,10 +349,12 @@ fn received_duration_does_not_promote_modelled_records_or_special_ticks() {
     state.observe_effect(effect(42), &lands(NORMAL), start);
     assert_eq!(state.slot_of(42), Some(3));
     assert_eq!(state.received_duration(3, start), None);
-    // A by-spell correction can reach a modelled record without proving
-    // the modelled slot was received. Do not promote that assignment.
+    // The full record now establishes a received slot, unlike the landing.
     state.apply(titanium(Applies::BySpell, 3, 42, Some(buff(42))), start);
-    assert_eq!(state.received_duration(3, start), None);
+    assert_eq!(
+        state.received_duration(3, start).unwrap().duration_ticks,
+        10
+    );
 }
 
 #[test]
@@ -958,10 +964,12 @@ fn a_stronger_landing_replaces_a_received_buff_as_a_prediction() {
     // Step 4 replaces 40 in its own slot (R49-22e).
     assert_eq!(state.slot_of(41), Some(0));
     assert!(!state.slots().unwrap().contains_key(&0));
-    // The server's fade of 40 confirms it.
+    // The fade confirms 40's removal but cannot establish the different
+    // current occupant's slot; preserve the landing and block its click-off.
     state.apply(titanium(Applies::FadeBySpell, 0, 40, None), now());
     assert_eq!(state.take_disagreements(), []);
-    assert_eq!(state.slot_mismatches(), 0);
+    assert_eq!(state.slot_mismatches(), 1);
+    assert!(!state.cancellation_slot_known(0));
 }
 
 #[test]
