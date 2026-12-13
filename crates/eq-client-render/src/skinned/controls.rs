@@ -1107,15 +1107,7 @@ pub(crate) fn drop_downs(
                     options.options.presentation.select(kind, choice.index);
                 }
             }
-            Choosing::Font => {
-                if let Some(fonts) = fonts.as_deref_mut() {
-                    fonts.pending = UiFont::named(if choice.index == 0 {
-                        ""
-                    } else {
-                        &choice.choice
-                    });
-                }
-            }
+            Choosing::Font => select_font(fonts.as_deref_mut(), choice),
         }
         if let Ok((_, _, mut drop_down, _)) = drop_downs.get_mut(choice.drop_down)
             && let Some(list) = drop_down.open.take()
@@ -1141,6 +1133,16 @@ pub(crate) fn drop_downs(
             (selected.as_deref(), online.as_deref()),
             (fonts.as_deref(), messages.as_deref()),
         );
+    }
+}
+
+fn select_font(fonts: Option<&mut theme::FontChoice>, choice: &DropDownChoice) {
+    if let Some(fonts) = fonts {
+        fonts.pending = UiFont::named(if choice.index == 0 {
+            ""
+        } else {
+            &choice.choice
+        });
     }
 }
 
