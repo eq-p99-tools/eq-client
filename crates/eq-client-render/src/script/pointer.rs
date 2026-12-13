@@ -181,6 +181,7 @@ impl Aim<'_, '_> {
     /// as a player clicks the part of a button they can see. The middle
     /// again when no tried point of it shows, so the click stops as covered.
     pub(super) fn clickable(&self, entity: Entity) -> Option<Vec2> {
+        const TRIED: [f32; 4] = [0.25, 0.75, 0.1, 0.9];
         let middle = self.middle(entity)?;
         if self.under(middle) == Some(entity) {
             return Some(middle);
@@ -188,7 +189,6 @@ impl Aim<'_, '_> {
         let Some(rect) = self.rect(entity) else {
             return Some(middle);
         };
-        const TRIED: [f32; 4] = [0.25, 0.75, 0.1, 0.9];
         let shown = TRIED
             .into_iter()
             .flat_map(|y| [0.5, 0.25, 0.75, 0.1, 0.9].map(|x| Vec2::new(x, y)))
