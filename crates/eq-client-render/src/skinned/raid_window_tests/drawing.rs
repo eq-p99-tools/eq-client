@@ -217,7 +217,7 @@ fn cells(app: &mut App, list: RaidList, index: usize, words: &[&str], widths: &[
         .unwrap();
     let children = app.world().get::<Children>(row).unwrap();
     assert_eq!(children.len(), words.len());
-    let mut x = None;
+    let mut x: Option<f32> = None;
     for ((child, expected), width) in children.iter().zip(words).zip(widths) {
         assert_eq!(app.world().get::<Text>(child).unwrap().0, *expected);
         assert_eq!(app.world().get::<Node>(child).unwrap().width, px(*width));
