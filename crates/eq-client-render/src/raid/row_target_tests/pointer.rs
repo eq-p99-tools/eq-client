@@ -251,7 +251,7 @@ fn selector(list: RaidList) -> &'static str {
     match list {
         RaidList::Grouped => r#""raid_row", "grouped", 1"#,
         RaidList::Ungrouped => r#""raid_row", "ungrouped", 1"#,
-        RaidList::Notes | RaidList::Looters => r#""button", "raid", "TestRaidMember"#,
+        RaidList::Notes | RaidList::Looters => r#""button", "raid", "TestRaidMember""#,
     }
 }
 

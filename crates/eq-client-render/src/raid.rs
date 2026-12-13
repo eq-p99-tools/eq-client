@@ -473,8 +473,10 @@ pub(crate) fn buttons(
     mut choice: ResMut<RaidChoice>,
     rows: RowInputs<'_, '_>,
     actions: crate::clicks::Clicks<RaidAction>,
-    mut find: Option<ResMut<find_pc::Inbox>>,
-    mut targeting: crate::target::raid_row::Input,
+    (mut find, mut targeting): (
+        Option<ResMut<find_pc::Inbox>>,
+        crate::target::raid_row::Input,
+    ),
     mut chat: Option<ResMut<crate::chat::ChatState>>,
     (messages, mouse, mut disband): DisbandInput<'_, '_>,
 ) {
