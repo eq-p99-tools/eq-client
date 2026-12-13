@@ -1127,13 +1127,12 @@ pub(crate) fn drop_downs(
         if !interaction.is_changed() || *interaction != Interaction::Pressed {
             continue;
         }
-        refresh_choices(&mut drop_down, playlist.as_deref(), files.as_deref());
-        if drop_down.open.is_none()
-            && let Choosing::Bazaar(filter) = drop_down.choosing
-            && let Some((form, online)) = bazaar.as_deref_mut().zip(online.as_deref())
-        {
-            drop_down.choices = form.open_choices(filter, online.world(), messages.as_deref());
-        }
+        prepare_choices(
+            &mut drop_down,
+            (playlist.as_deref(), files.as_deref()),
+            bazaar.as_deref_mut().zip(online.as_deref()),
+            messages.as_deref(),
+        );
         toggle_choices(
             &mut commands,
             &mut art,
@@ -1142,6 +1141,24 @@ pub(crate) fn drop_downs(
             (selected.as_deref(), online.as_deref()),
             (fonts.as_deref(), messages.as_deref()),
         );
+    }
+}
+
+fn prepare_choices(
+    drop_down: &mut DropDown,
+    (playlist, files): (
+        Option<&crate::music_player::Playlist>,
+        Option<&crate::file_window::FileWindow>,
+    ),
+    bazaar: Option<(&mut crate::bazaar::Form, &crate::online::OnlineState)>,
+    messages: Option<&crate::hud::messages::Messages>,
+) {
+    refresh_choices(drop_down, playlist, files);
+    if drop_down.open.is_none()
+        && let Choosing::Bazaar(filter) = drop_down.choosing
+        && let Some((form, online)) = bazaar
+    {
+        drop_down.choices = form.open_choices(filter, online.world(), messages);
     }
 }
 
@@ -1363,12 +1380,12 @@ pub(crate) fn show_choices(
         Option<Res<super::option_lists::Selection>>,
     ),
     filter: Res<KeyFilter>,
-    (online, reports): (
+    (online, reports, bazaar): (
         Option<Res<crate::online::OnlineState>>,
         Res<crate::report_windows::ReportWindows>,
+        Option<Res<crate::bazaar::Form>>,
     ),
     (fonts, playlist, files): ShownLists,
-    bazaar: Option<Res<crate::bazaar::Form>>,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {

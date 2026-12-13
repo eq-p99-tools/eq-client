@@ -27,6 +27,13 @@ mod form;
 #[cfg(test)]
 mod tests;
 mod view;
+
+/// Queued slash opening and its current generation gate, cleared together.
+#[derive(Default)]
+pub(crate) struct Opening {
+    pub(crate) pending: bool,
+    pub(crate) titanium: bool,
+}
 pub(crate) use form::{Field, Form};
 #[cfg(test)]
 pub(crate) use tests::online as test_online;
@@ -126,18 +133,18 @@ fn follow(
     mut dropdowns: Query<&mut crate::skinned::DropDown>,
 ) {
     if form.follow(online.connection_revision, online.world()) {
-        chat.bazaar_open = false;
+        chat.bazaar.pending = false;
         typing.bazaar = false;
         for mut dropdown in &mut dropdowns {
             dropdown.clear_bazaar(&mut commands);
         }
     }
-    chat.bazaar_titanium = online.world().generation() == GameDialect::Titanium;
+    chat.bazaar.titanium = online.world().generation() == GameDialect::Titanium;
 }
 
 /// `/bazaar` opens; the ordinary window key separately toggles.
 fn open(mut chat: ResMut<ChatState>, mut shown: ResMut<Shown>, mut stack: ResMut<Stack>) {
-    if std::mem::take(&mut chat.bazaar_open) && chat.bazaar_titanium {
+    if std::mem::take(&mut chat.bazaar.pending) && chat.bazaar.titanium {
         shown.open(WindowId::BazaarSearch);
         stack.raise(WindowId::BazaarSearch);
     }

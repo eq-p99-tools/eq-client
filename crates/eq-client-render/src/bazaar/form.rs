@@ -203,7 +203,7 @@ impl Form {
                     })
                 })
                 .collect();
-            traders.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+            traders.sort_by_cached_key(|entry| entry.1.to_ascii_lowercase());
             entries.extend(traders);
         } else {
             entries.extend(

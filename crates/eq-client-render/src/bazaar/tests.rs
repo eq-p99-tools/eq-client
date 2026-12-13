@@ -152,7 +152,7 @@ fn bazaar_open_reset_close_and_reopen_never_send_or_clear_pending_pacing() {
         .resource_mut::<Shown>()
         .close(WindowId::BazaarSearch);
     app.update();
-    app.world_mut().resource_mut::<ChatState>().bazaar_open = true;
+    app.world_mut().resource_mut::<ChatState>().bazaar.pending = true;
     at(&mut app, start + Duration::from_secs(5));
     assert!(
         app.world()
@@ -311,10 +311,10 @@ fn bazaar_admission_and_dialect_changes_clear_queued_form_work_without_sending()
     let (mut app, received, _) = app();
     {
         let mut chat = app.world_mut().resource_mut::<ChatState>();
-        chat.bazaar_open = true;
-        chat.bazaar_titanium = true;
+        chat.bazaar.pending = true;
+        chat.bazaar.titanium = true;
         chat.forget_admission();
-        assert!(!chat.bazaar_open && !chat.bazaar_titanium);
+        assert!(!chat.bazaar.pending && !chat.bazaar.titanium);
     }
     let _ = query(&mut app);
     {
@@ -322,7 +322,7 @@ fn bazaar_admission_and_dialect_changes_clear_queued_form_work_without_sending()
         form.submit = true;
         form.editing = Some(Field::Name);
     }
-    app.world_mut().resource_mut::<ChatState>().bazaar_open = true;
+    app.world_mut().resource_mut::<ChatState>().bazaar.pending = true;
     testing::admit(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         2,
@@ -331,14 +331,14 @@ fn bazaar_admission_and_dialect_changes_clear_queued_form_work_without_sending()
     app.update();
     assert_eq!(app.world().resource::<Form>().words(Field::Name), "");
     assert!(!app.world().resource::<Form>().submit);
-    assert!(!app.world().resource::<ChatState>().bazaar_open);
+    assert!(!app.world().resource::<ChatState>().bazaar.pending);
     assert!(!app.world().resource::<Typing>().bazaar);
     testing::generation(
         &mut app.world_mut().resource_mut::<OnlineState>(),
         GameDialect::EqMac,
     );
     app.update();
-    assert!(!app.world().resource::<ChatState>().bazaar_titanium);
+    assert!(!app.world().resource::<ChatState>().bazaar.titanium);
     assert!(received.try_recv().is_err());
 }
 

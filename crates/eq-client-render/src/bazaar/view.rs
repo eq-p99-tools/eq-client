@@ -23,10 +23,10 @@ pub(crate) const FOOTER_HEIGHT: f32 = 76.0;
 pub(crate) struct Words(pub(crate) Field);
 
 #[derive(Component)]
-struct Frame;
+pub(crate) struct Frame;
 
 #[derive(Component)]
-struct Summary;
+pub(super) struct Summary;
 
 /// No Debug/Serialize: received names stay in the UI, not diagnostic dumps.
 #[derive(Component)]

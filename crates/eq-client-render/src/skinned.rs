@@ -650,11 +650,8 @@ pub(crate) fn apply(
         let mut title_bottom = None;
         let book_footer =
             *id == WindowId::Spellbook && screen.area.width > 0.0 && screen.area.height > 0.0;
-        if book_footer {
-            node.height = px(screen.area.height + crate::spellbook::search::FOOTER_HEIGHT);
-        }
-        if *id == WindowId::BazaarSearch && screen.area.width > 0.0 && screen.area.height > 0.0 {
-            node.height = px(screen.area.height + crate::bazaar::FOOTER_HEIGHT);
+        if let Some(height) = footer_height(*id, screen) {
+            node.height = px(height);
         }
         commands.entity(frame).with_children(|window| {
             let context = Context {
@@ -670,6 +667,19 @@ pub(crate) fn apply(
         art.draw_in(None);
         state.drawn_from_skin(&mut node, title_bottom);
     }
+}
+
+/// Keep local footer space separate from the skin's authored control area.
+fn footer_height(id: WindowId, screen: &Screen) -> Option<f32> {
+    if screen.area.width <= 0.0 || screen.area.height <= 0.0 {
+        return None;
+    }
+    let footer = match id {
+        WindowId::Spellbook => crate::spellbook::search::FOOTER_HEIGHT,
+        WindowId::BazaarSearch => crate::bazaar::FOOTER_HEIGHT,
+        _ => return None,
+    };
+    Some(screen.area.height + footer)
 }
 
 struct DefaultViewports {
