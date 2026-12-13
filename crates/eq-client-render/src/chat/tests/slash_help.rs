@@ -13,7 +13,9 @@ fn app_for_role(gm: bool) -> (App, std::sync::mpsc::Receiver<ClientCommand>) {
         crate::online::testing::generation(&mut online, GameDialect::Titanium);
     }
     app.init_resource::<crate::windows::Shown>()
-        .add_systems(Update, help::answer.after(input));
+        .add_plugins(crate::reports::ReportsPlugin)
+        .configure_sets(Update, crate::Slot::Answers.after(input))
+        .add_systems(Update, help::answer.in_set(crate::Slot::Answers));
     (app, receiver)
 }
 
@@ -62,6 +64,12 @@ fn typed_help_reaches_history_with_separator_and_colour_for_both_roles() {
             app.world().resource::<ChatState>().history.revision(),
             revision
         );
+        for command in ["/selfkill", "/adventure"] {
+            assert_eq!(
+                crate::commands::unknown(command, app.world().resource::<OnlineState>().world()),
+                !gm
+            );
+        }
         send_typed(&mut app, "/selfkill");
         send_typed(&mut app, "/adventure");
         assert!(receiver.try_recv().is_err());
@@ -124,7 +132,7 @@ fn typed_help_usage_is_local_and_admission_reset_discards_a_deferred_listing() {
         .run_system_once(
             |mut chat: ResMut<ChatState>,
              mut online: ResMut<OnlineState>,
-             outbox: Res<crate::outbox::Outbox>| {
+             outbox: ResMut<crate::outbox::Outbox>| {
                 submit_typed_line(
                     "/help normal",
                     &mut chat,
@@ -207,7 +215,7 @@ fn deferred_help_keeps_request_order_and_discards_a_changed_generation() {
         .run_system_once(
             |mut chat: ResMut<ChatState>,
              mut online: ResMut<OnlineState>,
-             outbox: Res<crate::outbox::Outbox>| {
+             outbox: ResMut<crate::outbox::Outbox>| {
                 for line in ["/help voice", "/help guild"] {
                     submit_typed_line(line, &mut chat, &mut online, &outbox, &Settings::default())
                         .unwrap();

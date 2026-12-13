@@ -27,7 +27,10 @@ fn all_five_help_categories_keep_their_independent_counts_and_order() {
     }
     let normal = text(lines("normal", None));
     assert_eq!(&normal[2..5], ["  /who", "  /consider", "  /feedback"]);
-    assert_eq!(normal.last().unwrap(), "  /setstartcity");
+    assert_eq!(
+        &normal[normal.len() - 2..],
+        ["  /setstartcity", "  /changename"]
+    );
     assert_eq!(normal.iter().filter(|line| *line == "  /quit").count(), 1);
 }
 
