@@ -322,6 +322,10 @@ pub(super) struct ChatState {
     /// A window a slash command opens or closes, as `/raidwindow` does the
     /// Raid window, waiting for the toggle.
     pub toggled: Option<super::windows::WindowId>,
+    /// Native slash open, kept separate from the ordinary window toggle.
+    pub(crate) bazaar_open: bool,
+    /// Installed generation gate supplied before ordinary chat input.
+    pub(crate) bazaar_titanium: bool,
     /// A `/filter`, waiting to show the Options window on its Filters page
     /// ([`crate::skinned::open_filters`]).
     pub filter_page: Option<FilterPage>,
@@ -2795,7 +2799,9 @@ fn word_asked(input: &str, state: &mut ChatState) -> bool {
 /// A typed command that only shows one of this client's own windows or
 /// toggles its log, sending nothing; false for any other line.
 fn window_asked(input: &str, state: &mut ChatState) -> bool {
-    if typed_command(input, "/filter") {
+    if state.bazaar_titanium && typed_command(input, "/bazaar") {
+        state.bazaar_open = true;
+    } else if typed_command(input, "/filter") {
         // `/filter` reads no words and sends nothing: it shows the Options
         // window on its filter page (eqgame.exe 0x46a245, read R49-2a).
         state.filter_page = Some(FilterPage);

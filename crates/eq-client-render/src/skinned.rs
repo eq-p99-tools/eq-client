@@ -44,6 +44,8 @@ pub(crate) mod gem;
 mod items;
 #[cfg(test)]
 pub(crate) use items::testing_loot_slot;
+#[cfg(test)]
+mod bazaar_tests;
 pub(crate) mod looks;
 #[cfg(test)]
 mod merchant_grid_tests;
@@ -61,9 +63,9 @@ mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 pub(crate) use controls::{
-    AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Sets, SkinSlider, drop_downs,
-    fill_lists, headings, light_choices, scroll_lists, show_amount, show_choices, show_sliders,
-    slide, type_amount,
+    AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Sets, SkinSlider, bazaar_combo,
+    drop_downs, fill_lists, headings, light_choices, scroll_lists, show_amount, show_choices,
+    show_sliders, slide, type_amount,
 };
 
 pub(crate) use items::{
@@ -112,6 +114,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::Raid => "EQUI_RaidWindow.xml",
         WindowId::RaidOptions => "EQUI_RaidOptionsWindow.xml",
         WindowId::Guild => "EQUI_GuildManagementWnd.xml",
+        WindowId::BazaarSearch => "EQUI_BazaarSearchWnd.xml",
         WindowId::Selector => "EQUI_SelectorWnd.xml",
         WindowId::CastBar => "EQUI_CastingWindow.xml",
         WindowId::Breath => "EQUI_BreathWindow.xml",
@@ -650,6 +653,9 @@ pub(crate) fn apply(
         if book_footer {
             node.height = px(screen.area.height + crate::spellbook::search::FOOTER_HEIGHT);
         }
+        if *id == WindowId::BazaarSearch && screen.area.width > 0.0 && screen.area.height > 0.0 {
+            node.height = px(screen.area.height + crate::bazaar::FOOTER_HEIGHT);
+        }
         commands.entity(frame).with_children(|window| {
             let context = Context {
                 id: *id,
@@ -739,6 +745,9 @@ fn draw_frame_controls(
     }
     if id == WindowId::Guild {
         crate::guild::roster::labels(window, screen.area.width, screen.area.height);
+    }
+    if id == WindowId::BazaarSearch {
+        crate::bazaar::labels(window, screen.area.width, screen.area.height);
     }
     if book_footer {
         let base_height = screen.area.height + crate::spellbook::search::FOOTER_HEIGHT;
@@ -1511,6 +1520,7 @@ fn behave(
             crate::outbox::Needs::RaidFind,
         )),
         Does::RaidDump => drawn.insert((Button, crate::raid::DumpButton, skin())),
+        Does::Bazaar(action) => drawn.insert((Button, action, skin())),
         Does::RaidClass(index) => drawn.insert((
             Button,
             crate::raid::colors::Swatch(index),

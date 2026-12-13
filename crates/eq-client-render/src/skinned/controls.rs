@@ -648,6 +648,8 @@ const SELECTED_AMOUNT: Color = Color::srgba(0.2, 0.4, 0.85, 0.85);
 /// What a drop-down the client keeps a choice for chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choosing {
+    /// A read-only Bazaar form criterion.
+    Bazaar(crate::bazaar::Filter),
     /// Which keys the Keyboard page lists.
     KeyFilter,
     /// The explicit native raid leader loot-rule choice.
@@ -705,10 +707,47 @@ pub(crate) struct DropDownChoice {
 }
 
 impl DropDown {
+    /// Retire an open Bazaar list when its admission/connection changes.
+    pub(crate) fn clear_bazaar(&mut self, commands: &mut Commands) {
+        if matches!(self.choosing, Choosing::Bazaar(_)) {
+            if let Some(list) = self.open.take() {
+                commands.entity(list).despawn();
+            }
+            self.choices.clear();
+        }
+    }
+
     /// What the drop-down chooses.
     pub(crate) const fn choosing(&self) -> Choosing {
         self.choosing
     }
+}
+
+/// The same dropdown behavior when no authored Bazaar screen is installed.
+pub(crate) fn bazaar_combo(
+    parent: &mut ChildSpawnerCommands,
+    filter: crate::bazaar::Filter,
+    node: Node,
+) {
+    parent
+        .spawn((
+            Button,
+            super::SkinId {
+                window: WindowId::BazaarSearch,
+                id: filter.id().into(),
+            },
+            DropDown {
+                choosing: Choosing::Bazaar(filter),
+                choices: Vec::new(),
+                list_height: 220.0,
+                filter_labels: Vec::new(),
+                open: None,
+                look: None,
+            },
+            node,
+            BackgroundColor(theme::INSET),
+        ))
+        .with_child((ChosenWords, theme::text("", Size::Small, theme::INK_BRIGHT)));
 }
 
 /// What the drop-downs whose lists change choose from: the bug report's
@@ -752,10 +791,14 @@ type ChoiceInput<'w> = (
     ResMut<'w, KeyFilter>,
     Option<ResMut<'w, crate::chat::ChatState>>,
     Option<Res<'w, crate::hud::messages::Messages>>,
+    Option<ResMut<'w, crate::bazaar::Form>>,
 );
 
 /// What a drop-down chooses, if the client keeps a choice for it.
 fn choosing(id: Option<&str>, owner: WindowId) -> Option<Choosing> {
+    if let Some(filter) = crate::bazaar::Filter::of(owner, id) {
+        return Some(Choosing::Bazaar(filter));
+    }
     match (owner, id) {
         (WindowId::RaidOptions, Some("RAIDOPTIONS_SetLootTypeCombo")) => Some(Choosing::RaidLoot),
         (WindowId::Tracking, Some("TRW_TrackPlayersCombobox")) => {
@@ -845,6 +888,7 @@ fn stock_choices(choosing: Choosing, combobox: &Combobox) -> Vec<String> {
         Choosing::FilterMode(_)
         | Choosing::Font
         | Choosing::Track(_)
+        | Choosing::Bazaar(_)
         | Choosing::Song
         | Choosing::Folder => Vec::new(),
         Choosing::ItemDropping | Choosing::PlayerTrade if combobox.choices.len() == 3 => {
@@ -992,7 +1036,7 @@ pub(crate) fn drop_downs(
     mut drop_downs: Query<(Entity, Ref<Interaction>, &mut DropDown, &ComputedNode)>,
     choices: Query<(&Interaction, &DropDownChoice), Changed<Interaction>>,
     (mut options, selected, online): super::option_lists::ChoiceData,
-    (mut filter, mut chat, messages): ChoiceInput,
+    (mut filter, mut chat, messages, mut bazaar): ChoiceInput,
     (mut reports, mut fonts, mut playlist, mut files): ChoiceLists,
 ) {
     for (interaction, choice) in &choices {
@@ -1000,6 +1044,11 @@ pub(crate) fn drop_downs(
             continue;
         }
         match choice.choosing {
+            Choosing::Bazaar(filter) => {
+                if let Some((form, online)) = bazaar.as_deref_mut().zip(online.as_deref()) {
+                    form.choose(filter, choice.index, online.world());
+                }
+            }
             Choosing::FilterMode(category) => {
                 select_filter(
                     options.as_deref_mut(),
@@ -1079,6 +1128,12 @@ pub(crate) fn drop_downs(
             continue;
         }
         refresh_choices(&mut drop_down, playlist.as_deref(), files.as_deref());
+        if drop_down.open.is_none()
+            && let Choosing::Bazaar(filter) = drop_down.choosing
+            && let Some((form, online)) = bazaar.as_deref_mut().zip(online.as_deref())
+        {
+            drop_down.choices = form.open_choices(filter, online.world(), messages.as_deref());
+        }
         toggle_choices(
             &mut commands,
             &mut art,
@@ -1313,11 +1368,16 @@ pub(crate) fn show_choices(
         Res<crate::report_windows::ReportWindows>,
     ),
     (fonts, playlist, files): ShownLists,
+    bazaar: Option<Res<crate::bazaar::Form>>,
     drop_downs: Query<(&DropDown, &Children)>,
     mut words: Query<(&ChosenWords, &mut Text)>,
 ) {
     for (drop_down, children) in &drop_downs {
         let shown = match drop_down.choosing {
+            Choosing::Bazaar(filter) => bazaar
+                .as_deref()
+                .zip(online.as_deref())
+                .map(|(form, online)| form.chosen(filter, online.world(), messages.as_deref())),
             Choosing::FilterMode(category) => {
                 selected.as_deref().zip(options.as_deref()).map(|(s, o)| {
                     super::filters::mode_label(
@@ -1406,6 +1466,8 @@ pub(crate) fn show_choices(
 /// What a list shows, if the client fills it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Listing {
+    /// Received read-only search rows; never a purchase control.
+    Bazaar,
     FilterCategories,
     ChatColors,
     InstalledSkins,
@@ -1450,6 +1512,7 @@ pub(crate) struct ListRows {
 /// What a list shows, if the client fills it.
 fn listing(id: Option<&str>, owner: WindowId) -> Option<Listing> {
     match (owner, id) {
+        (WindowId::BazaarSearch, Some("BZR_ItemList")) => Some(Listing::Bazaar),
         (WindowId::Options, Some("ColorChooseList" | "OCP_ColorChooseList")) => {
             Some(Listing::ChatColors)
         }
@@ -1599,6 +1662,7 @@ pub(super) fn listbox(
 fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
     let wheel = crate::windows::pointer::TakesWheel;
     match listing {
+        Listing::Bazaar => rows.insert((crate::bazaar::Rows::new(columns), wheel)),
         Listing::FilterCategories => {
             rows.insert((super::option_lists::FilterRows::new(&columns), wheel))
         }
@@ -1705,6 +1769,7 @@ pub(crate) fn fill_lists(
             // The Training, Skills, merchant, Raid and Guild windows' lists fill
             // themselves.
             Listing::ChatColors
+            | Listing::Bazaar
             | Listing::FilterCategories
             | Listing::Advancement(_)
             | Listing::Training
@@ -1792,6 +1857,7 @@ type ScrolledList = Or<(
     With<crate::trade::MerchantRows>,
     With<crate::raid::RaidRows>,
     With<crate::guild::roster::GuildRows>,
+    With<crate::bazaar::Rows>,
     With<super::ScrolledView>,
     With<super::ScrolledText>,
 )>;

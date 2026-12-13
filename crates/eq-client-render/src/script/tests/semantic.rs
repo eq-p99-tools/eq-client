@@ -24,6 +24,35 @@ const ADMISSION: u64 = 9;
 const TARGET: u16 = 42;
 
 #[test]
+fn bazaar_script_slash_is_the_same_open_only_route_as_typed_input() {
+    for line in ["bazaar", "BAZAAR ignored words"] {
+        let (app, sent) = slash_step(line, |app| {
+            app.world_mut().resource_mut::<ChatState>().bazaar_titanium = true;
+        });
+        assert_eq!(sent, []);
+        assert!(app.world().resource::<ChatState>().bazaar_open);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+        let mut typed = ChatState::default();
+        typed.bazaar_titanium = true;
+        assert!(
+            crate::chat::client_request_in_scope(&format!("/{line}"), &mut typed, None)
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(
+            typed.bazaar_open,
+            app.world().resource::<ChatState>().bazaar_open
+        );
+    }
+    let mut unsupported = ChatState::default();
+    assert!(crate::chat::client_request_in_scope("/bazaar", &mut unsupported, None).is_none());
+    assert!(!unsupported.bazaar_open);
+}
+
+#[test]
 fn normal_script_slash_cast_and_loot_share_the_ordinary_action_paths() {
     for casting in [true, false] {
         let (mut app, rx) = app();
