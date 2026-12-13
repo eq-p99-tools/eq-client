@@ -56,12 +56,20 @@ fn interfere(
     }
 }
 
+type CapturedRows<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Interaction,
+        Has<crate::tooltip::ScriptPressed>,
+    ),
+    (With<RaidRow>, Changed<Interaction>),
+>;
+
 #[allow(clippy::needless_pass_by_value)]
 fn capture(
-    rows: Query<
-        (Entity, &Interaction, Has<crate::tooltip::ScriptPressed>),
-        (With<RaidRow>, Changed<Interaction>),
-    >,
+    rows: CapturedRows<'_, '_>,
     script: Option<Res<Script>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut witness: ResMut<Witness>,
