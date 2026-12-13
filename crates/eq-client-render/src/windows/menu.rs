@@ -14,7 +14,7 @@ pub(crate) struct Menu {
 }
 
 #[derive(Component)]
-struct Launcher;
+pub(super) struct Launcher;
 #[derive(Component)]
 struct Fallback;
 #[derive(Component)]

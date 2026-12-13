@@ -144,7 +144,7 @@ impl Scene {
         [node.left, node.top, node.right, node.bottom]
     }
 
-    pub(super) fn clear(&self) {
+    pub(super) fn clear(&mut self) {
         let actions = self.rect(self.actions);
         assert!(actions.size().min_element() > 0.0);
         assert!(actions.min.cmpge(Vec2::ZERO).all());
@@ -156,6 +156,21 @@ impl Scene {
                 assert!(!overlaps(actions, other));
             }
         }
+        let button = self
+            .app
+            .world_mut()
+            .query::<(Entity, &crate::skinned::SkinId)>()
+            .iter(self.app.world())
+            .find_map(|(entity, skin)| {
+                (skin.window == WindowId::ActionsWindow && skin.id == "AMP_WalkButton")
+                    .then_some(entity)
+            })
+            .expect("the visible first page has its real Walk control");
+        let button = self.rect(button);
+        assert!(button.size().min_element() > 0.0);
+        assert!(button.min.cmpge(actions.min - Vec2::ONE).all());
+        assert!(button.max.cmple(actions.max + Vec2::ONE).all());
+        assert!(!overlaps(button, self.rect(self.launcher)));
     }
 }
 
