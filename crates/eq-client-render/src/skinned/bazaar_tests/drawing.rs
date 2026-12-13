@@ -108,6 +108,10 @@ fn authored(app: &mut App, directory: &Path, skin: &str) {
     );
     assert!(bounds.size().cmpgt(Vec2::ZERO).all());
     if let Some(clip) = app.world().get::<CalculatedClip>(query) {
+        eprintln!(
+            "skin={skin} size={size:?} Query={bounds:?} clip={:?}",
+            clip.clip
+        );
         assert!(
             bounds.min.cmpge(clip.clip.min).all() && bounds.max.cmple(clip.clip.max).all(),
             "authored Query {bounds:?} must remain inside its clip {:?}",
@@ -202,15 +206,23 @@ fn bazaar_fallback_retains_both_status_lines_and_its_own_footer() {
     assert!(received.try_recv().is_err());
 }
 
-#[test]
-#[ignore = "requires EQ_PROBE_INSTALL with genuine default and Velious Bazaar skins"]
-fn bazaar_installed_authored_frame_has_no_footer_and_query_is_unobscured() {
+fn installed(skin: &str) {
     let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
-    for skin in ["default", "velious"] {
-        let (mut app, received) = fixture(&directory, skin, None);
-        layout(&mut app);
-        authored(&mut app, &directory, skin);
-        outside_then_inside(&mut app, &received);
-        authored(&mut app, &directory, skin);
-    }
+    let (mut app, received) = fixture(&directory, skin, None);
+    layout(&mut app);
+    authored(&mut app, &directory, skin);
+    outside_then_inside(&mut app, &received);
+    authored(&mut app, &directory, skin);
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine default Bazaar skin"]
+fn bazaar_installed_default_frame_has_no_footer_and_query_is_unobscured() {
+    installed("default");
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with genuine Velious Bazaar skin"]
+fn bazaar_installed_velious_frame_has_no_footer_and_query_is_unobscured() {
+    installed("velious");
 }
