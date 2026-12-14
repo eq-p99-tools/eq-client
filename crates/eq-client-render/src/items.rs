@@ -732,6 +732,17 @@ pub(super) fn scroll(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if id == Some("ItemDescription") {
+            words.insert(ItemText);
+        }
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, Look};
         (id == "IconButton").then(|| {

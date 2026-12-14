@@ -305,6 +305,48 @@ pub(crate) fn bind_field(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_box(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        boxed: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        bind_field(boxed, owner, id);
+    }
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if let Some(field) = Field::of(owner, id) {
+            words.insert(Words(field));
+        }
+    }
+    /// One line in the height left by the authored border. Keep horizontal
+    /// clipping and the existing local editor; omit multiline vertical
+    /// padding.
+    fn text_line(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        frame: &mut ChildSpawnerCommands<'_>,
+        client: eq_client_assets::ui::Area,
+        ink: Color,
+    ) -> bool {
+        let Some(field) = Field::of(owner, id) else {
+            return false;
+        };
+        editor_field(
+            frame,
+            field,
+            crate::skinned::at(client.x + 4.0, client.y, client.width - 8.0, client.height),
+            crate::theme::font(crate::theme::Size::Body),
+            ink,
+        );
+        true
+    }
+
     fn drop_down(
         &self,
         id: &str,

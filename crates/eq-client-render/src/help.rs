@@ -630,6 +630,17 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if id == Some("HPDisplay") {
+            words.insert(Page);
+        }
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         Control::of(id).map(crate::skinned::Bound::carries)
     }

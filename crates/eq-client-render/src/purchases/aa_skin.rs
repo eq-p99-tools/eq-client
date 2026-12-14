@@ -289,6 +289,17 @@ pub(crate) fn fill(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if id == Some("Description") {
+            words.insert(Words::Description);
+        }
+    }
+
     fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
         list_kind(id).map(crate::skinned::Listing::Advancement)
     }

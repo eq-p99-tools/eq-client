@@ -80,6 +80,40 @@ pub(crate) trait SkinWindow: Send + Sync {
         None
     }
 
+    /// Gives the skin's text box with this id what the window keeps for
+    /// it, as what a click on it does.
+    fn text_box(&self, _id: Option<&str>, _owner: WindowId, _boxed: &mut EntityCommands<'_>) {}
+
+    /// Gives the words in the skin's text box with this id what fills
+    /// them.
+    fn text_words(&self, _id: Option<&str>, _owner: WindowId, _words: &mut EntityCommands<'_>) {}
+
+    /// Draws the window's own single line inside the skin's text box with
+    /// this id, in place of words that wrap and scroll; false where the
+    /// window has none.
+    fn text_line(
+        &self,
+        _id: Option<&str>,
+        _owner: WindowId,
+        _frame: &mut ChildSpawnerCommands<'_>,
+        _client: Area,
+        _ink: Color,
+    ) -> bool {
+        false
+    }
+
+    /// Draws the window's own field at the skin's text box with this id,
+    /// in place of the box; false where the window has none.
+    fn text_field(
+        &self,
+        _id: Option<&str>,
+        _owner: WindowId,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _node: Node,
+    ) -> bool {
+        false
+    }
+
     /// Whether a label with this number is the window's one bold line,
     /// centered in its box.
     fn centers(&self, _kind: Option<u32>) -> bool {

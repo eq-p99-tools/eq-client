@@ -865,6 +865,28 @@ impl Plugin for ReportWindowsPlugin {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_box(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        boxed: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        // A report window's box takes the keyboard when clicked.
+        if let Some(report) = ReportBox::of(id, owner) {
+            boxed.insert((Button, report));
+        }
+    }
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if let Some(ReportBox(report)) = ReportBox::of(id, owner) {
+            words.insert(ReportWords(report));
+        }
+    }
+
     fn drop_down(
         &self,
         id: &str,

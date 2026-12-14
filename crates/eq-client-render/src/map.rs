@@ -892,6 +892,27 @@ impl crate::skinned::SkinWindow for Skin {
 pub(crate) struct LabelSkin;
 
 impl crate::skinned::SkinWindow for LabelSkin {
+    fn text_box(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        boxed: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if label_box(owner, id) {
+            boxed.insert((Button, LabelBox));
+        }
+    }
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if id == Some("ELW_LabelTextEditbox") {
+            words.insert(LabelWords);
+        }
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         LabelControl::of(id).map(crate::skinned::Bound::carries)
     }
@@ -902,6 +923,27 @@ impl crate::skinned::SkinWindow for LabelSkin {
 pub(crate) struct PickerSkin;
 
 impl crate::skinned::SkinWindow for PickerSkin {
+    fn text_box(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        boxed: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if let Some(channel) = picker_box(owner, id) {
+            boxed.insert((Button, PickerBox(channel)));
+        }
+    }
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if let Some(channel) = picker_box(owner, id) {
+            words.insert(PickerWords(channel));
+        }
+    }
+
     fn slider(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
         picker_slider(owner, id).map(crate::skinned::Sets::Channel)
     }

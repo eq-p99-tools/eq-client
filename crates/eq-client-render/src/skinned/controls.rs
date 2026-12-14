@@ -26,7 +26,7 @@ pub(super) const KEY_FILTER: &str = "OKP_KeyboardFilterCombobox";
 
 /// The quantity window's slider, and the box that shows its number.
 pub(crate) const QUANTITY_SLIDER: &str = "QTYW_Slider";
-pub(super) const AMOUNT_BOX: &str = "QTYW_SliderInput";
+pub(crate) const AMOUNT_BOX: &str = "QTYW_SliderInput";
 
 /// How tall a list's heading and each of its rows are.
 const ROW_HEIGHT: f32 = 15.0;

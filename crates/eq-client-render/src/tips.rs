@@ -297,6 +297,17 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if id == Some("Display") {
+            words.insert(Display);
+        }
+    }
+
     /// The window hides its history, which only the context tips show
     /// (read eq-1dl follow-up 4).
     fn leaves_out_list(&self, id: &str) -> bool {

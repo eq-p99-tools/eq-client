@@ -583,6 +583,40 @@ pub(super) fn window(online: Res<OnlineState>, mut shown: ResMut<Shown>, mut inv
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn text_box(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        boxed: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if matches!(id, Some("MOTDViewer" | "RAID_MOTDViewer")) {
+            boxed.insert(details::MotdSurface::Viewer);
+        }
+    }
+    fn text_words(
+        &self,
+        id: Option<&str>,
+        _owner: crate::windows::WindowId,
+        words: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if matches!(id, Some("MOTDViewer" | "RAID_MOTDViewer")) {
+            words.insert(details::Viewer);
+        }
+    }
+    fn text_field(
+        &self,
+        id: Option<&str>,
+        owner: crate::windows::WindowId,
+        window: &mut ChildSpawnerCommands<'_>,
+        node: Node,
+    ) -> bool {
+        let Some(field) = details::of(owner, id) else {
+            return false;
+        };
+        details::field(window, field, node, id.unwrap_or_default());
+        true
+    }
+
     fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
         use crate::skinned::Listing;
         match id {

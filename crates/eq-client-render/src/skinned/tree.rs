@@ -2,8 +2,8 @@
 //! Widget behavior and live values remain with the skin owner and presentation module.
 use super::{
     Context, ScrolledText, ScrolledView, Shows, SkinPage, SkinTab, TABBED, TabFace, TabWords,
-    WORD_TAB_HEIGHT, aligned, at, border, border_insets, button, controls, frame, frame_tab, gauge,
-    items, label, looks, reflow::Geometry, rgb, scrollbar, spell_gem, title, to_f32,
+    WORD_TAB_HEIGHT, at, border, border_insets, button, controls, frame, frame_tab, gauge, items,
+    label, looks, reflow::Geometry, rgb, scrollbar, spell_gem, title, to_f32,
 };
 use crate::{
     theme::{self, Size},
@@ -11,7 +11,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_assets::{
-    sidl::{Align, Element, Screen},
+    sidl::{Element, Screen},
     ui::Area,
 };
 
@@ -263,28 +263,6 @@ fn tag_picture(picture: &mut EntityCommands, owner: WindowId, id: Option<&str>) 
     }
 }
 
-fn tag_client_box(boxed: &mut EntityCommands, owner: WindowId, id: Option<&str>) {
-    if owner == WindowId::Raid && matches!(id, Some("MOTDViewer" | "RAID_MOTDViewer")) {
-        boxed.insert(crate::raid::details::MotdSurface::Viewer);
-    }
-    if crate::map::label_box(owner, id) {
-        boxed.insert((Button, crate::map::LabelBox));
-    }
-    if let Some(channel) = crate::map::picker_box(owner, id) {
-        boxed.insert((Button, crate::map::PickerBox(channel)));
-    }
-    if let Some(field) = crate::alarm::Field::of(owner, id) {
-        boxed.insert((Button, field));
-    }
-    if crate::player_notes::is_box(owner, id) {
-        boxed.insert((Button, crate::player_notes::NotesBox));
-    }
-    if crate::file_window::is_box(owner, id) {
-        boxed.insert((Button, crate::file_window::EntryBox));
-    }
-    crate::bazaar::bind_field(boxed, owner, id);
-}
-
 /// A text box paints its own template inside the border, beneath the words.
 /// Even a fully transparent border can reserve space around the picture.
 fn text_client(
@@ -327,57 +305,32 @@ pub(super) fn text_box(
     let area = text.anchors.map_or(text.area, |anchors| {
         anchors.within(inside.width, inside.height)
     });
-    if let Some(field) = crate::raid::details::of(owner, text.id.as_deref()) {
-        crate::raid::details::field(
-            window,
-            field,
-            at(
-                inside.x + area.x,
-                inside.y + area.y,
-                area.width,
-                area.height,
-            ),
-            text.id.as_deref().unwrap_or_default(),
-        );
+    let skin = owner.skin();
+    let id = text.id.as_deref();
+    if skin.text_field(
+        id,
+        owner,
+        window,
+        at(
+            inside.x + area.x,
+            inside.y + area.y,
+            area.width,
+            area.height,
+        ),
+    ) {
         return;
     }
-    let number = owner == WindowId::Quantity && text.id.as_deref() == Some(controls::AMOUNT_BOX);
     let mut boxed = window.spawn(at(
         inside.x + area.x,
         inside.y + area.y,
         area.width,
         area.height,
     ));
-    if number {
-        boxed.insert((Button, controls::AmountBox));
-    }
-    // A report window's box takes the keyboard when clicked.
-    let report = crate::report_windows::ReportBox::of(text.id.as_deref(), owner);
-    let social_field = crate::socials::editor::bind_field(owner, text.id.as_deref(), &mut boxed);
-    if let Some(report) = report {
-        boxed.insert((Button, report));
-    }
-    let contact = crate::contacts::window::bind_field(&mut boxed, owner, text.id.as_deref());
-    tag_client_box(&mut boxed, owner, text.id.as_deref());
+    skin.text_box(id, owner, &mut boxed);
     boxed.with_children(|frame| {
         let client = text_client(frame, art, text.template.as_ref(), area);
         let ink = text.color.map_or(theme::INK_BRIGHT, rgb);
-        // The number stays on one line, in the middle of the box's height.
-        if number {
-            let node = Node {
-                align_items: AlignItems::Center,
-                ..at(
-                    client.x + 3.0,
-                    client.y,
-                    (client.width - 6.0).max(0.0),
-                    client.height,
-                )
-            };
-            let words = (controls::Amount, theme::text("", Size::Body, ink));
-            aligned(frame, node, Align::Left, words);
-            return;
-        }
-        if bazaar_number(frame, client, owner, text.id.as_deref(), ink) {
+        if skin.text_line(id, owner, frame, client, ink) {
             return;
         }
         let bar = text.scrollbar.as_ref();
@@ -410,113 +363,12 @@ pub(super) fn text_box(
                     ..default()
                 },
             ));
-            fill_words(
-                &mut words,
-                (owner, text.id.as_deref()),
-                (social_field, contact, report),
-            );
+            skin.text_words(id, owner, &mut words);
         });
         if let Some(look) = bar {
             scrollbar::spawn(frame, art, look, &client, (words_box, Some(owner)));
         }
     });
-}
-
-/// One line in the height left by the authored border. Keep horizontal
-/// clipping and the existing local editor; omit multiline vertical padding.
-fn bazaar_number(
-    parent: &mut ChildSpawnerCommands,
-    client: Area,
-    owner: WindowId,
-    id: Option<&str>,
-    ink: Color,
-) -> bool {
-    let Some(field) = crate::bazaar::Field::of(owner, id) else {
-        return false;
-    };
-    crate::bazaar::editor_field(
-        parent,
-        field,
-        at(client.x + 4.0, client.y, client.width - 8.0, client.height),
-        theme::font(Size::Body),
-        ink,
-    );
-    true
-}
-
-/// Marks a client-filled box's words with what fills them: the dialog's
-/// question, a note or book page, the item's description, or the words of a
-/// box the player types in.
-fn fill_words(
-    words: &mut EntityCommands,
-    (owner, id): (WindowId, Option<&str>),
-    (social, contact, report): (
-        Option<crate::socials::editor::Field>,
-        Option<crate::contacts::window::Page>,
-        Option<crate::report_windows::ReportBox>,
-    ),
-) {
-    if let Some(field) = crate::bazaar::Field::of(owner, id) {
-        words.insert(crate::bazaar::Words(field));
-        return;
-    }
-    match (owner, id) {
-        (WindowId::Confirmation, _) => {
-            words.insert(crate::confirm::QuestionText);
-        }
-        (WindowId::Raid, Some("MOTDViewer" | "RAID_MOTDViewer")) => {
-            words.insert(crate::raid::details::Viewer);
-        }
-        (WindowId::Note, _) => {
-            words.insert(crate::reading::Text::Note);
-        }
-        (WindowId::Book, Some("Page0")) => {
-            words.insert(crate::reading::Text::Page(0));
-        }
-        (WindowId::Book, Some("Page1")) => {
-            words.insert(crate::reading::Text::Page(1));
-        }
-        (WindowId::AlternateAdvancement, Some("Description")) => {
-            words.insert(crate::purchases::aa_skin::Words::Description);
-        }
-        (WindowId::Item, Some("ItemDescription")) => {
-            words.insert(crate::items::ItemText);
-        }
-        (WindowId::EditLabel, Some("ELW_LabelTextEditbox")) => {
-            words.insert(crate::map::LabelWords);
-        }
-        (WindowId::Help, Some("HPDisplay")) => {
-            words.insert(crate::help::Page);
-        }
-        (WindowId::Tips, Some("Display")) => {
-            words.insert(crate::tips::Display);
-        }
-        (WindowId::PlayerNotes, Some("PlayerNotesInput")) => {
-            words.insert(crate::player_notes::NotesWords);
-        }
-        (WindowId::FileSelection, Some("Entry")) => {
-            words.insert(crate::file_window::EntryWords);
-        }
-        (WindowId::Story, Some("Display")) => {
-            words.insert(crate::story::Display);
-        }
-        _ if let Some(field) = crate::alarm::Field::of(owner, id) => {
-            words.insert(crate::alarm::Words(field));
-        }
-        _ if let Some(channel) = crate::map::picker_box(owner, id) => {
-            words.insert(crate::map::PickerWords(channel));
-        }
-        _ if let Some(field) = social => {
-            words.insert(crate::socials::editor::Words(field));
-        }
-        _ if let Some(page) = contact => {
-            words.insert(crate::contacts::window::Draft(page));
-        }
-        _ if let Some(crate::report_windows::ReportBox(report)) = report => {
-            words.insert(crate::report_windows::ReportWords(report));
-        }
-        _ => (),
-    }
 }
 
 /// A skin's input top or adjacent transcript bottom already separates the
