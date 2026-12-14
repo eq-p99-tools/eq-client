@@ -130,7 +130,7 @@ fn a_seated_player_who_only_turns_is_never_sent_off_their_own_point() {
                     [seat.x, seat.y, seat.z].map(f32::to_bits),
                     "suppress_ground {suppress_ground}: {to:?}"
                 );
-                turned |= to.heading != seat.heading;
+                turned |= to.heading.to_bits() != seat.heading.to_bits();
                 bench.accept(&request);
             }
         }
