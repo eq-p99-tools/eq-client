@@ -690,6 +690,26 @@ pub(crate) fn quantity(
 pub(crate) struct BagSkin;
 
 impl super::SkinWindow for BagSkin {
+    /// A container window's augment section is left out: its list, its
+    /// two labels (named by piece, as labels keep no `ScreenID`) and its
+    /// Insert, Remove and Delete buttons. The client does not augment, so
+    /// the section is not drawn at all rather than drawn greyed, as the
+    /// project owner asked; a skin parks it beside the slots, where a
+    /// window fitted to its bag ([`super::fit`]) would otherwise show its
+    /// edge.
+    fn leaves_out_piece(&self, name: &str, element: &eq_client_assets::sidl::Element) -> bool {
+        use eq_client_assets::sidl::Element;
+        match element {
+            Element::Button(button) => matches!(
+                button.id.as_deref(),
+                Some("InsertButton" | "RemoveButton" | "DeleteButton")
+            ),
+            Element::Listbox(list) => list.id.as_deref() == Some("AugmentList"),
+            Element::Label(_) => matches!(name, "Augment_Label" | "AugmentInfoLabel"),
+            _ => false,
+        }
+    }
+
     fn label(
         &self,
         name: &str,

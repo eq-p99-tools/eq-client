@@ -111,6 +111,11 @@ fn titanium_memorization_gauge_shows_shared_remaining_points_until_submission() 
 }
 use super::*;
 
+/// Whether a window leaves this piece of its skin out.
+fn augment_section(owner: WindowId, name: &str, element: &Element) -> bool {
+    owner.skin().leaves_out_piece(name, element)
+}
+
 /// What the skin's button is in this window, in the words its window gave
 /// it; a button the window leaves out is `LeftOut`.
 fn does(id: &str, owner: WindowId) -> String {

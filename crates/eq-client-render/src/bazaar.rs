@@ -305,6 +305,10 @@ pub(crate) fn bind_field(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn client(&self, area: &mut bevy::ecs::system::EntityCommands<'_>) {
+        crate::skinned::bazaar_client(area);
+    }
+
     fn text_box(
         &self,
         id: Option<&str>,

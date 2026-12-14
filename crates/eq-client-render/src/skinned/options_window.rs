@@ -97,6 +97,23 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
 pub(crate) struct Skin;
 
 impl SkinWindow for Skin {
+    fn tabs(&self) -> Option<super::TabRules> {
+        Some(super::TabRules {
+            wraps: true,
+            grows: true,
+            ..Default::default()
+        })
+    }
+
+    /// The authored pages first, then any missing client controls.
+    fn pages(
+        &self,
+        tabs: &eq_client_assets::sidl::TabBox,
+        size: Vec2,
+    ) -> Option<Vec<eq_client_assets::sidl::Page>> {
+        Some(super::extensions::options_pages(tabs, size))
+    }
+
     fn slider(&self, id: &str, _owner: WindowId) -> Option<super::Sets> {
         LEVEL_SLIDERS
             .iter()

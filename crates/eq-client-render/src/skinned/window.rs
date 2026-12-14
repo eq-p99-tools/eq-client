@@ -114,6 +114,72 @@ pub(crate) trait SkinWindow: Send + Sync {
         false
     }
 
+    /// Gives the window's backdrop what the window keeps for it.
+    fn backdrop(&self, _backdrop: &mut EntityCommands<'_>) {}
+
+    /// Gives the area the window's pieces lie in what the window keeps for
+    /// it.
+    fn client(&self, _area: &mut EntityCommands<'_>) {}
+
+    /// Gives a picture of the skin's with this id what the window keeps
+    /// for it.
+    fn picture(&self, _id: Option<&str>, _picture: &mut EntityCommands<'_>) {}
+
+    /// What the skin's gauge with this name shows, where the window fills
+    /// it with something of its own.
+    fn gauge(&self, _name: &str) -> Option<Shows> {
+        None
+    }
+
+    /// Draws the skin's label itself, in place of the toolkit; false where
+    /// the window has nothing of its own for it.
+    fn draws_label(
+        &self,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _label: &eq_client_assets::sidl::Label,
+        _inside: &Area,
+    ) -> bool {
+        false
+    }
+
+    /// Whether the window leaves this piece of its skin out altogether.
+    fn leaves_out_piece(&self, _name: &str, _element: &eq_client_assets::sidl::Element) -> bool {
+        false
+    }
+
+    /// Whether the skin's view with this name is one the window draws in.
+    fn draws_in(&self, _view: &str) -> bool {
+        false
+    }
+
+    /// Gives the view the window draws in what the window keeps for it.
+    fn canvas(&self, _canvas: &mut EntityCommands<'_>) {}
+
+    /// How the window's tab boxes show their pages, a tab for each; None
+    /// for a window that shows only the first page.
+    fn tabs(&self) -> Option<TabRules> {
+        None
+    }
+
+    /// The pages of the window's outermost tab box, where the window adds
+    /// its own to the skin's.
+    fn pages(
+        &self,
+        _tabs: &eq_client_assets::sidl::TabBox,
+        _size: Vec2,
+    ) -> Option<Vec<eq_client_assets::sidl::Page>> {
+        None
+    }
+
+    /// Whether a page the skin places stretches with the window as it is
+    /// resized, where others keep to their start.
+    fn stretches_pages(&self) -> bool {
+        false
+    }
+
+    /// Gives the page of a tab box what the window keeps for it.
+    fn page(&self, _page: &eq_client_assets::sidl::Page, _viewport: &mut EntityCommands<'_>) {}
+
     /// Whether a label with this number is the window's one bold line,
     /// centered in its box.
     fn centers(&self, _kind: Option<u32>) -> bool {
@@ -171,6 +237,19 @@ impl Labelled {
         self.from_top = true;
         self
     }
+}
+
+/// How a window's tab boxes show their pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TabRules {
+    /// Whether the row of tabs wraps onto more rows, its height part of
+    /// the layout.
+    pub(crate) wraps: bool,
+    /// Whether a page fills what is left and grows only as its controls
+    /// need.
+    pub(crate) grows: bool,
+    /// Whether scripts name the outermost tabs by their pages' names.
+    pub(crate) named: bool,
 }
 
 /// A window that binds nothing of its own.

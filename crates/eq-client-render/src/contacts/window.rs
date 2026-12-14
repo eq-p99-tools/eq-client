@@ -477,6 +477,13 @@ pub(super) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn tabs(&self) -> Option<crate::skinned::TabRules> {
+        Some(crate::skinned::TabRules {
+            named: true,
+            ..Default::default()
+        })
+    }
+
     fn text_box(
         &self,
         id: Option<&str>,

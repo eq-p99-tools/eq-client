@@ -883,6 +883,36 @@ impl Plugin for MapPlugin {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn backdrop(&self, backdrop: &mut bevy::ecs::system::EntityCommands<'_>) {
+        backdrop.insert(Backdrop::Artwork);
+    }
+
+    fn picture(&self, _id: Option<&str>, picture: &mut bevy::ecs::system::EntityCommands<'_>) {
+        picture.insert(Backdrop::Artwork);
+    }
+
+    /// The map draws in its render area, over the skin's parchment.
+    fn draws_in(&self, view: &str) -> bool {
+        view == "MVW_MapRenderArea"
+    }
+
+    fn canvas(&self, canvas: &mut bevy::ecs::system::EntityCommands<'_>) {
+        canvas.insert(MapCanvas);
+    }
+
+    fn stretches_pages(&self) -> bool {
+        true
+    }
+
+    fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
+        button_for_screen(id).map(crate::skinned::Bound::carries)
+    }
+}
+
+/// How the map's toolbar binds its skin: its buttons are the map's.
+pub(crate) struct ToolbarSkin;
+
+impl crate::skinned::SkinWindow for ToolbarSkin {
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         button_for_screen(id).map(crate::skinned::Bound::carries)
     }

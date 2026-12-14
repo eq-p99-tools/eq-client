@@ -146,6 +146,13 @@ fn written(site: &crate::skinned::Site, ink: Color) -> impl Bundle {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn tabs(&self) -> Option<crate::skinned::TabRules> {
+        Some(crate::skinned::TabRules {
+            named: true,
+            ..Default::default()
+        })
+    }
+
     fn label(
         &self,
         name: &str,

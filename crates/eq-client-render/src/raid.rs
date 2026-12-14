@@ -583,6 +583,10 @@ pub(super) fn window(online: Res<OnlineState>, mut shown: ResMut<Shown>, mut inv
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn tabs(&self) -> Option<crate::skinned::TabRules> {
+        Some(crate::skinned::TabRules::default())
+    }
+
     fn text_box(
         &self,
         id: Option<&str>,

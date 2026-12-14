@@ -630,6 +630,19 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn tabs(&self) -> Option<crate::skinned::TabRules> {
+        Some(crate::skinned::TabRules::default())
+    }
+    fn page(
+        &self,
+        page: &eq_client_assets::sidl::Page,
+        viewport: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) {
+        if let Some(page) = TicketTab::of(&page.name) {
+            viewport.insert(page);
+        }
+    }
+
     fn text_words(
         &self,
         id: Option<&str>,

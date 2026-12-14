@@ -21,7 +21,7 @@ mod tree;
 use qol::pages as with_qol_page;
 use tree::draw;
 #[cfg(test)]
-use tree::{augment_section, text_box};
+use tree::text_box;
 
 mod presentation;
 pub(crate) use presentation::target_name;
@@ -35,7 +35,12 @@ use presentation::{fraction, gauge_text, raid_text, shown_now};
 pub(crate) mod actions_main;
 mod bindings;
 mod window;
-pub(crate) use window::{Bound, Labelled, Look, Plain, Site, SkinWindow};
+/// Marks the area a resizable search window's pieces lie in.
+pub(crate) fn bazaar_client(area: &mut EntityCommands<'_>) {
+    area.insert(bazaar_fit::Client);
+}
+
+pub(crate) use window::{Bound, Labelled, Look, Plain, Site, SkinWindow, TabRules};
 pub(crate) mod color_picker;
 mod colors;
 mod controls;
@@ -1002,16 +1007,6 @@ pub(crate) struct ScrolledView;
 
 /// The height of a tab that shows its page's words.
 pub(crate) const WORD_TAB_HEIGHT: f32 = 18.0;
-
-/// Windows whose tab boxes show every page, a tab for each.
-const TABBED: [WindowId; 6] = [
-    WindowId::AlternateAdvancement,
-    WindowId::ActionsWindow,
-    WindowId::Options,
-    WindowId::Friends,
-    WindowId::Help,
-    WindowId::Raid,
-];
 
 /// A tab of a skinned window's tab box: the page it shows. Each tab box
 /// keeps its own choice, by the name the skin gives it; one on another's

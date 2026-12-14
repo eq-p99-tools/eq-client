@@ -289,6 +289,22 @@ pub(crate) fn fill(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn draws_label(
+        &self,
+        window: &mut ChildSpawnerCommands<'_>,
+        label: &Label,
+        inside: &Area,
+    ) -> bool {
+        self::label(window, label, inside)
+    }
+
+    fn tabs(&self) -> Option<crate::skinned::TabRules> {
+        Some(crate::skinned::TabRules {
+            wraps: true,
+            ..Default::default()
+        })
+    }
+
     fn text_words(
         &self,
         id: Option<&str>,
