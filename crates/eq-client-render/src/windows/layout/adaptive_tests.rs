@@ -415,3 +415,83 @@ fn installed_position_round_trips_preserve_children_choices_and_the_full_window_
         );
     }
 }
+
+#[test]
+fn no_room_and_hidden_frames_keep_the_original_intent_and_size() {
+    let mut scene = Scene::new();
+    let panel = scene.panel(
+        WindowId::Map,
+        Vec2::new(40.0, 80.0),
+        Vec2::new(900.0, 700.0),
+        true,
+    );
+    scene.settle();
+    let original = scene.rect(panel);
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.5;
+    scene.settle();
+    assert_eq!(scene.rect(panel).min, Vec2::ZERO);
+    scene
+        .app
+        .world_mut()
+        .get_mut::<Node>(panel)
+        .unwrap()
+        .display = Display::None;
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.0;
+    scene.settle();
+    assert_eq!(
+        scene.app.world().resource::<Layouts>().0[&WindowId::Map].edges,
+        [px(40), px(80), Val::Auto, Val::Auto]
+    );
+    scene
+        .app
+        .world_mut()
+        .get_mut::<Node>(panel)
+        .unwrap()
+        .display = Display::Flex;
+    scene.settle();
+    assert_eq!(scene.rect(panel), original);
+    let settled = scene.rect(panel);
+    scene.settle();
+    assert_eq!(scene.rect(panel), settled);
+}
+
+#[test]
+fn scale_round_trips_use_the_measured_desktop_factor_without_rewriting_intent() {
+    for desktop in [1.0, 1.5, 2.0] {
+        let mut scene = Scene::new();
+        scene
+            .app
+            .world_mut()
+            .get_mut::<Window>(scene.window)
+            .unwrap()
+            .resolution
+            .set_scale_factor_override(Some(desktop));
+        scene
+            .app
+            .world_mut()
+            .get_mut::<Camera>(scene.camera)
+            .unwrap()
+            .computed
+            .target_info
+            .as_mut()
+            .unwrap()
+            .scale_factor = desktop;
+        let panel = scene.panel(
+            WindowId::Chat,
+            Vec2::new(300.0, 200.0),
+            Vec2::new(200.0, 100.0),
+            true,
+        );
+        scene.settle();
+        let original = scene.rect(panel);
+        for scale in [1.5, 0.75, 1.0] {
+            scene.app.world_mut().resource_mut::<UiScale>().0 = scale;
+            scene.settle();
+        }
+        assert_eq!(scene.rect(panel), original);
+        assert_eq!(
+            scene.app.world().resource::<Layouts>().0[&WindowId::Chat].edges,
+            [px(300), px(200), Val::Auto, Val::Auto]
+        );
+    }
+}

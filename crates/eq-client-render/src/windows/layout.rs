@@ -174,6 +174,9 @@ pub(crate) fn remember(
             .position_fit
             .as_ref()
             .map_or_else(|| position::Position::read(&node), |fit| fit.intent(&node));
+        if !position.valid() {
+            continue;
+        }
         layouts.0.insert(
             key.0,
             Saved {
