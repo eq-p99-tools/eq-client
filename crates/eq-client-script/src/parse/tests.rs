@@ -1621,6 +1621,7 @@ fn raid_notes_selector_parses_one_based_rows_without_changing_legacy_forms() {
     let Step::Click(notes) = steps[2] else {
         panic!("expected a Notes click");
     };
+    assert_eq!(notes, ClickTarget::RaidNotesRow(1));
     assert_ne!(notes, ClickTarget::RaidRow(true, 1));
     assert_ne!(notes, ClickTarget::RaidRow(false, 1));
     assert_eq!(steps[3], Step::RightClick(notes));

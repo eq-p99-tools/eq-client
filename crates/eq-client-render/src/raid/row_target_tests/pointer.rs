@@ -215,12 +215,17 @@ fn fixture(list: RaidList) -> (App, Entity, mpsc::Receiver<ClientCommand>) {
             height: px(32),
             ..default()
         },
-        // Explicit synthetic selector for the Notes/Looters control; no native ID claim.
+        // Synthetic selector for Looters/nonrow controls only; no native ID claim.
         crate::skinned::SkinId {
             window: WindowId::Raid,
             id: "TestRaidMember".into(),
         },
     ));
+    if list == RaidList::Notes {
+        app.world_mut()
+            .entity_mut(row)
+            .remove::<crate::skinned::SkinId>();
+    }
     app.finish();
     app.cleanup();
     for _ in 0..5 {
@@ -297,7 +302,8 @@ fn selector(list: RaidList) -> &'static str {
     match list {
         RaidList::Grouped => r#""raid_row", "grouped", 1"#,
         RaidList::Ungrouped => r#""raid_row", "ungrouped", 1"#,
-        RaidList::Notes | RaidList::Looters => r#""button", "raid", "TestRaidMember""#,
+        RaidList::Notes => r#""raid_row", "notes", 1"#,
+        RaidList::Looters => r#""button", "raid", "TestRaidMember""#,
     }
 }
 

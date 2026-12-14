@@ -25,6 +25,13 @@ fn fixture() -> (App, Notes, mpsc::Receiver<ClientCommand>) {
     actor.name = "Second".into();
     actor.kind = SpawnKind::Player;
     testing::spawn_entry(&mut online, 9, actor);
+    testing::news(
+        &mut online,
+        [WorldEvent::Raid(RaidUpdate::Leader {
+            name: "Friend".into(),
+        })],
+    );
+    assert!(!online.world().leads_raid());
     let page = app
         .world_mut()
         .spawn(Node {
@@ -55,6 +62,7 @@ fn fixture() -> (App, Notes, mpsc::Receiver<ClientCommand>) {
     app.add_systems(
         Update,
         (
+            crate::windows::pointer::wheel.before(crate::script::pointer::turn),
             crate::raid::fill.after(buttons),
             crate::skinned::scroll_lists.after(crate::script::pointer::turn),
         ),
@@ -87,8 +95,12 @@ fn execute(app: &mut App, source: &str) -> Phase {
 
 #[test]
 fn raid_notes_script_left_and_right_use_real_rows_without_synthetic_ids() {
-    for right in [false, true] {
+    for (scale, right) in [(0.75, false), (1.0, false), (1.5, false), (1.0, true)] {
         let (mut app, _, receiver) = fixture();
+        app.world_mut().resource_mut::<UiScale>().0 = scale;
+        for _ in 0..5 {
+            tick(&mut app);
+        }
         let command = if right { "right_click" } else { "click" };
         assert_eq!(
             execute(&mut app, &format!("{command}(\"raid_row\", \"notes\", 1)")),
@@ -136,45 +148,45 @@ fn raid_notes_selector_never_falls_back_to_another_list_or_missing_row() {
 
 #[test]
 fn raid_notes_selector_keeps_hidden_pages_hidden_and_refuses_missing_lists() {
-    for missing in [false, true] {
-        let (mut app, notes, receiver) = fixture();
-        if missing {
-            app.world_mut().entity_mut(notes.list).despawn();
-        } else {
-            app.world_mut().get_mut::<Node>(notes.page).unwrap().display = Display::None;
-        }
-        tick(&mut app);
-        assert_eq!(
-            execute(&mut app, "click(\"raid_row\", \"notes\", 1)"),
-            Phase::Failed
-        );
-        assert!(receiver.try_recv().is_err());
-        assert!(app.world().resource::<RaidChoice>().0.is_none());
-        if !missing {
-            assert_eq!(
-                app.world().get::<Node>(notes.page).unwrap().display,
-                Display::None
-            );
+    for command in ["click", "right_click"] {
+        for missing in [false, true] {
+            let (mut app, notes, receiver) = fixture();
+            if missing {
+                app.world_mut().entity_mut(notes.list).despawn();
+            } else {
+                app.world_mut().get_mut::<Node>(notes.page).unwrap().display = Display::None;
+            }
+            tick(&mut app);
+            let source = format!("{command}(\"raid_row\", \"notes\", 1)");
+            assert_eq!(execute(&mut app, &source), Phase::Failed);
+            assert!(receiver.try_recv().is_err());
+            assert!(app.world().resource::<RaidChoice>().0.is_none());
+            if !missing {
+                assert_eq!(
+                    app.world().get::<Node>(notes.page).unwrap().display,
+                    Display::None
+                );
+            }
         }
     }
 }
 
 #[test]
 fn raid_notes_selector_rejects_stale_session_and_roster_identity() {
-    for session in [false, true] {
-        let (mut app, notes, receiver) = fixture();
-        let mut row = app.world_mut().get_mut::<RaidRow>(notes.row).unwrap();
-        if session {
-            row.identity.0 = Some(999);
-        } else {
-            row.identity.1 += 1;
+    for command in ["click", "right_click"] {
+        for session in [false, true] {
+            let (mut app, notes, receiver) = fixture();
+            let mut row = app.world_mut().get_mut::<RaidRow>(notes.row).unwrap();
+            if session {
+                row.identity.0 = Some(999);
+            } else {
+                row.identity.1 += 1;
+            }
+            let source = format!("{command}(\"raid_row\", \"notes\", 1)");
+            assert_eq!(execute(&mut app, &source), Phase::Completed);
+            assert!(receiver.try_recv().is_err());
+            assert!(app.world().resource::<RaidChoice>().0.is_none());
         }
-        assert_eq!(
-            execute(&mut app, "click(\"raid_row\", \"notes\", 1)"),
-            Phase::Completed
-        );
-        assert!(receiver.try_recv().is_err());
-        assert!(app.world().resource::<RaidChoice>().0.is_none());
     }
 }
 
