@@ -330,6 +330,7 @@ fn replacement_uses_saved_placement_but_its_own_body_and_dimensions() {
 }
 
 mod apart {
+    use super::super::apart::{free_position, on_screen, overlaps};
     use super::super::constrain;
     use crate::windows::{ActiveDrag, DragState, Frame, WindowId, menu::Launcher};
     use bevy::{ecs::system::RunSystemOnce, prelude::*, window::PrimaryWindow};
@@ -558,5 +559,70 @@ mod apart {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn off_screen_songs_still_require_a_visible_group_even_when_minimized() {
+        let mut world = scene(800, 600);
+        let songs = frame(
+            &mut world,
+            WindowId::ShortEffects,
+            Rect::new(700., 580., 800., 680.),
+            1.,
+        );
+        world.get_mut::<Frame>(songs).unwrap().minimized = true;
+        let group = frame(
+            &mut world,
+            WindowId::Group,
+            Rect::new(0., 0., 100., 100.),
+            1.,
+        );
+        world.entity_mut(group).insert(Visibility::Hidden);
+        let original = edges(&world, songs);
+        world.run_system_once(constrain).unwrap();
+        assert_eq!(edges(&world, songs), original);
+        world.entity_mut(group).insert(Visibility::Visible);
+        world.run_system_once(constrain).unwrap();
+        assert_eq!(edges(&world, songs), [Val::Auto, px(500), px(0), Val::Auto]);
+    }
+
+    #[test]
+    fn the_reported_overlap_fits_beside_group_and_clear_of_untouched_neighbors() {
+        let songs = Rect::from_corners(Vec2::new(853.0, 394.0), Vec2::new(1000.0, 597.0));
+        let obstacles = [
+            Rect::from_corners(Vec2::new(853.0, 288.0), Vec2::new(1000.0, 492.0)),
+            Rect::from_corners(Vec2::new(777.0, 0.0), Vec2::new(910.0, 394.0)),
+            Rect::from_corners(Vec2::new(853.0, 665.0), Vec2::new(1000.0, 709.0)),
+        ];
+        let position = free_position(Vec2::new(1000.0, 900.0), songs, &obstacles).unwrap();
+        let result = Rect::from_corners(position, position + songs.size());
+        assert!(on_screen(result, Vec2::new(1000.0, 900.0)));
+        assert!(obstacles.iter().all(|other| !overlaps(result, *other)));
+        assert_eq!(result.size(), songs.size());
+    }
+
+    #[test]
+    fn a_small_viewport_uses_free_space_without_shrinking_the_song_slots() {
+        let viewport = Vec2::new(640.0, 480.0);
+        let songs = Rect::from_corners(Vec2::new(493.0, 394.0), Vec2::new(640.0, 597.0));
+        let obstacles = [
+            Rect::from_corners(Vec2::new(493.0, 250.0), Vec2::new(640.0, 454.0)),
+            Rect::from_corners(Vec2::new(507.0, 0.0), Vec2::new(640.0, 394.0)),
+        ];
+        let position = free_position(viewport, songs, &obstacles).unwrap();
+        let result = Rect::from_corners(position, position + songs.size());
+        assert!(on_screen(result, viewport));
+        assert!(obstacles.iter().all(|other| !overlaps(result, *other)));
+        assert_eq!(result.size(), songs.size());
+    }
+
+    #[test]
+    fn a_clear_position_stays_put_and_an_impossible_fit_invents_no_space() {
+        let songs = Rect::from_corners(Vec2::new(400.0, 100.0), Vec2::new(547.0, 303.0));
+        assert_eq!(
+            free_position(Vec2::new(1000.0, 900.0), songs, &[]),
+            Some(songs.min)
+        );
+        assert!(free_position(Vec2::new(100.0, 100.0), songs, &[]).is_none());
     }
 }

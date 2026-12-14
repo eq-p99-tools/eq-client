@@ -250,7 +250,7 @@ fn visible_rect(
     (rect.min.is_finite() && rect.max.is_finite()).then_some(rect)
 }
 
-fn on_screen(rect: Rect, viewport: Vec2) -> bool {
+pub(super) fn on_screen(rect: Rect, viewport: Vec2) -> bool {
     rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(viewport).all()
 }
 
@@ -295,49 +295,4 @@ pub(super) fn free_position(viewport: Vec2, songs: Rect, obstacles: &[Rect]) -> 
         }
     }
     best.map(|(_, position)| position)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_reported_overlap_fits_beside_group_and_clear_of_untouched_neighbors() {
-        let songs = Rect::from_corners(Vec2::new(853.0, 394.0), Vec2::new(1000.0, 597.0));
-        let obstacles = [
-            Rect::from_corners(Vec2::new(853.0, 288.0), Vec2::new(1000.0, 492.0)),
-            Rect::from_corners(Vec2::new(777.0, 0.0), Vec2::new(910.0, 394.0)),
-            Rect::from_corners(Vec2::new(853.0, 665.0), Vec2::new(1000.0, 709.0)),
-        ];
-        let position = free_position(Vec2::new(1000.0, 900.0), songs, &obstacles).unwrap();
-        let result = Rect::from_corners(position, position + songs.size());
-        assert!(on_screen(result, Vec2::new(1000.0, 900.0)));
-        assert!(obstacles.iter().all(|other| !overlaps(result, *other)));
-        assert_eq!(result.size(), songs.size());
-    }
-
-    #[test]
-    fn a_small_viewport_uses_free_space_without_shrinking_the_song_slots() {
-        let viewport = Vec2::new(640.0, 480.0);
-        let songs = Rect::from_corners(Vec2::new(493.0, 394.0), Vec2::new(640.0, 597.0));
-        let obstacles = [
-            Rect::from_corners(Vec2::new(493.0, 250.0), Vec2::new(640.0, 454.0)),
-            Rect::from_corners(Vec2::new(507.0, 0.0), Vec2::new(640.0, 394.0)),
-        ];
-        let position = free_position(viewport, songs, &obstacles).unwrap();
-        let result = Rect::from_corners(position, position + songs.size());
-        assert!(on_screen(result, viewport));
-        assert!(obstacles.iter().all(|other| !overlaps(result, *other)));
-        assert_eq!(result.size(), songs.size());
-    }
-
-    #[test]
-    fn a_clear_position_stays_put_and_an_impossible_fit_invents_no_space() {
-        let songs = Rect::from_corners(Vec2::new(400.0, 100.0), Vec2::new(547.0, 303.0));
-        assert_eq!(
-            free_position(Vec2::new(1000.0, 900.0), songs, &[]),
-            Some(songs.min)
-        );
-        assert!(free_position(Vec2::new(100.0, 100.0), songs, &[]).is_none());
-    }
 }
