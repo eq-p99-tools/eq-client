@@ -14,6 +14,8 @@ pub(crate) mod option_lists;
 mod qol;
 #[cfg(test)]
 mod raid_window_tests;
+#[cfg(test)]
+mod record_tests;
 mod tree;
 #[cfg(test)]
 use qol::pages as with_qol_page;
