@@ -475,6 +475,10 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "StoryList").then_some(crate::skinned::Listing::Story)
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         (id == "AutomaticButton").then(|| crate::skinned::Bound::carries(AutomaticButton))
     }

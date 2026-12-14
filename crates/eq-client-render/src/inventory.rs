@@ -887,6 +887,10 @@ impl crate::skinned::SkinWindow for Skin {
 pub(crate) struct QuantitySkin;
 
 impl crate::skinned::SkinWindow for QuantitySkin {
+    fn slider(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
+        (id == crate::skinned::QUANTITY_SLIDER).then_some(crate::skinned::Sets::Quantity)
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         (id == "QTYW_Accept_Button").then(|| crate::skinned::Bound::carries(SplitAction::Confirm))
     }

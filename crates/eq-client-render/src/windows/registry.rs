@@ -552,6 +552,8 @@ impl WindowId {
             Self::Options => &crate::skinned::options_window::Skin,
             Self::AdvancedDisplay => &crate::skinned::options_window::AdvancedSkin,
             Self::Target => &crate::target::Skin,
+            Self::Guild => &crate::guild::Skin,
+            Self::Skills | Self::SkillSelect => &crate::skills::Skin,
             _ => &crate::skinned::Plain,
         }
     }

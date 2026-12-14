@@ -46,6 +46,40 @@ pub(crate) trait SkinWindow: Send + Sync {
         None
     }
 
+    /// What the skin's slider with this id sets, if the client keeps
+    /// something for it.
+    fn slider(&self, _id: &str, _owner: WindowId) -> Option<super::Sets> {
+        None
+    }
+
+    /// What the skin's drop-down with this id chooses, if the client keeps
+    /// a choice for it.
+    fn drop_down(&self, _id: &str, _owner: WindowId) -> Option<super::Choosing> {
+        None
+    }
+
+    /// What the skin's list with this id shows, if the client fills it.
+    fn list(&self, _id: &str, _owner: WindowId) -> Option<super::Listing> {
+        None
+    }
+
+    /// Whether the window leaves the skin's list with this id out.
+    fn leaves_out_list(&self, _id: &str) -> bool {
+        false
+    }
+
+    /// Whether the window's lists follow its size as it is resized, their
+    /// scrollbars kept.
+    fn resizes_lists(&self) -> bool {
+        false
+    }
+
+    /// What a label with this name shows of a slider or a setting of the
+    /// window's.
+    fn value_label(&self, _name: &str) -> Option<super::ValueLabel> {
+        None
+    }
+
     /// Whether a label with this number is the window's one bold line,
     /// centered in its box.
     fn centers(&self, _kind: Option<u32>) -> bool {

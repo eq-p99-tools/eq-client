@@ -78,6 +78,19 @@ pub(super) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn drop_down(
+        &self,
+        id: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Choosing> {
+        (id == "RAIDOPTIONS_SetLootTypeCombo").then_some(crate::skinned::Choosing::RaidLoot)
+    }
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "RAIDOPTIONS_LooterList").then_some(crate::skinned::Listing::Raid(
+            crate::raid::RaidList::Looters,
+        ))
+    }
+
     fn label(
         &self,
         name: &str,

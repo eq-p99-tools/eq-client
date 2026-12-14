@@ -477,6 +477,14 @@ pub(super) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        match id {
+            "FriendsList" => Some(crate::skinned::Listing::Contacts(Page::Friends)),
+            "IgnoreList" => Some(crate::skinned::Listing::Contacts(Page::Ignore)),
+            _ => None,
+        }
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         Action::named(id).map(crate::skinned::Bound::carries)
     }

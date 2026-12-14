@@ -699,6 +699,15 @@ impl Plugin for GuildPlugin {
 #[path = "guild/disband_tests.rs"]
 mod disband_tests;
 
+/// How the guild window binds its skin: the member list.
+pub(crate) struct Skin;
+
+impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "MemberList").then_some(crate::skinned::Listing::Guild)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{command as command_for, *};

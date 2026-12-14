@@ -289,6 +289,10 @@ pub(crate) fn fill(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        list_kind(id).map(crate::skinned::Listing::Advancement)
+    }
+
     fn button(&self, id: &str, owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::Bound;
         Some(match id {

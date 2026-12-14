@@ -1483,6 +1483,11 @@ fn button(parent: &mut ChildSpawnerCommands, action: Action, label: &str) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (owner == crate::windows::WindowId::Merchant && id == "ItemList")
+            .then_some(crate::skinned::Listing::Merchant)
+    }
+
     fn label(
         &self,
         name: &str,

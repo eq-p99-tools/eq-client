@@ -581,6 +581,17 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn drop_down(
+        &self,
+        id: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Choosing> {
+        (id == "DirHistory").then_some(crate::skinned::Choosing::Folder)
+    }
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "FileList").then_some(crate::skinned::Listing::Files)
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         Control::of(id).map(crate::skinned::Bound::carries)
     }

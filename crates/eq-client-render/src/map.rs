@@ -902,6 +902,10 @@ impl crate::skinned::SkinWindow for LabelSkin {
 pub(crate) struct PickerSkin;
 
 impl crate::skinned::SkinWindow for PickerSkin {
+    fn slider(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
+        picker_slider(owner, id).map(crate::skinned::Sets::Channel)
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, SkinButton, at};
         let control = PickerControl::of(id)?;

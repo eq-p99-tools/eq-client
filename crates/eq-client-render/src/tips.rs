@@ -297,6 +297,12 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    /// The window hides its history, which only the context tips show
+    /// (read eq-1dl follow-up 4).
+    fn leaves_out_list(&self, id: &str) -> bool {
+        id == "History"
+    }
+
     /// The window hides its "Don't show this tip again" label with its
     /// box (read eq-1dl follow-up 4).
     fn leaves_out_label(&self, name: &str) -> bool {

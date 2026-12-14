@@ -305,6 +305,20 @@ pub(crate) fn bind_field(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn drop_down(
+        &self,
+        id: &str,
+        owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Choosing> {
+        Filter::of(owner, Some(id)).map(crate::skinned::Choosing::Bazaar)
+    }
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "BZR_ItemList").then_some(crate::skinned::Listing::Bazaar)
+    }
+    fn resizes_lists(&self) -> bool {
+        true
+    }
+
     fn button(&self, id: &str, owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::Bound;
         Some(if id == "BZR_DoneButton" {

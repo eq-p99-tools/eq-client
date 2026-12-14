@@ -1160,6 +1160,17 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn slider(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Sets> {
+        (id == "Volume").then_some(crate::skinned::Sets::SongVolume)
+    }
+    fn drop_down(
+        &self,
+        id: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Choosing> {
+        matches!(id, "SongSelector" | "MPW_SongSelector").then_some(crate::skinned::Choosing::Song)
+    }
+
     fn label(
         &self,
         name: &str,

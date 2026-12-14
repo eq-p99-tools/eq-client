@@ -583,6 +583,16 @@ pub(super) fn window(online: Res<OnlineState>, mut shown: ResMut<Shown>, mut inv
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        use crate::skinned::Listing;
+        match id {
+            "RAID_PlayerList" => Some(Listing::Raid(RaidList::Grouped)),
+            "RAID_NoteList" => Some(Listing::Raid(RaidList::Notes)),
+            "RAID_NotInGroupPlayerList" => Some(Listing::Raid(RaidList::Ungrouped)),
+            _ => None,
+        }
+    }
+
     fn label(
         &self,
         name: &str,

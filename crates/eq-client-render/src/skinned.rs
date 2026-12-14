@@ -69,9 +69,9 @@ mod perimeter_tests;
 pub(crate) mod scrollbar;
 
 pub(crate) use controls::{
-    AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Sets, SkinSlider, bazaar_combo,
-    drop_downs, fill_lists, headings, light_choices, scroll_lists, show_amount, show_choices,
-    show_sliders, slide, type_amount,
+    AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Listing, QUANTITY_SLIDER, Sets,
+    SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_lists, headings, light_choices,
+    scroll_lists, show_amount, show_choices, show_sliders, slide, type_amount,
 };
 
 pub(crate) use items::{
@@ -2588,7 +2588,7 @@ fn plain_label(
         color_picker::draw_swatch(window, owner, channels, node, font(label.font));
         return;
     }
-    match controls::value_label(name, owner) {
+    match owner.skin().value_label(name) {
         Some(controls::ValueLabel::Shows(level)) => aligned_in(
             window,
             node,

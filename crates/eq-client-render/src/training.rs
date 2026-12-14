@@ -371,6 +371,10 @@ pub(crate) fn practice_points(world: &ClientWorld) -> String {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn list(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
+        (id == "SkillList").then_some(crate::skinned::Listing::Training)
+    }
+
     fn label(
         &self,
         name: &str,

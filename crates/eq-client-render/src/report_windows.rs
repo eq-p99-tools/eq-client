@@ -865,6 +865,15 @@ impl Plugin for ReportWindowsPlugin {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn drop_down(
+        &self,
+        id: &str,
+        owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Choosing> {
+        (owner == WindowId::BugReport && id == "BugTypes")
+            .then_some(crate::skinned::Choosing::BugType)
+    }
+
     fn label(
         &self,
         name: &str,
