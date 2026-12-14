@@ -111,8 +111,9 @@ fn measured_layout(app: &mut App, desktop: f32) {
             PropagateSet::<ComputedUiRenderTargetInfo>::default()
                 .after(propagate_ui_target_cameras)
                 .before(ui_layout_system),
-        )
-        .add_systems(PostUpdate, layout::constrain.after(ui_layout_system));
+        );
+    layout::visibility_tests::install(app);
+    layout::install_constraint(app);
     app.world_mut().spawn((
         Camera2d,
         Camera {
@@ -311,6 +312,17 @@ fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselectin
         for _ in 0..4 {
             app.update();
         }
+        let inverse = app
+            .world()
+            .get::<ComputedNode>(entity)
+            .unwrap()
+            .inverse_scale_factor();
+        let (Val::Px(left), Val::Px(top)) = position(&app, entity) else {
+            panic!("expected explicit automatic source coordinates");
+        };
+        measured(&app, entity, Vec2::new(left, top), inverse.recip());
+        let saved = app.world().resource::<Layouts>().0[&WindowId::Loot];
+        assert_eq!(saved.edges, [px(1700), px(1000), Val::Auto, Val::Auto]);
     }
     assert_eq!(position(&app, entity), (px(1700), px(1000)));
     assert_eq!(

@@ -34,9 +34,7 @@ impl Scene {
             .query_filtered::<Entity, With<menu::Launcher>>()
             .single(world)
             .unwrap();
-        world
-            .entity_mut(launcher)
-            .insert((InheritedVisibility::VISIBLE, ComputedStackIndex(99)));
+        world.entity_mut(launcher).insert(ComputedStackIndex(99));
         app.add_plugins(TaskPoolPlugin::default())
             .add_plugins(HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(
                 PostUpdate,
@@ -69,8 +67,9 @@ impl Scene {
                     .after(propagate_ui_target_cameras)
                     .before(ui_layout_system),
             )
-            .add_systems(PostUpdate, remember.before(ui_layout_system))
-            .add_systems(PostUpdate, constrain.after(ui_layout_system));
+            .add_systems(PostUpdate, remember.before(ui_layout_system));
+        super::visibility_tests::install(&mut app);
+        super::install_constraint(&mut app);
         let camera = app
             .world_mut()
             .spawn((
@@ -115,7 +114,6 @@ impl Scene {
                 id,
                 BackgroundColor::default(),
                 BorderColor::default(),
-                InheritedVisibility::VISIBLE,
                 ComputedStackIndex(100),
             ))
             .id();
@@ -133,6 +131,11 @@ impl Scene {
     }
 
     fn resize(&mut self, size: UVec2) {
+        self.canvas(size);
+        self.settle();
+    }
+
+    fn canvas(&mut self, size: UVec2) {
         self.app
             .world_mut()
             .get_mut::<Window>(self.window)
@@ -150,7 +153,6 @@ impl Scene {
             .as_mut()
             .unwrap()
             .physical_size = size;
-        self.settle();
     }
 
     fn rect(&self, entity: Entity) -> Rect {
@@ -494,4 +496,142 @@ fn scale_round_trips_use_the_measured_desktop_factor_without_rewriting_intent() 
             [px(300), px(200), Val::Auto, Val::Auto]
         );
     }
+}
+
+#[test]
+fn first_visible_frame_fits_after_current_visibility_propagation() {
+    let mut scene = Scene::new();
+    let panel = scene.panel(
+        WindowId::Chat,
+        Vec2::new(950.0, 850.0),
+        Vec2::new(200.0, 100.0),
+        true,
+    );
+    assert!(
+        !scene
+            .app
+            .world()
+            .get::<InheritedVisibility>(panel)
+            .unwrap()
+            .get()
+    );
+    scene.app.update();
+    assert!(
+        scene
+            .app
+            .world()
+            .get::<InheritedVisibility>(panel)
+            .unwrap()
+            .get()
+    );
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(800), px(800)));
+    assert_eq!(
+        scene.app.world().resource::<Layouts>().0[&WindowId::Chat].edges,
+        [px(950), px(850), Val::Auto, Val::Auto]
+    );
+}
+
+#[test]
+fn inherited_hidden_parent_preserves_intent_and_reveal_fits_without_extra_updates() {
+    let mut scene = Scene::new();
+    let parent = scene
+        .app
+        .world_mut()
+        .spawn((
+            Node {
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            Visibility::Hidden,
+        ))
+        .id();
+    let panel = scene.panel(
+        WindowId::Chat,
+        Vec2::new(950.0, 850.0),
+        Vec2::new(200.0, 100.0),
+        true,
+    );
+    scene
+        .app
+        .world_mut()
+        .entity_mut(panel)
+        .insert(ChildOf(parent));
+    scene.app.update();
+    assert!(
+        !scene
+            .app
+            .world()
+            .get::<InheritedVisibility>(panel)
+            .unwrap()
+            .get()
+    );
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(950), px(850)));
+    assert!(
+        scene
+            .app
+            .world()
+            .get::<Frame>(panel)
+            .unwrap()
+            .position_fit
+            .is_none()
+    );
+    *scene.app.world_mut().get_mut::<Visibility>(parent).unwrap() = Visibility::Visible;
+    scene.app.update();
+    assert!(
+        scene
+            .app
+            .world()
+            .get::<InheritedVisibility>(panel)
+            .unwrap()
+            .get()
+    );
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(800), px(800)));
+}
+
+#[test]
+fn explicitly_hidden_or_unlaid_out_frames_keep_canonical_intent_on_reveal() {
+    let mut scene = Scene::new();
+    let panel = scene.panel(
+        WindowId::Chat,
+        Vec2::new(950.0, 850.0),
+        Vec2::new(200.0, 100.0),
+        true,
+    );
+    scene.app.update();
+    *scene.app.world_mut().get_mut::<Visibility>(panel).unwrap() = Visibility::Hidden;
+    scene.canvas(UVec2::new(600, 400));
+    scene.app.update();
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(800), px(800)));
+    *scene.app.world_mut().get_mut::<Visibility>(panel).unwrap() = Visibility::Visible;
+    scene.app.update();
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(400), px(300)));
+    scene
+        .app
+        .world_mut()
+        .get_mut::<Node>(panel)
+        .unwrap()
+        .display = Display::None;
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.5;
+    scene.app.update();
+    assert_eq!(
+        scene.app.world().resource::<Layouts>().0[&WindowId::Chat].edges,
+        [px(950), px(850), Val::Auto, Val::Auto]
+    );
+    scene
+        .app
+        .world_mut()
+        .get_mut::<Node>(panel)
+        .unwrap()
+        .display = Display::Flex;
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.0;
+    scene.canvas(UVec2::new(1400, 1100));
+    scene.app.update();
+    let node = scene.app.world().get::<Node>(panel).unwrap();
+    assert_eq!((node.left, node.top), (px(950), px(850)));
 }

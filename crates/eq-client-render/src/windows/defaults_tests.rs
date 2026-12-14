@@ -176,6 +176,11 @@ fn exact_negative_defaults_wait_for_the_measured_scaled_viewport_constraint() {
         let node = app.world().get::<Node>(entity).unwrap();
         assert_eq!((node.left, node.top), (px(-1), px(-1)));
         // Supply the measured physical bounds that the UI layout pass owns.
+        // This manual measurement fixture also declares a currently visible
+        // frame; no visibility plugin runs in testing::app.
+        app.world_mut()
+            .entity_mut(entity)
+            .insert(InheritedVisibility::VISIBLE);
         {
             let mut measured = app.world_mut().get_mut::<ComputedNode>(entity).unwrap();
             measured.size = Vec2::new(200.0, 150.0) * scale;

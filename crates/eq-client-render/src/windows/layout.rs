@@ -65,6 +65,17 @@ impl Layouts {
     }
 }
 
+/// Consume current inherited visibility, including a frame's first visible
+/// update, without changing the existing post-layout projection contract.
+pub(super) fn install_constraint(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        constrain
+            .after(bevy::ui::UiSystems::Layout)
+            .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+    );
+}
+
 /// Keeps explicitly placed panels reachable after resizing or UI scale changes.
 pub(crate) fn constrain(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -197,3 +208,6 @@ mod tests;
 
 #[cfg(test)]
 mod adaptive_tests;
+
+#[cfg(test)]
+pub(super) mod visibility_tests;

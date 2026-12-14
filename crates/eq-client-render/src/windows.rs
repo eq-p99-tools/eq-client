@@ -85,10 +85,7 @@ pub(super) fn register_layout(app: &mut App) {
             .chain()
             .before(bevy::ui::UiSystems::Layout),
     );
-    app.add_systems(
-        PostUpdate,
-        layout::constrain.after(bevy::ui::UiSystems::Layout),
-    );
+    layout::install_constraint(app);
 }
 
 /// The window a drag surface belongs to, which keys its saved placement.
