@@ -289,6 +289,10 @@ pub(crate) fn fill(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn usable(&self, screen: Option<&Screen>) -> bool {
+        screen.is_some_and(self::usable)
+    }
+
     fn draws_label(
         &self,
         window: &mut ChildSpawnerCommands<'_>,

@@ -726,6 +726,32 @@ pub(crate) fn memorize(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn footer(&self) -> f32 {
+        crate::spellbook::search::FOOTER_HEIGHT
+    }
+
+    fn frame_extras(
+        &self,
+        window: &mut ChildSpawnerCommands<'_>,
+        frame: Entity,
+        screen: &eq_client_assets::sidl::Screen,
+    ) {
+        if screen.area.width <= 0.0 || screen.area.height <= 0.0 {
+            return;
+        }
+        let base_height = screen.area.height + crate::spellbook::search::FOOTER_HEIGHT;
+        crate::spellbook::search::spawn(
+            window,
+            crate::skinned::at(
+                0.0,
+                screen.area.height,
+                screen.area.width,
+                crate::spellbook::search::FOOTER_HEIGHT,
+            ),
+        );
+        crate::spellbook::sets::ui::spawn(window, Some((frame, screen.area.width, base_height)));
+    }
+
     fn label(
         &self,
         name: &str,

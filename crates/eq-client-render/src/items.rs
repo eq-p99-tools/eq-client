@@ -732,6 +732,16 @@ pub(super) fn scroll(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    /// The item display closes as the client's own panel's Close does.
+    fn close(
+        &self,
+        _owner: crate::windows::WindowId,
+        drawn: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) -> bool {
+        drawn.insert(CloseItem);
+        true
+    }
+
     fn text_words(
         &self,
         id: Option<&str>,

@@ -305,6 +305,14 @@ pub(crate) fn bind_field(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn resizing(&self) -> Option<crate::skinned::Resizing> {
+        Some(crate::skinned::Resizing::Declared)
+    }
+
+    fn min_height(&self, screen: &eq_client_assets::sidl::Screen) -> Option<f32> {
+        crate::skinned::bazaar_minimum_height(screen)
+    }
+
     fn client(&self, area: &mut bevy::ecs::system::EntityCommands<'_>) {
         crate::skinned::bazaar_client(area);
     }

@@ -1483,6 +1483,21 @@ fn button(parent: &mut ChildSpawnerCommands, action: Action, label: &str) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    /// The loot and merchant windows close as their Done buttons do,
+    /// ending the loot or the shopping.
+    fn close(
+        &self,
+        owner: crate::windows::WindowId,
+        drawn: &mut bevy::ecs::system::EntityCommands<'_>,
+    ) -> bool {
+        drawn.insert(if owner == crate::windows::WindowId::Loot {
+            Action::EndLoot
+        } else {
+            Action::EndShop
+        });
+        true
+    }
+
     fn list(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Listing> {
         (owner == crate::windows::WindowId::Merchant && id == "ItemList")
             .then_some(crate::skinned::Listing::Merchant)

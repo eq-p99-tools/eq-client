@@ -883,6 +883,14 @@ impl Plugin for MapPlugin {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn resizing(&self) -> Option<crate::skinned::Resizing> {
+        Some(crate::skinned::Resizing::Free(Vec2::new(400.0, 340.0)))
+    }
+
+    fn always_drawn(&self) -> bool {
+        true
+    }
+
     fn backdrop(&self, backdrop: &mut bevy::ecs::system::EntityCommands<'_>) {
         backdrop.insert(Backdrop::Artwork);
     }

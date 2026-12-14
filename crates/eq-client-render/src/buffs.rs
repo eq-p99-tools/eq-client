@@ -781,6 +781,10 @@ pub(crate) const fn effect_label(kind: u32) -> Option<(eq_client_core::buffs::Ef
 }
 
 impl crate::skinned::SkinWindow for Skin {
+    fn holds_stacked(&self) -> bool {
+        true
+    }
+
     fn numbered(
         &self,
         kind: u32,

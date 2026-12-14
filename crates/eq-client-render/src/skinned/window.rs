@@ -180,6 +180,68 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// Gives the page of a tab box what the window keeps for it.
     fn page(&self, _page: &eq_client_assets::sidl::Page, _viewport: &mut EntityCommands<'_>) {}
 
+    /// How the player resizes the window, where they may.
+    fn resizing(&self) -> Option<Resizing> {
+        None
+    }
+
+    /// Whether the window is drawn from the skin even while the option to
+    /// draw hidden windows is off.
+    fn always_drawn(&self) -> bool {
+        false
+    }
+
+    /// The least height the window keeps for what it must show, where its
+    /// skin's screen has one.
+    fn min_height(&self, _screen: &eq_client_assets::sidl::Screen) -> Option<f32> {
+        None
+    }
+
+    /// Whether the skin's screen, if it has one for the window, has what
+    /// the window needs to be drawn from it; where it does not, the
+    /// client's own panel stays.
+    fn usable(&self, _screen: Option<&eq_client_assets::sidl::Screen>) -> bool {
+        true
+    }
+
+    /// Fits the skin's screen to what the client offers; false where the
+    /// screen cannot be drawn.
+    fn adapt(&self, _screen: &mut eq_client_assets::sidl::Screen) -> bool {
+        true
+    }
+
+    /// How much taller than its skin's screen the window is, for a footer
+    /// of the client's own.
+    fn footer(&self) -> f32 {
+        0.0
+    }
+
+    /// Draws what the window adds to its frame beside the skin's pieces.
+    fn frame_extras(
+        &self,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _frame: Entity,
+        _screen: &eq_client_assets::sidl::Screen,
+    ) {
+    }
+
+    /// The title the window shows where its skin gives none.
+    fn title(&self, _owner: WindowId) -> Option<&'static str> {
+        None
+    }
+
+    /// Gives the title bar's close box what closing this window does,
+    /// where that is more than closing it; false where it only closes.
+    fn close(&self, _owner: WindowId, _drawn: &mut EntityCommands<'_>) -> bool {
+        false
+    }
+
+    /// Whether the window grows to hold the buttons its skin places that
+    /// the toolkit stacks.
+    fn holds_stacked(&self) -> bool {
+        false
+    }
+
     /// Whether a label with this number is the window's one bold line,
     /// centered in its box.
     fn centers(&self, _kind: Option<u32>) -> bool {
@@ -237,6 +299,15 @@ impl Labelled {
         self.from_top = true;
         self
     }
+}
+
+/// How the player resizes a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Resizing {
+    /// Whatever its skin declares, down to this size.
+    Free(Vec2),
+    /// Only where its skin declares it sizable.
+    Declared,
 }
 
 /// How a window's tab boxes show their pages.
