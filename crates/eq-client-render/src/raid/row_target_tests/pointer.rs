@@ -1,5 +1,7 @@
 //! CPU UI focus and the actual script driver, with computed layout and stack.
 use super::*;
+
+mod notes;
 use crate::script::{Phase, Program, RunStatus, Script};
 use bevy::{
     camera::{ComputedCameraValues, RenderTargetInfo},
