@@ -14,7 +14,7 @@ const CEILINGS: Counts = Counts {
     apps: 147,
     sleeps: 15,
     ignored: 111,
-    deep: 36,
+    deep: 0,
 };
 
 /// Count sleeps in inline test modules and test functions, skipping production
