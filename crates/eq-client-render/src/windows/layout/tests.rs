@@ -328,3 +328,235 @@ fn replacement_uses_saved_placement_but_its_own_body_and_dimensions() {
     );
     assert!(!app.world().get::<Frame>(new).unwrap().minimized);
 }
+
+mod apart {
+    use super::super::constrain;
+    use crate::windows::{ActiveDrag, DragState, Frame, WindowId, menu::Launcher};
+    use bevy::{ecs::system::RunSystemOnce, prelude::*, window::PrimaryWindow};
+
+    // Supply the measured physical rectangles directly. No renderer, App or
+    // layout schedule is needed to exercise the real constraint system.
+    fn scene(w: u32, h: u32) -> World {
+        let mut world = World::new();
+        world.init_resource::<crate::options::OptionsState>();
+        world.spawn((
+            Window {
+                resolution: (w, h).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        world
+    }
+
+    fn measured(rect: Rect, scale: f32) -> impl Bundle {
+        (
+            ComputedNode {
+                size: rect.size(),
+                inverse_scale_factor: scale.recip(),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(rect.center()),
+            InheritedVisibility::VISIBLE,
+        )
+    }
+
+    fn frame(world: &mut World, id: WindowId, rect: Rect, scale: f32) -> Entity {
+        let mut node = Node {
+            position_type: PositionType::Absolute,
+            top: px(rect.min.y / scale),
+            ..default()
+        };
+        if id == WindowId::ShortEffects {
+            node.right = px(0);
+        } else {
+            node.left = px(rect.min.x / scale);
+        }
+        world
+            .spawn((
+                node,
+                measured(rect, scale),
+                id,
+                Frame::default(),
+                crate::skinned::Drawn::default(),
+            ))
+            .id()
+    }
+
+    fn edges(world: &World, entity: Entity) -> [Val; 4] {
+        let node = world.get::<Node>(entity).unwrap();
+        [node.left, node.top, node.right, node.bottom]
+    }
+
+    #[test]
+    fn measured_songs_keep_the_right_anchor_at_both_reported_sizes() {
+        for (w, h, group, effects, right, top) in [
+            (
+                1000,
+                900,
+                Rect::new(853., 288., 1000., 492.),
+                Rect::new(777., 0., 910., 394.),
+                147.,
+                394.,
+            ),
+            (
+                640,
+                480,
+                Rect::new(493., 250., 640., 454.),
+                Rect::new(507., 0., 640., 394.),
+                147.,
+                277.,
+            ),
+        ] {
+            let mut world = scene(w, h);
+            let x = group.min.x;
+            let songs = frame(
+                &mut world,
+                WindowId::ShortEffects,
+                Rect::new(x, 394., x + 147., 597.),
+                1.,
+            );
+            frame(&mut world, WindowId::Group, group, 1.);
+            frame(&mut world, WindowId::Effects, effects, 1.);
+            if w == 1000 {
+                frame(
+                    &mut world,
+                    WindowId::Target,
+                    Rect::new(853., 665., 1000., 709.),
+                    1.,
+                );
+            }
+            world.run_system_once(constrain).unwrap();
+            assert_eq!(
+                edges(&world, songs),
+                [Val::Auto, px(top), px(right), Val::Auto]
+            );
+        }
+    }
+
+    fn actions(world: &mut World, scale: f32) -> Entity {
+        let scaled = |x, y| Vec2::new(x, y) * scale;
+        let launcher = Rect::from_corners(scaled(746., 546.), scaled(788., 588.));
+        world.spawn((Launcher, Node::default(), measured(launcher, scale)));
+        frame(
+            world,
+            WindowId::ActionsWindow,
+            Rect::from_corners(scaled(676., 413.), scaled(800., 600.)),
+            scale,
+        )
+    }
+
+    #[test]
+    fn actions_leave_one_physical_pixel_at_both_scales() {
+        for (w, h, scale, physical_top) in [(800, 600, 1., 358.), (1200, 900, 1.5, 537.5)] {
+            let mut world = scene(w, h);
+            let id = actions(&mut world, scale);
+            world.run_system_once(constrain).unwrap();
+            assert_eq!(
+                edges(&world, id),
+                [
+                    px(676.),
+                    px(physical_top * scale.recip()),
+                    Val::Auto,
+                    Val::Auto
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn only_one_window_moves_until_the_new_position_is_measured() {
+        let mut world = scene(800, 600);
+        let id = actions(&mut world, 1.);
+        let songs = frame(
+            &mut world,
+            WindowId::ShortEffects,
+            Rect::new(700., 0., 800., 100.),
+            1.,
+        );
+        frame(
+            &mut world,
+            WindowId::Group,
+            Rect::new(700., 0., 800., 80.),
+            1.,
+        );
+        let original = edges(&world, id);
+        world.run_system_once(constrain).unwrap();
+        assert_eq!(edges(&world, songs), [Val::Auto, px(80), px(0), Val::Auto]);
+        assert_eq!(edges(&world, id), original);
+        *world.get_mut::<UiGlobalTransform>(songs).unwrap() =
+            UiGlobalTransform::from_xy(750., 130.);
+        world.run_system_once(constrain).unwrap();
+        assert_eq!(edges(&world, id), [px(676), px(358), Val::Auto, Val::Auto]);
+    }
+
+    #[test]
+    fn placed_minimized_crowded_and_inactive_arrangements_stay_put() {
+        for case in ["placed", "minimized", "crowded", "disabled", "dragging"] {
+            let mut world = scene(800, 600);
+            let id = actions(&mut world, 1.);
+            let songs = frame(
+                &mut world,
+                WindowId::ShortEffects,
+                Rect::new(700., 0., 800., 100.),
+                1.,
+            );
+            let group = frame(
+                &mut world,
+                WindowId::Group,
+                Rect::new(700., 0., 800., 80.),
+                1.,
+            );
+            match case {
+                "placed" => {
+                    world.get_mut::<Frame>(songs).unwrap().placed = true;
+                    world.get_mut::<Frame>(id).unwrap().placed = true;
+                }
+                "minimized" => {
+                    world.get_mut::<Frame>(id).unwrap().minimized = true;
+                    world.entity_mut(group).insert(Visibility::Hidden);
+                }
+                "crowded" => {
+                    frame(
+                        &mut world,
+                        WindowId::Effects,
+                        Rect::new(0., 0., 800., 600.),
+                        1.,
+                    );
+                }
+                "disabled" => {
+                    // WindowsApart is always on when options exist. No options
+                    // is the system's actual disabled branch.
+                    world.remove_resource::<crate::options::OptionsState>();
+                }
+                "dragging" => {
+                    world.insert_resource(DragState {
+                        active: Some(ActiveDrag {
+                            frame: group,
+                            cursor: Vec2::ZERO,
+                            origin: Vec2::ZERO,
+                            inverse_scale: 1.,
+                            inverse: bevy::math::Affine2::IDENTITY,
+                            cursor_physical: Vec2::ZERO,
+                            basis: Mat2::IDENTITY,
+                            size: Vec2::ZERO,
+                            edges: None,
+                            layout_revision: 0,
+                            resize_scope: None,
+                            minimized: false,
+                        }),
+                        ..default()
+                    });
+                }
+                _ => unreachable!(),
+            }
+            let before = [songs, id].map(|entity| edges(&world, entity));
+            world.run_system_once(constrain).unwrap();
+            assert_eq!(
+                [songs, id].map(|entity| edges(&world, entity)),
+                before,
+                "{case}"
+            );
+        }
+    }
+}
