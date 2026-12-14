@@ -233,3 +233,103 @@ fn full_window_launcher_resize_distinguishes_actual_bounds_from_occlusion() {
     scene.settle();
     assert_eq!(scene.hit(eq.center()), Some(scene.launcher));
 }
+
+#[test]
+fn individual_reachability_does_not_prove_group_chat_or_hotbar_gem_separation() {
+    let mut scene = Scene::new();
+    let chat = scene.panel(
+        WindowId::Chat,
+        Vec2::new(500.0, 400.0),
+        Vec2::new(300.0, 200.0),
+        false,
+    );
+    let group = scene.panel(
+        WindowId::Group,
+        Vec2::new(850.0, 620.0),
+        Vec2::new(147.0, 204.0),
+        false,
+    );
+    let gems = scene.panel(
+        WindowId::Spells,
+        Vec2::new(0.0, 100.0),
+        Vec2::new(130.0, 400.0),
+        false,
+    );
+    let hotbar = scene.panel(
+        WindowId::Actions,
+        Vec2::new(0.0, 700.0),
+        Vec2::new(215.0, 215.0),
+        false,
+    );
+    scene.settle();
+    scene.resize(UVec2::new(800, 600));
+    assert!(super::songs::overlaps(scene.rect(group), scene.rect(chat)));
+    assert!(super::songs::overlaps(scene.rect(hotbar), scene.rect(gems)));
+    for entity in [chat, group, gems, hotbar] {
+        let rect = scene.rect(entity);
+        assert!(rect.min.cmpge(Vec2::ZERO).all());
+        assert!(rect.max.cmple(Vec2::new(800.0, 600.0)).all());
+    }
+    // These are explicit fixture source rectangles, not recovered live flags.
+    // A packing policy cannot be inferred merely from an in-bounds result.
+}
+
+#[test]
+fn a_deliberate_placement_at_the_fitted_position_replaces_only_that_intent() {
+    let mut scene = Scene::new();
+    let chat = scene.panel(
+        WindowId::Chat,
+        Vec2::new(500.0, 650.0),
+        Vec2::new(421.0, 200.0),
+        true,
+    );
+    scene.settle();
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.5;
+    scene.settle();
+    let fitted = scene.rect(chat).min / 1.5;
+    let world = scene.app.world_mut();
+    world
+        .run_system_once(move |mut frames: Query<(&mut Node, &mut Frame)>| {
+            let (mut node, mut state) = frames.get_mut(chat).unwrap();
+            super::super::put(&mut node, &mut state, fitted, Vec2::new(1000.0, 900.0));
+        })
+        .unwrap();
+    scene.settle();
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.0;
+    scene.settle();
+    assert!((scene.rect(chat).min - fitted).abs().max_element() <= 1.0);
+    let saved = scene.app.world().resource::<Layouts>().0[&WindowId::Chat];
+    assert_eq!(
+        (saved.edges[0], saved.edges[1]),
+        (px(fitted.x), px(fitted.y))
+    );
+    assert!(saved.placed);
+}
+
+#[test]
+fn replacement_frames_restore_canonical_explicit_positions_after_a_temporary_fit() {
+    let mut scene = Scene::new();
+    let chat = scene.panel(
+        WindowId::Chat,
+        Vec2::new(500.0, 650.0),
+        Vec2::new(421.0, 200.0),
+        true,
+    );
+    scene.settle();
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.5;
+    scene.settle();
+    scene.app.world_mut().despawn(chat);
+    let replacement = scene.panel(WindowId::Chat, Vec2::ZERO, Vec2::new(421.0, 200.0), false);
+    scene.settle();
+    scene.app.world_mut().resource_mut::<UiScale>().0 = 1.0;
+    scene.settle();
+    assert_eq!(scene.rect(replacement).min, Vec2::new(500.0, 650.0));
+    assert!(
+        scene
+            .app
+            .world()
+            .get::<Frame>(replacement)
+            .unwrap()
+            .placed()
+    );
+}
