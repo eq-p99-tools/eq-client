@@ -897,9 +897,7 @@ fn reshape(
 ) {
     node.width = px(screen.area.width);
     node.height = px(screen.area.height);
-    if id == WindowId::BazaarSearch
-        && let Some(height) = bazaar_fit::minimum_height(screen)
-    {
+    if let Some(height) = id.skin().min_height(screen) {
         node.height = px(height);
     }
     // The skin's size is the window's: no caps or scrolling of the client's own.
@@ -1981,14 +1979,18 @@ fn title(
                 ),
             ))
             .with_child((text, TextLayout::new(Justify::Left, LineBreak::NoWrap)));
-    } else if owner == WindowId::Item {
-        // The item display gives no words of its own: the item's name goes
-        // there (`items::update`).
-        let text = (
+    } else if owner.skin().fills_title() {
+        // A window whose skin gives no words of its own writes its title
+        // itself, as the item display writes the item's name.
+        aligned_carrying(
+            window,
+            node,
+            Align::Left,
             theme::text("", font(screen.font), ink),
-            super::items::ItemTitle,
+            None,
+            AlignItems::Center,
+            |drawn| owner.skin().title_words(drawn),
         );
-        aligned(window, node, Align::Left, text);
     }
     if let Some(piece) = right {
         let x = inside.x + inside.width - right_width;
@@ -2556,10 +2558,10 @@ fn plain_label(
     geometry: Option<reflow::Geometry>,
     owner: WindowId,
 ) {
-    if owner == WindowId::Options
-        && let Some(channels) = color_picker::binding(name)
+    if owner
+        .skin()
+        .plain_label(name, owner, window, &node, font(label.font))
     {
-        color_picker::draw_swatch(window, owner, channels, node, font(label.font));
         return;
     }
     match owner.skin().value_label(name) {

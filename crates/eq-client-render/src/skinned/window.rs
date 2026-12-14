@@ -242,6 +242,28 @@ pub(crate) trait SkinWindow: Send + Sync {
         false
     }
 
+    /// Whether the window writes its title itself where its skin gives no
+    /// words for it.
+    fn fills_title(&self) -> bool {
+        false
+    }
+
+    /// Gives the title the window writes itself what fills it.
+    fn title_words(&self, _title: &mut EntityCommands<'_>) {}
+
+    /// Draws something of the window's own in place of a label the skin
+    /// neither numbers nor the window names; false where it has nothing.
+    fn plain_label(
+        &self,
+        _name: &str,
+        _owner: WindowId,
+        _window: &mut ChildSpawnerCommands<'_>,
+        _node: &Node,
+        _size: crate::theme::Size,
+    ) -> bool {
+        false
+    }
+
     /// Whether a label with this number is the window's one bold line,
     /// centered in its box.
     fn centers(&self, _kind: Option<u32>) -> bool {

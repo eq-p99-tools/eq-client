@@ -97,6 +97,22 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
 pub(crate) struct Skin;
 
 impl SkinWindow for Skin {
+    /// A colour the player may change shows as its swatch.
+    fn plain_label(
+        &self,
+        name: &str,
+        owner: WindowId,
+        window: &mut ChildSpawnerCommands<'_>,
+        node: &Node,
+        size: crate::theme::Size,
+    ) -> bool {
+        let Some(channels) = color_picker::binding(name) else {
+            return false;
+        };
+        color_picker::draw_swatch(window, owner, channels, node.clone(), size);
+        true
+    }
+
     fn tabs(&self) -> Option<super::TabRules> {
         Some(super::TabRules {
             wraps: true,

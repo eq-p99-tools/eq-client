@@ -732,6 +732,15 @@ pub(super) fn scroll(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn fills_title(&self) -> bool {
+        true
+    }
+
+    /// The item's name goes in the title ([`update`]).
+    fn title_words(&self, title: &mut bevy::ecs::system::EntityCommands<'_>) {
+        title.insert(ItemTitle);
+    }
+
     /// The item display closes as the client's own panel's Close does.
     fn close(
         &self,
