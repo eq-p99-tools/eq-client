@@ -322,6 +322,14 @@ impl Screens {
         self.screen(directory, skin, (file, name))
     }
 
+    /// Position-only canvas reflow never opens another asset or source file.
+    fn cached(&self, directory: &std::path::Path, skin: &str, id: WindowId) -> Option<&Screen> {
+        let (_, name) = source(id)?;
+        self.screens
+            .get(&((directory.to_owned(), skin.to_owned()), name))?
+            .as_ref()
+    }
+
     /// Whether this skin defines a window, before its frame is ever drawn.
     pub(crate) fn defines(
         &mut self,
@@ -593,9 +601,24 @@ pub(crate) fn apply(
             .as_deref()
             .and_then(|online| fit::places(online.world(), *id));
         let ticket_mode = crate::help::frame_mode(*id, online.as_deref());
+        let canvas_changed =
+            state.placement_canvas_changed(windows.single().ok().map(Window::physical_size));
         if drawn.is_some_and(|drawn| drawn.0 == from && drawn.1 == places)
             && mode.and_then(|mode| mode.0) == ticket_mode
         {
+            if canvas_changed && !state.placed() {
+                refresh_placement(
+                    &screens,
+                    directory,
+                    (&skin.0, &from, *id),
+                    &options.options.qol,
+                    defaults.as_deref(),
+                    viewport.size(*id),
+                    ticket_mode,
+                    &mut node,
+                    &mut state,
+                );
+            }
             continue;
         }
         let arranged = if state.placed() {
@@ -768,6 +791,57 @@ fn default_place(
     let (defaults, viewport) = defaults.zip(viewport)?;
     let (left, top) = defaults.position(&id.section()?, (viewport.x, viewport.y), area)?;
     Some(crate::windows::Placement::TopLeft(left, top))
+}
+
+/// Refresh only a drawn automatic frame's position on a physical canvas
+/// change. The screen/default entries are already cached by its first draw;
+/// no child, size preference or contents are rebuilt. Scale-only changes do
+/// not reselect first-run resolution keys.
+#[allow(clippy::too_many_arguments)]
+fn refresh_placement(
+    screens: &Screens,
+    directory: &std::path::Path,
+    (skin, from, id): (&str, &str, WindowId),
+    qol: &eq_client_core::qol::Settings,
+    defaults: Option<&eq_client_assets::ui::WindowDefaults>,
+    viewport: Option<UVec2>,
+    ticket_mode: Option<bool>,
+    node: &mut Node,
+    state: &mut crate::windows::Frame,
+) {
+    if id.describe().opening != crate::windows::Opening::Skin {
+        return;
+    }
+    let arranged = qol
+        .on(Fix::WindowsApart)
+        .then(|| {
+            id.arranged(|other| {
+                let original = screens.cached(directory, skin, other);
+                let hidden = qol.on(Fix::HiddenWindows)
+                    && skin != eq_client_assets::ui::DEFAULT_SKIN
+                    && original.is_some_and(|screen| {
+                        screen.area.width <= 0.0 || screen.area.height <= 0.0
+                    });
+                let source = if hidden {
+                    eq_client_assets::ui::DEFAULT_SKIN
+                } else {
+                    skin
+                };
+                screens
+                    .cached(directory, source, other)
+                    .map_or(Vec2::ZERO, |screen| {
+                        effects_size(other, screen).max(Vec2::ZERO)
+                    })
+            })
+        })
+        .flatten();
+    let Some(screen) = screens.cached(directory, from, id) else {
+        return;
+    };
+    let screen = effective_screen(screen, id, ticket_mode);
+    let place = default_place(defaults, viewport, id, screen.area).or(arranged);
+    state.clear_position_fit();
+    open_by_default(node, &screen, place);
 }
 
 /// Shared frame controls accompany the authored window contents.

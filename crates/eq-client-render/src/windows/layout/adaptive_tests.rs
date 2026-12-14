@@ -113,6 +113,8 @@ impl Scene {
                     ..default()
                 },
                 id,
+                BackgroundColor::default(),
+                BorderColor::default(),
                 InheritedVisibility::VISIBLE,
                 ComputedStackIndex(100),
             ))
@@ -332,4 +334,84 @@ fn replacement_frames_restore_canonical_explicit_positions_after_a_temporary_fit
             .unwrap()
             .placed()
     );
+}
+
+#[test]
+#[ignore = "requires EQ_PROBE_INSTALL with default and Velious skins"]
+fn installed_position_round_trips_preserve_children_choices_and_the_full_window_launcher() {
+    let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+    for skin in ["default", "velious"] {
+        let mut scene = Scene::new();
+        scene
+            .app
+            .world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(directory.clone());
+        scene
+            .app
+            .world_mut()
+            .resource_mut::<crate::skin::UiSkin>()
+            .0 = skin.into();
+        scene.app.add_systems(Update, crate::skinned::apply);
+        let panels = [
+            WindowId::Group,
+            WindowId::Chat,
+            WindowId::Spells,
+            WindowId::Actions,
+            WindowId::Effects,
+        ]
+        .map(|id| scene.panel(id, Vec2::ZERO, Vec2::splat(100.0), false));
+        scene.settle();
+        let original = panels.map(|entity| scene.rect(entity));
+        let children = panels.map(|entity| {
+            scene
+                .app
+                .world()
+                .get::<Children>(entity)
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>()
+        });
+        for scale in [1.5, 0.75, 1.0] {
+            scene.app.world_mut().resource_mut::<UiScale>().0 = scale;
+            scene.settle();
+        }
+        for (index, entity) in panels.iter().copied().enumerate() {
+            assert_eq!(scene.rect(entity), original[index]);
+        }
+        scene.resize(UVec2::new(800, 600));
+        assert_eq!(
+            scene.rect(scene.launcher),
+            Rect::from_corners(Vec2::new(746.0, 546.0), Vec2::new(788.0, 588.0))
+        );
+        scene.resize(UVec2::new(1000, 900));
+        for (index, entity) in panels.iter().copied().enumerate() {
+            assert_eq!(scene.rect(entity), original[index]);
+            assert_eq!(
+                scene
+                    .app
+                    .world()
+                    .get::<Children>(entity)
+                    .unwrap()
+                    .iter()
+                    .collect::<Vec<_>>(),
+                children[index]
+            );
+            assert!(!scene.app.world().get::<Frame>(entity).unwrap().placed());
+            scene
+                .app
+                .world_mut()
+                .get_mut::<Node>(entity)
+                .unwrap()
+                .display = Display::None;
+        }
+        scene.settle();
+        // Do not mistake an authored Effects collision for a resize failure.
+        // With HUD occlusion removed, the ordinary pointer path reaches EQ.
+        assert_eq!(
+            scene.hit(scene.rect(scene.launcher).center()),
+            Some(scene.launcher)
+        );
+    }
 }
