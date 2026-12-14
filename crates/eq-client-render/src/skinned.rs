@@ -668,14 +668,7 @@ pub(crate) fn apply(
             }
         }
         commands.entity(frame).insert(TicketMode(ticket_mode));
-        if let Some(Resizing::Free(least)) = id.skin().resizing() {
-            node.min_width = px(least.x);
-            node.min_height = px(least.y);
-            if let Some(size) = state.preferred_size() {
-                node.width = px(size.x);
-                node.height = px(size.y);
-            }
-        }
+        apply_skin_size(*id, &state, &mut node);
         super::windows::drag_anywhere(&mut commands, frame, *id);
         background.0 = Color::NONE;
         *border = BorderColor::all(Color::NONE);
@@ -691,6 +684,18 @@ pub(crate) fn apply(
         );
 
         state.drawn_from_skin(&mut node, title_bottom);
+    }
+}
+
+/// Apply the existing native-map minimum and eligible size preference.
+fn apply_skin_size(id: WindowId, state: &crate::windows::Frame, node: &mut Node) {
+    if let Some(Resizing::Free(least)) = id.skin().resizing() {
+        node.min_width = px(least.x);
+        node.min_height = px(least.y);
+        if let Some(size) = state.preferred_size() {
+            node.width = px(size.x);
+            node.height = px(size.y);
+        }
     }
 }
 
