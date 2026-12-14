@@ -1473,14 +1473,16 @@ pub(crate) fn unoffered(capability: eq_client_core::Capability) -> Bound {
 }
 
 /// What the skin's button is in the client; None for one it leaves out.
-/// Its window answers first; any window's Done closes it; a button no one
-/// knows is one the client lacks, drawn greyed out.
+/// Its window answers first; a Done button its window has no use for
+/// closes it; a button no one knows is one the client lacks, drawn greyed
+/// out.
 pub(crate) fn bound(id: &str, owner: WindowId) -> Option<Bound> {
     let window = owner.skin();
     if window.leaves_out(id) {
         return None;
     }
-    Some(window.button(id, owner).unwrap_or_else(|| {
+    let known = window.button(id, owner).filter(|bound| !bound.is_nothing());
+    Some(known.unwrap_or_else(|| {
         if id == "DoneButton" {
             closes(owner)
         } else {
