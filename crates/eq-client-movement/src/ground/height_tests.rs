@@ -290,7 +290,7 @@ fn a_seated_turn_keeps_the_point_the_standing_body_rested_at() {
             Some(Box::new(Self))
         }
     }
-    for seated in [false, true] {
+    for (seated, ordinary) in [(false, false), (true, false), (true, true)] {
         let mut bench = bench();
         bench.collision = bench.collision.with_liquids(Dry);
         if seated {
@@ -317,6 +317,7 @@ fn a_seated_turn_keeps_the_point_the_standing_body_rested_at() {
         let mut controls = Controls::default();
         controls.ground.start(SESSION, &previous);
         controls.ground.last_posted = Some(before);
+        controls.ground.ordinary = ordinary;
         let body = PlayerBody {
             feet_offset: 3.0,
             height: 6.0,
@@ -360,5 +361,6 @@ fn a_seated_turn_keeps_the_point_the_standing_body_rested_at() {
             "{:?}",
             observed.position
         );
+        assert_eq!(controls.ground.ordinary, ordinary);
     }
 }
