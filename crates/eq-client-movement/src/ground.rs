@@ -687,8 +687,20 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     } else {
         intent.direction
     };
+    // The program's turn keys only rotate a seated player (eqgame.exe
+    // 0x4a2019, 0x4a2347): the body is not rested again, so the turn sends
+    // the same point. A seated body has no body sphere, and resting it on
+    // the plain floor would drop it from where the sphere stood it.
+    let seated_turn = direction == Vec3::ZERO
+        && current.motion.velocity() == Vec3::ZERO
+        && online.world().player().is_some_and(|player| {
+            online.world().posture(player.spawn_id) == Some(eq_client_core::PostureState::Sitting)
+        });
     let trial = (eligible && !controls.ground.ordinary)
         .then(|| {
+            if seated_turn {
+                return Some(current.motion);
+            }
             current.motion.frame_with_physics(
                 world,
                 body.height,
