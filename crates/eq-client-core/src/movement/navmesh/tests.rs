@@ -1323,6 +1323,36 @@ mod routes {
     }
 
     #[test]
+    fn a_shaped_leg_no_repair_mends_gives_way_to_the_funnel_s_own_legs() {
+        // Open floor, and a post the mesh doesn't know beside the shaped
+        // way's first leg: that leg is repaired. Its second ends far under
+        // the floor, where no repair can end, and the funnel's own legs,
+        // straight to the goal, are checked from the start in its place:
+        // nothing of the shaped way's is left, its repair included.
+        let (mut world, mesh) = zone(&floor(0.0, -40.0, 40.0));
+        let post = CollisionMesh::new(block([9.5, 0.0, -15.5], [10.5, 10.0, -14.5])).unwrap();
+        world.set_obstacles(vec![Arc::new(post)]);
+        let (start, goal) = (Vec3::new(0.0, 0.0, -20.0), Vec3::new(0.0, 0.0, 20.0));
+        let shaped = [Vec3::new(20.0, 0.0, -10.0), Vec3::new(20.0, -30.0, 0.0)];
+        let mut search = mesh.search_with_legs(request(start, goal, Vec::new()), &shaped);
+        let path = found(run(&mut *search, &world, 256).0);
+        let Planned::Mesh {
+            legs,
+            repaired,
+            fallback,
+            refused,
+            ..
+        } = search.planned()
+        else {
+            panic!("the grid planned");
+        };
+        // The post was met and the buried end refused before the turn.
+        assert_eq!((refused.walk, refused.height), (1, 1), "{refused:?}");
+        assert_eq!((legs, repaired.len(), fallback), (1, 0, None), "{path:?}");
+        assert_eq!(path, [goal]);
+    }
+
+    #[test]
     fn a_leg_the_mesh_gets_wrong_is_repaired_by_a_short_grid_search() {
         let (world, mesh) = post_beside_the_way();
         let (start, goal) = (Vec3::new(0.0, 0.0, -20.0), Vec3::new(0.0, 0.0, 20.0));

@@ -64,31 +64,40 @@ impl MeshNavigator {
     pub(super) fn mesh(&self) -> &NavMesh {
         &self.mesh
     }
+
+    /// A search already past its polygons, about to check a way whose
+    /// shaped legs turn at `shaped` and whose funnel's own legs go straight
+    /// to the goal.
+    #[cfg(test)]
+    pub(super) fn search_with_legs(
+        &self,
+        request: SearchRequest,
+        shaped: &[Vec3],
+    ) -> Box<dyn RouteSearch> {
+        let leg = |to| Leg {
+            to,
+            drop: false,
+            door: None,
+            piece: false,
+            mid: false,
+        };
+        let goal = request.goal;
+        let mut search = MeshSearch::new(Arc::clone(&self.mesh), request);
+        search.plain = Some(vec![leg(goal)]);
+        search.stage = Stage::Legs {
+            legs: shaped.iter().copied().chain([goal]).map(leg).collect(),
+            next: 0,
+            repair: None,
+        };
+        Box::new(search)
+    }
 }
 
 impl Navigator for MeshNavigator {
     fn search(&self, request: SearchRequest) -> Box<dyn RouteSearch> {
         match request.scope {
             Scope::Local => GridNavigator.search(request),
-            Scope::Whole => Box::new(MeshSearch {
-                mesh: Arc::clone(&self.mesh),
-                request,
-                stage: Stage::Start,
-                walked: Walked::default(),
-                corridor: HashSet::new(),
-                plain: None,
-                legs: 0,
-                pieces: 0,
-                cut: 0,
-                loose: 0,
-                clear: 0,
-                drops: 0,
-                repaired: Vec::new(),
-                fallback: None,
-                refused: Refusals::default(),
-                longest_check: Duration::ZERO,
-                expanded: 0,
-            }),
+            Scope::Whole => Box::new(MeshSearch::new(Arc::clone(&self.mesh), request)),
         }
     }
 }
@@ -368,6 +377,28 @@ impl Walked {
 }
 
 impl MeshSearch {
+    fn new(mesh: Arc<NavMesh>, request: SearchRequest) -> Self {
+        Self {
+            mesh,
+            request,
+            stage: Stage::Start,
+            walked: Walked::default(),
+            corridor: HashSet::new(),
+            plain: None,
+            legs: 0,
+            pieces: 0,
+            cut: 0,
+            loose: 0,
+            clear: 0,
+            drops: 0,
+            repaired: Vec::new(),
+            fallback: None,
+            refused: Refusals::default(),
+            longest_check: Duration::ZERO,
+            expanded: 0,
+        }
+    }
+
     fn fall_back(&mut self, why: Fallback) -> Stage {
         self.fallback = Some(why);
         self.walked = Walked::default();
