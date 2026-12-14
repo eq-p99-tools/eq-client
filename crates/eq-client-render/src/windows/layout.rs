@@ -183,3 +183,6 @@ pub(crate) fn remember(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod adaptive_tests;
