@@ -83,13 +83,18 @@ fn visible_rect(
     inherited: Option<&InheritedVisibility>,
     visibility: Option<&Visibility>,
 ) -> Option<Rect> {
-    if node.display == Display::None
+    let size = measured.size();
+    // Rect::from_center_size asserts its radius before returning. Reject NaN
+    // on either axis before construction, rather than inspecting the result.
+    if !size.is_finite()
+        || !transform.translation.is_finite()
+        || node.display == Display::None
         || visibility == Some(&Visibility::Hidden)
         || inherited.is_some_and(|visible| !visible.get())
-        || measured.size().min_element() <= 0.0
+        || size.min_element() <= 0.0
     {
         return None;
     }
-    let rect = Rect::from_center_size(transform.translation, measured.size());
+    let rect = Rect::from_center_size(transform.translation, size);
     (rect.min.is_finite() && rect.max.is_finite()).then_some(rect)
 }

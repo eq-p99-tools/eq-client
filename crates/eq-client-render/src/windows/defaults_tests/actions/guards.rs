@@ -112,8 +112,16 @@ fn unmeasured_or_nonfinite_launcher_bounds_do_not_move_actions() {
     let install = Install::new("invalid", DEFAULTS);
     for size in [
         Vec2::ZERO,
+        Vec2::new(0.0, 42.0),
+        Vec2::new(42.0, 0.0),
+        Vec2::new(-1.0, 42.0),
+        Vec2::new(42.0, -1.0),
         Vec2::splat(f32::NAN),
+        Vec2::new(f32::NAN, 42.0),
+        Vec2::new(42.0, f32::NAN),
         Vec2::splat(f32::INFINITY),
+        Vec2::new(f32::INFINITY, 42.0),
+        Vec2::new(42.0, f32::INFINITY),
     ] {
         let mut scene = Scene::new(&install.0, "default", UVec2::new(1000, 900), 100, 1.0);
         scene.settle();
@@ -126,6 +134,27 @@ fn unmeasured_or_nonfinite_launcher_bounds_do_not_move_actions() {
             .get_mut::<ComputedNode>(scene.launcher)
             .unwrap()
             .size = size;
+        scene
+            .app
+            .world_mut()
+            .run_system_once(layout::constrain)
+            .unwrap();
+        assert_eq!(scene.edges(scene.actions), before);
+    }
+    for translation in [
+        Vec2::new(f32::NAN, 0.0),
+        Vec2::new(0.0, f32::NAN),
+        Vec2::new(f32::INFINITY, 0.0),
+        Vec2::new(0.0, f32::INFINITY),
+    ] {
+        let mut scene = Scene::new(&install.0, "default", UVec2::new(1000, 900), 100, 1.0);
+        scene.settle();
+        let before = scene.edges(scene.actions);
+        *scene
+            .app
+            .world_mut()
+            .get_mut::<UiGlobalTransform>(scene.launcher)
+            .unwrap() = UiGlobalTransform::from_translation(translation);
         scene
             .app
             .world_mut()
