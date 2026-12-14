@@ -478,15 +478,19 @@ pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> Option<Vec<u32>> {
                 if t < gone - NEAR || t > length {
                     return None;
                 }
-                let within = |(low, high): (Vec3, Vec3)| {
-                    u * width >= flat(low).distance(flat(link.a)) - NEAR
-                        && u * width <= flat(high).distance(flat(link.a)) + NEAR
-                };
-                // The stretch kept for the route's room first; one for
-                // less room is measured only where that refuses.
-                (within(mesh.roomy(at, k))
-                    || (room < CLEARANCE - ABOUT && within(mesh.stretch(link.a, link.b, room))))
-                .then_some((t, link.to))
+                // Within the stretch kept for the route's room; a way held
+                // to less room is measured where it crosses, that being
+                // quicker than the edge's whole stretch for it.
+                let (low, high) = mesh.roomy(at, k);
+                let kept = u * width >= flat(low).distance(flat(link.a)) - NEAR
+                    && u * width <= flat(high).distance(flat(link.a)) + NEAR;
+                let on_edge = (-NEAR..=width + NEAR).contains(&(u * width));
+                (kept
+                    || (room < CLEARANCE - ABOUT
+                        && on_edge
+                        && mesh.room_at(link.a.lerp(link.b, u.clamp(0.0, 1.0)), room)
+                            >= room - NEAR))
+                    .then_some((t, link.to))
             })
             .max_by(|x, y| x.0.total_cmp(&y.0));
         let (t, to) = leaves?;

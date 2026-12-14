@@ -76,6 +76,7 @@ impl Navigator for MeshNavigator {
                 stage: Stage::Start,
                 walked: Walked::default(),
                 corridor: HashSet::new(),
+                plain: None,
                 legs: 0,
                 pieces: 0,
                 cut: 0,
@@ -101,6 +102,9 @@ struct MeshSearch {
     walked: Walked,
     /// The polygons the corridor passes through.
     corridor: HashSet<u32>,
+    /// The way's legs by the funnel's own corners, to check in place of its
+    /// shaped legs should the edge tests refuse one of those.
+    plain: Option<Vec<Leg>>,
     legs: usize,
     pieces: usize,
     cut: usize,
@@ -132,7 +136,10 @@ enum Stage {
 
 /// A leg the mesh gives: a straight walk to `to`, or with `drop`, a step off
 /// a ledge that lands at `to`. A `piece` is part of a cut leg, never cut
-/// again; a `mid` piece is one that ends partway along its leg.
+/// again; a `mid` piece is one that ends partway along its leg, and a `mid`
+/// leg one that ends at a corner [`rounded`] put inside a polygon: either
+/// ends on the mesh's surface away from its corners, which on curved ground
+/// can lie well off the floor.
 #[derive(Clone, Copy, Debug)]
 struct Leg {
     to: Vec3,
@@ -154,20 +161,33 @@ enum Checked {
 /// The legs through `corridor` from `start` to `goal`: each stretch between
 /// drops funnelled on its own, its last leg ending at the drop's top, then
 /// the drop.
-fn legs(mesh: &NavMesh, areas: &Areas, start: Vec3, goal: Vec3, corridor: &[Crossing]) -> Vec<Leg> {
+///
+/// With `shaped`, each stretch's corners are then [`straightened`] and
+/// [`rounded`]; without, they are the funnel's own, which never leave the
+/// corridor.
+fn legs(
+    (mesh, areas): (&NavMesh, &Areas),
+    start: Vec3,
+    goal: Vec3,
+    corridor: &[Crossing],
+    shaped: bool,
+) -> Vec<Leg> {
     let stretch = |from: Vec3, to: Vec3, portals: &[_]| {
-        let corners = straightened(mesh, areas, from, funnel(from, to, portals));
-        let corners = rounded(mesh, areas, from, corners);
-        let corners = straightened(mesh, areas, from, corners);
-        rounded(mesh, areas, from, corners)
-            .into_iter()
-            .map(|to| Leg {
-                to,
-                drop: false,
-                door: None,
-                piece: false,
-                mid: false,
-            })
+        let mut added = Vec::new();
+        let mut corners = funnel(from, to, portals);
+        if shaped {
+            corners = straightened(mesh, areas, from, corners);
+            corners = rounded(mesh, areas, from, corners, &mut added);
+            corners = straightened(mesh, areas, from, corners);
+            corners = rounded(mesh, areas, from, corners, &mut added);
+        }
+        corners.into_iter().map(move |to| Leg {
+            to,
+            drop: false,
+            door: None,
+            piece: false,
+            mid: added.contains(&to),
+        })
     };
     let mut legs = Vec::new();
     let mut from = start;
@@ -243,8 +263,14 @@ fn straightened(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3
 /// nearer the mesh's outline between its ends than at either: round a
 /// wall's end the corners keep the route's room, and the straight leg
 /// between two of them cuts inside the arc. The new corner lies where the
-/// leg came nearest, moved out to the route's room.
-fn rounded(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3>) -> Vec<Vec3> {
+/// leg came nearest, moved out to the route's room, and joins `new`.
+fn rounded(
+    mesh: &NavMesh,
+    areas: &Areas,
+    from: Vec3,
+    mut corners: Vec<Vec3>,
+    new: &mut Vec<Vec3>,
+) -> Vec<Vec3> {
     // How finely a leg is measured, how much nearer than its ends counts,
     // and the most corners one leg is given.
     const STEP: f32 = 0.25;
@@ -284,6 +310,7 @@ fn rounded(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3>) ->
                 .then_some(corner)
             });
         if let Some(corner) = corner {
+            new.push(corner);
             corners.insert(at, corner);
             added += 1;
         } else {
@@ -315,6 +342,8 @@ fn cost(areas: &Areas, start: Vec3, legs: &[Leg]) -> (f32, bool) {
 /// them.
 struct Rival {
     legs: Vec<Leg>,
+    /// The same way by the funnel's own corners, where those differ.
+    plain: Option<Vec<Leg>>,
     corridor: HashSet<u32>,
     cost: f32,
 }
@@ -414,7 +443,9 @@ impl MeshSearch {
     ) -> Stage {
         let SearchRequest { start, goal, .. } = self.request;
         let found = corridor.and_then(|corridor| {
-            let legs = legs(&self.mesh, search.areas(), start, goal, &corridor);
+            let way = (&*self.mesh, search.areas());
+            let plain = legs(way, start, goal, &corridor, false);
+            let legs = legs(way, start, goal, &corridor, true);
             let (cost, doors) = cost(search.areas(), start, &legs);
             // The corridor, and the polygons its straightened legs cross
             // beside it: a long leg's pieces are checked against them.
@@ -423,11 +454,16 @@ impl MeshSearch {
             for leg in &legs {
                 if !leg.drop && leg.door.is_none() {
                     corridor.extend(straight(&self.mesh, from, leg.to).into_iter().flatten());
+                    corridor.extend(self.mesh.locate(leg.to).map(|(polygon, _)| polygon));
                 }
                 from = leg.to;
             }
+            let plain = (plain.len() != legs.len()
+                || plain.iter().zip(&legs).any(|(a, b)| a.to != b.to))
+            .then_some(plain);
             let way = Rival {
                 legs,
+                plain,
                 corridor,
                 cost,
             };
@@ -468,6 +504,7 @@ impl MeshSearch {
 
     fn take(&mut self, way: Rival) -> Stage {
         self.corridor = way.corridor;
+        self.plain = way.plain;
         self.legs = way.legs.len();
         Stage::Legs {
             legs: way.legs,
@@ -484,7 +521,7 @@ impl MeshSearch {
         let from = self.walked.feet(self.request.start);
         if !leg.drop && !leg.piece && flat(leg.to - from) > PIECE {
             self.cut += 1;
-            return Checked::Cut(self.pieces(from, leg.to));
+            return Checked::Cut(self.pieces(from, leg));
         }
         self.pieces += 1;
         // The route's own goal is where the walker was sent; a mesh point is
@@ -567,7 +604,7 @@ impl MeshSearch {
     /// The leg from `from` to `to` cut into pieces of at most [`PIECE`]
     /// across, each ending on the corridor's floor at its place, the last
     /// at `to`.
-    fn pieces(&self, from: Vec3, to: Vec3) -> Vec<Leg> {
+    fn pieces(&self, from: Vec3, Leg { to, mid, .. }: Leg) -> Vec<Leg> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // A leg's length.
         let count = (flat(to - from) / PIECE).ceil() as u32;
         (1..=count)
@@ -588,7 +625,7 @@ impl MeshSearch {
                     drop: false,
                     door: None,
                     piece: true,
-                    mid: k != count,
+                    mid: k != count || mid,
                 }
             })
             .collect()
@@ -718,7 +755,17 @@ impl MeshSearch {
                 Checked::Cut(pieces) => {
                     legs.splice(next..=next, pieces);
                 }
-                Checked::Repair(search) => repair = Some(search),
+                // A shaped leg refused: the funnel's own legs, which stay
+                // in the corridor, from the start.
+                Checked::Repair(search) => {
+                    if let Some(plain) = self.plain.take() {
+                        self.walked = Walked::default();
+                        self.legs = plain.len();
+                        (legs, next) = (plain, 0);
+                    } else {
+                        repair = Some(search);
+                    }
+                }
             }
         }
         Stage::Legs { legs, next, repair }
