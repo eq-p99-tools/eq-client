@@ -409,23 +409,29 @@ fn cross(a: Vec3, b: Vec3, c: Vec3) -> f32 {
 }
 
 /// Where on the edge from `a` to `b` the way from `from` on to `goal` is
-/// shortest.
+/// shortest, seen from above: where the straight line between them, the one
+/// mirrored in the edge's line when both lie on one side of it, meets the
+/// edge, or the edge's end nearest that.
 fn crossing(from: Vec3, goal: Vec3, a: Vec3, b: Vec3) -> Vec3 {
-    // The way's length is convex along the edge, so thirds close on it.
-    let length = |t: f32| {
-        let at = a.lerp(b, t);
-        from.distance(at) + at.distance(goal)
-    };
-    let (mut low, mut high) = (0.0_f32, 1.0_f32);
-    for _ in 0..24 {
-        let (first, second) = (low + (high - low) / 3.0, high - (high - low) / 3.0);
-        if length(first) <= length(second) {
-            high = second;
-        } else {
-            low = first;
-        }
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let along = flat(b) - flat(a);
+    let span = along.length_squared();
+    if span < f32::EPSILON {
+        return a;
     }
-    a.lerp(b, f32::midpoint(low, high))
+    // Each point's share along the edge's line and its distance off it.
+    let placed = |v: Vec3| {
+        let to = flat(v) - flat(a);
+        (to.dot(along) / span, to.perp_dot(along).abs())
+    };
+    let ((from_share, from_off), (goal_share, goal_off)) = (placed(from), placed(goal));
+    let off = from_off + goal_off;
+    let share = if off < f32::EPSILON {
+        from_share
+    } else {
+        (from_share * goal_off + goal_share * from_off) / off
+    };
+    a.lerp(b, share.clamp(0.0, 1.0))
 }
 
 /// Whether a walker can go straight from `a` to `b` over the mesh: across
@@ -468,21 +474,19 @@ pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> Option<Vec<u32>> {
                 let apart = flat(link.a) - flat(a);
                 let (t, u) = (apart.perp_dot(along) / across, apart.perp_dot(way) / across);
                 let width = along.length();
-                let (low, high) = if room < CLEARANCE - ABOUT {
-                    mesh.stretch(link.a, link.b, room)
-                } else {
-                    mesh.roomy(at, k)
-                };
-                let (low, high) = (
-                    flat(low).distance(flat(link.a)),
-                    flat(high).distance(flat(link.a)),
-                );
                 let t = t * length;
-                (t >= gone - NEAR
-                    && t <= length
-                    && u * width >= low - NEAR
-                    && u * width <= high + NEAR)
-                    .then_some((t, link.to))
+                if t < gone - NEAR || t > length {
+                    return None;
+                }
+                let within = |(low, high): (Vec3, Vec3)| {
+                    u * width >= flat(low).distance(flat(link.a)) - NEAR
+                        && u * width <= flat(high).distance(flat(link.a)) + NEAR
+                };
+                // The stretch kept for the route's room first; one for
+                // less room is measured only where that refuses.
+                (within(mesh.roomy(at, k))
+                    || (room < CLEARANCE - ABOUT && within(mesh.stretch(link.a, link.b, room))))
+                .then_some((t, link.to))
             })
             .max_by(|x, y| x.0.total_cmp(&y.0));
         let (t, to) = leaves?;

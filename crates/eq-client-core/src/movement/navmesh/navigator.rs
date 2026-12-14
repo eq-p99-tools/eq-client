@@ -271,10 +271,12 @@ fn rounded(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3>) ->
             .and_then(|(_, wall, point)| {
                 let out = (Vec2::new(point.x, point.z) - wall).try_normalize()?;
                 let moved = wall + out * CLEARANCE;
-                let corner = Vec3::new(moved.x, point.y, moved.y);
+                // On the mesh's own floor there: a leg's straight line
+                // runs over or under the ground it crosses.
+                let (_, floor) = mesh.locate(Vec3::new(moved.x, point.y, moved.y))?;
+                let corner = Vec3::new(moved.x, floor, moved.y);
                 let tolls = |a: Vec3, b: Vec3| areas.cost(a, b);
-                (mesh.locate(corner).is_some()
-                    && room(corner).is_none_or(|(room, _)| room >= CLEARANCE - NEARER)
+                (room(corner).is_none_or(|(room, _)| room >= CLEARANCE - NEARER)
                     && tolls(before, corner)
                         .zip(tolls(corner, to))
                         .map(|(a, b)| a + b)
