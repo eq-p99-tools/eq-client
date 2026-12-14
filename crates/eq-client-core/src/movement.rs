@@ -1570,6 +1570,9 @@ pub fn displacement(direction: Vec3, speed: f32, seconds: f32) -> Vec3 {
 }
 
 #[cfg(test)]
+mod characterization_tests;
+
+#[cfg(test)]
 mod floor_support_tests;
 
 #[cfg(test)]
