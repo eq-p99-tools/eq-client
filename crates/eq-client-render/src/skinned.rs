@@ -679,25 +679,49 @@ pub(crate) fn apply(
         super::windows::drag_anywhere(&mut commands, frame, *id);
         background.0 = Color::NONE;
         *border = BorderColor::all(Color::NONE);
-        commands.entity(frame).despawn_children();
-        let mut title_bottom = None;
-        if let Some(height) = footer_height(*id, screen) {
-            node.height = px(height);
-        }
-        commands.entity(frame).with_children(|window| {
-            let context = Context {
-                id: *id,
-                paperdoll: paperdoll.as_deref(),
-                depth: 0,
-                tab_frame: screen.tab_frame.as_deref(),
-            };
-            title_bottom = draw(window, screen, &mut art, &context);
-            fit::bag_footer(window, &mut art, *id, screen, &mut node);
-            draw_frame_controls(window, frame, *id, screen, sizing.is_some());
-        });
-        art.draw_in(None);
+
+        let title_bottom = draw_contents(
+            &mut commands,
+            (frame, *id),
+            screen,
+            &mut art,
+            paperdoll.as_deref(),
+            sizing.is_some(),
+            &mut node,
+        );
+
         state.drawn_from_skin(&mut node, title_bottom);
     }
+}
+
+/// Replace a redrawn frame's contents without involving position-only reflow.
+fn draw_contents(
+    commands: &mut Commands,
+    (frame, id): (Entity, WindowId),
+    screen: &Screen,
+    art: &mut crate::sheets::Art<'_>,
+    paperdoll: Option<&crate::paperdoll::PaperdollImage>,
+    resizable: bool,
+    node: &mut Node,
+) -> Option<f32> {
+    commands.entity(frame).despawn_children();
+    let mut title_bottom = None;
+    if let Some(height) = footer_height(id, screen) {
+        node.height = px(height);
+    }
+    commands.entity(frame).with_children(|window| {
+        let context = Context {
+            id,
+            paperdoll,
+            depth: 0,
+            tab_frame: screen.tab_frame.as_deref(),
+        };
+        title_bottom = draw(window, screen, art, &context);
+        fit::bag_footer(window, art, id, screen, node);
+        draw_frame_controls(window, frame, id, screen, resizable);
+    });
+    art.draw_in(None);
+    title_bottom
 }
 
 /// Retain the existing size preference and Query fit without adding a width fit.
