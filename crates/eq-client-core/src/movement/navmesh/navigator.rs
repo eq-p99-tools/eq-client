@@ -229,7 +229,7 @@ fn straightened(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3
                     .map(|leg| toll(leg[0], leg[1]).unwrap_or(0.0))
                     .sum();
                 toll(before, corners[next]).is_some_and(|toll| toll <= paid)
-                    && straight(mesh, before, corners[next])
+                    && straight(mesh, before, corners[next]).is_some()
             });
         if let Some(next) = straight {
             corners.drain(at..next);
@@ -414,9 +414,19 @@ impl MeshSearch {
         let found = corridor.and_then(|corridor| {
             let legs = legs(&self.mesh, search.areas(), start, goal, &corridor);
             let (cost, doors) = cost(search.areas(), start, &legs);
+            // The corridor, and the polygons its straightened legs cross
+            // beside it: a long leg's pieces are checked against them.
+            let mut corridor: HashSet<u32> = search.polygons().into_iter().collect();
+            let mut from = start;
+            for leg in &legs {
+                if !leg.drop && leg.door.is_none() {
+                    corridor.extend(straight(&self.mesh, from, leg.to).into_iter().flatten());
+                }
+                from = leg.to;
+            }
             let way = Rival {
                 legs,
-                corridor: search.polygons().into_iter().collect(),
+                corridor,
                 cost,
             };
             // A way whose straightened legs pass a door that stays shut

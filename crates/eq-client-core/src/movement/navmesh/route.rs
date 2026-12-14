@@ -431,24 +431,27 @@ fn crossing(from: Vec3, goal: Vec3, a: Vec3, b: Vec3) -> Vec3 {
 /// Whether a walker can go straight from `a` to `b` over the mesh: across
 /// each edge on the way within the stretch of it that keeps the route's
 /// room from the mesh's outline, or the room the way's own ends have where
-/// that is less, to a polygon that holds `b`.
-pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> bool {
+/// that is less, to a polygon that holds `b`. The polygons it crosses, when
+/// it can.
+pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> Option<Vec<u32>> {
+    // How much less than the route's room a way's ends may have and the way
+    // still be held to the route's: its corners are measured to about this.
+    const ABOUT: f32 = 0.1;
     // A crossing this far outside an edge's stretch, or this far back along
     // the way, still counts: corners lie on the edges themselves.
     const NEAR: f32 = 0.05;
     let flat = |v: Vec3| Vec2::new(v.x, v.z);
     let way = flat(b) - flat(a);
     let length = way.length();
-    let Some((mut at, _)) = mesh.locate(a) else {
-        return false;
-    };
+    let (mut at, _) = mesh.locate(a)?;
+    let mut crossed = vec![at];
     let room = mesh.room_at(a, CLEARANCE).min(mesh.room_at(b, CLEARANCE));
     let (mut from, mut gone) = (None, -NEAR);
     // More polygons than any straight way crosses.
     for _ in 0..4096 {
         let polygon = &mesh.polygons[at as usize];
         if super::height_in(&polygon.vertices, b).is_some_and(|floor| (floor - b.y).abs() <= 3.0) {
-            return true;
+            return Some(crossed);
         }
         // The edge the way leaves by: the farthest along it.
         let leaves = polygon
@@ -465,7 +468,7 @@ pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> bool {
                 let apart = flat(link.a) - flat(a);
                 let (t, u) = (apart.perp_dot(along) / across, apart.perp_dot(way) / across);
                 let width = along.length();
-                let (low, high) = if room < CLEARANCE {
+                let (low, high) = if room < CLEARANCE - ABOUT {
                     mesh.stretch(link.a, link.b, room)
                 } else {
                     mesh.roomy(at, k)
@@ -482,12 +485,11 @@ pub(super) fn straight(mesh: &NavMesh, a: Vec3, b: Vec3) -> bool {
                     .then_some((t, link.to))
             })
             .max_by(|x, y| x.0.total_cmp(&y.0));
-        let Some((t, to)) = leaves else {
-            return false;
-        };
+        let (t, to) = leaves?;
         (from, gone, at) = (Some(at), t, to);
+        crossed.push(at);
     }
-    false
+    None
 }
 
 /// The straight legs from `start` to `goal` through `edges`: the funnel

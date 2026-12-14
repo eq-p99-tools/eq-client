@@ -472,11 +472,49 @@ impl NavMesh {
         // still counts as having it.
         const STEP: f32 = 0.125;
         const HAIR: f32 = 0.05;
-        let width = Vec2::new(a.x, a.z).distance(Vec2::new(b.x, b.z));
+        // As a point's own measure takes an outline for its floor's.
+        const HEIGHT: f32 = 1.0;
+        // As a point's own measure takes an outline for its floor's.
+        let flat = |v: Vec3| Vec2::new(v.x, v.z);
+        // The outline's stretches near enough the edge to matter: none for
+        // most edges, which then keep their whole length unmeasured.
+        let (low, high) = (
+            flat(a).min(flat(b)) - Vec2::splat(room),
+            flat(a).max(flat(b)) + Vec2::splat(room),
+        );
+        let (first, last) = (cell_of(low), cell_of(high));
+        let near: Vec<Outline> = (first.0..=last.0)
+            .flat_map(|x| (first.1..=last.1).map(move |z| (x, z)))
+            .filter_map(|cell| self.walls.get(&cell))
+            .flatten()
+            .map(|&i| self.outline[i as usize])
+            .filter(|wall| {
+                let (wall_low, wall_high) = (
+                    flat(wall.a).min(flat(wall.b)),
+                    flat(wall.a).max(flat(wall.b)),
+                );
+                wall_low.cmple(high).all() && wall_high.cmpge(low).all()
+            })
+            .collect();
+        if near.is_empty() {
+            return (a, b);
+        }
+        let room_at = |at: Vec3| {
+            let point = flat(at);
+            near.iter()
+                .filter_map(|wall| {
+                    let (from, along) = (flat(wall.a), flat(wall.b) - flat(wall.a));
+                    let t = ((point - from).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                    ((wall.a.lerp(wall.b, t).y - at.y).abs() <= HEIGHT)
+                        .then(|| point.distance(from + along * t))
+                })
+                .fold(room, f32::min)
+        };
+        let width = flat(a).distance(flat(b));
         let shares = shares(width, STEP);
         let measured: Vec<f32> = shares
             .iter()
-            .map(|&share| self.room_at(a.lerp(b, share), room))
+            .map(|&share| room_at(a.lerp(b, share)))
             .collect();
         // The steps with the room, or with none, the roomiest.
         let most = measured.iter().copied().fold(0.0, f32::max);
