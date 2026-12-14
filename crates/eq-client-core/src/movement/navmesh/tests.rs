@@ -1312,34 +1312,14 @@ mod routes {
     /// gives. In the zone the cause was the mesh's voxel-rounded walls; here
     /// it is a post standing in the world but left out of the mesh. Either
     /// way the leg fails the walker's edge tests, and a short grid search
-    /// replaces that leg only. A second post stands beside the way's legs
-    /// by the funnel's own corners, which are tried first when a shaped leg
-    /// is refused.
+    /// replaces that leg only.
     fn post_beside_the_way() -> (CollisionWorld, MeshNavigator) {
         let mut triangles = floor(0.0, -40.0, 40.0);
         triangles.extend(wall_to(20.0));
         let (mut world, mesh) = zone(&triangles);
         let post = CollisionMesh::new(block([16.5, 0.0, -7.0], [17.5, 10.0, -6.0])).unwrap();
-        let second = CollisionMesh::new(block([16.5, 0.0, -14.2], [17.5, 10.0, -13.2])).unwrap();
-        world.set_obstacles(vec![Arc::new(post), Arc::new(second)]);
-        (world, mesh)
-    }
-
-    #[test]
-    fn a_shaped_leg_the_world_refuses_gives_way_to_the_funnel_s_own_legs() {
-        // One post, beside the straightened way only: the way is found by
-        // the funnel's own corners, with nothing repaired or handed on.
-        let mut triangles = floor(0.0, -40.0, 40.0);
-        triangles.extend(wall_to(20.0));
-        let (mut world, mesh) = zone(&triangles);
-        let post = CollisionMesh::new(block([16.5, 0.0, -7.0], [17.5, 10.0, -6.0])).unwrap();
         world.set_obstacles(vec![Arc::new(post)]);
-        let (start, goal) = (Vec3::new(0.0, 0.0, -20.0), Vec3::new(0.0, 0.0, 20.0));
-        let mut search = mesh.search(request(start, goal, Vec::new()));
-        let path = found(run(&mut *search, &world, 256).0);
-        let (_, repaired, fallback) = mesh_planned(&*search);
-        assert_eq!((repaired, fallback), (0, None), "{path:?}");
-        assert!(path.last().unwrap().distance(goal) < 1.5, "{path:?}");
+        (world, mesh)
     }
 
     #[test]

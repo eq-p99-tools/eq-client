@@ -103,7 +103,7 @@ struct MeshSearch {
     /// The polygons the corridor passes through.
     corridor: HashSet<u32>,
     /// The way's legs by the funnel's own corners, to check in place of its
-    /// shaped legs should the edge tests refuse one of those.
+    /// shaped legs should one of those be refused and no repair mend it.
     plain: Option<Vec<Leg>>,
     legs: usize,
     pieces: usize,
@@ -736,10 +736,18 @@ impl MeshSearch {
                         next += 1;
                     }
                     PathProgress::Failed => {
-                        return self.fall_back(Fallback::Leg {
-                            from,
-                            to: legs[next].to,
-                        });
+                        // A shaped leg no repair mends: the funnel's own
+                        // legs, which stay in the corridor, from the start.
+                        let Some(plain) = self.plain.take() else {
+                            return self.fall_back(Fallback::Leg {
+                                from,
+                                to: legs[next].to,
+                            });
+                        };
+                        self.walked = Walked::default();
+                        self.repaired.clear();
+                        self.legs = plain.len();
+                        (legs, next) = (plain, 0);
                     }
                 }
                 continue;
@@ -755,17 +763,7 @@ impl MeshSearch {
                 Checked::Cut(pieces) => {
                     legs.splice(next..=next, pieces);
                 }
-                // A shaped leg refused: the funnel's own legs, which stay
-                // in the corridor, from the start.
-                Checked::Repair(search) => {
-                    if let Some(plain) = self.plain.take() {
-                        self.walked = Walked::default();
-                        self.legs = plain.len();
-                        (legs, next) = (plain, 0);
-                    } else {
-                        repair = Some(search);
-                    }
-                }
+                Checked::Repair(search) => repair = Some(search),
             }
         }
         Stage::Legs { legs, next, repair }
