@@ -1160,6 +1160,14 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        Clock::of(name).map(|part| crate::skinned::Labelled::carries(part).first())
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         Control::of(id).map(crate::skinned::Bound::carries)
     }

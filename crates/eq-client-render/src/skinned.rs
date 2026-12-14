@@ -34,11 +34,8 @@ use presentation::{fraction, gauge_text, raid_text, shown_now};
 
 pub(crate) mod actions_main;
 mod bindings;
-use bindings::buff_label;
 mod window;
-#[cfg(test)]
-use bindings::effect_label;
-pub(crate) use window::{Bound, Look, Plain, Site, SkinWindow};
+pub(crate) use window::{Bound, Labelled, Look, Plain, Site, SkinWindow};
 pub(crate) mod color_picker;
 mod colors;
 mod controls;
@@ -93,7 +90,6 @@ use eq_client_assets::{
 use eq_client_core::hotbar::Binding;
 use eq_client_core::{
     buffs::EffectWindow,
-    inventory::InventorySlot,
     money::{Coin, CoinPlace},
     qol::Fix,
 };
@@ -2450,63 +2446,8 @@ fn gauge_layer(
     }
 }
 
-/// What a loot, merchant or spellbook window's label shows: the corpse's
-/// or the merchant's name, the chosen item's name or price, or a spell's
-/// name or a page's number on the spellbook's open pages.
-fn window_label(owner: WindowId, name: &str) -> Option<Shows> {
-    if owner == WindowId::Spellbook {
-        return match name {
-            "SBW_LeftPageNum" => Some(Shows::BookPage(false)),
-            "SBW_RightPageNum" => Some(Shows::BookPage(true)),
-            _ => name
-                .strip_prefix("SBW_SpellName")
-                .and_then(|place| place.parse::<u8>().ok())
-                .filter(|place| usize::from(*place) < crate::spellbook::PLACES)
-                .map(Shows::BookName),
-        };
-    }
-    if owner == WindowId::Raid {
-        return match name {
-            "RAID_PlayerCountLabel" => Some(Shows::RaidCount),
-            "RAID_LevelAverageLabel" => Some(Shows::RaidLevel),
-            _ => None,
-        };
-    }
-    if owner == WindowId::Group {
-        return name
-            .strip_prefix("GW_HPPercLabel")
-            .and_then(|place| place.parse::<usize>().ok())
-            .filter(|place| (1..=5).contains(place))
-            .map(|place| Shows::MemberPercent(place - 1));
-    }
-    Some(match (owner, name) {
-        (WindowId::Loot, "LW_CorpseName") => Shows::Corpse,
-        (WindowId::Merchant, "MW_MerchantName") => Shows::Merchant,
-        (WindowId::Merchant, "MW_SelectedItemLabel") => Shows::ChosenName,
-        (WindowId::Merchant, "MW_SelectedPriceLabel") => Shows::ChosenPrice,
-        _ => return None,
-    })
-}
-
-/// The training window's practice points or carried coin value.
-fn training_label(owner: WindowId, name: &str) -> Option<Shows> {
-    match name {
-        "TRNW_PracticeCount" if owner == WindowId::Training => Some(Shows::PracticePoints),
-        _ if owner == WindowId::Training => name
-            .strip_prefix("TRNW_CoinCount")
-            .and_then(|index| index.parse::<usize>().ok())
-            .and_then(|index| Coin::ALL.get(index))
-            .map(|coin| Shows::Coins(CoinPlace::Purse, *coin)),
-        _ => None,
-    }
-}
-
-/// A label: fixed text, or what its number says it shows; a bag's window
-/// names its bag.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Keep the skin label's mutually exclusive roles together"
-)]
+/// A label: fixed text, what its number says it shows, or what its window
+/// says it is.
 fn label(
     window: &mut ChildSpawnerCommands,
     name: &str,
@@ -2514,11 +2455,14 @@ fn label(
     inside: &Area,
     owner: WindowId,
 ) {
-    // The Tip of the Day window hides its "Don't show this tip again"
-    // label with its box (read eq-1dl follow-up 4).
-    if (owner, name) == (WindowId::Tips, "TIP_NoShowThisLabel") {
+    let skin = owner.skin();
+    if skin.leaves_out_label(name) {
         return;
     }
+    let geometry = owner
+        .is_chat()
+        .then(|| label.anchors.map(reflow::Geometry))
+        .flatten();
     if label.client_value == Some(eq_client_assets::sidl::LabelValue::ExperiencePercent) {
         aligned_in(
             window,
@@ -2532,111 +2476,25 @@ fn label(
                     label.color.map_or(theme::INK_BRIGHT, rgb),
                 ),
             ),
-            owner
-                .is_chat()
-                .then(|| label.anchors.map(reflow::Geometry))
-                .flatten(),
+            geometry,
         );
         return;
     }
-
-    let bag = match owner {
-        WindowId::Bag(bag) if name == "Container_Label" => {
-            Some(items::BagPart::Name(InventorySlot(bag)))
-        }
-        WindowId::WorldContainer if name == "Container_Label" => Some(items::BagPart::WorldName),
-        _ => None,
-    };
-    let banker = owner == WindowId::Bank && name == "BW_BankerName";
-    let partner = matches!(
-        (owner, name),
-        (WindowId::Give, "GVW_NPCName") | (WindowId::Trade, "TRDW_HisName")
-    );
-    // The player's own name in the trade window, lit once they click Trade.
-    let trader = owner == WindowId::Trade && name == "TRDW_MyName";
-    if (owner, name) == (WindowId::Options, "OGP_CurrentFont") {
-        aligned_in(
-            window,
-            label_node(label, inside),
-            label.align,
-            (
-                crate::theme::CurrentFont,
-                theme::text("", font(label.font), theme::INK_BRIGHT),
-            ),
-            None::<reflow::Geometry>,
-        );
-        return;
-    }
-    if owner == WindowId::MusicPlayer
-        && let Some(part) = crate::music_player::Clock::of(name)
-    {
-        aligned_in(
-            window,
-            label_node(label, inside),
-            label.align,
-            (
-                part,
-                theme::text(
-                    "",
-                    font(label.font),
-                    label.color.map_or(theme::INK_BRIGHT, rgb),
-                ),
-            ),
-            None::<reflow::Geometry>,
-        );
-        return;
-    }
-    if owner == WindowId::RaidOptions && name == "RAIDOPTIONS_CurrentLootType" {
-        aligned_in(
-            window,
-            label_node(label, inside),
-            label.align,
-            (
-                crate::raid::details::Mode,
-                theme::text(
-                    "",
-                    font(label.font),
-                    label.color.map_or(theme::INK_BRIGHT, rgb),
-                ),
-            ),
-            None::<reflow::Geometry>,
-        );
-        return;
-    }
-    let named = window_label(owner, name);
-    // The Training window's practice points and the coins the player carries.
-    let counted = training_label(owner, name);
-    // The book window's page numbers.
-    let page_number = match (owner, name) {
-        (WindowId::Book, "BOOK_Page0Number") => Some(0),
-        (WindowId::Book, "BOOK_Page1Number") => Some(1),
-        _ => None,
-    };
-    let social_page = owner == WindowId::ActionsWindow && name == "ASP_CurrentSocialPageLabel";
-    let hotbar_page = owner == WindowId::Actions && name == "HB_CurrentPageLabel";
-    // The bug report's place and target, and the feedback window's name.
-    let reported = crate::report_windows::ReportLabel::of(name, owner);
-    let filled = label.eq_type.is_some()
-        || reported.is_some()
-        || bag.is_some()
-        || banker
-        || partner
-        || trader
-        || named.is_some()
-        || counted.is_some()
-        || page_number.is_some()
-        || hotbar_page
-        || social_page;
+    let own = skin.label(name, owner);
+    let filled = label.eq_type.is_some() || own.is_some();
     let words = if filled { "" } else { label.text.as_str() };
     let size = font(label.font);
-    let ink = label.color.map_or(theme::INK_BRIGHT, rgb);
+    let ink = match &own {
+        Some(own) if own.bright => theme::INK_BRIGHT,
+        _ => label.color.map_or(theme::INK_BRIGHT, rgb),
+    };
     let node = label_node(label, inside);
-    if owner == WindowId::Target && label.eq_type == Some(28) {
+    if skin.centers(label.eq_type) {
         super::target::centered_line(
             window,
             node,
             (
-                Shows::Label(28),
+                Shows::Label(label.eq_type.unwrap_or_default()),
                 Text::new(words),
                 theme::bold_font(size),
                 TextColor(ink),
@@ -2645,25 +2503,28 @@ fn label(
         return;
     }
     let text = theme::text(words, size, ink);
-    let geometry = owner
-        .is_chat()
-        .then(|| label.anchors.map(reflow::Geometry))
-        .flatten();
-    match (label.eq_type, bag) {
-        _ if social_page => aligned_in(
-            window,
-            node,
-            label.align,
-            (text, crate::socials::page::Number),
-            geometry,
-        ),
-        _ if hotbar_page => aligned_in(
-            window,
-            node,
-            label.align,
-            (text, hotbar::page::Number),
-            geometry,
-        ),
+    match (label.eq_type, own) {
+        (kind, Some(own)) if own.first || kind.is_none() => {
+            // A name that follows its row's top, as a spellbook's, keeps to
+            // it unless the skin wraps it: some skins give single rows
+            // taller boxes, and centering in those would drop those names.
+            let vertical = if own.from_top && !label.wraps {
+                AlignItems::FlexStart
+            } else {
+                AlignItems::Center
+            };
+            aligned_carrying(
+                window,
+                node,
+                label.align,
+                text,
+                geometry,
+                vertical,
+                |drawn| {
+                    own.carry(drawn);
+                },
+            );
+        }
         (Some(6), _) => stamina_label(
             window,
             node,
@@ -2678,50 +2539,14 @@ fn label(
             (text, numbered_label(owner, kind)),
             geometry,
         ),
-        (None, Some(bag)) => aligned_in(window, node, label.align, (text, bag), geometry),
-        (None, None) if banker => {
-            aligned_in(window, node, label.align, (text, Shows::Banker), geometry);
-        }
-        (None, None) if let Some(side) = page_number => {
-            aligned_in(
-                window,
-                node,
-                label.align,
-                (text, super::reading::Text::Number(side)),
-                geometry,
-            );
-        }
-        (None, None) if let Some(shows) = counted => {
-            aligned_in(window, node, label.align, (text, shows), geometry);
-        }
-        (None, None) if partner => {
-            aligned_in(window, node, label.align, (text, Shows::Partner), geometry);
-        }
-        (None, None) if trader => {
-            aligned_in(window, node, label.align, (text, Shows::Trader), geometry);
-        }
-        (None, None) if let Some(shows) = named => {
-            // A book name's authored top follows its icon. Some skins give
-            // individual rows taller text boxes even when NoWrap is set;
-            // centering in those boxes shifts only those names down a row.
-            let vertical = if matches!(shows, Shows::BookName(_)) && !label.wraps {
-                AlignItems::FlexStart
-            } else {
-                AlignItems::Center
-            };
-            aligned_vertically(window, node, label.align, (text, shows), geometry, vertical);
-        }
-        (None, None) if let Some(reported) = reported => {
-            aligned_in(window, node, label.align, (text, reported), geometry);
-        }
-        (None, None) => plain_label(window, name, label, text, node, geometry, owner),
+        (None, _) => plain_label(window, name, label, text, node, geometry, owner),
     }
 }
 
 /// Resolves a skin's numeric label, including its buff and gem name bindings.
 fn numbered_label(owner: WindowId, kind: u32) -> Shows {
-    if let Some((effects, index)) = buff_label(owner, Some(kind)) {
-        Shows::BuffName(effects, index)
+    if let Some(shows) = owner.skin().numbered(kind, owner) {
+        shows
     } else if let Some(gem) = gem_label(kind) {
         Shows::GemName(gem)
     } else {
@@ -2894,16 +2719,26 @@ fn aligned_in(
     text: impl Bundle,
     geometry: Option<reflow::Geometry>,
 ) {
-    aligned_vertically(window, node, align, text, geometry, AlignItems::Center);
+    aligned_carrying(
+        window,
+        node,
+        align,
+        text,
+        geometry,
+        AlignItems::Center,
+        |_| (),
+    );
 }
 
-fn aligned_vertically(
+/// A line of words in its box, given what `carry` gives it.
+fn aligned_carrying(
     window: &mut ChildSpawnerCommands,
     mut node: Node,
     align: Align,
     text: impl Bundle,
     geometry: Option<reflow::Geometry>,
     vertical: AlignItems,
+    carry: impl FnOnce(&mut EntityCommands),
 ) {
     node.justify_content = match align {
         Align::Left => JustifyContent::FlexStart,
@@ -2918,7 +2753,9 @@ fn aligned_vertically(
     if let Some(geometry) = geometry {
         drawn.insert(geometry);
     }
-    drawn.with_child((text, TextLayout::new(Justify::Left, LineBreak::NoWrap)));
+    drawn.with_children(|inner| {
+        carry(&mut inner.spawn((text, TextLayout::new(Justify::Left, LineBreak::NoWrap))));
+    });
 }
 
 /// A piece of the skin, stretched over this node.

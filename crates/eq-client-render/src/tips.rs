@@ -297,6 +297,12 @@ pub(crate) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    /// The window hides its "Don't show this tip again" label with its
+    /// box (read eq-1dl follow-up 4).
+    fn leaves_out_label(&self, name: &str) -> bool {
+        name == "TIP_NoShowThisLabel"
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         let control = Control::of(id)?;
         let bound = crate::skinned::Bound::carries(control);

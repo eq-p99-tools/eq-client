@@ -583,6 +583,19 @@ pub(super) fn window(online: Res<OnlineState>, mut shown: ResMut<Shown>, mut inv
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        use crate::skinned::{Labelled, Shows};
+        match name {
+            "RAID_PlayerCountLabel" => Some(Labelled::carries(Shows::RaidCount)),
+            "RAID_LevelAverageLabel" => Some(Labelled::carries(Shows::RaidLevel)),
+            _ => None,
+        }
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         use crate::outbox::Needs;
         use crate::skinned::{Bound, Shows, SkinButton};

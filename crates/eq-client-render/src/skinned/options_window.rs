@@ -17,6 +17,18 @@ fn auto_consent(audience: ConsentAudience) -> Bound {
 pub(crate) struct Skin;
 
 impl SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        (name == "OGP_CurrentFont").then(|| {
+            crate::skinned::Labelled::carries(crate::theme::CurrentFont)
+                .first()
+                .bright()
+        })
+    }
+
     fn button(&self, id: &str, _owner: WindowId) -> Option<Bound> {
         if let Some(kind) = super::colors::authored_kind(id) {
             return Some(Bound::makes(("ChatColor", kind), move || {

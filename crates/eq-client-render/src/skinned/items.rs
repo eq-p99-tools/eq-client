@@ -46,7 +46,7 @@ pub(crate) struct Content;
 
 /// A bag window's name and picture, the bag's own, or those of the world
 /// container open for the player.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug)]
 pub(crate) enum BagPart {
     Name(InventorySlot),
     Icon(InventorySlot),
@@ -690,6 +690,21 @@ pub(crate) fn quantity(
 pub(crate) struct BagSkin;
 
 impl super::SkinWindow for BagSkin {
+    fn label(
+        &self,
+        name: &str,
+        owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        if name != "Container_Label" {
+            return None;
+        }
+        match owner {
+            WindowId::Bag(bag) => Some(super::Labelled::carries(BagPart::Name(InventorySlot(bag)))),
+            WindowId::WorldContainer => Some(super::Labelled::carries(BagPart::WorldName)),
+            _ => None,
+        }
+    }
+
     fn button(&self, id: &str, owner: WindowId) -> Option<super::Bound> {
         use super::{Bound, at};
         let (part, container) = match owner {

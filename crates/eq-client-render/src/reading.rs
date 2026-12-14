@@ -168,6 +168,19 @@ pub(crate) fn show(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        let side = match name {
+            "BOOK_Page0Number" => 0,
+            "BOOK_Page1Number" => 1,
+            _ => return None,
+        };
+        Some(crate::skinned::Labelled::carries(Text::Number(side)))
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         match id {
             "LeftButton" => Some(crate::skinned::Bound::carries(PageButton(false))),

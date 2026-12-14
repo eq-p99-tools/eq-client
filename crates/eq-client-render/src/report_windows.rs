@@ -865,6 +865,14 @@ impl Plugin for ReportWindowsPlugin {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        ReportLabel::of(name, owner).map(crate::skinned::Labelled::carries)
+    }
+
     fn button(&self, id: &str, owner: WindowId) -> Option<crate::skinned::Bound> {
         let button = ReportButton::of(id, owner)?;
         let bound = crate::skinned::Bound::carries(button);

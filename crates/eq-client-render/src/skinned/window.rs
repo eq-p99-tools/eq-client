@@ -28,6 +28,81 @@ pub(crate) trait SkinWindow: Send + Sync {
     fn leaves_out(&self, _id: &str) -> bool {
         false
     }
+
+    /// What the skin's label with this name is, in this window; None for
+    /// one that says only the skin's words or what its number names.
+    fn label(&self, _name: &str, _owner: WindowId) -> Option<Labelled> {
+        None
+    }
+
+    /// Whether the window leaves the skin's label with this name out.
+    fn leaves_out_label(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// What a label with this number shows in this window, where the
+    /// window gives the number a meaning of its own.
+    fn numbered(&self, _kind: u32, _owner: WindowId) -> Option<Shows> {
+        None
+    }
+
+    /// Whether a label with this number is the window's one bold line,
+    /// centered in its box.
+    fn centers(&self, _kind: Option<u32>) -> bool {
+        false
+    }
+}
+
+/// What a label the skin draws is in the client, as its window says: its
+/// words start empty and the window's systems write them.
+pub(crate) struct Labelled {
+    what: String,
+    carry: Box<dyn Fn(&mut EntityCommands) + Send + Sync>,
+    /// Whether it is this even where the skin numbers the label.
+    pub(crate) first: bool,
+    /// Whether its words are bright whatever color the skin gives it.
+    pub(crate) bright: bool,
+    /// Whether its words keep to the top of its box unless the skin wraps
+    /// them.
+    pub(crate) from_top: bool,
+}
+
+impl Labelled {
+    /// A label that carries this, which its window's systems read.
+    pub(crate) fn carries<C: Component + Clone + std::fmt::Debug>(component: C) -> Self {
+        Self {
+            what: format!("{component:?}"),
+            carry: Box::new(move |drawn| {
+                drawn.insert(component.clone());
+            }),
+            first: false,
+            bright: false,
+            from_top: false,
+        }
+    }
+
+    /// Gives the drawn words what the label carries.
+    pub(crate) fn carry(&self, drawn: &mut EntityCommands) {
+        (self.carry)(drawn);
+    }
+
+    #[must_use]
+    pub(crate) const fn first(mut self) -> Self {
+        self.first = true;
+        self
+    }
+
+    #[must_use]
+    pub(crate) const fn bright(mut self) -> Self {
+        self.bright = true;
+        self
+    }
+
+    #[must_use]
+    pub(crate) const fn at_top(mut self) -> Self {
+        self.from_top = true;
+        self
+    }
 }
 
 /// A window that binds nothing of its own.
@@ -242,6 +317,12 @@ impl Bound {
 }
 
 impl std::fmt::Debug for Bound {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.what)
+    }
+}
+
+impl std::fmt::Debug for Labelled {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.what)
     }

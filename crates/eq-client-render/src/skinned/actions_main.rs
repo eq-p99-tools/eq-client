@@ -146,6 +146,15 @@ fn written(site: &crate::skinned::Site, ink: Color) -> impl Bundle {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        (name == "ASP_CurrentSocialPageLabel")
+            .then(|| crate::skinned::Labelled::carries(crate::socials::page::Number).first())
+    }
+
     fn button(&self, id: &str, _owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         use crate::hud::hotbar::{self, Pickable, Source};
         use crate::outbox::Needs;

@@ -726,6 +726,23 @@ pub(crate) fn memorize(
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        use crate::skinned::{Labelled, Shows};
+        match name {
+            "SBW_LeftPageNum" => Some(Labelled::carries(Shows::BookPage(false))),
+            "SBW_RightPageNum" => Some(Labelled::carries(Shows::BookPage(true))),
+            _ => name
+                .strip_prefix("SBW_SpellName")
+                .and_then(|place| place.parse::<u8>().ok())
+                .filter(|place| usize::from(*place) < crate::spellbook::PLACES)
+                .map(|place| Labelled::carries(Shows::BookName(place)).at_top()),
+        }
+    }
+
     fn button(&self, id: &str, _owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, Look, SkinButton, at};
         Some(match id {

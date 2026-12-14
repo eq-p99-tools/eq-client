@@ -117,6 +117,15 @@ fn does(id: &str, owner: WindowId) -> String {
     bound(id, owner).map_or_else(|| said("LeftOut"), |bound| bound.what().to_owned())
 }
 
+/// What the skin's label is in this window, in the words its window gave
+/// it; None for one the window does not name.
+fn window_label(owner: WindowId, name: &str) -> Option<String> {
+    owner
+        .skin()
+        .label(name, owner)
+        .map(|label| format!("{label:?}"))
+}
+
 /// The words of a button that is this.
 fn said(what: impl std::fmt::Debug) -> String {
     format!("{what:?}")
@@ -705,7 +714,12 @@ fn a_bags_icon_sits_where_the_skin_puts_its_decal_over_its_normal_piece() {
         .iter(app.world())
         .map(|(node, _, part)| {
             (
-                matches!(part, Some(items::BagPart::Icon(InventorySlot(23)))),
+                matches!(
+                    part,
+                    Some(items::BagPart::Icon(
+                        eq_client_core::inventory::InventorySlot(23)
+                    ))
+                ),
                 (node.left, node.top, node.width, node.height),
             )
         })
@@ -1275,11 +1289,11 @@ fn the_merchant_windows_buttons_and_labels_act_on_what_it_has_chosen() {
     assert_eq!(does("MW_SelectedItem", WindowId::Merchant), said("Chosen"));
     assert_eq!(
         window_label(WindowId::Merchant, "MW_SelectedPriceLabel"),
-        Some(Shows::ChosenPrice)
+        Some(said(Shows::ChosenPrice))
     );
     assert_eq!(
         window_label(WindowId::Loot, "LW_CorpseName"),
-        Some(Shows::Corpse)
+        Some(said(Shows::Corpse))
     );
     assert_eq!(window_label(WindowId::Merchant, "MW_Other"), None);
 }
@@ -1325,15 +1339,15 @@ fn the_spellbooks_places_arrows_and_labels_are_its_open_pages() {
     assert_eq!(does("MeditateButton", book), said("LeftOut"));
     assert_eq!(
         window_label(book, "SBW_SpellName7"),
-        Some(Shows::BookName(7))
+        Some(said(Shows::BookName(7)))
     );
     assert_eq!(
         window_label(book, "SBW_LeftPageNum"),
-        Some(Shows::BookPage(false))
+        Some(said(Shows::BookPage(false)))
     );
     assert_eq!(
         window_label(book, "SBW_RightPageNum"),
-        Some(Shows::BookPage(true))
+        Some(said(Shows::BookPage(true)))
     );
     assert_eq!(window_label(book, "SBW_SpellName16"), None);
 }
@@ -2155,15 +2169,21 @@ fn the_effects_windows_buttons_and_labels_are_their_slots_in_order() {
         said(("Buff", EffectWindow::Short, 11))
     );
     assert_eq!(does("Buff3", WindowId::Player), said("Nothing"));
-    assert_eq!(effect_label(524), Some((EffectWindow::Long, 24)));
-    assert_eq!(effect_label(600), Some((EffectWindow::Short, 0)));
-    assert_eq!(effect_label(17), None);
+    assert_eq!(
+        crate::buffs::effect_label(524),
+        Some((EffectWindow::Long, 24))
+    );
+    assert_eq!(
+        crate::buffs::effect_label(600),
+        Some((EffectWindow::Short, 0))
+    );
+    assert_eq!(crate::buffs::effect_label(17), None);
     // Only the effects windows' labels name buffs.
     assert_eq!(
-        buff_label(WindowId::Effects, Some(503)),
-        Some((EffectWindow::Long, 3))
+        numbered_label(WindowId::Effects, 503),
+        Shows::BuffName(EffectWindow::Long, 3)
     );
-    assert_eq!(buff_label(WindowId::Inventory, Some(503)), None);
+    assert_eq!(numbered_label(WindowId::Inventory, 503), Shows::Label(503));
 }
 
 #[test]
@@ -2500,7 +2520,7 @@ fn the_group_window_shows_each_other_member_in_their_place() {
     assert_eq!(owned_gauge(1), None);
     assert_eq!(
         window_label(WindowId::Group, "GW_HPPercLabel3"),
-        Some(Shows::MemberPercent(2))
+        Some(said(Shows::MemberPercent(2)))
     );
     assert_eq!(window_label(WindowId::Group, "GW_HPPercLabel6"), None);
 }
@@ -3154,11 +3174,11 @@ fn raid_buttons_run_the_raid_commands_and_the_labels_count_the_raid() {
     );
     assert_eq!(
         window_label(WindowId::Raid, "RAID_PlayerCountLabel"),
-        Some(Shows::RaidCount)
+        Some(said(Shows::RaidCount))
     );
     assert_eq!(
         window_label(WindowId::Raid, "RAID_LevelAverageLabel"),
-        Some(Shows::RaidLevel)
+        Some(said(Shows::RaidLevel))
     );
     assert_eq!(window_label(WindowId::Raid, "RAID_PlayerListLabel"), None);
     // Nought outside a raid; then the members and their average level.

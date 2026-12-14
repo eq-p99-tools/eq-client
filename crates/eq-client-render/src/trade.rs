@@ -1483,6 +1483,22 @@ fn button(parent: &mut ChildSpawnerCommands, action: Action, label: &str) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        use crate::skinned::Shows;
+        use crate::windows::WindowId;
+        Some(crate::skinned::Labelled::carries(match (owner, name) {
+            (WindowId::Loot, "LW_CorpseName") => Shows::Corpse,
+            (WindowId::Merchant, "MW_MerchantName") => Shows::Merchant,
+            (WindowId::Merchant, "MW_SelectedItemLabel") => Shows::ChosenName,
+            (WindowId::Merchant, "MW_SelectedPriceLabel") => Shows::ChosenPrice,
+            _ => return None,
+        }))
+    }
+
     fn button(&self, id: &str, owner: crate::windows::WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, Shows, SkinButton};
         use crate::windows::WindowId;

@@ -78,6 +78,15 @@ pub(super) fn install(app: &mut App) {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn label(
+        &self,
+        name: &str,
+        _owner: crate::windows::WindowId,
+    ) -> Option<crate::skinned::Labelled> {
+        (name == "RAIDOPTIONS_CurrentLootType")
+            .then(|| crate::skinned::Labelled::carries(crate::raid::details::Mode).first())
+    }
+
     fn button(&self, id: &str, _owner: WindowId) -> Option<crate::skinned::Bound> {
         use crate::skinned::{Bound, SkinButton, at};
         let index = swatch(id)?;
