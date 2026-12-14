@@ -302,21 +302,12 @@ fn physical_canvas_refresh_uses_cached_defaults_without_rebuilding_or_reselectin
             children
         );
     }
-    for scale in [1.5, 0.75, 1.0] {
+    for (scale, percent) in [(1.5, 150), (0.75, 75), (1.0, 100)] {
         app.world_mut().resource_mut::<UiScale>().0 = scale;
         app.world_mut()
             .resource_mut::<crate::options::OptionsState>()
             .options
-            .set_level(
-                eq_client_core::options::Level::UiScale,
-                if scale == 1.5 {
-                    150
-                } else if scale == 0.75 {
-                    75
-                } else {
-                    100
-                },
-            );
+            .set_level(eq_client_core::options::Level::UiScale, percent);
         for _ in 0..4 {
             app.update();
         }
