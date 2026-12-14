@@ -165,6 +165,9 @@ enum Checked {
     Cut(Vec<Leg>),
     /// Refused, and this search stands for it.
     Repair(Box<PathSearch>),
+    /// Refused for an end the floor isn't at, with the funnel's own legs
+    /// still to try.
+    Misplaced,
 }
 
 /// The legs through `corridor` from `start` to `goal`: each stretch between
@@ -628,6 +631,12 @@ impl MeshSearch {
             self.refused.walk += 1;
         } else {
             self.refused.height += 1;
+            // The walk got there and the floor was not where a shaped leg
+            // put its end: a repair would look for that end too, so the
+            // funnel's own legs come at once.
+            if self.plain.is_some() {
+                return Checked::Misplaced;
+            }
         }
         Checked::Repair(self.repair(from, to))
     }
@@ -743,6 +752,15 @@ impl MeshSearch {
         true
     }
 
+    /// The funnel's own legs to check from the start, with nothing kept of
+    /// the shaped legs' walk.
+    fn plainly(&mut self, plain: Vec<Leg>) -> (Vec<Leg>, usize) {
+        self.walked = Walked::default();
+        self.repaired.clear();
+        self.legs = plain.len();
+        (plain, 0)
+    }
+
     /// Advances the leg checks by up to `budget`; the stage that follows.
     fn legs(
         &mut self,
@@ -775,10 +793,7 @@ impl MeshSearch {
                                 to: legs[next].to,
                             });
                         };
-                        self.walked = Walked::default();
-                        self.repaired.clear();
-                        self.legs = plain.len();
-                        (legs, next) = (plain, 0);
+                        (legs, next) = self.plainly(plain);
                     }
                 }
                 continue;
@@ -795,6 +810,11 @@ impl MeshSearch {
                     legs.splice(next..=next, pieces);
                 }
                 Checked::Repair(search) => repair = Some(search),
+                Checked::Misplaced => {
+                    if let Some(plain) = self.plain.take() {
+                        (legs, next) = self.plainly(plain);
+                    }
+                }
             }
         }
         Stage::Legs { legs, next, repair }

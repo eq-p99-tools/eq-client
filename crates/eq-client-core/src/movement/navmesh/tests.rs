@@ -1322,34 +1322,66 @@ mod routes {
         (world, mesh)
     }
 
-    #[test]
-    fn a_shaped_leg_no_repair_mends_gives_way_to_the_funnel_s_own_legs() {
-        // Open floor, and a post the mesh doesn't know beside the shaped
-        // way's first leg: that leg is repaired. Its second ends far under
-        // the floor, where no repair can end, and the funnel's own legs,
-        // straight to the goal, are checked from the start in its place:
-        // nothing of the shaped way's is left, its repair included.
+    /// Open floor, a post the mesh doesn't know beside the shaped way's
+    /// first leg, which is repaired, and a second shaped leg that ends at
+    /// `second` in a world with `solid` added: the search's path and plan.
+    fn shaped_then_plain(second: Vec3, solid: Option<Vec<[[f32; 3]; 3]>>) -> (Vec<Vec3>, Planned) {
         let (mut world, mesh) = zone(&floor(0.0, -40.0, 40.0));
-        let post = CollisionMesh::new(block([9.5, 0.0, -15.5], [10.5, 10.0, -14.5])).unwrap();
-        world.set_obstacles(vec![Arc::new(post)]);
+        let post = block([9.5, 0.0, -15.5], [10.5, 10.0, -14.5]);
+        let solids = std::iter::once(post)
+            .chain(solid)
+            .map(|triangles| Arc::new(CollisionMesh::new(triangles).unwrap()))
+            .collect();
+        world.set_obstacles(solids);
         let (start, goal) = (Vec3::new(0.0, 0.0, -20.0), Vec3::new(0.0, 0.0, 20.0));
-        let shaped = [Vec3::new(20.0, 0.0, -10.0), Vec3::new(20.0, -30.0, 0.0)];
+        let shaped = [Vec3::new(20.0, 0.0, -10.0), second];
         let mut search = mesh.search_with_legs(request(start, goal, Vec::new()), &shaped);
         let path = found(run(&mut *search, &world, 256).0);
+        assert_eq!(path, [goal]);
+        (path, search.planned())
+    }
+
+    #[test]
+    fn a_shaped_leg_no_repair_mends_gives_way_to_the_funnel_s_own_legs() {
+        // The second leg ends inside a solid the mesh doesn't know: the
+        // walk stops short, no repair can end there, and the funnel's own
+        // legs, straight to the goal, are checked from the start in its
+        // place. Nothing of the shaped way's is left, its first leg's
+        // repair included.
+        let solid = block([17.0, 0.0, -3.0], [23.0, 10.0, 3.0]);
+        let (path, planned) = shaped_then_plain(Vec3::new(20.0, 0.0, 0.0), Some(solid));
         let Planned::Mesh {
             legs,
             repaired,
             fallback,
             refused,
             ..
-        } = search.planned()
+        } = planned
         else {
             panic!("the grid planned");
         };
-        // The post was met and the buried end refused before the turn.
+        assert_eq!((refused.walk, refused.height), (2, 0), "{refused:?}");
+        assert_eq!((legs, repaired.len(), fallback), (1, 0, None), "{path:?}");
+    }
+
+    #[test]
+    fn a_shaped_leg_that_ends_off_the_floor_gives_way_without_a_repair() {
+        // The second leg ends far under the floor: the walk gets there and
+        // the floor isn't where the leg's end is, so the funnel's own legs
+        // come at once.
+        let (path, planned) = shaped_then_plain(Vec3::new(20.0, -30.0, 0.0), None);
+        let Planned::Mesh {
+            legs,
+            repaired,
+            fallback,
+            refused,
+            ..
+        } = planned
+        else {
+            panic!("the grid planned");
+        };
         assert_eq!((refused.walk, refused.height), (1, 1), "{refused:?}");
         assert_eq!((legs, repaired.len(), fallback), (1, 0, None), "{path:?}");
-        assert_eq!(path, [goal]);
     }
 
     #[test]
