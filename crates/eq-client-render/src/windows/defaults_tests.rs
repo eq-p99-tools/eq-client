@@ -82,6 +82,7 @@ fn first_run_defaults_precede_skin_and_arrangement_but_saved_layouts_win() {
 #[ignore = "requires EQ_PROBE_INSTALL with the default and Velious Titanium skins"]
 fn installed_first_run_defaults_place_actions_group_and_loot_at_both_screen_sizes() {
     use eq_client_assets::{sidl::Library, ui::InstalledClient};
+    super::layout::installed_position_round_trips_preserve_children_choices_and_the_full_window_launcher();
     let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     let defaults = InstalledClient::Titanium
         .settings(&directory)

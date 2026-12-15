@@ -211,3 +211,6 @@ mod adaptive_tests;
 
 #[cfg(test)]
 pub(super) mod visibility_tests;
+
+#[cfg(test)]
+pub(super) use adaptive_tests::installed_position_round_trips_preserve_children_choices_and_the_full_window_launcher;

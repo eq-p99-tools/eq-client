@@ -338,9 +338,8 @@ fn replacement_frames_restore_canonical_explicit_positions_after_a_temporary_fit
     );
 }
 
-#[test]
-#[ignore = "requires EQ_PROBE_INSTALL with default and Velious skins"]
-fn installed_position_round_trips_preserve_children_choices_and_the_full_window_launcher() {
+pub(in crate::windows) fn installed_position_round_trips_preserve_children_choices_and_the_full_window_launcher()
+ {
     let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     for skin in ["default", "velious"] {
         let mut scene = Scene::new();
