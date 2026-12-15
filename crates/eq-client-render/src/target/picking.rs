@@ -617,7 +617,7 @@ mod tests {
         mesh.take_gpu_data().unwrap();
         faces.clear();
         visit_triangles(&mesh, &vertices, |face| faces.push(face));
-        assert!(faces.is_empty());
+        assert_eq!(faces, Vec::<[Vec3; 3]>::new());
     }
 
     #[test]
@@ -635,7 +635,7 @@ mod tests {
             .get(&world)
             .unwrap()
             .drawn_faces(root, |face| before.push(face));
-        assert!(!before.is_empty());
+        assert_ne!(before, Vec::<[Vec3; 3]>::new());
         world.get_mut::<Transform>(bone).unwrap().translation.x += 5.0;
         let mut after = Vec::new();
         state
@@ -650,6 +650,6 @@ mod tests {
             .get(&world)
             .unwrap()
             .drawn_faces(root, |face| hidden.push(face));
-        assert!(hidden.is_empty());
+        assert_eq!(hidden, Vec::<[Vec3; 3]>::new());
     }
 }

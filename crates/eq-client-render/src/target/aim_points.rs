@@ -192,7 +192,7 @@ mod tests {
         let mut faces = Faces::new(view).unwrap();
         faces.visit(triangle);
         let points = faces.finish();
-        assert!(!points.is_empty());
+        assert_ne!(points, Vec::<Vec2>::new());
         assert!(
             points
                 .iter()
@@ -214,7 +214,7 @@ mod tests {
             Vec2::new(1000.0, 0.0),
             Vec2::new(900.0, 100.0),
         ]);
-        assert!(faces.finish().is_empty());
+        assert_eq!(faces.finish(), Vec::<Vec2>::new());
     }
 
     #[test]
