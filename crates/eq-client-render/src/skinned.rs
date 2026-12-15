@@ -687,7 +687,7 @@ pub(crate) fn apply(
     }
 }
 
-/// Apply the existing native-map minimum and eligible size preference.
+/// Apply the existing free-resize minimum and eligible size preference.
 fn apply_skin_size(id: WindowId, state: &crate::windows::Frame, node: &mut Node) {
     if let Some(Resizing::Free(least)) = id.skin().resizing() {
         node.min_width = px(least.x);

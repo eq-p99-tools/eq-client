@@ -267,8 +267,8 @@ fn individual_reachability_does_not_prove_group_chat_or_hotbar_gem_separation() 
     );
     scene.settle();
     scene.resize(UVec2::new(800, 600));
-    assert!(super::songs::overlaps(scene.rect(group), scene.rect(chat)));
-    assert!(super::songs::overlaps(scene.rect(hotbar), scene.rect(gems)));
+    assert!(super::apart::overlaps(scene.rect(group), scene.rect(chat)));
+    assert!(super::apart::overlaps(scene.rect(hotbar), scene.rect(gems)));
     for entity in [chat, group, gems, hotbar] {
         let rect = scene.rect(entity);
         assert!(rect.min.cmpge(Vec2::ZERO).all());
