@@ -1435,7 +1435,7 @@ impl Controls {
     /// forward speed (0x483720..0x48379c): autorun ends and the old ground
     /// and playback tail retire, with held keys and gravity kept. Travel
     /// the last sample reported still owes the session its stop
-    /// ([`Self::seat_turns`]), so that is kept through the pause.
+    /// (`seat_turns`), so that is kept through the pause.
     pub fn take_seat(&mut self) {
         let travelling = self.sample.moving;
         self.choices.autorun = false;
