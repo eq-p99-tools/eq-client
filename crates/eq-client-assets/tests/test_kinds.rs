@@ -101,7 +101,10 @@ fn sources(directory: &Path, into: &mut Vec<PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "target") {
+            // Cargo's package output is separate from source modules named target.
+            let build_output = path.file_name().is_some_and(|name| name == "target")
+                && directory.join("Cargo.toml").is_file();
+            if !build_output {
                 sources(&path, into);
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
