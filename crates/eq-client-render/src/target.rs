@@ -1,4 +1,5 @@
 //! Target selection never moves, attacks, casts, or sends chat.
+mod aim_points;
 mod door_click;
 mod help;
 mod keyboard;
@@ -749,6 +750,39 @@ impl Scene<'_, '_> {
         })
     }
 
+    /// Bounded samples of this spawn's drawn faces, clipped to the active
+    /// viewport and spatially distributed before any additional scene rays.
+    /// A triangle crossing the camera plane is conservatively skipped; the
+    /// normal pick must still confirm a triangle hit at every accepted point.
+    fn spawn_faces(&self, id: u16) -> Vec<Vec2> {
+        let Some(root) = self.nearby.rendered.get(&id) else {
+            return Vec::new();
+        };
+        let Ok((camera, transform)) = self.cameras.single() else {
+            return Vec::new();
+        };
+        if !camera.is_active {
+            return Vec::new();
+        }
+        let Some(viewport) = camera.logical_viewport_rect() else {
+            return Vec::new();
+        };
+        let Some(mut points) = aim_points::Faces::new(viewport) else {
+            return Vec::new();
+        };
+        self.picker.drawn_faces(*root, |triangle| {
+            if triangle.iter().any(|at| !at.is_finite()) {
+                return;
+            }
+            let [Ok(a), Ok(b), Ok(c)] = triangle.map(|at| camera.world_to_viewport(transform, at))
+            else {
+                return;
+            };
+            points.visit([a, b, c]);
+        });
+        points.finish()
+    }
+
     /// The centre of the world camera's 3D view rectangle, in the window's
     /// logical pixels, where the Use key casts its ray (read R49-19: the
     /// middle of the view's left, right, top and bottom).
@@ -923,8 +957,9 @@ pub(crate) struct ScenePointer {
     pub(crate) acted: bool,
 }
 
-/// Checks where a script's scene click would land: the thing's middle on
-/// the view, under no window, and the pick there naming it. Runs after the
+/// Checks where a script's scene click would land, under no window and
+/// with the ordinary pick naming it. Tries the midpoint first, then bounded
+/// drawn-face samples for spawns whose midpoint fails. Runs after the
 /// scene's input, which read the pointer, and takes the request.
 pub(super) fn aim(
     scene: Scene,
@@ -940,20 +975,21 @@ pub(super) fn aim(
     let points = scene.aim(thing);
     let doors = matches!(thing, Thing::Door(_));
     // Why a click at one point can't name it, or None where it can.
-    let check = |at: Vec2| -> Option<String> {
+    let check = |at: Vec2, face: bool| -> Option<String> {
         let Ok(window) = windows.single() else {
             return Some("there is no window".to_owned());
         };
+        let point = if face { "a face sample" } else { "its middle" };
         let size = window.size();
         if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
             return Some(format!(
-                "its middle shows at ({:.0}, {:.0}), off the window",
+                "{point} shows at ({:.0}, {:.0}), off the window",
                 at.x, at.y
             ));
         }
         if ui.covers(at * window.scale_factor()) {
             return Some(format!(
-                "a window covers its middle at ({:.0}, {:.0})",
+                "a window covers {point} at ({:.0}, {:.0})",
                 at.x, at.y
             ));
         }
@@ -962,14 +998,20 @@ pub(super) fn aim(
         }
         match scene.pick(&online, at, doors) {
             None => Some("the view casts no ray there".to_owned()),
-            Some(picked) if thing.is(picked.choice) => None,
+            Some(picked) if thing.is(picked.choice) => {
+                if face && !matches!(picked.choice, Choice::Spawn(_, Found::Triangles)) {
+                    Some("the point does not hit that spawn's drawn triangles".to_owned())
+                } else {
+                    None
+                }
+            }
             Some(picked) => Some(scene.missed(thing, at, picked.choice)),
         }
     };
     let mut first = None;
     let mut verdict = None;
     for at in &points {
-        match check(*at) {
+        match check(*at, false) {
             None => {
                 verdict = Some(Ok(*at));
                 break;
@@ -979,14 +1021,38 @@ pub(super) fn aim(
             }
         }
     }
+    // Only a failed spawn midpoint does the extra mesh work. Cheap point
+    // deduplication and all window/UI gates precede each normal scene ray.
+    let mut tried = points.clone();
+    let mut faces = 0;
+    if verdict.is_none()
+        && let Thing::Spawn(id) = thing
+    {
+        for at in scene.spawn_faces(id) {
+            if tried.iter().any(|prior| prior.distance_squared(at) <= 0.25) {
+                continue;
+            }
+            tried.push(at);
+            faces += 1;
+            if check(at, true).is_none() {
+                verdict = Some(Ok(at));
+                break;
+            }
+        }
+    }
     let verdict = verdict.unwrap_or_else(|| {
-        Err(refuse(match first {
+        let why = match first {
             None => "it isn't drawn, or is behind the camera".to_owned(),
             Some(why) if points.len() > 1 => format!(
                 "{why}; nor does a click at any of {} points on its drawn faces",
                 points.len() - 1
             ),
             Some(why) => why,
+        };
+        Err(refuse(if faces > 0 {
+            format!("{why}; no usable drawn-triangle point among {faces} additional face samples")
+        } else {
+            why
         }))
     });
     scripted.aim = Some(verdict);
