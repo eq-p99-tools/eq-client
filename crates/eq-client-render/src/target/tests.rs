@@ -3050,3 +3050,26 @@ fn corpse_face_sampling_requires_triangles_even_when_the_posed_box_is_visible() 
     assert!(matches!(aimed, Some(Err(_))), "{aimed:?}");
     assert!(commands.try_recv().is_err());
 }
+
+#[test]
+fn a_small_corpse_aim_uses_free_faces_within_one_old_viewport_cell() {
+    let (mut app, commands, corpse) = corpse_aim_scene(false);
+    *app.world_mut().get_mut::<Transform>(corpse).unwrap() =
+        Transform::from_xyz(-0.7, 0.7, 0.0).with_scale(Vec3::splat(0.15));
+    let mut state = bevy::ecs::system::SystemState::<Scene>::new(app.world_mut());
+    let (middle, extent) = state.get(app.world()).unwrap().spawn_aim(42);
+    let extent = extent.unwrap();
+    let cell = Rect::new(300.0, 200.0, 400.0, 300.0);
+    assert!(cell.contains(extent.min) && cell.contains(extent.max));
+    let panel = corpse_cover(&mut app, Vec2::new(12.0, 30.0));
+    *app.world_mut().get_mut::<UiGlobalTransform>(panel).unwrap() =
+        UiGlobalTransform::from_translation(middle[0]);
+    scripted_frame(&mut app, Thing::Spawn(42), None, false);
+    let aimed = app.world_mut().resource_mut::<ScenePointer>().aim.take();
+    let Some(Ok(at)) = aimed else {
+        panic!("small partially covered corpse: {aimed:?}")
+    };
+    assert_visible_corpse_triangle(&mut app, at);
+    assert_corpse_right_press(&mut app, at);
+    assert!(commands.try_recv().is_err());
+}

@@ -6,24 +6,36 @@ const COLUMNS: u16 = 8;
 const ROWS: u16 = 6;
 const LIMIT: usize = 48;
 
-/// One actual face-interior point per viewport cell. Clipping before sampling
+/// One actual face-interior point per sampling-domain cell. Clipping before sampling
 /// preserves useful points on large faces and partly offscreen meshes without
 /// collecting every triangle or casting a scene ray per triangle.
 pub(super) struct Faces {
-    viewport: Rect,
+    domain: Rect,
     points: [Option<Vec2>; LIMIT],
 }
 
 impl Faces {
-    pub(super) fn new(viewport: Rect) -> Option<Self> {
-        (viewport.min.is_finite()
-            && viewport.max.is_finite()
-            && viewport.size().is_finite()
-            && viewport.size().cmpgt(Vec2::ZERO).all())
-        .then_some(Self {
-            viewport,
+    fn new(domain: Rect) -> Option<Self> {
+        valid(domain).then_some(Self {
+            domain,
             points: [None; LIMIT],
         })
+    }
+
+    /// Fit to reliable projected target bounds, clipped to the active view.
+    /// Bounds choose only the grid's domain; samples still come from real
+    /// triangles and require ordinary scene triangle hits. Unknown/degenerate
+    /// bounds use the viewport; reliable fully offscreen bounds give no grid.
+    pub(super) fn fitted(viewport: Rect, extent: Option<Rect>) -> Option<Self> {
+        let mut faces = Self::new(viewport)?;
+        if let Some(extent) = extent.filter(|rect| valid(*rect)) {
+            faces.domain = Self::new(Rect {
+                min: viewport.min.max(extent.min),
+                max: viewport.max.min(extent.max),
+            })?
+            .domain;
+        }
+        Some(faces)
     }
 
     /// A projected triangle whose three vertices are in front of the camera.
@@ -39,10 +51,10 @@ impl Faces {
         }
         let low = a.min(b).min(c);
         let high = a.max(b).max(c);
-        let size = self.viewport.size() / Vec2::new(f32::from(COLUMNS), f32::from(ROWS));
+        let size = self.domain.size() / Vec2::new(f32::from(COLUMNS), f32::from(ROWS));
         for row in 0..ROWS {
             for column in 0..COLUMNS {
-                let min = self.viewport.min + size * Vec2::new(f32::from(column), f32::from(row));
+                let min = self.domain.min + size * Vec2::new(f32::from(column), f32::from(row));
                 let cell = Rect::from_corners(min, min + size);
                 if high.cmple(cell.min).any() || low.cmpge(cell.max).any() {
                     continue;
@@ -63,8 +75,8 @@ impl Faces {
     pub(super) fn finish(self) -> Vec<Vec2> {
         let mut points: Vec<_> = self.points.into_iter().flatten().collect();
         points.sort_by(|a, b| {
-            a.distance_squared(self.viewport.center())
-                .total_cmp(&b.distance_squared(self.viewport.center()))
+            a.distance_squared(self.domain.center())
+                .total_cmp(&b.distance_squared(self.domain.center()))
                 .then(a.x.total_cmp(&b.x))
                 .then(a.y.total_cmp(&b.y))
         });
@@ -76,6 +88,13 @@ impl Faces {
         }
         unique
     }
+}
+
+fn valid(rect: Rect) -> bool {
+    rect.min.is_finite()
+        && rect.max.is_finite()
+        && rect.size().is_finite()
+        && rect.size().cmpgt(Vec2::ZERO).all()
 }
 
 /// Clip a convex triangle against four cell edges. A clipped triangle has at
@@ -221,5 +240,67 @@ mod tests {
                     .all(|q| p.distance_squared(*q) > 0.25)
             );
         }
+    }
+
+    #[test]
+    fn fitted_face_samples_find_free_triangle_parts_inside_one_old_viewport_cell() {
+        let view = Rect::new(0.0, 0.0, 800.0, 600.0);
+        let extent = Rect::new(320.0, 220.0, 380.0, 280.0);
+        let triangle = [extent.min, Vec2::new(380.0, 220.0), Vec2::new(350.0, 280.0)];
+        let cover = Rect::new(342.0, 230.0, 358.0, 258.0);
+        // Entire target fits the old [300,400] by [200,300] cell; the
+        // midpoint and its single face sample are both covered.
+        let old_cell = Rect::new(300.0, 200.0, 400.0, 300.0);
+        assert!(triangle.iter().all(|p| old_cell.contains(*p)));
+        assert!(cover.contains(extent.center()));
+        let mut old = Faces::new(view).unwrap();
+        old.visit(triangle);
+        let old_points = old.finish();
+        assert_eq!(old_points.len(), 1);
+        assert!(old_points.iter().all(|p| cover.contains(*p)));
+        let mut fitted = Faces::fitted(view, Some(extent)).unwrap();
+        fitted.visit(triangle);
+        let points = fitted.finish();
+        assert!(points.len() > old_points.len() && points.len() <= LIMIT);
+        assert!(
+            points
+                .iter()
+                .all(|p| extent.contains(*p) && inside(*p, triangle))
+        );
+        assert!(
+            points
+                .iter()
+                .any(|p| !cover.contains(*p) && p.x < cover.min.x)
+        );
+        assert!(
+            points
+                .iter()
+                .any(|p| !cover.contains(*p) && p.x > cover.max.x)
+        );
+    }
+
+    #[test]
+    fn fitted_face_domain_clips_reliable_bounds_and_falls_back_only_if_unknown() {
+        let view = Rect::new(100.0, 50.0, 900.0, 650.0);
+        let clipped = Faces::fitted(view, Some(Rect::new(-100.0, 70.0, 200.0, 200.0))).unwrap();
+        assert_eq!(clipped.domain, Rect::new(100.0, 70.0, 200.0, 200.0));
+        for extent in [
+            None,
+            Some(Rect::new(f32::NAN, 0.0, 10.0, 10.0)),
+            Some(Rect::from_corners(Vec2::ZERO, Vec2::ZERO)),
+        ] {
+            assert_eq!(Faces::fitted(view, extent).unwrap().domain, view);
+        }
+        assert!(Faces::fitted(view, Some(Rect::new(901.0, 50.0, 1000.0, 100.0))).is_none());
+        assert!(
+            Faces::fitted(
+                Rect {
+                    min: Vec2::ONE,
+                    max: Vec2::ZERO
+                },
+                None
+            )
+            .is_none()
+        );
     }
 }

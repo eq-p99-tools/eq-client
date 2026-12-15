@@ -750,11 +750,35 @@ impl Scene<'_, '_> {
         })
     }
 
+    /// Reuse the midpoint's posed geometry to fit script samples to the
+    /// projected target. The corners supply only a sampling domain, never a
+    /// clickable proxy; an unreliable projection leaves the viewport fallback.
+    fn spawn_aim(&self, id: u16) -> (Vec<Vec2>, Option<Rect>) {
+        let Some(root) = self.nearby.rendered.get(&id) else {
+            return (Vec::new(), None);
+        };
+        let Ok((camera, transform)) = self.cameras.single() else {
+            return (Vec::new(), None);
+        };
+        let ray = Ray3d::new(Vec3::ZERO, Dir3::Y);
+        let Some(posed) = self.picker.pick(*root, ray).posed else {
+            return (Vec::new(), None);
+        };
+        let shown = |point| {
+            camera
+                .world_to_viewport(transform, point)
+                .ok()
+                .filter(|at| at.is_finite())
+        };
+        let middle = shown(posed.middle()).into_iter().collect();
+        (middle, shown_rect(&posed, shown))
+    }
+
     /// Bounded samples of this spawn's drawn faces, clipped to the active
     /// viewport and spatially distributed before any additional scene rays.
     /// A triangle crossing the camera plane is conservatively skipped; the
     /// normal pick must still confirm a triangle hit at every accepted point.
-    fn spawn_faces(&self, id: u16) -> Vec<Vec2> {
+    fn spawn_faces(&self, id: u16, extent: Option<Rect>) -> Vec<Vec2> {
         let Some(root) = self.nearby.rendered.get(&id) else {
             return Vec::new();
         };
@@ -767,7 +791,7 @@ impl Scene<'_, '_> {
         let Some(viewport) = camera.logical_viewport_rect() else {
             return Vec::new();
         };
-        let Some(mut points) = aim_points::Faces::new(viewport) else {
+        let Some(mut points) = aim_points::Faces::fitted(viewport, extent) else {
             return Vec::new();
         };
         self.picker.drawn_faces(*root, |triangle| {
@@ -797,25 +821,16 @@ impl Scene<'_, '_> {
     /// on its drawn faces ([`super::doors::aim_points`]), projected. Empty
     /// when it isn't drawn; a point behind the camera is left out.
     fn aim(&self, thing: Thing) -> Vec<Vec2> {
-        if let Thing::World(x, y) = thing {
-            return vec![Vec2::new(f32::from(x), f32::from(y))];
+        match thing {
+            Thing::World(x, y) => return vec![Vec2::new(f32::from(x), f32::from(y))],
+            Thing::Spawn(id) => return self.spawn_aim(id).0,
+            Thing::Object(_) | Thing::Door(_) => {}
         }
         let Ok((camera, camera_transform)) = self.cameras.single() else {
             return Vec::new();
         };
         let points = match thing {
-            Thing::World(..) => unreachable!("world coordinates handled above"),
-            Thing::Spawn(id) => self
-                .nearby
-                .rendered
-                .get(&id)
-                .and_then(|root| {
-                    let ray = Ray3d::new(Vec3::ZERO, Dir3::Y);
-                    self.picker.pick(*root, ray).posed
-                })
-                .map(|posed| posed.middle())
-                .into_iter()
-                .collect(),
+            Thing::World(..) | Thing::Spawn(_) => unreachable!("coordinates handled above"),
             Thing::Object(drop_id) => self
                 .ground
                 .iter()
@@ -972,7 +987,10 @@ pub(super) fn aim(
         return;
     };
     let refuse = |why: String| format!("{}: {why}", thing.covered());
-    let points = scene.aim(thing);
+    let (points, extent) = match thing {
+        Thing::Spawn(id) => scene.spawn_aim(id),
+        _ => (scene.aim(thing), None),
+    };
     let doors = matches!(thing, Thing::Door(_));
     // Why a click at one point can't name it, or None where it can.
     let check = |at: Vec2, face: bool| -> Option<String> {
@@ -1023,12 +1041,12 @@ pub(super) fn aim(
     }
     // Only a failed spawn midpoint does the extra mesh work. Cheap point
     // deduplication and all window/UI gates precede each normal scene ray.
-    let mut tried = points.clone();
     let mut faces = 0;
     if verdict.is_none()
         && let Thing::Spawn(id) = thing
     {
-        for at in scene.spawn_faces(id) {
+        let mut tried = points.clone();
+        for at in scene.spawn_faces(id, extent) {
             if tried.iter().any(|prior| prior.distance_squared(at) <= 0.25) {
                 continue;
             }
