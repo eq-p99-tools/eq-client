@@ -622,3 +622,27 @@ fn selected_aa_stamina_requires_fresh_definitions_after_admission_replacement() 
         Err(Unavailable::AlternateAdvancement)
     );
 }
+
+#[test]
+fn selected_aa_stamina_covers_every_finite_linear_increment_and_saturation() {
+    let spells = SpellNames::default();
+    let mut online = fixture();
+    receive(&mut online, 5, selected(&[]));
+    assert_eq!(projected_air_ticks(&online, &spells), 45);
+    receive(&mut online, 5, selected(&[42]));
+    // Synthetic resolved values span the whole linear interval for base
+    // STA 75, independently of any server's rank IDs or rank progression.
+    for effect in [7, 159] {
+        for bonus in 0..=55 {
+            receive(&mut online, 5, rank(42, &[(effect, bonus)]));
+            assert_eq!(
+                projected_air_ticks(&online, &spells),
+                45 + u32::try_from(bonus).unwrap()
+            );
+        }
+        for bonus in [56, 100, 1_000] {
+            receive(&mut online, 5, rank(42, &[(effect, bonus)]));
+            assert_eq!(projected_air_ticks(&online, &spells), 100);
+        }
+    }
+}
