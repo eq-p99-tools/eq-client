@@ -379,3 +379,96 @@ fn merchant_grid_late_controls_fill_without_rebuilding_unchanged_cells() {
     );
     assert_eq!(contents(&app, first), drawn);
 }
+
+#[test]
+fn a_new_merchant_row_survives_unrelated_updates_after_a_purchase() {
+    use eq_client_core::{WorldUpdate, merchant::MerchantCommand, stamp::Stamped};
+    for stock_update in [false, true] {
+        let (mut app, requests) = fixture(WindowId::Merchant);
+        news(&mut app, [WorldEvent::Coins(Coins::from_copper(1_000))]);
+        app.update();
+        let buy = app
+            .world_mut()
+            .spawn((Button, Interaction::None, Action::BuyChosen))
+            .id();
+        let first = cells(&mut app, 0)[0];
+        crate::clicks::testing::click(&mut app, first);
+        crate::clicks::testing::click(&mut app, buy);
+        assert!(matches!(
+            requests.try_recv(),
+            Ok(ClientCommand::Merchant(Stamped {
+                command: MerchantCommand::Buy {
+                    slot: 0,
+                    quantity: 1,
+                    ..
+                },
+                ..
+            }))
+        ));
+        let result = MerchantUpdate::Bought {
+            slot: 0,
+            quantity: 1,
+            price: 12,
+        };
+        news(&mut app, [WorldEvent::Merchant(result.clone())]);
+        app.world_mut()
+            .resource_scope(|world, mut trade: Mut<TradeState>| {
+                let _ = trade.merchant_news(
+                    &WorldUpdate::Game(WorldEvent::Merchant(result)),
+                    world.resource::<OnlineState>().world(),
+                );
+                trade.changed();
+            });
+        app.update();
+        let next = cells(&mut app, 7)[0];
+        crate::clicks::testing::click(&mut app, next);
+        assert_eq!(
+            app.world().resource::<TradeState>().chosen(),
+            Some(Chosen::Ware(7))
+        );
+        if stock_update {
+            news(&mut app, [ware(0, "An unrelated changed ware")]);
+            app.world_mut().resource_mut::<TradeState>().changed();
+        } else {
+            let received = app
+                .world()
+                .resource::<OnlineState>()
+                .world()
+                .inventory()
+                .items()
+                .get(&InventorySlot(22))
+                .unwrap()
+                .clone();
+            testing::inventory(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                InventoryUpdate::Set(vec![received]),
+            );
+        }
+        let before = app
+            .world()
+            .resource::<OnlineState>()
+            .world()
+            .inventory()
+            .clone();
+        crate::clicks::testing::click(&mut app, buy);
+        assert!(
+            matches!(
+                requests.try_recv(),
+                Ok(ClientCommand::Merchant(Stamped {
+                    command: MerchantCommand::Buy {
+                        slot: 7,
+                        quantity: 1,
+                        ..
+                    },
+                    ..
+                }))
+            ),
+            "new explicit selection was invalidated by stock_update={stock_update}"
+        );
+        assert!(requests.try_recv().is_err());
+        assert_eq!(
+            *app.world().resource::<OnlineState>().world().inventory(),
+            before
+        );
+    }
+}
