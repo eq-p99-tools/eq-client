@@ -220,10 +220,7 @@ fn stance(reads: &InputReads, writes: &mut InputWrites, focused: bool) -> Stance
     let first_person = viewing.is_some_and(|camera| camera.is_first_person());
     // A camp's countdown holds a sitting player's facing against the turn
     // keys, the mouse and a follow; the camera stays free.
-    let camp_holds_facing = frame::camp_holds_facing(
-        posture == Some(eq_client_core::PostureState::Sitting),
-        online.world().camp().is_some(),
-    );
+    let camp_holds_facing = online.world().camp_holds_facing();
     if lying || camp_holds_facing {
         controls.turn.facing = None;
     }
