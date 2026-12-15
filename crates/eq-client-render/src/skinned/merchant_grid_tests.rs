@@ -476,3 +476,60 @@ fn a_new_merchant_row_survives_unrelated_updates_after_a_purchase() {
         );
     }
 }
+
+#[test]
+fn merchant_grid_and_list_refuse_a_replaced_ware_before_repaint() {
+    for list in [false, true] {
+        let (mut app, requests) = fixture(WindowId::Merchant);
+        let list_entity = list.then(|| {
+            app.world_mut()
+                .spawn((
+                    Node::default(),
+                    crate::trade::MerchantRows::new(vec![120.0]),
+                ))
+                .id()
+        });
+        app.update();
+        let cell = if let Some(parent) = list_entity {
+            let mut query = app.world_mut().query::<(Entity, &Action, &ChildOf)>();
+            query
+                .iter(app.world())
+                .find_map(|(entity, action, child)| {
+                    (child.parent() == parent && *action == Action::Choose(7)).then_some(entity)
+                })
+                .unwrap()
+        } else {
+            cells(&mut app, 7)[0]
+        };
+        news(
+            &mut app,
+            [ware(7, "A different item in the same wire slot")],
+        );
+        crate::clicks::testing::click(&mut app, cell);
+        assert_eq!(
+            app.world().resource::<TradeState>().chosen(),
+            None,
+            "list={list}"
+        );
+        assert!(requests.try_recv().is_err());
+        // The old painted row did not select its new occupant. A new explicit
+        // press on the newly projected row can select it, without a purchase.
+        let current = if let Some(parent) = list_entity {
+            let mut query = app.world_mut().query::<(Entity, &Action, &ChildOf)>();
+            query
+                .iter(app.world())
+                .find_map(|(entity, action, child)| {
+                    (child.parent() == parent && *action == Action::Choose(7)).then_some(entity)
+                })
+                .unwrap()
+        } else {
+            cells(&mut app, 7)[0]
+        };
+        crate::clicks::testing::click(&mut app, current);
+        assert_eq!(
+            app.world().resource::<TradeState>().chosen(),
+            Some(Chosen::Ware(7))
+        );
+        assert!(requests.try_recv().is_err());
+    }
+}
