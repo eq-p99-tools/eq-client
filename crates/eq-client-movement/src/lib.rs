@@ -1676,6 +1676,16 @@ impl Controls {
         self.sample.moving
     }
 
+    /// Whether a seated, still player's sample is a turn that names no
+    /// point. One who sat while travelling (a follower, whom the seat
+    /// holds) still owes the session the stop that ends that travel: the
+    /// first still sample after a moving one is an ordinary sample at the
+    /// point they have, and the turns come after it. The one rule for both
+    /// the ordinary sample and the ground frame.
+    pub(crate) const fn seat_turns(&self) -> bool {
+        !self.sample.moving
+    }
+
     /// How fast the player's water step moves it across, in units a
     /// second, where the water step runs (a grant with swim inputs); none
     /// otherwise.
