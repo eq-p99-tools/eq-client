@@ -404,3 +404,186 @@ fn a_known_native_landing_record_projects_without_inventing_received_duration() 
             .is_none()
     );
 }
+
+fn projected_air_ticks(online: &OnlineState, spells: &SpellNames) -> u32 {
+    let (Sample::Submerged(capacity), maximum) = evaluate(online, spells).unwrap() else {
+        panic!("resolved STA changes finite air, not water breathing");
+    };
+    assert_eq!(maximum, Some(80));
+    capacity.get()
+}
+
+#[test]
+fn selected_aa_stamina_values_add_once_and_air_still_saturates() {
+    // Synthetic definition values, not an assumed per-rank increment.
+    for effect in [7, 159] {
+        for (value, ticks) in [
+            (0, 45),
+            (5, 50),
+            (10, 55),
+            (55, 100),
+            (10_000, 100),
+            (-5, 40),
+        ] {
+            let mut online = fixture();
+            receive(&mut online, 5, selected(&[42]));
+            receive(&mut online, 5, rank(42, &[(effect, value)]));
+            assert_eq!(projected_air_ticks(&online, &SpellNames::default()), ticks);
+            let player = online.world().player().unwrap();
+            let inputs = modifiers::read(
+                online.world(),
+                &SpellNames::default(),
+                player,
+                modifiers::Need::Air,
+            )
+            .unwrap();
+            // Neither the selection's value 99 nor the definition's rank 3
+            // multiplies this already-resolved contribution.
+            assert_eq!(inputs.stamina, Some(75 + i64::from(value)));
+        }
+    }
+    let mut online = fixture();
+    receive(&mut online, 5, selected(&[]));
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 45);
+}
+
+#[test]
+fn selected_aa_stamina_combines_with_other_definitions_and_known_buffs() {
+    let mut online = fixture();
+    receive(&mut online, 5, selected(&[42, 43]));
+    receive(&mut online, 5, rank(42, &[(7, 2), (159, 3)]));
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()),
+        Err(Unavailable::AlternateAdvancement)
+    );
+    receive(&mut online, 5, rank(43, &[(7, 4)]));
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 54);
+    testing::buffs(&mut online, BTreeMap::from([(0, buff(1000))]));
+    let spells = spells_with_effects(1000, &[(7, 4), (159, 6)]);
+    assert_eq!(projected_air_ticks(&online, &spells), 64);
+    // A capacity percentage is still applied after summing STA.
+    receive(&mut online, 5, rank(43, &[(7, 4), (SET_BREATH_LEVEL, 150)]));
+    assert_eq!(projected_air_ticks(&online, &spells), 96);
+}
+
+#[test]
+fn selected_aa_stamina_keeps_eligibility_and_missing_profile_gates() {
+    let mut online = fixture();
+    receive(&mut online, 5, selected(&[42]));
+    receive(&mut online, 5, rank(43, &[(7, 5)]));
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()),
+        Err(Unavailable::AlternateAdvancement)
+    );
+    let Update::Definition {
+        rank: Some(mut definition),
+        ..
+    } = rank(42, &[(7, 5)])
+    else {
+        panic!("synthetic definition");
+    };
+    definition.classes = 1 << 1;
+    receive(
+        &mut online,
+        5,
+        Update::Definition {
+            id: 42,
+            rank: Some(definition.clone()),
+        },
+    );
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 45);
+    definition.classes = 1 << 2;
+    definition.required_level = 29;
+    receive(
+        &mut online,
+        5,
+        Update::Definition {
+            id: 42,
+            rank: Some(definition),
+        },
+    );
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 45);
+    receive(&mut online, 5, rank(42, &[(7, 5)]));
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 50);
+    let mut missing = online.world().player().unwrap().clone();
+    missing.base_attributes = None;
+    assert_eq!(
+        submerged(online.world(), &SpellNames::default(), &missing),
+        Err(Unavailable::Capacity)
+    );
+    receive(&mut online, 5, Update::Definition { id: 42, rank: None });
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()),
+        Err(Unavailable::AlternateAdvancement)
+    );
+}
+
+fn selected_aa_air_tick(
+    state: &mut AirState,
+    online: &OnlineState,
+    start: Instant,
+    seconds: u64,
+) -> Option<u32> {
+    state.advance(
+        start + std::time::Duration::from_millis(seconds * 1_001),
+        online.world(),
+        &eq_client_core::qol::Settings::default(),
+        1,
+        LiquidBasis::Observed,
+        |player| {
+            (
+                Some(Medium::Water),
+                submerged(online.world(), &SpellNames::default(), player),
+            )
+        },
+    )
+}
+
+#[test]
+fn selected_aa_stamina_depletes_air_then_proposes_the_next_empty_tick() {
+    for (effect, value, capacity) in [(7, 0, 45), (7, 5, 50), (159, 5, 50), (7, 10_000, 100)] {
+        let mut online = fixture();
+        receive(&mut online, 5, selected(&[42]));
+        receive(&mut online, 5, rank(42, &[(effect, value)]));
+        let mut state = AirState::default();
+        let start = Instant::now();
+        assert_eq!(selected_aa_air_tick(&mut state, &online, start, 0), None);
+        assert_eq!(state.breath.air().unwrap().remaining, capacity);
+        for seconds in 1..=capacity {
+            assert_eq!(
+                selected_aa_air_tick(&mut state, &online, start, u64::from(seconds)),
+                None
+            );
+            assert_eq!(state.breath.air().unwrap().remaining, capacity - seconds);
+        }
+        assert_eq!(
+            selected_aa_air_tick(&mut state, &online, start, u64::from(capacity) + 1),
+            Some(10)
+        );
+        assert_eq!(online.world().vitals().reported_hp.unwrap().maximum, 80);
+    }
+}
+
+#[test]
+fn selected_aa_stamina_preserves_fixed_reserves_and_water_breathing_races() {
+    for (race, ticks) in [(128, 127), (330, 256)] {
+        let mut online = fixture();
+        receive(&mut online, 5, selected(&[42]));
+        receive(&mut online, 5, rank(42, &[(7, 5), (159, 10)]));
+        let mut own = online.world().spawn(7).unwrap().state.clone();
+        own.race = race;
+        testing::spawn_entry(&mut online, 7, own);
+        assert_eq!(projected_air_ticks(&online, &SpellNames::default()), ticks);
+    }
+    for race in [24, 35, 74] {
+        let mut online = fixture();
+        let mut own = online.world().spawn(7).unwrap().state.clone();
+        own.race = race;
+        testing::spawn_entry(&mut online, 7, own);
+        // An intrinsic breathing race does not require an unknown AA total.
+        assert_eq!(
+            evaluate(&online, &SpellNames::default()),
+            Ok((Sample::CanBreathe, None))
+        );
+    }
+}
