@@ -263,9 +263,18 @@ fn a_classic_zone_that_wont_load_is_a_failure_to_show_not_a_zone_left_out() {
         directory: directory.0.join("settings"),
         client: eq_client_assets::ui::InstalledClient::Titanium,
     };
-    assert_eq!(installed.held("qeynos"), Held::Missing);
-    assert!(matches!(
-        installed.build("qeynos", &AtomicBool::new(false)),
-        Built::Failed(_)
-    ));
+    // The same holds where a newer archive is installed beside the classic
+    // one the loader takes.
+    std::fs::write(directory.0.join("arena.s3d"), b"a damaged archive").unwrap();
+    std::fs::write(directory.0.join("arena.eqg"), b"a newer archive").unwrap();
+    for zone in ["qeynos", "arena"] {
+        assert_eq!(installed.held(zone), Held::Missing, "{zone}");
+        assert!(
+            matches!(
+                installed.build(zone, &AtomicBool::new(false)),
+                Built::Failed(_)
+            ),
+            "{zone}"
+        );
+    }
 }

@@ -415,7 +415,7 @@ impl Zones for Installed {
         }
         let asset = match eq_client_assets::load_zone_collision(&self.installation, zone) {
             Ok(asset) => asset,
-            Err(error) if refused(true, &error) => return Held::Unread,
+            Err(error) if refused(source.is_eqg(), &error) => return Held::Unread,
             // Its build says what went wrong.
             Err(_) => return Held::Missing,
         };
