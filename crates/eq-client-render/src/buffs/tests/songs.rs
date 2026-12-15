@@ -199,6 +199,7 @@ fn installed_hymn_starts_in_songs_and_travel_stays_long() {
     check_song(&names, 7);
     check_installed_battle_song(&names);
     check_repeated_landing(&names, 202, 700, EffectWindow::Short);
+    check_short_first(&names, 700, 202);
 }
 
 fn check_installed_battle_song(names: &SpellNames) {
@@ -233,9 +234,7 @@ fn check_installed_battle_song(names: &SpellNames) {
     check_slots(names, 700, landing(names, 700, bard, None));
 }
 
-fn check_repeated_landing(names: &SpellNames, held: u16, pulse: u16, window: EffectWindow) {
-    use eq_client_core::buffs::{NoSlot, placement::Unplaced};
-
+fn bard_and_caster() -> OnlineState {
     let mut bard = testing::player(7);
     bard.class = Some(8);
     bard.level = 12;
@@ -246,6 +245,13 @@ fn check_repeated_landing(names: &SpellNames, held: u16, pulse: u16, window: Eff
     caster.class = Some(2);
     caster.level = 55;
     testing::spawns(&mut online, vec![caster]);
+    online
+}
+
+fn check_repeated_landing(names: &SpellNames, held: u16, pulse: u16, window: EffectWindow) {
+    use eq_client_core::buffs::{NoSlot, placement::Unplaced};
+
+    let mut online = bard_and_caster();
     testing::news_with(
         &mut online,
         [WorldEvent::BuffSnapshot(vec![None; 25]), cast_by(held, 8)],
@@ -280,6 +286,26 @@ fn check_repeated_landing(names: &SpellNames, held: u16, pulse: u16, window: Eff
     assert_eq!(windows, [(short, short, !short); 2]);
 }
 
+fn check_short_first(names: &SpellNames, pulse: u16, lasting: u16) {
+    let mut online = bard_and_caster();
+    testing::news_with(
+        &mut online,
+        [
+            WorldEvent::BuffSnapshot(vec![None; 25]),
+            land(pulse),
+            cast_by(lasting, 8),
+        ],
+        names,
+    );
+    let tracker = online.world().buffs();
+    assert_eq!(tracker.slot_of(pulse), Some(25));
+    assert!(matches!(tracker.in_window(EffectWindow::Short, 0),
+        Some(Shown::Modelled(25, effect)) if effect.spell_id == pulse));
+    assert!(matches!(tracker.in_window(EffectWindow::Long, 0),
+        Some(Shown::Unplaced(effect)) if effect.spell_id == lasting));
+    assert_eq!(tracker.in_window(EffectWindow::Short, 1), None);
+}
+
 #[test]
 fn repeated_unplaced_effects_use_their_band_without_claiming_a_slot() {
     let names = SpellNames::parse(
@@ -293,4 +319,5 @@ fn repeated_unplaced_effects_use_their_band_without_claiming_a_slot() {
     for (pulse, window) in [(6102, EffectWindow::Long), (6101, EffectWindow::Short)] {
         check_repeated_landing(&names, 6100, pulse, window);
     }
+    check_short_first(&names, 6101, 6100);
 }
