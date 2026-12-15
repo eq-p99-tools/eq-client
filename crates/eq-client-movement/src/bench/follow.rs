@@ -236,9 +236,51 @@ fn npc_follow_stops_emitting_forward_input_when_the_target_leaves() {
 
 #[test]
 fn a_follower_who_sits_while_travelling_sends_the_stop_before_any_turn() {
+    use eq_client_core::movement::{BodySphere, HeadroomProbe};
     use eq_client_core::{ClientCommand, StepCommand};
     let span = Duration::from_millis(50);
-    let mut player = bench(87.0);
+    // Ground that climbs ahead and across, under the body sphere a zone
+    // gives: there a body rested again comes to a hair off where its run
+    // left it, which a level floor never shows.
+    let reach = 1000.0;
+    let corner = |x: f32, z: f32| [x, 0.13 * z + 0.07 * x, z];
+    let hill = [
+        [
+            corner(-reach, -reach),
+            corner(reach, reach),
+            corner(reach, -reach),
+        ],
+        [
+            corner(-reach, -reach),
+            corner(-reach, reach),
+            corner(reach, reach),
+        ],
+    ];
+    let radius = 2.0;
+    let collision = CollisionWorld::new(hill)
+        .unwrap()
+        .with_body_sphere(BodySphere::new(radius, 3.0, 2.0))
+        .with_body_room(
+            HeadroomProbe {
+                floor_radius: 0.3,
+                ceiling_radius: radius,
+                floor_bias: 0.001,
+                floor_offset: 0.0,
+                retreat: 0.001,
+                permits_missing_floor: false,
+                permits_missing_ceiling: true,
+            },
+            6.0,
+            0.5,
+        );
+    let mut player = Bench::new(collision, Vec3::Y * 3.0, 0.0);
+    player.news([WorldEvent::Spawns(vec![target(87.0)])]);
+    player.world.select_target(Some(9));
+    player.follow_asked = Some(crate::FollowAsked);
+    // A body that falls keeps its controller while it runs and stands, and
+    // the controller keeps the speed of the last step along the ground.
+    player.controls.vertical.airborne =
+        Some(eq_client_core::movement::AirborneController::default());
     let first = player.frames_to_move(span, 30);
     player.accept(&first);
     for _ in 0..10 {
@@ -248,6 +290,7 @@ fn a_follower_who_sits_while_travelling_sends_the_stop_before_any_turn() {
     }
     let held = player.world.player().unwrap().position;
     assert!(held.y > 1.0);
+    assert!(player.controls.vertical.airborne.as_ref().unwrap().drift() != Vec3::ZERO);
     let spawn_id = player.world.player().unwrap().spawn_id;
     // The seat is asked for first, as a /sit or a /camp asks, and then
     // the session says the player sits.
