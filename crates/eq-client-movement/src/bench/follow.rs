@@ -249,6 +249,9 @@ fn a_follower_who_sits_while_travelling_sends_the_stop_before_any_turn() {
     let held = player.world.player().unwrap().position;
     assert!(held.y > 1.0);
     let spawn_id = player.world.player().unwrap().spawn_id;
+    // The seat is asked for first, as a /sit or a /camp asks, and then
+    // the session says the player sits.
+    player.controls.take_seat();
     player.news([WorldEvent::Posture {
         spawn_id,
         posture: eq_client_core::PostureState::Sitting,

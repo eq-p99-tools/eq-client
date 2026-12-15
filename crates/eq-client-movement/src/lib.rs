@@ -1431,6 +1431,18 @@ impl Controls {
         self.sample.last_accepted = self.now();
     }
 
+    /// Takes a seat the player asked for. Sitting zeroes the program's
+    /// forward speed (0x483720..0x48379c): autorun ends and the old ground
+    /// and playback tail retire, with held keys and gravity kept. Travel
+    /// the last sample reported still owes the session its stop
+    /// ([`Self::seat_turns`]), so that is kept through the pause.
+    pub fn take_seat(&mut self) {
+        let travelling = self.sample.moving;
+        self.choices.autorun = false;
+        self.pause_prediction();
+        self.sample.moving = travelling;
+    }
+
     /// Stops prediction without revoking the session's calibration. A pending
     /// proposal still owns the movement slot until its result or its admission ends.
     pub fn pause_prediction(&mut self) {
