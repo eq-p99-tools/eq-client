@@ -281,15 +281,15 @@ fn unprotected_capacity_needs_a_known_selection_and_preserves_unknown_modifiers(
         evaluate(&online, &spells).unwrap().0,
         Sample::Submerged(std::num::NonZeroU32::new(45).unwrap())
     );
-    for effect in [7, 159, 262, 40] {
+    for effect in [262, 40] {
         receive(&mut online, 5, rank(42, &[(effect, 5)]));
         assert_eq!(
             evaluate(&online, &spells),
             Err(Unavailable::AlternateAdvancement)
         );
     }
-    // An unresolved effective-STA path is unnecessary once the signed predicate is known.
-    receive(&mut online, 5, rank(42, &[(7, 5), (WATER_BREATHING, 1)]));
+    // Water breathing still avoids an independently unresolved cap modifier.
+    receive(&mut online, 5, rank(42, &[(262, 5), (WATER_BREATHING, 1)]));
     assert_eq!(evaluate(&online, &spells), Ok((Sample::CanBreathe, None)));
     receive(&mut online, 5, Update::Unknown);
     assert_eq!(
@@ -586,4 +586,39 @@ fn selected_aa_stamina_preserves_fixed_reserves_and_water_breathing_races() {
             Ok((Sample::CanBreathe, None))
         );
     }
+}
+
+#[test]
+fn selected_aa_stamina_requires_fresh_definitions_after_admission_replacement() {
+    let mut online = fixture();
+    receive(&mut online, 5, selected(&[42]));
+    receive(&mut online, 5, rank(42, &[(7, 5)]));
+    assert_eq!(projected_air_ticks(&online, &SpellNames::default()), 50);
+    let player = online.world().player().unwrap().clone();
+    // These other hazards retain their existing conservative AA boundary.
+    for need in [modifiers::Need::Heat, modifiers::Need::Cold] {
+        assert!(matches!(
+            modifiers::read(online.world(), &SpellNames::default(), &player, need),
+            Err(Unavailable::AlternateAdvancement)
+        ));
+    }
+    testing::admit(&mut online, 6, player);
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+    testing::buffs(&mut online, BTreeMap::new());
+    receive(&mut online, 6, selected(&[42]));
+    receive(&mut online, 5, rank(42, &[(7, 5)]));
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()),
+        Err(Unavailable::AlternateAdvancement)
+    );
+    receive(&mut online, 6, rank(42, &[(7, 5)]));
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()).unwrap().0,
+        Sample::Submerged(std::num::NonZeroU32::new(50).unwrap())
+    );
+    receive(&mut online, 6, Update::Unknown);
+    assert_eq!(
+        evaluate(&online, &SpellNames::default()),
+        Err(Unavailable::AlternateAdvancement)
+    );
 }
