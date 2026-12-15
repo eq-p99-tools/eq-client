@@ -25,10 +25,14 @@ fn song(changes: &[(usize, &str)]) -> String {
 }
 
 fn land(spell_id: u16) -> WorldEvent {
+    cast_by(spell_id, 7)
+}
+
+fn cast_by(spell_id: u16, caster_id: u16) -> WorldEvent {
     WorldEvent::SpellEffect(SpellEffect {
         spell_id,
         target_id: 7,
-        caster_id: 7,
+        caster_id,
         caster_level: 55,
         instrument_modifier: 10,
         spell_level: 55,
@@ -194,6 +198,7 @@ fn installed_hymn_starts_in_songs_and_travel_stays_long() {
     }
     check_song(&names, 7);
     check_installed_battle_song(&names);
+    check_repeated_landing(&names, 202, 700, EffectWindow::Short);
 }
 
 fn check_installed_battle_song(names: &SpellNames) {
@@ -226,4 +231,66 @@ fn check_installed_battle_song(names: &SpellNames) {
         Some(NoSlot::Unplaceable(Unplaced::ValueUnknown))
     );
     check_slots(names, 700, landing(names, 700, bard, None));
+}
+
+fn check_repeated_landing(names: &SpellNames, held: u16, pulse: u16, window: EffectWindow) {
+    use eq_client_core::buffs::{NoSlot, placement::Unplaced};
+
+    let mut bard = testing::player(7);
+    bard.class = Some(8);
+    bard.level = 12;
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, bard);
+    let mut caster = testing::pet(8, 7);
+    caster.pet_owner = None;
+    caster.class = Some(2);
+    caster.level = 55;
+    testing::spawns(&mut online, vec![caster]);
+    testing::news_with(
+        &mut online,
+        [WorldEvent::BuffSnapshot(vec![None; 25]), cast_by(held, 8)],
+        names,
+    );
+    assert_eq!(online.world().buffs().slot_of(held), Some(0));
+    let mut windows = Vec::new();
+    for reason in [
+        NoSlot::Unplaceable(Unplaced::ValueUnknown),
+        NoSlot::OccupancyUnknown,
+    ] {
+        testing::news_with(&mut online, [land(pulse)], names);
+        let tracker = online.world().buffs();
+        assert_eq!(tracker.unplaced_reason(pulse), Some(reason));
+        assert_eq!(tracker.slot_of(pulse), None);
+        assert_eq!(tracker.slot_of(held), Some(0));
+        assert_eq!(tracker.slots(), Some(&std::collections::BTreeMap::new()));
+        assert_eq!(tracker.unslotted().count(), 1);
+        let shows = |band, button| {
+            matches!(
+                tracker.in_window(band, button),
+                Some(Shown::Unplaced(effect)) if effect.spell_id == pulse
+            )
+        };
+        windows.push((
+            tracker.has_short(),
+            shows(EffectWindow::Short, 0),
+            shows(EffectWindow::Long, 1),
+        ));
+    }
+    let short = window == EffectWindow::Short;
+    assert_eq!(windows, [(short, short, !short); 2]);
+}
+
+#[test]
+fn repeated_unplaced_effects_use_their_band_without_claiming_a_slot() {
+    let names = SpellNames::parse(
+        &[
+            song(&[(0, "6100"), (86, "1"), (111, "255")]),
+            song(&[(0, "6101"), (86, "1"), (70, "101")]),
+            song(&[(0, "6102"), (86, "1"), (70, "101"), (17, "30")]),
+        ]
+        .join("\n"),
+    );
+    for (pulse, window) in [(6102, EffectWindow::Long), (6101, EffectWindow::Short)] {
+        check_repeated_landing(&names, 6100, pulse, window);
+    }
 }
