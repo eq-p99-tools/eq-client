@@ -1340,6 +1340,22 @@ impl Options {
     #[must_use]
     pub fn read(text: &str, defaults: Self) -> Self {
         let mut options = defaults;
+        // Migrate the former positive keys first; a valid current key wins
+        // regardless of file order. Only current keys are written back.
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let fix = match key.trim() {
+                "stand_when_hit" => Fix::StaySittingWhenHit,
+                "take_environmental_damage" => Fix::IgnoreEnvironmentalDamage,
+                _ => continue,
+            };
+            if let Ok(on) = value.trim().parse::<bool>() {
+                options.qol.set(fix, !on);
+            }
+        }
+
         // The file's Luclin model keys, laid over the seed once read.
         let mut file_models: Option<LuclinModels> = None;
         for line in text.lines() {
