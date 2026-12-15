@@ -2941,13 +2941,14 @@ fn corpse_face_sampling_refuses_hidden_offscreen_solid_and_other_identity() {
 #[test]
 fn corpse_face_sampling_uses_the_actual_viewport_without_moving_the_camera() {
     let (mut app, commands, corpse) = corpse_aim_scene(false);
-    // The corpse's midpoint is beyond the right edge, but part of its real
-    // mesh is still visible. This is not an offscreen proxy for the spawn.
+    // At depth 10 the right edge is 10 * tan(pi/8) * 4/3, about 5.523.
+    // The midpoint at 6.5 is outside, while the real front-left face at
+    // x=4.5 and depth 9 still shows. The camera stays unchanged.
     app.world_mut()
         .get_mut::<Transform>(corpse)
         .unwrap()
         .translation
-        .x = 5.5;
+        .x = 6.5;
     let mut cameras = app
         .world_mut()
         .query_filtered::<&GlobalTransform, With<crate::OrbitCamera>>();
@@ -2956,7 +2957,10 @@ fn corpse_face_sampling_uses_the_actual_viewport_without_moving_the_camera() {
     let scene = state.get(app.world()).unwrap();
     let midpoint = scene.aim(Thing::Spawn(42));
     assert_eq!(midpoint.len(), 1);
-    assert!(!scene.in_view(midpoint[0]));
+    assert!(
+        !scene.in_view(midpoint[0]),
+        "midpoint {midpoint:?} must be outside this camera viewport"
+    );
     scripted_frame(&mut app, Thing::Spawn(42), None, false);
     let aimed = app.world_mut().resource_mut::<ScenePointer>().aim.take();
     let Some(Ok(at)) = aimed else {
