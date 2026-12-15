@@ -385,6 +385,10 @@ fn a_new_merchant_row_survives_unrelated_updates_after_a_purchase() {
     use eq_client_core::{WorldUpdate, merchant::MerchantCommand, stamp::Stamped};
     for stock_update in [false, true] {
         let (mut app, requests) = fixture(WindowId::Merchant);
+        testing::inventory(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            InventoryUpdate::Remove(InventorySlot::CURSOR),
+        );
         news(&mut app, [WorldEvent::Coins(Coins::from_copper(1_000))]);
         app.update();
         let buy = app
