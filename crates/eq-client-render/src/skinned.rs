@@ -612,11 +612,9 @@ pub(crate) fn apply(
                     directory,
                     (&skin.0, &from, *id),
                     &options.options.qol,
-                    defaults.as_deref(),
-                    viewport.size(*id),
+                    (defaults.as_deref(), viewport.size(*id)),
                     ticket_mode,
-                    &mut node,
-                    &mut state,
+                    (&mut node, &mut state),
                 );
             }
             continue;
@@ -678,7 +676,12 @@ pub(crate) fn apply(
             (frame, *id),
             screen,
             &mut art,
-            paperdoll.as_deref(),
+            &Context {
+                id: *id,
+                paperdoll: paperdoll.as_deref(),
+                depth: 0,
+                tab_frame: screen.tab_frame.as_deref(),
+            },
             sizing.is_some(),
             &mut node,
         );
@@ -705,7 +708,7 @@ fn draw_contents(
     (frame, id): (Entity, WindowId),
     screen: &Screen,
     art: &mut crate::sheets::Art<'_>,
-    paperdoll: Option<&crate::paperdoll::PaperdollImage>,
+    context: &Context,
     resizable: bool,
     node: &mut Node,
 ) -> Option<f32> {
@@ -715,13 +718,7 @@ fn draw_contents(
         node.height = px(height);
     }
     commands.entity(frame).with_children(|window| {
-        let context = Context {
-            id,
-            paperdoll,
-            depth: 0,
-            tab_frame: screen.tab_frame.as_deref(),
-        };
-        title_bottom = draw(window, screen, art, &context);
+        title_bottom = draw(window, screen, art, context);
         fit::bag_footer(window, art, id, screen, node);
         draw_frame_controls(window, frame, id, screen, resizable);
     });
@@ -826,17 +823,14 @@ fn default_place(
 /// change. The screen/default entries are already cached by its first draw;
 /// no child, size preference or contents are rebuilt. Scale-only changes do
 /// not reselect first-run resolution keys.
-#[allow(clippy::too_many_arguments)]
 fn refresh_placement(
     screens: &Screens,
     directory: &std::path::Path,
     (skin, from, id): (&str, &str, WindowId),
     qol: &eq_client_core::qol::Settings,
-    defaults: Option<&eq_client_assets::ui::WindowDefaults>,
-    viewport: Option<UVec2>,
+    (defaults, viewport): (Option<&eq_client_assets::ui::WindowDefaults>, Option<UVec2>),
     ticket_mode: Option<bool>,
-    node: &mut Node,
-    state: &mut crate::windows::Frame,
+    (node, state): (&mut Node, &mut crate::windows::Frame),
 ) {
     if id.describe().opening != crate::windows::Opening::Skin {
         return;
