@@ -51,7 +51,7 @@ impl Selection {
                 .is_some_and(|open| open.merchant_id == self.merchant)
     }
     /// A fresh Buy press can survive unrelated redraws of the shop or
-    /// settled inventory. Once its quantity picker opens, current() keeps
+    /// settled inventory. Once its quantity picker opens, `current()` keeps
     /// the original strict replica checks for the committed quantity.
     pub(super) fn choice_current(self, trade: &TradeState, world: &ClientWorld) -> bool {
         match self.chosen {
