@@ -193,3 +193,44 @@ fn counts_test_kinds_with_both_line_endings() {
         );
     }
 }
+
+#[test]
+fn walks_source_target_modules_but_skips_package_build_outputs() {
+    let root = std::env::temp_dir().join(format!(
+        "eq-source-walker-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let expected = [
+        "apps/client/src/main.rs",
+        "crates/eq-client-render/src/map/target/tests.rs",
+        "crates/eq-client-render/src/target/marker.rs",
+        "crates/eq-client-render/src/target/tests.rs",
+    ];
+    for relative in expected.into_iter().chain([
+        "target/debug/build/generated.rs",
+        "crates/eq-client-render/target/debug/build/generated.rs",
+    ]) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "// Rust source\n").unwrap();
+    }
+    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::write(
+        root.join("crates/eq-client-render/Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
+    )
+    .unwrap();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let mut actual: Vec<_> = files
+        .iter()
+        .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
+        .collect();
+    actual.sort();
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(actual, expected.map(PathBuf::from));
+}
