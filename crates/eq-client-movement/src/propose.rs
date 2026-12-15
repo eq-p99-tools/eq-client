@@ -97,6 +97,10 @@ pub(crate) fn propose(
     // where the boat has carried them, so the sample reports the boat's
     // travel and nothing of their own. Off a boat the sample is a turn. One
     // who falls is in the air before the step or after it, and goes on.
+    // One who sat while travelling (a follower, whom the seat now holds)
+    // still owes the session the stop that ends that travel: the first
+    // still sample is an ordinary one at the point they have, and the
+    // turns come after it. A camp waits for that stop.
     let still = delta == Vec3::ZERO
         && mode == MovementMode::Forward
         && ride.carried.is_none()
@@ -104,7 +108,7 @@ pub(crate) fn propose(
         && stands(launched.previous_airborne.as_ref())
         && stands(controls.vertical.airborne.as_ref())
         && seated(reads);
-    let turn = still && boat.is_none();
+    let turn = still && boat.is_none() && !controls.sample.moving;
     let position = if still { origin } else { position };
     if let Some(plan) = shore.as_mut()
         && position.distance_squared(landing + Vec3::Y * body.feet_offset) > 1e-8

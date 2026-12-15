@@ -233,3 +233,55 @@ fn npc_follow_stops_emitting_forward_input_when_the_target_leaves() {
     assert!(bench.controls.following.is_none());
     assert!((bench.origin() - at).length() < 0.01);
 }
+
+#[test]
+fn a_follower_who_sits_while_travelling_sends_the_stop_before_any_turn() {
+    use eq_client_core::{ClientCommand, StepCommand};
+    let span = Duration::from_millis(50);
+    let mut player = bench(87.0);
+    let first = player.frames_to_move(span, 30);
+    player.accept(&first);
+    for _ in 0..10 {
+        for request in player.frame(span).into_iter().filter_map(moved) {
+            player.accept(&request);
+        }
+    }
+    let held = player.world.player().unwrap().position;
+    assert!(held.y > 1.0);
+    let spawn_id = player.world.player().unwrap().spawn_id;
+    player.news([WorldEvent::Posture {
+        spawn_id,
+        posture: eq_client_core::PostureState::Sitting,
+    }]);
+    // The seat holds the follower, and the travel still owes its stop: a
+    // camp asked for now waits on exactly this sample.
+    let mut steps = Vec::new();
+    for _ in 0..12 {
+        for command in player.frame(span) {
+            if let Some(request) = moved(command.clone()) {
+                player.accept(&request);
+            }
+            if let ClientCommand::Step(step) = command {
+                steps.push(step.command);
+            }
+        }
+    }
+    let Some(StepCommand::Move(stop)) = steps.first() else {
+        panic!("{steps:?}");
+    };
+    assert_eq!(
+        [stop.position.x, stop.position.y, stop.position.z].map(f32::to_bits),
+        [held.x, held.y, held.z].map(f32::to_bits)
+    );
+    assert!(
+        steps[1..]
+            .iter()
+            .all(|step| matches!(step, StepCommand::Turn { .. })),
+        "{steps:?}"
+    );
+    assert!(player.controls.following.is_some());
+    assert_eq!(
+        player.world.posture(spawn_id),
+        Some(eq_client_core::PostureState::Sitting)
+    );
+}
