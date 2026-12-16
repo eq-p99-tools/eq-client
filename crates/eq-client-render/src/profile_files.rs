@@ -150,6 +150,33 @@ const STALE_STAGING: Duration = Duration::from_secs(60);
 /// client replaces a settings file in far less.
 const READ_RETRY: Duration = Duration::from_millis(10);
 
+// On Windows, publish the completed import by moving it without replacement.
+// Creating a second hard link and unlinking the staging name can leave the
+// first edit unable to replace the imported file.
+#[cfg(windows)]
+fn publish_seed(partial: &Path, dest: &Path) -> io::Result<()> {
+    // Both names are in the same directory. Resolve only the directory to
+    // keep long Windows paths usable without following an existing destination.
+    let (Some(parent), Some(staged), Some(name)) =
+        (partial.parent(), partial.file_name(), dest.file_name())
+    else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let directory = parent.canonicalize()?;
+    let mut path = tempfile::TempPath::try_from_path(directory.join(staged))?;
+    // The outer writer already removes its staging file on every error.
+    path.disable_cleanup(true);
+    path.persist_noclobber(directory.join(name))
+        .map_err(|failure| failure.error)
+}
+
+#[cfg(not(windows))]
+fn publish_seed(partial: &Path, dest: &Path) -> io::Result<()> {
+    std::fs::hard_link(partial, dest)?;
+    let _ = std::fs::remove_file(partial);
+    Ok(())
+}
+
 impl Store {
     /// Takes the settings directory once, the first time the store loads,
     /// and removes the staging files a crash left there.
@@ -228,11 +255,7 @@ impl Store {
             return Ok(None);
         };
         let path = directory.join(name);
-        match write_with(directory, &path, text, None, |partial, dest| {
-            std::fs::hard_link(partial, dest)?;
-            let _ = std::fs::remove_file(partial);
-            Ok(())
-        }) {
+        match write_with(directory, &path, text, None, publish_seed) {
             Ok(()) => Ok(None),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => self.read_result(name),
             Err(error) => Err(error),
