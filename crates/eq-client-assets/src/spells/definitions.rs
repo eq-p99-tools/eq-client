@@ -278,6 +278,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_buff_provenance_requires_a_nonempty_readable_id_index() {
+        assert!(!Definitions::default().has_readable_id_index());
+        for text in [
+            "",
+            "\n \t\n",
+            "bad",
+            "42^Known\nbad^Skipped",
+            "42^Known\n-1^Bad",
+            "42^Known\n4294967296^Bad",
+        ] {
+            let definitions = Definitions::parse(text, &Layout::TITANIUM);
+            assert!(!definitions.has_readable_id_index(), "{text:?}");
+        }
+        for text in ["42", "42^Known\n\n \t\n", "42^First\n42^Last", "0^Zero"] {
+            let definitions = Definitions::parse(text, &Layout::TITANIUM);
+            assert!(definitions.has_readable_id_index(), "{text:?}");
+            assert!(definitions.clone().has_readable_id_index());
+        }
+        let definitions = Definitions::parse("42^First\n42^Last", &Layout::TITANIUM);
+        assert_eq!(definitions.get(42).unwrap().name.as_deref(), Some("Last"));
+    }
+
+    #[test]
+    fn readable_id_index_does_not_replace_partial_records_or_validate_other_fields() {
+        let definitions = Definitions::parse("71^Partial", &Layout::TITANIUM);
+        assert!(definitions.has_readable_id_index());
+        let spell = definitions.get(71).unwrap();
+        assert_eq!(spell.name.as_deref(), Some("Partial"));
+        assert_eq!(spell.icon, None);
+        assert_eq!(spell.beneficial, None);
+        assert_eq!(spell.mechanics, None);
+        assert!(definitions.get(72).is_none());
+        let skipped = Definitions::parse("71^Partial\nnot-a-number^Skipped", &Layout::TITANIUM);
+        assert!(!skipped.has_readable_id_index());
+        assert_eq!(
+            skipped.get(71),
+            Some(spell),
+            "parsing records stays unchanged"
+        );
+        let empty = Definitions::parse("", &Layout::TITANIUM);
+        assert_eq!(empty, Definitions::default());
+    }
+
+    #[test]
     fn a_line_keeps_its_valid_fields_and_skips_malformed_ones() {
         let mut fields = vec![""; 183];
         fields[0] = "42";
