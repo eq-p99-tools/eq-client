@@ -151,7 +151,10 @@ pub fn gem_tint(cases: &[u8], index: u32, field_18: Option<u32>) -> Option<u32> 
 
 /// The installed client's spells, by id.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Definitions(BTreeMap<u32, Definition>);
+pub struct Definitions {
+    spells: BTreeMap<u32, Definition>,
+    readable_id_index: bool,
+}
 
 impl Definitions {
     /// Reads the installation's spell file, laid out as `layout`.
@@ -169,9 +172,11 @@ impl Definitions {
     #[must_use]
     pub fn parse(text: &str, layout: &Layout) -> Self {
         let mut spells = BTreeMap::new();
+        let mut skipped_id = false;
         for line in text.lines() {
             let fields: Vec<_> = line.split('^').take(183).collect();
             let Some(id) = fields.first().and_then(|field| field.parse::<u32>().ok()) else {
+                skipped_id |= !line.trim().is_empty();
                 continue;
             };
             let number = |index: usize| fields.get(index).and_then(|field| field.parse().ok());
@@ -238,13 +243,25 @@ impl Definitions {
             };
             spells.insert(id, definition);
         }
-        Self(spells)
+        let readable_id_index = !spells.is_empty() && !skipped_id;
+        Self {
+            spells,
+            readable_id_index,
+        }
+    }
+
+    /// A nonempty parsed ID index with no nonblank rows skipped for an unreadable ID.
+    /// This supports missing-ID presentation only: optional fields may still be
+    /// unavailable, and this says nothing about data outside the parsed input.
+    #[must_use]
+    pub const fn has_readable_id_index(&self) -> bool {
+        self.readable_id_index
     }
 
     /// Whether any spell in this file explicitly selects the short buff window.
     #[must_use]
     pub fn has_short_buff_flags(&self) -> bool {
-        self.0
+        self.spells
             .values()
             .any(|spell| matches!(spell.buff_band, Some((true, _))))
     }
@@ -252,7 +269,7 @@ impl Definitions {
     /// A spell's definition.
     #[must_use]
     pub fn get(&self, id: u32) -> Option<&Definition> {
-        self.0.get(&id)
+        self.spells.get(&id)
     }
 }
 

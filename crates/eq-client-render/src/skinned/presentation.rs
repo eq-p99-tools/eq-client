@@ -160,7 +160,9 @@ fn show_labels(
                 world
                     .buffs()
                     .in_window(window, index)
-                    .map_or_else(String::new, |shown| names.label(shown.spell_id())),
+                    .map_or_else(String::new, |shown| {
+                        crate::buffs::presentation(names, shown).label()
+                    }),
                 None,
             ),
             Shows::GemName(gem) => (gem_name(world, names, gem), None),
