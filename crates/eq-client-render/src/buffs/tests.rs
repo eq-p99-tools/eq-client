@@ -1027,3 +1027,126 @@ fn installed_buff_frames(path: &std::path::Path, names: &SpellNames) {
         assert!(receiver.try_recv().is_err());
     }
 }
+
+/// Real received occupancy, synthetic skin assets and the production render owners.
+fn missing_buff_fixture() -> (
+    App,
+    Entity,
+    Entity,
+    Entity,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+) {
+    use eq_client_core::buffs::EffectWindow;
+    let (mut app, button, receiver) = frame_fixture();
+    crate::sheets::testing::sheet(
+        &mut app,
+        "buff-icons.tga",
+        image::RgbaImage::from_pixel(16, 8, image::Rgba([255; 4])),
+    );
+    crate::sheets::testing::definitions(
+        &mut app,
+        "<XML><Ui2DAnimation item=\"BlueIconBackground\"><Frames><Texture>spells02.tga</Texture>\
+        <Location><X>10</X><Y>0</Y></Location><Size><CX>8</CX><CY>8</CY></Size></Frames></Ui2DAnimation>\
+        <Ui2DAnimation item=\"RedIconBackground\"><Frames><Texture>spells01.tga</Texture>\
+        <Location><X>20</X><Y>0</Y></Location><Size><CX>8</CX><CY>8</CY></Size></Frames></Ui2DAnimation>\
+        <Ui2DAnimation item=\"BuffIcons\"><Grid>true</Grid><CellWidth>8</CellWidth><CellHeight>8</CellHeight>\
+        <Frames><Texture>buff-icons.tga</Texture><Size><CX>16</CX><CY>8</CY></Size></Frames></Ui2DAnimation>\
+        <Ui2DAnimation item=\"A_SpellIcons\"><Grid>true</Grid><CellWidth>8</CellWidth><CellHeight>8</CellHeight>\
+        <Frames><Texture>spells01.tga</Texture><Size><CX>80</CX><CY>8</CY></Size></Frames></Ui2DAnimation></XML>",
+    );
+    app.world_mut()
+        .get_mut::<BuffFrame>(button)
+        .unwrap()
+        .0
+        .flyby = None;
+    app.world_mut().entity_mut(button).insert((
+        Interaction::Hovered,
+        crate::tooltip::Tooltip::default(),
+        Visibility::Visible,
+        Node {
+            width: px(40),
+            height: px(40),
+            ..default()
+        },
+    ));
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .set(Fix::BuffTimeLeft, false);
+    // This ID is in range but absent from a populated parsed file (spell 42).
+    app.insert_resource(frame_names("1"));
+    crate::online::testing::buffs(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        BTreeMap::from([(3, synthetic_buff(71))]),
+    );
+    let icon = app
+        .world_mut()
+        .spawn(spell_icons::artwork(
+            spell_icons::Source::Window(EffectWindow::Long, 3),
+            32.0,
+        ))
+        .id();
+    app.world_mut().entity_mut(button).add_child(icon);
+    let label = app
+        .world_mut()
+        .spawn((
+            Shows::BuffName(EffectWindow::Long, 3),
+            Text::default(),
+            TextColor::default(),
+        ))
+        .id();
+    app.add_systems(
+        Update,
+        (spell_icons::update, skinned_details, crate::skinned::show),
+    );
+    (app, button, icon, label, receiver)
+}
+
+#[test]
+fn loaded_missing_received_buff_uses_unknown_spell_presentation() {
+    use eq_client_core::buffs::{EffectWindow, Shown};
+    let (mut app, button, icon, label, receiver) = missing_buff_fixture();
+    app.update();
+    assert!(matches!(
+        app.world().resource::<OnlineState>().world().buffs().in_window(EffectWindow::Long, 3),
+        Some(Shown::Slot(3, buff)) if buff.spell_id == 71
+    ));
+    assert_eq!(
+        app.world().get::<Visibility>(button),
+        Some(&Visibility::Visible)
+    );
+    assert_eq!(
+        frame_rect(&app, button),
+        Some(Rect::new(20.0, 0.0, 28.0, 8.0))
+    );
+    assert_eq!(
+        app.world().get::<Node>(icon).unwrap().display,
+        Display::Flex
+    );
+    let image = app.world().get::<ImageNode>(icon).unwrap();
+    assert_eq!(image.rect, Some(Rect::new(0.0, 0.0, 8.0, 8.0)));
+    assert_ne!(
+        image.image,
+        app.world().get::<ImageNode>(button).unwrap().image,
+        "BuffIcons frame zero must not come from the unrelated spell atlas"
+    );
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "Unknown Spell");
+    assert_eq!(
+        app.world()
+            .get::<crate::tooltip::Tooltip>(button)
+            .unwrap()
+            .0,
+        "Unknown Spell\nServer duration: 30 ticks"
+    );
+    let names = app.world().resource::<SpellNames>();
+    assert!(names.spell(71).is_none());
+    assert_eq!(names.beneficial(71), None);
+    assert!(names.mechanics(71).is_none());
+    right_press(&mut app);
+    right_release(&mut app);
+    assert!(
+        receiver.try_recv().is_err(),
+        "display fallback grants no cancel"
+    );
+}
