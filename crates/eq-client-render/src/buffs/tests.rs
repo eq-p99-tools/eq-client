@@ -1306,13 +1306,13 @@ fn missing_buff_presentation_checks_range_and_retires_empty_slots() {
         app.world().get::<Node>(icon).unwrap().display,
         Display::None
     );
-    assert!(app.world().get::<Text>(label).unwrap().0.is_empty());
-    assert!(
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "");
+    assert_eq!(
         app.world()
             .get::<crate::tooltip::Tooltip>(button)
             .unwrap()
-            .0
-            .is_empty()
+            .0,
+        ""
     );
     assert!(receiver.try_recv().is_err());
 }
