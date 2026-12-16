@@ -91,6 +91,22 @@ fn step_at(owner: &mut App, at: Instant) {
 fn orderly_exit(owner: &mut App) {
     crate::systems::schedule(owner);
     owner.init_schedule(Last);
+    let pending = {
+        let state = owner.world().resource::<State>();
+        state.file.profile.as_ref().map(|profile| {
+            let name = profile_files::exact_name("socials", profile);
+            let due = state.file.pending_retry(&name);
+            (name, due)
+        })
+    };
+    owner.world_mut().run_schedule(Last);
+    if let Some((name, due)) = pending {
+        assert_eq!(
+            owner.world().resource::<State>().file.pending_retry(&name),
+            due,
+            "a normal final phase without AppExit must keep the ordinary deadline"
+        );
+    }
     owner.world_mut().write_message(AppExit::Success);
     owner.world_mut().write_message(AppExit::Success);
     owner.world_mut().run_schedule(Last);
