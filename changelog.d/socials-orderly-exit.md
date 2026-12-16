@@ -1,0 +1,1 @@
+- Make one final save attempt for pending Socials edits when the client exits.

@@ -282,13 +282,8 @@ impl Store {
                 return true;
             }
             let path = directory.join(name);
-            match write(directory, &path, &pending.text, self.existing_file_limit) {
-                Ok(()) => {
-                    if pending.delay.is_some() {
-                        info!("Saved settings to {} after failing", path.display());
-                    }
-                    false
-                }
+            match write_pending(directory, &path, pending, self.existing_file_limit) {
+                Ok(()) => false,
                 Err(error) => {
                     let delay = match pending.delay {
                         None => {
@@ -307,6 +302,42 @@ impl Store {
             }
         });
     }
+
+    /// Makes one final attempt for every dirty file, including inactive profiles.
+    /// A failure retains its text and ordinary retry deadline without claiming
+    /// durability or asking the application to stay open.
+    pub(crate) fn attempt_pending_on_exit(&mut self) {
+        let Some(directory) = &self.directory else {
+            return;
+        };
+        self.pending.retain(|name, pending| {
+            let path = directory.join(name);
+            match write_pending(directory, &path, pending, self.existing_file_limit) {
+                Ok(()) => false,
+                Err(error) => {
+                    warn!(
+                        "Could not save settings to {} on exit; changes remain unsaved: {error}",
+                        path.display()
+                    );
+                    true
+                }
+            }
+        });
+    }
+}
+
+/// The same atomic writer and file policies serve routine and final attempts.
+fn write_pending(
+    directory: &Path,
+    path: &Path,
+    pending: &Pending,
+    existing_file_limit: Option<u64>,
+) -> io::Result<()> {
+    write(directory, path, &pending.text, existing_file_limit)?;
+    if pending.delay.is_some() {
+        info!("Saved settings to {} after failing", path.display());
+    }
+    Ok(())
 }
 
 /// Reads once more after `pause` when the first read is refused. Windows can
