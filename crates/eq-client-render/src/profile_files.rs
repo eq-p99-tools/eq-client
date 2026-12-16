@@ -244,6 +244,12 @@ impl Store {
         self.pending.contains_key(name)
     }
 
+    /// A fixture follows the owner's actual deadline instead of guessing it.
+    #[cfg(test)]
+    pub(crate) fn pending_retry(&self, name: &str) -> Option<Instant> {
+        self.pending.get(name).map(|pending| pending.retry)
+    }
+
     /// Records the loaded codec's canonical form without scheduling a write.
     pub(crate) fn loaded_text(&mut self, text: String) {
         self.observed = text;
