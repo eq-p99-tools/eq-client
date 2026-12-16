@@ -1472,7 +1472,7 @@ fn missing_own_buff_art_does_not_replace_occupied_gem_book_or_pet_art() {
 fn missing_buff_duration_keeps_fixed_clock_countdown_and_bonus_disclosure() {
     use std::time::Duration;
     let (mut app, button, _, _, receiver) = missing_buff_fixture();
-    let received = app.world().resource::<crate::real_clock::TestNow>().0;
+    let received_at = app.world().resource::<crate::real_clock::TestNow>().0;
     for (seconds, duration) in [
         (0, "About 3m 0s left"),
         (7, "About 2m 53s left"),
@@ -1480,7 +1480,7 @@ fn missing_buff_duration_keeps_fixed_clock_countdown_and_bonus_disclosure() {
         (180, "About to fade"),
     ] {
         app.insert_resource(crate::real_clock::TestNow(
-            received + Duration::from_secs(seconds),
+            received_at + Duration::from_secs(seconds),
         ));
         app.update();
         assert_eq!(
