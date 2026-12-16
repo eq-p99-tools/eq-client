@@ -483,3 +483,30 @@ fn pending_socials_return_with_the_profile_without_bypassing_normal_backoff() {
     drop(owner);
     assert_restarted_deletion(dir);
 }
+
+#[test]
+fn the_window_exit_in_the_last_phase_also_saves_pending_socials() {
+    let scratch = Scratch::new();
+    let dir = scratch.0.as_path();
+    std::fs::write(dir.join("Example_One.ini"), INI).unwrap();
+    let mut owner = app(dir);
+    let now = Instant::now();
+    let edit = pending_deletion(&mut owner, dir, now);
+    step_at(&mut owner, now);
+    crate::systems::schedule(&mut owner);
+    // This is the real default WindowPlugin exit producer. There is no
+    // native window in this fixture, so it emits AppExit in Last itself.
+    owner.add_systems(
+        Last,
+        bevy::window::exit_on_all_closed.in_set(bevy::window::ExitSystems),
+    );
+    owner.world_mut().run_schedule(Last);
+    assert!(!owner.world().resource::<Messages<AppExit>>().is_empty());
+    assert!(!owner.world().resource::<State>().file.pending(&edit.name));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("settings").join(&edit.name)).unwrap(),
+        edit.latest
+    );
+    drop(owner);
+    assert_restarted_deletion(dir);
+}
