@@ -742,6 +742,28 @@ fn frames(
     }
 }
 
+/// Fills the effects windows' numbered buff-name labels through the feature's
+/// presentation pass. The skin toolkit leaves these words to their owner.
+fn skinned_labels(
+    online: Res<OnlineState>,
+    names: Res<SpellNames>,
+    mut labels: Query<(&Shows, &mut Text)>,
+) {
+    for (shows, mut text) in &mut labels {
+        let Shows::BuffName(window, index) = *shows else {
+            continue;
+        };
+        let wanted = online
+            .world()
+            .buffs()
+            .in_window(window, index)
+            .map_or_else(String::new, |shown| presentation(&names, shown).label());
+        if text.0 != wanted {
+            text.0 = wanted;
+        }
+    }
+}
+
 /// Names the buff under the pointer in the skin's effects windows, as the
 /// client's own window does.
 pub(super) fn skinned_details(
@@ -890,7 +912,7 @@ impl Plugin for BuffsPlugin {
         // not join the earlier buff group, which precedes spell icon updates.
         app.add_systems(
             Update,
-            frames
+            (frames, skinned_labels)
                 .in_set(crate::Slot::Fill)
                 .in_set(crate::Stage::Present),
         );

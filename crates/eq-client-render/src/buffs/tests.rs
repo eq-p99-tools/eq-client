@@ -1069,17 +1069,19 @@ fn missing_buff_fixture() -> (
             ..default()
         },
     ));
-    app.world_mut()
-        .resource_mut::<crate::options::OptionsState>()
-        .options
-        .qol
-        .set(Fix::BuffTimeLeft, false);
     // This ID is in range but absent from a populated parsed file (spell 42).
     app.insert_resource(frame_names("1"));
-    crate::online::testing::buffs(
+    // The ordinary tooltip always estimates remaining time. Bind both receipt
+    // and presentation to the existing test clock, so no real second is lost.
+    let now = Instant::now();
+    let mut slots = vec![None; 25];
+    slots[3] = Some(synthetic_buff(71));
+    crate::online::testing::news_at(
         &mut app.world_mut().resource_mut::<OnlineState>(),
-        BTreeMap::from([(3, synthetic_buff(71))]),
+        [eq_client_core::WorldEvent::BuffSnapshot(slots)],
+        now,
     );
+    app.insert_resource(crate::real_clock::TestNow(now));
     let icon = app
         .world_mut()
         .spawn(spell_icons::artwork(
@@ -1098,7 +1100,12 @@ fn missing_buff_fixture() -> (
         .id();
     app.add_systems(
         Update,
-        (spell_icons::update, skinned_details, crate::skinned::show),
+        (
+            spell_icons::update,
+            skinned_details,
+            skinned_labels,
+            crate::skinned::show,
+        ),
     );
     (app, button, icon, label, receiver)
 }
@@ -1137,7 +1144,7 @@ fn loaded_missing_received_buff_uses_unknown_spell_presentation() {
             .get::<crate::tooltip::Tooltip>(button)
             .unwrap()
             .0,
-        "Unknown Spell\nServer duration: 30 ticks\nBonuses unavailable"
+        "Unknown Spell\nAbout 3m 0s left\nBonuses unavailable"
     );
     let names = app.world().resource::<SpellNames>();
     assert!(names.spell(71).is_none());
@@ -1458,5 +1465,70 @@ fn missing_own_buff_art_does_not_replace_occupied_gem_book_or_pet_art() {
     }
     assert_eq!(app.world().resource::<SpellNames>().icon(71), None);
     assert_eq!(app.world().resource::<SpellNames>().label(71), "Spell 71");
+    assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn missing_buff_duration_keeps_fixed_clock_countdown_and_bonus_disclosure() {
+    use std::time::Duration;
+    let (mut app, button, _, _, receiver) = missing_buff_fixture();
+    let received = app.world().resource::<crate::real_clock::TestNow>().0;
+    for (seconds, duration) in [
+        (0, "About 3m 0s left"),
+        (7, "About 2m 53s left"),
+        (179, "About 1s left"),
+        (180, "About to fade"),
+    ] {
+        app.insert_resource(crate::real_clock::TestNow(
+            received + Duration::from_secs(seconds),
+        ));
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<crate::tooltip::Tooltip>(button)
+                .unwrap()
+                .0,
+            format!("Unknown Spell\n{duration}\nBonuses unavailable"),
+        );
+        let world = app.world().resource::<OnlineState>().world();
+        assert_eq!(world.buffs().slots().unwrap()[&3].duration_ticks, 30);
+        let names = app.world().resource::<SpellNames>();
+        assert!(names.spell(71).is_none());
+        assert!(names.mechanics(71).is_none());
+        assert_eq!(names.beneficial(71), None);
+        assert_eq!(names.label(71), "Spell 71");
+        let catalog: &dyn eq_client_core::world::SpellCatalog = names;
+        assert!(catalog.buff_band(71).is_none());
+        assert!(catalog.effect_ids(71).is_none());
+        assert!(catalog.cast_duration(71).is_none());
+    }
+    right_press(&mut app);
+    right_release(&mut app);
+    assert!(
+        receiver.try_recv().is_err(),
+        "elapsed display time grants no cancel"
+    );
+}
+
+#[test]
+fn buff_name_feature_presentation_refreshes_known_missing_and_empty_slots() {
+    let (mut app, _, _, label, receiver) = missing_buff_fixture();
+    for (spell, expected) in [
+        (Some(42), "Constructed buff"),
+        (Some(71), "Unknown Spell"),
+        (None, ""),
+    ] {
+        let mut slots = vec![None; 25];
+        slots[3] = spell.map(synthetic_buff);
+        let now = app.world().resource::<crate::real_clock::TestNow>().0;
+        crate::online::testing::news_at(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            [eq_client_core::WorldEvent::BuffSnapshot(slots)],
+            now,
+        );
+        app.world_mut().get_mut::<Text>(label).unwrap().0 = "stale".into();
+        app.update();
+        assert_eq!(app.world().get::<Text>(label).unwrap().0, expected);
+    }
     assert!(receiver.try_recv().is_err());
 }
