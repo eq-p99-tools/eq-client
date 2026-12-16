@@ -526,3 +526,25 @@ fn the_window_exit_in_the_last_phase_also_saves_pending_socials() {
     drop(owner);
     assert_restarted_deletion(dir);
 }
+
+#[test]
+fn first_social_import_keeps_the_winner_and_cleans_both_staging_files_on_long_paths() {
+    let scratch = Scratch::new();
+    let mut directory = scratch.0.clone();
+    for _ in 0..6 {
+        directory.push("a nested settings directory for a character profile");
+    }
+    let mut store = Store::default();
+    store.open(Some(&directory));
+    let name = "socials.txt";
+    assert_eq!(store.seed(name, "first complete file").unwrap(), None);
+    assert_eq!(
+        store.seed(name, "competing import").unwrap().as_deref(),
+        Some("first complete file")
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.join(name)).unwrap(),
+        "first complete file"
+    );
+    assert_eq!(std::fs::read_dir(directory).unwrap().count(), 1);
+}
