@@ -120,4 +120,16 @@ mod tests {
         world.casting.melody.refreshed();
         assert!(!world.casting().melody.due());
     }
+
+    #[test]
+    fn a_single_gem_cycles_once_per_refresh() {
+        let mut world = ClientWorld::default();
+        assert_eq!(world.start_melody(vec![2]), Some(2));
+        assert_eq!(world.take_melody_step(), None);
+        for _ in 0..3 {
+            world.casting.melody.refreshed();
+            assert_eq!(world.take_melody_step(), Some(2));
+            assert_eq!(world.take_melody_step(), None);
+        }
+    }
 }
