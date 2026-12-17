@@ -432,6 +432,46 @@ mod tests {
     }
 
     #[test]
+    fn a_resting_body_can_be_picked_at_the_floor_instead_of_under_it() {
+        use crate::character::{self, AnimatedCharacter, Corpse, testing};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        testing::stores(&mut world);
+        world.init_resource::<crate::options::OptionsState>();
+        let prepared = testing::prepared(&mut world);
+        let root = testing::drawn(&mut world, &prepared);
+        let body = world.get::<AnimatedCharacter>(root).unwrap();
+        let held = body.asset.joints("D05", 1.0e6, false);
+        let bones: Vec<_> = (0..held.len())
+            .map(|i| body.bone_entity(i).unwrap())
+            .collect();
+        for (bone, joint) in bones.into_iter().zip(held) {
+            *world.get_mut::<Transform>(bone).unwrap() = Transform::from_matrix(joint);
+        }
+        world.entity_mut(root).insert(Corpse {
+            fell: None,
+            length: prepared.lying(),
+            tilt: Some(eq_client_core::Tilt::default()),
+        });
+        world.run_system_once(character::lie).unwrap();
+
+        // Aim through the triangle's center in the floor plane.
+        let mut system = SystemState::<Picker>::new(&mut world);
+        let picker = system.get(&world).unwrap();
+        let mut center = None;
+        picker.drawn_faces(root, |[a, b, c]| {
+            center = Some((a + b + c) / 3.0);
+        });
+        let mut origin = center.unwrap();
+        origin.y = 5.0;
+        let ray = Ray3d::new(origin, Dir3::NEG_Y);
+        let pick = picker.pick(root, ray);
+        assert!((pick.hit.unwrap() - 5.0).abs() < 0.001);
+        assert!(pick.posed.unwrap().middle().y.abs() < 0.001);
+    }
+
+    #[test]
     fn a_skinned_character_is_picked_where_its_joints_put_it() {
         use crate::character::{AnimatedCharacter, testing};
         let mut world = World::new();
