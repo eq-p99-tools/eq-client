@@ -290,10 +290,10 @@ fn general_options_start_with_help_channels_and_half_volume_until_overridden() {
 }
 
 #[test]
-fn sound_realism_is_dry_by_default_and_persists_native_five_percent_stops() {
+fn sound_realism_starts_at_five_percent_and_persists_native_stops() {
     let level = Level::SoundRealism;
     let defaults = Options::default();
-    assert_eq!(defaults.level(level), 0);
+    assert_eq!(defaults.level(level), 5);
     assert_eq!(level.at(0.48), 50);
     assert_eq!(level.at(1.0), 100);
     assert_eq!(level.words(65), "65 %");
@@ -302,7 +302,7 @@ fn sound_realism_is_dry_by_default_and_persists_native_five_percent_stops() {
     assert_eq!(Options::read(&options.text(), defaults).level(level), 65);
     assert_eq!(
         Options::read("sound_realism = 64\n", defaults).level(level),
-        0
+        5
     );
 }
 
@@ -325,7 +325,7 @@ fn social_preferences_round_trip_in_character_options() {
         let expected = Options {
             player_trade: policy,
             receive_guild_invites: false,
-            join_general_channels: true,
+            join_general_channels: false,
             ..Options::default()
         };
         assert_eq!(
