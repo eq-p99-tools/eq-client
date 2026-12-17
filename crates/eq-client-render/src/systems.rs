@@ -81,6 +81,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<chat::ChatState>()
         .init_resource::<chat::ChatLook>()
         .init_resource::<profile_files::Profile>()
+        .init_resource::<crate::dialogs::note::Notes>()
         .init_resource::<notices::Lines>()
         .init_resource::<items::ItemState>()
         .init_resource::<inventory::InventoryState>()

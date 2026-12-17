@@ -61,6 +61,12 @@ pub(crate) struct State {
     last: Option<&'static str>,
 }
 
+impl AsMut<crate::profile_files::Store> for State {
+    fn as_mut(&mut self) -> &mut crate::profile_files::Store {
+        &mut self.file
+    }
+}
+
 struct Run {
     id: u32,
     owner: Option<Arc<()>>,
