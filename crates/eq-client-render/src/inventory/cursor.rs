@@ -218,9 +218,10 @@ pub(crate) fn update(
     let riding = (item, coins, spell, hotkey);
     if let Some(place) = &look.0 {
         let picture = picture(place, &riding, &names, &mut art);
-        let count = item.map_or(coins.map(|(_, count)| count), |item| {
-            crate::inventory::displayed_stack_count(item)
-        });
+        let count = item.map_or(
+            coins.map(|(_, count)| count),
+            crate::inventory::displayed_stack_count,
+        );
         let words = if picture.is_none() {
             item.map(|item| item_caption(item, inventory.stale()))
                 .or_else(|| riding.3.map(|face| face.words))
