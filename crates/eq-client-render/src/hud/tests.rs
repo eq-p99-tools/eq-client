@@ -464,17 +464,47 @@ fn titanium_locked_gem_clicks_each_print_once_without_casting_or_echoing_a_song_
     );
     crate::clicks::testing::click(&mut app, gem);
     assert_eq!(number_of_warnings(&app), 3);
-    assert!(matches!(
-        rx.try_recv(),
-        Ok(ClientCommand::Casting(Stamped {
-            command: CastCommand::Spell {
+    let sent = rx.try_recv().unwrap();
+    let ClientCommand::Casting(Stamped {
+        stamp,
+        command:
+            CastCommand::Spell {
                 gem: 0,
                 spell_id: 73,
+                request_id,
                 ..
             },
-            ..
-        }))
-    ));
+    }) = sent
+    else {
+        panic!("wrong song press: {sent:?}");
+    };
+    assert_eq!(stamp.session_id, 8);
+    assert!(world(&app).casting().holds_actions());
+    assert!(rx.try_recv().is_err());
+
+    let reply = |event| {
+        WorldEvent::CastAnswer(Admitted {
+            session_id: 8,
+            event,
+        })
+    };
+    testing::news(
+        &mut online(&mut app),
+        [reply(CastAnswer::Singing { spell_id: None })],
+    );
+    assert!(world(&app).casting().holds_actions());
+    testing::news(
+        &mut online(&mut app),
+        [reply(CastAnswer::ProducerSettled {
+            producer: eq_client_core::CastProducerKey::Gem { request_id },
+            outcome: eq_client_core::CastProducerOutcome::NoCastWait,
+        })],
+    );
+    app.update();
+    assert_eq!(number_of_warnings(&app), 3);
+    assert!(world(&app).casting().singing.is_none());
+    assert!(world(&app).casting().pending.is_none());
+    assert!(world(&app).casting().cast.is_none());
     assert!(
         !world(&app).casting().holds_actions(),
         "a song stop queues no new cast"
