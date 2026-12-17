@@ -219,7 +219,7 @@ pub(crate) fn update(
     if let Some(place) = &look.0 {
         let picture = picture(place, &riding, &names, &mut art);
         let count = item.map_or(coins.map(|(_, count)| count), |item| {
-            item.stack_count.filter(|count| *count > 1)
+            crate::inventory::displayed_stack_count(item)
         });
         let words = if picture.is_none() {
             item.map(|item| item_caption(item, inventory.stale()))
