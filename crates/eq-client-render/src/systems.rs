@@ -549,10 +549,49 @@ pub(super) fn schedule(app: &mut App) {
             .chain()
             .in_set(Stage::Present),
     );
-    app.add_systems(
-        Last,
-        crate::socials::finish_on_exit.after(bevy::window::ExitSystems),
-    );
+    app.add_systems(Last, finish_profiles.after(bevy::window::ExitSystems));
+}
+
+/// Make one final attempt after ordinary saves and the window exit decision.
+/// Visit this app's installed owners only. Each queue includes inactive profiles
+/// and keeps its own destination policy and retry state if publication fails.
+fn finish_profiles(world: &mut World, mut attempted: Local<bool>) {
+    fn finish<T>(world: &mut World)
+    where
+        T: Resource<Mutability = bevy::ecs::component::Mutable> + AsMut<profile_files::Store>,
+    {
+        if let Some(owner) = world.get_resource_mut::<T>() {
+            owner.into_inner().as_mut().attempt_pending_on_exit();
+        }
+    }
+
+    if *attempted || world.resource::<Messages<bevy::app::AppExit>>().is_empty() {
+        return;
+    }
+    *attempted = true;
+    finish::<abilities::choices::Files>(world);
+    finish::<contacts::Files>(world);
+    finish::<crate::dialogs::note::Notes>(world);
+    finish::<guild::notes::State>(world);
+    finish::<hud::hotbar::Files>(world);
+    finish::<keys::bindings::Bindings>(world);
+    finish::<map::Landmarks>(world);
+    finish::<map::Presentation>(world);
+    finish::<map::WatchState>(world);
+    finish::<options::OptionsState>(world);
+    finish::<crate::player_notes::Notes>(world);
+    finish::<skin::Loaded>(world);
+    finish::<crate::socials::State>(world);
+    finish::<spellbook::sets::Sets>(world);
+    finish::<crate::story::Stories>(world);
+    finish::<crate::viewport::State>(world);
+    finish::<windows::ShownFiles>(world);
+    finish::<windows::LayoutFiles>(world);
+    if let Some(mut history) = world.get_resource_mut::<select_preview::History>() {
+        for store in history.stores() {
+            store.attempt_pending_on_exit();
+        }
+    }
 }
 
 /// The order of every frame's work. A system joins the stage for what it
