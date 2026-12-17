@@ -901,11 +901,7 @@ mod tests {
                     character: character.into(),
                     world: "Example".into(),
                 };
-                assert!(
-                    history
-                        .position(None, "account", &profile, "zone")
-                        .is_none()
-                );
+                history.open_empty_profile(&profile);
             }
             assert_eq!(history.stores().count(), 2);
             for (store, scratch) in history.stores().zip([&first, &second]) {
