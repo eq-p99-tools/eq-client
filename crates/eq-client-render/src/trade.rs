@@ -1372,7 +1372,7 @@ fn no_drop(item: &InventoryItem) -> bool {
 fn item_label(item: &InventoryItem) -> String {
     match crate::inventory::displayed_stack_count(item) {
         Some(count) => format!("{} x{count}", item.details.name),
-        _ => item.details.name.clone(),
+        None => item.details.name.clone(),
     }
 }
 
