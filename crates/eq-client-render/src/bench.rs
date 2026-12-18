@@ -169,7 +169,7 @@ fn step(
             *phase = Phase::Done;
             exit.write(AppExit::error());
         }
-        Phase::WarmingUp { ready } if now - *ready >= config.warmup => {
+        Phase::WarmingUp { ready } if now.saturating_sub(*ready) >= config.warmup => {
             info!("Bench: measuring for {:?}", config.measure);
             *phase = Phase::Measuring {
                 started: now,
@@ -181,7 +181,7 @@ fn step(
             started, frames, ..
         } => {
             frames.push(time.delta());
-            if now - *started < config.measure {
+            if now.saturating_sub(*started) < config.measure {
                 return;
             }
             let size = windows.single().map_or((0, 0), |window| {
@@ -223,7 +223,7 @@ fn turn_camera(
         return;
     };
     let measure = bench.config.measure.as_secs_f32().max(f32::EPSILON);
-    let turned = ((time.elapsed() - started).as_secs_f32() / measure).min(1.0);
+    let turned = (time.elapsed().saturating_sub(started).as_secs_f32() / measure).min(1.0);
     for mut camera in &mut cameras {
         camera.yaw = yaw + std::f32::consts::TAU * turned;
     }

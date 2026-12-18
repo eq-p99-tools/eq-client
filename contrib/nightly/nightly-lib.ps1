@@ -122,7 +122,7 @@ function Measure-Scene([string]$exe, $scene, [int]$index) {
 }
 
 function Get-Median([double[]]$values) {
-    if (-not $values -or $values.Count -eq 0) { return $null }
+    if ($null -eq $values -or $values.Count -eq 0) { return $null }
     $sorted = $values | Sort-Object
     $middle = [math]::Floor($sorted.Count / 2)
     if ($sorted.Count % 2) { [double]$sorted[$middle] } else { ([double]$sorted[$middle - 1] + [double]$sorted[$middle]) / 2 }
