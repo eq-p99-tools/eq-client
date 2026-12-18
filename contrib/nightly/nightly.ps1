@@ -18,7 +18,10 @@
 #   nightly.ps1                 full run
 #   nightly.ps1 -SkipTests      build + bench only (quick check of the bench part)
 #   nightly.ps1 -SkipBench      checks only
+#   nightly.ps1 -Head origin/<branch>   the same run on a branch
 param(
+    # What to check out; a branch here tries the run on work before it reaches main.
+    [string]$Head = 'origin/main',
     [switch]$SkipTests,
     [switch]$SkipBench,
     [switch]$NoFetch
@@ -65,9 +68,10 @@ $Results = [ordered]@{
 
 try {
     # 1. The newest main in the nightly worktree.
-    if (-not $NoFetch) { Invoke-Git $Main 'fetch', '--quiet', 'origin', 'main' | Out-Null }
-    if (-not (Test-Path -LiteralPath $Slot)) { Invoke-Git $Main 'worktree', 'add', '--detach', $Slot, 'origin/main' | Out-Null }
-    Invoke-Git $Slot 'checkout', '--quiet', '--detach', '--force', 'origin/main' | Out-Null
+    if (-not $NoFetch) { Invoke-Git $Main 'fetch', '--quiet', 'origin' | Out-Null }
+    if (-not (Test-Path -LiteralPath $Slot)) { Invoke-Git $Main 'worktree', 'add', '--detach', $Slot, $Head | Out-Null }
+    Invoke-Git $Slot 'checkout', '--quiet', '--detach', '--force', $Head | Out-Null
+    if ($Head -ne 'origin/main') { $Results.ref = $Head }
     $Results.head = (Invoke-Git $Slot 'rev-parse', '--short=8', 'HEAD').Trim()
     $pin = Select-String -LiteralPath (Join-Path $Slot 'Cargo.toml') -Pattern 'eq-network = \{.*rev = "([0-9a-f]+)"' | Select-Object -First 1
     if ($pin) { $Results.network_pin = $pin.Matches[0].Groups[1].Value.Substring(0, 8) }
