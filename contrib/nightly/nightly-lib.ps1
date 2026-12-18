@@ -212,7 +212,8 @@ function Write-Report {
     $status = if ($Results.problems.Count) { 'PROBLEMS: {0}' -f $Results.problems.Count } else { 'all green' }
     $lines.Add(('# Nightly {0}: {1}' -f $Results.date, $status))
     $lines.Add('')
-    $lines.Add(('main {0}, eq-network pin {1}, {2} min on {3}' -f $Results.head, $Results.network_pin, $Results.minutes, $Results.machine))
+    $what = if ($Results.Contains('ref')) { $Results.ref } else { 'main' }
+    $lines.Add(('{0} {1}, eq-network pin {2}, {3} min on {4}' -f $what, $Results.head, $Results.network_pin, $Results.minutes, $Results.machine))
     $lines.Add('')
     if ($Results.steps.Count) {
         $lines.Add('| Step | Result | Time | vs last night |')
