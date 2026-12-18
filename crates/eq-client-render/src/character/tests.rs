@@ -502,14 +502,16 @@ fn on_flat_ground_a_corpse_lying_along_it_logs_the_same_soles() {
         let asset = &app.world().get::<AnimatedCharacter>(root).unwrap().asset;
         let posed = asset.joints(DEATH.0, 1.0e6, false);
         let model = GlobalTransform::from(placed).mul_transform(hung);
-        DrawnSoles::of(asset, &model, &posed, Some(&floor), 3.75)
-            .unwrap()
-            .to_string()
+        let soles = DrawnSoles::of(asset, &model, &posed, Some(&floor), 3.75).unwrap();
+        let surface = soles.floor.unwrap();
+        assert!((surface - 2.0).abs() < 0.001);
+        assert!((soles.height - 2.0).abs() < 0.001);
+        assert!((soles.height - surface).abs() < 0.001);
+        soles.to_string()
     };
-    // The soles line reads the same with the setting on as off.
+    // Both settings must agree even when roundoff formats as negative zero.
     let off = line(&mut app, false);
     assert_eq!(line(&mut app, true), off);
-    assert_eq!(off, "2.00, +0.00 from the floor at 2.00");
 }
 
 #[test]

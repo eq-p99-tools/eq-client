@@ -456,19 +456,28 @@ mod tests {
         });
         world.run_system_once(character::lie).unwrap();
 
-        // Aim through the triangle's center in the floor plane.
+        // A straight-down ray can be parallel to the posed triangle. Aim
+        // through its center along its normal and check floor contact separately.
         let mut system = SystemState::<Picker>::new(&mut world);
         let picker = system.get(&world).unwrap();
-        let mut center = None;
-        picker.drawn_faces(root, |[a, b, c]| {
-            center = Some((a + b + c) / 3.0);
-        });
-        let mut origin = center.unwrap();
-        origin.y = 5.0;
-        let ray = Ray3d::new(origin, Dir3::NEG_Y);
+        let mut face = None;
+        picker.drawn_faces(root, |triangle| face = Some(triangle));
+        let [a, b, c] = face.unwrap();
+        let center = (a + b + c) / 3.0;
+        let normal = Dir3::new((b - a).cross(c - a)).unwrap();
+        let ray = Ray3d::new(center + *normal * 5.0, -normal);
         let pick = picker.pick(root, ray);
-        assert!((pick.hit.unwrap() - 5.0).abs() < 0.001);
-        assert!(pick.posed.unwrap().middle().y.abs() < 0.001);
+        let distance = pick.hit.expect("hit the resting triangle");
+        assert!((distance - 5.0).abs() < 0.001);
+        assert!(ray.get_point(distance).y >= -0.001);
+        assert!(a.y.min(b.y).min(c.y).abs() < 0.001);
+        let posed = pick.posed.unwrap();
+        let bottom = posed
+            .corners()
+            .into_iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(bottom.abs() < 0.001);
     }
 
     #[test]
