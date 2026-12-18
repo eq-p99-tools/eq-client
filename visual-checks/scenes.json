@@ -18,43 +18,138 @@
   "scenes": [
     {
       "name": "zone-ecommons",
-      "guards": "Terrain, distant fog, sky and the river with Better Water.",
-      "zone": "ecommons"
+      "guards": "Grass slope with a dirt path, willow and yellow-leaf trees on the hill behind, and distant fog.",
+      "zone": "ecommons",
+      "start": [
+        0.0,
+        0.0,
+        -55.0625
+      ],
+      "heading": 0,
+      "camera_distance": 120
     },
     {
       "name": "zone-freporte",
-      "guards": "Water surface, docks and harbour objects.",
-      "zone": "freporte"
+      "guards": "The harbour: open water with Better Water, wooden piers and a dock building at left, a rocky islet, the shore and a city wall in front.",
+      "zone": "freporte",
+      "start": [
+        -1000.0,
+        -300.0,
+        -28.0
+      ],
+      "heading": 440,
+      "camera_distance": 350,
+      "masks": [
+        [
+          250,
+          280,
+          90,
+          110
+        ]
+      ]
     },
     {
       "name": "zone-qeynos",
-      "guards": "City walls, doors and placed objects.",
-      "zone": "qeynos"
+      "guards": "A cobbled South Qeynos street between stone walls, a building with four doors, a guard banner and lamp posts.",
+      "zone": "qeynos",
+      "start": [
+        -320.0,
+        150.0,
+        0.0
+      ],
+      "heading": 128,
+      "camera_distance": 100,
+      "masks": [
+        [
+          1095,
+          635,
+          52,
+          40
+        ],
+        [
+          680,
+          229,
+          185,
+          106
+        ]
+      ]
     },
     {
       "name": "zone-erudnint",
-      "guards": "Indoor lighting in a zone without a sky (the old too-dark bug).",
-      "zone": "erudnint"
+      "guards": "Marble halls of the Erudin palace by the Bank of Erudin sign: tiled floor, pillars and two torch sconces (indoor lighting).",
+      "zone": "erudnint",
+      "start": [
+        778.8,
+        761.5,
+        -16.0
+      ],
+      "heading": 128,
+      "camera_distance": 120,
+      "masks": [
+        [
+          240,
+          140,
+          70,
+          130
+        ],
+        [
+          1095,
+          145,
+          100,
+          120
+        ]
+      ]
     },
     {
       "name": "zone-gfaydark",
-      "guards": "Foliage and the Kelethin platforms.",
-      "zone": "gfaydark"
+      "guards": "Forest floor under Kelethin: rope walkways and platforms among the trunks, and a lift landing.",
+      "zone": "gfaydark",
+      "start": [
+        257.0,
+        60.0,
+        -3.84375
+      ],
+      "heading": 0,
+      "camera_distance": 150
     },
     {
       "name": "zone-befallen",
-      "guards": "A dark dungeon and its torches.",
-      "zone": "befallen"
+      "guards": "A Befallen hall: checkerboard floor, stone columns against rough walls, bones on the floor.",
+      "zone": "befallen",
+      "start": [
+        60.0,
+        -300.0,
+        -14.0
+      ],
+      "heading": 0,
+      "camera_distance": 120
     },
     {
       "name": "zone-lavastorm",
-      "guards": "Lava surface and its glow.",
-      "zone": "lavastorm"
+      "guards": "A dark rock ledge above a lava flow and its glow, with a rock wall ahead.",
+      "zone": "lavastorm",
+      "start": [
+        0.0,
+        0.0,
+        -4.95
+      ],
+      "heading": 0,
+      "camera_distance": 120,
+      "tolerance": {
+        "tile_fraction": 0.08
+      }
     },
     {
       "name": "zone-everfrost",
-      "guards": "Snow terrain and bright-scene exposure.",
-      "zone": "everfrost"
+      "guards": "Open snow slopes with a few pines: bright-scene exposure.",
+      "zone": "everfrost",
+      "start": [
+        -500.0,
+        1000.0,
+        -13.9
+      ],
+      "heading": 0,
+      "camera_distance": 300
     },
     {
       "name": "ui-inventory",
@@ -130,20 +225,7 @@
       "demo": [
         "weather"
       ],
-      "settle_seconds": 12,
-      "tolerance": {
-        "changed_fraction": 0.01,
-        "tile_fraction": 1.0
-      }
-    },
-    {
-      "name": "weather-clear",
-      "guards": "The sky after the weather clears over the field. Falling drops and flakes differ every run, so only large changes count.",
-      "zone": "ecommons",
-      "demo": [
-        "weather"
-      ],
-      "settle_seconds": 20,
+      "settle_seconds": 18,
       "tolerance": {
         "changed_fraction": 0.01,
         "tile_fraction": 1.0

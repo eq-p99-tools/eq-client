@@ -8,6 +8,7 @@
 //! repository. See `docs/visual-checks.md`.
 mod capture;
 mod compare;
+mod review;
 mod scenes;
 
 use anyhow::{Context, Result, bail};
@@ -89,14 +90,15 @@ enum Action {
     },
 }
 
+/// One scene's outcome, as the report and the review page show it.
 #[derive(Serialize)]
-struct SceneReport<'a> {
-    scene: &'a str,
-    guards: &'a str,
-    status: &'static str,
+pub(crate) struct SceneReport<'a> {
+    pub(crate) scene: &'a str,
+    pub(crate) guards: &'a str,
+    pub(crate) status: &'static str,
     #[serde(flatten)]
-    comparison: Option<compare::Comparison>,
-    note: Option<String>,
+    pub(crate) comparison: Option<compare::Comparison>,
+    pub(crate) note: Option<String>,
 }
 
 fn load(path: &Path) -> Result<RgbImage> {
@@ -121,6 +123,12 @@ fn compare_all(
     for scene in scenes.selected(only) {
         let file = format!("{}.png", scene.name);
         let (before, after) = (expected.join(&file), actual.join(&file));
+        for (picture, folder) in [(&before, "baseline"), (&after, "new")] {
+            if picture.is_file() {
+                fs::create_dir_all(out.join(folder))?;
+                fs::copy(picture, out.join(folder).join(&file))?;
+            }
+        }
         let report = if !after.is_file() {
             SceneReport {
                 scene: &scene.name,
@@ -162,7 +170,7 @@ fn compare_all(
         };
         all_passed &= report.status == "pass";
         let numbers = report.comparison.as_ref().map_or_else(
-            || "| | |".to_owned(),
+            || "| |".to_owned(),
             |comparison| {
                 format!(
                     "{:.3}% | {:.1}% | {:+.1}",
@@ -186,6 +194,7 @@ fn compare_all(
         serde_json::to_string_pretty(&reports)?,
     )?;
     fs::write(out.join("summary.md"), &summary)?;
+    fs::write(out.join("review.html"), review::page(&reports))?;
     print!("{summary}");
     Ok(all_passed)
 }

@@ -26,6 +26,11 @@ the new picture dimmed to grey with changed pixels red, masked regions tinted
 blue and failing tiles outlined yellow. A scene with no approved picture is
 reported as `new`.
 
+It also copies the pictures it compared into `baseline/` and `new/` beside
+the report and writes `review.html`, a page with each scene's approved
+picture, new picture and diff side by side and what the scene guards. Comparing
+with an empty folder gives the page for approving a first set.
+
 `--only zone,ui-bank` limits any command to scenes whose names start with one
 of the prefixes. `capture --settings-profile DIR` copies a settings folder
 fresh for every scene; without it every scene starts from an empty one.
