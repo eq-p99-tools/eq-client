@@ -86,11 +86,14 @@ function Measure-Scene([string]$exe, $scene, [int]$index) {
     $info.FileName = $exe
     $info.Arguments = ($arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' '
     $info.UseShellExecute = $false
-    $info.RedirectStandardOutput = $false
-    $info.RedirectStandardError = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
     $info.WorkingDirectory = $Run
     $watch = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($info)
+    # Read both streams as the client writes them, so a full pipe never holds it up.
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
     $peakPrivate = 0L; $peakWorking = 0L; $killed = $false
     $limit = $warmup + $measure + [double]$Config.startup_limit_seconds
     while (-not $process.HasExited) {
@@ -106,6 +109,7 @@ function Measure-Scene([string]$exe, $scene, [int]$index) {
     }
     $process.WaitForExit()
     $watch.Stop()
+    Set-Content -LiteralPath (Join-Path $Run "bench-$name.log") -Value ($stdout.Result + $stderr.Result) -Encoding UTF8
     $result = [ordered]@{ scene = $scene.name; run = $index; ok = $false; exit = $process.ExitCode; killed = $killed }
     if (-not $killed -and $process.ExitCode -eq 0 -and (Test-Path -LiteralPath $json)) {
         $figures = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json
@@ -142,6 +146,19 @@ function Join-Scene($scene, $runs) {
         $values = @($good | ForEach-Object { $_[$field] } | Where-Object { $null -ne $_ })
         $median = Get-Median $values
         if ($null -ne $median) { $joined[$field] = [math]::Round($median, 2) }
+    }
+    # The median hides one bad run: keep the worst one too, and call out a run at under half the
+    # median frame rate as a stall.
+    if ($good.Count) {
+        $joined.worst_run_fps = [math]::Round((@($good | ForEach-Object { [double]$_.fps }) | Measure-Object -Minimum).Minimum, 1)
+        $joined.worst_run_hitches = (@($good | ForEach-Object { [double]$_.hitches }) | Measure-Object -Maximum).Maximum
+        $joined.worst_frame_ms = [math]::Round((@($good | ForEach-Object { [double]$_.max_ms }) | Measure-Object -Maximum).Maximum, 1)
+        foreach ($run in $good) {
+            if ($joined.Contains('fps') -and [double]$run.fps -lt $joined.fps / 2) {
+                Add-Problem ('{0}: run {1} stalled: {2:0} fps against a median of {3:0}, {4} hitches, worst frame {5:0} ms' -f
+                    $scene.name, $run.run, $run.fps, $joined.fps, $run.hitches, $run.max_ms)
+            }
+        }
     }
     $joined
 }
@@ -236,13 +253,13 @@ function Write-Report {
         }
     }
     if ($Results.bench.Count) {
-        $lines.Add(('Bench: {0}, no vsync, median of {1} runs of {2} s; vs last night on mean frame time and memory.' -f $Config.window_size, $Config.repeats, $Config.measure_seconds))
+        $lines.Add(('Bench: {0}, no vsync, median of {1} runs of {2} s (worst run beside it); vs last night on mean frame time and memory.' -f $Config.window_size, $Config.repeats, $Config.measure_seconds))
         $lines.Add('')
-        $lines.Add('| Scene | fps | mean ms | p95 | p99 | worst | hitches | peak MB | start s | budget | vs last night |')
-        $lines.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
+        $lines.Add('| Scene | fps | mean ms | p95 | p99 | worst ms | hitches | worst run | peak MB | start s | budget | vs last night |')
+        $lines.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
         foreach ($scene in $Results.bench) {
             if (-not $scene.Contains('mean_ms')) {
-                $lines.Add(('| {0} | failed | | | | | | | | | |' -f $scene.scene)); continue
+                $lines.Add(('| {0} | failed | | | | | | | | | | |' -f $scene.scene)); continue
             }
             $budget = if ($scene.Contains('budget_new')) { 'set tonight' } elseif ($scene.Contains('over') -and $scene.over.Count) { 'OVER' } else { 'ok' }
             $change = ''
@@ -252,9 +269,10 @@ function Write-Report {
                     $change = '{0} ms, {1} mem' -f (Format-Change $scene.mean_ms (Get-Field $before[0] 'mean_ms')), (Format-Change $scene.peak_private_mb (Get-Field $before[0] 'peak_private_mb'))
                 }
             }
-            $lines.Add(('| {0} | {1:0} | {2:0.00} | {3:0.00} | {4:0.00} | {5:0.0} | {6:0} | {7:0} | {8:0.0} | {9} | {10} |' -f
+            $worst = '{0:0} fps, {1} hitches, {2:0} ms' -f $scene.worst_run_fps, $scene.worst_run_hitches, $scene.worst_frame_ms
+            $lines.Add(('| {0} | {1:0} | {2:0.00} | {3:0.00} | {4:0.00} | {5:0.0} | {6:0} | {7} | {8:0} | {9:0.0} | {10} | {11} |' -f
                 $scene.scene, $scene.fps, $scene.mean_ms, $scene.p95_ms, $scene.p99_ms, $scene.max_ms, $scene.hitches,
-                $scene.peak_private_mb, $scene.startup_s, $budget, $change))
+                $worst, $scene.peak_private_mb, $scene.startup_s, $budget, $change))
         }
         $lines.Add('')
     }
