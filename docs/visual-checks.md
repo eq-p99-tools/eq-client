@@ -29,11 +29,22 @@ reported as `new`.
 `--only zone,ui-bank` limits any command to scenes whose names start with one
 of the prefixes. `capture --settings-profile DIR` copies a settings folder
 fresh for every scene; without it every scene starts from an empty one.
+[`visual-checks/profile`](../visual-checks/profile) turns off the Alarm
+window, which the Titanium program offers at a run's first world entry and
+which would otherwise cover the windows a scene guards:
+
+```console
+cargo run -p eq-visual-check --release --locked -- capture --client target/release/eq-client --eq-dir "/path/to/EverQuest" --settings-profile visual-checks/profile --out run
+```
+
+The client logs each offline start as `Offline start` with its `/loc`
+coordinates, which a scene's `start` can repeat.
 
 ## Noise
 
-Some things move on their own between identical runs: water, sky, flames,
-animation. Capture with `--repeat 3` and compare the repeats with each other
+Some things move on their own between identical runs: flames, lantern
+flicker, rain and snow. A screenshot of character selection keeps the framed
+view and counts down from when the character stands in view, so it repeats. Capture with `--repeat 3` and compare the repeats with each other
 (`--expected run/r1 --actual run/r2`) to see which scenes are noisy. Give a
 noisy region a mask, `[x, y, width, height]` in picture pixels, or loosen
 that scene's tolerance.
