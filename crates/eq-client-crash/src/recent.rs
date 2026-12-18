@@ -50,7 +50,7 @@ impl Lines {
     }
 }
 
-/// A layer that keeps the last [`SPAN`] of what the client logs, in the log
+/// A layer that keeps the last 30 seconds of what the client logs, in the log
 /// file's own format, with thread names.
 pub fn layer<S>() -> impl Layer<S> + Send + Sync + 'static
 where
