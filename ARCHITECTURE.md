@@ -14,6 +14,7 @@
 | `eq-client-script` | The eqscript language, programs, run status, the workbench's document model and the local control protocol | Windows, the skin, the HUD or the scene; carrying out a step |
 | `eq-client-render` | Scene, UI, input, presentation and command intent | Raw packet encoding |
 | `apps/eq-client` | Configuration, network-worker lifetime and event bridge | Duplicated server policy |
+| `apps/eq-visual-check` | Offline screenshot capture and comparison with approved pictures | Any client crate; it only launches the built client |
 
 Keep packet decoding and server policy in `eq-network`. Put engine-independent
 world reduction, validation and gameplay calculations in `eq-client-core`, with

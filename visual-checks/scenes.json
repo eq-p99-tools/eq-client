@@ -1,0 +1,137 @@
+{
+  "defaults": {
+    "window_size": "1600x900",
+    "settle_seconds": 3,
+    "force_qol": [
+      "better_water",
+      "rich_lighting"
+    ],
+    "timeout_seconds": 120,
+    "tolerance": {
+      "channel": 20,
+      "changed_fraction": 0.003,
+      "tile": 16,
+      "tile_fraction": 0.05,
+      "mean_luma": 3
+    }
+  },
+  "scenes": [
+    {
+      "name": "zone-ecommons",
+      "guards": "Terrain, distant fog, sky and the river with Better Water.",
+      "zone": "ecommons"
+    },
+    {
+      "name": "zone-freporte",
+      "guards": "Water surface, docks and harbour objects.",
+      "zone": "freporte"
+    },
+    {
+      "name": "zone-qeynos",
+      "guards": "City walls, doors and placed objects.",
+      "zone": "qeynos"
+    },
+    {
+      "name": "zone-erudnint",
+      "guards": "Indoor lighting in a zone without a sky (the old too-dark bug).",
+      "zone": "erudnint"
+    },
+    {
+      "name": "zone-gfaydark",
+      "guards": "Foliage and the Kelethin platforms.",
+      "zone": "gfaydark"
+    },
+    {
+      "name": "zone-befallen",
+      "guards": "A dark dungeon and its torches.",
+      "zone": "befallen"
+    },
+    {
+      "name": "zone-lavastorm",
+      "guards": "Lava surface and its glow.",
+      "zone": "lavastorm"
+    },
+    {
+      "name": "zone-everfrost",
+      "guards": "Snow terrain and bright-scene exposure.",
+      "zone": "everfrost"
+    },
+    {
+      "name": "ui-inventory",
+      "guards": "Inventory window frame and edges, equipment slots, bags and the cursor item.",
+      "zone": "ecommons",
+      "demo": [
+        "inventory"
+      ]
+    },
+    {
+      "name": "ui-bank",
+      "guards": "Bank window beside the inventory.",
+      "zone": "ecommons",
+      "demo": [
+        "inventory",
+        "bank"
+      ]
+    },
+    {
+      "name": "ui-spellbook",
+      "guards": "Spellbook pages, spell gems and the effects window.",
+      "zone": "ecommons",
+      "demo": [
+        "spellbook"
+      ]
+    },
+    {
+      "name": "ui-trade",
+      "guards": "Loot, merchant and trade windows with their items and coins.",
+      "zone": "ecommons",
+      "demo": [
+        "trade"
+      ]
+    },
+    {
+      "name": "ui-charselect",
+      "guards": "Character selection scene, the two characters and the buttons.",
+      "zone": "ecommons",
+      "demo": [
+        "character_select"
+      ]
+    },
+    {
+      "name": "weather-rain",
+      "guards": "Light rain over the field.",
+      "zone": "ecommons",
+      "demo": [
+        "weather"
+      ],
+      "settle_seconds": 1
+    },
+    {
+      "name": "weather-heavy-rain",
+      "guards": "Heavy rain over the field.",
+      "zone": "ecommons",
+      "demo": [
+        "weather"
+      ],
+      "settle_seconds": 5
+    },
+    {
+      "name": "weather-snow",
+      "guards": "Snow over the field.",
+      "zone": "ecommons",
+      "demo": [
+        "weather"
+      ],
+      "settle_seconds": 9
+    },
+    {
+      "name": "weather-clear",
+      "guards": "The sky after the weather clears over the field.",
+      "zone": "ecommons",
+      "demo": [
+        "weather"
+      ],
+      "settle_seconds": 14
+    }
+  ]
+}
