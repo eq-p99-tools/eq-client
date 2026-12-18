@@ -155,7 +155,8 @@ function Measure-Scene([string]$exe, $scene, [int]$index) {
 
 function Get-Median([double[]]$values) {
     if ($null -eq $values -or $values.Count -eq 0) { return $null }
-    $sorted = $values | Sort-Object
+    # @(): one value comes out of Sort-Object bare, and StrictMode refuses .Count on it.
+    $sorted = @($values | Sort-Object)
     $middle = [math]::Floor($sorted.Count / 2)
     if ($sorted.Count % 2) { [double]$sorted[$middle] } else { ([double]$sorted[$middle - 1] + [double]$sorted[$middle]) / 2 }
 }
