@@ -63,6 +63,8 @@ $Results = [ordered]@{
     steps = @()
     bench = @()
     smoke = $null
+    busy_waited_minutes = 0
+    busy_notes = @()
     problems = @()
 }
 
@@ -98,23 +100,21 @@ try {
         $env:CARGO_INCREMENTAL = $null
         $b = Invoke-Step 'build-release' 'cargo' @($Toolchain, 'build', '--release', '-p', 'eq-client', '--locked') $Slot
         $exe = Join-Path $Target 'release\eq-client.exe'
-        # Another client on the machine skews the figures: wait up to an hour for it to end.
-        $waitUntil = (Get-Date).AddMinutes([double](Get-Field $Config 'busy_wait_minutes' 60))
-        do {
-            $busy = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(eqgame|play-|eq-client)' }
-            if ($busy -and (Get-Date) -lt $waitUntil) { Start-Sleep -Seconds 60 }
-        } while ($busy -and (Get-Date) -lt $waitUntil)
+        # Another client or a build on the machine skews the figures: before each run, wait for it to
+        # end, up to busy_wait_minutes in all.
+        $script:QuietDeadline = (Get-Date).AddMinutes([double](Get-Field $Config 'busy_wait_minutes' 60))
         if (-not $b.ok) {
             Add-Problem 'bench skipped: the release build failed'
-        } elseif ($busy) {
-            Add-Problem ("bench skipped: a game client was still running after the wait ({0})" -f (($busy | ForEach-Object ProcessName | Select-Object -Unique) -join ', '))
         } elseif (-not ((cmd.exe /d /c "`"$exe`" --help 2>&1" | Out-String) -match '--bench')) {
             Add-Problem 'bench skipped: this main has no --bench yet'
         } else {
             foreach ($scene in $Config.scenes) {
                 $runs = @()
                 for ($i = 1; $i -le $Config.repeats; $i++) {
-                    $runs += Measure-Scene $exe $scene $i
+                    $busy = Wait-Quiet
+                    $run = Measure-Scene $exe $scene $i
+                    if ($busy) { $run.busy = $busy }
+                    $runs += $run
                 }
                 $Results.bench += Join-Scene $scene $runs
             }

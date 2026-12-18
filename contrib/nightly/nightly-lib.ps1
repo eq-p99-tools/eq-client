@@ -57,6 +57,25 @@ function Read-TestLog([string]$log) {
     [ordered]@{ passed = $passed; failed = $failed; ignored = $ignored; failures = @($names | Select-Object -Unique) }
 }
 
+# Waits until no other game client or build runs, as long as $QuietDeadline allows; returns what
+# was still running when it gave up (and notes it), or nothing.
+function Wait-Quiet {
+    $pattern = '^(eqgame|play-.*|eq-client|cargo|rustc|link|lld-link|rust-lld)$'
+    $started = Get-Date
+    while ($true) {
+        $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match $pattern } |
+            ForEach-Object ProcessName | Select-Object -Unique)
+        if (-not $busy.Count) { break }
+        if ((Get-Date) -ge $script:QuietDeadline) {
+            $script:Results.busy_notes += ('measured anyway while {0} ran' -f ($busy -join ', '))
+            return ($busy -join ', ')
+        }
+        Start-Sleep -Seconds 30
+    }
+    $waited = ((Get-Date) - $started).TotalMinutes
+    if ($waited -ge 1) { $script:Results.busy_waited_minutes += [math]::Round($waited, 1) }
+}
+
 # One --bench run of one scene: the client's frame-time figures plus the process's peak memory
 # (sampled from outside every half second) and how long it took to get going.
 function Measure-Scene([string]$exe, $scene, [int]$index) {
@@ -150,9 +169,12 @@ function Join-Scene($scene, $runs) {
     # The median hides one bad run: keep the worst one too, and call out a run at under half the
     # median frame rate as a stall.
     if ($good.Count) {
-        $joined.worst_run_fps = [math]::Round((@($good | ForEach-Object { [double]$_.fps }) | Measure-Object -Minimum).Minimum, 1)
-        $joined.worst_run_hitches = (@($good | ForEach-Object { [double]$_.hitches }) | Measure-Object -Maximum).Maximum
-        $joined.worst_frame_ms = [math]::Round((@($good | ForEach-Object { [double]$_.max_ms }) | Measure-Object -Maximum).Maximum, 1)
+        # The worst run is the slowest one; its own hitches and slowest frame go with it.
+        $worst = $good | Sort-Object { [double]$_.fps } | Select-Object -First 1
+        $joined.worst_run_fps = [math]::Round([double]$worst.fps, 1)
+        $joined.worst_run_hitches = $worst.hitches
+        $joined.worst_frame_ms = [math]::Round([double]$worst.max_ms, 1)
+        $joined.busy_runs = @($runs | Where-Object { $_.Contains('busy') }).Count
         foreach ($run in $good) {
             if ($joined.Contains('fps') -and [double]$run.fps -lt $joined.fps / 2) {
                 Add-Problem ('{0}: run {1} stalled: {2:0} fps against a median of {3:0}, {4} hitches, worst frame {5:0} ms' -f
@@ -253,9 +275,11 @@ function Write-Report {
         }
     }
     if ($Results.bench.Count) {
-        $lines.Add(('Bench: {0}, no vsync, median of {1} runs of {2} s (worst run beside it); vs last night on mean frame time and memory.' -f $Config.window_size, $Config.repeats, $Config.measure_seconds))
+        $lines.Add(('Bench: {0}, no vsync; each column is the median of {1} runs of {2} s, and the slowest run is beside it with its own hitches and slowest frame; vs last night on mean frame time and memory.' -f $Config.window_size, $Config.repeats, $Config.measure_seconds))
+        if ($Results.busy_waited_minutes) { $lines.Add(('Waited {0} min in all for other clients or builds to end.' -f $Results.busy_waited_minutes)) }
+        foreach ($note in $Results.busy_notes) { $lines.Add("Note: $note.") }
         $lines.Add('')
-        $lines.Add('| Scene | fps | mean ms | p95 | p99 | worst ms | hitches | worst run | peak MB | start s | budget | vs last night |')
+        $lines.Add('| Scene | fps | mean ms | p95 | p99 | max ms | hitches | slowest run | peak MB | start s | budget | vs last night |')
         $lines.Add('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |')
         foreach ($scene in $Results.bench) {
             if (-not $scene.Contains('mean_ms')) {
