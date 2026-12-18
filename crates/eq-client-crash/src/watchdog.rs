@@ -135,7 +135,10 @@ fn stall_line(kind: Kind) -> &'static str {
 fn stall_report(kind: Kind, quiet: Duration) -> Report {
     let (title, thread) = match kind {
         Kind::NetworkStall => ("Network thread stalled", "the session's thread"),
-        _ => ("Window stopped drawing", "the main thread, named `main`"),
+        _ => (
+            "Window stopped drawing",
+            "the window's frame: the main thread, named `main`, or a frame system it waits on",
+        ),
     };
     Report {
         kind,

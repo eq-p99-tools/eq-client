@@ -304,8 +304,8 @@ struct Arguments {
     window_size: Option<(u32, u32)>,
 
     /// Fail on purpose once the window has drawn for ten seconds, to check
-    /// that crash and hang reports are written: `panic`, `hang` (the window
-    /// stops for 25 seconds) or `abort` (the process ends at once, reported
+    /// that crash and hang reports are written: `panic`, `hang` (a frame is
+    /// held up for 25 seconds) or `abort` (the process ends at once, reported
     /// by the next launch).
     #[arg(long, hide = true, value_enum)]
     crash_test: Option<CrashTest>,

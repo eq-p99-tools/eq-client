@@ -25,7 +25,7 @@ named for the time in UTC and the kind of trouble, such as
 | Kind | When | Notes |
 | --- | --- | --- |
 | `panic` | Any thread panics. | One report per code location per run, at most five a run, so a repeating panic can't fill the disk. |
-| `window-stall` | The window draws no frame for 15 seconds. | The minidump shows where the main thread is stuck. If frames come back, the report says how long the stall lasted. |
+| `window-stall` | The window draws no frame for 15 seconds. | The minidump shows where the frame is stuck: the main thread, or a frame system on a worker thread. A minimized window keeps drawing, so minimizing never counts. If frames come back, the report says how long the stall lasted. |
 | `network-stall` | In a zone, the network thread goes 3 minutes without handling an event. | A zone session reports at least every 30 seconds however quiet the zone is. At the login, server and character screens the thread may wait on the player, so it is not watched there. |
 | `unclean-end` | The next launch finds that a run never ended. | Covers crashes in native code (such as a graphics driver), stack overflows, and a killed process or lost power, none of which run any client code. The report carries the end of that run's log file. A run killed during a stall it already reported adds a line to that stall's report instead. |
 
@@ -39,6 +39,6 @@ reports another that is still running.
 ## Checking that reports work
 
 The hidden switch `--crash-test panic|hang|abort` fails on purpose once the
-window has drawn for ten seconds: a panic on the window's thread, a 25-second
-stop of the window's thread, or an immediate end of the process (reported by
+window has drawn for ten seconds: a panic in a frame system, a frame held up
+for 25 seconds, or an immediate end of the process (reported by
 the next launch).

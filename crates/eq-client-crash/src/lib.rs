@@ -55,9 +55,9 @@ pub const FOLDER: &str = "crash-reports";
 /// command-line switch asks for one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Test {
-    /// Panic on the window's thread once it has drawn for a few seconds.
+    /// Panic in a frame system once the window has drawn for a few seconds.
     Panic,
-    /// Stop the window's thread for longer than [`FRAME_STALL`], once.
+    /// Hold up a frame for longer than [`FRAME_STALL`], once.
     Hang,
     /// End the process at once, as a crash in native code would.
     Abort,
