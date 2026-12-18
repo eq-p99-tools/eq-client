@@ -23,6 +23,15 @@ function Invoke-Git([string]$dir, [string[]]$arguments) {
     $output
 }
 
+# Runs .local\tools\wt.ps1 under PowerShell 7 (this script may run under 5.1); throws with its
+# output when it fails.
+function Invoke-Wt([string[]]$arguments) {
+    $line = (@('pwsh', '-NoProfile', '-NonInteractive', '-File', $Wt) + $arguments | ForEach-Object { ConvertTo-Arg $_ }) -join ' '
+    $output = cmd.exe /d /c "$line 2>&1" | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "wt.ps1 $($arguments -join ' ') failed: $output" }
+    $output
+}
+
 # Runs one command, logging its output (stdout and stderr, as cargo prints them) to <name>.log;
 # returns the step's record, also added to $Results.steps.
 function Invoke-Step([string]$name, [string]$exe, [string[]]$arguments, [string]$dir) {
