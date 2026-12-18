@@ -76,27 +76,22 @@ impl Figures {
         sorted.sort_unstable();
         let total: Duration = sorted.iter().sum();
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
-        // Nearest rank: the smallest time at least this share of frames
-        // take no longer than.
-        let rank = |share: f64| {
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::cast_precision_loss,
-                reason = "a frame count and a share between 0 and 1"
-            )]
-            let index = ((share * sorted.len() as f64).ceil() as usize).clamp(1, sorted.len());
+        // Nearest rank: the smallest time at least this many percent of
+        // frames take no longer than.
+        let rank = |percent: usize| {
+            let index = (percent * sorted.len())
+                .div_ceil(100)
+                .clamp(1, sorted.len());
             ms(sorted[index - 1])
         };
-        #[allow(clippy::cast_precision_loss, reason = "a frame count")]
-        let count = sorted.len() as f64;
+        let count = f64::from(u32::try_from(sorted.len()).unwrap_or(u32::MAX));
         Some(Self {
             frames: sorted.len(),
             seconds: total.as_secs_f64(),
             mean_ms: ms(total) / count,
-            p50_ms: rank(0.50),
-            p95_ms: rank(0.95),
-            p99_ms: rank(0.99),
+            p50_ms: rank(50),
+            p95_ms: rank(95),
+            p99_ms: rank(99),
             max_ms: ms(sorted[sorted.len() - 1]),
             hitches: sorted.iter().filter(|frame| **frame > HITCH).count(),
         })
@@ -111,9 +106,7 @@ impl Figures {
             "frames": self.frames,
             "seconds": self.seconds,
             "fps": if self.seconds > 0.0 {
-                #[allow(clippy::cast_precision_loss, reason = "a frame count")]
-                let frames = self.frames as f64;
-                frames / self.seconds
+                f64::from(u32::try_from(self.frames).unwrap_or(u32::MAX)) / self.seconds
             } else {
                 0.0
             },
@@ -142,14 +135,15 @@ pub(crate) fn install(app: &mut App, config: BenchConfig, window: &mut Window) {
 
 /// Advances the run each frame: waits for the scene, warms up, records
 /// the frame's time, and writes the figures at the end.
-#[allow(clippy::too_many_arguments, reason = "Bevy system parameters")]
 fn step(
     time: Res<Time<Real>>,
     mut bench: ResMut<Bench>,
-    (online, front): (Res<crate::online::OnlineState>, Res<crate::login::FrontEnd>),
-    loading: Option<Res<crate::loading::Loading>>,
-    settings: Res<super::ViewerSettings>,
-    scene: Res<super::SceneInfo>,
+    (online, front, loading): (
+        Res<crate::online::OnlineState>,
+        Res<crate::login::FrontEnd>,
+        Option<Res<crate::loading::Loading>>,
+    ),
+    (settings, scene): (Res<super::ViewerSettings>, Res<super::SceneInfo>),
     cameras: Query<&crate::camera::OrbitCamera>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,

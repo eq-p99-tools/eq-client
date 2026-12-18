@@ -27,4 +27,4 @@ Each run:
   night before. The newest 30 runs are kept.
 
 `nightly.ps1 -SkipTests` runs only the build and the bench; `-SkipBench` only
-the checks. The bench is skipped while a game client is running.
+the checks. The bench waits up to `busy_wait_minutes` (60) for any other game client to end, then skips.

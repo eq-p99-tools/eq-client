@@ -98,11 +98,16 @@ try {
         $env:CARGO_INCREMENTAL = $null
         $b = Invoke-Step 'build-release' 'cargo' @($Toolchain, 'build', '--release', '-p', 'eq-client', '--locked') $Slot
         $exe = Join-Path $Target 'release\eq-client.exe'
-        $busy = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(eqgame|play-|eq-client)' }
+        # Another client on the machine skews the figures: wait up to an hour for it to end.
+        $waitUntil = (Get-Date).AddMinutes([double](Get-Field $Config 'busy_wait_minutes' 60))
+        do {
+            $busy = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(eqgame|play-|eq-client)' }
+            if ($busy -and (Get-Date) -lt $waitUntil) { Start-Sleep -Seconds 60 }
+        } while ($busy -and (Get-Date) -lt $waitUntil)
         if (-not $b.ok) {
             Add-Problem 'bench skipped: the release build failed'
         } elseif ($busy) {
-            Add-Problem ("bench skipped: a game client is running ({0})" -f (($busy | ForEach-Object ProcessName | Select-Object -Unique) -join ', '))
+            Add-Problem ("bench skipped: a game client was still running after the wait ({0})" -f (($busy | ForEach-Object ProcessName | Select-Object -Unique) -join ', '))
         } elseif (-not ((cmd.exe /d /c "`"$exe`" --help 2>&1" | Out-String) -match '--bench')) {
             Add-Problem 'bench skipped: this main has no --bench yet'
         } else {
