@@ -90,15 +90,18 @@
           240,
           140,
           70,
-          130
+          170
         ],
         [
           1095,
           145,
           100,
-          120
+          165
         ]
-      ]
+      ],
+      "tolerance": {
+        "tile_fraction": 0.25
+      }
     },
     {
       "name": "zone-gfaydark",
@@ -122,7 +125,10 @@
         -14.0
       ],
       "heading": 0,
-      "camera_distance": 120
+      "camera_distance": 120,
+      "tolerance": {
+        "tile_fraction": 0.25
+      }
     },
     {
       "name": "zone-lavastorm",
@@ -190,7 +196,10 @@
       "zone": "ecommons",
       "demo": [
         "character_select"
-      ]
+      ],
+      "tolerance": {
+        "tile_fraction": 0.25
+      }
     },
     {
       "name": "weather-rain",

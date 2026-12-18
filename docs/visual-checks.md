@@ -52,7 +52,10 @@ flicker, rain and snow. A screenshot of character selection keeps the framed
 view and counts down from when the character stands in view, so it repeats. Capture with `--repeat 3` and compare the repeats with each other
 (`--expected run/r1 --actual run/r2`) to see which scenes are noisy. Give a
 noisy region a mask, `[x, y, width, height]` in picture pixels, or loosen
-that scene's tolerance.
+that scene's tolerance. Where the character stands close to the camera, its
+idle pose moves its outline by a pixel between runs; those scenes allow a
+quarter of a tile to change, which still catches anything larger than an
+outline.
 
 ## Tolerance
 
