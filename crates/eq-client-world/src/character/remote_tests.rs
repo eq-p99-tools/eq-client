@@ -218,3 +218,96 @@ fn remote_player_uses_authored_backward_walk_before_reversing_forward_walk() {
     assert_eq!(testing::clip(app.world(), root), "L03");
     assert!((app.world().get::<AnimatedCharacter>(root).unwrap().rate - 1.0).abs() < 0.0001);
 }
+
+fn npc_scene(
+    generation: GameDialect,
+    race: u32,
+    root_bone: bool,
+    walk_speed: f32,
+) -> (App, Entity, Instant) {
+    let (mut app, root, _) = scene_with_model(generation, SpawnKind::Npc, false, root_bone);
+    let mut npc = session::pet(5, 0);
+    npc.pet_owner = None;
+    npc.race = race;
+    npc.size = 7.0;
+    npc.appearance.fly_mode = eq_client_core::outfit::FlyMode::Off;
+    npc.walk_speed = walk_speed;
+    npc.run_speed = 1.25;
+    session::spawns(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        vec![npc],
+    );
+    let asset = &app.world().get::<AnimatedCharacter>(root).unwrap().asset;
+    assert!(asset.clip_moves_body("L01") && asset.clip_moves_body("L02"));
+    (app, root, Instant::now())
+}
+
+#[test]
+fn npc_input_only_pace_is_signed_and_strict_without_changing_rate_or_stop_hold() {
+    for root_bone in [false, true] {
+        let (mut app, root, start) = npc_scene(GameDialect::Titanium, 2, root_bone, 0.45);
+        for (millis, forward, expected) in [
+            (0, 0.45, "L01"),
+            (100, -1.25, "L01"),
+            (200, 0.45_f32.next_up(), "L02"),
+            (300, 1.25, "L02"),
+            (400, 0.0, "L01"),
+        ] {
+            update(
+                &mut app,
+                start + Duration::from_millis(millis),
+                [0.0; 3],
+                forward,
+            );
+            assert_eq!(
+                testing::clip(app.world(), root),
+                expected,
+                "forward={forward}, root={root_bone}"
+            );
+            assert!(
+                (app.world().get::<AnimatedCharacter>(root).unwrap().rate - 1.0).abs() < 0.0001
+            );
+        }
+        // The existing NPC motion hold lasts 150 ms.
+        frame(&mut app);
+        assert_eq!(testing::clip(app.world(), root), STANDING_CLIP);
+    }
+}
+
+#[test]
+fn npc_reported_horizontal_motion_keeps_its_pace_even_when_input_disagrees() {
+    let (mut app, root, now) = npc_scene(GameDialect::Titanium, 2, false, 0.45);
+    update(&mut app, now, [0.0, 4.0, 0.0], 1.25);
+    assert_eq!(testing::clip(app.world(), root), "L01");
+    update(
+        &mut app,
+        now + Duration::from_millis(100),
+        [29.0, 0.0, 0.0],
+        0.45,
+    );
+    assert_eq!(testing::clip(app.world(), root), "L02");
+}
+
+#[test]
+fn npc_input_only_pace_leaves_other_generations_mounts_and_special_controllers_alone() {
+    use GameDialect::{EqMac, Rof2, Titanium};
+    for (generation, race, root_bone, walk) in [
+        (EqMac, 2, false, 0.45),
+        (Rof2, 2, false, 0.45),
+        (Titanium, 0, false, 0.45),
+        (Titanium, 216, false, 0.45),
+        (Titanium, 472, true, 0.45),
+        (Titanium, 403, true, 0.45),
+        (Titanium, 405, true, 0.45),
+        (Titanium, 2, false, 0.0),
+        (Titanium, 2, false, f32::NAN),
+    ] {
+        let (mut app, root, now) = npc_scene(generation, race, root_bone, walk);
+        update(&mut app, now, [0.0; 3], 1.25);
+        assert_eq!(
+            testing::clip(app.world(), root),
+            "L01",
+            "{generation:?} race={race} walk={walk}"
+        );
+    }
+}
