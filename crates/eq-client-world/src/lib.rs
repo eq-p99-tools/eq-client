@@ -12,6 +12,7 @@
 pub mod asset_loads;
 pub mod body_model;
 pub mod breath;
+pub mod camera;
 pub mod doors;
 pub mod drawn;
 pub mod gpu_assets;
