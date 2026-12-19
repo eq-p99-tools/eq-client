@@ -616,7 +616,7 @@ fn resize_finished(app: &App, expected: crate::script::Phase) {
             .resource::<ButtonInput<MouseButton>>()
             .pressed(MouseButton::Left)
     );
-    assert!(world.resource::<super::super::Moves>().0.is_empty());
+    assert_eq!(world.resource::<super::super::Moves>().0, []);
 }
 
 #[test]
@@ -769,7 +769,7 @@ fn scripted_resize_requires_owner_capture_and_stops_on_loss_of_focus_or_layout()
                             .query::<&mut Window>()
                             .single_mut(world)
                             .unwrap()
-                            .focused = false
+                            .focused = false;
                     }
                     "layout" => world.get_mut::<Frame>(frame).unwrap().layout_revision += 1,
                     _ => {

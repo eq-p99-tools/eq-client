@@ -173,9 +173,9 @@ impl Aim<'_, '_> {
             (self.handles.get(handle).ok()?.0 == frame).then_some(super::resize::DragPath {
                 frame,
                 handle,
+                edges,
                 from,
                 to,
-                edges,
             })
         })
     }
