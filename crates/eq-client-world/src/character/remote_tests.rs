@@ -311,3 +311,27 @@ fn npc_input_only_pace_leaves_other_generations_mounts_and_special_controllers_a
         );
     }
 }
+
+#[test]
+fn npc_input_only_pace_leaves_flight_and_airborne_clips_alone() {
+    let (mut app, root, now) = npc_scene(GameDialect::Titanium, 2, false, 0.45);
+    let mut flying = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .spawn(5)
+        .unwrap()
+        .state
+        .clone();
+    flying.appearance.fly_mode = eq_client_core::outfit::FlyMode::Flying;
+    session::spawns(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        vec![flying],
+    );
+    update(&mut app, now, [0.0; 3], 1.25);
+    assert_eq!(testing::clip(app.world(), root), "L01");
+
+    let (mut app, root, now) = npc_scene(GameDialect::Titanium, 2, false, 0.45);
+    update(&mut app, now, [0.0, 0.0, 27.0], 1.25);
+    assert_eq!(testing::clip(app.world(), root), "L03");
+}
