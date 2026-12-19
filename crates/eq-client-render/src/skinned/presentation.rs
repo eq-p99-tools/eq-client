@@ -90,7 +90,11 @@ type GaugeContentQueries<'w, 's> = (
     Query<
         'w,
         's,
-        (&'static super::HpFillTint, &'static mut ImageNode),
+        (
+            &'static super::HpFillTint,
+            Has<super::TargetHpFill>,
+            &'static mut ImageNode,
+        ),
         Without<super::LinesFillTint>,
     >,
 );
@@ -112,8 +116,13 @@ pub(crate) fn show(
 ) {
     let now = real.now();
     let world = online.world();
-    for (normal, mut image) in &mut hp_images {
-        image.color = crate::unconscious::hp_tint(world).unwrap_or(normal.0);
+    for (normal, target, mut image) in &mut hp_images {
+        let tint = if target {
+            crate::target::own_hp_tint(world)
+        } else {
+            crate::unconscious::hp_tint(world)
+        };
+        image.color = tint.unwrap_or(normal.0);
     }
     let estimate = labels.0.resource_estimate;
     show_boxes(&mut boxes, world, &combat, &trade);
@@ -273,9 +282,12 @@ fn lines_source(
     kind: u32,
     now: std::time::Instant,
 ) -> f32 {
-    if kind == 1
-        && let Some(gauge) = world.hit_point_gauge()
-    {
+    let gauge = match kind {
+        1 => world.hit_point_gauge(),
+        6 => crate::target::own_hp_gauge(world),
+        _ => None,
+    };
+    if let Some(gauge) = gauge {
         return f32::from(gauge.value()) / 1000.0;
     }
     filled(world, estimate_and_requests, kind, now)
@@ -451,7 +463,7 @@ pub(super) fn fraction(
 
 /// The player's hit points as a fraction: gauge 1's, which no time moves.
 #[allow(clippy::cast_possible_truncation, reason = "a fraction for drawing")]
-fn hit_point_fraction(
+pub(crate) fn hit_point_fraction(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
 ) -> Option<f32> {
@@ -480,7 +492,9 @@ pub(super) fn fraction_at(
                 .filter(|&value| value <= 330)?;
             Some(f32::from(scaled) / 330.0)
         }),
-        6 => target_health(world).map(|percent| f32::from(percent) / 100.0),
+        6 => crate::target::own_hp_gauge(world)
+            .and_then(|_| hit_point_fraction(world, estimate))
+            .or_else(|| target_health(world).map(|percent| f32::from(percent) / 100.0)),
         // Native casting gauges count down, including those embedded in the
         // target window. Visual expiry leaves the server-owned hold intact.
         7 => Some(
