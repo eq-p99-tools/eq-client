@@ -166,7 +166,10 @@ function Test-LocalHost([string]$text) {
 
 # status.json of a --script-control folder, or $null while it is missing or being replaced.
 function Read-ControlStatus([string]$control) {
-    try { Get-Content -LiteralPath (Join-Path $control 'status.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+    $file = Join-Path $control 'status.json'
+    # Test-Path first: a caught error still lands in the run's transcript.
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try { Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
 }
 
 # Logs in to the configured local EQEmu test server with the release client, in the background and
@@ -274,9 +277,8 @@ function Invoke-SmokeLogin([string]$exe, $smoke) {
         $process.WaitForExit()
         if ($null -eq $result.exit) { try { $result.exit = $process.ExitCode } catch { } }
         $result.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+        # The client's output; its eq-client.log in the settings folder holds the same lines.
         Set-Content -LiteralPath (Join-Path $RunDir 'smoke.log') -Value ($stdout.Result + $stderr.Result) -Encoding UTF8
-        $clientLog = Join-Path $settings 'eq-client.log'
-        if (Test-Path -LiteralPath $clientLog) { Copy-Item -LiteralPath $clientLog -Destination (Join-Path $RunDir 'smoke-client.log') -Force }
         Remove-Item -LiteralPath $settings -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
