@@ -577,7 +577,6 @@ fn resize_script(scale: f32, source: &str) -> (App, Entity) {
     ));
     let program = script::Program::parse(source, std::path::Path::new(".")).unwrap();
     app.init_resource::<Moves>()
-        .add_systems(PostUpdate, super::super::scripted_moves)
         .init_resource::<script::RunStatus>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .add_message::<bevy::window::WindowFocused>()
