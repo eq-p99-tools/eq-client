@@ -7,6 +7,7 @@
 //! and this crate depends on none of them.
 pub mod config;
 pub mod generations;
+pub mod profile_files;
 pub mod real_clock;
 pub mod stages;
 
