@@ -2041,6 +2041,7 @@ fn run_drop_answer(
         shown.is_open(WindowId::Confirmation)
     };
     let mut asked = false;
+    let mut checked_piece = false;
     let mut pressed = None;
     let mut clicked = None;
     for ms in (0..=1_500).step_by(10) {
@@ -2054,7 +2055,7 @@ fn run_drop_answer(
         // Skip idle frames inside the long wait. Both clocks pass the real drop deadline.
         let at = if ms >= 600 { ms + skip } else { ms };
         app.insert_resource(TestNow(startup + Duration::from_millis(at)));
-        frame_at(app, at);
+        checked_piece |= drop_answer_frame(app, at, prompt);
         let after = app.world().resource::<Asked>().question();
         if ms == 600 && expired {
             assert_eq!((before, after), (Some(prompt), None));
@@ -2094,11 +2095,66 @@ fn run_drop_answer(
             assert_eq!((pressed, clicked), (None, None));
         }
     }
-    let open = expected == DropAnswer::WrongName;
+    assert_eq!(checked_piece, expected == DropAnswer::WrongName);
+    assert!(!app.world().contains_resource::<Script>());
     let owner = app.world().resource::<Asked>();
-    assert_eq!(owner.question(), open.then_some(prompt));
+    assert!(owner.question().is_none());
     assert!(!owner.has_pending_answer());
-    assert_eq!(showing(app), open);
+    assert!(!showing(app));
+}
+
+/// On the XML-name attempt, check the actual lookup immediately before the driver
+/// runs and the ordinary focus cleanup in the same frame.
+fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -> bool {
+    use crate::{
+        confirm::Asked,
+        keys::Keys,
+        windows::{Shown, WindowId},
+    };
+    use bevy::ecs::system::SystemState;
+
+    let piece = ClickTarget::Button("confirmation", "CD_No_Button");
+    let attempting = app.world().get_resource::<Script>().is_some_and(|script| {
+        matches!(script.current.as_ref(), Some((Step::Click(target), _)) if *target == piece)
+    });
+    if !attempting {
+        frame_at(app, at);
+        return false;
+    }
+
+    assert_eq!(app.world().resource::<Asked>().question(), Some(prompt));
+    assert!(
+        app.world()
+            .resource::<Shown>()
+            .is_open(WindowId::Confirmation)
+    );
+    let mut state =
+        SystemState::<(Buttons, Layout, Keys, Query<&Window, With<PrimaryWindow>>)>::new(
+            app.world_mut(),
+        );
+    let (buttons, layout, keys, windows) = state.get_mut(app.world_mut()).unwrap();
+    assert!(!windows.single().unwrap().focused);
+    assert!(keys.window_focused());
+    let no = find(ClickTarget::Answer(false), &buttons, &layout).unwrap();
+    let named = ClickTarget::Button("confirmation", "No_Button");
+    assert_eq!(find(named, &buttons, &layout), Some(no));
+    assert_eq!(find(piece, &buttons, &layout), None);
+
+    frame_at(app, at);
+    // The failed background script relinquishes input before the ground-drop
+    // owner runs. The unfocused window then loses the unanswered question.
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    assert!(!script.unattended());
+    let (_, _, keys, _) = state.get_mut(app.world_mut()).unwrap();
+    assert!(!keys.window_focused());
+    assert!(app.world().resource::<Asked>().question().is_none());
+    assert!(
+        !app.world()
+            .resource::<Shown>()
+            .is_open(WindowId::Confirmation)
+    );
+    true
 }
 
 /// A duel question shown, its Yes laid out as the skin draws it (with
