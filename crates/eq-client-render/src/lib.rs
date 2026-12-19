@@ -14,13 +14,13 @@ mod gpu_assets;
 #[cfg(test)]
 mod object_material_tests;
 mod scene_collision;
-mod spell_provider;
 mod static_batch;
 mod systems;
 
 use camera::{
     OrbitCamera, behind, camera_relative_direction, orbit_camera, spawn_camera, start_behind,
 };
+pub use eq_client_state::SightProvider;
 use gpu_assets::{create_material, create_render_primitives, create_texture_images};
 use motion::PlayerBody;
 pub use scene_collision::{
@@ -28,7 +28,6 @@ pub use scene_collision::{
     zone_collision,
 };
 use scene_collision::{TerrainSurface, collision_triangles, collision_world, object_transform};
-pub use spell_provider::SightProvider;
 pub(crate) use systems::{Slot, Stage};
 use systems::{features, init_presentation, install_overlays, scene, schedule};
 

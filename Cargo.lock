@@ -2793,6 +2793,7 @@ dependencies = [
  "eq-client-assets",
  "eq-client-core",
  "eq-client-script",
+ "eq-network-game",
  "tempfile",
 ]
 

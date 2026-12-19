@@ -7,12 +7,19 @@
 //! and this crate depends on none of them.
 pub mod config;
 pub mod generations;
+pub mod messages;
 pub mod profile_files;
 pub mod real_clock;
+pub mod said;
+pub mod spell_names;
+pub(crate) mod spell_provider;
 pub mod stages;
 
 pub use config::{
     BenchConfig, InputMode, ProjectionStyle, ValidationAction, ViewerConfig, ViewerSettings,
 };
+pub use messages::Messages;
 pub use real_clock::RealClock;
+pub use said::Said;
+pub use spell_provider::SightProvider;
 pub use stages::{Slot, Stage};
