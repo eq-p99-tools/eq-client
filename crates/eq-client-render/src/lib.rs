@@ -14,7 +14,7 @@ pub(crate) use eq_client_world::gpu_assets;
 #[cfg(test)]
 mod object_material_tests;
 mod scene_collision;
-mod static_batch;
+pub(crate) use eq_client_world::static_batch;
 mod systems;
 
 use camera::{
@@ -90,7 +90,7 @@ pub mod find_path;
 mod frame_limit;
 pub(crate) use eq_client_state::generations;
 mod give;
-mod ground;
+pub(crate) use eq_client_world::ground;
 mod group;
 mod guild;
 mod hud;
@@ -194,7 +194,7 @@ mod window_title;
 mod windows;
 mod zone;
 mod zone_audio;
-mod zone_light;
+pub(crate) use eq_client_world::zone_light;
 pub(crate) use eq_client_world::zone_navmesh;
 
 use bevy::asset::RenderAssetUsages;
