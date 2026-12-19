@@ -257,22 +257,30 @@ function Invoke-SmokeLogin([string]$exe, $smoke, [int]$attempt = 1) {
         $temp = Join-Path $control 'request.tmp'
         Set-Content -LiteralPath $temp -Value ($request | ConvertTo-Json -Compress) -Encoding ASCII
         Move-Item -LiteralPath $temp -Destination (Join-Path $control 'request.json') -Force
+        # The script's steps before quit(): report, wait, camp, wait, report. The camp is done once the
+        # last report has run; quit() then closes the client mid-run, so the run's phase says nothing.
+        $campSteps = 5
         $campLimit = $watch.Elapsed.TotalSeconds + 120
-        $phase = $null
-        while (-not $process.HasExited -and $watch.Elapsed.TotalSeconds -lt $campLimit) {
+        $done = 0
+        do {
             $status = Read-ControlStatus $control
             $run = Get-Field $status 'run'
-            if ($run -and (Get-Field $run 'origin') -ne 'other') { $phase = Get-Field $run 'phase' }
+            if ($run -and (Get-Field $run 'id') -and (Get-Field $run 'origin') -ne 'other') {
+                $steps = [int](Get-Field $run 'completed_steps' 0)
+                if ($steps -gt $done) { $done = $steps }
+            }
+            if ($process.HasExited) { break }
             Start-Sleep -Milliseconds 500
-        }
+        } while ($watch.Elapsed.TotalSeconds -lt $campLimit)
+        $result.camp = if ($done -ge $campSteps) { 'done' } else { "stopped after $done of $campSteps steps" }
         if (-not $process.HasExited) {
             $process.Kill(); $result.killed = $true
             $result.message = 'the client did not close within 2 minutes of the camp script'
             return $result
         }
-        $result.camp = $phase
         $result.exit = $process.ExitCode
         if ($process.ExitCode -ne 0) { $result.message = "the client exited $($process.ExitCode) after the camp script"; return $result }
+        if ($done -lt $campSteps) { $result.message = "the client closed before the camp-out finished ($($result.camp))"; return $result }
         $result.ok = $true
         $result
     } finally {
@@ -380,7 +388,10 @@ function Test-Budgets {
 function Get-PreviousResults {
     $runs = Join-Path $Here 'runs'
     $previous = Get-ChildItem -LiteralPath $runs -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -lt $Results.date -and (Test-Path -LiteralPath (Join-Path $_.FullName 'results.json')) } |
+        # Only a night's own folder (yyyy-MM-dd): a renamed one such as 2026-12-19-failed sorts after
+        # that night's real run and would be taken for it.
+        Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' -and $_.Name -lt $Results.date -and
+            (Test-Path -LiteralPath (Join-Path $_.FullName 'results.json')) } |
         Sort-Object Name -Descending | Select-Object -First 1
     if ($previous) { Get-Content -LiteralPath (Join-Path $previous.FullName 'results.json') -Raw | ConvertFrom-Json }
 }
