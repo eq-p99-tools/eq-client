@@ -97,7 +97,7 @@ mod hud;
 mod interact;
 mod inventory;
 mod invisibility;
-mod item_models;
+pub(crate) use eq_client_world::item_models;
 mod items;
 mod key_commands;
 mod key_lines;
@@ -141,7 +141,7 @@ mod preview;
 #[cfg(test)]
 mod probes;
 mod profile_files;
-mod projectiles;
+pub(crate) use eq_client_world::projectiles;
 mod raid;
 mod reading;
 mod report_windows;
