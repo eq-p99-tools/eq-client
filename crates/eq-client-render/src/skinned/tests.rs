@@ -1249,6 +1249,73 @@ fn only_the_scripts_close_button_mentions_a_running_script() {
     assert_eq!(seen, 5);
 }
 
+#[test]
+fn a_resized_title_stays_centered_and_clear_of_both_buttons() {
+    use bevy::ecs::system::RunSystemOnce;
+    use eq_client_assets::sidl::{TitleBar, WindowTemplate};
+    let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some("synthetic-title".into());
+    crate::sheets::testing::sheet(&mut app, "title.tga", image::RgbaImage::new(16, 16));
+    let world = app.world_mut();
+    world
+        .run_system_once(|mut commands: Commands, mut art: crate::sheets::Art| {
+            let face = Piece {
+                texture: "title.tga".into(),
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            };
+            let template = WindowTemplate {
+                title: [None, Some(face.clone()), None],
+                close_box: Some(ButtonLook {
+                    normal: Some(face.clone()),
+                    ..default()
+                }),
+                minimize_box: Some(ButtonLook {
+                    normal: Some(face),
+                    ..default()
+                }),
+                ..default()
+            };
+            let bar = TitleBar {
+                close_box: true,
+                minimize_box: true,
+            };
+            let mut screen = options_fixture();
+            screen.title = Some("A long title between the controls".into());
+            let mut inside = screen.area;
+            commands.spawn(Node::default()).with_children(|window| {
+                title(
+                    window,
+                    &mut art,
+                    (&screen, &template, bar),
+                    &mut inside,
+                    WindowId::AdvancedDisplay,
+                );
+            });
+        })
+        .unwrap();
+    let parent = world
+        .query_filtered::<&ChildOf, With<Text>>()
+        .single(world)
+        .unwrap()
+        .parent();
+    let label = world.get::<Node>(parent).unwrap();
+    assert_eq!(label.justify_content, JustifyContent::Center);
+    assert_eq!(label.overflow, Overflow::clip());
+    assert_eq!((label.left, label.width), (px(24), px(172)));
+    let wider = world
+        .get::<reflow::Geometry>(parent)
+        .unwrap()
+        .0
+        .within(320.0, 140.0);
+    assert_eq!((wider.x, wider.width), (24.0, 272.0));
+}
+
 /// A quantity window with its slider and number box.
 fn quantity_fixture() -> Screen {
     use eq_client_assets::sidl::{Element, Slider, SliderLook, TextBox};
