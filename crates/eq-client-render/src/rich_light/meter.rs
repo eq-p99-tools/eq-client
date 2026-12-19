@@ -40,8 +40,9 @@ fn spawn_meter(mut commands: Commands) {
             ..default()
         },
         BackgroundColor(theme::SCRIM),
-        // Remains visible over login/selection covers and UI veiling.
-        GlobalZIndex(i32::MAX),
+        // The HUD camera already draws over the world. Stay behind even
+        // windows with the default UI order, above the viewport borders.
+        GlobalZIndex(-1),
         Pickable::IGNORE,
         bevy::ui::FocusPolicy::Pass,
         theme::text("", theme::Size::Small, theme::INK_BRIGHT),
