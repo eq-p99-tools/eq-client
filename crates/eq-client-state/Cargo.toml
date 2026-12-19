@@ -13,6 +13,9 @@ eq-client-assets.workspace = true
 eq-client-core.workspace = true
 eq-client-script.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+tempfile = { version = "3.27.0", default-features = false }
+
 [features]
 # Lets a test's world set the time systems read (`real_clock::TestNow`).
 testing = []

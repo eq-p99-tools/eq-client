@@ -2768,7 +2768,6 @@ dependencies = [
  "rodio",
  "rustysynth",
  "serde_json",
- "tempfile",
  "texpresso",
  "url",
  "webbrowser",
@@ -2794,6 +2793,7 @@ dependencies = [
  "eq-client-assets",
  "eq-client-core",
  "eq-client-script",
+ "tempfile",
 ]
 
 [[package]]
