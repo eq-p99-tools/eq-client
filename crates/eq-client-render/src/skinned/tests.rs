@@ -3502,6 +3502,10 @@ struct TargetHpGauge {
 fn target_hp_gauge() -> TargetHpGauge {
     use bevy::ecs::system::RunSystemOnce;
     let mut app = crate::testing::app();
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .eq_directory = Some("synthetic-gauge".into());
     let mut online = OnlineState::new(true);
     testing::admit(&mut online, 1, testing::player(7));
     let (tx, sent) = std::sync::mpsc::sync_channel(2);
