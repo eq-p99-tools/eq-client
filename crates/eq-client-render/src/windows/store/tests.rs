@@ -366,8 +366,16 @@ fn a_height_only_resize_preserves_the_narrow_authored_width_on_restore() {
         scope: 71,
         dimensions: Vec2::new(145.0, 300.0),
     });
-    let layouts = BTreeMap::from([(WindowId::Effects, value)]);
+    let mut chat = saved(px(30), false);
+    chat.size = Some(Size {
+        scope: 71,
+        dimensions: Vec2::new(350.0, 200.0),
+    });
+    let mut layouts = BTreeMap::from([(WindowId::Chat, chat)]);
+    assert!(!decode(&encode(&layouts)).contains_key(&WindowId::Effects));
+    layouts.insert(WindowId::Effects, value);
     let saved = decode(&encode(&layouts));
+    assert_eq!(saved[&WindowId::Chat].size, layouts[&WindowId::Chat].size);
     let mut frame = Frame::default();
     frame.sizing(Some(71), Vec2::new(145.0, 395.0));
     frame.size = saved[&WindowId::Effects].size;
