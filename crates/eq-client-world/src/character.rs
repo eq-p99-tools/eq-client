@@ -994,7 +994,7 @@ pub fn animate(
             character.clip,
             &character.asset,
             (world, id, own, controls.as_deref()),
-            remote_motion.as_ref().map(remote::Motion::runs),
+            water,
         );
         let selected = match reported {
             Some(Reported::Airborne(clip)) => in_the_air(selected, clip, |clip| {
@@ -1735,19 +1735,22 @@ fn paced(
         bool,
         Option<&eq_client_movement::Controls>,
     ),
-    remote_runs: Option<bool>,
+    water: Water,
 ) -> (&'static str, bool) {
-    use eq_client_core::movement::{record_speed, runs};
+    use eq_client_core::{
+        SpawnKind,
+        movement::{record_speed, runs},
+    };
     let (speed, walk_speed, run_speed) = pace(world, id, own, controls);
     // The player moves at the pace it chose: its run, or its walk while
     // the walk toggle is on.
     let runs = if own {
         !controls.is_some_and(|controls| controls.choices.walking)
-    } else if let Some(running) = remote_runs {
-        running
-    } else if selected.0 == "L01" && speed == 0.0 {
-        // An NPC can be carried by forward input alone between reports.
-        id.is_some_and(|id| remote::npc_runs_from_input(world, id))
+    } else if eq_client_state::generations::dialect(world.generation()).remote_motion_read
+        && let Some(spawn) = id.and_then(|id| world.spawn(id))
+        && matches!(spawn.state.kind, SpawnKind::Player | SpawnKind::Npc)
+    {
+        remote::runs(&spawn.state, asset.has_root_bone(), water)
     } else {
         runs(speed, walk_speed)
     };
