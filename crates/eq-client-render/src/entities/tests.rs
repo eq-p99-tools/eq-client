@@ -684,6 +684,16 @@ fn another_players_jump_is_drawn_up_and_down_between_its_reports() {
 
 #[test]
 fn a_chasing_npc_runs_on_carried_input_when_the_report_has_no_horizontal_speed() {
+    check_chase(2, [0.0; 3]);
+}
+
+#[test]
+fn a_chasing_npc_runs_with_tiny_horizontal_deltas_and_on_the_old_controller_for_race_403() {
+    check_chase(2, [0.01, 0.0, 0.0]);
+    check_chase(403, [0.0; 3]);
+}
+
+fn check_chase(race: u32, velocity: [f32; 3]) {
     use bevy::ecs::system::RunSystemOnce;
     use eq_client_assets::ui::InstalledClient;
     use eq_client_core::{GameDialect, WorldEvent, WorldPosition, outfit::FlyMode};
@@ -694,7 +704,7 @@ fn a_chasing_npc_runs_on_carried_input_when_the_report_has_no_horizontal_speed()
     testing::admit(&mut online, 1, testing::player(7));
     let mut npc = testing::pet(5, 0);
     npc.pet_owner = None;
-    npc.race = 2;
+    npc.race = race;
     npc.gender = 0;
     npc.size = 7.0;
     npc.appearance.fly_mode = FlyMode::Off;
@@ -710,7 +720,7 @@ fn a_chasing_npc_runs_on_carried_input_when_the_report_has_no_horizontal_speed()
                 heading: 128.0,
                 ..default()
             },
-            velocity: [0.0; 3],
+            velocity,
             forward: 1.25,
             turn: 0.0,
         }],
@@ -753,7 +763,10 @@ fn a_chasing_npc_runs_on_carried_input_when_the_report_has_no_horizontal_speed()
             .unwrap();
         assert!((28.0..30.0).contains(&carried[0].hypot(carried[1])));
         let spawn = world.resource::<OnlineState>().world().spawn(5).unwrap();
-        assert!(spawn.state.velocity.iter().all(|value| *value == 0.0));
+        assert_eq!(
+            spawn.state.velocity.map(f32::to_bits),
+            velocity.map(f32::to_bits)
+        );
         assert!((spawn.state.forward - 1.25).abs() < f32::EPSILON);
         positions.push(world.get::<Transform>(root).unwrap().translation);
         assert_eq!(character::testing::clip(&world, root), "L02");
