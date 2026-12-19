@@ -577,6 +577,7 @@ fn resize_script(scale: f32, source: &str) -> (App, Entity) {
     ));
     let program = script::Program::parse(source, std::path::Path::new(".")).unwrap();
     app.init_resource::<Moves>()
+        .add_systems(PostUpdate, super::super::scripted_moves)
         .init_resource::<script::RunStatus>()
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .add_message::<bevy::window::WindowFocused>()
@@ -782,4 +783,99 @@ fn scripted_resize_requires_owner_capture_and_stops_on_loss_of_focus_or_layout()
         resize_finished(&app, crate::script::Phase::Failed);
         assert_eq!(app.world().get::<Node>(frame).unwrap().width, px(400));
     }
+}
+
+#[test]
+fn scripted_drag_requires_a_held_move_and_release_to_place_the_window() {
+    for scale in [0.75, 1.0, 1.5, 2.25] {
+        let (mut app, frame) = resize_script(scale, r#"drag("chat", 280, 160)"#);
+        let mut held = 0;
+        let mut releases = 0;
+        for ms in (0..=960).step_by(16) {
+            resize_tick(&mut app, ms);
+            let world = app.world();
+            let mouse = world.resource::<ButtonInput<MouseButton>>();
+            if mouse.pressed(MouseButton::Left) {
+                let active = world.resource::<DragState>().active.as_ref().unwrap();
+                assert_eq!((active.frame, active.edges), (frame, None));
+                held += 1;
+            }
+            releases += usize::from(mouse.just_released(MouseButton::Left));
+        }
+        resize_finished(&app, crate::script::Phase::Completed);
+        assert!(held > 1);
+        assert_eq!(releases, 1);
+        let node = app.world().get::<Node>(frame).unwrap();
+        assert_eq!(
+            (node.left, node.top, node.width, node.height),
+            (px(280), px(160), px(400), px(250))
+        );
+        assert!(app.world().get::<Frame>(frame).unwrap().placed);
+    }
+}
+
+#[test]
+fn scripted_drag_cannot_place_an_unreachable_window_now_or_after_unlock() {
+    for case in ["locked", "absent", "covered", "no handle", "hidden"] {
+        let (mut app, frame) = resize_script(1.0, r#"drag("chat", 280, 160)"#);
+        let world = app.world_mut();
+        match case {
+            "locked" => {
+                world.entity_mut(frame).insert(PositionLocked);
+            }
+            "absent" => {
+                world.entity_mut(frame).remove::<super::super::WindowId>();
+            }
+            "no handle" => {
+                world.entity_mut(frame).remove::<DragHandle>();
+            }
+            "hidden" => {
+                world.entity_mut(frame).insert(InheritedVisibility::HIDDEN);
+            }
+            _ => {
+                world.spawn((
+                    Button,
+                    InheritedVisibility::VISIBLE,
+                    ComputedNode {
+                        size: Vec2::new(400.0, 250.0),
+                        ..default()
+                    },
+                    UiGlobalTransform::from_translation(Vec2::new(300.0, 205.0)),
+                    bevy::ui::ComputedStackIndex(2),
+                ));
+            }
+        }
+        for ms in (0..=960).step_by(16) {
+            resize_tick(&mut app, ms);
+            assert!(
+                app.world().resource::<DragState>().active.is_none(),
+                "{case}"
+            );
+        }
+        app.world_mut()
+            .entity_mut(frame)
+            .remove::<PositionLocked>()
+            .insert(super::super::WindowId::Chat);
+        resize_tick(&mut app, 1000);
+        let node = app.world().get::<Node>(frame).unwrap();
+        assert_eq!((node.left, node.top), (px(100), px(80)), "{case}");
+        resize_finished(&app, crate::script::Phase::Failed);
+    }
+}
+
+#[test]
+fn scripted_drag_loses_capture_when_the_window_is_locked() {
+    let (mut app, frame) = resize_script(1.0, r#"drag("chat", 280, 160)"#);
+    let mut locked = false;
+    for ms in (0..=960).step_by(16) {
+        resize_tick(&mut app, ms);
+        if !locked && app.world().resource::<DragState>().active.is_some() {
+            app.world_mut().entity_mut(frame).insert(PositionLocked);
+            locked = true;
+        }
+    }
+    assert!(locked);
+    resize_finished(&app, crate::script::Phase::Failed);
+    let node = app.world().get::<Node>(frame).unwrap();
+    assert_eq!((node.left, node.top), (px(100), px(80)));
 }
