@@ -1415,7 +1415,7 @@ fn shortest_named(online: &OnlineState, query: &str) -> Option<u16> {
 
 /// Own reserve presentation is valid only for a current available self-target.
 /// This uses the existing signed own count, not an actor cache or life-state guess.
-pub(super) fn own_hp_gauge(
+fn own_hp_gauge(
     world: &eq_client_core::world::ClientWorld,
 ) -> Option<eq_client_core::world::HpGauge> {
     if world.target_stale()
@@ -1430,7 +1430,7 @@ pub(super) fn own_hp_gauge(
 }
 
 /// Restore ordinary target color whenever the own reserve is inapplicable.
-pub(super) fn own_hp_tint(world: &eq_client_core::world::ClientWorld) -> Option<Color> {
+fn own_hp_tint(world: &eq_client_core::world::ClientWorld) -> Option<Color> {
     own_hp_gauge(world)?;
     crate::unconscious::hp_tint(world)
 }
@@ -1547,6 +1547,13 @@ fn joined(parts: &[&str]) -> String {
 pub(crate) struct Skin;
 
 impl crate::skinned::SkinWindow for Skin {
+    fn own_hp_gauge(
+        &self,
+        world: &eq_client_core::world::ClientWorld,
+    ) -> Option<eq_client_core::world::HpGauge> {
+        own_hp_gauge(world)
+    }
+
     fn centers(&self, kind: Option<u32>) -> bool {
         kind == Some(28)
     }

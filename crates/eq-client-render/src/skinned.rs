@@ -29,10 +29,7 @@ mod presentation;
 pub(crate) use presentation::{hit_point_fraction, target_name};
 /// The skin's normal HP fill tint, restored after a negative-HP branch.
 #[derive(Component)]
-pub(crate) struct HpFillTint(Color);
-/// A target gauge shares own reserve color only while it targets the player.
-#[derive(Component)]
-pub(crate) struct TargetHpFill;
+pub(crate) struct HpFillTint(u32, Color);
 pub(crate) use presentation::show;
 #[cfg(test)]
 use presentation::{fraction, gauge_text, raid_text, shown_now};
@@ -2433,11 +2430,8 @@ fn gauge_fill(
             if let Shows::LinesFill(kind) = shows {
                 image.insert(LinesFillTint(kind, tint.map_or(Color::WHITE, rgb)));
             }
-            if shows == Shows::Fill(1) || shows == Shows::Fill(6) {
-                image.insert(HpFillTint(tint.map_or(Color::WHITE, rgb)));
-                if shows == Shows::Fill(6) {
-                    image.insert(TargetHpFill);
-                }
+            if let Shows::Fill(kind @ (1 | 6)) = shows {
+                image.insert(HpFillTint(kind, tint.map_or(Color::WHITE, rgb)));
             }
             if shows == Shows::Fill(8) && gauge.area.width > 0.0 && gauge.area.height > 0.0 {
                 image.insert(crate::breath::NativeGauge);

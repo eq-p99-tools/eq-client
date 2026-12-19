@@ -168,7 +168,7 @@ fn skinned_hp_fill_uses_the_signed_purple_scale_and_restores_the_skin_tint() {
     let normal = Color::srgb_u8(20, 40, 60);
     let image = app
         .world_mut()
-        .spawn((HpFillTint(normal), ImageNode::default()))
+        .spawn((HpFillTint(1, normal), ImageNode::default()))
         .id();
     let fill = app
         .world_mut()
@@ -240,7 +240,7 @@ fn skinned_titanium_hp_labels_are_independent_of_the_negative_reserve_fill() {
     let normal = Color::srgb_u8(20, 40, 60);
     let image = app
         .world_mut()
-        .spawn((HpFillTint(normal), ImageNode::default()))
+        .spawn((HpFillTint(1, normal), ImageNode::default()))
         .id();
     for (current, width, percentage) in [
         (-1, 67.0, "0"),

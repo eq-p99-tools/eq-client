@@ -90,11 +90,7 @@ type GaugeContentQueries<'w, 's> = (
     Query<
         'w,
         's,
-        (
-            &'static super::HpFillTint,
-            Has<super::TargetHpFill>,
-            &'static mut ImageNode,
-        ),
+        (&'static super::HpFillTint, &'static mut ImageNode),
         Without<super::LinesFillTint>,
     >,
 );
@@ -116,13 +112,10 @@ pub(crate) fn show(
 ) {
     let now = real.now();
     let world = online.world();
-    for (normal, target, mut image) in &mut hp_images {
-        let tint = if target {
-            crate::target::own_hp_tint(world)
-        } else {
-            crate::unconscious::hp_tint(world)
-        };
-        image.color = tint.unwrap_or(normal.0);
+    for (tint, mut image) in &mut hp_images {
+        image.color = own_hp_gauge(world, tint.0)
+            .and_then(|_| crate::unconscious::hp_tint(world))
+            .unwrap_or(tint.1);
     }
     let estimate = labels.0.resource_estimate;
     show_boxes(&mut boxes, world, &combat, &trade);
@@ -274,6 +267,16 @@ fn fill_gauges(
     }
 }
 
+fn own_hp_gauge(
+    world: &eq_client_core::world::ClientWorld,
+    kind: u32,
+) -> Option<eq_client_core::world::HpGauge> {
+    if kind == 1 {
+        return world.hit_point_gauge();
+    }
+    crate::windows::WindowId::hp_gauge_owner(kind)?.own_hp_gauge(world)
+}
+
 /// Lines use the signed gauge input; HP's purple reserve transformation is
 /// already applied to the ordinary fill and must not hide the negative sign.
 fn lines_source(
@@ -282,12 +285,7 @@ fn lines_source(
     kind: u32,
     now: std::time::Instant,
 ) -> f32 {
-    let gauge = match kind {
-        1 => world.hit_point_gauge(),
-        6 => crate::target::own_hp_gauge(world),
-        _ => None,
-    };
-    if let Some(gauge) = gauge {
+    if let Some(gauge) = own_hp_gauge(world, kind) {
         return f32::from(gauge.value()) / 1000.0;
     }
     filled(world, estimate_and_requests, kind, now)
@@ -492,7 +490,7 @@ pub(super) fn fraction_at(
                 .filter(|&value| value <= 330)?;
             Some(f32::from(scaled) / 330.0)
         }),
-        6 => crate::target::own_hp_gauge(world)
+        6 => own_hp_gauge(world, kind)
             .and_then(|_| hit_point_fraction(world, estimate))
             .or_else(|| target_health(world).map(|percent| f32::from(percent) / 100.0)),
         // Native casting gauges count down, including those embedded in the
