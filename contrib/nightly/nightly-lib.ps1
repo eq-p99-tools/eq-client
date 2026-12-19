@@ -176,9 +176,10 @@ function Read-ControlStatus([string]$control) {
 # with its own settings folder, waits for the world, then has the client camp out and close by a
 # --script-control script. Never prints or logs the account file's values: they go only into the
 # client's own environment.
-function Invoke-SmokeLogin([string]$exe, $smoke) {
+function Invoke-SmokeLogin([string]$exe, $smoke, [int]$attempt = 1) {
     $result = [ordered]@{ ok = $false; host = $null; server = $null; world_s = $null; zone = $null; camp = $null
-        exit = $null; killed = $false; message = $null }
+        exit = $null; killed = $false; message = $null; attempt = $attempt; retry = $false }
+    $suffix = if ($attempt -gt 1) { "-$attempt" } else { '' }
     $loginHost = [string](Get-Field $smoke 'host' '')
     $result.host = $loginHost
     if (-not (Test-LocalHost $loginHost)) {
@@ -206,7 +207,7 @@ function Invoke-SmokeLogin([string]$exe, $smoke) {
     Set-Content -LiteralPath (Join-Path $settings 'login-servers.txt') -Encoding ASCII -Value (
         "# eq-client login servers v1`r`n`r`n[$preset]`r`ntype = eqemu`r`nhost = $loginHost`r`nport = $port`r`ninstallation = $($Config.eq_dir)`r`n")
     # The client makes the control folder itself and refuses one that exists.
-    $control = Join-Path $RunDir 'smoke-control'
+    $control = Join-Path $RunDir "smoke-control$suffix"
     Remove-Item -LiteralPath $control -Recurse -Force -ErrorAction SilentlyContinue
     $arguments = @('--eq-dir', $Config.eq_dir, '--settings-dir', $settings, '--preset', $preset, '--online',
         '--server', $server, '--character', $character, '--script-control', $control, '--script-background',
@@ -243,6 +244,8 @@ function Invoke-SmokeLogin([string]$exe, $smoke) {
         if (-not $status -or -not (Get-Field $status 'world')) {
             $result.message = if ($process.HasExited) { "the client closed before entering the world (exit $($process.ExitCode))" }
                 else { "not in the world after $loginLimit s" }
+            # Worth one more try: the character may still be linkdead from a run that was cut short.
+            $result.retry = $true
             return $result
         }
         $result.world_s = [math]::Round($watch.Elapsed.TotalSeconds, 1)
@@ -278,7 +281,7 @@ function Invoke-SmokeLogin([string]$exe, $smoke) {
         if ($null -eq $result.exit) { try { $result.exit = $process.ExitCode } catch { } }
         $result.seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
         # The client's output; its eq-client.log in the settings folder holds the same lines.
-        Set-Content -LiteralPath (Join-Path $RunDir 'smoke.log') -Value ($stdout.Result + $stderr.Result) -Encoding UTF8
+        Set-Content -LiteralPath (Join-Path $RunDir "smoke$suffix.log") -Value ($stdout.Result + $stderr.Result) -Encoding UTF8
         Remove-Item -LiteralPath $settings -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
@@ -286,7 +289,8 @@ function Invoke-SmokeLogin([string]$exe, $smoke) {
 # One line for the report.
 function Format-Smoke($smoke) {
     if ($smoke.ok) {
-        return ('ok: in {0} on {1} after {2} s, camped out and closed ({3} s in all)' -f $smoke.zone, $smoke.server, $smoke.world_s, $smoke.seconds)
+        $second = if ($smoke.attempt -gt 1) { ', on the second try' } else { '' }
+        return ('ok: in {0} on {1} after {2} s, camped out and closed ({3} s in all){4}' -f $smoke.zone, $smoke.server, $smoke.world_s, $smoke.seconds, $second)
     }
     $where = if ($smoke.zone) { " (reached $($smoke.zone) after $($smoke.world_s) s)" } else { '' }
     'FAILED: {0}{1}' -f $smoke.message, $where
