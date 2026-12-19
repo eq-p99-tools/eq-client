@@ -66,10 +66,10 @@ type SizedNodes<'w, 's> = Query<
 
 /// A sizable stack uses the first slot's dimensions and a one-pixel gap.
 #[derive(Component)]
-pub(super) struct SlotGrid(Vec2);
+pub(crate) struct SlotGrid(Vec2);
 
 #[derive(Component)]
-pub(super) struct SlotIndex(pub u32);
+pub(crate) struct SlotIndex(pub u32);
 
 impl SlotGrid {
     pub(super) fn from_screen(
