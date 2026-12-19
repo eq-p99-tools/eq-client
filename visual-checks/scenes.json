@@ -214,12 +214,12 @@
     },
     {
       "name": "weather-heavy-rain",
-      "guards": "Heavy rain over the field. The weather is held steady; falling drops and flakes still land differently every run, so only large changes count.",
+      "guards": "Heavy rain over the field. The weather is held steady; falling drops and flakes still land differently every run, so only large changes count; long streaks near the camera need a wider share.",
       "zone": "ecommons",
       "weather": "heavy_rain",
       "settle_seconds": 12,
       "tolerance": {
-        "changed_fraction": 0.01,
+        "changed_fraction": 0.025,
         "tile_fraction": 1.0
       }
     },
