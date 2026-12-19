@@ -209,6 +209,10 @@ pub(super) fn next(mut frame: Frame<'_, '_, '_>) {
             say::said(frame.again(), &step, single_step);
             return;
         }
+        Step::Resize(..) => {
+            script.stop(&mut *keys, &mut *mouse, "window resize is unavailable");
+            return;
+        }
         Step::Drag(..)
         | Step::PressWindow(..)
         | Step::Press(..)
