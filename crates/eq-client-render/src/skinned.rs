@@ -2050,15 +2050,9 @@ fn title(
     if words.is_some() || owner.skin().fills_title() {
         // Keep the title centered between the frame edges, even when only
         // one side has a button. Clip long lines before either control.
-        let (close, minimize) = title_looks(template, bar, owner);
-        let extent = |look: Option<&ButtonLook>, inset: f32| {
-            look.and_then(|button| button.normal.as_ref())
-                .map_or(0.0, |piece| inset + to_f32(piece.width))
-        };
         let margin = left_width
             .max(right_width)
-            .max(extent(close, CLOSE_INSET))
-            .max(extent(minimize, MINIMIZE_INSET));
+            .max(title_button_margin(title_looks(template, bar, owner)));
         let area = Area {
             x: inside.x + margin,
             y: inside.y,
@@ -2103,6 +2097,14 @@ fn title(
 const CLOSE_INSET: f32 = 7.0;
 const MINIMIZE_INSET: f32 = 8.0;
 
+fn title_button_margin((close, minimize): (Option<&ButtonLook>, Option<&ButtonLook>)) -> f32 {
+    let extent = |look: Option<&ButtonLook>, inset: f32| {
+        look.and_then(|button| button.normal.as_ref())
+            .map_or(0.0, |piece| inset + to_f32(piece.width))
+    };
+    extent(close, CLOSE_INSET).max(extent(minimize, MINIMIZE_INSET))
+}
+
 fn title_looks(
     template: &eq_client_assets::sidl::WindowTemplate,
     bar: eq_client_assets::sidl::TitleBar,
@@ -2140,7 +2142,6 @@ fn title_boxes(
         let button = look.and_then(|look| {
             let normal = look.normal.as_ref()?;
             let (width, height) = (to_f32(normal.width), to_f32(normal.height));
-
             Some((look, width, height, art.cut(normal)?))
         });
         let Some((look, width, height, image)) = button else {
