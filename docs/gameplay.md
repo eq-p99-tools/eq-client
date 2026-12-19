@@ -406,8 +406,9 @@ and leaves the usual movement controls active. Moving can stand you up. The serv
 damage, as observed on Project 1999. A local posture or timeout never confirms
 a heal or a stock update.
 
-On Project 1999, select your own character to use Bind Wound. The current
-policy covers self-bandaging, with an eleven-second button wait. If an
+On Project 1999, select yourself or a nearby player to use Bind Wound.
+The button has an eleven-second wait. The client tracks your bandages and
+the result of your attempt regardless of who receives the bandage. If an
 attempt expires, the notice distinguishes missing stock evidence from a
 missing bandaging result after stock was received.
 A missing result holds the next P99 bandage request until the reply arrives
@@ -686,9 +687,10 @@ reported by the current admission.
   must fit in the P99 wire field after escaping. Received emotes arrive in
   chat independently.
 - `/afk`, `/anonymous` (also `/anon`) and `/roleplay` toggle presence
-  and listing. On P99 the client shows the requested value and updates the
-  received listing on an appearance or admission update. Turn off
-  anonymity before enabling roleplay. Custom away messages and automatic
+  and listing. On P99 only an AFK request prints its requested value.
+  Anonymity and roleplay follow the listing received at admission or in
+  an appearance update. Chat shows the server's response when it arrives.
+  Turn one mode off before enabling the other. Custom away messages and automatic
   tell replies remain outside this feature.
 
 The P99 paths follow Titanium source and await attended checks.

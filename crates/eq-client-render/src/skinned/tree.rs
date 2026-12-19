@@ -50,17 +50,21 @@ pub(super) fn draw(
         width,
         height,
     };
+    let insets = screen
+        .template
+        .as_ref()
+        .filter(|_| screen.border)
+        .map_or_else(frame::Insets::default, |template| {
+            border_insets(&template.border)
+        });
     // The window's background: the skin's texture, which the character's
     // saved look tints and fades, or a flat colour of that look's instead. A
     // window the skin makes transparent has none, so what lies behind shows
     // between its pieces, and a look saved for it has nothing to tint or fade:
     // the skin's setting wins (inferred, as is what the setting means).
-    if !screen.transparent {
-        let mut backdrop = window.spawn((
-            looks::Backdrop(context.id),
-            at(0.0, 0.0, width, height),
-            Geometry::inset(0.0, 0.0, 0.0, 0.0),
-        ));
+    // Reserve the first child so the frame still paints over its background.
+    let backdrop = (!screen.transparent).then(|| {
+        let mut backdrop = window.spawn(looks::Backdrop(context.id));
         context.id.skin().backdrop(&mut backdrop);
         if let Some(image) = screen
             .template
@@ -69,7 +73,8 @@ pub(super) fn draw(
         {
             backdrop.insert(image);
         }
-    }
+        backdrop.id()
+    });
     if let Some(template) = &screen.template {
         if screen.border {
             inside = border(window, art, &template.border, (width, height));
@@ -83,6 +88,14 @@ pub(super) fn draw(
                 context.id,
             );
         }
+    }
+    // Use the same interior the title leaves for the client, before any
+    // window-specific controls. Clear title pixels then show the scene.
+    if let Some(backdrop) = backdrop {
+        window.commands().entity(backdrop).insert((
+            at(inside.x, inside.y, inside.width, inside.height),
+            Geometry::inset(inside.x, inside.y, insets.right, insets.bottom),
+        ));
     }
     let authored_title = screen.title_bar.is_some()
         && screen
@@ -100,13 +113,6 @@ pub(super) fn draw(
         inside.height = (inside.height - tall).max(0.0);
     }
     let title_bottom = (inside.y > 0.0 && screen.title_bar.is_some()).then_some(inside.y);
-    let insets = screen
-        .template
-        .as_ref()
-        .filter(|_| screen.border)
-        .map_or_else(frame::Insets::default, |template| {
-            border_insets(&template.border)
-        });
     // As in the official client, nothing shows outside the client area: the
     // skin parks pieces there that only some windows use, such as a
     // container's augment labels.
@@ -123,6 +129,9 @@ pub(super) fn draw(
         },
         Geometry::inset(inside.x, inside.y, insets.right, insets.bottom),
     ));
+    if let Some(grid) = super::reflow::SlotGrid::from_screen(context.id, screen) {
+        area.insert(grid);
+    }
     context.id.skin().client(&mut area);
     area.with_children(|area| pieces(area, art, &screen.pieces, &client, context));
     title_bottom
@@ -310,6 +319,16 @@ pub(super) fn text_box(
         area.height,
     ));
     skin.text_box(id, owner, &mut boxed);
+    // Wait for the skin's binding so only controls that already take clicks
+    // gain a script target. Keep any identity supplied by the editor itself.
+    if let Some(id) = id.filter(|id| !id.is_empty()) {
+        let id = id.to_owned();
+        boxed.queue(move |mut field: EntityWorldMut| {
+            if field.contains::<Interaction>() && !field.contains::<super::SkinId>() {
+                field.insert(super::SkinId { window: owner, id });
+            }
+        });
+    }
     boxed.with_children(|frame| {
         let client = text_client(frame, art, text.template.as_ref(), area);
         let ink = text.color.map_or(theme::INK_BRIGHT, rgb);
@@ -318,18 +337,10 @@ pub(super) fn text_box(
         }
         let bar = text.scrollbar.as_ref();
         let bar_width = bar.map_or(0.0, scrollbar::width);
-        // The wheel scrolls the words even where the skin gives no bar.
+        let (viewport, words_node, linebreak) = text_view(client, bar_width, text.single_line);
+        // Keep the existing scroll owner, including explicitly authored bars.
         let mut scroller = frame.spawn((
-            Node {
-                flex_direction: FlexDirection::Column,
-                overflow: Overflow::scroll_y(),
-                ..at(
-                    client.x + 4.0,
-                    client.y + 4.0,
-                    client.width - 8.0 - bar_width,
-                    client.height - 8.0,
-                )
-            },
+            viewport,
             ScrollPosition::default(),
             ScrolledText,
             crate::windows::pointer::TakesWheel,
@@ -338,13 +349,8 @@ pub(super) fn text_box(
         scroller.with_children(|scroller| {
             let mut words = scroller.spawn((
                 theme::text("", Size::Body, ink),
-                TextLayout::new(Justify::Left, LineBreak::WordBoundary),
-                // As tall as its words, which scroll when the box is shorter.
-                Node {
-                    width: percent(100),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
+                TextLayout::new(Justify::Left, linebreak),
+                words_node,
             ));
             skin.text_words(id, owner, &mut words);
         });
@@ -352,6 +358,45 @@ pub(super) fn text_box(
             scrollbar::spawn(frame, art, look, &client, (words_box, Some(owner)));
         }
     });
+}
+
+/// Single-line edits use the complete authored client height. Wrapping text
+/// retains its existing padding, width and vertical scrolling.
+fn text_view(client: Area, bar_width: f32, single_line: bool) -> (Node, Node, LineBreak) {
+    let width = client.width - 8.0 - bar_width;
+    if single_line {
+        (
+            Node {
+                align_items: AlignItems::Center,
+                // These local fields edit at the end. A natural-width line
+                // keeps that end accessible; a short line fills the viewport
+                // and its left-justified text still begins at the left edge.
+                justify_content: JustifyContent::FlexEnd,
+                overflow: Overflow::scroll(),
+                ..at(client.x + 4.0, client.y, width, client.height)
+            },
+            Node {
+                min_width: percent(100),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            LineBreak::NoWrap,
+        )
+    } else {
+        (
+            Node {
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::scroll_y(),
+                ..at(client.x + 4.0, client.y + 4.0, width, client.height - 8.0)
+            },
+            Node {
+                width: percent(100),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            LineBreak::WordBoundary,
+        )
+    }
 }
 
 /// A skin's input top or adjacent transcript bottom already separates the

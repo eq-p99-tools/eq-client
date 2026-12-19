@@ -142,6 +142,9 @@ pub enum Step {
     /// Moves a window, by its saved name, as a drag moves it: its top left
     /// corner to this place on screen, in logical pixels.
     Drag(String, bevy_math::Vec2),
+    /// Drag a named window's left/right and top/bottom edges (-1/1, 0
+    /// unselected) by a signed displacement in the frame's logical pixels.
+    Resize(String, (i8, i8), bevy_math::Vec2),
     /// Presses keys together for one frame, modifiers first.
     Press(Vec<KeyCode>),
     /// Activate a named window shortcut through the shared window toggle.
@@ -831,6 +834,7 @@ pub const COMMANDS: &[&str] = &[
     "gm",
     "chat",
     "drag",
+    "resize",
     "press",
     "hold",
     "key_down",
@@ -968,6 +972,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         }
         ("gm", words) => parse_gm(words)?,
         ("chat", words) => parse_chat(words)?,
+        ("resize", [window, edge, dx, dy]) => resize(window, edge, dx, dy)?,
         ("drag", [window, x, y]) => Step::Drag(
             names_window(window)
                 .then(|| (*window).to_owned())
@@ -1197,10 +1202,9 @@ fn parse_slash(words: &[&str]) -> Result<Step, String> {
     Ok(Step::Slash(line))
 }
 
-/// A button by the slash command it runs: a Pet Info window button, by its
-/// `/pet` words, or a group or Raid window button, by its name. The group
-/// window's Decline is in Disband's place and runs the same command, so
-/// either name reaches the one showing.
+/// Pet commands and named Group and Raid controls. Group shares its ordinary
+/// actions with the Actions window, so name those buttons by window and skin
+/// ID. Follow and Decline keep their separate invitation bindings.
 fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
     if window == "raid" {
         return Ok(match words {
@@ -1242,9 +1246,10 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
             .ok_or_else(|| "expected a Pet Info window button, by its /pet words".into());
     }
     Ok(match words {
-        ["invite"] => ClickTarget::Slash("/invite"),
+        ["invite"] => ClickTarget::Button("group", "InviteButton"),
         ["follow"] => ClickTarget::GroupJoin,
-        ["disband" | "decline"] => ClickTarget::Slash("/disband"),
+        ["disband"] => ClickTarget::Button("group", "DisbandButton"),
+        ["decline"] => ClickTarget::Button("group", "DeclineButton"),
         _ => return Err("expected invite, follow, disband or decline".into()),
     })
 }
@@ -2156,6 +2161,34 @@ fn millis(value: &str, limit: Duration) -> Result<Duration, String> {
         .map(Duration::from_millis)
         .filter(|duration| *duration <= limit)
         .ok_or_else(|| format!("expected milliseconds up to {}", limit.as_millis()))
+}
+
+fn resize(window: &str, edge: &str, dx: &str, dy: &str) -> Result<Step, String> {
+    if !names_window(window) {
+        return Err(format!("no window is named {window}"));
+    }
+    let edges = match edge {
+        "left" => (-1, 0),
+        "right" => (1, 0),
+        "top" => (0, -1),
+        "bottom" => (0, 1),
+        "top_left" => (-1, -1),
+        "top_right" => (1, -1),
+        "bottom_left" => (-1, 1),
+        "bottom_right" => (1, 1),
+        _ => return Err("expected a window edge or corner such as right or bottom_left".into()),
+    };
+    let delta = bevy_math::Vec2::new(
+        bounded_number(dx, -10_000.0, 10_000.0)?,
+        bounded_number(dy, -10_000.0, 10_000.0)?,
+    );
+    if delta == bevy_math::Vec2::ZERO
+        || (edges.0 == 0 && delta.x != 0.0)
+        || (edges.1 == 0 && delta.y != 0.0)
+    {
+        return Err("the drag must move only the selected edges".into());
+    }
+    Ok(Step::Resize(window.into(), edges, delta))
 }
 
 fn bounded_number(value: &str, low: f32, high: f32) -> Result<f32, String> {

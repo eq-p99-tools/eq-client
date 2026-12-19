@@ -2,12 +2,12 @@
 
 mod appearance;
 pub(super) mod outline;
-use appearance::DrawnSpawn;
+pub(crate) use eq_client_world::entities::DrawnSpawn;
 
 use super::{ViewerSettings, character, online::OnlineState};
 use bevy::prelude::*;
 use eq_client_assets::characters::{
-    CharacterAsset, DonorArchives, load_installed_character, load_luclin_character,
+    CharacterAsset, load_installed_character, load_luclin_character,
 };
 use eq_client_core::{
     SpawnKind,
@@ -15,69 +15,7 @@ use eq_client_core::{
     player_models::{self, Generation, LuclinModels},
     races, render_position,
 };
-use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Resource, Default)]
-pub(super) struct NearbyEntities {
-    pub(super) rendered: BTreeMap<u16, Entity>,
-    revisions: BTreeMap<u16, DrawnSpawn>,
-    /// Which ordinary roots were prepared for a canonical carrier report.
-    carrier_roots: BTreeSet<u16>,
-    /// Each model read for this zone, by code and look; None where neither
-    /// look could be read.
-    models: BTreeMap<(&'static str, Generation), Option<character::PreparedCharacter>>,
-    loading: Option<(
-        (&'static str, Generation),
-        super::background::Background<Loaded>,
-    )>,
-    /// The Luclin models the viewer chose, as they were when this zone's
-    /// first spawn was drawn: a change in the client shows from the next
-    /// zone, and the options file is read at each entry into the world. The
-    /// program reads its keys once, at start-up (R49-44 b): a stated
-    /// departure.
-    luclin: Option<LuclinModels>,
-    /// The Luclin models found missing this run, each said once.
-    luclin_missing: BTreeSet<&'static str>,
-    /// The archives this zone's models borrow movements from, each parsed once.
-    donors: DonorArchives,
-    elapsed: f32,
-    /// Whether the last pass drew every spawn it chose, so none is still to
-    /// pop in.
-    settled: bool,
-    /// The zone header's classic model scale flag the drawn spawns were
-    /// scaled by.
-    scaled_by: Option<u32>,
-    /// How many spawns the last pass chose to load.
-    chosen: usize,
-}
-
-impl NearbyEntities {
-    /// Forgets the spawns drawn for an admission the world forgot, and the
-    /// models loaded for its zone.
-    pub(super) fn forget(&mut self, commands: &mut Commands) {
-        for (_, entity) in std::mem::take(&mut self.rendered) {
-            commands.entity(entity).despawn();
-        }
-        self.models.clear();
-        self.luclin = None;
-        self.donors = DonorArchives::default();
-        self.loading = None;
-        self.revisions.clear();
-        self.carrier_roots.clear();
-        self.settled = false;
-    }
-
-    /// Whether every spawn near the player is drawn, as of the last pass.
-    pub(crate) const fn settled(&self) -> bool {
-        self.settled
-    }
-
-    /// Says whether the last pass drew every spawn it chose.
-    #[cfg(test)]
-    pub(crate) const fn set_settled(&mut self, settled: bool) {
-        self.settled = settled;
-    }
-}
+use std::collections::BTreeSet;
 
 /// How long a frame may spend drawing spawns while the loading screen hides
 /// them coming in. Out in the open, one is drawn every tenth of a second.
@@ -85,87 +23,7 @@ impl NearbyEntities {
 /// puts the ones already read in place.
 const HURRIED: std::time::Duration = std::time::Duration::from_millis(40);
 
-#[derive(Component)]
-pub(super) struct RemoteEntity {
-    pub(super) id: u16,
-    /// When the server report this entity moves on from came, once placed.
-    seen: Option<std::time::Instant>,
-    /// Where its soles were drawn the frame before, since that report, and
-    /// how it falls ([`eq_client_core::carried_soles`]).
-    soles: Option<eq_client_core::DrawnSoles>,
-    /// This report started ordinary gravity from explicit rest. A later
-    /// fly-mode appearance change can stop that fall without a new position.
-    rest_report: bool,
-    /// What is left of the latest report's correction to the drawn model.
-    correction: eq_client_core::Correction,
-    /// How far under the reported position a drawn model's soles hang, in
-    /// world units; None for a marker, which stays where the server says.
-    feet: Option<f32>,
-    /// The size its model is drawn by ([`Drawn::size`]), which sets how far
-    /// its soles reach for the floor.
-    size: f32,
-    /// Where the client generation has carried it since that report, frame
-    /// by frame, as its program steps a spawn
-    /// ([`eq_client_core::movement::carry`]).
-    carried: Option<eq_client_core::movement::Carried>,
-    /// The boat it rides, linked at its latest report, with the boat's pose
-    /// then and as last drawn: `carried` is then in that boat's frame
-    /// ([`ride`]).
-    ride: Option<(
-        eq_client_core::movement::CarrierSample,
-        eq_client_core::WorldPosition,
-        eq_client_core::WorldPosition,
-    )>,
-}
-
-impl RemoteEntity {
-    /// A spawn not yet placed, whose model's soles hang `feet` under its
-    /// reported position (None for a marker), drawn by `size`.
-    pub(crate) const fn new(id: u16, feet: Option<f32>, size: f32) -> Self {
-        Self {
-            id,
-            seen: None,
-            soles: None,
-            rest_report: false,
-            correction: eq_client_core::Correction::NONE,
-            feet,
-            size,
-            carried: None,
-            ride: None,
-        }
-    }
-}
-
-impl RemoteEntity {
-    /// How far under the reported position its model's soles hang, in
-    /// world units; None for a marker.
-    pub(super) const fn feet(&self) -> Option<f32> {
-        self.feet
-    }
-
-    /// Its vertical speed as this client carries it between reports, in
-    /// units a 50 ms step, upward positive: the report's speed less the
-    /// gravity taken off since, 0 once it stands on a floor. None until
-    /// its soles are carried from a floor ([`eq_client_core::DrawnSoles`]).
-    pub(super) fn carried_vertical(&self) -> Option<f32> {
-        self.soles.and_then(|soles| soles.fall)
-    }
-
-    /// Live motion relative to its carrier, only for the current report.
-    pub(super) fn carried_velocity(&self, reported: std::time::Instant) -> Option<[f32; 3]> {
-        self.carried
-            .as_ref()
-            .filter(|_| self.seen == Some(reported))
-            .map(|carried| carried.velocity)
-    }
-}
-
-/// A model read in the background, and why its Luclin look could not be
-/// read where that was the one asked for.
-pub(super) struct Loaded {
-    asset: Option<CharacterAsset>,
-    luclin_missing: Option<String>,
-}
+pub(crate) use eq_client_world::entities::{Loaded, NearbyEntities, RemoteEntity};
 
 /// Reads a spawn's model in the look asked for: the Luclin one where chosen,
 /// else (or where it cannot be read) the classic one.
@@ -192,56 +50,7 @@ fn load_model<E: std::fmt::Display>(
     }
 }
 
-/// How the installed client draws a spawn's model: the size it draws it by
-/// and the scale of its mesh as authored, by the client's rule
-/// ([`eq_client_assets::scale::ModelScale`]), with what the zone's header
-/// says ([`eq_client_core::world::ClientWorld::classic_model_scale_flag`]).
-/// The player, other spawns and corpses all take it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Drawn {
-    /// The size sent, or the race's default, as the client draws by it.
-    pub(crate) size: f32,
-    /// How many times its authored size the model is drawn.
-    pub(crate) scale: f32,
-}
-
-impl Drawn {
-    /// How `client` draws a spawn of this race, gender and sent size in the
-    /// zone `world` is in.
-    pub(crate) fn of(
-        client: eq_client_assets::ui::InstalledClient,
-        world: &eq_client_core::world::ClientWorld,
-        (race, gender, size): (u32, u32, f32),
-    ) -> Self {
-        Self::by(
-            client,
-            world.classic_model_scale_flag(),
-            (race, gender, size),
-        )
-    }
-
-    /// How `client` draws a spawn of this race, gender and sent size in a
-    /// zone whose header sent this classic model scale flag.
-    pub(crate) fn by(
-        client: eq_client_assets::ui::InstalledClient,
-        flag: Option<u32>,
-        (race, gender, size): (u32, u32, f32),
-    ) -> Self {
-        let rule = client.model_scale();
-        let zone = eq_client_assets::scale::ZoneScale {
-            classic_reduced: flag.is_some_and(|flag| flag != 0),
-        };
-        Self {
-            size: rule.size(race, gender, size),
-            scale: rule.drawn_scale(race, gender, size, zone),
-        }
-    }
-
-    /// How far under its reported position its soles hang, in world units.
-    pub(crate) fn feet(self) -> f32 {
-        eq_client_core::drawn_feet_offset(self.scale)
-    }
-}
+pub(crate) use eq_client_world::drawn::Drawn;
 
 /// How far from the player, `player` in the renderer's frame, a spawn
 /// can show with the scene drawn to `clip` from the camera: through a
@@ -461,15 +270,27 @@ pub(super) fn reconcile(
     nearby_state.settled = drawn == missing.len();
 }
 
-struct ResolvedModel {
+pub(crate) struct ResolvedModel {
     asset: Option<character::PreparedCharacter>,
     race: u32,
     code: Option<&'static str>,
 }
 
-impl NearbyEntities {
+/// Which model a body is drawn with, read in the background when first asked.
+pub(crate) trait Resolve {
     /// Resolves the same installed appearance for local and nearby bodies. An outer None
     /// means a background read is pending; a missing prepared model uses a marker.
+    fn resolve(
+        &mut self,
+        world: &eq_client_core::world::ClientWorld,
+        directory: &std::path::Path,
+        body: (u32, u32, SpawnKind),
+        chosen: LuclinModels,
+        carrier: bool,
+    ) -> Option<ResolvedModel>;
+}
+
+impl Resolve for NearbyEntities {
     fn resolve(
         &mut self,
         world: &eq_client_core::world::ClientWorld,

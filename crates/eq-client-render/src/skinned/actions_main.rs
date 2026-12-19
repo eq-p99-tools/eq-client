@@ -113,7 +113,11 @@ pub(super) fn activate(
 pub(crate) fn show(
     online: Res<OnlineState>,
     (controls, guide): (Option<Res<Controls>>, Option<Res<Guide>>),
-    mut buttons: Query<(&Button, &mut Visibility)>,
+    // Group gives Invite and Disband a Shows::WhileInvited twin, so the
+    // skin owns their visibility. The Actions window's main closure below
+    // creates hidden buttons that rely on this system to reveal them.
+    // Giving those buttons a Shows twin would skip their checks here.
+    mut buttons: Query<(&Button, &mut Visibility), Without<super::Shows>>,
 ) {
     let walking = controls.is_some_and(|controls| controls.choices.walking);
     let finding = guide.as_deref().is_some_and(Guide::active);
@@ -126,14 +130,75 @@ pub(crate) fn show(
     }
 }
 
-/// The words a button's window writes on it: blank until it does, wrapped
-/// and centred as a square button's are.
-fn written(site: &crate::skinned::Site, ink: Color) -> impl Bundle {
-    (
-        crate::theme::text("", crate::theme::Size::Small, ink),
-        TextLayout::new(Justify::Center, LineBreak::WordBoundary),
-        crate::skinned::at(1.0, 2.0, site.area.width - 2.0, site.area.height - 4.0),
-    )
+/// The normal face sets the contrast for all states, including hover.
+/// Without readable artwork the skin's supplied ink remains the base.
+#[derive(Component)]
+pub(crate) struct Caption(pub(crate) Color);
+
+impl Caption {
+    fn contrast(luminance: f32, dim: bool) -> Color {
+        // Compare the contrast ratios of white and black against the face.
+        let ink = if 1.05 / (luminance + 0.05) > (luminance + 0.05) / 0.05 {
+            Color::WHITE
+        } else {
+            Color::BLACK
+        };
+        Self(ink).ability_ink(dim)
+    }
+
+    fn light(&self) -> bool {
+        use bevy::color::Luminance;
+        self.0.to_linear().luminance() > 0.5
+    }
+
+    pub(crate) fn ability_ink(&self, waiting: bool) -> Color {
+        if waiting {
+            let grey = if self.light() { 175 } else { 80 };
+            crate::skinned::rgb([grey; 3])
+        } else {
+            self.0
+        }
+    }
+
+    /// Use the matching light or dark third of the palette's range.
+    pub(crate) fn social_ink(&self, rgb: [u8; 3]) -> Color {
+        let base = if self.light() { 170 } else { 0 };
+        crate::skinned::rgb(rgb.map(|channel| base + channel / 3))
+    }
+}
+
+/// A centered, wrapped caption inside the authored face. The text keeps its
+/// dynamic owner while the container centers its actual shaped height.
+fn written(
+    inner: &mut ChildSpawnerCommands,
+    site: &crate::skinned::Site,
+    owner: impl Bundle,
+    words: &str,
+    ink: Color,
+) {
+    let mut node = crate::skinned::at(1.0, 2.0, site.area.width - 2.0, site.area.height - 4.0);
+    node.justify_content = JustifyContent::Center;
+    node.align_items = AlignItems::Center;
+    node.overflow = Overflow::clip();
+    inner
+        .spawn((
+            node,
+            bevy::ui::FocusPolicy::Pass,
+            bevy::picking::Pickable::IGNORE,
+        ))
+        .with_child((
+            owner,
+            Caption(ink),
+            crate::theme::text(words, crate::skinned::font(site.button.font), ink),
+            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
+            Node {
+                width: percent(100),
+                flex_shrink: 0.0,
+                ..default()
+            },
+            bevy::ui::FocusPolicy::Pass,
+            bevy::picking::Pickable::IGNORE,
+        ));
 }
 
 /// How the Actions window binds its skin's buttons: the Main page's sit,
@@ -169,11 +234,11 @@ impl crate::skinned::SkinWindow for Skin {
         if let Some(control) = crate::socials::page::Control::of(id) {
             let bound = Bound::carries(control).and(Needs::Nothing);
             return Some(match control {
-                crate::socials::page::Control::Slot(slot) => {
-                    bound.inside(move |inner, site, ink| {
-                        inner.spawn((crate::socials::page::Caption(slot), written(site, ink)));
-                    })
-                }
+                crate::socials::page::Control::Slot(slot) => bound
+                    .face_ink(Caption::contrast)
+                    .inside(move |inner, site, ink| {
+                        written(inner, site, crate::socials::page::Caption(slot), "", ink);
+                    }),
                 crate::socials::page::Control::Turn(_) => bound,
             });
         }
@@ -184,8 +249,9 @@ impl crate::skinned::SkinWindow for Skin {
                         Pickable(Source::Ability(place)),
                         Needs::Capability(Capability::Abilities),
                     ))
+                    .face_ink(Caption::contrast)
                     .inside(move |inner, site, ink| {
-                        inner.spawn((crate::abilities::AbilityLabel(place), written(site, ink)));
+                        written(inner, site, crate::abilities::AbilityLabel(place), "", ink);
                     }),
             );
         }
@@ -212,7 +278,7 @@ impl crate::skinned::SkinWindow for Skin {
                 None => bound,
             }
         };
-        Some(match id {
+        let bound = match id {
             "ACP_MeleeAttackButton" => bound(Binding::Attack),
             "ACP_RangeAttackButton" => bound(Binding::RangedAttack),
             "AMP_SitButton" => bound(Binding::Sit).twin(Some(Shows::WhilePlayerSits(false))),
@@ -226,7 +292,20 @@ impl crate::skinned::SkinWindow for Skin {
             "AMP_FindButton" => main(Button::Find, None).and(Needs::Missing).dim(true),
             "AMP_EndFindButton" => main(Button::EndFind, None),
             _ => return None,
-        })
+        };
+        Some(
+            bound
+                .face_ink(Caption::contrast)
+                .inside(move |inner, site, ink| {
+                    written(
+                        inner,
+                        site,
+                        (),
+                        site.button.text.as_deref().unwrap_or(""),
+                        ink,
+                    );
+                }),
+        )
     }
 }
 

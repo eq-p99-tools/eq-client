@@ -410,6 +410,15 @@ const fn floating(
 }
 
 impl WindowId {
+    pub(crate) fn close_tooltip(self) -> crate::tooltip::Tooltip {
+        let label = if self == Self::Scripts {
+            "Close; a running script continues."
+        } else {
+            "Close"
+        };
+        crate::tooltip::Tooltip(label.into())
+    }
+
     /// Scripts and Options can open or close. Neither can collapse.
     /// The track window's one box is its close box: the program's closes
     /// it, and drawing only one, the client keeps that one; the skills
@@ -509,6 +518,14 @@ impl WindowId {
     /// in the bank.
     pub(crate) fn bags() -> impl Iterator<Item = Self> {
         (22..=29).chain(2000..=2015).map(Self::Bag)
+    }
+
+    /// `EQType` identifies the source even when a skin embeds the gauge in another window.
+    pub(crate) fn hp_gauge_owner(kind: u32) -> Option<&'static dyn crate::skinned::SkinWindow> {
+        match kind {
+            6 => Some(Self::Target.skin()),
+            _ => None,
+        }
     }
 
     /// How the window binds the controls its skin draws: the one table that

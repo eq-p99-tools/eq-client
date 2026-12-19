@@ -10,7 +10,6 @@ use eq_client_core::chat::Source;
 use eq_client_core::{
     CampStatus,
     bind_wound::{BindWoundUpdate, strings},
-    creation::CreationOutcome,
     entities::display_name,
     food::Shortage,
     loot::LootResponse,
@@ -166,22 +165,7 @@ fn connection_text(link: Link, dead: bool) -> String {
     }
 }
 
-/// What the select screen says of a character not created. The world
-/// says only which step it refused, never why, and the official client's
-/// words for each are not known, so these are this client's (inferred,
-/// item 6.278).
-pub(crate) fn creation_refusal(name: &str, outcome: CreationOutcome) -> String {
-    match outcome {
-        CreationOutcome::NameRefused => format!("The server refused the name {name}."),
-        CreationOutcome::CreationRefused => {
-            format!("The server approved the name {name} but could not create the character.")
-        }
-        CreationOutcome::NotSent => {
-            format!("{name} was not sent: this client cannot create that character on this server.")
-        }
-        CreationOutcome::Created => format!("{name} was created."),
-    }
-}
+pub(crate) use eq_client_state::character_select::creation_refusal;
 
 /// Why a corpse could not be looted: this client's words, and the official
 /// client's string for the server's answer where it has its own: 12073
@@ -1022,21 +1006,15 @@ pub(super) fn wording(notice: &Notice, messages: Option<&Messages>) -> Vec<(Plac
         Notice::GuildRank { member, rank } => {
             chat(guild_rank_line(member.as_deref(), *rank, messages))
         }
-        Notice::ListingRequested(change) => {
-            use eq_client_core::listing::{Anonymity, ListingChange};
-            let status = match change {
-                ListingChange::Away(true) => "AFK on",
-                ListingChange::Away(false) => "AFK off",
-                ListingChange::Anonymity(Anonymity::Open) => "Open listing",
-                ListingChange::Anonymity(Anonymity::Anonymous) => "Anonymous listing",
-                ListingChange::Anonymity(Anonymity::Roleplaying) => "Roleplaying listing",
-                ListingChange::Anonymity(Anonymity::AnonymousRoleplaying) => {
-                    "Anonymous roleplaying listing"
-                }
-                _ => return Vec::new(),
-            };
-            chat(format!("{status} requested.").into())
-        }
+        // An anonymity or roleplay submission has no chat line of its own.
+        // The regular server message path owns any response.
+        Notice::ListingRequested(change) => match change {
+            eq_client_core::listing::ListingChange::Away(true) => chat("AFK on requested.".into()),
+            eq_client_core::listing::ListingChange::Away(false) => {
+                chat("AFK off requested.".into())
+            }
+            _ => Vec::new(),
+        },
         Notice::Roll(roll) => in_chat(roll_lines(roll, messages)),
         Notice::Raid(notice) => in_chat(raid_lines(notice, messages)),
         Notice::Duel(notice) => in_chat(duel_line(notice, messages).into_iter().collect()),

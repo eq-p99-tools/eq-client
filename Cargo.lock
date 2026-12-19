@@ -2759,6 +2759,8 @@ dependencies = [
  "eq-client-crash",
  "eq-client-movement",
  "eq-client-script",
+ "eq-client-state",
+ "eq-client-world",
  "eq-network-game",
  "image",
  "jiff",
@@ -2767,7 +2769,6 @@ dependencies = [
  "rodio",
  "rustysynth",
  "serde_json",
- "tempfile",
  "texpresso",
  "url",
  "webbrowser",
@@ -2786,9 +2787,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "eq-client-state"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "eq-client-assets",
+ "eq-client-core",
+ "eq-client-movement",
+ "eq-client-script",
+ "eq-network-game",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "eq-client-world"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "eq-client-assets",
+ "eq-client-core",
+ "eq-client-movement",
+ "eq-client-state",
+ "eq-network-game",
+ "image",
+ "libeq",
+ "serde_json",
+ "texpresso",
+]
+
+[[package]]
 name = "eq-network"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=18274426b887d20fedcf6f2430fc4916b4a023f7#18274426b887d20fedcf6f2430fc4916b4a023f7"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=84689c0d600baf34d55142339f3d36cc5c43d5cb#84689c0d600baf34d55142339f3d36cc5c43d5cb"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2808,7 +2840,7 @@ dependencies = [
 [[package]]
 name = "eq-network-game"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=18274426b887d20fedcf6f2430fc4916b4a023f7#18274426b887d20fedcf6f2430fc4916b4a023f7"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=84689c0d600baf34d55142339f3d36cc5c43d5cb#84689c0d600baf34d55142339f3d36cc5c43d5cb"
 dependencies = [
  "anyhow",
  "hex",
@@ -2823,7 +2855,7 @@ dependencies = [
 [[package]]
 name = "eq-network-login"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=18274426b887d20fedcf6f2430fc4916b4a023f7#18274426b887d20fedcf6f2430fc4916b4a023f7"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=84689c0d600baf34d55142339f3d36cc5c43d5cb#84689c0d600baf34d55142339f3d36cc5c43d5cb"
 dependencies = [
  "cbc",
  "cipher",
@@ -2836,7 +2868,7 @@ dependencies = [
 [[package]]
 name = "eq-network-transport"
 version = "0.1.2"
-source = "git+https://github.com/eq-p99-tools/eq-network?rev=18274426b887d20fedcf6f2430fc4916b4a023f7#18274426b887d20fedcf6f2430fc4916b4a023f7"
+source = "git+https://github.com/eq-p99-tools/eq-network?rev=84689c0d600baf34d55142339f3d36cc5c43d5cb#84689c0d600baf34d55142339f3d36cc5c43d5cb"
 dependencies = [
  "anyhow",
  "crc32fast",

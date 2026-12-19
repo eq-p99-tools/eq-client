@@ -21,6 +21,8 @@ pub(crate) struct Sheets {
     drawing: Option<String>,
     /// Whether an optional icon's region contains any visible pixels.
     visible: BTreeMap<CutKey, bool>,
+    /// Caption-area light levels for the cuts that requested them.
+    luminance: BTreeMap<CutKey, Option<f32>>,
     /// Animation definitions, including missing libraries, read once per skin.
     libraries: BTreeMap<String, Option<Library>>,
     missing_item_grid: BTreeSet<String>,
@@ -51,6 +53,34 @@ impl Art<'_> {
                 .is_ok_and(|pixels| visible_pixels(&pixels, piece))
         });
         visible.then(|| self.cut(piece)).flatten()
+    }
+
+    /// Cache a sampled cut, including a transparent face. If neither the
+    /// uploaded sheet nor its file has readable pixels, a later draw can retry.
+    pub(crate) fn face_luminance(&mut self, piece: &Piece, node: &ImageNode) -> Option<f32> {
+        use std::collections::btree_map::Entry;
+        let skin = self.sheets.drawing.as_ref().unwrap_or(&self.skin.0).clone();
+        let key = (
+            skin.clone(),
+            piece.texture.clone(),
+            [piece.x, piece.y, piece.width, piece.height],
+        );
+        let vacant = match self.sheets.luminance.entry(key) {
+            Entry::Occupied(entry) => return *entry.get(),
+            Entry::Vacant(entry) => entry,
+        };
+        let sample = if let Some(sheet) = self
+            .images
+            .get(&node.image)
+            .filter(|sheet| sheet.data.is_some())
+        {
+            sample_face(sheet, piece)
+        } else {
+            let directory = self.settings.0.eq_directory.as_deref()?;
+            let pixels = texture(directory, &skin, &piece.texture).ok()?;
+            sample_face(&image(pixels), piece)
+        };
+        *vacant.insert(sample)
     }
 
     /// An item's icon in the installed skin's authored drag-item grid. The
@@ -166,6 +196,36 @@ impl Art<'_> {
             image_mode: NodeImageMode::Stretch,
             ..default()
         })
+    }
+}
+
+/// Sample the middle of the cut, away from its bevel. Transparent
+/// texels have no ink of their own and contribute no weight.
+fn sample_face(sheet: &Image, piece: &Piece) -> Option<f32> {
+    use bevy::color::Luminance;
+    if piece.width == 0
+        || piece.height == 0
+        || piece.x.checked_add(piece.width)? > sheet.width()
+        || piece.y.checked_add(piece.height)? > sheet.height()
+    {
+        return None;
+    }
+    let offsets = |size: u32| [size / 3, size / 2, size - 1 - size / 3];
+    let (mut light, mut weight) = (0.0, 0.0);
+    for dx in offsets(piece.width) {
+        for dy in offsets(piece.height) {
+            let pixel = sheet
+                .get_color_at(piece.x + dx, piece.y + dy)
+                .ok()?
+                .to_linear();
+            light += pixel.luminance() * pixel.alpha;
+            weight += pixel.alpha;
+        }
+    }
+    if weight > 0.0 {
+        Some(light / weight)
+    } else {
+        None
     }
 }
 
@@ -392,6 +452,55 @@ mod tests {
                 );
                 art.draw_in(None);
                 assert!(art.item(501).is_none());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn face_luminance_retries_unreadable_art_and_keeps_visible_and_transparent_samples() {
+        let mut app = crate::testing::app();
+        app.world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some("synthetic-install".into());
+        let file = "late-face.tga";
+        let pixels = image::RgbaImage::from_fn(12, 4, |x, _| {
+            image::Rgba([255, 255, 255, if x < 4 { 0 } else { 255 }])
+        });
+        testing::sheet(&mut app, file, pixels);
+        app.world_mut()
+            .run_system_once(move |mut art: Art| {
+                let [clear, bright, late] = [0, 4, 8].map(|x| Piece {
+                    texture: file.into(),
+                    x,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                });
+                let node = art.cut(&late).unwrap();
+                assert_eq!(art.face_luminance(&clear, &node), None);
+                assert!(
+                    art.face_luminance(&bright, &node)
+                        .is_some_and(|light| light > 0.99)
+                );
+
+                // The third cut is first requested after CPU pixels are gone,
+                // and this synthetic install has no backing file.
+                art.images.get_mut(&node.image).unwrap().data = None;
+                assert_eq!(art.face_luminance(&late, &node), None);
+
+                // Opaque black now distinguishes a new read from either cached answer.
+                let black = image::RgbaImage::from_pixel(12, 4, image::Rgba([0, 0, 0, 255]));
+                art.images.get_mut(&node.image).unwrap().data = Some(black.into_raw());
+                assert_eq!(art.face_luminance(&clear, &node), None);
+                assert!(
+                    art.face_luminance(&bright, &node)
+                        .is_some_and(|light| light > 0.99)
+                );
+                assert!(
+                    art.face_luminance(&late, &node)
+                        .is_some_and(|light| light < 0.01)
+                );
             })
             .unwrap();
     }

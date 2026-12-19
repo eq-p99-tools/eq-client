@@ -126,6 +126,14 @@ pub(crate) trait SkinWindow: Send + Sync {
     /// for it.
     fn picture(&self, _id: Option<&str>, _picture: &mut EntityCommands<'_>) {}
 
+    /// The player's signed HP when this window's gauge represents the player.
+    fn own_hp_gauge(
+        &self,
+        _world: &eq_client_core::world::ClientWorld,
+    ) -> Option<eq_client_core::world::HpGauge> {
+        None
+    }
+
     /// What the skin's gauge with this name shows, where the window fills
     /// it with something of its own.
     fn gauge(&self, _name: &str) -> Option<Shows> {
@@ -415,6 +423,8 @@ pub(crate) struct Bound {
     words: Words,
     attach: Attach,
     inside: Option<Inside>,
+    /// Optional caption ink selected from the normal face's luminance.
+    face_ink: Option<fn(f32, bool) -> Color>,
     pub(crate) look: Look,
     /// The slot of a button the toolkit stacks where the skin gives it no
     /// place, as an effects window's buffs.
@@ -442,6 +452,7 @@ impl Bound {
             words: Words::Lit,
             attach: Box::new(attach),
             inside: None,
+            face_ink: None,
             look: Look::Normal,
             stacked: None,
             empty_face: None,
@@ -518,6 +529,35 @@ impl Bound {
     ) -> Self {
         self.inside = Some(Box::new(inside));
         self
+    }
+
+    /// Use this ink rule where the normal face has visible art.
+    #[must_use]
+    pub(crate) const fn face_ink(mut self, rule: fn(f32, bool) -> Color) -> Self {
+        self.face_ink = Some(rule);
+        self
+    }
+
+    pub(super) fn ink(
+        &self,
+        button: &sidl::Button,
+        image: Option<&ImageNode>,
+        art: &mut crate::sheets::Art,
+    ) -> Color {
+        if let Some(rule) = self.face_ink
+            && let Some(piece) = &button.look.normal
+            && let Some(image) = image
+            && let Some(light) = art.face_luminance(piece, image)
+        {
+            return rule(light, self.is_dim());
+        }
+        if self.is_dim() {
+            crate::theme::INK_DIM
+        } else {
+            button
+                .text_color
+                .map_or(crate::theme::INK_BRIGHT, super::rgb)
+        }
     }
 
     #[must_use]

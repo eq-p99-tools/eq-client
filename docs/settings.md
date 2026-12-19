@@ -91,7 +91,7 @@ Mouse → Right-handed Mouse uses Windows' current primary and secondary mouse r
 
 With **Use Tell Windows** enabled, the first tell from or to a character opens a conversation. Its Send button addresses that character. Each conversation keeps its own draft, and the Tell tab retains the full history. Incoming tells leave the keyboard in the window where you were typing.
 
-**Allow Context Menus** enables the window menu on a secondary click on a draggable frame or title. Use it to reset that window’s position or minimize and restore windows that support it. **Target Click Shows Help** displays the target description and action hint from the installed string table when you select a character with a primary click.
+**Allow Context Menus** enables the window menu on a secondary click on a draggable frame or title. Use it to reset that window’s position or minimize and restore windows that support it. **Target Click Shows Help** starts on unless the installation or character settings turn it off. It displays the target description and action hint from the installed string table when you select a character with a primary click.
 
 Clear **Keep Your Layout** in Load UI Skin to return skinned windows to the selected skin’s placements when the skin loads. The equivalent command is `/loadskin name 0`. Leave it checked to retain the current placements.
 
@@ -203,7 +203,7 @@ hit point and mana numbers anywhere. The default skin's inventory shows all of
 them.
 
 Sound enablement starts from the installation's `Sound` option. The Sound Volume
-slider uses this client's scale. Titanium sound assets are loaded on demand;
+slider starts at 50% on this client's scale. Titanium sound assets are loaded on demand;
 Mac-era sound loading is not implemented. If no audio device is available the
 client reports that audio is disabled and continues.
 
@@ -274,13 +274,13 @@ installation's `eqclient.ini` when it supplies the key.
 - **Music** (`music`, on) enables zone and combat music. `Music=0` in
   `eqclient.ini` starts it off; its scale is unread, so other values leave it
   on.
-- **Music Volume** (`music_volume`, 100): the music's own volume, separate
+- **Music Volume** (`music_volume`, 50): the music's own volume, separate
   from Sound Volume.
 - **Environment Sounds** (`environment_sounds`, on): plays the zone's ambient
   emitters at the Sound Volume. As in the original client, turning it off
   also silences the zone's music regions. `EnvSounds` in `eqclient.ini` is read as TRUE
   or FALSE, which is this client's estimate; its reader is unread.
-- **Sound Realism** (`sound_realism`, 0) sets spatial reverb in 5% steps,
+- **Sound Realism** (`sound_realism`, 5) sets spatial reverb in 5% steps,
   seeded by `[Options] Realism` in `eqclient.ini` when present. Music and
   interface sounds stay dry.
 - **Combat Music** (`combat_music`, on) starts from `CombatMusic` in
@@ -398,7 +398,7 @@ The **Dangerous** section sits below the ordinary settings and includes the
 | Walk Through Objects and Doors | `walk_through_objects` | Off | Walk through placed models (including trees, rocks and structures) and closed doors without opening them. Placed models also cease to support your feet. Zone terrain, lifts and ships retain collision. Changes apply to player movement immediately. |
 | Stay in Melee Range | `melee_positioning` | Off | Approach and face the current valid auto-attack target, then circle it with bound strafe/turn actions. RMB independently rotates the camera while locked. Forward/back, two-button forward and autorun release follow; explicit attack-on, a new target choice or toggling this option rearms it. Jump suspends through landing. Uses ordinary current movement grants and stops at obstacles, zone lines and carriers; never chooses a target or enables attack. The server decides every swing |
 | Memorize Without Sitting | `memorize_while_standing` | Off | Memorizes without automatic sitting or the client preparation pause; scribing keeps its normal rules |
-| Ignore Environmental Damage | `ignore_environmental_damage` | Off | Withhold supported falls, drowning and lava heat reports. Off reports normally; air continues running and server damage still applies |
+| Ignore Environmental Damage | `ignore_environmental_damage` | Off | Withhold reports of falls, drowning, lava heat and Velious cold. The air counter keeps running and server damage still applies |
 | Gills for Days | `gills_for_days` | Off | Disables the local air calculation and hides Air Remaining on Titanium sessions that offer gameplay departures |
 | Fly | `fly` | Off | Use Fly only while levitating. Otherwise, other players see you fall and snap back. Bounded flight through Jump and Duck. Collides with solid geometry and passes through mapped water and lava. Turning it off restores gravity. |
 | Jesus Mode | `jesus_mode` | Off | Stand and move on mapped water or lava reached from above, using ordinary ground speed and collision |
@@ -473,10 +473,10 @@ breath at 0x4bdb3c, heat at 0x41d4ba and the head region at 0x489b0a.
 Unsupported geometry and unresolved character inputs withhold the
 applicable calculation.
 
-Every Titanium session, EQEmu and Project 1999 alike, takes drowning and lava
-heat reports, as the Titanium program sends them on any server it plays on.
-Characters on public servers can drown and burn. Actual body contact with lava
-drives the heat check independently of the air counter.
+On Project 1999 and on both public and local Titanium EQEmu servers, the
+client can report drowning, lava heat and cold in Velious water when it has
+the required local inputs. Heat and cold share a check at the body's origin,
+independent of the air counter.
 **Ignore Environmental Damage** withholds supported reports, including falls,
 and is off by default. Turning it on departs from the original client's
 reporting. Server health and combat updates remain authoritative. The amounts,
@@ -533,7 +533,7 @@ described in [Controls](controls.md#keyboard).
 - **Receive Guild Invites** controls new offers to join another guild. When off,
   the client answers those offers with a decline. Rank changes in your current
   guild use the normal rank rules.
-- **Join General Channels** uses the installed Titanium `AutoChannels.txt`
+- **Join General Channels** starts on unless the installation or character settings turn it off. It uses the installed Titanium `AutoChannels.txt`
   rules for automatic help, class and regional channels. The client evaluates
   the rules from your received level, class and zone, and asks the connected
   chat server to join or leave eligible channels. The chat server reports actual

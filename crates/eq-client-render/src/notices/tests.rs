@@ -1,5 +1,6 @@
 use super::*;
 use eq_client_core::Coins;
+use eq_client_core::creation::CreationOutcome;
 
 #[test]
 fn autosplit_answers_use_the_installed_toggle_lines_and_color() {
@@ -1069,6 +1070,47 @@ fn a_roll_reads_in_the_installed_strings() {
 }
 
 #[test]
+fn submitted_anonymity_is_silent_while_received_lines_and_away_feedback_remain() {
+    use eq_client_core::listing::{Anonymity, ListingChange};
+    let messages =
+        Messages::parse("EQST0002\n0 2\n13236 Received anonymous.\n13233 Received roleplay.\n");
+    for mode in [
+        Anonymity::Anonymous,
+        Anonymity::Open,
+        Anonymity::Roleplaying,
+        Anonymity::AnonymousRoleplaying,
+    ] {
+        let notice = Notice::ListingRequested(ListingChange::Anonymity(mode));
+        assert!(
+            wording(&notice, Some(&messages)).is_empty(),
+            "A submitted anonymity choice must stay silent"
+        );
+        assert!(
+            wording(&notice, None).is_empty(),
+            "A submitted anonymity choice must stay silent"
+        );
+    }
+    for (id, line) in [
+        (13236, "Received anonymous."),
+        (13233, "Received roleplay."),
+    ] {
+        let received = Notice::ServerString {
+            id,
+            arguments: Vec::new(),
+            message_type: None,
+        };
+        assert_eq!(
+            wording(&received, Some(&messages)),
+            [(Place::Chat, Said::official(line))]
+        );
+    }
+    assert_eq!(
+        wording(&Notice::ListingRequested(ListingChange::Away(true)), None),
+        [(Place::Chat, "AFK on requested.".into())]
+    );
+}
+
+#[test]
 fn the_players_listing_reads_in_the_installed_strings() {
     let messages = Messages::parse(
         "EQST0002
@@ -1635,5 +1677,80 @@ fn manual_meal_lines_do_not_replace_independent_chat_or_refusals() {
             None
         ),
         [(Place::Chat, Said::own("Original refusal"))]
+    );
+}
+
+fn linked_argument(label: &str, id: u32) -> eq_client_core::chat::RichText {
+    eq_client_core::chat::Message {
+        message: None,
+        message_hex: None,
+        text: format!("a {label}"),
+        item_links: vec![eq_client_core::chat::ItemLink {
+            body: format!("{id:040X}"),
+            text: label.into(),
+            start: 2,
+            end: 44 + label.len(),
+            text_start: 2,
+            text_end: 2 + label.len(),
+            item_id: id,
+        }],
+    }
+    .into()
+}
+
+#[test]
+fn formatted_notices_retain_clickable_links_through_the_final_chat_line() {
+    use eq_client_core::chat::Source;
+    let table = Messages::parse("EQST0002\n0 2\n1 %2 / %1 / %2 / %T3\n2 %1\n");
+    let arguments = vec![
+        linked_argument("Épée", 7),
+        linked_argument("盾", 9),
+        "2".into(),
+    ];
+    let notice = eq_client_core::world::Notice::ServerString {
+        id: 1,
+        arguments,
+        message_type: Some(10),
+    };
+    let mut lines = wording(&notice, Some(&table));
+    assert_eq!(lines.len(), 1);
+    let line = crate::chat::system_line(lines.remove(0).1);
+    assert_eq!(line.source, Source::Official);
+    assert_eq!(line.message.text, "a 盾 / a Épée / a 盾 / a Épée");
+    assert_eq!(
+        line.message
+            .item_links
+            .iter()
+            .map(|link| link.item_id)
+            .collect::<Vec<_>>(),
+        [9, 7, 9, 7]
+    );
+    for link in &line.message.item_links {
+        assert_eq!(
+            &line.message.text[link.text_start..link.text_end],
+            link.text
+        );
+        assert_eq!(link.body, format!("{:040X}", link.item_id));
+    }
+}
+
+#[test]
+fn missing_table_and_invalid_spans_keep_readable_text_without_bad_clicks() {
+    let valid = linked_argument("Épée", 7);
+    let mut invalid = linked_argument("盾", 9);
+    invalid.item_links[0].text_start = 3; // Inside a multibyte label.
+    let notice = eq_client_core::world::Notice::ServerString {
+        id: 99,
+        arguments: vec![valid, invalid],
+        message_type: None,
+    };
+    let mut lines = wording(&notice, None);
+    let line = crate::chat::system_line(lines.remove(0).1);
+    assert_eq!(line.message.text, "Server message 99: a Épée, a 盾");
+    assert_eq!(line.message.item_links.len(), 1);
+    let annotation = &line.message.item_links[0];
+    assert_eq!(
+        &line.message.text[annotation.text_start..annotation.text_end],
+        "Épée"
     );
 }

@@ -40,7 +40,7 @@ const ALLOWED: [(&str, usize, &str); 8] = [
         "the default key map with no installation is Titanium's",
     ),
     (
-        "crates/eq-client-render/src/spellbook.rs",
+        "crates/eq-client-state/src/spell_names.rs",
         1,
         "a test-only parser entry reads the Titanium spell file",
     ),
@@ -50,7 +50,7 @@ const ALLOWED: [(&str, usize, &str); 8] = [
         "the stamina text is only reached under the Titanium rule and scales as Titanium does",
     ),
     (
-        "crates/eq-client-render/src/zone_navmesh/profiles.rs",
+        "crates/eq-client-world/src/zone_navmesh/profiles.rs",
         1,
         "the recorded navigation profile is Titanium's",
     ),

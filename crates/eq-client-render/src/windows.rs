@@ -13,7 +13,7 @@ mod layout;
 pub(super) mod menu;
 pub(super) mod pointer;
 mod registry;
-mod resize;
+pub(crate) mod resize;
 pub(crate) mod selector;
 mod show;
 #[cfg(test)]
@@ -60,7 +60,6 @@ pub(super) fn register_layout(app: &mut App) {
             .after(super::escape::route)
             .in_set(super::Stage::Route),
     );
-    app.init_resource::<Moves>();
     app.add_systems(
         Update,
         store::persist
@@ -77,15 +76,10 @@ pub(super) fn register_layout(app: &mut App) {
             .before(super::Stage::Scene),
     );
     app.add_systems(PostUpdate, block_clicks);
-    // A window rebuilt on zoning takes back its old place first, so a
-    // scripted move waiting for it lands after and wins.
+    // Restore saved placement before reflowing a rebuilt window.
     app.add_systems(
         PostUpdate,
-        (
-            layout::remember,
-            scripted_moves,
-            crate::skinned::reflow_layout,
-        )
+        (layout::remember, crate::skinned::reflow_layout)
             .chain()
             .before(bevy::ui::UiSystems::Layout),
     );
@@ -221,9 +215,12 @@ pub(super) struct Frame {
 }
 
 #[derive(Component)]
-pub(super) struct DragHandle(Entity);
+pub(super) struct DragHandle(pub(crate) Entity);
 
 impl Frame {
+    pub(crate) fn resizable(&self) -> bool {
+        !self.minimized && self.resize_scope.is_some()
+    }
     pub(crate) fn full_height(&self, current: f32) -> f32 {
         match self.restored_height {
             Some((Val::Px(height), _)) if self.minimized => height,
@@ -254,6 +251,12 @@ impl Frame {
     pub(crate) fn preferred_size(&self) -> Option<Vec2> {
         self.size
             .filter(|size| Some(size.scope) == self.resize_scope && size.valid())
+            .filter(|size| {
+                size.dimensions.x >= resize::MINIMUM.x
+                    || self
+                        .authored_size
+                        .is_some_and(|original| original.x.to_bits() == size.dimensions.x.to_bits())
+            })
             .map(|size| size.dimensions)
     }
     /// Whether only this frame's title bar is currently shown.
@@ -306,9 +309,8 @@ pub(crate) fn drag_anywhere(commands: &mut Commands, frame: Entity, id: WindowId
         .insert((Button, DragHandle(frame), LayoutKey(id)));
 }
 
-/// Windows a script moves as a drag moves them, each with where its top
-/// left corner goes, in logical pixels. A move waits here until its window
-/// has a frame, so a drag of a window not open yet lands when it opens.
+/// Direct placement requests for layout fixtures only.
+#[cfg(test)]
 #[derive(Resource, Default)]
 pub(crate) struct Moves(pub(crate) Vec<(WindowId, Vec2)>);
 
@@ -326,8 +328,8 @@ fn put(node: &mut Node, frame: &mut Frame, position: Vec2, room: Vec2) {
     frame.position_fit = None;
 }
 
-/// Moves the windows a script names, as a drag moves them, so that their
-/// places are kept as a dragged window's are.
+/// Seed a manual placement without the pointer in layout tests.
+#[cfg(test)]
 fn scripted_moves(
     mut moves: ResMut<Moves>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -391,7 +393,24 @@ pub(super) struct MinimizeLabel(Entity);
 #[derive(Resource, Default)]
 pub(super) struct DragState {
     active: Option<ActiveDrag>,
+    /// Last sample processed by this owner and its actual position or resized dimensions.
+    pub(crate) scripted: Option<(crate::script::resize::Gesture, Vec2)>,
     pub(crate) cursor: Option<bevy::window::SystemCursorIcon>,
+}
+
+impl DragState {
+    pub(crate) fn dragging(&self) -> bool {
+        self.active.is_some()
+    }
+}
+
+impl ActiveDrag {
+    fn valid(&self, computed: &ComputedNode, frame: &Frame) -> bool {
+        computed.inverse_scale_factor().to_bits() == self.inverse_scale.to_bits()
+            && frame.layout_revision == self.layout_revision
+            && frame.resize_scope == self.resize_scope
+            && frame.minimized == self.minimized
+    }
 }
 
 fn drag_cursor(edges: Option<resize::Edges>) -> bevy::window::SystemCursorIcon {
@@ -495,20 +514,13 @@ pub(crate) fn title_bar_with_label(
                 });
             } else if matches!(id, WindowId::ChatGroup(_)) {
                 button
-                    .insert(crate::chat::CloseGroup(id))
+                    .insert((crate::chat::CloseGroup(id), id.close_tooltip()))
                     .with_children(|button| {
                         button.spawn(theme::text("×", Size::Body, theme::INK_BRIGHT));
                     });
             } else {
                 button
-                    .insert((
-                        crate::skinned::Closes(id),
-                        crate::tooltip::Tooltip(if id == WindowId::Options {
-                            "Close Options".into()
-                        } else {
-                            "Close; a running script continues.".into()
-                        }),
-                    ))
+                    .insert((crate::skinned::Closes(id), id.close_tooltip()))
                     .with_children(|button| {
                         button.spawn(theme::text("×", Size::Body, theme::INK_BRIGHT));
                     });
@@ -522,7 +534,7 @@ pub(super) fn input(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     script: Option<Res<crate::script::Script>>,
-    handles: Query<(&Interaction, &DragHandle)>,
+    handles: Query<(Entity, &Interaction, &DragHandle)>,
     minimizes: crate::clicks::Clicks<Minimize>,
     children: Query<&Children>,
     title_bars: Query<(), With<TitleBar>>,
@@ -536,6 +548,12 @@ pub(super) fn input(
     presses: Option<Res<crate::hud::hotbar::carry::Presses>>,
     scale: Option<Res<UiScale>>,
 ) {
+    use crate::script::resize::Stage;
+    let previous = drag.scripted.take();
+    let gesture = script.as_deref().and_then(|script| script.resize.as_ref());
+    if gesture.is_none() && previous.is_some() {
+        drag.active = None;
+    }
     drag.cursor = None;
     if profile.as_ref().is_some_and(DetectChanges::is_changed)
         || skin.as_ref().is_some_and(DetectChanges::is_changed)
@@ -571,29 +589,74 @@ pub(super) fn input(
         }
     }
 
-    // Scripted clicks can collapse a window. Dragging and resizing still use
-    // the physical cursor and require native focus.
-    if !window.focused {
+    // Only this script's own live drag may supply a cursor. Never adopt an
+    // existing capture or let a stale scripted press fall back to a move.
+    let cursor = if let Some(sample) = gesture {
+        let path = &sample.path;
+        let release = sample.stage == Stage::Release;
+        let owned = script.as_deref().is_some_and(|script| {
+            script.pointer_owned() && (release || script.pressing(MouseButton::Left, path.handle))
+        });
+        let captured = if sample.stage == Stage::Press {
+            drag.active.is_none() && mouse.just_pressed(MouseButton::Left)
+        } else {
+            previous
+                .as_ref()
+                .is_some_and(|(last, _)| sample.follows(last))
+                && drag
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.frame == path.frame && active.edges == path.edges)
+        };
+        if !owned
+            || !captured
+            || (sample.stage != Stage::Press && mouse.just_pressed(MouseButton::Left))
+            || locked.contains(path.frame)
+            || handles.get(path.handle).ok().map(|(_, _, handle)| handle.0) != Some(path.frame)
+            || !path.to.cmplt(window.physical_size().as_vec2()).all()
+        {
+            drag.active = None;
+            return;
+        }
+        if release {
+            if let Some(active) = drag.active.take()
+                && mouse.just_released(MouseButton::Left)
+                && let Some((_, applied)) = previous
+                && let Ok((node, computed, _, state)) = frames.get(path.frame)
+                && active.valid(computed, state)
+                && match active.edges {
+                    Some(_) => applied != active.size && state.preferred_size() == Some(applied),
+                    None => state.placed && (node.left, node.top) == (px(applied.x), px(applied.y)),
+                }
+            {
+                drag.scripted = Some((sample.clone(), applied));
+            }
+            return;
+        }
+        Some(sample.at)
+    } else if window.focused {
+        window.physical_cursor_position()
+    } else {
         drag.active = None;
         return;
-    }
-    let cursor = window.physical_cursor_position();
+    };
     if mouse.just_released(MouseButton::Left) || !mouse.pressed(MouseButton::Left) {
         drag.active = None;
     }
     if drag.active.is_none()
         && !mouse.pressed(MouseButton::Left)
         && let Some(cursor) = cursor
-        && let Some((_, handle)) = handles
+        && let Some((_, _, handle)) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Hovered)
+            .find(|(_, interaction, _)| **interaction == Interaction::Hovered)
         && !locked.contains(handle.0)
         && let Ok((_, computed, transform, state)) = frames.get(handle.0)
         && let Some(inverse) = transform.try_inverse()
     {
         let local = (inverse.transform_point2(cursor) + computed.size() * 0.5)
             * computed.inverse_scale_factor();
-        let edges = (!state.minimized && state.resize_scope.is_some())
+        let edges = state
+            .resizable()
             .then(|| resize::Edges::at(local, computed.size() * computed.inverse_scale_factor()))
             .flatten();
         drag.cursor = Some(drag_cursor(edges));
@@ -603,8 +666,11 @@ pub(super) fn input(
         && let Some(cursor) = cursor
         && let Some(frame) = handles
             .iter()
-            .find(|(interaction, _)| **interaction == Interaction::Pressed)
-            .map(|(_, handle)| handle.0)
+            .find(|(entity, interaction, _)| {
+                **interaction == Interaction::Pressed
+                    && gesture.is_none_or(|sample| sample.path.handle == *entity)
+            })
+            .map(|(_, _, handle)| handle.0)
         && let Ok((node, computed, transform, state)) = frames.get(frame)
         && !locked.contains(frame)
         && let Some(inverse) = transform.try_inverse()
@@ -612,9 +678,13 @@ pub(super) fn input(
         let local = (inverse.transform_point2(cursor) + computed.size() * 0.5)
             * computed.inverse_scale_factor();
         let size = computed.size() * computed.inverse_scale_factor();
-        let edges = (!state.minimized && state.resize_scope.is_some())
+        let edges = state
+            .resizable()
             .then(|| resize::Edges::at(local, size))
             .flatten();
+        if gesture.is_some_and(|sample| edges != sample.path.edges) {
+            return;
+        }
         let size = edges.map_or(size, |edges| edges.start_size(size, node));
         drag.active = Some(ActiveDrag {
             frame,
@@ -651,11 +721,7 @@ pub(super) fn input(
         return;
     };
     if let Ok((mut node, computed, _, mut frame)) = frames.get_mut(active.frame) {
-        if computed.inverse_scale_factor().to_bits() != active.inverse_scale.to_bits()
-            || frame.layout_revision != active.layout_revision
-            || frame.resize_scope != active.resize_scope
-            || frame.minimized != active.minimized
-        {
+        if !active.valid(computed, &frame) {
             drag.active = None;
             return;
         }
@@ -702,10 +768,18 @@ pub(super) fn input(
                 frame.placed = true;
                 frame.position_fit = None;
             }
+            if let Some(sample) = gesture {
+                drag.scripted = Some((sample.clone(), resized.size()));
+            }
         } else {
             let position = active.origin + (cursor - active.cursor_physical) * active.inverse_scale;
             let room = (window.physical_size().as_vec2() - computed.size()) * active.inverse_scale;
             put(&mut node, &mut frame, position, room);
+            if let Some(sample) = gesture
+                && let (Val::Px(x), Val::Px(y)) = (node.left, node.top)
+            {
+                drag.scripted = Some((sample.clone(), Vec2::new(x, y)));
+            }
         }
         drag.cursor = Some(drag_cursor(edges));
     } else {

@@ -1,0 +1,315 @@
+use super::*;
+use eq_client_core::{
+    WorldEvent,
+    clock::{Fog, ZoneSky},
+};
+use eq_client_state::online::testing as session;
+use eq_network_game::appearance::AppearanceChange;
+
+#[test]
+fn a_surface_merged_with_others_writes_only_its_own_colours() {
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0_f32; 3]; 5]);
+    write_colours(&mut mesh, 2, vec![[0.5; 4]; 2]);
+    write_colours(&mut mesh, 0, vec![[0.25; 4]; 2]);
+    let Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) =
+        mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+    else {
+        panic!("no vertex colours");
+    };
+    assert_eq!(
+        colours,
+        &[[0.25; 4], [0.25; 4], [0.5; 4], [0.5; 4], [1.0; 4]]
+    );
+    // So does a mesh of its own.
+    write_colours(&mut mesh, 0, vec![[0.75; 4]; 5]);
+    assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap().len(), 5);
+}
+
+fn colours_of(app: &App, mesh: &Handle<Mesh>) -> Vec<[f32; 4]> {
+    match app
+        .world()
+        .resource::<Assets<Mesh>>()
+        .get(mesh)
+        .unwrap()
+        .attribute(Mesh::ATTRIBUTE_COLOR)
+    {
+        Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) => colours.clone(),
+        other => panic!("no vertex colours: {other:?}"),
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // Drive the real scene through the ordered light transitions.
+fn the_scene_colours_vertices_by_baked_placed_and_carried_light() {
+    let mut online = OnlineState::new(true);
+    let mut own = session::player(7);
+    own.appearance.light = 1;
+    session::admit(&mut online, 5, own);
+    session::news(
+        &mut online,
+        [WorldEvent::Sky(ZoneSky {
+            sky: 0,
+            time_type: 4,
+            fog: [Fog {
+                color: [0; 3],
+                near: 0.0,
+                far: 0.0,
+            }; 4],
+        })],
+    );
+    let placed = PlacedLight {
+        position: [0.0, 10.0, 0.0],
+        radius: 20.0,
+        rgb: [0.9, 0.3, 0.2],
+        level: 1.0,
+    };
+    let mut scene = SceneLights::new(online.world().zone().to_owned(), vec![placed], None);
+    let mut meshes = Assets::<Mesh>::default();
+    let positions = vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 0.0, 100.0]];
+    let mesh = meshes.add(Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    ));
+    // A palace vertex: light of its own, no ambient weight.
+    let baked = [100, 50, 0, 0];
+    scene.meshes.push(LitMesh {
+        offset: 0,
+        mesh: mesh.clone(),
+        light: vec![baked; 3],
+        placed_at: Some((positions.clone(), vec![[0.0, 1.0, 0.0]; 3])),
+        additive: false,
+    });
+
+    let mut app = App::new();
+    app.insert_resource(online)
+        .insert_resource(scene)
+        .insert_resource(meshes)
+        .insert_resource(ViewerSettings(eq_client_state::ViewerConfig::default()))
+        .init_resource::<OptionsState>()
+        .init_resource::<NearbyEntities>()
+        .add_systems(Update, update);
+    app.world_mut().spawn((
+        Player,
+        Transform::from_xyz(0.0, 0.0, 0.0),
+        PlayerBody {
+            feet_offset: 0.0,
+            height: 6.0,
+            size: 6.0,
+        },
+    ));
+    app.world_mut().spawn(OrbitCamera {
+        focus: Vec3::ZERO,
+        radius: 120.0,
+        yaw: 0.0,
+        pitch: -0.5,
+        pulled: None,
+        view: default(),
+        look: 0.0,
+    });
+
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::RichLighting, false);
+    let inputs = interior_inputs(4, None, Vision::Ordinary, None);
+    let base = zone_light::base_light(baked, inputs);
+    let expect = |lights: &[PassLight], index: usize| {
+        let mut light = base;
+        for (slot, pass) in lights.iter().enumerate() {
+            let add = zone_light::point_light(slot, pass, positions[index], [0.0, 1.0, 0.0]);
+            light = std::array::from_fn(|channel| light[channel] + add[channel]);
+        }
+        zone_light::vertex_colour(light)
+    };
+    let placed_pass = PassLight {
+        position: placed.position,
+        radius: placed.radius,
+        rgb: placed.rgb,
+    };
+    let torch = carried(1).unwrap().pass(Vec3::new(0.0, 6.0 * 0.65, 0.0));
+
+    app.update();
+    // The torch is nearer the triangle than the lamp: it comes first.
+    let lit = colours_of(&app, &mesh);
+    for (index, colour) in lit.iter().enumerate() {
+        assert_eq!(*colour, expect(&[torch, placed_pass], index));
+    }
+
+    // Putting the torch away rewrites the colours with the lamp alone.
+    session::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Appearance {
+            spawn_id: 7,
+            change: AppearanceChange::Light(255),
+        }],
+    );
+    app.update();
+    assert_eq!(colours_of(&app, &mesh)[0], expect(&[placed_pass], 0));
+
+    // Seeing the world clearly draws the plain textures.
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::ClearView, true);
+    app.update();
+    assert_eq!(colours_of(&app, &mesh), vec![[1.0; 4]; 3]);
+
+    app.world_mut()
+        .resource_mut::<OptionsState>()
+        .options
+        .qol
+        .set(eq_client_core::qol::Fix::ClearView, false);
+    app.update();
+    assert_eq!(colours_of(&app, &mesh)[0], expect(&[placed_pass], 0));
+    // A zone with a sky is drawn as before.
+    session::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [WorldEvent::Sky(ZoneSky {
+            sky: 1,
+            time_type: 2,
+            fog: [Fog {
+                color: [0; 3],
+                near: 0.0,
+                far: 0.0,
+            }; 4],
+        })],
+    );
+    app.update();
+    assert_eq!(colours_of(&app, &mesh), vec![[1.0; 4]; 3]);
+}
+
+#[test]
+fn zone_surfaces_stay_unlit_and_fogged() {
+    // The colours reach the frame through an unlit material that the
+    // zone's distance fog still covers.
+    let mut materials = Assets::<StandardMaterial>::default();
+    let handle = crate::gpu_assets::create_material(
+        eq_client_assets::MaterialMode::Opaque,
+        None,
+        &mut materials,
+        true,
+    );
+    let material = materials.get(&handle).unwrap();
+    assert!(material.unlit);
+    assert!(material.fog_enabled);
+    assert_eq!(material.base_color, Color::WHITE);
+}
+
+#[test]
+fn the_interior_ambient_follows_the_time_type_raised_to_the_floor() {
+    // 0x441295: type 4 is 0.5 grey and the others without a table 0.1.
+    assert_eq!(interior_ambient(4, None, Vision::Ordinary, None), [0.5; 3]);
+    for time_type in [0, 3, 6, 255] {
+        assert_eq!(
+            interior_ambient(time_type, Some(0), Vision::Ordinary, None),
+            [0.1; 3]
+        );
+    }
+    // The floor is per channel: infravision lifts red above 0.1 but
+    // leaves type 4's 0.5 alone.
+    let infra = interior_ambient(0, None, Vision::Infra, None);
+    assert_eq!(infra, [65.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0]);
+    assert_eq!(interior_ambient(4, None, Vision::Ultra, None), [0.5; 3]);
+}
+
+#[test]
+fn time_types_one_two_and_five_follow_the_installed_day_table() {
+    // A made-up table: row h is h/24 red, a fixed green and blue.
+    let day: DayAmbient =
+        std::array::from_fn(|hour| [f32::from(u8::try_from(hour).unwrap()) / 24.0, 0.2, 0.05]);
+    for time_type in [1, 2, 5] {
+        // Noon, and noon when the time isn't given.
+        assert_eq!(
+            zone_ambient(time_type, Some(12 * 60), Some(&day)),
+            [0.5, 0.2, 0.05]
+        );
+        assert_eq!(zone_ambient(time_type, None, Some(&day)), [0.5, 0.2, 0.05]);
+        // Raised to the floor per channel.
+        assert_eq!(
+            interior_ambient(time_type, Some(0), Vision::Ordinary, Some(&day)),
+            [0.08, 0.2, 0.08]
+        );
+        // Half past six, halfway from the 6 AM row to the 7 AM one.
+        let half = zone_ambient(time_type, Some(6 * 60 + 30), Some(&day));
+        assert!((half[0] - 6.5 / 24.0).abs() < 1e-6);
+        // 11:30 PM goes halfway toward 12 AM's row.
+        let late = zone_ambient(time_type, Some(23 * 60 + 30), Some(&day));
+        assert!((late[0] - 11.5 / 24.0).abs() < 1e-6);
+        // Without the installed table, 0.1 grey.
+        assert_eq!(zone_ambient(time_type, Some(12 * 60), None), [0.1; 3]);
+    }
+}
+
+#[test]
+fn an_interior_puts_out_the_sun_and_scales_the_ambient() {
+    let lit = |interior| {
+        let mut lit = crate::daylight::lighting(
+            &ZoneSky {
+                sky: 0,
+                time_type: 4,
+                fog: [Fog {
+                    color: [0; 3],
+                    near: 0.0,
+                    far: 0.0,
+                }; 4],
+            },
+            None,
+            &eq_client_core::daylight::PROVISIONAL_DAY_NIGHT,
+        );
+        adjust(&mut lit, Vision::Ordinary, interior, 0.0);
+        lit
+    };
+    let palace = lit(Some([0.5; 3]));
+    assert_eq!(palace.sun.0, 0.0);
+    assert_eq!(palace.ambient, (75.0, [1.0; 3]));
+    assert_eq!(lit(Some([0.1; 3])).ambient, (15.0, [1.0; 3]));
+    assert!(lit(None).sun.0 > 0.0);
+}
+
+#[test]
+fn low_light_vision_comes_from_the_known_race_and_current_buffs() {
+    let mut fields = ["0"; 183];
+    fields[0] = "42";
+    fields[16] = "7";
+    fields[20] = "1";
+    fields[70] = "100";
+    fields[86] = "66";
+    let names = SpellNames::parse(&fields.join("^"));
+    let mut online = OnlineState::new(true);
+    let mut own = session::player(7);
+    own.race = 4;
+    session::admit(&mut online, 5, own);
+    assert_eq!(observer(online.world(), Some(&names)), Vision::Infra);
+    let buff = eq_client_core::Buff {
+        spell_id: 42,
+        caster_level: 20,
+        effect_type: 2,
+        bard_modifier: 10,
+        duration_ticks: 4,
+        counters: 0,
+        caster_id: 7,
+    };
+    session::news(
+        &mut online,
+        [WorldEvent::BuffSnapshot(vec![None, Some(buff)])],
+    );
+    assert_eq!(observer(online.world(), Some(&names)), Vision::Ultra);
+    session::news(
+        &mut online,
+        [WorldEvent::Buff(eq_client_core::BuffUpdate {
+            applies: eq_client_core::buffs::Applies::Received,
+            record_type: 0,
+            entity_id: 7,
+            spell_id: 42,
+            slot: 1,
+            buff: None,
+        })],
+    );
+    assert_eq!(observer(online.world(), Some(&names)), Vision::Infra);
+}

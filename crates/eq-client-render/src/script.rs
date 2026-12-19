@@ -41,6 +41,7 @@ mod scene_click;
 pub(super) use crate::motion::drops;
 pub(crate) mod pointer;
 mod report;
+pub(crate) mod resize;
 mod safeguards;
 mod scope;
 mod screenshot;
@@ -145,6 +146,7 @@ pub struct Script {
     clicked: Option<MouseButton>,
     /// A bounded semantic gesture captured over visible world space.
     world_gesture: Option<input::world::WorldGesture>,
+    pub(crate) resize: Option<resize::Gesture>,
     /// The control a scripted click pressed, which the pointer is over as
     /// the button is let go.
     pressed: Option<Entity>,
@@ -323,6 +325,7 @@ impl Script {
             guidance: None,
             clicked: None,
             world_gesture: None,
+            resize: None,
             pressed: None,
             scene: None,
             started: None,
@@ -871,6 +874,7 @@ impl Script {
 
     fn release_step(&mut self, keys: &mut Keyboard, mouse: &mut ButtonInput<MouseButton>) {
         self.world_gesture = None;
+        self.resize = None;
         for key in self.held.drain(..) {
             if !self.latched.contains(&key) {
                 keys.release(key);
@@ -1279,11 +1283,10 @@ type Layout<'w, 's> = Query<
     ),
 >;
 
-/// What a step drives besides the world: chat, window moves, the front end,
+/// What a step drives besides the world: chat, the front end,
 /// sounds and the EQ menu's state.
 type Services<'w> = (
     ResMut<'w, super::chat::ChatState>,
-    ResMut<'w, super::windows::Moves>,
     ResMut<'w, super::login::FrontEnd>,
     ResMut<'w, super::sounds::Sounds>,
     Res<'w, super::windows::menu::Menu>,
@@ -1578,7 +1581,7 @@ pub(super) fn drive(
     script: Option<ResMut<Script>>,
     input: Input,
     online: ResMut<super::online::OnlineState>,
-    (chat, moves, front, sounds, menu, shown, item): Services,
+    (chat, front, sounds, menu, shown, item): Services,
     observed: Observed,
     players: Query<&'static Transform, With<super::Player>>,
     bodies: Query<&'static super::PlayerBody, With<super::Player>>,
@@ -1616,7 +1619,7 @@ pub(super) fn drive(
         script,
         input,
         online,
-        (chat, moves, front, sounds, menu, shown, item),
+        (chat, front, sounds, menu, shown, item),
         observed,
         players,
         bodies,
@@ -1649,7 +1652,7 @@ fn run<'w, 's>(
     script: Option<ResMut<Script>>,
     input: Input<'w, 's>,
     mut online: ResMut<'w, super::online::OnlineState>,
-    (mut chat, mut moves, mut front, mut sounds, menu, mut shown, mut item): Services<'w>,
+    (mut chat, mut front, mut sounds, menu, mut shown, mut item): Services<'w>,
     mut observed: Observed<'w>,
     players: Query<'w, 's, &'static Transform, With<super::Player>>,
     bodies: Query<'w, 's, &'static super::PlayerBody, With<super::Player>>,
@@ -2070,7 +2073,6 @@ fn run<'w, 's>(
         mouse: &mut mouse,
         online: &mut online,
         chat: &mut chat,
-        moves: &mut moves,
         front: &mut front,
         sounds: &mut sounds,
         menu: &menu,

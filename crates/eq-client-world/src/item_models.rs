@@ -1,0 +1,337 @@
+//! The installed item models on the GPU, shared by everything that draws an
+//! item: items on the ground, items held in hand and projectile models.
+use crate::asset_loads::{Asset, Loads};
+use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+use bevy::prelude::*;
+use eq_client_assets::characters::CharacterAsset;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// A drawable item model.
+pub struct Shape {
+    /// The model's meshes and materials, uploaded.
+    pub primitives: crate::doors::Primitives,
+    /// Bounds in model space, when the model has geometry.
+    pub bounds: Option<(Vec3, Vec3)>,
+    /// Whether the model is flat like a shield.
+    pub flat: bool,
+    /// The particle emitters the model's actor definition carries.
+    pub actor_emitters: Arc<[eq_client_assets::items::ItemEmitter]>,
+    /// The held pose uses these joints; ground items keep their bind mesh.
+    pub rig: Option<Arc<Rig>>,
+}
+
+/// A held item's own skeleton, for models that move with joints.
+pub struct Rig {
+    /// The skeleton and its clips.
+    pub asset: CharacterAsset,
+    /// The skeleton's inverse bind poses, uploaded.
+    pub inverse_bindposes: Handle<SkinnedMeshInverseBindposes>,
+}
+
+/// The installed item models, opened when the first one is needed, and the
+/// shapes built during this admission. Archive access can outlive zones.
+#[derive(Resource, Default)]
+pub struct ItemLibrary {
+    source: Arc<Mutex<Source>>,
+    directory: Option<PathBuf>,
+    loads: Loads<String, eq_client_assets::items::ItemModel>,
+    shapes: HashMap<String, Option<Arc<Shape>>>,
+}
+
+/// The asset stores systems that build item shapes take as parameters.
+pub type GpuAssets<'a> = (
+    ResMut<'a, Assets<Image>>,
+    ResMut<'a, Assets<Mesh>>,
+    ResMut<'a, Assets<StandardMaterial>>,
+);
+
+/// Where item shapes are built.
+pub type Gpu<'a, 'b, 'c> = (
+    &'a mut Assets<Image>,
+    &'b mut Assets<Mesh>,
+    &'c mut Assets<StandardMaterial>,
+);
+
+/// Archive ownership is shared only by background jobs; the frame never locks it.
+#[derive(Default)]
+struct Source {
+    models: Option<eq_client_assets::items::ItemModels>,
+    attempted: Option<u64>,
+    actor_attempted: bool,
+    actor_items: Option<eq_client_assets::items::ActorItems>,
+}
+
+impl Source {
+    fn load(
+        &mut self,
+        directory: &Path,
+        key: &str,
+        generation: u64,
+    ) -> Option<eq_client_assets::items::ItemModel> {
+        if self.models.is_none() && self.attempted != Some(generation) {
+            self.attempted = Some(generation);
+            self.models = eq_client_assets::items::ItemModels::open(directory)
+                .inspect_err(|error| warn!("Item models unavailable: {error}"))
+                .ok();
+        }
+        if let Some(model) = self.models.as_mut().and_then(|models| {
+            models
+                .model(key)
+                .inspect_err(|error| warn!("Item model {key} unavailable: {error}"))
+                .ok()
+                .flatten()
+        }) {
+            return Some(model);
+        }
+        if !self.actor_attempted {
+            self.actor_attempted = true;
+            self.actor_items = eq_client_assets::items::ActorItems::open(directory)
+                .inspect_err(|error| warn!("EQG actor equipment unavailable: {error}"))
+                .ok()
+                .flatten();
+        }
+        self.actor_items
+            .as_mut()?
+            .model(key)
+            .inspect_err(|error| warn!("Item model {key} unavailable: {error}"))
+            .ok()
+            .flatten()
+    }
+}
+
+impl ItemLibrary {
+    /// Releases cached shapes and obsolete reads; active entities retain handles.
+    pub fn clear_shapes(&mut self) {
+        self.shapes.clear();
+        self.loads.clear();
+    }
+
+    /// Looks up a shape or requests its decode without doing archive work here.
+    pub fn shape(&mut self, key: &str, directory: Option<&Path>) -> Asset<Arc<Shape>> {
+        if self.directory.as_deref() != directory {
+            self.clear_shapes();
+            self.source = Arc::default();
+            self.directory = directory.map(Path::to_owned);
+        }
+        if let Some(shape) = self.shapes.get(key) {
+            return shape.clone().map_or(Asset::Missing, Asset::Ready);
+        }
+        let Some(directory) = self.directory.clone() else {
+            self.shapes.insert(key.to_owned(), None);
+            return Asset::Missing;
+        };
+        let source = Arc::clone(&self.source);
+        let name = key.to_owned();
+        let generation = self.loads.generation();
+        self.loads.request(name.clone(), move || {
+            eq_client_core::locks::lock(&source).load(&directory, &name, generation)
+        });
+        Asset::Pending
+    }
+
+    /// Adds an already built shape, for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn insert(&mut self, key: &str, shape: Shape) {
+        self.shapes.insert(key.to_owned(), Some(Arc::new(shape)));
+    }
+}
+
+/// Installs at most one decoded item each frame, before ground and held items.
+pub fn poll(
+    mut library: ResMut<ItemLibrary>,
+    (mut images, mut meshes, mut materials): GpuAssets,
+    mut binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+) {
+    if let Some((key, model)) = library.loads.poll() {
+        let shape = model.map(|model| {
+            Arc::new(build(
+                model,
+                (&mut images, &mut meshes, &mut materials),
+                &mut binds,
+            ))
+        });
+        library.shapes.insert(key, shape);
+    }
+}
+
+fn build(
+    model: eq_client_assets::items::ItemModel,
+    (images, meshes, materials): Gpu,
+    binds: &mut Assets<SkinnedMeshInverseBindposes>,
+) -> Shape {
+    let bounds = bounds(model.primitives.iter().flat_map(|part| &part.positions));
+    let textures = crate::gpu_assets::create_texture_images(model.textures, images);
+    // Held items hang under a spawn. The same geometry remains available in
+    // the render world for ground items and projectiles.
+    let primitives = crate::gpu_assets::create_render_primitives(
+        model.primitives,
+        &[],
+        &textures,
+        meshes,
+        materials,
+        true,
+        crate::character::ON_A_SPAWN,
+    );
+    let rig = model.rig.and_then(|asset| {
+        let inverse = asset.inverse_bind()?.to_vec();
+        if primitives.iter().enumerate().any(|(index, (mesh, _))| {
+            meshes
+                .get_mut(mesh)
+                .and_then(|mut mesh| crate::character::bind(&mut mesh, asset.skin(index)?))
+                .is_none()
+        }) {
+            return None;
+        }
+        Some(Arc::new(Rig {
+            asset: *asset,
+            inverse_bindposes: binds.add(SkinnedMeshInverseBindposes::from(inverse)),
+        }))
+    });
+    Shape {
+        primitives,
+        bounds,
+        flat: model.flat,
+        actor_emitters: model.actor_emitters.into(),
+        rig,
+    }
+}
+
+/// The smallest box around some points.
+pub fn bounds<'a>(points: impl Iterator<Item = &'a [f32; 3]>) -> Option<(Vec3, Vec3)> {
+    points
+        .map(|point| Vec3::from_array(*point))
+        .fold(None, |bounds, point| {
+            Some(bounds.map_or((point, point), |(min, max): (Vec3, Vec3)| {
+                (min.min(point), max.max(point))
+            }))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_releases_cached_shapes_but_not_active_owners() {
+        let mut library = ItemLibrary::default();
+        library.insert(
+            "IT1",
+            Shape {
+                primitives: Vec::new(),
+                bounds: None,
+                flat: false,
+                actor_emitters: std::sync::Arc::default(),
+                rig: None,
+            },
+        );
+        let active = library.shapes["IT1"].as_ref().unwrap().clone();
+        let lifetime = Arc::downgrade(&active);
+        let source = Arc::clone(&library.source);
+        library.clear_shapes();
+        assert!(library.shapes.is_empty());
+        assert!(Arc::ptr_eq(&source, &library.source));
+        assert!(lifetime.upgrade().is_some());
+        drop(active);
+        assert!(lifetime.upgrade().is_none());
+    }
+    use bevy::asset::RenderAssetUsages;
+    use eq_client_assets::{MaterialMode, ZonePrimitive, items::ItemModel};
+
+    #[test]
+    #[ignore = "requires EQ_PROBE_INSTALL with the installed Titanium equipment archives"]
+    fn installed_skeletal_item_uploads_weighted_geometry_and_cast_poses() {
+        use bevy::mesh::VertexAttributeValues;
+
+        let directory = PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
+        let mut items = eq_client_assets::items::ActorItems::open(&directory)
+            .unwrap()
+            .unwrap();
+        let model = items.model("IT10750").unwrap().unwrap();
+        let (mut images, mut meshes, mut materials, mut binds) = (
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+            Assets::default(),
+        );
+        let shape = build(
+            model,
+            (&mut images, &mut meshes, &mut materials),
+            &mut binds,
+        );
+        let rig = shape.rig.as_ref().unwrap();
+        assert_eq!(binds.get(&rig.inverse_bindposes).unwrap().len(), 9);
+        // This hinged item assigns each vertex to one of several joints.
+        let assigned: std::collections::HashSet<_> = shape
+            .primitives
+            .iter()
+            .flat_map(|(handle, _)| {
+                let mesh = meshes.get(handle).unwrap();
+                let Some(VertexAttributeValues::Uint16x4(joints)) =
+                    mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+                else {
+                    panic!("missing joint attributes");
+                };
+                joints.iter().map(|vertex| vertex[0])
+            })
+            .collect();
+        assert!(assigned.len() > 1);
+        let bones: Vec<_> = shape
+            .actor_emitters
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.timing,
+                    eq_client_assets::items::ActorTiming::Animation { clip: "T04", .. }
+                )
+            })
+            .filter_map(|row| row.bone)
+            .collect();
+        let length = rig.asset.clip_seconds("T04").unwrap();
+        let start = rig.asset.joints("T04", 0.0, false);
+        let moved = (1_u16..=4).any(|step| {
+            let at = length * f32::from(step) / 5.0;
+            let posed = rig.asset.joints("T04", at, false);
+            bones
+                .iter()
+                .any(|&bone| !posed[bone].abs_diff_eq(start[bone], 0.001))
+        });
+        assert!(moved);
+    }
+
+    #[test]
+    fn shapes_keep_their_vertices_where_clicks_are_picked() {
+        let mut images = Assets::<Image>::default();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let model = ItemModel {
+            name: "IT1".into(),
+            primitives: vec![ZonePrimitive {
+                positions: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                normals: Vec::new(),
+                texture_coordinates: Vec::new(),
+                indices: vec![0, 1, 2],
+                texture: None,
+                material_mode: MaterialMode::Opaque,
+                light: Vec::new(),
+            }],
+            textures: Vec::new(),
+            flat: false,
+            actor_emitters: Vec::new(),
+            rig: None,
+        };
+        let shape = build(
+            model,
+            (&mut images, &mut meshes, &mut materials),
+            &mut Assets::default(),
+        );
+        assert_eq!(shape.primitives.len(), 1);
+        for (mesh, _) in &shape.primitives {
+            let usage = meshes.get(mesh).unwrap().asset_usage;
+            assert!(
+                usage.contains(RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
+            );
+        }
+    }
+}

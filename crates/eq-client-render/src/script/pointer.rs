@@ -18,7 +18,11 @@ use bevy::{
     window::{PrimaryWindow, SystemCursorIcon},
 };
 
-use crate::windows::pointer::{LINE_PIXELS, TakesWheel, Wheel};
+use crate::windows::{
+    DragHandle, DragState, Frame, PositionLocked, WindowId,
+    pointer::{LINE_PIXELS, TakesWheel, Wheel},
+    resize::Edges,
+};
 
 /// How long the script pointer takes to glide to a control.
 pub(super) const GLIDE: Duration = Duration::from_millis(250);
@@ -109,6 +113,9 @@ pub(crate) struct Aim<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     cameras: Query<'w, 's, &'static Camera, With<crate::OrbitCamera>>,
     nodes: Nodes<'w, 's>,
+    frames: Query<'w, 's, (Entity, &'static WindowId, &'static Frame), Without<PositionLocked>>,
+    handles: Query<'w, 's, (Entity, &'static DragHandle)>,
+    pub(super) drag: Option<Res<'w, DragState>>,
     world_ui: crate::windows::pointer::WorldUi<'w, 's>,
     clipping: Query<
         'w,
@@ -133,6 +140,78 @@ pub(crate) struct Aim<'w, 's> {
 }
 
 impl Aim<'_, '_> {
+    /// Resolve a press on the measured frame, allowing a border handle that
+    /// belongs to that same frame. Both ends are in physical canvas pixels.
+    pub(super) fn drag_path(
+        &self,
+        id: WindowId,
+        edges: Option<Edges>,
+        target: Vec2,
+    ) -> Option<super::resize::DragPath> {
+        let mut candidates = self.frames.iter().filter(|(_, window, _)| **window == id);
+        let (frame, _, state) = candidates.next()?;
+        if candidates.next().is_some() || self.drag.as_ref()?.dragging() {
+            return None;
+        }
+        let (_, transform, node, _, visibility, ..) = self.nodes.get(frame).ok()?;
+        let inverse = node.inverse_scale_factor();
+        if !visibility?.get() || !inverse.is_finite() || inverse <= 0.0 {
+            return None;
+        }
+        let bounds = self.windows.single().ok()?.physical_size().as_vec2();
+        let inside = |p: Vec2| p.cmpge(Vec2::ZERO).all() && p.cmplt(bounds).all();
+        let Some(edge) = edges else {
+            // Match the move owner's measured origin and screen clamp. A real
+            // drag surface must be reachable away from any resize band.
+            let origin = (transform.translation - node.size() * 0.5) * inverse;
+            let room = ((bounds - node.size()) * inverse).max(Vec2::ZERO);
+            let travel = (target.clamp(Vec2::ZERO, room) - origin) / inverse;
+            let local = transform.try_inverse()?;
+            return self
+                .handles
+                .iter()
+                .filter(|(_, owner)| owner.0 == frame)
+                .find_map(|(handle, _)| {
+                    let point = self.reachable(handle, |at| {
+                        let from = at * self.scale();
+                        let press = (local.transform_point2(from) + node.size() * 0.5) * inverse;
+                        inside(from)
+                            && inside(from + travel)
+                            && (!state.resizable()
+                                || Edges::at(press, node.size() * inverse).is_none())
+                    })?;
+                    let from = point * self.scale();
+                    let to = from + travel;
+                    Some(super::resize::DragPath {
+                        frame,
+                        handle,
+                        edges,
+                        from,
+                        to,
+                    })
+                });
+        };
+        if !state.resizable() {
+            return None;
+        }
+        edge.points(node.size() * inverse).find_map(|local| {
+            let from = transform.transform_point2(local / inverse - node.size() * 0.5);
+            let to = from + transform.matrix2 * (target / inverse);
+            if !inside(from) || !inside(to) {
+                return None;
+            }
+            let handle = self.under(from / self.scale())?;
+            let (_, owner) = self.handles.get(handle).ok()?;
+            (owner.0 == frame).then_some(super::resize::DragPath {
+                frame,
+                handle,
+                edges,
+                from,
+                to,
+            })
+        })
+    }
+
     /// A visible world point, using the same blocking geometry as native
     /// world input. Prefer the center, then a small finite viewport grid.
     pub(super) fn world_at(&self) -> Option<Vec2> {
@@ -197,11 +276,13 @@ impl Aim<'_, '_> {
     /// as a player clicks the part of a button they can see. The middle
     /// again when no tried point of it shows, so the click stops as covered.
     pub(super) fn clickable(&self, entity: Entity) -> Option<Vec2> {
+        self.reachable(entity, |_| true)
+            .or_else(|| self.middle(entity))
+    }
+
+    fn reachable(&self, entity: Entity, accepts: impl Fn(Vec2) -> bool) -> Option<Vec2> {
         const TRIED: [f32; 4] = [0.25, 0.75, 0.1, 0.9];
-        let middle = self.middle(entity)?;
-        let Some(mut rect) = self.rect(entity) else {
-            return Some(middle);
-        };
+        let mut rect = self.rect(entity)?;
         // A row taller than its wheel viewport can never fit whole. Try the
         // visible slice, still subject to the ordinary topmost/clipping test.
         if let Some(view) = self.wheel_list(entity).and_then(|list| self.rect(list))
@@ -210,18 +291,18 @@ impl Aim<'_, '_> {
             rect = rect.intersect(view);
         }
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return Some(middle);
+            return None;
         }
-        if self.under(rect.center()) == Some(entity) {
+        let shows = |at: &Vec2| accepts(*at) && self.under(*at) == Some(entity);
+        if shows(&rect.center()) {
             return Some(rect.center());
         }
-        let shown = TRIED
+        TRIED
             .into_iter()
             .flat_map(|y| [0.5, 0.25, 0.75, 0.1, 0.9].map(|x| Vec2::new(x, y)))
             .chain(TRIED.map(|x| Vec2::new(x, 0.5)))
             .map(|part| rect.min + rect.size() * part)
-            .find(|at| self.under(*at) == Some(entity));
-        Some(shown.unwrap_or(middle))
+            .find(shows)
     }
 
     /// Where a laid-out node is drawn, in the window's logical pixels.
