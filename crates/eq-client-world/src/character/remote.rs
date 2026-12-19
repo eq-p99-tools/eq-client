@@ -1,4 +1,4 @@
-//! Titanium's other-player locomotion; no movement or network authority.
+//! Titanium's remote locomotion. Clip selection has no movement or network authority.
 
 use super::{Reported, TICKS_PER_SECOND, reported_motion};
 use eq_client_core::{SpawnState, world::ClientWorld};
@@ -102,6 +102,27 @@ impl<'a> Motion<'a> {
             rate
         })
     }
+}
+
+/// When the report carries forward input alone, both ground controllers
+/// compare that signed input with walk speed for ordinary NPCs. Leave the
+/// mount midpoint and the newer controller's raised threshold to their
+/// existing fallback until the exceptional cases are resolved.
+pub(super) fn npc_runs_from_input(world: &ClientWorld, id: u16) -> bool {
+    if !eq_client_state::generations::dialect(world.generation()).remote_motion_read {
+        return false;
+    }
+    let Some(spawn) = world.spawn(id) else {
+        return false;
+    };
+    let state = &spawn.state;
+    state.kind == eq_client_core::SpawnKind::Npc
+        && state.appearance.fly_mode == eq_client_core::outfit::FlyMode::Off
+        && !matches!(state.race, 0 | 216 | 403 | 405..)
+        && state.walk_speed.is_finite()
+        && state.walk_speed > 0.0
+        && state.forward.is_finite()
+        && runs(state)
 }
 
 /// Normal races compare signed input strictly against walk speed. Only

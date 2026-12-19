@@ -1743,8 +1743,13 @@ fn paced(
     // the walk toggle is on.
     let runs = if own {
         !controls.is_some_and(|controls| controls.choices.walking)
+    } else if let Some(running) = remote_runs {
+        running
+    } else if selected.0 == "L01" && speed == 0.0 {
+        // An NPC can be carried by forward input alone between reports.
+        id.is_some_and(|id| remote::npc_runs_from_input(world, id))
     } else {
-        remote_runs.unwrap_or_else(|| runs(speed, walk_speed))
+        runs(speed, walk_speed)
     };
     let selected = paced_clip(selected, runs, |clip| asset.clip_moves_body(clip));
     if selected != current && matches!(selected.0, "L01" | "L02") {
@@ -1766,7 +1771,7 @@ fn paced(
 
 /// The pace a drawn character moves at, in units per second, with its
 /// record's walk and run speeds: another spawn's by the speed of its latest
-/// report, from which [`eq_client_core::movement::runs`] decides; the
+/// report, even when its input decides the clip separately in [`paced`]; the
 /// player's by the speed its movement asks for (its run, or its walk while
 /// walking), logged beside its choice.
 fn pace(
