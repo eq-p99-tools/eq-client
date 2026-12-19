@@ -2759,6 +2759,7 @@ dependencies = [
  "eq-client-crash",
  "eq-client-movement",
  "eq-client-script",
+ "eq-client-state",
  "eq-network-game",
  "image",
  "jiff",
@@ -2783,6 +2784,16 @@ dependencies = [
  "bevy_math",
  "eq-client-core",
  "serde_json",
+]
+
+[[package]]
+name = "eq-client-state"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "eq-client-assets",
+ "eq-client-core",
+ "eq-client-script",
 ]
 
 [[package]]
