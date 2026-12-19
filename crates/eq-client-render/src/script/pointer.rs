@@ -172,16 +172,17 @@ impl Aim<'_, '_> {
                 .iter()
                 .filter(|(_, owner)| owner.0 == frame)
                 .find_map(|(handle, _)| {
-                    let point = self.clickable(handle)?;
+                    let point = self.reachable(handle, |at| {
+                        let from = at * self.scale();
+                        let press = (local.transform_point2(from) + node.size() * 0.5) * inverse;
+                        inside(from)
+                            && inside(from + travel)
+                            && (!state.resizable()
+                                || Edges::at(press, node.size() * inverse).is_none())
+                    })?;
                     let from = point * self.scale();
                     let to = from + travel;
-                    let press = (local.transform_point2(from) + node.size() * 0.5) * inverse;
-                    (inside(from)
-                        && inside(to)
-                        && self.under(point) == Some(handle)
-                        && (!state.resizable()
-                            || Edges::at(press, node.size() * inverse).is_none()))
-                    .then_some(super::resize::DragPath {
+                    Some(super::resize::DragPath {
                         frame,
                         handle,
                         edges,
@@ -275,11 +276,13 @@ impl Aim<'_, '_> {
     /// as a player clicks the part of a button they can see. The middle
     /// again when no tried point of it shows, so the click stops as covered.
     pub(super) fn clickable(&self, entity: Entity) -> Option<Vec2> {
+        self.reachable(entity, |_| true)
+            .or_else(|| self.middle(entity))
+    }
+
+    fn reachable(&self, entity: Entity, accepts: impl Fn(Vec2) -> bool) -> Option<Vec2> {
         const TRIED: [f32; 4] = [0.25, 0.75, 0.1, 0.9];
-        let middle = self.middle(entity)?;
-        let Some(mut rect) = self.rect(entity) else {
-            return Some(middle);
-        };
+        let mut rect = self.rect(entity)?;
         // A row taller than its wheel viewport can never fit whole. Try the
         // visible slice, still subject to the ordinary topmost/clipping test.
         if let Some(view) = self.wheel_list(entity).and_then(|list| self.rect(list))
@@ -288,18 +291,18 @@ impl Aim<'_, '_> {
             rect = rect.intersect(view);
         }
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return Some(middle);
+            return None;
         }
-        if self.under(rect.center()) == Some(entity) {
+        let shows = |at: &Vec2| accepts(*at) && self.under(*at) == Some(entity);
+        if shows(&rect.center()) {
             return Some(rect.center());
         }
-        let shown = TRIED
+        TRIED
             .into_iter()
             .flat_map(|y| [0.5, 0.25, 0.75, 0.1, 0.9].map(|x| Vec2::new(x, y)))
             .chain(TRIED.map(|x| Vec2::new(x, 0.5)))
             .map(|part| rect.min + rect.size() * part)
-            .find(|at| self.under(*at) == Some(entity));
-        Some(shown.unwrap_or(middle))
+            .find(shows)
     }
 
     /// Where a laid-out node is drawn, in the window's logical pixels.

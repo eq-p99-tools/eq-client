@@ -863,6 +863,52 @@ fn scripted_drag_cannot_place_an_unreachable_window_now_or_after_unlock() {
 }
 
 #[test]
+fn scripted_drag_uses_visible_title_space_and_the_normal_screen_clamp() {
+    for resizable in [false, true] {
+        let (mut app, frame) = resize_script(1.0, r#"drag("chat", 9000, 8000)"#);
+        let world = app.world_mut();
+        world.entity_mut(frame).remove::<DragHandle>();
+        if !resizable {
+            world.get_mut::<Frame>(frame).unwrap().resize_scope = None;
+        }
+        let title = world
+            .spawn((
+                Button,
+                DragHandle(frame),
+                ChildOf(frame),
+                InheritedVisibility::VISIBLE,
+                ComputedNode {
+                    size: Vec2::new(400.0, 24.0),
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(Vec2::new(300.0, 92.0)),
+                bevy::ui::ComputedStackIndex(2),
+            ))
+            .id();
+        world.spawn((
+            Button,
+            ChildOf(title),
+            InheritedVisibility::VISIBLE,
+            ComputedNode {
+                size: Vec2::new(100.0, 24.0),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(Vec2::new(300.0, 92.0)),
+            bevy::ui::ComputedStackIndex(3),
+        ));
+        let mut pressed = false;
+        for ms in (0..=960).step_by(16) {
+            resize_tick(&mut app, ms);
+            pressed |= app.world().get::<Interaction>(title) == Some(&Interaction::Pressed);
+        }
+        resize_finished(&app, crate::script::Phase::Completed);
+        assert!(pressed);
+        let node = app.world().get::<Node>(frame).unwrap();
+        assert_eq!((node.left, node.top), (px(2600), px(1750)));
+    }
+}
+
+#[test]
 fn scripted_drag_loses_capture_when_the_window_is_locked() {
     let (mut app, frame) = resize_script(1.0, r#"drag("chat", 280, 160)"#);
     let mut locked = false;
