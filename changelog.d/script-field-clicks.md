@@ -1,1 +1,0 @@
-- Scripts can click the Alarm and Notes text boxes by their skin IDs and type into them.
