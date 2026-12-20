@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@698de043d611160ec7d9bcbc06d99c792ffc7acf
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@8729a5b653a39754baa13bcf80faf8ea4b229bca
     with:
       app: ma
 
@@ -38,28 +38,10 @@ jobs:
       - run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
       - run: ./contrib/check.ps1 -Test -Toolchain 1.99.0
 
-  linux:
-    needs: validate
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.validate.outputs.source }}
-          persist-credentials: false
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y pkg-config libasound2-dev
-      - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
-      - run: cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
-      - run: cargo test -p eq-client-movement --locked
-
   build:
     outputs:
       unsigned-sha256: ${{ steps.unsigned.outputs.sha256 }}
-    needs: [validate, check, linux]
+    needs: [validate, check]
     runs-on: windows-2025
     env:
       TAG: ${{ needs.validate.outputs.tag }}
@@ -87,6 +69,7 @@ jobs:
         run: |
           $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/unsigned"
           $exe = Copy-Item -LiteralPath "target/x86_64-pc-windows-msvc/release/eq-client.exe" -Destination "$dir/$env:WINDOWS_EXE" -PassThru
+          ./contrib/check-windows-version.ps1 -Executable $exe.FullName -Version ($env:TAG.Substring(1))
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.md $dir
           $hash = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -124,7 +107,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath "unsigned/$env:WINDOWS_EXE" -Algorithm SHA256).Hash
           if ($hash -cne $env:EXPECTED) { throw 'Unsigned executable changed' }
       - name: Sign the Windows executable
-        uses: eq-p99-tools/release-workflows/actions/sign-windows@698de043d611160ec7d9bcbc06d99c792ffc7acf
+        uses: eq-p99-tools/release-workflows/actions/sign-windows@8729a5b653a39754baa13bcf80faf8ea4b229bca
         with:
           path: ${{ github.workspace }}/unsigned/${{ env.WINDOWS_EXE }}
         env:
@@ -200,12 +183,12 @@ jobs:
           compression-level: 0
 
   draft:
-    needs: [validate, check, linux, verify-windows]
+    needs: [validate, check, verify-windows]
     permissions:
       contents: write
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@698de043d611160ec7d9bcbc06d99c792ffc7acf
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@8729a5b653a39754baa13bcf80faf8ea4b229bca
     with:
       app: ma
