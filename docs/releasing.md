@@ -44,7 +44,7 @@ The workflow does not publish it.
 ## Windows signing
 
 Restrict the `windows-signing` environment to protected release tags.
-Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/8729a5b653a39754baa13bcf80faf8ea4b229bca/actions/sign-windows)
+Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/96e77325b4382791db01f544fab4df9691e95211/actions/sign-windows)
 and bind a dedicated GitHub OIDC identity to this environment. Limit Azure
 signing rights to the intended Public Trust profile.
 
