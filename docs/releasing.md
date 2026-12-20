@@ -33,6 +33,10 @@ gh attestation verify "$file" --repo eq-p99-tools/eq-client \
   --deny-self-hosted-runners
 ```
 
+A branch can change its own workflow guard, so require the exact
+`--source-ref`, `--source-digest` and `--signer-workflow` above and never
+promote a candidate that fails verification.
+
 Confirm the verified invocation matches the selected run. Check the
 executable on Windows in a clean folder before promotion. Its
 `--version` output must identify the release version, revision and clean
