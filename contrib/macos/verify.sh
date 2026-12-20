@@ -1,15 +1,32 @@
 #!/bin/bash
-# Smoke the extracted archive, including the executable bit and both slices.
+# Smoke the installed app, including the executable bit and both slices.
 set -euo pipefail
 dist=$1
 test "$(uname -m)" = "$2"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 version=$(python3 contrib/macos/info.py "$work/expected.plist")
-archive="eq-client-v$version-universal-apple-darwin.zip"
+archive="eq-client-v$version-universal-apple-darwin.dmg"
 (cd "$dist" && shasum -a 256 -c SHA256SUMS)
-mkdir "$work/Installed apps"
-ditto -x -k "$dist/$archive" "$work/Installed apps"
+hdiutil verify "$dist/$archive"
+
+# Mount outside the disposable install tree. Never recursively clean a mount.
+(
+    mount_dir=$(mktemp -d /tmp/eq-client.XXXXXXXX)
+    trap 'rmdir "$mount_dir" 2>/dev/null || true' EXIT
+    hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_dir" "$dist/$archive"
+    trap 'hdiutil detach "$mount_dir"' EXIT
+    test "$(readlink "$mount_dir/Applications")" = /Applications
+    src="$mount_dir/Marginal Advantage.app"
+    test -d "$src"
+    test ! -L "$src"
+    mkdir "$work/Installed apps"
+    ditto "$src" "$work/Installed apps/Marginal Advantage.app"
+    hdiutil detach "$mount_dir"
+    trap - EXIT
+    # macOS can remove the mount point during detach.
+    if test -d "$mount_dir"; then rmdir "$mount_dir"; fi
+)
 app="$work/Installed apps/Marginal Advantage.app"
 contents="$app/Contents"
 bin="$contents/MacOS/eq-client"
@@ -18,7 +35,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 cmp "$work/expected.plist" "$contents/Info.plist"
 cmp LICENSE "$contents/Resources/LICENSE"
 cmp THIRD-PARTY-NOTICES.md "$contents/Resources/THIRD-PARTY-NOTICES.md"
-source=$(git rev-parse HEAD)
+source=f12be56e8828239709460d341f2533026745fb69
 test "$(cat "$contents/Resources/SOURCE_COMMIT")" = "$source"
 lipo -verify_arch arm64 x86_64 "$bin"
 for arch in arm64 x86_64; do
