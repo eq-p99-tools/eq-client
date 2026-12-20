@@ -19,8 +19,11 @@ version=$(python3 contrib/macos/info.py "$contents/Info.plist")
 plutil -lint "$contents/Info.plist"
 codesign --force --options runtime --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
-archive="eq-client-v$version-universal-apple-darwin.zip"
-ditto -c -k --norsrc --noextattr --noqtn --keepParent "$app" "$out/$archive"
+# Manual users can drag the app to the shortcut. A launcher copies only the app.
+ln -s /Applications "$stage/Applications"
+archive="eq-client-v$version-universal-apple-darwin.dmg"
+hdiutil create -srcfolder "$stage" -volname "Marginal Advantage" \
+    -fs HFS+ -format UDZO "$out/$archive"
 cd "$out"
 shasum -a 256 "$archive" > SHA256SUMS
 cat SHA256SUMS
