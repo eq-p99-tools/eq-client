@@ -1,0 +1,1 @@
+- Build Windows release candidates from reviewed main with source identifiers, checksums and GitHub provenance.
