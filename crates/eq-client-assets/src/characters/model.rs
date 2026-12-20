@@ -534,6 +534,10 @@ impl CharacterAsset {
         )
     }
 
+    pub(super) fn with_graphics(self, _packs: crate::GraphicsPacks) -> Result<Self, LoadError> {
+        Ok(self)
+    }
+
     /// The archive the model came from.
     #[must_use]
     pub fn source(&self) -> &Path {

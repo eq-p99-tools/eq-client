@@ -658,3 +658,78 @@ fn chest_point_uses_authored_alias_priority_independent_of_bone_order() {
     let names = ["HUMCH_TRACK", "HUMCHEST_POINT_TRACK", "SPELLPOINT_CHEST"];
     assert_eq!(spell_points(&names, "HUM", &parents)[1], Some(2));
 }
+
+fn packed_character(root: &crate::graphics_packs::tests::Installation) -> CharacterAsset {
+    use crate::{graphics_packs::tests::png, test_world::archive};
+    let mut model = turning();
+    model.source = root.0.join("global_chr.s3d");
+    std::fs::write(
+        &model.source,
+        archive(&[("coat.bmp", png(2)), ("other.bmp", png(3))]),
+    )
+    .unwrap();
+    model
+        .textures
+        .push(crate::decode_texture("face.bmp", &png(1), true).unwrap());
+    for (name, member) in [("COAT", "coat.bmp"), ("OTHER", "other.bmp")] {
+        model
+            .catalog
+            .insert(name.into(), (Some(member.into()), MaterialMode::Opaque));
+    }
+    root.put(
+        "low/global_chr.s3d",
+        &archive(&[
+            ("global_chr.wld", vec![0]),
+            ("face.bmp", png(4)),
+            ("coat.bmp", png(5)),
+        ]),
+    );
+    root.put("high/global_chr.s3d/coat.bmp", &png(6));
+    root.put("high/qeynos_chr.s3d/face.bmp", &png(7));
+    root.put("high/global_chr.s3d/unknown.bmp", &png(8));
+    model
+}
+
+#[test]
+fn character_packs_keep_the_chosen_archive_for_base_and_later_materials() {
+    let root = crate::graphics_packs::tests::Installation::new();
+    let model = packed_character(&root);
+    let color = |asset: &CharacterAsset, name| {
+        let (texture, mode) = asset.material_texture(name).unwrap().unwrap();
+        assert_eq!(mode, MaterialMode::Opaque);
+        texture.rgba8[0]
+    };
+    assert_eq!(color(&model, "coat"), 2);
+    for (ids, base, coat) in [
+        (vec![], 1, 2),
+        (vec!["low".into(), "high".into()], 4, 6),
+        (vec!["high".into(), "low".into()], 4, 5),
+    ] {
+        let packs = crate::GraphicsPacks::open(&root.0, &ids).unwrap();
+        let loaded = model.clone().with_graphics(packs).unwrap();
+        assert_eq!(loaded.source(), model.source());
+        assert_eq!(loaded.animation_codes(), model.animation_codes());
+        assert_eq!(loaded.textures[0].rgba8[0], base);
+        assert_eq!(color(&loaded.clone(), "coat"), coat);
+        assert_eq!(color(&loaded, "other"), 3);
+        assert!(loaded.material_texture("unknown").unwrap().is_none());
+    }
+}
+
+#[test]
+fn character_packs_report_a_broken_replacement_without_changing_models() {
+    let root = crate::graphics_packs::tests::Installation::new();
+    let model = packed_character(&root);
+    root.put("broken/global_chr.s3d/coat.bmp", b"bad coat");
+    let packs = crate::GraphicsPacks::open(&root.0, &["broken".into()]).unwrap();
+    let loaded = model.clone().with_graphics(packs.clone()).unwrap();
+    assert!(matches!(
+        loaded.material_texture("coat"),
+        Err(LoadError::GraphicsPack(_))
+    ));
+    root.put("broken/global_chr.s3d/face.bmp", b"bad face");
+    assert!(matches!(
+        model.with_graphics(packs),
+        Err(LoadError::GraphicsPack(_))
+    ));
+}
