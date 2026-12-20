@@ -482,7 +482,7 @@ fn a_slash_line_is_taken_as_the_player_would_type_it() {
         "ranged 12",
         "consent",
         "guildleader Member",
-        "guildmotd Café rendezvous",
+        "guildmotd CafÃ© rendezvous",
     ] {
         assert_eq!(
             parse(&format!("slash(\"{line}\")"), base).unwrap(),
@@ -1683,4 +1683,31 @@ fn group_decline_click_targets_the_invitation_button() {
         steps,
         [Step::Click(ClickTarget::Button("group", "DeclineButton"))]
     );
+}
+
+#[test]
+fn map_toolbar_and_layer_steps_use_the_named_controls() {
+    let base = std::path::Path::new(".");
+    for line in [
+        r#"click("map", "toolbar")"#,
+        r#"click("map_layer", 1, "hidden")"#,
+        r#"click("map_layer", 2, "visible")"#,
+        r#"click("map_layer", 3, "active")"#,
+        r#"click("map_label", "Layer", "Ten", "Mark")"#,
+        r#"click("button", "map-toolbar", "MTW_SaveMapButton")"#,
+        r#"click("button", "map", "MVW_Layer1Button")"#,
+    ] {
+        assert!(
+            matches!(parse(line, base).unwrap().as_slice(), [Step::Click(_)]),
+            "{line}"
+        );
+    }
+    for line in [
+        r#"click("map_layer", 0, "hidden")"#,
+        r#"click("map_layer", 4, "active")"#,
+        r#"click("map_layer", 2, "toggle")"#,
+        r#"click("map_label")"#,
+    ] {
+        assert!(parse(line, base).is_err(), "{line}");
+    }
 }
