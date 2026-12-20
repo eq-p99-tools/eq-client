@@ -1146,6 +1146,113 @@ mod tests {
         unreachable!()
     }
 
+    fn pack_button(app: &mut App, caption: &str) -> Entity {
+        let world = app.world_mut();
+        let matches: Vec<_> = world
+            .query_filtered::<(Entity, &Text), With<Button>>()
+            .iter(world)
+            .filter(|(_, text)| text.0 == caption)
+            .map(|(entity, _)| entity)
+            .collect();
+        assert_eq!(matches.len(), 1, "expected one {caption} control");
+        matches[0]
+    }
+
+    fn pack_controls(app: &mut App) {
+        crate::clicks::testing::install(app);
+        app.init_resource::<WatchState>()
+            .init_resource::<Landmarks>()
+            .init_resource::<crate::keys::Typing>()
+            .add_systems(Update, control_actions.before(load))
+            .add_systems(Update, update_controls.after(draw));
+        app.world_mut()
+            .commands()
+            .spawn(Node::default())
+            .with_children(controls::chrome);
+        app.world_mut().flush();
+        app.update();
+        let world = app.world_mut();
+        let toggle = world
+            .query::<(Entity, &controls::Control)>()
+            .iter(world)
+            .find(|(_, c)| matches!(c, controls::Control::ToggleList))
+            .unwrap()
+            .0;
+        crate::clicks::testing::click(app, toggle);
+        assert!(app.world().resource::<WatchState>().list_open);
+    }
+
+    #[test]
+    fn pack_visibility_switches_redraw_lines_and_repick_overlaps_without_editing_files() {
+        use crate::clicks::testing::{click, press, release};
+        use std::fs;
+        let root = pack_root();
+        let maps = root.join("maps");
+        for (id, color) in [("Atlas", 17), ("Trails", 65)] {
+            let pack = maps.join("packs").join(id);
+            fs::create_dir_all(&pack).unwrap();
+            fs::write(
+                pack.join("gfaydark_1.txt"),
+                format!("L -100,0,0,100,0,0,{color},45,93\nP 0,0,0,1,2,3,1,{id}"),
+            )
+            .unwrap();
+        }
+        fs::write(
+            maps.join("packs/Atlas/gfaydark_10.txt"),
+            "L -100,100,0,100,100,0,75,45,93\nP 0,100,0,1,2,3,1,Extra",
+        )
+        .unwrap();
+        fs::write(
+            maps.join("packs/Trails/gfaydark.txt"),
+            "P 0,-100,0,1,2,3,1,Base",
+        )
+        .unwrap();
+        fs::create_dir_all(maps.join("player")).unwrap();
+        let file = maps.join("player/gfaydark_2.txt");
+        let personal = "P 100,0,0,1,2,3,1,Mine";
+        fs::write(&file, personal).unwrap();
+        let (mut app, canvas) = pack_scene(&root, &["Atlas", "Trails"]);
+        pack_controls(&mut app);
+        let point = {
+            let mut view = app.world_mut().resource_mut::<MapView>();
+            let point = view.label_point(canvas, "Atlas").unwrap();
+            view.label = view.label_at(point);
+            point
+        };
+        let hide = pack_button(&mut app, "Hide Atlas");
+        press(&mut app, Some(hide));
+        assert!(has_ink(&app, canvas, [75, 45, 93, 255]));
+        release(&mut app, Some(hide));
+        assert!(!has_ink(&app, canvas, [75, 45, 93, 255]));
+        assert!(has_ink(&app, canvas, [65, 45, 93, 255]));
+        let view = app.world().resource::<MapView>();
+        assert!(view.selected_label().is_none());
+        assert_eq!(view.label_point(canvas, "Trails"), Some(point));
+        assert_eq!(view.label_point(canvas, "Atlas"), None);
+        assert_eq!(view.label_point(canvas, "Extra"), None);
+        let hide = pack_button(&mut app, "Hide Trails");
+        click(&mut app, hide);
+        let view = app.world().resource::<MapView>();
+        assert_eq!(view.label_at(point), None);
+        assert_eq!(view.label_point(canvas, "Base"), None);
+        assert!(view.label_point(canvas, "Mine").is_some());
+        assert!(!has_ink(&app, canvas, [65, 45, 93, 255]));
+        let show = pack_button(&mut app, "Show Atlas");
+        click(&mut app, show);
+        assert!(has_ink(&app, canvas, [17, 45, 93, 255]));
+        assert!(has_ink(&app, canvas, [75, 45, 93, 255]));
+        app.world_mut().resource_mut::<MapView>().layers[0] = false;
+        let show = pack_button(&mut app, "Show Trails");
+        click(&mut app, show);
+        assert!(!has_ink(&app, canvas, [65, 45, 93, 255]));
+        let view = app.world().resource::<MapView>();
+        assert_eq!(view.label_at(point), None);
+        assert!(view.label_point(canvas, "Base").is_some());
+        assert!(!view.unsaved);
+        assert_eq!(fs::read_to_string(file).unwrap(), personal);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn selected_packs_share_draw_and_pick_order_but_only_player_labels_are_writable() {
         use std::fs;
