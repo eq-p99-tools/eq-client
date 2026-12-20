@@ -142,12 +142,23 @@ jobs:
           TAG: ${{ needs.validate.outputs.tag }}
           SOURCE: ${{ needs.validate.outputs.source }}
         run: |
-          set -euo pipefail
-          exe="eq-client-$TAG-x86_64-pc-windows-msvc.exe"
-          files=("$exe" LICENSE THIRD-PARTY-NOTICES.md SOURCE_COMMIT)
-          diff <(printf '%s\n' "${files[@]}" SHA256SUMS | sort) <(ls -A1 | sort)
-          printf '%s\n' "$SOURCE" | cmp - SOURCE_COMMIT
-          sha256sum "${files[@]}" | cmp - SHA256SUMS
+          python3 - <<'PY'
+          import hashlib, os
+          from pathlib import Path
+          exe = f"eq-client-{os.environ['TAG']}-x86_64-pc-windows-msvc.exe"
+          files = [exe, "LICENSE", "THIRD-PARTY-NOTICES.md", "SOURCE_COMMIT"]
+          if sorted(p.name for p in Path.cwd().iterdir()) != sorted(files + ["SHA256SUMS"]):
+              raise SystemExit("Unexpected artifact inventory")
+          if Path("SOURCE_COMMIT").read_bytes() != (os.environ["SOURCE"] + "\n").encode():
+              raise SystemExit("Incorrect revision")
+          sums = []
+          for name in files:
+              with open(name, "rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              sums.append(f"{digest}  {name}\n")
+          if Path("SHA256SUMS").read_bytes() != "".join(sums).encode():
+              raise SystemExit("Checksum mismatch")
+          PY
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: |
