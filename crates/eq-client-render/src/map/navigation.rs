@@ -121,7 +121,7 @@ pub(crate) fn input(
     let scripted = authored
         .as_deref()
         .zip(pointer.as_deref())
-        .and_then(|(input, pointer)| input.left_at(canvas?.0, pointer))
+        .and_then(|(input, pointer)| input.left_at(canvas?.0, *pointer))
         .map(|at| at * window.scale_factor());
     let context = scripted
         .or_else(|| {
