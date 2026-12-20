@@ -741,3 +741,45 @@ fn character_packs_report_a_broken_replacement_without_changing_models() {
         Err(LoadError::GraphicsPack(_))
     ));
 }
+
+#[test]
+fn outfit_lookups_share_the_open_pack_until_the_model_is_reloaded() {
+    use crate::{graphics_packs::tests::png, test_world::archive};
+    let root = crate::graphics_packs::tests::Installation::new();
+    let model = packed_character(&root);
+    let load = || {
+        let packs = crate::GraphicsPacks::open(&root.0, &["low".into()]).unwrap();
+        model.clone().with_graphics(packs).unwrap()
+    };
+    let coat = |asset: &CharacterAsset| asset.material_texture("coat").unwrap().unwrap().0.rgba8[0];
+    let first = load();
+    assert_eq!(first.textures[0].rgba8[0], 4);
+    let copy = first.clone();
+    let path = root.0.join("graphics/packs/low/global_chr.s3d");
+    std::fs::rename(&path, path.with_file_name("previous.s3d")).unwrap();
+    root.put(
+        "low/global_chr.s3d",
+        &archive(&[("face.bmp", png(9)), ("coat.bmp", png(10))]),
+    );
+
+    // The first outfit request is after the replacement, even on the clone.
+    assert_eq!(coat(&copy), 5);
+    let second = load();
+    assert_eq!(second.textures[0].rgba8[0], 9);
+    assert_eq!(coat(&second), 10);
+    assert_eq!(coat(&first), 5);
+}
+
+#[test]
+fn luclin_characters_keep_installed_base_and_outfit_textures() {
+    let root = crate::graphics_packs::tests::Installation::new();
+    let mut model = packed_character(&root);
+    model.set_luclin(true);
+    let packs = crate::GraphicsPacks::open(&root.0, &["low".into()]).unwrap();
+    let loaded = model.with_graphics(packs).unwrap();
+    assert_eq!(loaded.textures[0].rgba8[0], 1);
+    assert_eq!(
+        loaded.material_texture("coat").unwrap().unwrap().0.rgba8[0],
+        2
+    );
+}
