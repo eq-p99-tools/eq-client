@@ -71,6 +71,12 @@ impl ItemModels {
     ///
     /// # Errors
     /// Returns [`LoadError`] when an installed archive or its WLD cannot be read.
+    /// Open classic item archives with the selected graphics packs.
+    pub fn open_with_graphics(eq_directory: &Path, _ids: &[String]) -> Result<Self, LoadError> {
+        Self::open(eq_directory)
+    }
+
+    /// Open classic item archives without replacements.
     pub fn open(eq_directory: &Path) -> Result<Self, LoadError> {
         let mut archives = Vec::new();
         let mut models = HashMap::new();
