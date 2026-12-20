@@ -305,13 +305,16 @@ fn zone_pack_keeps_terrain_and_object_animation_members_in_their_own_archives() 
         assert_eq!(model[0], model[2]);
     }
     dir.put("two/test_obj.s3d/b.png", b"broken");
-    assert!(crate::load_zone_with_graphics(&dir.0, "test", &["two".into()]).is_err());
+    assert!(matches!(
+        crate::load_zone_with_graphics(&dir.0, "test", &["two".into()]),
+        Err(crate::LoadError::GraphicsPack(_))
+    ));
+    // Without packs the old single name table is unchanged.
     let stock = load_zone(&dir.0, "test").unwrap();
-    let empty = crate::load_zone_with_graphics(&dir.0, "test", &[]).unwrap();
-    assert_eq!(stock.textures.len(), empty.textures.len());
+    assert_eq!(stock.textures.len(), 3);
     assert_eq!(
         stock.textures[stock.primitives[0].texture.unwrap()].rgba8[0],
         1
     );
-    assert_eq!(empty.collision, solid.collision);
+    assert_eq!(stock.collision, solid.collision);
 }
