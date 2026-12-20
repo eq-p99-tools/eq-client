@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@b76f6a413b516c4320677218b30789c17a4ded99
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@ff2ff61636d8fcbfac66ff233778c2315842087b
     with:
       app: ma
 
@@ -116,6 +116,6 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@b76f6a413b516c4320677218b30789c17a4ded99
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@ff2ff61636d8fcbfac66ff233778c2315842087b
     with:
       app: ma
