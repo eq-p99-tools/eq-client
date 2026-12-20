@@ -1220,19 +1220,21 @@ fn a_background_control_press_raises_its_window_without_using_the_desktop_pointe
             .unwrap()
             .set_cursor_position(Some(physical));
         app.add_systems(Update, (windows::raise, windows::restack).chain());
-        let mut frame = |id| {
+        let mut frame = |id, x, side| {
             app.world_mut()
                 .spawn((
                     Frame::default(),
                     id,
                     Node::default(),
                     GlobalZIndex(0),
-                    laid_out(Vec2::new(340., 360.), 360., 0),
+                    laid_out(Vec2::new(x, 360.), side, 0),
                 ))
                 .id()
         };
-        let map = frame(WindowId::Map);
-        let effects = frame(WindowId::Effects);
+        // The script presses the exposed control at x=240. The passive
+        // desktop pointer is over the overlap at x=440.
+        let map = frame(WindowId::Map, 340., 360.);
+        let effects = frame(WindowId::Effects, 440., 120.);
         let row = app.world_mut().spawn(ChildOf(map)).id();
         app.world_mut()
             .entity_mut(button)
