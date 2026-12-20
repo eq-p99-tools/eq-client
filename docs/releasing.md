@@ -4,9 +4,9 @@
 
 Protect `v*` tags with a GitHub ruleset. Restrict creation to approved
 release maintainers and prevent changes and deletion. A tag can otherwise
-select a commit with a modified workflow. Review changes to both reusable
-workflow pins together, including Dependabot updates. Use the same full
-commit SHA for both calls.
+select a commit with a modified workflow. Review changes to shared workflow
+and signing pins together, including Dependabot updates. Use the same full
+commit SHA for all three calls.
 
 ## Build a candidate
 
@@ -25,10 +25,23 @@ ignored probes separately, including their installation or display
 requirements and whether they ran.
 
 Only after both platforms pass can a separate Windows runner build the
-locked release executable and test its help and version output outside
-the checkout. Only the shared draft job can write a release. It checks
+locked release executable. An isolated runner signs the executable, then
+a fresh runner checks its help and version output and hashes the signed bytes.
+Only the shared draft job can write a release. It checks
 the artifact, attests all five files and creates a draft for review.
 The workflow does not publish it.
+
+## Windows signing
+
+Restrict the `windows-signing` environment to protected release tags.
+Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/698de043d611160ec7d9bcbc06d99c792ffc7acf/actions/sign-windows)
+and bind a dedicated GitHub OIDC identity to this environment. Limit Azure
+signing rights to the intended Public Trust profile.
+
+The signing runner checks the unsigned build digest before requesting a
+timestamped Authenticode signature. A missing or invalid signature blocks
+the draft. Verify the published file hashes and GitHub attestations as well
+as the executable's publisher and timestamp before running it.
 
 ## Verify the candidate
 
