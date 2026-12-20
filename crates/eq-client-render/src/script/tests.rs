@@ -6342,7 +6342,14 @@ fn scripted_map(source: &str) -> App {
         size: 1,
     };
     app.insert_resource(map::MapView::with_test_map(ZoneMap {
-        labels: vec![label(-20., 1, "Bank"), label(30., 10, "Layer Ten Mark")],
+        labels: vec![
+            label(-20., 1, "Bank"),
+            label(30., 10, "Layer Ten Mark"),
+            label(15., 4, "Duplicate"),
+            label(18., 10, "Duplicate"),
+            label(-20., 4, "Behind"),
+            label(200., 1, "Outside"),
+        ],
         ..default()
     }));
     let world = app.world_mut();
@@ -6352,15 +6359,12 @@ fn scripted_map(source: &str) -> App {
         ImageNode::default(),
         laid_out(Vec2::new(380., 300.), 300., 1),
     ));
-    for (i, id) in [
+    for (i, id) in (0_u8..).zip([
         "MVW_ToolbarButton",
         "MVW_Layer1Button",
         "MVW_Layer2ActiveButton",
         "MTW_RemoveLabelButton",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ]) {
         let window = if id.starts_with("MTW_") {
             WindowId::MapToolbar
         } else {
@@ -6373,7 +6377,7 @@ fn scripted_map(source: &str) -> App {
                 id: id.into(),
             },
             map::button_for_screen(id).unwrap(),
-            laid_out(Vec2::new(100., 100. + 50. * i as f32), 30., 2),
+            laid_out(Vec2::new(100., 100. + 50. * f32::from(i)), 30., 2),
         ));
     }
     app
@@ -6463,15 +6467,21 @@ click("map", "remove_label")
 
 #[test]
 fn map_label_click_refuses_hidden_missing_covered_and_closed_toolbar() {
-    for (setup, name, covered) in [
-        ("", "Bank", false),
-        ("click(\"map\", \"toolbar\")", "Gone", false),
+    let open = "click(\"map\", \"toolbar\")";
+    let missing = "the map label is missing, hidden or ambiguous";
+    for (setup, name, covered, reason) in [
+        ("", "Bank", false, "open the map toolbar to select a label"),
+        (open, "Gone", false, missing),
+        (open, "Duplicate", false, missing),
+        (open, "Behind", false, missing),
+        (open, "Outside", false, missing),
         (
             "click(\"map\", \"toolbar\")\nclick(\"map_layer\", 1, \"hidden\")",
             "Bank",
             false,
+            missing,
         ),
-        ("click(\"map\", \"toolbar\")", "Bank", true),
+        (open, "Bank", true, "the click target is covered"),
     ] {
         let mut app = scripted_map(&format!("{setup}\nclick(\"map_label\", \"{name}\")\n"));
         if covered {
@@ -6479,9 +6489,12 @@ fn map_label_click_refuses_hidden_missing_covered_and_closed_toolbar() {
                 .spawn((Button, laid_out(Vec2::new(380., 300.), 300., 3)));
         }
         play_map(&mut app);
-        assert_ne!(
-            app.world().resource::<RunStatus>().phase(),
-            Phase::Completed
+        let status = app.world().resource::<RunStatus>();
+        assert_eq!(status.phase(), Phase::Failed, "{name}");
+        assert_eq!(
+            status.events().back().map(|event| event.message.as_str()),
+            Some(reason),
+            "{name}"
         );
         assert!(!app.world().contains_resource::<Script>());
         assert!(

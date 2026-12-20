@@ -482,7 +482,7 @@ fn a_slash_line_is_taken_as_the_player_would_type_it() {
         "ranged 12",
         "consent",
         "guildleader Member",
-        "guildmotd CafÃ© rendezvous",
+        "guildmotd Café rendezvous",
     ] {
         assert_eq!(
             parse(&format!("slash(\"{line}\")"), base).unwrap(),
