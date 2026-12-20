@@ -37,7 +37,9 @@ cmp LICENSE "$contents/Resources/LICENSE"
 cmp THIRD-PARTY-NOTICES.md "$contents/Resources/THIRD-PARTY-NOTICES.md"
 source=f12be56e8828239709460d341f2533026745fb69
 test "$(cat "$contents/Resources/SOURCE_COMMIT")" = "$source"
-lipo -verify_arch arm64 x86_64 "$bin"
+lipo "$bin" -verify_arch arm64 x86_64
+shasum -a 256 "$bin"
+stat -f 'Executable size: %z' "$bin"
 for arch in arm64 x86_64; do
     otool -arch "$arch" -L "$bin" | awk '
         NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print "Unexpected dependency", $0; exit 1}
