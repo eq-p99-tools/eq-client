@@ -58,10 +58,15 @@ struct Entry {
     primitives: Vec<StagedPrimitive>,
 }
 
+struct ItemArchive {
+    reader: PfsReader<File>,
+    textures: crate::TextureIndex,
+}
+
 /// The installed item models by name. Opening reads every model's geometry;
 /// textures are decoded only when a model is built.
 pub struct ItemModels {
-    archives: Vec<PfsReader<File>>,
+    archives: Vec<ItemArchive>,
     models: HashMap<String, Entry>,
 }
 
@@ -71,13 +76,20 @@ impl ItemModels {
     ///
     /// # Errors
     /// Returns [`LoadError`] when an installed archive or its WLD cannot be read.
-    /// Open classic item archives with the selected graphics packs.
-    pub fn open_with_graphics(eq_directory: &Path, _ids: &[String]) -> Result<Self, LoadError> {
-        Self::open(eq_directory)
+    pub fn open(eq_directory: &Path) -> Result<Self, LoadError> {
+        Self::open_with_graphics(eq_directory, &[])
     }
 
-    /// Open classic item archives without replacements.
-    pub fn open(eq_directory: &Path) -> Result<Self, LoadError> {
+    /// Opens the same classic models with texture packs in increasing priority.
+    /// The installed model determines which archive and image names to look up.
+    /// Reopen after changing the selection or installation.
+    ///
+    /// # Errors
+    /// As for [`Self::open`]. Invalid selections and unreadable overlays fail
+    /// here. Image decoding errors are reported by [`Self::model`].
+    pub fn open_with_graphics(eq_directory: &Path, ids: &[String]) -> Result<Self, LoadError> {
+        let packs =
+            crate::GraphicsPacks::open(eq_directory, ids).map_err(LoadError::GraphicsPack)?;
         let mut archives = Vec::new();
         let mut models = HashMap::new();
         for stem in crate::archives::ITEMS {
@@ -106,7 +118,10 @@ impl ItemModels {
                     });
                 }
             }
-            archives.push(archive);
+            archives.push(ItemArchive {
+                reader: archive,
+                textures: packs.index(&crate::archives::s3d_name(stem))?,
+            });
         }
         Ok(Self { archives, models })
     }
@@ -145,12 +160,16 @@ impl ItemModels {
         };
         let archive = &mut self.archives[entry.archive];
         let mut textures = Vec::new();
-        let mut indices = crate::TextureIndex::default();
+        // Reuse the archive readers, but offsets in one model's texture
+        // vector cannot refer to images in the next model.
+        archive.textures.entries.clear();
         let primitives: Vec<ZonePrimitive> = entry
             .primitives
             .iter()
             .cloned()
-            .map(|primitive| primitive.realize(archive, &mut textures, &mut indices))
+            .map(|primitive| {
+                primitive.realize(&mut archive.reader, &mut textures, &mut archive.textures)
+            })
             .collect::<Result<_, _>>()?;
         Ok(Some(ItemModel {
             name: key,
