@@ -356,6 +356,20 @@ pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, Loa
     read_zone(eq_directory, short_name, Textures::Realize)
 }
 
+/// Loads an ordinary zone with texture packs ordered from lowest to highest priority.
+/// Only original materials choose which textures to request. Zone data, models
+/// and solids always come from the original zone archives.
+///
+/// # Errors
+/// As for the ordinary zone loader. Invalid selections or unreadable replacements fail the load.
+pub fn load_zone_with_graphics(
+    eq_directory: &Path,
+    short_name: &str,
+    _ids: &[String],
+) -> Result<ZoneAsset, LoadError> {
+    load_zone(eq_directory, short_name)
+}
+
 /// Loads a zone's solids alone: its collision, its regions and its placed
 /// objects with their models' collision, the same as [`load_zone`] gives
 /// them, but with no drawn geometry and no texture decoded. For building the

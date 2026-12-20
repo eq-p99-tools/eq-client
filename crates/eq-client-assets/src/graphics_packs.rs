@@ -227,4 +227,4 @@ fn child(root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
