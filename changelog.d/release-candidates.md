@@ -1,1 +1,1 @@
-- Build Windows release candidates from reviewed main with source identifiers, checksums and GitHub provenance.
+- Require the full Windows and Linux CI suite before building Windows release candidates from reviewed main with source identifiers, checksums and GitHub provenance.

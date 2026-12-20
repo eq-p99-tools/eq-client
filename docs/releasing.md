@@ -6,10 +6,18 @@ the workspace package version. The workflow rejects existing tags.
 Record the run URL and its full source revision. A release uses one
 successful run for both validation and packaging.
 
-The Windows check runs `contrib/check.ps1 -Test`. A separate Windows
-runner builds the locked release executable and tests its help and
-version output outside the checkout. The attestation job requires both
-jobs to pass. The workflow has no release publishing permission.
+Every release requires both platforms in the on-demand CI suite, even
+when the download targets Windows alone. Windows runs
+`contrib/check.ps1 -Test`, including formatting and documentation.
+Windows and Linux each run locked strict Clippy and the full workspace
+tests, then check and test the movement crate independently. Record any
+ignored probes separately, including their installation or display
+requirements and whether they ran.
+
+Only after both platforms pass can a separate Windows runner build the
+locked release executable and test its help and version output outside
+the checkout. Attestation requires all three jobs to pass. The workflow
+has no release publishing permission.
 
 ## Verify the candidate
 

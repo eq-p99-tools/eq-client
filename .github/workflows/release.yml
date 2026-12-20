@@ -73,8 +73,26 @@ jobs:
       - run: rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
       - run: ./contrib/check.ps1 -Test -Toolchain 1.99.0
 
-  build:
+  linux:
     needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.validate.outputs.source }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y pkg-config libasound2-dev
+      - run: rustup toolchain install 1.99.0 --profile minimal --component clippy
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+      - run: cargo test -p eq-client-movement --locked
+
+  build:
+    needs: [validate, check, linux]
     runs-on: windows-2025
     env:
       TAG: ${{ needs.validate.outputs.tag }}
@@ -127,7 +145,7 @@ jobs:
           compression-level: 0
 
   attest:
-    needs: [validate, check, build]
+    needs: [validate, check, linux, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
