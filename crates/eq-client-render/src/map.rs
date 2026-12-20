@@ -1281,7 +1281,15 @@ mod tests {
         let mut map = ZoneMap::default();
         map.read("L -50,0,0,50,0,0,255,0,0", 10);
         let image = picture(&map, projection, [false; 3], size, false, &[]);
-        assert!(image.data.unwrap().chunks_exact(4).any(|p| p[3] == 255));
+        assert!(
+            image
+                .data
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] == 255)
+        );
     }
 
     #[test]
