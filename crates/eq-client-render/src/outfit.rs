@@ -433,6 +433,52 @@ mod tests {
     }
 
     #[test]
+    fn zero_rgb_wear_restores_the_armor_texture_but_near_black_still_dyes_it() {
+        let mut wardrobe = Wardrobe::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut images = Assets::<Image>::default();
+        let image = images.add(super::super::create_image(1, 1, vec![89, 67, 45, 255]));
+        let base = materials.add(StandardMaterial {
+            base_color_texture: Some(image.clone()),
+            base_color: Color::WHITE.with_alpha(0.5),
+            ..default()
+        });
+        let asset = Arc::new(CharacterAsset::testing());
+        let mut look = Appearance::default();
+        let chest = outfit::TextureSlot::Chest;
+        let slot = u8::try_from(chest.index()).unwrap();
+        for red in [1, 0, 1, 0] {
+            let change = eq_network_game::appearance::titanium_wear_change(&[
+                7, 0, 1, 0, 0, 0, red, 255, slot,
+            ])
+            .unwrap();
+            look.apply(&change);
+            assert_eq!(look.tint(chest), Some([red, 0, 0]));
+            let Asset::Ready(handle) = wardrobe.material(
+                &asset,
+                ("TSTCH0101_MDF", false),
+                &base,
+                &look,
+                &mut materials,
+            ) else {
+                panic!("the chest already has its material");
+            };
+            let drawn = materials.get(&handle).unwrap();
+            assert_eq!(drawn.base_color_texture.as_ref(), Some(&image));
+            assert_eq!(drawn.base_color.alpha(), 0.5);
+            if red == 0 {
+                assert_eq!(handle, base);
+                assert_eq!(drawn.base_color, Color::WHITE.with_alpha(0.5));
+            } else {
+                assert_ne!(handle, base);
+                assert_eq!(drawn.base_color, Color::srgb_u8(1, 0, 0).with_alpha(0.5));
+            }
+        }
+        assert_eq!(materials.len(), 2);
+        assert_eq!(images.len(), 1);
+    }
+
+    #[test]
     fn wardrobe_dyes_a_resolved_helmet_and_keeps_a_fallback_face_untinted() {
         let asset = Arc::new(CharacterAsset::testing());
         let mut wardrobe = Wardrobe::default();
