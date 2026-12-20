@@ -523,6 +523,25 @@ mod tests {
     }
 
     #[test]
+    fn sparse_labels_can_be_selected_but_never_edited_as_a_toolbar_layer() {
+        let mut view = view(vec![label(0.0, 1, "Hidden"), label(0.0, 10, "Extra")]);
+        view.layers = [false; 3];
+        let point = view.projection.unwrap().place(Vec2::ZERO);
+        view.label = view.label_at(point);
+        assert_eq!(view.label, Some(1));
+        let before = labels(&view);
+        let mut draft = Draft::edit(1, view.selected_label().unwrap().1);
+        draft.text = "Replacement".into();
+        view.finish(draft, None);
+        view.move_label([1.0; 3]);
+        view.remove_label();
+        assert_eq!(labels(&view), before);
+        assert!(!view.unsaved);
+        view.labels = false;
+        assert_eq!(view.label_at(point), None);
+    }
+
+    #[test]
     fn a_click_selects_the_first_shown_label_within_three_pixels() {
         let mut view = view(vec![label(0.0, 2, "hidden"), label(0.0, 1, "shown")]);
         let projection = view.projection.unwrap();

@@ -380,6 +380,71 @@ mod tests {
     }
 
     #[test]
+    fn sparse_layers_load_without_a_base_in_numeric_order_and_survive_a_save() {
+        let root = std::env::temp_dir();
+        let folder = (0..)
+            .find_map(|number| {
+                let path = root.join(format!("eq-sparse-map-{}-{number}", std::process::id()));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => Some(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => panic!("{error}"),
+                }
+            })
+            .unwrap();
+        let maps = folder.join("maps");
+        std::fs::create_dir(&maps).unwrap();
+        let extra = b"; preserve this comment\nP 1,2,3,4,5,6,2,Caf\xe9\nL 1,2,3,4,5,6,7,8,9\n";
+        for name in [
+            "lake_10.txt",
+            "LAKE_4.TXT",
+            "lake_256.txt",
+            "lake_4294967295.txt",
+        ] {
+            std::fs::write(maps.join(name), extra).unwrap();
+        }
+        for name in [
+            "lakes_6.txt",
+            "lake_4.txt.bak",
+            "lake_+9.txt",
+            "lake_0.txt",
+            "lake_4294967296.txt",
+            "lake_2_4.txt",
+            "lake_07.txt",
+            "lake_7.txt",
+        ] {
+            std::fs::write(maps.join(name), "P 0,0,0,1,2,3,1,Decoy").unwrap();
+        }
+        std::fs::create_dir(maps.join("lake_5.txt")).unwrap();
+        let mut map = ZoneMap::load(&folder, "lake").unwrap();
+        let ids = |map: &ZoneMap| {
+            map.labels
+                .iter()
+                .map(|l| l.layer.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&map), ["4", "10", "256", "4294967295"]);
+        assert_eq!(map.lines.len(), 4);
+        assert_eq!(map.labels[0].text, "Café");
+        assert_eq!(map.kept.len(), 4);
+        map.read("P 1,2,3,4,5,6,2,Mine", 2);
+        map.save(&folder, "lake").unwrap();
+        let again = ZoneMap::load(&folder, "lake").unwrap();
+        assert_eq!(ids(&again), ["2", "4", "10", "256", "4294967295"]);
+        assert_eq!(again.labels[0].text, "Mine");
+        for name in [
+            "lake_10.txt",
+            "LAKE_4.TXT",
+            "lake_256.txt",
+            "lake_4294967295.txt",
+        ] {
+            assert_eq!(std::fs::read(maps.join(name)).unwrap(), extra);
+        }
+        assert!(maps.join("lake_5.txt").is_dir());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_zone_without_files_has_no_map_and_no_name_reaches_outside() {
         let folder = std::env::temp_dir().join(format!("eq-client-maps-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("maps")).unwrap();

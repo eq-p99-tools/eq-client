@@ -1256,6 +1256,22 @@ mod tests {
     }
 
     #[test]
+    fn sparse_layers_draw_outside_the_three_toolbar_switches() {
+        let size = UVec2::new(100, 60);
+        let projection = Projection::new(
+            map_bounds(&square()).unwrap(),
+            size.as_vec2(),
+            0,
+            Vec2::ZERO,
+        )
+        .unwrap();
+        let mut map = ZoneMap::default();
+        map.read("L -50,0,0,50,0,0,255,0,0", 10);
+        let image = picture(&map, projection, [false; 3], size, false, &[]);
+        assert!(image.data.unwrap().chunks_exact(4).any(|p| p[3] == 255));
+    }
+
+    #[test]
     fn hidden_layers_leave_their_lines_out() {
         let size = UVec2::new(100, 60);
         let projection = Projection::new(
