@@ -142,7 +142,7 @@ impl Facing {
     }
 }
 
-fn wrapped_heading(heading: f32) -> f32 {
+pub(super) fn wrapped_heading(heading: f32) -> f32 {
     let wrapped = heading.rem_euclid(512.);
     // A negative angle less than half an ulp from north rounds to a full
     // turn in f32. Its canonical snapshot is zero.
