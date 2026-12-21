@@ -32,6 +32,8 @@ pub struct AnimatedCharacter {
     pub parts: Vec<Part>,
     /// The gear last drawn and whether its helm showed, if dressed yet.
     pub dressed: Option<(eq_client_core::outfit::Appearance, bool)>,
+    /// Which wardrobe read generation supplied the last complete look.
+    pub dressed_generation: u64,
     /// The entity the parts hang from; held items hang from it too.
     pub model: Entity,
     /// The render layers the model draws on.
@@ -557,6 +559,7 @@ fn hang(
             joints,
             parts,
             dressed: None,
+            dressed_generation: 0,
             model: child,
             layers: layers.clone(),
             held: [None, None],

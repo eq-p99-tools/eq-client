@@ -175,10 +175,11 @@ pub(super) fn dress(
     mut parts: Query<(&mut MeshMaterial3d<StandardMaterial>, &mut Visibility)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let generation = wardrobe.loads.generation();
     for (mut character, remote, listed) in &mut characters {
         let ((race, look), flag) = worn(listed, remote, online.world(), options.options.show_helm);
         let helm = shown_helm(remote.is_some(), character.dressed.as_ref(), &look, flag);
-        if character.dressed == Some((look, helm)) {
+        if character.dressed_generation == generation && character.dressed == Some((look, helm)) {
             continue;
         }
         let directory = settings.0.eq_directory.as_deref();
@@ -189,7 +190,7 @@ pub(super) fn dress(
             // A Luclin model keeps its base look: its worn armour, tints and
             // helms are named by rules not yet probed (Luclin slice L3), so
             // only its held items change (6.554).
-            character.dressed = ready.then_some((look, helm));
+            finish_look(&mut character, (look, helm), generation, ready);
             continue;
         }
         let shape = shape_of(&character.asset, race, &look, helm);
@@ -240,8 +241,24 @@ pub(super) fn dress(
                 };
             }
         }
-        character.dressed = ready.then_some((look, helm));
+        finish_look(character, (look, helm), generation, ready);
     }
+}
+
+fn finish_look(
+    character: &mut super::character::AnimatedCharacter,
+    look: (Appearance, bool),
+    generation: u64,
+    ready: bool,
+) {
+    if ready {
+        character.dressed = Some(look);
+        character.dressed_generation = generation;
+    } else if character.dressed != Some(look) {
+        character.dressed = None;
+    }
+    // While the same gear loads again, the old generation keeps us polling.
+    // Its drawn helm must still inform shown_helm until a real head change.
 }
 
 /// Whether the helm shows, given the flag [`worn`] gives and what was last
