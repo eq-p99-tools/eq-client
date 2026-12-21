@@ -2133,6 +2133,14 @@ fn run_drop_answer(
         DropAnswer::Click(yes) => {
             assert_eq!(status.phase(), Phase::Completed);
             assert_eq!((pressed, clicked), (Some(yes), Some(yes)));
+            assert_eq!(
+                answer_receipts(status),
+                [if yes {
+                    "Confirmation click delivered: Yes"
+                } else {
+                    "Confirmation click delivered: No"
+                }]
+            );
         }
         DropAnswer::WrongName | DropAnswer::Expired | DropAnswer::Ineligible => {
             assert_eq!(status.phase(), Phase::Failed);
@@ -2207,15 +2215,24 @@ fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -
 /// The normal script driver, tracker and confirmation owner. Only the
 /// geometry and the initial question are supplied by the fixture.
 fn pressed_answer(yes: bool) -> (App, Entity) {
-    use crate::confirm::{AnswerButton, Asked, Question};
+    press_dialog(
+        yes,
+        crate::online::OnlineState::new(false),
+        crate::confirm::Question::BugReport,
+    )
+}
+
+fn press_dialog(
+    yes: bool,
+    online: crate::online::OnlineState,
+    question: crate::confirm::Question,
+) -> (App, Entity) {
+    use crate::confirm::{AnswerButton, Asked};
     let (mut app, _) = background(vec![Step::Click(ClickTarget::Answer(yes))]);
-    app.init_resource::<Asked>()
+    app.insert_resource(online)
+        .init_resource::<Asked>()
         .add_systems(Update, crate::confirm::buttons.after(guard_scope));
-    assert!(
-        app.world_mut()
-            .resource_mut::<Asked>()
-            .ask(Question::BugReport)
-    );
+    assert!(app.world_mut().resource_mut::<Asked>().ask(question));
     app.world_mut()
         .resource_mut::<crate::windows::Shown>()
         .open(crate::windows::WindowId::Confirmation);
@@ -2241,11 +2258,34 @@ fn pressed_answer(yes: bool) -> (App, Entity) {
             .resource::<crate::clicks::LeftButton>()
             .clicked(entity)
     );
-    assert_eq!(
-        app.world().resource::<Asked>().question(),
-        Some(Question::BugReport)
-    );
+    assert_eq!(app.world().resource::<Asked>().question(), Some(question));
     (app, entity)
+}
+
+#[test]
+fn scripted_answer_delivery_requires_the_original_cursor_revision() {
+    use crate::online::{OnlineState, testing};
+    use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 7, testing::player(9));
+    let mut item = crate::preview::items().remove(0);
+    item.slot = InventorySlot::CURSOR;
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![item.clone()]));
+    let revision = online.world().inventory().revision();
+    let question = crate::confirm::Question::DestroyItem {
+        session_id: 7,
+        revision,
+        item_id: item.details.id,
+    };
+    let (mut app, entity) = press_dialog(true, online, question);
+    // The same displayed item ID does not restore the old permission.
+    {
+        let mut current = app.world_mut().resource_mut::<OnlineState>();
+        testing::inventory(&mut current, InventoryUpdate::Snapshot(vec![item]));
+        assert_ne!(current.world().inventory().revision(), revision);
+    }
+    missed_answer(&mut app, entity, question, "confirmation question changed");
 }
 
 fn answer_receipts(status: &RunStatus) -> Vec<&str> {
@@ -2446,6 +2486,10 @@ fn a_script_step_accepts_a_duel(step: Step) {
     for ms in (0..=1_000).step_by(10) {
         frame_at(&mut app, ms);
     }
+    assert_eq!(
+        answer_receipts(app.world().resource::<RunStatus>()),
+        ["Confirmation click delivered: Yes"]
+    );
     // The Yes went out once, as the player's own click sends it.
     let sent: Vec<_> = receiver.try_iter().collect();
     assert!(
