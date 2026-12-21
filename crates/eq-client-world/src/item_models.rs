@@ -623,6 +623,17 @@ mod tests {
             Assets::default(),
             Assets::default(),
         );
+        let mut source = Source::default();
+        let whip = source
+            .load(&directory, "IT10778", 1, &[])
+            .expect("skeletal whip without particle data");
+        assert!(source.actor_attempted);
+        assert!(!whip.flat);
+        assert!(whip.actor_emitters.is_empty());
+        assert!(!whip.textures.is_empty());
+        let held = build(whip, (&mut images, &mut meshes, &mut materials), &mut binds);
+        assert!(!held.primitives.is_empty());
+        assert!(held.rig.is_some());
         let shape = build(
             model,
             (&mut images, &mut meshes, &mut materials),
