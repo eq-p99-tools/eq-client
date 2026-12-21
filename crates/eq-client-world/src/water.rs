@@ -557,36 +557,39 @@ fn wear(
 ) {
     let on = better(&options);
     for (entity, mut surface, material, parked) in &mut surfaces {
-        match (on, material, parked) {
-            (true, Some(material), None) => {
-                let look = surface.look.clone().unwrap_or_else(|| {
-                    let plain = plain.get(&material.0);
-                    let alike = Alike::of(&surface, plain);
-                    let look = made
-                        .get(&alike)
-                        .and_then(|id| looks.get_strong_handle(*id))
-                        .unwrap_or_else(|| {
-                            let look = looks.add(new_look(&surface, plain));
-                            made.insert(alike, look.id());
-                            look
-                        });
-                    surface.look = Some(look.clone());
-                    look
-                });
-                surface.shown = None;
-                commands
-                    .entity(entity)
-                    .remove::<MeshMaterial3d<StandardMaterial>>()
-                    .insert((Parked(material.0.clone()), MeshMaterial3d(look)));
-            }
+        let base = match (on, material, parked) {
+            (true, Some(material), None) => &material.0,
+            // A fresh surface can replace one that already wears a look.
+            // Keep its plain material and resolve the new frames together.
+            (true, None, Some(parked)) if surface.look.is_none() => &parked.0,
             (false, _, Some(parked)) => {
                 commands
                     .entity(entity)
                     .remove::<(Parked, MeshMaterial3d<WaterMaterial>)>()
                     .insert(MeshMaterial3d(parked.0.clone()));
+                continue;
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let look = surface.look.clone().unwrap_or_else(|| {
+            let plain = plain.get(base);
+            let alike = Alike::of(&surface, plain);
+            let look = made
+                .get(&alike)
+                .and_then(|id| looks.get_strong_handle(*id))
+                .unwrap_or_else(|| {
+                    let look = looks.add(new_look(&surface, plain));
+                    made.insert(alike, look.id());
+                    look
+                });
+            surface.look = Some(look.clone());
+            look
+        });
+        surface.shown = None;
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert((Parked(base.clone()), MeshMaterial3d(look)));
     }
     made.retain(|_, id| looks.contains(*id));
 }
