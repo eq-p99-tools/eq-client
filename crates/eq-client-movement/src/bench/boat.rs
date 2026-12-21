@@ -434,3 +434,90 @@ fn a_refused_first_carrier_floor_proposal_keeps_height_and_link_uncommitted() {
     assert!(bench.controls.carrier.boat.is_none());
     assert!(bench.controls.carrier.boat_pending.is_none());
 }
+
+/// The program's body aboard a ship under way: the boat link chooses no other
+/// mover, so the rider stands and walks on the moving deck as on the ground.
+#[test]
+fn a_rider_with_the_programs_body_stands_and_walks_on_a_deck_under_way() {
+    use eq_client_core::movement::{
+        BodySphere, CollisionInstance, CollisionMesh, HeadroomProbe, carrier_local,
+    };
+    use std::sync::Arc;
+    // The deck 0.25 under the feet, and a mast's face across the walk.
+    let hull: Vec<[[f32; 3]; 3]> = floor(0.0)
+        .into_iter()
+        .chain([
+            [[-20.0, 0.0, 4.0], [-20.0, 30.0, 4.0], [20.0, 30.0, 4.0]],
+            [[-20.0, 0.0, 4.0], [20.0, 30.0, 4.0], [20.0, 0.0, 4.0]],
+            [[-20.0, 0.0, -4.0], [-20.0, 30.0, -4.0], [20.0, 30.0, -4.0]],
+            [[-20.0, 0.0, -4.0], [20.0, 30.0, -4.0], [20.0, 0.0, -4.0]],
+        ])
+        .collect();
+    let hull = Arc::new(CollisionMesh::new(hull).unwrap());
+    let sea = CollisionWorld::new(floor(-30.0))
+        .unwrap()
+        .with_titanium_walking(3.0)
+        .with_body_sphere(BodySphere::new(1.4, 3.0, 1.9))
+        .with_body_room(
+            HeadroomProbe {
+                floor_radius: 0.3,
+                ceiling_radius: 1.4,
+                floor_bias: 0.001,
+                floor_offset: 0.0,
+                retreat: 0.001,
+                permits_missing_floor: false,
+                permits_missing_ceiling: true,
+            },
+            6.0,
+            0.5,
+        );
+    let mut bench = Bench::new(sea, Vec3::new(0.0, 3.25, 0.0), 0.0);
+    bench.controls.vertical.airborne =
+        Some(eq_client_core::movement::AirborneController::default());
+    let mut ship = boat();
+    ship.velocity = [4.0, 0.0, 0.0];
+    let mut carriers = Carriers::default();
+    let spawned = WorldEvent::Spawns(vec![ship]);
+    let observed = carriers.observe(&spawned, GameDialect::Titanium, bench.now);
+    bench.news([spawned, WorldEvent::Carriers(observed)]);
+    let frame = Duration::from_micros(16_667);
+    let run = |bench: &mut Bench, frames: usize| {
+        for _ in 0..frames {
+            let pose = carriers.latest(BOAT).unwrap().pose(bench.now + frame);
+            let at = Vec3::from_array(render_position(pose));
+            bench.collision.set_spawn_instances(vec![(
+                BOAT,
+                CollisionInstance::new(Arc::clone(&hull), at, glam::Quat::IDENTITY)
+                    .unwrap()
+                    .with_spawn_kind(SpawnKind::Npc),
+            )]);
+            let sent: Vec<_> = bench
+                .frame(frame)
+                .into_iter()
+                .filter_map(super::moved)
+                .collect();
+            for request in sent {
+                assert!(
+                    matches!(request.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == BOAT),
+                    "{request:?}"
+                );
+                bench.accept(&request);
+            }
+        }
+        let pose = carriers.latest(BOAT).unwrap().pose(bench.now);
+        carrier_local(pose, bench.world.player().unwrap().position)
+    };
+    let stood = run(&mut bench, 60);
+    assert!(bench.controls.carrier.boat.is_some());
+    assert!((stood.z - 3.0).abs() < 0.01, "on the deck: {stood:?}");
+    let still = run(&mut bench, 120);
+    assert!((still.z - 3.0).abs() < 0.01, "stays on it: {still:?}");
+    // One report interval of the ship's travel is all a sample may lag by.
+    assert!((still.x - stood.x).abs() < 0.5, "{stood:?} -> {still:?}");
+    bench.hold(&[Act::Forward]);
+    let walked = run(&mut bench, 90);
+    bench.release();
+    let gone = Vec3::new(walked.x - still.x, walked.y - still.y, 0.0).length();
+    assert!(gone > 7.0, "walks through the ship's own faces: {gone}");
+    assert!((walked.z - 3.0).abs() < 0.01, "{walked:?}");
+}

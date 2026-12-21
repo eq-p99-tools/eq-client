@@ -2,7 +2,6 @@
 use super::ship_fixture::{player, prepare};
 use super::*;
 
-// The short carrier-body ceiling sweep can already stop the proposal.
 // Independently test the intended ducked stride, including its actual
 // deck height, even when the move-end check saw only a stationary body.
 fn check_lower_opening(app: &App, at: eq_client_core::WorldPosition) {

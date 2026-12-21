@@ -235,13 +235,7 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
     let Placed {
         body,
         placement_blocked,
-        carry:
-            Carry {
-                linked,
-                origin,
-                feet,
-                ..
-            },
+        carry: Carry { origin, feet, .. },
         ..
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
@@ -273,13 +267,12 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
                     client,
                     online.world(),
                     body,
-                    linked.is_none()
-                        && raised_walk(
-                            world,
-                            feet,
-                            body.height,
-                            Some(eq_client_core::PostureState::Standing),
-                        ),
+                    raised_walk(
+                        world,
+                        feet,
+                        body.height,
+                        Some(eq_client_core::PostureState::Standing),
+                    ),
                 ),
             }),
         ) {
