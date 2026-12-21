@@ -17,6 +17,31 @@ fn version_reports_the_same_compile_time_identity_as_startup() {
 }
 
 #[test]
+fn a_managed_graphics_launch_requires_the_whole_handoff() {
+    let flags = [
+        "--graphics-profile",
+        "titanium-graphics",
+        "--graphics-manifest-sha256",
+        "manifest",
+        "--graphics-active-sha256",
+        "record",
+    ];
+    let parse = |args: &[&str]| {
+        Arguments::try_parse_from(
+            ["eq-client", "--offline"]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )
+    };
+    assert!(parse(&flags).is_ok());
+    for first in [0, 2, 4] {
+        let mut missing = flags.to_vec();
+        missing.drain(first..first + 2);
+        assert!(parse(&missing).is_err());
+    }
+}
+
+#[test]
 fn offline_creation_opens_the_classic_face_with_the_selected_packs() {
     let demo = "--demo-character-creation";
     let login = Program::parse("login()\nwait_servers()", Path::new(".")).unwrap();
