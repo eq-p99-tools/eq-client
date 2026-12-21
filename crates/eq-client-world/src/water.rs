@@ -105,6 +105,15 @@ pub struct WaterSurface {
 }
 
 impl WaterSurface {
+    pub(crate) fn frames(&self) -> &[Handle<Image>] {
+        &self.frames
+    }
+
+    pub(crate) fn replace_frames(&mut self, frames: Vec<Handle<Image>>) {
+        self.frames = frames;
+        self.look = None;
+        self.shown = None;
+    }
     /// A liquid's surface with its frames, each shown `frame_millis`.
     #[must_use]
     pub fn new(

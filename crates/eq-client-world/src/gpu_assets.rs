@@ -1,4 +1,5 @@
 //! Converts decoded asset data into Bevy images, meshes and materials.
+mod zone_textures;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{
     CompressedImageFormatSupport, CompressedImageFormats, ImageAddressMode, ImageSampler,
@@ -14,6 +15,7 @@ use eq_client_assets::{
 use image::{RgbaImage, imageops::FilterType};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+pub use zone_textures::ZoneTextures;
 /// A zone texture's images, as drawn and as masked.
 pub struct TextureImages {
     opaque: Handle<Image>,
