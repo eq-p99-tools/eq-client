@@ -328,3 +328,109 @@ fn a_still_rider_is_carried_each_step_between_received_reports() {
         rider = next;
     }
 }
+
+/// One flat received carrier, with no water, hull obstacle or installed geometry.
+/// Native focus is initially absent: this naturally selects the ordinary host,
+/// rather than forcing off either movement producer with a test switch.
+fn deck_gap(gap: f32) -> Bench {
+    use eq_client_core::movement::{CollisionInstance, CollisionMesh};
+    use std::sync::Arc;
+    let mut collision = CollisionWorld::new(floor(-10.0)).unwrap();
+    // Local deck +4 and carrier origin -4 make world floor 0. The carrier
+    // pose is deliberately not itself the deck height.
+    let deck = Arc::new(CollisionMesh::new(floor(4.0)).unwrap());
+    collision.set_spawn_instances(vec![(
+        BOAT,
+        CollisionInstance::new(deck, Vec3::Y * -4.0, glam::Quat::IDENTITY)
+            .unwrap()
+            .with_spawn_kind(SpawnKind::Npc),
+    )]);
+    let mut bench = Bench::new(collision, Vec3::new(0.0, 3.0 + gap, 0.0), 0.0);
+    let mut carriers = Carriers::default();
+    let mut ship = boat();
+    ship.position.z = -4.0;
+    let spawned = WorldEvent::Spawns(vec![ship]);
+    let observed = carriers.observe(&spawned, GameDialect::Titanium, bench.now);
+    bench.news([spawned, WorldEvent::Carriers(observed)]);
+    let mut grant = bench.controls.speeds();
+    grant.falls = true;
+    bench.controls.grant(grant, GameDialect::Titanium.root());
+    bench.focused = false;
+    bench
+}
+
+#[test]
+fn a_near_deck_first_link_settles_after_acceptance_without_walking() {
+    let mut bench = deck_gap(0.25);
+    let initial = bench.origin();
+    let first = bench.frames_to_move(Duration::from_micros(16_667), 30);
+    assert!(
+        matches!(first.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == BOAT)
+    );
+    assert!(
+        bench.controls.carrier.boat.is_none(),
+        "a submitted link is not accepted"
+    );
+    assert_eq!(bench.origin(), initial);
+    bench.accept(&first);
+    assert!(bench.controls.carrier.boat.is_some());
+    // Returning focus must not make an accepted near-floor link a hover latch.
+    bench.focused = true;
+    let mut previous = bench.origin().y;
+    for _ in 0..12 {
+        let next = bench.frames_to_move(Duration::from_micros(16_667), 30);
+        assert!(
+            matches!(next.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == BOAT)
+        );
+        let proposed = Vec3::from_array(render_position(next.command.position));
+        assert!((proposed.x - initial.x).abs() < 0.001 && (proposed.z - initial.z).abs() < 0.001);
+        assert!(proposed.y <= previous + 0.001 && proposed.y >= bench.body.feet_offset - 0.001);
+        bench.accept(&next);
+        previous = bench.origin().y;
+    }
+    let feet = bench.origin().y - bench.body.feet_offset;
+    assert!(
+        feet.abs() < 0.001,
+        "accepted rider still {feet} above the synthetic deck"
+    );
+}
+
+#[test]
+fn deep_carrier_contact_does_not_teleport_the_body_to_the_floor() {
+    let mut bench = deck_gap(5.0);
+    let initial = bench.origin();
+    let first = bench.frames_to_move(Duration::from_micros(16_667), 30);
+    let proposed = Vec3::from_array(render_position(first.command.position));
+    assert!(
+        matches!(first.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == BOAT)
+    );
+    assert!(
+        proposed.y < initial.y,
+        "ordinary gravity must begin without walking"
+    );
+    assert!(
+        proposed.y > bench.body.feet_offset + 1.0,
+        "a deep identity sweep is not a teleport"
+    );
+    assert_eq!(
+        bench.origin(),
+        initial,
+        "an attempted fall is not accepted movement"
+    );
+    bench.accept(&first);
+    assert_eq!(bench.origin(), proposed);
+}
+
+#[test]
+fn a_refused_first_carrier_floor_proposal_keeps_height_and_link_uncommitted() {
+    let mut bench = deck_gap(0.25);
+    let initial = bench.origin();
+    let first = bench.frames_to_move(Duration::from_micros(16_667), 30);
+    assert!(
+        matches!(first.command.support, Some(Support::Spawn(sample)) if sample.spawn_id == BOAT)
+    );
+    bench.refuse(&first, "synthetic carrier admission refusal");
+    assert_eq!(bench.origin(), initial);
+    assert!(bench.controls.carrier.boat.is_none());
+    assert!(bench.controls.carrier.boat_pending.is_none());
+}

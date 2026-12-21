@@ -1786,15 +1786,16 @@ pub const fn combines_diagonal(facts: DiagonalFacts) -> bool {
         && facts.supported
 }
 
-/// Whether feet at rest are in the air: no floor under them within the
-/// generation's ground tolerance, so they fall. The programs' on-ground test
-/// takes feet up to 0.5 + 0.001 over a floor as on it (R-s: Titanium
-/// 0x48a2f4, Mac-era 0x50ba07); past it a body at rest falls, as a rider
-/// a `#goto` left 1.9 over a ship's deck does (6.648). A client with no
-/// read physics keeps the grounded step's 2.
+/// Whether feet at rest are off their floor, however little, so the frame
+/// runs and brings them down. The program's step applies gravity on every
+/// dry tick at rest and stands the feet on the floor only by its clamp; its
+/// on-ground test, up to 0.501 over a floor, chooses the coefficients and
+/// holds nothing up (eqgame.exe 0x4c0391, 0x48a2f4, 0x48b6c5). A rider who
+/// steps onto a deck a little lower than the dock comes down onto it this
+/// way. That the Mac-era program (0x50ba07) does the same is inferred.
 #[must_use]
-pub fn unsupported(world: &CollisionWorld, feet: Vec3, tolerance: f32) -> bool {
-    world.support(feet).is_none() && world.ground(feet, 0.01, tolerance).is_none()
+pub fn unsupported(world: &CollisionWorld, feet: Vec3) -> bool {
+    world.support(feet).is_none()
 }
 
 /// What [`airborne`] decides from, apart from the body and the world.
@@ -1828,27 +1829,12 @@ pub fn airborne(
     body: Option<&AirborneController>,
     world: &CollisionWorld,
     feet: Vec3,
-    tolerance: f32,
 ) -> bool {
     !facts.placement_blocked
         && !facts.flying
         && !facts.swimming
-        && body.is_some_and(|body| {
-            body.velocity() != 0.0
-                || facts.sinking
-                || unplaced(body)
-                || unsupported(world, feet, tolerance)
-        })
-}
-
-/// Whether a body the server has just placed still owes the step that
-/// stands it on its floor. The program's step applies gravity and its floor
-/// clamp on every dry tick at rest, the near-floor test choosing only its
-/// coefficients (eqgame.exe 0x48a2f4, 0x48b6c5), so a body placed a little
-/// over a floor comes down onto it with no key held. A placement whose step
-/// was refused its room waits for the player to move.
-fn unplaced(body: &AirborneController) -> bool {
-    body.placement_probe().is_some() && body.body_refusal().is_none()
+        && body
+            .is_some_and(|body| body.velocity() != 0.0 || facts.sinking || unsupported(world, feet))
 }
 
 /// What [`launches`] decides from, apart from the body and the world.

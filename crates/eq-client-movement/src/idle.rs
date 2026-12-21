@@ -76,7 +76,6 @@ pub(crate) fn idle(
         controls.vertical.airborne.as_ref(),
         world,
         feet,
-        physics.ground_tolerance,
     );
     // So does a heading sent that still turns toward the facing.
     // A wet body drifts and sinks with no input (0x4bfe0f, gravity in
