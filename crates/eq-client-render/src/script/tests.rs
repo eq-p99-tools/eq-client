@@ -2133,14 +2133,7 @@ fn run_drop_answer(
         DropAnswer::Click(yes) => {
             assert_eq!(status.phase(), Phase::Completed);
             assert_eq!((pressed, clicked), (Some(yes), Some(yes)));
-            assert_eq!(
-                answer_receipts(status),
-                [if yes {
-                    "Confirmation click delivered: Yes"
-                } else {
-                    "Confirmation click delivered: No"
-                }]
-            );
+            check_answer_receipt(status, yes);
         }
         DropAnswer::WrongName | DropAnswer::Expired | DropAnswer::Ineligible => {
             assert_eq!(status.phase(), Phase::Failed);
@@ -2288,6 +2281,15 @@ fn scripted_answer_delivery_requires_the_original_cursor_revision() {
     missed_answer(&mut app, entity, question, "confirmation question changed");
 }
 
+fn check_answer_receipt(status: &RunStatus, yes: bool) {
+    let expected = if yes {
+        "Confirmation click delivered: Yes"
+    } else {
+        "Confirmation click delivered: No"
+    };
+    assert_eq!(answer_receipts(status), [expected]);
+}
+
 fn answer_receipts(status: &RunStatus) -> Vec<&str> {
     status
         .events()
@@ -2325,12 +2327,7 @@ fn scripted_answer_delivery_requires_a_real_click_and_a_separate_owner_result() 
         }
         let status = app.world().resource::<RunStatus>();
         assert_eq!(status.phase(), Phase::Completed);
-        let expected = if yes {
-            "Confirmation click delivered: Yes"
-        } else {
-            "Confirmation click delivered: No"
-        };
-        assert_eq!(answer_receipts(status), [expected]);
+        check_answer_receipt(status, yes);
     }
 }
 
@@ -2486,10 +2483,7 @@ fn a_script_step_accepts_a_duel(step: Step) {
     for ms in (0..=1_000).step_by(10) {
         frame_at(&mut app, ms);
     }
-    assert_eq!(
-        answer_receipts(app.world().resource::<RunStatus>()),
-        ["Confirmation click delivered: Yes"]
-    );
+    check_answer_receipt(app.world().resource::<RunStatus>(), true);
     // The Yes went out once, as the player's own click sends it.
     let sent: Vec<_> = receiver.try_iter().collect();
     assert!(
