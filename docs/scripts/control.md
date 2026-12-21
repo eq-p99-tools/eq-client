@@ -66,9 +66,14 @@ and at most 128 moves. If storage is needed, a script with only function
 definitions is rejected before anything moves. Check the run result as well
 as the start receipt.
 
-A start may set `"require_empty_cursor": true` for a single check or
-`false` for an intentional preloaded cursor, login or cleanup. Without
-the environment setting or a request override, starts work as before.
+**For the script that logs in**, include `"require_empty_cursor": false`
+in its start request. With either `1` or `store` enabled, a guarded start
+before world entry is rejected with `cursor_unavailable`. Omit the override
+on subsequent starts to use the session setting again.
+
+Use `false` for cleanup or an intentional preloaded cursor too. A start can
+set `"require_empty_cursor": true` for a single check. Without the environment
+setting or a request override, starts work as before.
 
 To start an immutable source snapshot:
 
