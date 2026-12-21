@@ -7,10 +7,11 @@ fn resize_size_restores_only_for_the_eligible_layout_and_keeps_full_minimized_he
         app.init_resource::<Layouts>().add_systems(Update, remember);
         let (frame, _) = window(&mut app, 240.0);
         app.world_mut().get_mut::<Node>(frame).unwrap().width = px(400);
-        app.world_mut()
-            .get_mut::<Frame>(frame)
-            .unwrap()
-            .sizing(scope, Vec2::new(400.0, 240.0));
+        app.world_mut().get_mut::<Frame>(frame).unwrap().sizing(
+            scope,
+            Vec2::new(400.0, 240.0),
+            Vec2::ZERO,
+        );
         app.world_mut().resource_mut::<Layouts>().0.insert(
             super::super::WindowId::Chat,
             Saved {
@@ -41,7 +42,7 @@ fn resize_size_restores_only_for_the_eligible_layout_and_keeps_full_minimized_he
 #[test]
 fn resize_profile_reset_removes_the_old_size_without_saving_collapsed_height() {
     let mut frame = Frame::default();
-    frame.sizing(Some(7), Vec2::new(400.0, 240.0));
+    frame.sizing(Some(7), Vec2::new(400.0, 240.0), Vec2::ZERO);
     frame.size = Some(super::super::resize::Size {
         scope: 7,
         dimensions: Vec2::new(610.0, 320.0),
