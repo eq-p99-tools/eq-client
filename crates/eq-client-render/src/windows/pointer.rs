@@ -87,6 +87,22 @@ pub(crate) fn wheel(
     };
 }
 
+/// Scrolls the surface the wheel turns, for every surface whose content
+/// scrolls up and down. One that does something else with the wheel, as the
+/// map zooms and the chat pages its lines, does not scroll its own content,
+/// and reads [`Wheel`] itself.
+pub(crate) fn scroll(
+    wheel: Res<Wheel>,
+    mut surfaces: Query<(&Node, &ComputedNode, &mut ScrollPosition), With<TakesWheel>>,
+) {
+    if let Some(surface) = wheel.surface
+        && let Ok((node, computed, mut position)) = surfaces.get_mut(surface)
+        && node.overflow.y == OverflowAxis::Scroll
+    {
+        super::scroll_by(&mut position, computed, wheel.pixels);
+    }
+}
+
 type Surfaces<'w, 's> = Query<
     'w,
     's,
@@ -260,6 +276,47 @@ mod tests {
         app.world_mut().despawn(child);
         app.world_mut().despawn(front);
         assert_eq!(turn(&mut app), Some(back));
+    }
+
+    #[test]
+    fn only_a_surface_that_scrolls_its_content_is_scrolled() {
+        let mut app = App::new();
+        app.init_resource::<Wheel>().add_systems(Update, scroll);
+        let mut surface = |overflow| {
+            app.world_mut()
+                .spawn((
+                    TakesWheel,
+                    Node {
+                        overflow,
+                        ..default()
+                    },
+                    ComputedNode {
+                        size: Vec2::splat(100.0),
+                        content_size: Vec2::splat(300.0),
+                        inverse_scale_factor: 1.0,
+                        ..default()
+                    },
+                ))
+                .id()
+        };
+        let list = surface(Overflow::scroll_y());
+        let other = surface(Overflow::scroll_y());
+        let map = surface(Overflow::clip());
+        let mut turn = |surface, pixels| {
+            *app.world_mut().resource_mut::<Wheel>() = Wheel {
+                pixels,
+                lines: 0.0,
+                surface,
+            };
+            app.update();
+            [list, other, map].map(|entity| app.world().get::<ScrollPosition>(entity).unwrap().y)
+        };
+        assert_eq!(turn(Some(list), -72.0), [72.0, 0.0, 0.0]);
+        assert_eq!(turn(Some(map), -72.0), [72.0, 0.0, 0.0]);
+        assert_eq!(turn(None, -72.0), [72.0, 0.0, 0.0]);
+        // No further than the content's last page, nor above its first.
+        assert_eq!(turn(Some(list), -900.0), [200.0, 0.0, 0.0]);
+        assert_eq!(turn(Some(list), 900.0), [0.0, 0.0, 0.0]);
     }
 
     #[test]

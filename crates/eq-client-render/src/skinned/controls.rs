@@ -1663,31 +1663,6 @@ pub(crate) fn fill_lists(
     }
 }
 
-/// The lists the wheel scrolls: those the client fills, and the text boxes.
-type ScrolledList = Or<(
-    With<ListRows>,
-    With<super::option_lists::FilterRows>,
-    With<super::option_lists::ColorRows>,
-    With<crate::training::SkillRows>,
-    With<crate::skills::SkillsList>,
-    With<crate::trade::MerchantRows>,
-    With<crate::raid::RaidRows>,
-    With<crate::guild::roster::GuildRows>,
-    With<crate::bazaar::Rows>,
-    With<super::ScrolledView>,
-    With<super::ScrolledText>,
-)>;
-
-/// Scrolls the list or text box the wheel turns.
-pub(crate) fn scroll_lists(
-    wheel: Res<crate::windows::pointer::Wheel>,
-    mut lists: Query<(&ComputedNode, &mut ScrollPosition), ScrolledList>,
-) {
-    if let Some((node, mut position)) = wheel.surface.and_then(|list| lists.get_mut(list).ok()) {
-        crate::windows::scroll_by(&mut position, node, wheel.pixels);
-    }
-}
-
 impl KeyGroup {
     /// The group a key filter's choice names; None for "All" and for a
     /// name the client has no group for.

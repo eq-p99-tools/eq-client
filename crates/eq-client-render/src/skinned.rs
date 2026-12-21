@@ -82,7 +82,7 @@ pub(crate) mod scrollbar;
 pub(crate) use controls::{
     AMOUNT_BOX, Amount, AmountBox, Choosing, DropDown, DropDownChoice, KeyFilter, Listing,
     QUANTITY_SLIDER, Sets, SkinSlider, ValueLabel, bazaar_combo, drop_downs, fill_lists, headings,
-    light_choices, scroll_lists, show_amount, show_choices, show_sliders, slide, type_amount,
+    light_choices, show_amount, show_choices, show_sliders, slide, type_amount,
 };
 
 pub(crate) use items::{

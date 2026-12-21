@@ -291,7 +291,7 @@ fn default_size_wrapped_qol_reaches_speed(wheel_lines: Option<f32>) {
         crate::clicks::testing::install(&mut app);
         app.init_resource::<Tabs>()
             .init_resource::<Wheel>()
-            .add_systems(Update, (tabs, controls::scroll_lists));
+            .add_systems(Update, (tabs, crate::windows::pointer::scroll));
         let (_, controls) = spawn_tab_box(&mut app, WindowId::Options, tab_box, size);
         // Stand in for measured tab text at a width where eight fit in the
         // first row and the generated Filters and QoL tabs wrap.
@@ -397,7 +397,7 @@ fn qol_controls_fit_the_width_and_scroll_fully_below_wrapped_tabs() {
             crate::clicks::testing::install(&mut app);
             app.init_resource::<Tabs>()
                 .init_resource::<Wheel>()
-                .add_systems(Update, (tabs, controls::scroll_lists));
+                .add_systems(Update, (tabs, crate::windows::pointer::scroll));
             let pages = (0..8)
                 .map(|index| eq_client_assets::sidl::Page {
                     name: format!("page{index}"),
@@ -533,7 +533,7 @@ fn general_scroll_reveals_the_three_client_markers_beside_their_options() {
     let mut app = app(1.0, pixels);
     app.init_resource::<Tabs>()
         .init_resource::<Wheel>()
-        .add_systems(Update, (tabs, controls::scroll_lists, page_layout));
+        .add_systems(Update, (tabs, crate::windows::pointer::scroll, page_layout));
     spawn_tab_box(
         &mut app,
         WindowId::Options,
@@ -927,7 +927,7 @@ fn measure_options_scale(
     crate::clicks::testing::install(&mut app);
     app.init_resource::<Tabs>()
         .init_resource::<Wheel>()
-        .add_systems(Update, (tabs, controls::scroll_lists).chain());
+        .add_systems(Update, (tabs, crate::windows::pointer::scroll).chain());
     let root = if let Some(screen) = screen {
         spawn_installed_options(&mut app, screen.clone())
     } else {

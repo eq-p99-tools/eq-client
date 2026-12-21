@@ -427,17 +427,20 @@ pub(super) fn schedule(app: &mut App) {
             (
                 inventory::update,
                 inventory::feedback,
-                inventory::scroll,
+                inventory::hover,
                 (skinned::cursor_look, inventory::cursor::update).chain(),
                 (chat::follow_options, chat::look).chain(),
                 items::update,
-                items::scroll,
+                items::hover,
                 target::update,
                 combat::target_color,
                 trade::present,
-                trade::scroll,
-                (login::login_screen, login::worlds_screen, login::scroll).chain(),
-                skinned::scroll_lists,
+                (
+                    login::login_screen,
+                    login::worlds_screen,
+                    login::follow_highlight,
+                )
+                    .chain(),
                 motion::interpolate,
                 (crate::camera::fly_camera, crate::camera::look_keys).chain(),
                 (select_preview::orbit_input, orbit_camera).chain(),
@@ -727,6 +730,16 @@ pub(super) fn install_overlays(app: &mut App) {
         crate::dialogs::note::sync
             .after(profile_files::follow)
             .before(Stage::Scene),
+    );
+    // After everything that turns it: the wheel, a scrollbar's press and a
+    // script's notch.
+    app.add_systems(
+        Update,
+        windows::pointer::scroll
+            .after(windows::pointer::wheel)
+            .after(skinned::scrollbar::scroll)
+            .after(crate::script::pointer::turn)
+            .in_set(Stage::Typing),
     );
     app.add_systems(
         Update,
