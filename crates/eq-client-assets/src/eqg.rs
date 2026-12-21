@@ -1221,22 +1221,21 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss)] // Small counts.
     fn a_box_over_many_volumes_copies_their_shared_list_once() {
         use crate::regions::Liquid;
         // A stream of overlapping pools, as Lavastorm's: copying the rest of
         // the list from each face would take 7^40 nodes.
-        let pools: Vec<_> = (0..40)
+        let pools: Vec<_> = (0..40_u8)
             .map(|at| {
-                let x = at as f32 * 3.;
+                let x = f32::from(at) * 3.;
                 ("ALV_pool", [x, 0., 0., 0., 0., 0., 2., 2., 2.])
             })
             .collect();
         let regions = region_zone(1, &pools).unwrap().regions;
         let inside = regions.within([-9., -1., -9.], [130., 9., 9.]).unwrap();
-        for x in 0..130 {
+        for x in 0..130_u8 {
             for height in [-0.5, 1.9, 2.1] {
-                let point = render([x as f32, 0.5, height]);
+                let point = render([f32::from(x), 0.5, height]);
                 assert_eq!(inside.liquid_at(point), regions.liquid_at(point));
             }
         }
