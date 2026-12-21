@@ -180,9 +180,10 @@ pub struct Changes {
     /// Answers to the front end's own requests.
     pub replies: Vec<Reply>,
     /// The update was for an earlier admission, or came when the world takes
-    /// no such news, so nothing changed.
+    /// no such news, so nothing changed. The session's gap file counts it
+    /// ([`ClientWorld::left`](super::ClientWorld::left)).
     pub ignored: bool,
     /// The kind of news the world heard but does not show yet, by its name
-    /// alone, for the session's gap file ([`crate::gaps`]).
+    /// alone, for the session's gap file ([`ClientWorld::left`](super::ClientWorld::left)).
     pub unshown: Option<&'static str>,
 }

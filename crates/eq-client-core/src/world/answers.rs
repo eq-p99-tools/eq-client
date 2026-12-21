@@ -586,6 +586,8 @@ impl ClientWorld {
             PopupAnswer::Closed { serial } => {
                 if self.connected {
                     self.popup.close(*serial);
+                } else {
+                    news.ignored = true;
                 }
             }
         }
@@ -624,6 +626,8 @@ impl ClientWorld {
                 if self.connected {
                     news.notices
                         .push(Notice::PlayerInspectionRefused(reason.clone()));
+                } else {
+                    news.ignored = true;
                 }
             }
         }
@@ -638,11 +642,15 @@ impl ClientWorld {
             BoatAnswer::ControlState { state } => {
                 if self.connected {
                     self.zone.boat_control = *state;
+                } else {
+                    news.ignored = true;
                 }
             }
             BoatAnswer::Arrival { arrival } => {
                 if self.connected {
                     self.zone.arrival = Some(arrival.clone());
+                } else {
+                    news.ignored = true;
                 }
             }
         }
