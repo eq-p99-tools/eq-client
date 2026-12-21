@@ -7,7 +7,10 @@
 //!
 //! - `report.md`: a title line, then what happened, the build, how long the
 //!   client had run and, for a panic, where and the backtrace. It is written
-//!   to be a bead's body as it stands.
+//!   to be a bead's body as it stands, so it holds only what the client
+//!   itself worded and no path on this PC.
+//! - `details-local.txt`, when there is something for it: what stays on this
+//!   PC, such as a panic's message that quotes a file or a server.
 //! - `recent-log.txt`: the client's log for the last 30 seconds before the
 //!   report, kept in memory as the client runs.
 //! - `minidump.dmp`, on Windows: every thread's stack at the moment of the
