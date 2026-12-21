@@ -60,6 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     meshes(&mut archive, &files)?;
+    materials(&mut archive, &files)?;
     ordinary(&path, loose.as_deref(), &name, point)
 }
 
@@ -288,6 +289,97 @@ fn meshes(archive: &mut PfsReader<File>, files: &[String]) -> Result<(), Box<dyn
     Ok(())
 }
 
+/// The first material of each shader, with every property it carries.
+fn materials(archive: &mut PfsReader<File>, files: &[String]) -> Result<(), Box<dyn Error>> {
+    let mut seen = std::collections::BTreeSet::new();
+    for file in files
+        .iter()
+        .filter(|file| is(file, "ter") || is(file, "mod"))
+    {
+        let bytes = archive.get(file)?.ok_or("missing mesh")?;
+        let mesh = mesh::parse(&bytes)?;
+        let text = |offset| -> Result<String, mesh::ParseError> {
+            Ok(String::from_utf8_lossy(mesh.string(offset)?).into_owned())
+        };
+        for material in &mesh.materials {
+            let shader = match material.shader_offset {
+                Some(offset) => text(offset)?,
+                None => "(none)".to_owned(),
+            };
+            if !seen.insert((is(file, "ter"), shader.clone())) {
+                continue;
+            }
+            let mut properties = Vec::new();
+            for property in &material.properties {
+                let value = match property.kind {
+                    0 => f32::from_bits(property.value).to_string(),
+                    2 => text(property.value)?,
+                    kind => format!("kind {kind} {:#x}", property.value),
+                };
+                properties.push(format!("{}={value}", text(property.name_offset)?));
+            }
+            println!(
+                "Material {:?} of {file}, {shader}: {}",
+                text(material.name_offset)?,
+                properties.join(", ")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What the scene draws, by area: each texture's share, size, mean color and
+/// mean opacity, or none at all.
+fn drawn(zone: &ZoneAsset) {
+    let models = zone.models.iter().flat_map(|model| &model.primitives);
+    for (what, primitives) in [
+        ("Terrain", zone.primitives.iter().collect::<Vec<_>>()),
+        ("Models", models.collect()),
+    ] {
+        let mut areas: BTreeMap<Option<usize>, f64> = BTreeMap::new();
+        for primitive in &primitives {
+            let area: f64 = primitive
+                .positions
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|corner| {
+                    let [a, b, c] = [corner[0], corner[1], corner[2]].map(Vec3::from_array);
+                    f64::from((b - a).cross(c - a).length()) / 2.0
+                })
+                .sum();
+            *areas.entry(primitive.texture).or_default() += area;
+        }
+        let total: f64 = areas.values().sum();
+        let mut areas: Vec<_> = areas.into_iter().collect();
+        areas.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (texture, area) in areas {
+            let share = 100.0 * area / total;
+            let Some(texture) = texture.and_then(|index| zone.textures.get(index)) else {
+                println!("{what} drawn with no texture: {share:.1}%");
+                continue;
+            };
+            let mut sums = [0_u64; 4];
+            for pixel in texture.rgba8.as_chunks::<4>().0 {
+                for (sum, value) in sums.iter_mut().zip(pixel) {
+                    *sum += u64::from(*value);
+                }
+            }
+            let pixels = u64::from(texture.width) * u64::from(texture.height);
+            println!(
+                "{what} drawn with {}: {share:.1}%, {}x{}, mean {:?}",
+                texture.name,
+                texture.width,
+                texture.height,
+                sums.map(|sum| sum / pixels.max(1))
+            );
+        }
+    }
+    for light in zone.point_lights.iter().step_by(10) {
+        println!("Light: {light:?}");
+    }
+}
+
 fn ordinary(
     path: &Path,
     loose: Option<&Path>,
@@ -310,13 +402,16 @@ fn ordinary(
     std::fs::remove_dir_all(&alone)?;
     let (solids, scene) = read?;
     match &scene {
-        Ok(zone) => println!(
-            "Ordinary scene: {} textures, {} models, {} objects, {} lights",
-            zone.textures.len(),
-            zone.models.len(),
-            zone.objects.len(),
-            zone.point_lights.len()
-        ),
+        Ok(zone) => {
+            println!(
+                "Ordinary scene: {} textures, {} models, {} objects, {} lights",
+                zone.textures.len(),
+                zone.models.len(),
+                zone.objects.len(),
+                zone.point_lights.len()
+            );
+            drawn(zone);
+        }
         Err(error) => println!("Ordinary scene refused: {error}"),
     }
     match solids {
