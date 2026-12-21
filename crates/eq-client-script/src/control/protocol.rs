@@ -126,17 +126,7 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
     if expected_world.is_some() && !matches!(operation, Operation::Start(_)) {
         return Err("Only start accepts expected_world");
     }
-    let require_empty_cursor = object
-        .get("require_empty_cursor")
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or("require_empty_cursor must be a boolean")
-        })
-        .transpose()?;
-    if require_empty_cursor.is_some() && !matches!(operation, Operation::Start(_)) {
-        return Err("Only start accepts require_empty_cursor");
-    }
+    let require_empty_cursor = cursor_requirement(object.get("require_empty_cursor"), &operation)?;
     if object.keys().any(|key| {
         !matches!(
             key.as_str(),
@@ -152,6 +142,22 @@ pub fn parse(bytes: &[u8]) -> Result<Envelope, &'static str> {
         expected_world,
         require_empty_cursor,
     })
+}
+
+fn cursor_requirement(
+    value: Option<&Value>,
+    operation: &Operation,
+) -> Result<Option<bool>, &'static str> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    if !matches!(operation, Operation::Start(_)) {
+        return Err("Only start accepts require_empty_cursor");
+    }
+    value
+        .as_bool()
+        .map(Some)
+        .ok_or("require_empty_cursor must be a boolean")
 }
 
 fn expected_world(value: &Value) -> Result<ExpectedWorld, &'static str> {
