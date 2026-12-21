@@ -1577,6 +1577,7 @@ fn scripted_loot_confirmation_answers_while_the_question_is_open() {
                 Update,
                 (crate::confirm::buttons, crate::confirm::window)
                     .chain()
+                    .after(guard_scope)
                     .before(crate::trade::no_drop::confirm),
             );
             let dialog = app
@@ -1959,7 +1960,9 @@ fn cursor_script(world_gesture: bool, answer: &str, expected: DropAnswer, cursor
         .init_resource::<Asked>()
         .add_systems(
             Update,
-            (crate::confirm::buttons, input, crate::confirm::window).chain(),
+            (crate::confirm::buttons, input, crate::confirm::window)
+                .chain()
+                .after(guard_scope),
         );
     drop_input(&mut app, world_gesture);
     let prompt = Question::DropItem {
@@ -2201,6 +2204,185 @@ fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -
     true
 }
 
+/// The normal script driver, tracker and confirmation owner. Only the
+/// geometry and the initial question are supplied by the fixture.
+fn pressed_answer(yes: bool) -> (App, Entity) {
+    use crate::confirm::{AnswerButton, Asked, Question};
+    let (mut app, _) = background(vec![Step::Click(ClickTarget::Answer(yes))]);
+    app.init_resource::<Asked>()
+        .add_systems(Update, crate::confirm::buttons.after(guard_scope));
+    assert!(
+        app.world_mut()
+            .resource_mut::<Asked>()
+            .ask(Question::BugReport)
+    );
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Confirmation);
+    let entity = app
+        .world_mut()
+        .spawn((
+            Button,
+            AnswerButton(yes),
+            laid_out(Vec2::new(600.0, 360.0), 40.0, 2),
+        ))
+        .id();
+    for ms in [0, 10, 260] {
+        frame_at(&mut app, ms);
+    }
+    assert_eq!(interaction(&app, entity), Interaction::Pressed);
+    assert!(
+        app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Left)
+    );
+    assert!(
+        !app.world()
+            .resource::<crate::clicks::LeftButton>()
+            .clicked(entity)
+    );
+    assert_eq!(
+        app.world().resource::<Asked>().question(),
+        Some(Question::BugReport)
+    );
+    (app, entity)
+}
+
+fn answer_receipts(status: &RunStatus) -> Vec<&str> {
+    status
+        .events()
+        .iter()
+        .map(|event| event.message.as_str())
+        .filter(|message| message.starts_with("Confirmation click delivered: "))
+        .collect()
+}
+
+#[test]
+fn scripted_answer_delivery_requires_a_real_click_and_a_separate_owner_result() {
+    use crate::confirm::{Asked, Question};
+    for yes in [false, true] {
+        let (mut app, entity) = pressed_answer(yes);
+        frame_at(&mut app, 270);
+        assert!(
+            app.world()
+                .resource::<crate::clicks::LeftButton>()
+                .clicked(entity)
+        );
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<Asked>()
+                .answer(Question::BugReport),
+            Some(yes)
+        );
+        for ms in [280, 300, 500] {
+            frame_at(&mut app, ms);
+            assert!(
+                !app.world()
+                    .resource::<crate::clicks::LeftButton>()
+                    .clicked(entity)
+            );
+            assert!(!app.world().resource::<Asked>().has_pending_answer());
+        }
+        let status = app.world().resource::<RunStatus>();
+        assert_eq!(status.phase(), Phase::Completed);
+        let expected = if yes {
+            "Confirmation click delivered: Yes"
+        } else {
+            "Confirmation click delivered: No"
+        };
+        assert_eq!(answer_receipts(status), [expected]);
+    }
+}
+
+fn missed_answer(app: &mut App, entity: Entity, question: crate::confirm::Question, reason: &str) {
+    use crate::confirm::Asked;
+    for ms in [270, 280, 500] {
+        frame_at(app, ms);
+        assert!(
+            !app.world()
+                .resource::<crate::clicks::LeftButton>()
+                .clicked(entity)
+        );
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .pressed(MouseButton::Left)
+        );
+        let asked = app.world().resource::<Asked>();
+        assert_eq!(asked.question(), Some(question));
+        assert!(!asked.has_pending_answer());
+    }
+    let status = app.world().resource::<RunStatus>();
+    assert_eq!(status.phase(), Phase::Failed);
+    assert!(status.events().back().unwrap().message.contains(reason));
+    assert!(answer_receipts(status).is_empty());
+}
+
+#[test]
+fn scripted_answer_delivery_fails_when_covered_or_replaced_after_the_press() {
+    use crate::confirm::{AnswerButton, Question};
+    for covered in [true, false] {
+        let (mut app, entity) = pressed_answer(false);
+        if covered {
+            app.world_mut().spawn((
+                Node::default(),
+                bevy::ui::FocusPolicy::Block,
+                laid_out(Vec2::new(600.0, 360.0), 40.0, 3),
+            ));
+        } else {
+            app.world_mut().despawn(entity);
+            app.world_mut().spawn((
+                Button,
+                AnswerButton(false),
+                laid_out(Vec2::new(600.0, 360.0), 40.0, 2),
+            ));
+        }
+        missed_answer(
+            &mut app,
+            entity,
+            Question::BugReport,
+            "confirmation target changed",
+        );
+    }
+}
+
+#[test]
+fn scripted_answer_delivery_rechecks_the_question_after_receive_before_answering() {
+    use crate::confirm::{Asked, Question};
+    let (mut app, entity) = pressed_answer(true);
+    app.add_systems(
+        Update,
+        (|mut asked: ResMut<Asked>| {
+            if asked.question() == Some(Question::BugReport) {
+                asked.withdraw();
+                assert!(asked.ask(Question::GuildDisband));
+            }
+        })
+        .before(guard_scope),
+    );
+    missed_answer(
+        &mut app,
+        entity,
+        Question::GuildDisband,
+        "confirmation question changed",
+    );
+}
+
+#[test]
+fn scripted_answer_delivery_does_not_treat_an_untracked_no_as_refusal() {
+    let (mut app, entity) = pressed_answer(false);
+    // Keep the geometry and pointer intact but withdraw the real press.
+    app.world_mut()
+        .resource_mut::<crate::clicks::LeftButton>()
+        .claim(entity);
+    missed_answer(
+        &mut app,
+        entity,
+        crate::confirm::Question::BugReport,
+        "confirmation click was not delivered",
+    );
+}
+
 /// A duel question shown, its Yes laid out as the skin draws it (with
 /// its skin id), and a script running one step at it: the script
 /// accepts as the player's click does, once, and the question closes.
@@ -2242,7 +2424,8 @@ fn a_script_step_accepts_a_duel(step: Step) {
                 crate::confirm::window,
                 crate::confirm::show,
             )
-                .chain(),
+                .chain()
+                .after(guard_scope),
         );
     app.world_mut()
         .resource_mut::<Shown>()
