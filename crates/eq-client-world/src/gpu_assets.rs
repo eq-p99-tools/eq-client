@@ -102,6 +102,14 @@ pub struct ObjectAnimation {
 }
 
 impl ObjectAnimation {
+    #[cfg(test)]
+    pub(crate) fn testing(frames: Vec<Handle<Image>>, target: Handle<StandardMaterial>) -> Self {
+        Self {
+            animation: TerrainAnimation::testing(frames),
+            targets: vec![target],
+        }
+    }
+
     /// Reflection changes culling alone; both materials take each frame together.
     pub fn include_mirrored(
         &mut self,
