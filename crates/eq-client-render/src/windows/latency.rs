@@ -1,10 +1,23 @@
-//! Opt-in Inventory key timings. The last checkpoint is CPU layout only.
+//! Inventory key response, starting when Bevy's keyboard messages are first
+//! sampled here. Only a matching dispatch in this update can consume an edge.
+//! The last checkpoint observes CPU UI state in Last, before render extraction.
 
-use crate::bench::Figures;
-use bevy::prelude::*;
-use std::{collections::VecDeque, time::Duration};
+use super::{Shown, WindowId};
+use crate::{
+    bench::Figures,
+    inventory::Panel,
+    keys::{Act, KeyMap, Keys},
+    real_clock::RealClock,
+    script::AuthoredInput,
+};
+use bevy::{input::keyboard::KeyboardInput, prelude::*, window::PrimaryWindow};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 const LIMIT: usize = 100;
+const ACTION: Act = Act::Toggle(WindowId::Inventory);
 
 #[derive(Debug, PartialEq)]
 struct Sample {
@@ -13,23 +26,202 @@ struct Sample {
     layout: Option<Duration>,
 }
 
+struct Edge {
+    // Only the bound physical key, discarded by Last and never logged.
+    key: KeyCode,
+    observed: Instant,
+    before: Option<(Entity, bool)>,
+}
+
+pub(super) struct Dispatch {
+    edge: Edge,
+    at: Instant,
+    was_open: bool,
+    change: Option<Instant>,
+}
+
+impl Dispatch {
+    pub(super) fn changed(&mut self, open: bool, clock: &RealClock) {
+        if open != self.was_open {
+            self.change = Some(clock.now());
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct Trace {
+    update: u64,
+    edge: Option<Edge>,
+    dispatch: Option<Dispatch>,
     recent: VecDeque<Sample>,
 }
 
 impl Trace {
+    pub(super) fn dispatch(
+        &mut self,
+        keys: &Keys,
+        was_open: bool,
+        clock: &RealClock,
+    ) -> Option<&mut Dispatch> {
+        let edge = self.edge.take()?;
+        // A rebound chord, second fresh binding or script makes the source ambiguous.
+        if keys.script_active()
+            || !keys.pressed(ACTION)
+            || !keys.input.just_pressed(edge.key)
+            || !keys.map.keys(ACTION).any(|code| code == edge.key)
+            || keys
+                .map
+                .keys(ACTION)
+                .any(|code| code != edge.key && keys.input.just_pressed(code))
+        {
+            return None;
+        }
+        Some(self.dispatch.insert(Dispatch {
+            edge,
+            at: clock.now(),
+            was_open,
+            change: None,
+        }))
+    }
+
     fn record(&mut self, sample: Sample) {
+        if self.recent.len() == LIMIT {
+            self.recent.pop_front();
+        }
         self.recent.push_back(sample);
     }
 
     fn layout_figures(&self) -> Option<Figures> {
-        None
+        Figures::of(
+            &self
+                .recent
+                .iter()
+                .filter_map(|s| s.layout)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn report(&self, open: bool) {
+        let Some(sample) = self.recent.back() else {
+            return;
+        };
+        let ms = |time: Duration| time.as_secs_f64() * 1000.0;
+        let ranks = |figures: Figures| {
+            serde_json::json!({
+                "count": figures.frames, "p50": figures.p50_ms, "p95": figures.p95_ms,
+                "p99": figures.p99_ms, "worst": figures.max_ms,
+            })
+        };
+        let summary = |get: fn(&Sample) -> Duration| {
+            Figures::of(&self.recent.iter().map(get).collect::<Vec<_>>()).map(ranks)
+        };
+        let row = serde_json::json!({
+            "update": self.update, "hardware_to_client_ms": null, "presentation_ms": null,
+            "panel": sample.layout.map(|_| if open { "measured_open" } else { "display_none" }),
+            "open": open, "dispatch_ms": ms(sample.dispatch), "change_ms": ms(sample.change),
+            "cpu_layout_ms": sample.layout.map(ms),
+            "rolling_ms": {
+                "dispatch": summary(|s| s.dispatch),
+                "change": summary(|s| s.change),
+                "cpu_layout": self.layout_figures().map(ranks),
+            }
+        });
+        info!("Inventory key latency from PreUpdate (GPU presentation unknown) {row}");
+    }
+}
+
+pub(super) fn install(app: &mut App) {
+    if std::env::var_os("EQ_INPUT_LATENCY").is_some_and(|flag| flag == "1") {
+        enable(app);
     }
 }
 
 fn enable(app: &mut App) {
-    app.init_resource::<Trace>();
+    app.init_resource::<Trace>()
+        .add_systems(PreUpdate, observe.before(bevy::input::InputSystems))
+        .add_systems(Last, finish);
+}
+
+type Panels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Node,
+        &'static ComputedNode,
+        &'static InheritedVisibility,
+    ),
+    With<Panel>,
+>;
+
+fn panel(panels: &Panels) -> Option<(Entity, bool)> {
+    let (id, node, measured, inherited) = panels.single().ok()?;
+    if node.display == Display::None {
+        return Some((id, false));
+    }
+    let size = measured.size();
+    (inherited.get() && size.is_finite() && size.min_element() > 0.0).then_some((id, true))
+}
+
+fn observe(
+    mut trace: ResMut<Trace>,
+    mut events: MessageReader<KeyboardInput>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    authored: Option<Res<AuthoredInput>>,
+    map: Res<KeyMap>,
+    panels: Panels,
+    clock: RealClock,
+) {
+    trace.edge = None;
+    trace.update = trace.update.saturating_add(1);
+    let primary = windows
+        .single()
+        .ok()
+        .filter(|(_, window)| window.focused)
+        .map(|(id, _)| id);
+    // Drain every message even on ambiguity, including last update's script replay.
+    let mut edges = events.read_with_id().filter(|(event, id)| {
+        event.state.is_pressed()
+            && !event.repeat
+            && !authored.as_ref().is_some_and(|a| a.typed(*id))
+            && map.keys(ACTION).any(|key| key == event.key_code)
+    });
+    if let Some((event, _)) = edges.next() {
+        let observed = clock.now();
+        if edges.count() == 0 && Some(event.window) == primary {
+            trace.edge = Some(Edge {
+                key: event.key_code,
+                observed,
+                before: panel(&panels),
+            });
+        }
+    }
+}
+
+fn finish(mut trace: ResMut<Trace>, panels: Panels, shown: Res<Shown>, clock: RealClock) {
+    trace.edge = None;
+    let Some(dispatch) = trace.dispatch.take() else {
+        return;
+    };
+    let Some(change) = dispatch.change else {
+        return;
+    };
+    let start = dispatch.edge.observed;
+    let open = !dispatch.was_open;
+    // Missing, duplicate, replaced, still unmeasured, or superseded panels
+    // supply no layout time. Never join to a panel from a later update.
+    let layout = dispatch.edge.before.and_then(|(id, before)| {
+        (before == dispatch.was_open
+            && shown.is_open(WindowId::Inventory) == open
+            && panel(&panels) == Some((id, open)))
+        .then(|| clock.now().duration_since(start))
+    });
+    trace.record(Sample {
+        dispatch: dispatch.at.duration_since(start),
+        change: change.duration_since(start),
+        layout,
+    });
+    trace.report(open);
 }
 
 #[cfg(test)]
@@ -192,6 +384,38 @@ mod tests {
             open
         );
         assert!(app.world().resource::<Trace>().recent.is_empty());
+    }
+
+    #[test]
+    fn ambiguous_and_consumed_edges_leave_real_routing_alone() {
+        let (mut app, _) = fixture();
+        key(&mut app, KeyCode::KeyI, ButtonState::Pressed, false);
+        key(&mut app, KeyCode::KeyI, ButtonState::Released, false);
+        key(&mut app, KeyCode::KeyI, ButtonState::Pressed, false);
+        app.update();
+        assert!(app.world().resource::<Shown>().is_open(WindowId::Inventory));
+        key(&mut app, KeyCode::KeyI, ButtonState::Released, false);
+        app.update();
+        app.world_mut()
+            .resource_mut::<crate::chat::ChatState>()
+            .toggled = Some(WindowId::Inventory);
+        key(&mut app, KeyCode::KeyI, ButtonState::Pressed, false);
+        app.update();
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::Inventory));
+        key(&mut app, KeyCode::KeyI, ButtonState::Released, false);
+        app.update();
+        app.add_systems(
+            Update,
+            (|mut keys: ResMut<ButtonInput<KeyCode>>| {
+                keys.clear_just_pressed(KeyCode::KeyI);
+            })
+            .before(crate::windows::toggle),
+        );
+        key(&mut app, KeyCode::KeyI, ButtonState::Pressed, false);
+        app.update();
+        assert!(!app.world().resource::<Shown>().is_open(WindowId::Inventory));
+        let trace = app.world().resource::<Trace>();
+        assert!(trace.edge.is_none() && trace.dispatch.is_none() && trace.recent.is_empty());
     }
 
     #[test]
