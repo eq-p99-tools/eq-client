@@ -182,7 +182,7 @@ pub(super) fn cursor_setup(
     {
         Some("cursor_item")
     } else {
-        match world.coins_in(eq_client_core::money::CoinPlace::Cursor) {
+        match world.known_cursor_coins() {
             None => Some("cursor_coins_unknown"),
             Some(coins) if !coins.is_empty() => Some("cursor_coins"),
             Some(_) => None,
