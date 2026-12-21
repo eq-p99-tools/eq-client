@@ -9,6 +9,8 @@ pub(crate) mod context;
 mod defaults_tests;
 #[cfg(test)]
 mod dialog_tests;
+#[cfg(test)]
+mod latency;
 mod layout;
 pub(super) mod menu;
 pub(super) mod pointer;
