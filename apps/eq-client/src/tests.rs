@@ -36,7 +36,7 @@ fn offline_creation_opens_the_classic_face_with_the_selected_packs() {
         };
         let draft = preview.creation.unwrap();
         assert!(draft.rules.classic_appearance());
-        assert!(!draft.name.is_empty());
+        assert_ne!(draft.name, "");
         let c = draft.character;
         assert_eq!((c.race, c.gender, c.face), (1, 0, expected));
     }
