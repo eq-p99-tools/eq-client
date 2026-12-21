@@ -33,6 +33,11 @@ loads it once it can. `login-servers.txt` follows the same rule, but is read onl
 at startup. Lines this client does not understand in the options, key,
 window-layout and shown-window files stay in the file when it saves.
 
+A changed setting is saved half a second after the change, together with whatever
+else changed in those files by then, and written off the frame thread. A control
+being dragged is saved as it goes, at most twice a second. An orderly exit writes
+what is still waiting; a crash can lose the last half second.
+
 **Tip of the Day** stays closed on world entry by default. Titanium opens it
 when no preference is saved. This client still honors a saved
 `show_tip_of_the_day` choice and uses the installation's `[Tips]` setting

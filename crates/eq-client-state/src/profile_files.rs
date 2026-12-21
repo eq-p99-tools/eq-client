@@ -2,12 +2,16 @@
 //! official client keeps its settings per character, each character on each
 //! world has its own file; a shared one covers the screens before a
 //! character enters and seeds characters that have none yet.
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    tasks::{IoTaskPool, Task, TaskPool, block_on, poll_once},
+};
 use eq_client_core::atomic_file;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read as _},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -240,6 +244,10 @@ impl Found {
 /// One rule covers every owner's files: a file that is there but cannot be
 /// read is never written over. It stays protected until a later read of it
 /// succeeds.
+///
+/// In the running client a change is written [`SAVE_DELAY`] after it is made,
+/// with whatever else changed by then, and never on the frame thread
+/// ([`save_in_background`]). A read gives the text on its way to disk.
 #[derive(Default)]
 pub struct Store {
     /// Whether the owner has read its file for the current profile.
@@ -252,6 +260,11 @@ pub struct Store {
     /// Lines of the current file its owner did not understand.
     kept: Vec<String>,
     pending: BTreeMap<String, Pending>,
+    /// Files being written off the frame thread, one write each at a time.
+    writing: BTreeMap<String, Writing>,
+    /// Whether changes wait [`SAVE_DELAY`] and are written off the frame
+    /// thread; else each is written as it is made.
+    background: bool,
     /// Files that could not be read, which nothing is saved over.
     protected: BTreeSet<String>,
     /// When to try the current profile's unreadable file again.
@@ -269,10 +282,31 @@ struct Pending {
     delay: Option<Duration>,
 }
 
+struct Writing {
+    text: String,
+    /// The wait after the failed write before this one.
+    delay: Option<Duration>,
+    task: Task<io::Result<()>>,
+}
+
 /// A failed try's wait for the next one.
 struct Wait {
     until: Instant,
     delay: Duration,
+}
+
+/// How long a change waits for others to be written with it. A control being
+/// dragged changes its setting every frame.
+pub const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// Whether stores opened from now on write off the frame thread.
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Makes every store opened from now on wait [`SAVE_DELAY`] with a change and
+/// write it off the frame thread. The running client asks for this once;
+/// tests, which read files right after a change, do not.
+pub fn save_in_background() {
+    BACKGROUND.store(true, Ordering::Relaxed);
 }
 
 /// The wait after a file's first failed read or write, doubling with each
@@ -316,6 +350,7 @@ impl Store {
     pub fn open(&mut self, directory: Option<&PathBuf>) {
         self.directory = directory.cloned();
         self.loaded = true;
+        self.background = BACKGROUND.load(Ordering::Relaxed);
         if let Some(directory) = &self.directory {
             atomic_file::remove_stale(directory);
         }
@@ -537,6 +572,9 @@ impl Store {
         if let Some(pending) = self.pending.get(name) {
             return Ok(Some(pending.text.clone()));
         }
+        if let Some(writing) = self.writing.get(name) {
+            return Ok(Some(writing.text.clone()));
+        }
         let Some(directory) = &self.directory else {
             return Ok(None);
         };
@@ -565,9 +603,12 @@ impl Store {
         }
     }
 
-    /// Whether the latest changes still need to reach disk.
+    /// Whether the last write failed, and the latest changes still need to
+    /// reach disk. A change on its first way there is not pending.
     pub fn pending(&self, name: &str) -> bool {
-        self.pending.contains_key(name)
+        let pending = self.pending.get(name).map(|pending| pending.delay);
+        let writing = self.writing.get(name).map(|writing| writing.delay);
+        pending.or(writing).flatten().is_some()
     }
 
     /// A fixture follows the owner's actual deadline instead of guessing it.
@@ -604,7 +645,7 @@ impl Store {
         }
     }
 
-    /// Queues a changed serialization and attempts its first write immediately.
+    /// Queues a changed serialization to be written once its wait is over.
     /// A file that could not be read is left alone.
     pub fn save(&mut self, name: String, text: String, now: Instant) {
         if self.directory.is_none() || self.observed == text || self.protected(&name) {
@@ -612,58 +653,123 @@ impl Store {
         }
         self.observed.clone_from(&text);
         let text = with_kept(text, &self.kept);
-        // Editing a dirty file keeps its backoff instead of retrying every frame.
+        // Editing a dirty file keeps its deadline: a long drag is saved as it
+        // goes, and a failing file is not retried every frame.
+        let first = if self.background {
+            now + SAVE_DELAY
+        } else {
+            now
+        };
         let (retry, delay) = self
             .pending
             .get(&name)
-            .map_or((now, None), |pending| (pending.retry, pending.delay));
+            .map_or((first, None), |pending| (pending.retry, pending.delay));
         self.pending.insert(name, Pending { text, retry, delay });
         self.retry(now);
     }
 
-    /// Retries each dirty file once its wait is over. The wait starts at a
-    /// second and doubles with each failure, up to a minute; a run of
-    /// failures warns once as it starts and says so once it ends.
+    /// Writes each dirty file once its wait is over. After a failed write the
+    /// wait starts at a second and doubles with each failure, up to a minute;
+    /// a run of failures warns once as it starts and says so once it ends.
     pub fn retry(&mut self, now: Instant) {
-        let Some(directory) = &self.directory else {
+        let mut done = Vec::new();
+        self.writing.retain(|name, writing| {
+            let Some(result) = block_on(poll_once(&mut writing.task)) else {
+                return true;
+            };
+            let text = std::mem::take(&mut writing.text);
+            done.push((name.clone(), text, writing.delay, result));
+            false
+        });
+        for (name, text, delay, result) in done {
+            self.written(name, text, delay, result, now);
+        }
+        let Some(directory) = self.directory.clone() else {
             return;
         };
-        self.pending.retain(|name, pending| {
-            if now < pending.retry {
-                return true;
+        let due: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(name, pending)| now >= pending.retry && !self.writing.contains_key(*name))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in due {
+            let Some(Pending { text, delay, .. }) = self.pending.remove(&name) else {
+                continue;
+            };
+            let path = directory.join(&name);
+            let limit = self.existing_file_limit;
+            if self.background {
+                let bytes = text.clone();
+                let task = IoTaskPool::get_or_init(TaskPool::new)
+                    .spawn(async move { write(&path, &bytes, limit) });
+                self.writing.insert(name, Writing { text, delay, task });
+            } else {
+                let result = write(&path, &text, limit);
+                self.written(name, text, delay, result, now);
             }
-            let path = directory.join(name);
-            match write_pending(&path, pending, self.existing_file_limit) {
-                Ok(()) => false,
-                Err(error) => {
-                    let delay = match pending.delay {
-                        None => {
-                            warn!(
-                                "Could not save settings to {}, retrying: {error}",
-                                path.display()
-                            );
-                            RETRY
-                        }
-                        Some(delay) => (delay * 2).min(MAX_RETRY),
-                    };
-                    pending.delay = Some(delay);
-                    pending.retry = now + delay;
-                    true
-                }
-            }
-        });
+        }
     }
 
-    /// Makes one final attempt for every dirty file, including inactive profiles.
-    /// A failure retains its text and ordinary retry deadline without claiming
-    /// durability or asking the application to stay open.
+    /// Takes a write's result: a text that did not reach disk is dirty again,
+    /// unless a newer one already is.
+    fn written(
+        &mut self,
+        name: String,
+        text: String,
+        delay: Option<Duration>,
+        result: io::Result<()>,
+        now: Instant,
+    ) {
+        let newer = self.pending.get_mut(&name);
+        match (result, delay) {
+            (Ok(()), None) => {}
+            (Ok(()), Some(_)) => {
+                info!("Saved settings to {name} after failing");
+                if let Some(newer) = newer {
+                    newer.delay = None;
+                }
+            }
+            (Err(error), delay) => {
+                if delay.is_none() {
+                    warn!("Could not save settings to {name}, retrying: {error}");
+                }
+                let delay = delay.map_or(RETRY, |delay| (delay * 2).min(MAX_RETRY));
+                let text = newer.map_or(text, |newer| std::mem::take(&mut newer.text));
+                self.pending.insert(
+                    name,
+                    Pending {
+                        text,
+                        retry: now + delay,
+                        delay: Some(delay),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Makes one final attempt for every dirty file, including inactive profiles,
+    /// once the writes under way are done. A failure retains its text and
+    /// ordinary retry deadline without claiming durability or asking the
+    /// application to stay open.
     pub fn attempt_pending_on_exit(&mut self) {
+        // A later change has no next frame to be written in.
+        self.background = false;
         let Some(directory) = &self.directory else {
             return;
         };
+        for (name, writing) in std::mem::take(&mut self.writing) {
+            if block_on(writing.task).is_err() {
+                self.pending.entry(name).or_insert(Pending {
+                    text: writing.text,
+                    retry: Instant::now(),
+                    delay: writing.delay,
+                });
+            }
+        }
         self.pending.retain(|name, pending| {
             let path = directory.join(name);
-            match write_pending(&path, pending, self.existing_file_limit) {
+            match write(&path, &pending.text, self.existing_file_limit) {
                 Ok(()) => false,
                 Err(error) => {
                     warn!(
@@ -684,19 +790,6 @@ fn with_kept(text: String, kept: &[String]) -> String {
     }
     let (header, rest) = text.split_once('\n').unwrap_or((&text, ""));
     format!("{header}\n{}\n{rest}", kept.join("\n"))
-}
-
-/// The same atomic writer and file policies serve routine and final attempts.
-fn write_pending(
-    path: &Path,
-    pending: &Pending,
-    existing_file_limit: Option<u64>,
-) -> io::Result<()> {
-    write(path, &pending.text, existing_file_limit)?;
-    if pending.delay.is_some() {
-        info!("Saved settings to {} after failing", path.display());
-    }
-    Ok(())
 }
 
 /// Reads once more after `pause` when the first read is refused. Windows can

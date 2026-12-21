@@ -486,3 +486,95 @@ fn an_owner_that_cannot_make_sense_of_its_file_protects_it() {
     store.save("sets.txt".into(), "{}".into(), Instant::now());
     assert_eq!(store.text("sets.txt").as_deref(), Some("{broken"));
 }
+
+/// A store that saves as the running client's do.
+fn background(directory: &Path) -> Store {
+    let mut store = Store::default();
+    store.open(Some(&directory.to_path_buf()));
+    store.background = true;
+    store
+}
+
+/// Lets the writes under way finish.
+fn finish(store: &mut Store, now: Instant) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !store.writing.is_empty() {
+        assert!(Instant::now() < deadline, "the write never finished");
+        std::thread::yield_now();
+        store.retry(now);
+    }
+}
+
+#[test]
+fn a_control_being_dragged_is_saved_as_it_goes_and_not_every_frame() {
+    let scratch = Scratch::new();
+    let mut store = background(&scratch.0);
+    let file = scratch.0.join("options.txt");
+    let start = Instant::now();
+    let mut writes = Vec::new();
+    // Two seconds of a value that changes in each of sixty frames a second.
+    for frame in 0..=120_u32 {
+        let now = start + Duration::from_secs(1) / 60 * frame;
+        store.retry(now);
+        store.save("options.txt".into(), format!("scale = {frame}"), now);
+        assert_eq!(store.text("options.txt"), Some(format!("scale = {frame}")));
+        assert!(!store.pending("options.txt"), "nothing failed");
+        if !store.writing.is_empty() {
+            finish(&mut store, now);
+            writes.push(std::fs::read_to_string(&file).unwrap());
+        }
+    }
+    assert!((3..=4).contains(&writes.len()), "{writes:?}");
+    let end = start + Duration::from_secs(3);
+    store.retry(end);
+    finish(&mut store, end);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "scale = 120");
+    assert!(store.pending.is_empty());
+}
+
+#[test]
+fn exit_saves_a_change_that_is_waiting_or_on_its_way() {
+    let scratch = Scratch::new();
+    let mut store = background(&scratch.0);
+    let now = Instant::now();
+    store.save("a.txt".into(), "on its way".into(), now);
+    store.retry(now + SAVE_DELAY);
+    assert_eq!(store.text("a.txt").as_deref(), Some("on its way"));
+    store.save("a.txt".into(), "newer".into(), now + SAVE_DELAY);
+    store.save("b.txt".into(), "waiting".into(), now + SAVE_DELAY);
+    store.attempt_pending_on_exit();
+    let read = |name| std::fs::read_to_string(scratch.0.join(name)).unwrap();
+    assert_eq!(
+        (read("a.txt"), read("b.txt")),
+        ("newer".into(), "waiting".into())
+    );
+    assert!(store.pending.is_empty() && store.writing.is_empty());
+    // No frame follows to write a later one in.
+    store.save("b.txt".into(), "last".into(), now);
+    assert_eq!(read("b.txt"), "last");
+}
+
+#[test]
+fn a_write_that_fails_off_the_frame_thread_is_tried_again() {
+    let scratch = Scratch::new();
+    let directory = scratch.0.join("settings");
+    std::fs::write(&directory, "blocks directory creation").unwrap();
+    let mut store = background(&directory);
+    let now = Instant::now();
+    store.save("a.txt".into(), "first".into(), now);
+    let due = now + SAVE_DELAY;
+    store.retry(due);
+    store.save("a.txt".into(), "second".into(), due);
+    finish(&mut store, due);
+    assert!(store.pending("a.txt"));
+    assert_eq!(store.text("a.txt").as_deref(), Some("second"));
+    assert_eq!(store.pending_retry("a.txt"), Some(due + RETRY));
+    std::fs::remove_file(&directory).unwrap();
+    store.retry(due + RETRY);
+    finish(&mut store, due + RETRY);
+    assert!(!store.pending("a.txt"));
+    assert_eq!(
+        std::fs::read_to_string(directory.join("a.txt")).unwrap(),
+        "second"
+    );
+}

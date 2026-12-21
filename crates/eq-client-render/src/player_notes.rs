@@ -143,6 +143,7 @@ impl Drop for Notes {
     fn drop(&mut self) {
         if self.store.loaded {
             self.save(std::time::Instant::now());
+            self.store.attempt_pending_on_exit();
         }
     }
 }
