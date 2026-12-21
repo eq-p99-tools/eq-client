@@ -1,11 +1,10 @@
 //! Recalculate authoritative movement prerequisites; absence is never a zero load.
 //!
-//! How one effect's amount is worked out is
-//! [`Carried`]'s, as for every other total. It applies
-//! the received instrument modifier after level and cap evaluation: Titanium's
-//! action handler (`eqgame.exe` 0x414913) stores the modifier on the buff, and
-//! its effect cache (0x4102a6) scales the signed magnitude in tenths for
-//! supported modifiers through 45, including snares. See
+//! How one effect's amount is worked out is [`Carried`]'s, as for every other
+//! total. It applies the received instrument modifier after level and cap
+//! evaluation: Titanium's action handler (`eqgame.exe` 0x414913) stores the
+//! modifier on the buff, and its effect cache (0x4102a6) scales the signed
+//! magnitude in tenths for supported modifiers through 45, including snares. See
 //! [`eq_client_core::buffs::scale_instrument_effect`] for the host projection.
 use crate::{online::OnlineState, outbox::Outbox};
 use bevy::prelude::*;

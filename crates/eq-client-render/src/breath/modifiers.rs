@@ -65,10 +65,12 @@ fn project(
         if effect.id == 40 {
             // Divine Aura can suppress the native environmental send. What a
             // record that counts the other way does is unread.
-            if carried.reversed() {
-                return None;
+            if need != Need::Breathing {
+                if carried.reversed() {
+                    return None;
+                }
+                result.invulnerable = true;
             }
-            result.invulnerable = need != Need::Breathing;
             continue;
         }
         let affects = match need {
