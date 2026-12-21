@@ -20,6 +20,25 @@ pub struct TextureImages {
     masked: Handle<Image>,
 }
 
+// Opaque and masked draws can share an image until a replacement texture
+// introduces a colour key. Choose again from the authored draw mode.
+fn uses_mask(mode: MaterialMode) -> bool {
+    match mode {
+        MaterialMode::Masked | MaterialMode::Additive => true,
+        MaterialMode::Opaque | MaterialMode::Blended(_) => false,
+    }
+}
+
+impl TextureImages {
+    fn for_draw(&self, mode: MaterialMode) -> Handle<Image> {
+        if uses_mask(mode) {
+            self.masked.clone()
+        } else {
+            self.opaque.clone()
+        }
+    }
+}
+
 /// Texture swaps belong to the drawn terrain entity, so leaving a zone drops
 /// its animation and image handles together with its material.
 #[derive(Component)]
@@ -396,11 +415,9 @@ fn frame_images(
         .frames
         .iter()
         .map(|index| {
-            let images = texture_images.get(*index)?;
-            Some(match mode {
-                MaterialMode::Masked | MaterialMode::Additive => images.masked.clone(),
-                MaterialMode::Opaque | MaterialMode::Blended(_) => images.opaque.clone(),
-            })
+            texture_images
+                .get(*index)
+                .map(|images| images.for_draw(mode))
         })
         .collect();
     frames.filter(|frames| frames.len() > 1)
@@ -465,24 +482,14 @@ pub fn opaque_frames(
     let animated = authored
         .and_then(|source| source.animation.as_ref())
         .and_then(|animation| {
-            let frames: Option<Vec<_>> = animation
-                .frames
-                .iter()
-                .map(|index| {
-                    texture_images
-                        .get(*index)
-                        .map(|images| images.opaque.clone())
-                })
-                .collect();
-            frames
-                .filter(|frames| frames.len() > 1)
+            frame_images(animation, MaterialMode::Opaque, texture_images)
                 .map(|frames| (frames, Some(animation.frame_millis)))
         });
     animated.unwrap_or_else(|| {
         (
             texture
                 .and_then(|index| texture_images.get(index))
-                .map(|images| images.opaque.clone())
+                .map(|images| images.for_draw(MaterialMode::Opaque))
                 .into_iter()
                 .collect(),
             None,
@@ -550,10 +557,7 @@ pub fn masked_texture_use<'a>(
 ) -> Vec<bool> {
     let mut used = vec![false; texture_count];
     for (primitive, animation) in draws {
-        if !matches!(
-            primitive.material_mode,
-            MaterialMode::Masked | MaterialMode::Additive
-        ) {
+        if !uses_mask(primitive.material_mode) {
             continue;
         }
         let frames = animation.map(|animation| animation.frames.as_slice());
@@ -918,34 +922,19 @@ pub fn create_material(
     materials: &mut Assets<StandardMaterial>,
     unlit: bool,
 ) -> Handle<StandardMaterial> {
-    let (image, color, alpha_mode) = match mode {
-        MaterialMode::Opaque => (
-            texture.map(|images| images.opaque.clone()),
-            Color::WHITE,
-            AlphaMode::Opaque,
-        ),
-        MaterialMode::Masked => (
-            texture.map(|images| images.masked.clone()),
-            Color::WHITE,
-            AlphaMode::Mask(0.5),
-        ),
+    let image = texture.map(|images| images.for_draw(mode));
+    let (color, alpha_mode) = match mode {
+        MaterialMode::Opaque => (Color::WHITE, AlphaMode::Opaque),
+        MaterialMode::Masked => (Color::WHITE, AlphaMode::Mask(0.5)),
         MaterialMode::Blended(opacity) => {
             let alpha = match opacity {
                 BlendOpacity::Quarter => 0.25,
                 BlendOpacity::Half => 0.5,
                 BlendOpacity::ThreeQuarters => 0.75,
             };
-            (
-                texture.map(|images| images.opaque.clone()),
-                Color::srgba(1.0, 1.0, 1.0, alpha),
-                AlphaMode::Blend,
-            )
+            (Color::srgba(1.0, 1.0, 1.0, alpha), AlphaMode::Blend)
         }
-        MaterialMode::Additive => (
-            texture.map(|images| images.masked.clone()),
-            Color::WHITE,
-            AlphaMode::Add,
-        ),
+        MaterialMode::Additive => (Color::WHITE, AlphaMode::Add),
     };
     materials.add(StandardMaterial {
         base_color: color,
