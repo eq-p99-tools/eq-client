@@ -75,6 +75,7 @@ try {
     $night = Test-Night 'b2' 2.80 (New-Recheck 2.8, 2.8, 2.8, 2.8 2.8, 2.81, 2.8, 2.8) @{} $driver
     Assert-Equal "$($night.verdict) $($night.new_level)" 'good True' 'a new driver that slows both builds is no regression'
     Assert-Equal (Test-Night 'b3' 2.82 $noRecheck @{} $driver).verdict 'good' 'and sets a new level'
+    Assert-Equal (Test-Night 'b3x' 2.50).verdict 'good' 'back on the old driver, its old level still counts'
     $driver = [ordered]@{ machine = 'pc'; gpu_driver = '3' }
     $night = Test-Night 'b4' 3.10 (New-Recheck 2.8, 2.8, 2.8, 2.8 3.1, 3.1, 3.1, 3.1) @{} $driver
     Assert-Equal $night.verdict 'slower' 'a slowdown on the night of a new driver is still found'

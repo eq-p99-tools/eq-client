@@ -157,8 +157,8 @@ function Select-Comparable($history, $setup) {
     $good = @()
     foreach ($record in @(Select-Current $history)) {
         if ((Get-Field $record 'verdict') -ne 'good' -or (Get-Field $record 'ref') -ne 'main') { continue }
-        if (Get-Field $record 'new_level' $false) { $good = @() }
         if (@(Compare-Setup $setup (Get-Field $record 'setup')).Count) { continue }
+        if (Get-Field $record 'new_level' $false) { $good = @() }
         $good += $record
     }
     $good
