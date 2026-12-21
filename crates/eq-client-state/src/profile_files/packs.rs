@@ -7,6 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod selection;
+pub use selection::Selection;
+
 const FILE: &str = "packs.json";
 const LIMIT: usize = 1024 * 1024;
 type Orders = BTreeMap<PathBuf, BTreeMap<String, Vec<String>>>;
