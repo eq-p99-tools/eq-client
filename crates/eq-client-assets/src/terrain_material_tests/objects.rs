@@ -303,6 +303,12 @@ fn zone_pack_keeps_terrain_and_object_animation_members_in_their_own_archives() 
         assert_eq!(object.primitives[1].texture, Some(model[0]));
         assert_eq!(terrain[0], terrain[2]);
         assert_eq!(model[0], model[2]);
+        // Neither the name nor the old image index alone identifies a draw
+        // across a change from stock to packs. Both shared frames split.
+        for i in 0..2 {
+            assert_eq!(zone.textures[terrain[i]].name, zone.textures[model[i]].name);
+            assert_ne!(terrain[i], model[i]);
+        }
     }
     dir.put("two/test_obj.s3d/b.png", b"broken");
     assert!(matches!(
@@ -316,6 +322,17 @@ fn zone_pack_keeps_terrain_and_object_animation_members_in_their_own_archives() 
         stock.textures[stock.primitives[0].texture.unwrap()].rgba8[0],
         1
     );
+    let terrain = &stock.terrain_materials[0]
+        .animation
+        .as_ref()
+        .unwrap()
+        .frames;
+    let object = &stock.models[stock.objects[0].model];
+    assert_eq!(object.name, "ONE_ACTORDEF");
+    let model = &object.materials[1].animation.as_ref().unwrap().frames;
+    assert_eq!(terrain[..], model[..3]);
+    assert_eq!(stock.textures[model[1]].rgba8[0], 2);
+    assert_eq!(stock.textures[model[3]].rgba8[0], 5);
     assert_eq!(stock.collision, solid.collision);
 }
 
