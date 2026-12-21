@@ -64,12 +64,14 @@ impl GraphicsPacks {
         directories(&installation.join("graphics"), ids, "graphics").map(Self)
     }
 
-    /// Select packs at startup only when the installation can supply the originals.
+    /// Use installed files directly unless the user requests a native pack.
     ///
     /// # Errors
-    /// Returns selection errors or refuses an unresolved managed installation.
+    /// Refuses invalid selections or native packs on a shared installation without a handoff.
     pub fn for_launch(installation: &Path, ids: &[String]) -> io::Result<Self> {
-        stock::independent(installation)?;
+        if !ids.is_empty() {
+            stock::independent(installation)?;
+        }
         Self::open(installation, ids)
     }
 

@@ -175,11 +175,12 @@ fn graphics_startup_keeps_managed_files_out_of_the_stock_fallback() {
     fs::create_dir(&cache).unwrap();
     fs::write(cache.join("switch.json"), b"unfinished").unwrap();
     assert!(GraphicsPacks::for_launch(&root.0, &ids).is_err());
+    assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
     fs::remove_file(cache.join("switch.json")).unwrap();
     fs::create_dir(cache.join("original")).unwrap();
     assert!(GraphicsPacks::for_launch(&root.0, &ids).is_err());
-    // The launcher may have replaced whole archives, even with no native pack.
-    assert!(GraphicsPacks::for_launch(&root.0, &[]).is_err());
+    // A direct start reads installed archives, including any original-game replacements.
+    assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
 }
 
 #[test]

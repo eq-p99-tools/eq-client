@@ -222,14 +222,17 @@ the client warns and retries the affected asset using installed textures.
 The selection applies to classic zone, character and equipment textures.
 UI skins and map packs have separate controls.
 
-For an independent installation, omit the flags to use installed textures.
-If you share files with the original game and `.eq-launcher-graphics`
-exists, start through a compatible launcher even when no pack is selected.
-The client checks the launcher profile, catalog and archive contents before
-loading the zone. It reads the verified originals for switched archives.
-Close the client before switching the original game's textures. If verification
-fails, update the client and launcher or use launcher repair. Leave the
-originals directory intact. Restart the client to change the selection.
+Start directly without graphics flags to read the files as installed,
+including any texture replacements you use with the original game.
+
+To choose native packs independently on a shared installation with
+`.eq-launcher-graphics`, start through a compatible launcher. When the
+launcher supplies the profile, manifest digest and active record digest,
+the client verifies the archives and uses the backed-up originals for
+switched files, even with no native packs selected. If verification fails,
+use launcher repair. Leave the originals directory intact and close the
+client before switching the original game's textures. Restart the client
+to change the selection.
 
 ## Map
 
