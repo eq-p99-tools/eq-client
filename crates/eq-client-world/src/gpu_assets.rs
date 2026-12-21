@@ -32,7 +32,7 @@ fn uses_mask(mode: MaterialMode) -> bool {
 }
 
 impl TextureImages {
-    fn for_draw(&self, mode: MaterialMode) -> Handle<Image> {
+    pub(crate) fn for_draw(&self, mode: MaterialMode) -> Handle<Image> {
         if uses_mask(mode) {
             self.masked.clone()
         } else {

@@ -1040,7 +1040,7 @@ fn into_water(toward: Vec3) -> Vec3 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use eq_client_assets::MaterialMode;
 
@@ -1138,7 +1138,7 @@ mod tests {
         app
     }
 
-    fn sheet(red: u8) -> eq_client_assets::ZoneAsset {
+    pub(crate) fn sheet(red: u8) -> eq_client_assets::ZoneAsset {
         let mut primitive = square(0.0, true);
         primitive.texture = Some(0);
         primitive.material_mode = MaterialMode::Masked;
@@ -1177,7 +1177,7 @@ mod tests {
         }
     }
 
-    fn lit_sheet() -> (App, Entity, Entity, Entity) {
+    pub(crate) fn lit_sheet() -> (App, Entity, Entity, Entity) {
         use crate::{gpu_assets, rich_light, scene::SceneEntity};
         let (mut app, mesh, _) = rich_light::tests::palace();
         app.init_resource::<Assets<Image>>()

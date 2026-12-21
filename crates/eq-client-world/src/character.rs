@@ -14,6 +14,7 @@ use bevy::{
 use eq_client_assets::characters::{CharacterAsset, STANDING_CLIP};
 use eq_client_core::world::Motion;
 
+pub mod graphics;
 mod remote;
 use std::sync::Arc;
 
