@@ -401,3 +401,98 @@ fn a_texture_change_keeps_the_current_frame_deadline_and_mirrored_door_material(
         door
     );
 }
+
+fn reload_fixture() -> App {
+    let mut app = App::new();
+    app.init_resource::<ViewerSettings>()
+        .init_resource::<skinned::pack_options::Browser>()
+        .init_resource::<outfit::Wardrobe>()
+        .init_resource::<item_models::ItemLibrary>()
+        .insert_resource(online::OnlineState::new(false))
+        .insert_resource(SceneInfo {
+            zone_name: "synthetic".into(),
+        })
+        .add_systems(
+            Update,
+            skinned::pack_refresh::poll.run_if(resource_exists::<skinned::pack_refresh::Pending>),
+        );
+    let settings = &mut app.world_mut().resource_mut::<ViewerSettings>().0;
+    settings.eq_directory = Some("fixture".into());
+    settings.graphics_packs = vec!["initial".into()];
+    spawn(&mut app, textured_zone(false));
+    app
+}
+
+fn active(app: &App) -> &[String] {
+    &app.world().resource::<ViewerSettings>().0.graphics_packs
+}
+
+#[test]
+fn applying_graphics_keeps_the_last_good_scene_until_a_matching_result() {
+    use skinned::pack_refresh::stage;
+    let mut app = reload_fixture();
+    let original = ground_image(&mut app);
+    let fresh = |red| {
+        let mut zone = textured_zone(false);
+        zone.textures[0].rgba8[0] = red;
+        Ok(zone)
+    };
+    // A second request supersedes a ready but unpolled result.
+    stage(app.world_mut(), &["first"], fresh(11));
+    stage(app.world_mut(), &["second"], Err("unreadable".into()));
+    app.update();
+    assert_eq!(active(&app), ["initial"]);
+    assert_eq!(ground_image(&mut app), original);
+
+    let scene = scene_id(&mut app);
+    for (ids, red) in [
+        (&["low", "high"][..], 12),
+        (&["high", "low"][..], 13),
+        (&["high", "low"][..], 14),
+        (&[][..], 15),
+    ] {
+        stage(app.world_mut(), ids, fresh(red));
+        app.update();
+        assert_eq!(active(&app), ids);
+        assert_eq!(scene_id(&mut app), scene);
+        assert_eq!(ground_image(&mut app)[0], red);
+        assert!(
+            !app.world()
+                .contains_resource::<skinned::pack_refresh::Pending>()
+        );
+    }
+}
+
+#[test]
+fn a_new_admission_directory_or_scene_cannot_receive_a_previous_refresh() {
+    use crate::online::testing;
+    use skinned::pack_refresh::stage;
+    let mut app = reload_fixture();
+    let before = ground_image(&mut app);
+    stage(app.world_mut(), &["other"], Ok(textured_zone(true)));
+    testing::admit(
+        &mut app.world_mut().resource_mut::<online::OnlineState>(),
+        5,
+        testing::player(7),
+    );
+    app.update();
+    assert_eq!(active(&app), ["initial"]);
+    stage(app.world_mut(), &["other"], Ok(textured_zone(true)));
+    app.world_mut()
+        .resource_mut::<ViewerSettings>()
+        .0
+        .eq_directory = Some("other".into());
+    app.update();
+    assert_eq!(active(&app), ["initial"]);
+    stage(app.world_mut(), &["other"], Ok(textured_zone(true)));
+    let prior = scene_id(&mut app);
+    let bindings = app
+        .world_mut()
+        .entity_mut(prior)
+        .take::<gpu_assets::ZoneTextures>()
+        .unwrap();
+    app.world_mut().spawn((SceneEntity, bindings));
+    app.update();
+    assert_eq!(active(&app), ["initial"]);
+    assert_eq!(ground_image(&mut app), before);
+}
