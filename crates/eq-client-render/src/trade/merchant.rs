@@ -441,7 +441,7 @@ mod tests {
         app.insert_resource(online);
         app.world_mut()
             .resource_mut::<TradeState>()
-            .preview("Corpse", "Merchant");
+            .preview("Merchant");
         let list = app.world_mut().spawn(MerchantRows::new(vec![50.0; 7])).id();
         app.update();
         let first = app.world().get::<Children>(list).unwrap()[0];

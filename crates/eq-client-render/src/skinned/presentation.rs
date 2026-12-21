@@ -357,7 +357,10 @@ pub(super) fn trading_text(
         })
     };
     match shows {
-        Shows::Corpse => trade.corpse().unwrap_or_default().to_owned(),
+        Shows::Corpse => world
+            .loot()
+            .map(|loot| loot.name.clone())
+            .unwrap_or_default(),
         Shows::Merchant => trade.merchant().unwrap_or_default().to_owned(),
         Shows::ChosenName => chosen().map_or_else(String::new, |(item, _)| {
             quantity.map_or_else(

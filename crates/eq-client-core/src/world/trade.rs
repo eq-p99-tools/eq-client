@@ -22,6 +22,8 @@ pub const fn uses_titanium_trade_rules(generation: crate::GameDialect) -> bool {
 pub struct Loot {
     /// The corpse.
     pub corpse_id: u16,
+    /// Its name as the player saw it when they opened it.
+    pub name: String,
     /// Whether the server granted this corpse's opening request. This does
     /// not require an item or a completed listing, and proves no delivery.
     pub granted: bool,

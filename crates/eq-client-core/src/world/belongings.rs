@@ -55,10 +55,10 @@ impl ClientWorld {
         }
     }
 
-    /// Preserves local request context for the front end that owns its pending
-    /// action. It decides whether this result still matches before showing it.
+    /// The session's local result for a loot request: only the exact one that
+    /// waits takes it, and a refusal is told once.
     pub(super) fn loot_request_result(
-        &self,
+        &mut self,
         session_id: u64,
         created: Option<std::time::Instant>,
         request: crate::loot::LootRequest,
@@ -66,12 +66,9 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         if self.connected {
-            changes.replies.push(Reply::LootRequest {
-                session_id,
-                created,
-                request,
-                status: status.clone(),
-            });
+            if let Some(reason) = self.loot_disposed(request, (session_id, created), status) {
+                changes.replies.push(Reply::LootRefused { request, reason });
+            }
         } else {
             changes.ignored = true;
         }
@@ -89,6 +86,11 @@ impl ClientWorld {
             }
             changes.trade = true;
             changes.notices.extend(trade::loot_notice(update));
+            // Either answers the request for that place. A receipt says
+            // nothing of delivery and asks for no other item.
+            if let LootUpdate::Taken { place, .. } | LootUpdate::Acknowledged { place } = update {
+                self.requests.loot_answered(*place);
+            }
             if let LootUpdate::Taken { place, accepted } = update {
                 changes.replies.push(Reply::LootTaken {
                     place: *place,

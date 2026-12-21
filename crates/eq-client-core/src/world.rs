@@ -43,6 +43,7 @@ mod place;
 mod popup;
 mod raid;
 mod read;
+mod requests;
 mod ruleset;
 mod spell_impact;
 mod spellbook;
@@ -71,6 +72,7 @@ pub use notice::{
     ChannelLine, DuelNotice, InterruptPrint, ListingNotice, Notice, OtherCaster, Party, YellBearing,
 };
 pub use raid::{Raid, RaidNotice, RaidRank};
+pub use requests::{Asked, Request, Requests, Stage, Waiting};
 pub use spell_impact::{SpellImpact, SpellImpactFilter, SpellImpactLine};
 pub use target::Target;
 pub use tracking::{TrackWindow, track_color};
@@ -315,6 +317,8 @@ pub struct ClientWorld {
     /// The spell action flag that says a spell landed on its target, as the
     /// admission says for its server type; None records no landings.
     spell_landing_flag: Option<u8>,
+    /// What the player asked for that waits for its answer.
+    requests: requests::Requests,
     /// The player's own death, the HP at which the server takes them as
     /// dead, and a bleed-out not yet reported.
     dying: dying::Dying,
@@ -403,7 +407,7 @@ impl ClientWorld {
         now: Instant,
         spells: &dyn SpellCatalog,
     ) -> Changes {
-        match update {
+        let changes = match update {
             WorldUpdate::Connection(link) => {
                 let mut changes = self.connection(link.connected(), link.ended());
                 changes.notices.push(Notice::Connection {
@@ -441,7 +445,9 @@ impl ClientWorld {
             | WorldUpdate::CheckingFiles(_)
             | WorldUpdate::MovementPacketSnapshot(_)
             | WorldUpdate::PingTimes(_) => Changes::default(),
-        }
+        };
+        self.void_requests();
+        changes
     }
 
     /// Runs the world's clocks: doors the server leaves open swing shut,
@@ -572,8 +578,17 @@ impl ClientWorld {
 
     /// The player opened a corpse; the server's word on it arrives as news.
     pub fn open_loot(&mut self, corpse_id: u16) {
+        // Opening even the same corpse again starts over: what was asked of
+        // it before is void.
+        self.requests.end(Asked::Corpse);
+        self.requests.end(Asked::Loot);
+        let name = self
+            .spawn(corpse_id)
+            .map(|spawn| crate::entities::display_name(&spawn.state.name))
+            .unwrap_or_default();
         self.zone.trade.loot = Some(Loot {
             corpse_id,
+            name,
             granted: false,
             items: BTreeMap::new(),
             listed: false,
@@ -583,6 +598,7 @@ impl ClientWorld {
     /// The player is done looting.
     pub fn close_loot(&mut self) {
         self.zone.trade.loot = None;
+        self.void_requests();
     }
 
     /// The target the server's answer to the player's assist names, taken

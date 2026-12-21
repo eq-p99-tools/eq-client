@@ -66,16 +66,13 @@ pub enum Reply {
         /// error while suppressing a second notice for an already reported root.
         present_error: bool,
     },
-    /// Local disposition of the original loot action; never server completion.
-    LootRequest {
-        /// The admission named by the original command.
-        session_id: u64,
-        /// Original open/item creation time; existing close commands have none.
-        created: Option<std::time::Instant>,
-        /// Every original corpse/player/place/placement parameter.
+    /// The session refused the loot request that waited, or a close, and
+    /// sent nothing.
+    LootRefused {
+        /// What was refused.
         request: crate::loot::LootRequest,
-        /// Transport submission or local refusal, separate from server updates.
-        status: crate::loot::LootRequestStatus,
+        /// Why.
+        reason: String,
     },
     /// The server received a request and retired its corpse-view place.
     /// This says nothing about delivery; ordinary inventory events alone

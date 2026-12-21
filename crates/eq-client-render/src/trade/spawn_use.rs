@@ -112,8 +112,7 @@ impl TradeState {
                     && spawn.revision == revision
             })
             .ok_or("Interaction target changed or is no longer available")?;
-        if self.loot.is_some()
-            || world.loot().is_some()
+        if world.loot().is_some()
             || self.merchant.is_some()
             || world.merchant().is_some()
             || self.merchant_pending.is_some()
@@ -131,10 +130,7 @@ impl TradeState {
         let service = eligible(world, client, id)?;
         let stamp = outbox.stamp(world).map_err(crate::outbox::Refusal::text)?;
         match (service, spawn.state.class) {
-            (Use::Loot(id), _) => {
-                let name = eq_client_core::entities::display_name(&spawn.state.name);
-                self.open_loot(online, outbox, stamp, id, name)
-            }
+            (Use::Loot(id), _) => self.open_loot(online, outbox, stamp, id),
             (Use::Trade(id), Some(ADVENTURE_MERCHANT_CLASS)) => {
                 crate::purchases::open_adventure(world, outbox, id)
             }

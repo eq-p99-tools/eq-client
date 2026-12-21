@@ -4,47 +4,7 @@ use eq_client_core::stamp::Stamped;
 use eq_client_core::{loot::LootUpdate, merchant::MerchantUpdate};
 use std::collections::BTreeMap;
 
-fn pending(place: u16) -> PendingLoot {
-    PendingLoot::new(
-        crate::outbox::Stamp {
-            session_id: 5,
-            created: std::time::Instant::now(),
-        },
-        eq_client_core::loot::LootRequest::Item {
-            corpse_id: 9,
-            own_id: 7,
-            place,
-            auto: true,
-        },
-    )
-}
-
-#[test]
-fn loot_receipt_releases_only_matching_manual_pending_and_stops_auto() {
-    let mut trade = TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: Some(pending(0)),
-            loot_all: true,
-        }),
-        ..TradeState::default()
-    };
-    trade.received(1);
-    assert_eq!(
-        trade
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
-    );
-    assert!(!trade.loot.as_ref().unwrap().loot_all);
-    trade.received(0);
-    assert_eq!(trade.loot.as_ref().unwrap().pending, None);
-    assert!(!trade.loot.as_ref().unwrap().loot_all);
-}
+mod loot_requests;
 
 fn eqmac_loot_world() -> super::super::online::OnlineState {
     use eq_client_core::{WorldEvent, WorldUpdate, world::NoSpells};
@@ -74,12 +34,6 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
     let (sender, receiver) = std::sync::mpsc::sync_channel(8);
     let mut app = App::new();
     app.insert_resource(TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        }),
         ..TradeState::default()
     })
     .insert_resource(online)
@@ -112,21 +66,9 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
         .id();
     crate::clicks::testing::click(&mut app, all);
     assert!(receiver.try_recv().is_err());
-    assert!(
-        !app.world()
-            .resource::<TradeState>()
-            .loot
-            .as_ref()
-            .unwrap()
-            .loot_all
-    );
+    assert!(!app.world().resource::<TradeState>().loot_all);
     // Also refuse an already-armed loop, independently of the UI entry.
-    app.world_mut()
-        .resource_mut::<TradeState>()
-        .loot
-        .as_mut()
-        .unwrap()
-        .loot_all = true;
+    app.world_mut().resource_mut::<TradeState>().loot_all = true;
     app.update();
     assert!(receiver.try_recv().is_err());
     let one = app
@@ -150,13 +92,17 @@ fn eqmac_loot_all_and_armed_auto_loop_send_nothing_but_manual_take_sends() {
     ));
     assert_eq!(
         app.world()
-            .resource::<TradeState>()
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
+            .resource::<OnlineState>()
+            .world()
+            .requests()
+            .get(Asked::Loot)
+            .map(|waiting| waiting.request),
+        Some(Request::TakeLoot {
+            corpse_id: 9,
+            own_id: 7,
+            place: 0,
+            auto: false,
+        })
     );
     assert!(receiver.try_recv().is_err());
 }
@@ -204,12 +150,6 @@ fn a_loot_window_being_dragged_follows_the_pointer_while_its_rows_change() {
     use bevy::math::{Affine2, DVec2};
     let mut app = App::new();
     app.insert_resource(TradeState {
-        loot: Some(LootWindow {
-            name: "Corpse".into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        }),
         ..TradeState::default()
     })
     .insert_resource(trading(Some(7), None))
@@ -416,36 +356,6 @@ fn coins_format_by_denomination() {
 }
 
 #[test]
-fn a_refused_item_ends_its_request_and_looting_everything() {
-    let mut trade = TradeState {
-        loot: Some(LootWindow {
-            name: "a rat".into(),
-            opening: None,
-            pending: Some(pending(0)),
-            loot_all: true,
-        }),
-        ..TradeState::default()
-    };
-    trade.taken(1, true);
-    assert_eq!(
-        trade
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending
-            .and_then(PendingLoot::place),
-        Some(0)
-    );
-    trade.taken(0, false);
-    let window = trade.loot.as_ref().unwrap();
-    assert_eq!(window.pending, None);
-    assert!(!window.loot_all);
-    // Windows the world closed close too.
-    trade.follow(&ClientWorld::default());
-    assert!(trade.loot.is_none());
-}
-
-#[test]
 fn a_window_closes_only_once_the_server_is_told() {
     let mut online = super::super::online::OnlineState::new(true);
     crate::online::testing::admit(
@@ -493,12 +403,6 @@ fn a_window_closes_only_once_the_server_is_told() {
     online.open_loot(9);
     app.insert_resource(online)
         .insert_resource(TradeState {
-            loot: Some(LootWindow {
-                name: "a rat".into(),
-                opening: None,
-                pending: None,
-                loot_all: false,
-            }),
             ..TradeState::default()
         })
         .insert_resource(crate::outbox::Outbox::new(Some(sender)))
@@ -523,7 +427,13 @@ fn a_window_closes_only_once_the_server_is_told() {
         .spawn((Button, Action::EndLoot, Interaction::None))
         .id();
     crate::clicks::testing::click(&mut app, end);
-    assert!(app.world().resource::<TradeState>().loot.is_some());
+    assert!(
+        app.world()
+            .resource::<OnlineState>()
+            .world()
+            .loot()
+            .is_some()
+    );
 }
 
 #[test]

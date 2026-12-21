@@ -13,20 +13,22 @@ use eq_client_core::abilities::SkillCommand;
 use eq_client_core::combat::CombatCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
-use eq_client_core::{ClientCommand, SpawnKind, inventory::InventoryItem, world::ClientWorld};
+use eq_client_core::{
+    ClientCommand, SpawnKind,
+    inventory::InventoryItem,
+    world::{Asked, ClientWorld, Request},
+};
 
 use super::windows;
 
 mod auto_loot;
 mod loot_clicks;
 pub(crate) mod loot_range;
-mod loot_requests;
 mod merchant;
 mod merchant_quantity;
 pub(crate) mod no_drop;
 pub(crate) use merchant_quantity::Selection as MerchantSelection;
 pub(crate) mod spawn_use;
-use loot_requests::PendingLoot;
 pub(crate) use merchant::{
     ChosenPicture, MerchantRows, MerchantSlot, chosen, fill as fill_wares, picture,
 };
@@ -46,7 +48,8 @@ pub(super) struct TradeState {
     automatic: auto_loot::AutoLoot,
     /// One scene click, consumed once in its own admission.
     right_clicked: Option<(u64, u16)>,
-    loot: Option<LootWindow>,
+    /// Whether the player asked for everything on the open corpse.
+    loot_all: bool,
     merchant: Option<MerchantWindow>,
     /// Shop open was queued. Only a matching received answer or a new
     /// admission resolves it for scripted interaction.
@@ -62,15 +65,6 @@ pub(super) struct TradeState {
     prices: Option<eq_client_assets::merchants::MerchantPrices>,
     /// A NO DROP loot the dialog asks about, or is about to.
     no_drop: no_drop::Confirm,
-}
-
-struct LootWindow {
-    name: String,
-    /// The opening action awaiting a local disposition.
-    opening: Option<PendingLoot>,
-    /// The item action awaiting its local disposition or the server's reply.
-    pending: Option<PendingLoot>,
-    loot_all: bool,
 }
 
 struct MerchantWindow {
@@ -98,8 +92,7 @@ impl TradeState {
         revision: Option<u64>,
     ) {
         let world = online.world();
-        if self.loot.is_some()
-            || world.loot().is_some()
+        if world.loot().is_some()
             || self.merchant.is_some()
             || world.merchant().is_some()
             || self.merchant_pending.is_some()
@@ -112,7 +105,7 @@ impl TradeState {
         {
             return;
         }
-        let Some(spawn) = world.spawn(target).filter(|spawn| {
+        if !world.spawn(target).is_some_and(|spawn| {
             Some(spawn.revision) == revision
                 && world.target().selected == Some(target)
                 && !world.target_stale()
@@ -121,11 +114,10 @@ impl TradeState {
                     spawn.state.kind,
                     SpawnKind::NpcCorpse | SpawnKind::PlayerCorpse
                 )
-        }) else {
+        }) {
             return;
-        };
-        let name = eq_client_core::entities::display_name(&spawn.state.name);
-        let _ = self.open_loot(online, outbox, stamp, target, name);
+        }
+        let _ = self.open_loot(online, outbox, stamp, target);
     }
 
     /// A script withdrawn before release must not leave a native right gesture.
@@ -142,10 +134,7 @@ impl TradeState {
     ) -> bool {
         let ready = !world.ability_reply_pending()
             && !self.range.closing(world)
-            && self
-                .loot
-                .as_ref()
-                .is_some_and(|window| window.pending.is_none())
+            && !taking_loot(world)
             && world
                 .loot()
                 .is_some_and(|loot| loot.items.contains_key(&place));
@@ -164,18 +153,12 @@ impl TradeState {
         self.right_clicked.map(|(_, id)| id)
     }
 
-    #[cfg(test)]
-    pub(crate) const fn has_loot_window(&self) -> bool {
-        self.loot.is_some()
-    }
-
     fn open_loot(
         &mut self,
         online: &mut OnlineState,
         outbox: &Outbox,
         stamp: Stamp,
         corpse_id: u16,
-        name: String,
     ) -> Result<(), &'static str> {
         if online.world().ability_reply_pending() || online.world().casting().holds_courtesy() {
             return Err("Wait for the current action");
@@ -186,18 +169,10 @@ impl TradeState {
                 ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
             )
             .map_err(Refusal::text)?;
-        online.open_loot(corpse_id);
+        online.asked(stamp, Request::OpenCorpse { corpse_id });
         // Reopening even the same corpse is a fresh native close latch.
         self.range = loot_range::RangeClose::default();
-        self.loot = Some(LootWindow {
-            name,
-            opening: Some(PendingLoot::new(
-                stamp,
-                eq_client_core::loot::LootRequest::Open { corpse_id },
-            )),
-            pending: None,
-            loot_all: false,
-        });
+        self.loot_all = false;
         self.changed();
         Ok(())
     }
@@ -237,11 +212,6 @@ impl TradeState {
 
     pub(crate) fn reset_opening_shop(&mut self) {
         self.opening_shop = None;
-    }
-
-    /// The name of the corpse the loot window is open on.
-    pub(crate) fn corpse(&self) -> Option<&str> {
-        self.loot.as_ref().map(|window| window.name.as_str())
     }
 
     /// The name of the merchant the merchant window is open at.
@@ -322,15 +292,8 @@ impl TradeState {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Opens the offline preview's loot and merchant windows, named as the
-    /// player's own requests would name them.
-    pub(crate) fn preview(&mut self, corpse: &str, merchant: &str) {
-        self.loot = Some(LootWindow {
-            name: corpse.into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        });
+    /// Opens the offline preview's merchant window.
+    pub(crate) fn preview(&mut self, merchant: &str) {
         self.merchant = Some(MerchantWindow {
             name: merchant.into(),
             chosen: None,
@@ -356,9 +319,8 @@ impl TradeState {
             self.merchant_sale = None;
             self.changed();
         }
-        if self.loot.is_some() && world.loot().is_none() {
-            self.loot = None;
-            self.changed();
+        if world.loot().is_none() {
+            self.loot_all = false;
         }
         match (self.merchant.is_some(), world.merchant()) {
             (true, None) => {
@@ -380,29 +342,47 @@ impl TradeState {
         }
     }
 
-    /// The server answered a request for a place on the corpse.
-    pub(super) fn taken(&mut self, place: u16, accepted: bool) {
-        if let Some(window) = self.loot.as_mut() {
-            if window.pending.and_then(PendingLoot::place) == Some(place) {
-                window.pending = None;
-            }
-            if !accepted {
-                window.loot_all = false;
-            }
-        }
+    /// The player gets no more of the corpse by themselves asking for it
+    /// all: an item was refused, or came with a receipt that does not say
+    /// the next one may be asked for.
+    pub(super) fn stop_looting_all(&mut self) {
+        self.loot_all = false;
         self.changed();
     }
+}
 
-    /// Receipt retires the matching manual request, without claiming item
-    /// delivery or driving another automatic request.
-    pub(super) fn received(&mut self, place: u16) {
-        if let Some(window) = self.loot.as_mut() {
-            if window.pending.and_then(PendingLoot::place) == Some(place) {
-                window.pending = None;
-            }
-            window.loot_all = false;
-        }
-        self.changed();
+/// Whether an item on the corpse is on its way.
+fn taking_loot(world: &ClientWorld) -> bool {
+    world.requests().get(Asked::Loot).is_some()
+}
+
+/// Asks for an item on the corpse; the world keeps the request until its
+/// answer.
+fn take_loot(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    stamp: Stamp,
+    (corpse_id, own_id, place, auto): (u16, u16, u16, bool),
+) {
+    let command = LootCommand::Take {
+        corpse_id,
+        own_id,
+        place,
+        auto,
+    };
+    if outbox
+        .send(online.world(), ClientCommand::Looting(stamp.on(command)))
+        .is_ok()
+    {
+        online.asked(
+            stamp,
+            Request::TakeLoot {
+                corpse_id,
+                own_id,
+                place,
+                auto,
+            },
+        );
     }
 }
 
@@ -620,13 +600,13 @@ pub(super) fn input(
     if keys.pressed(super::keys::Act::Loot)
         || matches!(right_clicked, Some(spawn_use::Use::Loot(_)))
     {
-        if trade.loot.is_some() {
+        if online.world().loot().is_some() {
             clicked.push(Action::EndLoot);
-        } else if let Some((corpse_id, _, _, _, name)) = targeted
+        } else if let Some((corpse_id, ..)) = targeted
             .clone()
             .filter(|(_, kind, ..)| matches!(kind, SpawnKind::NpcCorpse | SpawnKind::PlayerCorpse))
         {
-            let _ = trade.open_loot(&mut online, &outbox, stamp, corpse_id, name);
+            let _ = trade.open_loot(&mut online, &outbox, stamp, corpse_id);
         } else {
             chat.history
                 .push(super::chat::system_line("Target a corpse to loot it."));
@@ -848,36 +828,13 @@ pub(super) fn input(
                     trade.no_drop.want(question);
                     continue;
                 }
-                if let Some(window) = trade
-                    .loot
-                    .as_mut()
-                    .filter(|window| window.pending.is_none())
-                    && let Some(corpse_id) = corpse
-                    && send(
-                        online.world(),
-                        ClientCommand::Looting(
-                            Stamp {
-                                session_id,
-                                created: now,
-                            }
-                            .on(LootCommand::Take {
-                                corpse_id,
-                                own_id,
-                                place,
-                                auto,
-                            }),
-                        ),
-                    )
-                {
-                    window.pending = Some(PendingLoot::new(
+                if let Some(corpse_id) = corpse {
+                    take_loot(
+                        &mut online,
+                        &outbox,
                         stamp,
-                        eq_client_core::loot::LootRequest::Item {
-                            corpse_id,
-                            own_id,
-                            place,
-                            auto,
-                        },
-                    ));
+                        (corpse_id, own_id, place, auto),
+                    );
                 }
             }
             Action::TakeAll => {
@@ -885,12 +842,12 @@ pub(super) fn input(
                     chat.history.push(super::chat::system_line(
                         "Take items individually; automatic looting is unavailable here.",
                     ));
-                } else if let Some(window) = trade.loot.as_mut() {
-                    window.loot_all = true;
+                } else if online.world().loot().is_some() {
+                    trade.loot_all = true;
                 }
             }
             Action::EndLoot => {
-                if let Some(corpse_id) = corpse.filter(|_| trade.loot.is_some())
+                if let Some(corpse_id) = corpse
                     && send(
                         online.world(),
                         ClientCommand::Looting(
@@ -899,7 +856,7 @@ pub(super) fn input(
                     )
                 {
                     online.close_loot();
-                    trade.loot = None;
+                    trade.loot_all = false;
                     trade.changed();
                 }
             }
@@ -1020,10 +977,8 @@ pub(super) fn input(
         }
     }
     // Preserve the existing loop only where its reply boundary is supported.
-    let next = trade
-        .loot
-        .as_ref()
-        .filter(|window| window.loot_all && window.pending.is_none())
+    let next = Some(())
+        .filter(|()| trade.loot_all && !taking_loot(online.world()))
         // Both explicit Loot All and automatic continuation retain their work
         // through casting, independently of the manual courtesy choice.
         .filter(|_| !crate::spellbook::action_pending(online.world()))
@@ -1048,37 +1003,15 @@ pub(super) fn input(
         });
     match next {
         Some((_, None, true)) => {
-            if let Some(window) = trade.loot.as_mut() {
-                window.loot_all = false;
-            }
+            trade.loot_all = false;
         }
         Some((corpse_id, Some(place), _)) => {
-            if send(
-                online.world(),
-                ClientCommand::Looting(
-                    Stamp {
-                        session_id,
-                        created: now,
-                    }
-                    .on(LootCommand::Take {
-                        corpse_id,
-                        own_id,
-                        place,
-                        auto: true,
-                    }),
-                ),
-            ) && let Some(window) = trade.loot.as_mut()
-            {
-                window.pending = Some(PendingLoot::new(
-                    stamp,
-                    eq_client_core::loot::LootRequest::Item {
-                        corpse_id,
-                        own_id,
-                        place,
-                        auto: true,
-                    },
-                ));
-            }
+            take_loot(
+                &mut online,
+                &outbox,
+                stamp,
+                (corpse_id, own_id, place, true),
+            );
         }
         Some((corpse_id, None, false))
             if send(
@@ -1087,7 +1020,7 @@ pub(super) fn input(
             ) =>
         {
             online.close_loot();
-            trade.loot = None;
+            trade.loot_all = false;
             trade.changed();
         }
         Some(_) | None => (),
@@ -1112,10 +1045,15 @@ pub(super) fn present(
     online: Res<super::online::OnlineState>,
     panels: Query<(Entity, &Panel)>,
     lists: Query<(&Rows, &ScrollPosition)>,
-    mut shown: Local<Option<(u64, u64)>>,
+    mut shown: Local<Option<(u64, u64, Option<u16>)>>,
 ) {
     let inventory = online.world().inventory();
-    let signature = (trade.revision, inventory.revision());
+    // A reset of the world closes the corpse without other news of it.
+    let signature = (
+        trade.revision,
+        inventory.revision(),
+        online.world().loot().map(|loot| loot.corpse_id),
+    );
     if *shown == Some(signature) {
         return;
     }
@@ -1138,10 +1076,7 @@ pub(super) fn present(
     };
     // A local request keeps its cancellation state without drawing a window.
     // The received grant opens even an empty corpse or a delayed item list.
-    let loot = trade
-        .loot
-        .as_ref()
-        .zip(online.world().loot().filter(|loot| loot.granted));
+    let loot = online.world().loot().filter(|loot| loot.granted);
     let merchant = trade.merchant.as_ref().zip(online.world().merchant());
     let (loot_frame, merchant_frame) = (
         loot.and_then(|_| frame(Rows::Loot)),
@@ -1158,7 +1093,7 @@ pub(super) fn present(
             let frame = windows::frame(&mut commands, windows::WindowId::Loot, Node::default());
             commands.entity(frame).insert(Panel(Rows::Loot));
         }
-    } else if let Some((window, contents)) = loot {
+    } else if let Some(contents) = loot {
         let rows: Vec<(Action, String)> = contents
             .items
             .iter()
@@ -1187,7 +1122,7 @@ pub(super) fn present(
         show_panel(
             &mut commands,
             loot_frame,
-            &format!("{}: {status}", window.name),
+            &format!("{}: {status}", contents.name),
             (Rows::Loot, &rows, loot_offset),
             actions,
         );

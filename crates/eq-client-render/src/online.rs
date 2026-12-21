@@ -301,21 +301,21 @@ impl Panels<'_> {
                     *present_error,
                     state.world.inventory(),
                 ),
-                Reply::LootRequest {
-                    session_id,
-                    created,
-                    request,
-                    status,
-                } => {
-                    if let Some(reason) =
-                        self.trade
-                            .loot_result(state, *session_id, *created, *request, status)
-                    {
-                        chat.refuse(reason);
+                Reply::LootRefused { request, reason } => {
+                    if matches!(request, eq_client_core::loot::LootRequest::Item { .. }) {
+                        self.trade.stop_looting_all();
+                    }
+                    // The wait it was refused for already shows.
+                    if reason != eq_client_core::abilities::PENDING_ASK_REASON {
+                        chat.refuse(reason.clone());
                     }
                 }
-                Reply::LootTaken { place, accepted } => self.trade.taken(*place, *accepted),
-                Reply::LootReceived { place } => self.trade.received(*place),
+                Reply::LootTaken { accepted, .. } => {
+                    if !accepted {
+                        self.trade.stop_looting_all();
+                    }
+                }
+                Reply::LootReceived { .. } => self.trade.stop_looting_all(),
                 // A crossing without a transfer releases the movement hold.
                 Reply::ZoneLineRefused => self.motion.crossing_resolved(),
                 Reply::UnderworldRefused => self.motion.underworld_refused(),
