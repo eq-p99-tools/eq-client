@@ -14,8 +14,9 @@ use std::sync::Arc;
 #[path = "outfit/wear_tests.rs"]
 mod wear_tests;
 
-/// A dressed material: the model's archive, the material's name and its tint.
-type Look = (PathBuf, String, [u8; 3]);
+/// A dye belongs to the resolved material. Reloading the same archive
+/// can supply a different image for the same material name.
+type Look = (AssetId<StandardMaterial>, [u8; 3]);
 
 /// Texture identity excludes tint so all colors share one decoded image.
 type Texture = (PathBuf, String);
@@ -84,7 +85,7 @@ impl Wardrobe {
         let Some(tint) = outfit::tint(&name, helm, look).filter(|rgb| *rgb != [0; 3]) else {
             return Asset::Ready(original);
         };
-        let key = (asset.source().to_owned(), name, tint);
+        let key = (original.id(), tint);
         if let Some(handle) = self.materials.get(&key) {
             return Asset::Ready(handle.clone());
         }
