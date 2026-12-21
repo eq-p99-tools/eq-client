@@ -41,7 +41,7 @@ pub mod ui;
 pub mod xmi;
 pub mod zone_sounds;
 mod zone_source;
-pub use zone_source::{ZoneSource, zone_source};
+pub use zone_source::{LayoutInForce, ZoneLayout, ZoneSource, zone_source};
 
 use graphics_packs::{GraphicsPacks, TextureIndex};
 use std::collections::HashMap;
@@ -347,8 +347,8 @@ pub(crate) fn zone_name(short_name: &str) -> Result<&str, LoadError> {
 
 /// Loads an ordinary zone from an `EverQuest` installation.
 ///
-/// Classic S3D zones are unchanged. A zone installed only as an EQG selects
-/// a bounded EQGZ1 geometry/region scene with reduced materials and no packed baked light;
+/// Reads the default [`ZoneLayout`]. Classic S3D zones are unchanged. A zone
+/// installed only as an EQG selects a bounded EQGZ1 geometry/region scene with reduced materials and no packed baked light;
 /// this is not complete original graphics support. See [`zone_source()`].
 ///
 /// # Errors
@@ -356,7 +356,7 @@ pub(crate) fn zone_name(short_name: &str) -> Result<&str, LoadError> {
 /// Returns [`LoadError`] when the name is unsafe, files are missing or
 /// unreadable, or an archive, world, or texture cannot be decoded.
 pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
-    load_zone_with_graphics(eq_directory, short_name, &[])
+    load_zone_with_graphics(eq_directory, short_name, ZoneLayout::default(), &[])
 }
 
 /// Loads an ordinary zone with texture packs ordered from lowest to highest priority.
@@ -368,17 +368,20 @@ pub fn load_zone(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, Loa
 pub fn load_zone_with_graphics(
     eq_directory: &Path,
     short_name: &str,
+    layout: ZoneLayout,
     ids: &[String],
 ) -> Result<ZoneAsset, LoadError> {
     let short_name = zone_name(short_name)?;
     let packs = GraphicsPacks::open(eq_directory, ids).map_err(LoadError::GraphicsPack)?;
-    read_zone(eq_directory, short_name, Textures::Realize, &packs)
+    let archive = (short_name, layout);
+    read_zone(eq_directory, archive, Textures::Realize, &packs)
 }
 
 /// Loads a zone's solids alone: its collision, its regions and its placed
 /// objects with their models' collision, the same as [`load_zone`] gives
 /// them, but with no drawn geometry and no texture decoded. For building the
-/// navigation mesh, where the textures would be most of the time.
+/// navigation mesh, where the textures would be most of the time. Reads the
+/// default [`ZoneLayout`].
 ///
 /// # Errors
 ///
@@ -387,7 +390,7 @@ pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<Zone
     let short_name = zone_name(short_name)?;
     read_zone(
         eq_directory,
-        short_name,
+        (short_name, ZoneLayout::default()),
         Textures::Skip,
         &GraphicsPacks::default(),
     )
@@ -402,9 +405,10 @@ pub fn load_zone_collision(eq_directory: &Path, short_name: &str) -> Result<Zone
 pub fn load_zone_regions(
     eq_directory: &Path,
     short_name: &str,
+    layout: ZoneLayout,
 ) -> Result<regions::ZoneRegions, LoadError> {
     let short_name = zone_name(short_name)?;
-    if zone_source(eq_directory, short_name)?.is_eqg() {
+    if zone_source(eq_directory, short_name, layout)?.is_eqg() {
         return Ok(eqg::load_ordinary(
             eq_directory,
             short_name,
@@ -473,11 +477,11 @@ fn zone_world(
 
 fn read_zone(
     eq_directory: &Path,
-    short_name: &str,
+    (short_name, layout): (&str, ZoneLayout),
     textures_read: Textures,
     packs: &GraphicsPacks,
 ) -> Result<ZoneAsset, LoadError> {
-    if zone_source(eq_directory, short_name)?.is_eqg() {
+    if zone_source(eq_directory, short_name, layout)?.is_eqg() {
         return eqg::load_ordinary(eq_directory, short_name, textures_read, packs);
     }
     let mut archive = open_zone(eq_directory, short_name)?;

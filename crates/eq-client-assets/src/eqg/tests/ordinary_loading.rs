@@ -1,5 +1,6 @@
 //! Ordinary Bazaar source, mandatory geometry, and image-free solids.
 use super::*;
+use crate::ZoneLayout;
 
 fn ordinary_descriptor() -> Vec<u8> {
     let (table, at) = strings(&[
@@ -94,7 +95,7 @@ fn ordinary_bazaar_scene_solids_and_regions_select_one_complete_eqgz1() {
     let dir = ordinary_install(&texture(), true);
     let whole = crate::load_zone(dir.path(), "bazaar").unwrap();
     let solids = crate::load_zone_collision(dir.path(), "bazaar").unwrap();
-    let regions = crate::load_zone_regions(dir.path(), "bazaar").unwrap();
+    let regions = crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic).unwrap();
     assert_eq!(whole.collision.len(), 2);
     assert_eq!(solids.collision, whole.collision);
     assert_eq!(model_solids(&solids), model_solids(&whole));
@@ -134,7 +135,7 @@ fn ordinary_bazaar_collision_and_regions_never_decode_diffuse_images() {
             .all(|model| model.primitives.is_empty())
     );
     assert_eq!(
-        crate::load_zone_regions(dir.path(), "bazaar")
+        crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic)
             .unwrap()
             .boundary_region_count(),
         1
@@ -151,7 +152,7 @@ fn ordinary_bazaar_missing_model_never_returns_a_partial_world() {
         assert!(matches!(result, Err(LoadError::Unreadable { .. })));
     }
     assert!(matches!(
-        crate::load_zone_regions(dir.path(), "bazaar"),
+        crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic),
         Err(LoadError::Unreadable { .. })
     ));
     // The old explicit-reader missing-model behavior is a separate historical
@@ -173,7 +174,7 @@ fn a_zone_with_both_archives_loads_its_classic_world_and_its_eqg_once_alone() {
         classic.collision
     );
     assert_eq!(
-        crate::load_zone_regions(dir.path(), "bazaar")
+        crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic)
             .unwrap()
             .boundary_region_count(),
         0
@@ -190,11 +191,40 @@ fn a_zone_with_both_archives_loads_its_classic_world_and_its_eqg_once_alone() {
         zone.collision
     );
     assert_eq!(
-        crate::load_zone_regions(dir.path(), "bazaar")
+        crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic)
             .unwrap()
             .boundary_region_count(),
         1
     );
+}
+
+#[test]
+fn the_revamped_layout_reads_every_view_from_the_eqg_beside_a_classic_archive() {
+    let dir = ordinary_install(&texture(), true);
+    classic_archive(dir.path(), "bazaar");
+    let views = |layout| {
+        let scene = crate::load_zone_with_graphics(dir.path(), "bazaar", layout, &[]).unwrap();
+        let regions = crate::load_zone_regions(dir.path(), "bazaar", layout).unwrap();
+        (
+            scene.collision.len(),
+            scene.objects.len(),
+            scene.regions.boundary_region_count(),
+            regions.boundary_region_count(),
+        )
+    };
+    assert_eq!(views(ZoneLayout::Classic), (1, 0, 0, 0));
+    assert_eq!(views(ZoneLayout::Revamped), (2, 1, 1, 1));
+    // The two archives need separate walking maps under either layout.
+    for layout in [ZoneLayout::Classic, ZoneLayout::Revamped] {
+        let source = crate::zone_source(dir.path(), "bazaar", layout).unwrap();
+        assert!(source.requires_geometry_key());
+        assert_eq!(source.is_eqg(), layout == ZoneLayout::Revamped);
+    }
+    // A broken EQG is reported, never quietly swapped for the classic zone.
+    std::fs::write(dir.path().join("bazaar.eqg"), b"not a PFS archive").unwrap();
+    let revamped = ZoneLayout::Revamped;
+    assert!(crate::load_zone_with_graphics(dir.path(), "bazaar", revamped, &[]).is_err());
+    assert_eq!(views(ZoneLayout::Classic), (1, 0, 0, 0));
 }
 
 #[test]
@@ -203,7 +233,7 @@ fn a_malformed_eqg_is_an_error_when_chosen_and_ignored_beside_a_classic_archive(
     std::fs::write(dir.path().join("bazaar.eqg"), b"not a PFS archive").unwrap();
     assert!(crate::load_zone(dir.path(), "bazaar").is_err());
     assert!(crate::load_zone_collision(dir.path(), "bazaar").is_err());
-    assert!(crate::load_zone_regions(dir.path(), "bazaar").is_err());
+    assert!(crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic).is_err());
     // Safe ordinary policy, not an assertion of native aggregate fallback.
     classic_archive(dir.path(), "bazaar");
     assert_eq!(
@@ -424,7 +454,7 @@ fn ordinary_bazaar_refuses_unread_geometry_in_every_consumer() {
         );
         assert!(
             matches!(
-                crate::load_zone_regions(dir.path(), "bazaar"),
+                crate::load_zone_regions(dir.path(), "bazaar", ZoneLayout::Classic),
                 Err(LoadError::Unreadable { .. })
             ),
             "{reason}"
@@ -439,7 +469,7 @@ fn installed_bazaar_ordinary_consumers_share_complete_static_geometry_and_routes
     let directory = std::path::PathBuf::from(std::env::var_os("EQ_PROBE_INSTALL").unwrap());
     let whole = crate::load_zone(&directory, "bazaar").unwrap();
     let solids = crate::load_zone_collision(&directory, "bazaar").unwrap();
-    let boundaries = crate::load_zone_regions(&directory, "bazaar").unwrap();
+    let boundaries = crate::load_zone_regions(&directory, "bazaar", ZoneLayout::Classic).unwrap();
     let explicit = load_eqg_zone(&directory, "bazaar").unwrap();
     assert_eq!(whole.models.len(), 46);
     assert_eq!(whole.objects.len(), 839);
@@ -494,7 +524,9 @@ fn zone_pack_changes_only_requested_eqg_images_and_leaves_solids_on_stock_files(
     std::fs::write(pack.join("bazaar.zon"), b"not a descriptor").unwrap();
     std::fs::write(pack.join("wall.dds"), texture()).unwrap();
     assert!(crate::load_zone(dir.path(), "bazaar").is_err());
-    let whole = crate::load_zone_with_graphics(dir.path(), "bazaar", &["one".into()]).unwrap();
+    let whole =
+        crate::load_zone_with_graphics(dir.path(), "bazaar", ZoneLayout::Classic, &["one".into()])
+            .unwrap();
     let solids = crate::load_zone_collision(dir.path(), "bazaar").unwrap();
     assert_eq!(whole.collision, solids.collision);
     assert_eq!(model_solids(&whole), model_solids(&solids));

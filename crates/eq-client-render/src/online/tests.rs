@@ -621,10 +621,16 @@ fn a_zone_that_fails_to_load_leaves_nothing_of_the_last_one() {
     testing::admit(&mut state, 1, testing::player(7));
     let missing = std::env::temp_dir().join("no-everquest-installed-here");
     let mut app = App::new();
+    // The character entering asks for the revamped zones.
+    let mut own = eq_client_core::options::Options::default();
+    own.qol.set(eq_client_core::qol::Fix::RevampedZones, true);
+    let layout = eq_client_assets::LayoutInForce::default();
+    app.insert_resource(super::super::options::OptionsState::new(&own));
     app.insert_resource(state)
         .insert_resource(Updates(Mutex::new(Some(receiver))))
         .insert_resource(ViewerSettings(super::super::ViewerConfig {
             eq_directory: Some(missing),
+            zone_layout: layout.clone(),
             ..default()
         }))
         .init_resource::<hud::HudState>()
@@ -659,7 +665,10 @@ fn a_zone_that_fails_to_load_leaves_nothing_of_the_last_one() {
             zone_id: 0,
         }))
         .unwrap();
+    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Classic);
     app.update();
+    // What the session reads of this zone follows the scene's own choice.
+    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Revamped);
     assert!(app.world().get_entity(old).is_err());
     assert_eq!(
         app.world().resource::<super::super::TerrainSurface>().0,

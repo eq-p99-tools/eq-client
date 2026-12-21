@@ -11,7 +11,7 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 use eq_client_assets::regions::ZoneRegions;
 use eq_client_core::world::Reset;
 
-pub(super) use eq_client_world::zone::{Entry, PreparedEntry, placement};
+pub(super) use eq_client_world::zone::{Entry, PreparedEntry, layout, placement};
 
 /// What a zone's entry spawns: its scene, the player and the HUD.
 type Roots = Or<(With<SceneEntity>, With<HudText>, With<hud::HudRoot>)>;

@@ -1,24 +1,29 @@
 # Ordinary zone archives
 
-A zone's own archive is chosen from the installed files alone, the same way
-for every zone. No zone is named in the rule, and the choice does not depend
-on the server or its reported zone version: the same installation gives the
-same world everywhere.
+A zone's own archive is chosen from the installed files and one player choice,
+the same way for every zone. No zone is named in the rule, and no server is
+asked: none says which version of a zone it runs.
 
-1. If the zone's classic S3D archive is installed, the zone uses it.
-2. Otherwise, if the zone's EQG is installed, the zone uses it, read through
-   a bounded EQGZ1 route for a first local geometry and region view.
+1. The layout's archive, when it is installed: the classic S3D by default, or
+   the EQG with the Revamped Zones option on.
+2. Otherwise the other archive, when that one is installed. The EQG is read
+   through a bounded EQGZ1 route for a first local geometry and region view.
 3. Otherwise the read reports the missing classic archive.
 
-The rule lives in one function, `archives::zone_file`. In practice a
-Titanium-family installation has Bazaar only as an EQG and uses it; an
-installation with a classic Bazaar uses that; the zones a Titanium-family
-installation carries in both formats keep their classic archive.
+The rule lives in one function, `archives::zone_file`. A Titanium-family
+installation has Bazaar only as an EQG and uses it under either layout. The
+option matters for the zones it carries both ways: Lavastorm, Nektulos, the
+Arena and two tutorial zones.
 
-[inferred] The original program is understood to take the EQG when both
-files are installed. The classic archive wins here because the EQG route
-below covers a bounded static profile only. Changing that order, or taking in
-a zone layout told by a server, is a change to that one function.
+The original program (`eqgame.exe` 0x444116) always tries the EQG first and
+takes the S3D only when that load fails. The option follows it; the default does
+not, because the classic zones are the ones this client is for.
+
+The option belongs to the character and is read as a zone starts loading. The
+scene, its collision and regions, the walking map built over them and the
+session's own zone-line reads all follow that one reading, `LayoutInForce`,
+until the next zone. The login screen's walking-map batch runs before a
+character is chosen and covers the default layout.
 
 A chosen EQG that is malformed, inaccessible or unsupported reports an error
 instead of quietly loading another world. This is a conservative admission
