@@ -394,6 +394,12 @@ them to the total. GPU time and background writer cost are unknown. A null
 value marks an unavailable measurement. The trace contains frame numbers and
 timings, with no chat, credentials or packet contents.
 
+The `background_sound` fields total sound jobs completed since the previous
+frame boundary. They separate time waiting for the sound bank, reading a
+loose or archived cue and starting its decoder. Missing cues count as reads
+only. Parallel jobs can span several frames and their sum can exceed frame
+time. These measurements exclude playback, queuing and the initial bank scan.
+
 To look for leaks in a long session, set `EQ_COUNTERS` to a new file in an
 existing directory before starting the viewer. The viewer appends one JSON
 line a minute, or every `EQ_COUNTERS_SECONDS` whole seconds. Each line holds
