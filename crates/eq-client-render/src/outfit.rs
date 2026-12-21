@@ -79,7 +79,9 @@ impl Wardrobe {
         };
         // A helmet texture may replace a face surface. If the read failed,
         // tint the fallback according to its own material name.
-        let Some(tint) = outfit::tint(&name, helm, look) else {
+        // The classic material palette treats zero RGB as white even when
+        // the wear record marks the tint as used. Keep the received value.
+        let Some(tint) = outfit::tint(&name, helm, look).filter(|rgb| *rgb != [0; 3]) else {
             return Asset::Ready(original);
         };
         let key = (asset.source().to_owned(), name, tint);
