@@ -88,7 +88,7 @@ fn setup(fixture: &mut Fixture, directory: &Directory, source: &str) -> Action {
     app.world_mut()
         .run_system_once(crate::profile_files::follow)
         .unwrap();
-    crate::install_script(app, (None, None), true, crate::script::InputMode::Attended);
+    crate::install_script(app, (None, None), true);
     let window = app
         .world_mut()
         .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
@@ -162,11 +162,7 @@ fn view(app: &App, binding: Action) -> View {
 )]
 pub(crate) fn run_controls(mut fixture: Fixture) {
     let directory = Directory::new();
-    let binding = setup(
-        &mut fixture,
-        &directory,
-        "key_down(\"W\")\nwait(100)\nkey_up(\"W\")\nwait(500)\n",
-    );
+    let binding = setup(&mut fixture, &directory, "wait(100)\nwait(500)\n");
     let button = fixture
         .app
         .world_mut()
@@ -183,13 +179,6 @@ pub(crate) fn run_controls(mut fixture: Fixture) {
     start(&mut fixture);
     tick(&mut fixture.app, 10);
     tick(&mut fixture.app, 20);
-    assert!(
-        fixture
-            .app
-            .world()
-            .resource::<ButtonInput<KeyCode>>()
-            .pressed(KeyCode::KeyW)
-    );
     let identity = fixture
         .app
         .world()
@@ -209,13 +198,6 @@ pub(crate) fn run_controls(mut fixture: Fixture) {
     assert_eq!(
         fixture.app.world().get::<Outline>(button).unwrap().color,
         Color::srgb(1.0, 0.72, 0.25)
-    );
-    assert!(
-        !fixture
-            .app
-            .world()
-            .resource::<ButtonInput<KeyCode>>()
-            .pressed(KeyCode::KeyW)
     );
     assert!(
         fixture

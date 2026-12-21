@@ -135,7 +135,11 @@ pub(crate) fn drag_tabs(
         .single()
         .ok()
         .and_then(|window| Some((window, window.physical_cursor_position()?)))
-        .filter(|_| !script.as_ref().is_some_and(|script| script.pointer_owned()))
+        .filter(|_| {
+            !script
+                .as_ref()
+                .is_some_and(|script| script.background_owns_input())
+        })
         // A button let go of without a release ends the drag where it began.
         .filter(|_| mouse.pressed(MouseButton::Left) || mouse.just_released(MouseButton::Left))
     else {

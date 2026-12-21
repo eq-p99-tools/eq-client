@@ -615,7 +615,8 @@ pub(super) fn input(
         let path = &sample.path;
         let release = sample.stage == Stage::Release;
         let owned = script.as_deref().is_some_and(|script| {
-            script.pointer_owned() && (release || script.pressing(MouseButton::Left, path.handle))
+            script.background_owns_input()
+                && (release || script.pressing(MouseButton::Left, path.handle))
         });
         let captured = if sample.stage == Stage::Press {
             drag.active.is_none() && mouse.just_pressed(MouseButton::Left)

@@ -1,20 +1,18 @@
 //! Bounded scenarios shared by the in-game workbench and command-line runner.
 //!
-//! Public-server runs require focus unless background input is explicitly enabled.
-//! Offline and network-constrained local test runs can proceed without focus;
-//! all runs have bounded time and use the ordinary input and action paths.
+//! A run goes on whether or not the window has focus, has bounded time, and
+//! uses the ordinary input and action paths. It waits while the player's own
+//! keys or buttons are down.
 
 #![allow(
     clippy::wildcard_imports,
     reason = "the executor's modules are one system split across files and share its names"
 )]
-//! Attended clicks wait for the real pointer to leave the window. Explicit
-//! background ownership isolates native UI focus without moving that pointer;
-//! each click
-//! and hover first glides the script's own pointer to its control (the
-//! `pointer` module), scrolling a list the control has scrolled out of view as
-//! the wheel does, and lands only on the control under it. A followed
-//! script keeps reading complete lines appended to its file, under the same limits.
+//! While a script owns input, native UI focus is isolated without moving the
+//! real pointer. Each click and hover first glides the script's own pointer to
+//! its control (the `pointer` module), scrolling a list the control has
+//! scrolled out of view as the wheel does, and lands only on the control under
+//! it. A followed script keeps reading complete lines appended to its file, under the same limits.
 //! `gm` lines, `chat`, emote, roll and `social` steps run on any server, as
 //! the player's own would; the server decides what a `#` line does (6.584).
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
@@ -25,7 +23,6 @@ pub use eq_client_script::parse;
 pub use eq_client_script::{MAX_MINUTES, RunLength};
 use eq_client_script::{execution, program, source};
 pub(crate) use input::AuthoredInput;
-pub use input::InputMode;
 pub(crate) use input::world::WorldInput;
 pub(super) use input::world::apply as world_input;
 pub(super) use input::{install as install_input, interrupt_walk};
@@ -163,7 +160,6 @@ pub struct Script {
     cursor_storage: Option<cursor_storage::Storage>,
     crossing: Option<safeguards::Crossing>,
     guards: safeguards::Guards,
-    paused: bool,
     /// Newest chat line already included in a report.
     chat_seen: u64,
     /// Newest chat line `seen_text` and `wait_text` look past: set when the
@@ -175,16 +171,14 @@ pub struct Script {
     follow: Option<Follow>,
     accepted: usize,
     /// The session only reaches servers on this machine's network (a local
-    /// `EQEmu` test server): `gm` steps may send `#` commands there, and steps run
-    /// without anyone watching the window.
+    /// `EQEmu` test server): `gm` steps may send `#` commands there.
     local: bool,
-    /// The preview runs offline: no step can reach a server, so steps run
-    /// without anyone watching the window, but `gm` steps stay refused.
+    /// The preview runs offline: no step can reach a server, and `gm` steps
+    /// stay refused.
     offline: bool,
-    input_mode: InputMode,
     /// How long the player lets this run go.
     length: RunLength,
-    /// True only after this frame's background ownership check succeeds.
+    /// True only after this frame's check that the player's input is idle.
     owns_input: bool,
     /// Explicit consent for known damaging descents, for this run only.
     allow_drops: bool,
@@ -342,14 +336,12 @@ impl Script {
             cursor_storage: None,
             crossing: None,
             guards: safeguards::Guards::default(),
-            paused: false,
             chat_seen: 0,
             text_mark: None,
             relocation_seen: None,
             follow: None,
             local: false,
             offline: false,
-            input_mode: InputMode::Attended,
             length: RunLength::Default,
             owns_input: false,
             allow_drops: false,
@@ -425,14 +417,13 @@ impl Script {
         script
     }
 
-    /// Builds a viewer run with the process's explicit input policy and the
-    /// existing local/offline permissions. Replacement runs use this same path.
+    /// Builds a viewer run with the process's local/offline permissions.
+    /// Replacement runs use this same path.
     #[must_use]
     pub fn for_viewer(program: Program, config: &crate::ViewerConfig, online: bool) -> Self {
         Self::from_program(program)
             .local_session(config.local_session)
             .offline_preview(!online)
-            .input_mode(config.script_input_mode)
             .run_length(config.script_run_length)
     }
 
@@ -476,13 +467,6 @@ impl Script {
         self
     }
 
-    /// Selects input ownership without changing session or command permissions.
-    #[must_use]
-    pub fn input_mode(mut self, mode: InputMode) -> Self {
-        self.input_mode = mode;
-        self
-    }
-
     /// The player's chosen run length. It lifts only the run's overall
     /// counts; paces, waits, input rules and Stop stay as they are.
     #[must_use]
@@ -493,24 +477,6 @@ impl Script {
             run.counted(length.counted());
         }
         self
-    }
-
-    /// Whether this frame accepts scripted input without native window focus.
-    #[must_use]
-    pub(crate) const fn unattended(&self) -> bool {
-        match self.input_mode {
-            InputMode::Attended => self.local || self.offline,
-            InputMode::Background => self.owns_input,
-        }
-    }
-
-    /// Background runs yield their drawn pointer and carried overlay together
-    /// with their input; existing attended/local pointer behavior is retained.
-    pub(crate) fn pointer_owned(&self) -> bool {
-        match self.input_mode {
-            InputMode::Attended => true,
-            InputMode::Background => self.owns_input && !self.walking(),
-        }
     }
 
     /// Whether this executor currently holds this exact button on this control.
@@ -537,7 +503,7 @@ impl Script {
             .as_ref()
             .is_some_and(|expected| scope::refusal(expected, online).is_some())
             || !std::sync::Arc::ptr_eq(&self.progress.identity, owner)
-            || (self.input_mode == InputMode::Background && !self.owns_input)
+            || !self.owns_input
             || !matches!(self.progress.phase, Phase::Running | Phase::Following)
         {
             return None;
@@ -556,9 +522,10 @@ impl Script {
             .map(|expected| expected.admission_id)
     }
 
-    /// Whether native pointer hit testing yields to the explicit script owner.
+    /// Whether the script's pointer, its carried overlay and its hit test stand
+    /// in for the real pointer's.
     pub(crate) fn background_owns_input(&self) -> bool {
-        matches!(self.input_mode, InputMode::Background) && self.owns_input && !self.walking()
+        self.owns_input && !self.walking()
     }
 
     /// A destination walk shares native chat, UI and camera input.
@@ -1664,8 +1631,6 @@ pub(super) fn drive(
         raid_editors,
         messages,
     ): DriverContext,
-    focus: MessageReader<bevy::window::WindowFocused>,
-    reported_focus: Local<Option<(Entity, bool)>>,
     exit: MessageWriter<AppExit>,
 ) {
     run(
@@ -1692,8 +1657,6 @@ pub(super) fn drive(
             raid_editors,
             messages,
         ),
-        focus,
-        reported_focus,
         exit,
     );
 }
@@ -1735,15 +1698,8 @@ fn run<'w, 's>(
         mut raid_editors,
         messages,
     ): DriverContext<'w, 's>,
-    mut focus: MessageReader<bevy::window::WindowFocused>,
-    mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<'w, AppExit>,
 ) {
-    // Observe focus even between runs. A script started from the workbench
-    // must not wait for another focus event from an already focused window.
-    for event in focus.read().filter(|event| windows.contains(event.window)) {
-        *reported_focus = Some((event.window, event.focused));
-    }
     let (mut keys, mut mouse) = input;
     if let Some(authored) = &mut keys.authored {
         **authored = AuthoredInput::default();
@@ -1963,34 +1919,31 @@ fn run<'w, 's>(
         return;
     }
     let window = windows.single().ok();
-    let native_busy = script.input_mode == InputMode::Background
-        && keys.background.as_ref().is_none_or(|state| state.busy());
-    if script.input_mode == InputMode::Background {
-        script.owns_input = !native_busy || script.walking();
-        if script.owns_input {
-            keys.restore(&script.held);
-            keys.restore(&script.latched);
-        } else {
-            if script.holding() {
-                script.cancel_press(&mut buttons, &mut commands);
-                script.stop(
-                    &mut keys,
-                    &mut mouse,
-                    "native input reclaimed the background window",
-                );
-                script.retire(&mut commands);
-                return;
-            }
-            if script
-                .current
-                .as_ref()
-                .map(|(step, _)| step)
-                .or_else(|| script.steps.front().map(|queued| &queued.step))
-                .is_some_and(|step| !input::independent(step))
-            {
-                script.progress.phase = Phase::WaitingForInput;
-                return;
-            }
+    let native_busy = keys.background.as_ref().is_some_and(|state| state.busy());
+    script.owns_input = !native_busy || script.walking();
+    if script.owns_input {
+        keys.restore(&script.held);
+        keys.restore(&script.latched);
+    } else {
+        if script.holding() {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.stop(
+                &mut keys,
+                &mut mouse,
+                "native input reclaimed the background window",
+            );
+            script.retire(&mut commands);
+            return;
+        }
+        if script
+            .current
+            .as_ref()
+            .map(|(step, _)| step)
+            .or_else(|| script.steps.front().map(|queued| &queued.step))
+            .is_some_and(|step| !input::independent(step))
+        {
+            script.progress.phase = Phase::WaitingForInput;
+            return;
         }
     }
     if script.current.is_none() {
@@ -2017,33 +1970,6 @@ fn run<'w, 's>(
             script.progress.phase = Phase::Following;
             return;
         }
-    }
-    if !may_run(
-        script.unattended() || native_busy,
-        reported_focus
-            .filter(|(window, _)| windows.contains(*window))
-            .map(|(_, focused)| focused),
-        window.is_some_and(|window| window.focused),
-    ) {
-        if script.holding() {
-            script.cancel_press(&mut buttons, &mut commands);
-            script.stop(
-                &mut keys,
-                &mut mouse,
-                "window lost focus while holding input",
-            );
-        } else {
-            if !script.paused {
-                info!("Script paused until the client window is focused");
-            }
-            script.paused = true;
-            script.progress.phase = Phase::WaitingForFocus;
-        }
-        return;
-    }
-    if std::mem::take(&mut script.paused) {
-        // Regaining focus or input does not cancel a requested boundary pause.
-        info!("Script input available again");
     }
     if script.cursor_storage.is_some() && script.mode == RunMode::PauseRequested {
         script.advance(now);
@@ -2074,7 +2000,7 @@ fn run<'w, 's>(
     }
     // The focus system clears a hover no pointer is over; a hovered control
     // stays hovered.
-    if script.pointer_owned()
+    if script.background_owns_input()
         && let Some(entity) = script.hovering
         && let Ok((_, mut interaction, ..)) = buttons.get_mut(entity)
     {
@@ -2277,14 +2203,6 @@ fn answered(
             Ok(true)
         }
     }
-}
-
-/// Steps run only while someone watches the window, unless the session is
-/// local-only or there is none. A window counts as focused before winit
-/// reports anything (and a hidden one never gets a report), so only a
-/// reported focus counts.
-fn may_run(unattended: bool, reported_focus: Option<bool>, window_focused: bool) -> bool {
-    unattended || (reported_focus == Some(true) && window_focused)
 }
 
 /// Posts a script's AA request for this admission, or says why it can't.

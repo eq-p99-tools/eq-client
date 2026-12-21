@@ -841,7 +841,7 @@ fn late_scope_refusal_cancels_only_the_owned_pending_or_just_released_click() {
     use bevy::{ecs::system::RunSystemOnce, ui::RelativeCursorPosition};
     for released_in_preupdate in [false, true] {
         let mut app = admitted();
-        super::super::super::install_input(&mut app, super::super::super::InputMode::Attended);
+        super::super::super::install_input(&mut app);
         scoped(&mut app, "wait(1000)\n");
         let own = app
             .world_mut()
@@ -908,7 +908,7 @@ fn receiving_a_new_world_after_preupdate_cancels_that_frames_synthetic_edges() {
         }
     }
     let mut app = admitted();
-    super::super::super::install_input(&mut app, super::super::super::InputMode::Attended);
+    super::super::super::install_input(&mut app);
     app.init_resource::<Change>()
         .add_systems(Update, change.before(super::super::super::guard_scope));
     scoped(&mut app, "wait(1)\npress(\"A\")\n");
@@ -1018,7 +1018,7 @@ fn controlled_gm_and_chat_queue_the_originating_admission() {
 fn synthetic_enter_stamps_its_draft_without_changing_native_chat() {
     use eq_client_core::ClientCommand;
     let mut app = admitted();
-    super::super::super::install_input(&mut app, super::super::super::InputMode::Attended);
+    super::super::super::install_input(&mut app);
     let (queue, received) = std::sync::mpsc::sync_channel(4);
     app.insert_resource(crate::outbox::Outbox::new(Some(queue)))
         .add_systems(

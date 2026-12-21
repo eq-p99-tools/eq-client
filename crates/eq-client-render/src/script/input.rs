@@ -1,9 +1,7 @@
-//! Explicit background ownership of the existing in-client input paths.
+//! How a script shares the client's input paths with the player.
 pub(super) mod world;
 
 use std::collections::HashSet;
-
-pub use eq_client_state::InputMode;
 
 use bevy::{
     ecs::message::MessageId,
@@ -140,9 +138,14 @@ impl BackgroundInput {
     }
 }
 
-/// Only an explicitly enabled process observes background input ownership.
-pub(crate) fn install(app: &mut App, mode: InputMode) {
-    app.insert_resource(mode)
+/// Observes the player's own input, so a script can yield to it.
+pub(crate) fn install(app: &mut App) {
+    app.add_message::<KeyboardInput>()
+        .add_message::<KeyboardFocusLost>()
+        .add_message::<MouseButtonInput>()
+        .add_message::<MouseWheel>()
+        .add_message::<MouseMotion>()
+        .add_message::<WindowFocused>()
         .init_resource::<AuthoredInput>()
         .init_resource::<world::WorldInput>()
         .init_resource::<Replayed>()
@@ -154,25 +157,22 @@ pub(crate) fn install(app: &mut App, mode: InputMode) {
                     .after(bevy::input::InputSystems)
                     .before(super::drive),
             ),
+        )
+        .init_resource::<BackgroundInput>()
+        .configure_sets(PreUpdate, bevy::ui::UiSystems::Focus.run_if(native_focus))
+        .add_systems(
+            PreUpdate,
+            (
+                observe
+                    .after(bevy::input::InputSystems)
+                    .before(crate::camera::look)
+                    .before(bevy::ui::UiSystems::Focus),
+                isolate_ui
+                    .after(bevy::ui::UiSystems::Focus)
+                    .before(crate::items::link_input)
+                    .before(super::drive),
+            ),
         );
-    if mode == InputMode::Background {
-        app.add_message::<MouseMotion>()
-            .init_resource::<BackgroundInput>()
-            .configure_sets(PreUpdate, bevy::ui::UiSystems::Focus.run_if(native_focus))
-            .add_systems(
-                PreUpdate,
-                (
-                    observe
-                        .after(bevy::input::InputSystems)
-                        .before(crate::camera::look)
-                        .before(bevy::ui::UiSystems::Focus),
-                    isolate_ui
-                        .after(bevy::ui::UiSystems::Focus)
-                        .before(crate::items::link_input)
-                        .before(super::drive),
-                ),
-            );
-    }
 }
 
 /// Physical UI hit testing resumes before the frame that takes native input.
@@ -297,8 +297,7 @@ pub(super) fn observe(
             .as_ref()
             .is_some_and(|script| script.world_gesture.is_some());
     if let Some(mut script) = script {
-        script.owns_input = script.input_mode == InputMode::Background
-            && script.progress.phase.active()
+        script.owns_input = script.progress.phase.active()
             && !matches!(script.mode, super::RunMode::Paused(_))
             && (script.walking() || !state.busy());
     }
@@ -306,8 +305,8 @@ pub(super) fn observe(
 
 /// Runs after text fields consume native input and before locomotion reads acts.
 /// The player's own movement keys take the character back from a walk, and
-/// from any step of a background run. Other native input makes a background
-/// run wait, or ends it where the script has a key or press of its own held.
+/// from any other step. Other native input makes a run wait, or ends it where
+/// the script has a key or press of its own held.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn interrupt_walk(
     mut commands: Commands,
@@ -316,15 +315,12 @@ pub(crate) fn interrupt_walk(
     map: Res<crate::keys::KeyMap>,
     typing: Res<crate::keys::Typing>,
     navigation: Res<crate::navigation::NavigationKeys>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     look: Option<Res<crate::camera::MouseLook>>,
     cameras: Query<Has<crate::camera::FreeCamera>, With<crate::OrbitCamera>>,
 ) {
     let Some(mut script) = script else { return };
-    if !(script.walking() || script.input_mode == InputMode::Background)
-        || !script.progress.phase.active()
+    if !script.progress.phase.active()
         || matches!(script.mode, super::RunMode::Paused(_))
-        || !windows.single().is_ok_and(|window| window.focused)
         || cameras.single().is_ok_and(|detached| detached)
     {
         return;
@@ -406,7 +402,7 @@ mod tests {
                     }
                 },
             );
-        install(&mut app, InputMode::Attended);
+        install(&mut app);
         app.update();
         app.update();
         let keys = app.world().resource::<ButtonInput<KeyCode>>();

@@ -826,39 +826,24 @@ fn a_native_right_release_cannot_complete_a_cancelled_script_buff_click() {
 }
 
 #[test]
-fn passive_background_clicks_keep_coverage_and_attended_pointer_isolation() {
-    for attended in [true, false] {
-        let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
-        set_focus(&mut app, window, true);
-        app.world_mut()
-            .get_mut::<Window>(window)
-            .unwrap()
-            .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
-        if attended {
-            app.insert_resource(
-                Script::new(vec![Step::Click(ClickTarget::Give)]).offline_preview(true),
-            );
-        } else {
-            app.world_mut()
-                .spawn((Button, laid_out(Vec2::new(240.0, 360.0), 100.0, 10)));
-        }
-        for ms in [0, 10, 260, 270] {
-            frame_at(&mut app, ms);
-        }
-        assert_ne!(interaction(&app, give), Interaction::Pressed);
-        assert_eq!(
-            app.world().resource::<Recorded>().left_clicks,
-            [] as [Entity; 0]
-        );
-        assert_eq!(
-            app.world().resource::<RunStatus>().phase(),
-            if attended {
-                Phase::WaitingForPointer
-            } else {
-                Phase::Failed
-            }
-        );
+fn a_covered_control_refuses_a_click_whatever_the_real_pointer_is_over() {
+    let (mut app, window, give, _) = fixture(vec![Step::Click(ClickTarget::Give)]);
+    set_focus(&mut app, window, true);
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    app.world_mut()
+        .spawn((Button, laid_out(Vec2::new(240.0, 360.0), 100.0, 10)));
+    for ms in [0, 10, 260, 270] {
+        frame_at(&mut app, ms);
     }
+    assert_ne!(interaction(&app, give), Interaction::Pressed);
+    assert_eq!(
+        app.world().resource::<Recorded>().left_clicks,
+        [] as [Entity; 0]
+    );
+    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
 }
 
 /// A window frame with nothing drawn in it, as the effects window with no
@@ -1193,11 +1178,7 @@ fn a_named_social_page_click_runs_a_real_definition_through_the_ordinary_outbox(
         Path::new("."),
     )
     .unwrap();
-    app.insert_resource(
-        Script::from_program(program)
-            .local_session(true)
-            .input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::from_program(program).local_session(true));
     for ms in (10..=800).step_by(10) {
         frame_at(&mut app, ms);
     }

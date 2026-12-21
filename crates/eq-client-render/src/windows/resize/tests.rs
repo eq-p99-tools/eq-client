@@ -748,7 +748,7 @@ fn scripted_resize_rejects_unreachable_or_ineligible_edges_without_moving() {
 }
 
 #[test]
-fn scripted_resize_requires_owner_capture_and_stops_on_loss_of_focus_or_layout() {
+fn scripted_resize_goes_on_without_focus_and_stops_on_a_changed_layout_or_lock() {
     for case in ["focus", "layout", "lock"] {
         let (mut app, frame) = resize_script(1.0, r#"resize("chat", "right", 70, 0)"#);
         let mut interrupted = false;
@@ -773,8 +773,13 @@ fn scripted_resize_requires_owner_capture_and_stops_on_loss_of_focus_or_layout()
             }
         }
         assert!(interrupted, "{case}");
-        resize_finished(&app, crate::script::Phase::Failed);
-        assert_eq!(app.world().get::<Node>(frame).unwrap().width, px(400));
+        let (phase, width) = if case == "focus" {
+            (crate::script::Phase::Completed, 470)
+        } else {
+            (crate::script::Phase::Failed, 400)
+        };
+        resize_finished(&app, phase);
+        assert_eq!(app.world().get::<Node>(frame).unwrap().width, px(width));
     }
 }
 

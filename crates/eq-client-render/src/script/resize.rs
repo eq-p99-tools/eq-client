@@ -103,13 +103,6 @@ pub(super) fn advance(
     if elapsed > MAX_WAIT {
         return Err("window drag timed out");
     }
-    if !frame.script.background_owns_input() && window.cursor_position().is_some() {
-        if frame.script.resize.is_some() {
-            return Err("the pointer returned during the drag");
-        }
-        frame.script.progress.phase = Phase::WaitingForPointer;
-        return Ok(false);
-    }
     let scale = window.scale_factor();
     if let Some(drag) = frame.script.resize.take() {
         return drag.advance(frame, scale);
