@@ -99,6 +99,14 @@ the level-adjusted, capped magnitude in tenths. Supported boosts are 11 through
 45. EQEmu also captures the instrument modifier at application and sends it
 with the action and slot records. [Application and action](https://github.com/EQEmu/EQEmu/blob/4aceae18b94ffaafc08e2b17bc41cd72c77f795d/zone/spells.cpp#L3486), [Effect evaluation](https://github.com/EQEmu/EQEmu/blob/4aceae18b94ffaafc08e2b17bc41cd72c77f795d/zone/spell_effects.cpp#L3252)
 
+What one effect adds is worked out in one place, `eq_client_core::buffs::Carried`,
+for movement, breath and resists, the shown Stamina, the poison wait and the mana
+estimate. A buff record of type 4 counts the other way, as the native cache at
+0x41002f has it: a drain's caster gains the strength it took. An actual root
+holds whatever its record's type. Without a caster level only a fixed amount
+(formulas 0 and 100) is known. Each total still decides what an unproven term
+means for it.
+
 Equipment changes follow the existing inventory and movement revision path.
 A fresh landing can carry a different modifier after a gear change. The
 active effect keeps its received modifier until a refresh, replacement,
