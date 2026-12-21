@@ -435,6 +435,47 @@ mod tests {
     }
 
     #[test]
+    fn a_reloaded_chest_keeps_its_own_texture_under_the_same_dye() {
+        let asset = Arc::new(CharacterAsset::testing());
+        let mut wardrobe = Wardrobe::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut images = Assets::<Image>::default();
+        let mut look = Appearance::default();
+        look.tints[outfit::TextureSlot::Chest.index()] = Some([12, 35, 180]);
+
+        // Two prepared looks for the same archive and material can coexist
+        // while a replacement is staged. They share the dye, not the pixels.
+        let bases = [48, 192].map(|red| {
+            let image = images.add(super::super::create_image(1, 1, vec![red, 0, 0, 255]));
+            materials.add(StandardMaterial {
+                base_color_texture: Some(image),
+                ..default()
+            })
+        });
+        for index in [0, 1, 0, 1] {
+            let base = &bases[index];
+            let Asset::Ready(dyed) = wardrobe.material(
+                &asset,
+                ("TSTCH0101_MDF", false),
+                base,
+                &look,
+                &mut materials,
+            ) else {
+                panic!("the chest already has its base material");
+            };
+            let drawn = materials.get(&dyed).unwrap();
+            assert_eq!(drawn.base_color, Color::srgb_u8(12, 35, 180));
+            assert_eq!(
+                drawn.base_color_texture,
+                materials.get(base).unwrap().base_color_texture,
+                "prepared look {index} must retain its image"
+            );
+        }
+        assert_eq!(materials.len(), 4, "one tinted material per prepared base");
+        assert_eq!(images.len(), 2);
+    }
+
+    #[test]
     fn zero_rgb_wear_restores_the_armor_texture_but_near_black_still_dyes_it() {
         let mut wardrobe = Wardrobe::default();
         let mut materials = Assets::<StandardMaterial>::default();
