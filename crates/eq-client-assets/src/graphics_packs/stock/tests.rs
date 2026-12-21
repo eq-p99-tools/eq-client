@@ -2,7 +2,7 @@ use super::*;
 use crate::graphics_packs::tests::Installation;
 
 const PROFILE: &str = "example";
-const MANIFEST: &str = "fixture-manifest";
+const MANIFEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn identity(bytes: &[u8]) -> Identity {
     Identity {
@@ -45,7 +45,7 @@ fn fixture() -> (Installation, String, Vec<u8>) {
             },
         ],
     };
-    let pin = sha256(&serde_json::to_vec(&record).unwrap());
+    let pin = projection(&record).unwrap();
     let bytes = serde_json::to_vec_pretty(&record).unwrap();
     fs::write(cache.join("active.json"), &bytes).unwrap();
     (root, pin, bytes)
@@ -134,4 +134,25 @@ fn no_substitution_survives_a_missing_or_modified_file() {
         fs::remove_file(&path).unwrap();
         assert!(Stock::open(&root.0, &launch(&digest), &[&pin]).is_err());
     }
+}
+
+#[test]
+fn an_unrelated_manifest_change_still_needs_a_fresh_matching_handoff() {
+    let (root, pin, bytes) = fixture();
+    let mut record: Record = serde_json::from_slice(&bytes).unwrap();
+    record.manifest_sha256 =
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into();
+    let bytes = serde_json::to_vec(&record).unwrap();
+    fs::write(root.0.join(CACHE).join("active.json"), &bytes).unwrap();
+    let digest = sha256(&bytes);
+    let mut request = launch(&digest);
+    assert!(Stock::open(&root.0, &request, &[&pin]).is_err());
+    request.manifest_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert!(Stock::open(&root.0, &request, &[&pin]).is_ok());
+    record.files.pop();
+    let bytes = serde_json::to_vec(&record).unwrap();
+    fs::write(root.0.join(CACHE).join("active.json"), &bytes).unwrap();
+    let shortened = sha256(&bytes);
+    request.active_sha256 = &shortened;
+    assert!(Stock::open(&root.0, &request, &[&pin]).is_err());
 }

@@ -21,15 +21,15 @@ const MAX_RECORD: u64 = 512 * 1024;
 
 // SHA-256 over each complete, independently reviewed graphics projection of
 // the stable catalog. Compact UTF-8 JSON, sorted keys and destination paths.
-// Includes the profile, manifest digest, original game's selection and all
+// Includes the profile, original game's selection and all
 // 401 stock/active pairs. Never learn an allowed digest from the installation.
 const REVIEWED: [&str; 6] = [
-    "bdebfdfba7d1062abf232e509c0f55c11bc9ec3ec6bbbf0880bd1c90fb48be71",
-    "05ac7c512ad94b68c44287463661eaeddc2421322658aa14d5b632645be6231d",
-    "0d98ecdd2ee07cc8962bb77260fff638a3d7c1ff5864ebb03e2fa201e1759e21",
-    "63d91f9c94cfa8b00ee8047952802ac7a1cc47dfa90fdda379b8caa3fb0d4df9",
-    "d217e51971dfc6f06ee6690f69693e4c67d057e7a33ce8fbb85c91f779cc3bd3",
-    "a505c5eabf04ea68835d5a7a7f7962c29cd9b63137d7550b9f7fa3c122166daf",
+    "e9d9ba72b68fa08d292bb2c2a0ad79fa6e8ac7ecdacb8adda6634ea3c4d04be2",
+    "5dd3de0dda6cce605530af21d12b4440cf246597b701ed41eaa9b8c2e6b7155e",
+    "a16386b90f6fa88ee1d32396c3b280a32a71a32ad5a8ff8ce992ca926e923cd0",
+    "d84e4c481ac6627d6932606fe6b84e6f73e07d6191bf7e6aab3bc48d3bebd94b",
+    "0a3e4ae340b8c3601348ee618a4b055ea8d4698228bd81f248a09f5b1d3fdd9e",
+    "6d2f6ca96ba8d54c1a4ad25a5701f874c8add1ade1fe03bbf90ffae18e7a33ab",
 ];
 
 /// Expectations supplied by the launcher after verifying its signed catalog.
@@ -42,7 +42,6 @@ pub struct ManagedLaunch<'a> {
     pub active_sha256: &'a str,
 }
 
-// Keep fields in canonical key order for the projection check.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
@@ -136,6 +135,16 @@ fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+// Authenticate the launch against its actual catalog first. Ignore only
+// that digest in the independent projection pin so unrelated catalog edits
+// (for example a new mirror URL) do not invalidate identical graphics.
+fn projection(record: &Record) -> io::Result<String> {
+    let mut value = serde_json::to_value(record)?;
+    value["manifest_sha256"] = "0".repeat(64).into();
+    value.sort_all_objects();
+    Ok(sha256(&serde_json::to_vec(&value)?))
+}
+
 fn record(path: &Path, launch: &ManagedLaunch<'_>, reviewed: &[&str]) -> io::Result<Record> {
     let mut bytes = Vec::new();
     regular(path)?
@@ -148,14 +157,18 @@ fn record(path: &Path, launch: &ManagedLaunch<'_>, reviewed: &[&str]) -> io::Res
     if record.schema != 1
         || record.profile != launch.profile
         || record.manifest_sha256 != launch.manifest_sha256
+        || record.manifest_sha256.len() != 64
+        || !record
+            .manifest_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return Err(invalid("unexpected graphics profile or catalog"));
     }
     // A positional JSON array can deserialize as a struct. Require objects,
     // including for nested identities, before trusting any path.
     let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-    if value != serde_json::to_value(&record)?
-        || !reviewed.contains(&sha256(&serde_json::to_vec(&record)?).as_str())
+    if value != serde_json::to_value(&record)? || !reviewed.contains(&projection(&record)?.as_str())
     {
         return Err(invalid(
             "unrecognized graphics inventory; check the client and launcher versions",
