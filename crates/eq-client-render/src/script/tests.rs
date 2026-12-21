@@ -4192,6 +4192,91 @@ fn scale_script(line: &str, start: u16) -> (Vec<u16>, Phase) {
 }
 
 #[test]
+fn a_scripts_click_reaches_both_ends_of_a_slider() {
+    use crate::{
+        inventory::InventoryState,
+        online::{OnlineState, testing},
+        options::OptionsState,
+        skinned::{Sets, SkinSlider, slide},
+    };
+    use bevy::ui::RelativeCursorPosition;
+    use eq_client_core::{WorldEvent, inventory::InventoryUpdate, options::Level};
+
+    let quantity = |app: &App| {
+        app.world()
+            .resource::<InventoryState>()
+            .picked()
+            .map_or(0, |(amount, _)| u16::try_from(amount).unwrap())
+    };
+    for (name, sets, low, high) in [
+        ("ui_scale", Sets::Level(Level::UiScale), 50, 200),
+        ("run_boost", Sets::Level(Level::RunSpeed), 100, 140),
+        ("quantity", Sets::Quantity, 1, 20),
+    ] {
+        let value = |app: &App| match sets {
+            Sets::Level(level) => app.world().resource::<OptionsState>().options.level(level),
+            _ => quantity(app),
+        };
+        for (percent, expected) in [(0, low), (100, high)] {
+            let mut online = OnlineState::new(true);
+            testing::news(
+                &mut online,
+                [WorldEvent::Entered {
+                    capabilities: Level::RunSpeed.needs().into_iter().collect(),
+                    choices: Vec::new(),
+                    session_id: 9,
+                    zone: "qeytoqrg".into(),
+                    player: Box::new(testing::player(7)),
+                    far_clip: None,
+                    spell_landing_flag: None,
+                    zone_id: 0,
+                }],
+            );
+            testing::connect(&mut online, true);
+            let mut stack = crate::preview::items().remove(0);
+            stack.stack_count = Some(20);
+            let slot = stack.slot;
+            testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![stack]));
+            let (mut app, _) = background(Vec::new());
+            let line = format!("click(\"slider\", \"{name}\", {percent})");
+            app.insert_resource(Script::from_program(
+                Program::parse(&line, Path::new(".")).unwrap(),
+            ))
+            .add_systems(Update, slide);
+            let world = app.world_mut();
+            world
+                .resource_mut::<InventoryState>()
+                .select_split(slot, online.world().inventory());
+            // Neither end is where the slider starts.
+            world.resource_mut::<InventoryState>().slide_amount(0.5);
+            if let Sets::Level(level) = sets {
+                world
+                    .resource_mut::<OptionsState>()
+                    .options
+                    .set_level(level, level.at(0.5));
+            }
+            app.insert_resource(online);
+            app.world_mut().spawn((
+                Button,
+                SkinSlider::test(sets),
+                RelativeCursorPosition::default(),
+                laid_out(Vec2::new(240.0, 360.0), 80.0, 1),
+            ));
+            assert!(value(&app) != low && value(&app) != high, "{name}");
+            for ms in (0..=600).step_by(10) {
+                frame_at(&mut app, ms);
+            }
+            assert_eq!(
+                app.world().resource::<RunStatus>().phase(),
+                Phase::Completed,
+                "{line}"
+            );
+            assert_eq!(value(&app), expected, "{line}");
+        }
+    }
+}
+
+#[test]
 fn a_scripts_click_on_the_interface_scale_sets_it_once() {
     assert_eq!(
         scale_script("click(\"slider\", \"ui_scale\", 67)", 100),

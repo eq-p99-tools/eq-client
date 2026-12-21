@@ -1341,8 +1341,8 @@ fn count_window_changes(windows: Query<(), ChangedWindow>, mut changes: ResMut<W
 #[test]
 fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
     for focused in [false, true] {
-        let (mut app, entity, ..) = fixture(vec![
-            Step::Hover(ClickTarget::Attack),
+        // The real pointer rests on the other button.
+        let (mut app, entity, _, other) = fixture(vec![
             Step::Click(ClickTarget::Give),
             Step::RightClick(ClickTarget::Give),
             Step::ClickWith {
@@ -1354,7 +1354,7 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
             Step::Press(vec![KeyCode::ShiftLeft, KeyCode::KeyA]),
             Step::Hold(vec![KeyCode::ArrowUp], Duration::from_millis(100)),
         ]);
-        let physical = Vec2::splat(20.0);
+        let physical = Vec2::new(440.0, 360.0);
         app.world_mut()
             .get_mut::<Window>(entity)
             .unwrap()
@@ -1374,6 +1374,10 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
             Phase::Completed
         );
         assert_eq!(app.world().resource::<WindowChanges>().0, 0);
+        let seen = app.world().resource::<Recorded>();
+        for acted in [&seen.presses, &seen.left_clicks, &seen.right_releases] {
+            assert!(!acted.is_empty() && !acted.contains(&other), "{acted:?}");
+        }
         let window = app.world().get::<Window>(entity).unwrap();
         assert_eq!(window.cursor_position(), Some(physical));
         assert_eq!(window.focused, focused);
@@ -1382,4 +1386,69 @@ fn a_scripts_input_never_touches_the_players_cursor_or_focus() {
         frame_at(&mut app, 4_010);
         assert_eq!(app.world().resource::<WindowChanges>().0, 1);
     }
+}
+
+#[test]
+fn a_scripts_right_click_takes_its_own_loot_cell_not_the_one_under_the_real_pointer() {
+    use crate::{online::testing, trade::Action};
+    use eq_client_core::{
+        ClientCommand, Coins, WorldEvent,
+        loot::{LootCommand, LootResponse, LootUpdate},
+    };
+    let (mut app, window, scripted, native) = fixture(vec![
+        Step::Press(vec![KeyCode::KeyL]),
+        Step::Wait(Duration::from_millis(100)),
+        Step::RightClick(ClickTarget::Trade(TradeClick::Take(1))),
+    ]);
+    for (cell, place) in [(native, 0), (scripted, 1)] {
+        app.world_mut()
+            .entity_mut(cell)
+            .remove::<(crate::give::GiveButton, crate::skinned::AttackButton)>()
+            .insert(Action::Take { place, auto: false });
+    }
+    let rx = scripted_loot_input(&mut app, scripted_loot_world(false));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    frame_at(&mut app, 0);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Open { corpse_id: 9, .. },
+            ..
+        }))
+    ));
+    let items = crate::preview::items().into_iter().take(2).zip(0..);
+    testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        std::iter::once(LootUpdate::Opened {
+            response: LootResponse::Normal,
+            coins: Coins::default(),
+        })
+        .chain(items.map(|(mut item, place)| {
+            item.details.flags.clear();
+            LootUpdate::Item {
+                place,
+                item: Box::new(item),
+            }
+        }))
+        .chain([LootUpdate::Listed { corpse_id: 9 }])
+        .map(WorldEvent::Loot),
+    );
+    for ms in (10..=1_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::Looting(Stamped {
+            command: LootCommand::Take {
+                place: 1,
+                auto: true,
+                ..
+            },
+            ..
+        }))
+    ));
+    assert!(rx.try_recv().is_err());
 }
