@@ -106,3 +106,40 @@ fn manual_only_and_sustained_hitches_have_separate_bounded_budgets() {
         now += ms(1);
     }
 }
+
+#[test]
+fn a_numbered_manual_request_writes_off_frame_and_leaves_the_marker_intact() {
+    let root = Scratch::new();
+    let marker = root.0.join("save-1.flag");
+    std::fs::write(&marker, "not for collection").unwrap();
+    let mut output = Output {
+        root: root.0.clone(),
+        check: None,
+        last_poll: None,
+    };
+    let now = Instant::now();
+    assert!(!output.requested(now, 0));
+    let found = block_on(output.check.take().unwrap());
+    assert!(found);
+    let mut history = History::new(None);
+    let snapshot = history
+        .push(Frame::new(1, now), now + ms(1), found)
+        .unwrap();
+    block_on(output.save(snapshot));
+    assert!(!output.requested(now + ms(300), history.manual));
+    assert!(!block_on(output.check.take().unwrap()));
+    assert_eq!(
+        std::fs::read_to_string(marker).unwrap(),
+        "not for collection"
+    );
+    let files: Vec<_> = std::fs::read_dir(&root.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|file| file.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["trigger"], "manual");
+    assert!(!text.contains("not for collection"));
+}
