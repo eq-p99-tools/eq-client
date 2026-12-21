@@ -42,6 +42,9 @@ impl Carried {
     /// none, at the player's. None for a worn effect that isn't passive.
     #[must_use]
     pub fn worn(worn: &WornEffect, player_level: u16) -> Option<Self> {
+        if worn.effect_type != PASSIVE {
+            return None;
+        }
         Some(Self {
             spell: worn.spell_id,
             level: match worn.level {
@@ -53,7 +56,6 @@ impl Carried {
             settled: true,
             repeated: false,
         })
-        .filter(|_| worn.effect_type == PASSIVE)
     }
 
     /// A buff record, received or modelled.
