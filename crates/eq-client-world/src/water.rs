@@ -1196,8 +1196,10 @@ pub(crate) mod tests {
             .single(world)
             .unwrap();
         let mut zone = sheet(10);
-        let (mut bindings, images) =
-            gpu_assets::ZoneTextures::upload(&mut zone, &mut world.resource_mut::<Assets<Image>>());
+        let (mut bindings, images) = gpu_assets::ZoneTextures::upload(
+            &mut zone,
+            &mut *world.resource_mut::<Assets<Image>>(),
+        );
         let (frames, interval) =
             gpu_assets::opaque_frames(Some(0), zone.terrain_materials.first(), &images);
         let draw = gpu_assets::create_terrain_primitives(
@@ -1205,7 +1207,7 @@ pub(crate) mod tests {
             &zone.terrain_materials,
             &images,
             &mut Assets::default(),
-            &mut world.resource_mut::<Assets<StandardMaterial>>(),
+            &mut *world.resource_mut::<Assets<StandardMaterial>>(),
         )
         .pop()
         .unwrap();

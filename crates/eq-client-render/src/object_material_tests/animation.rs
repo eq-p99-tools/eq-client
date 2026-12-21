@@ -94,14 +94,8 @@ fn spawn(app: &mut App, zone: ZoneAsset) {
         .remove_resource::<Assets<StandardMaterial>>()
         .unwrap_or_default();
     let mut queue = CommandQueue::default();
-    spawn_static_zone(
-        &mut Commands::new(&mut queue, app.world()),
-        zone,
-        false,
-        &mut images,
-        &mut meshes,
-        &mut materials,
-    );
+    StaticScene::build(zone, false, &mut images, &mut meshes, &mut materials)
+        .spawn(&mut Commands::new(&mut queue, app.world()));
     queue.apply(app.world_mut());
     app.insert_resource(images)
         .insert_resource(meshes)

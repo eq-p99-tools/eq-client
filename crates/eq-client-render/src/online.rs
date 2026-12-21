@@ -726,6 +726,7 @@ pub(super) fn receive(
                     &mut state,
                     (&settings.0, luclin_models),
                     directory,
+                    scene.stage(),
                     &mut chat,
                 );
             }
@@ -797,12 +798,7 @@ pub(super) fn receive(
                 if let Some(player) = state.world.player() {
                     entry.place(player.position);
                 }
-                scene.enter(
-                    &mut commands,
-                    entry,
-                    settings.0.terrain_only,
-                    &mut state.regions,
-                );
+                scene.enter(&mut commands, entry, &mut state.regions);
             }
             Err(text) => {
                 error!("{text}");
@@ -933,11 +929,12 @@ fn start_entry(
         eq_client_core::player_models::LuclinModels,
     ),
     directory: &std::path::Path,
+    staged: eq_client_world::staged::Staged,
     chat: &mut super::chat::ChatState,
 ) {
     if let (Some(id), Some(player)) = (state.world.session_id(), state.world.player().cloned()) {
         let zone = state.world.zone().to_owned();
-        let (directory, navmesh) = (directory.to_path_buf(), settings.navmesh);
+        let directory = directory.to_path_buf();
         let drawn_by = (
             settings.installed_client,
             state.world.classic_model_scale_flag(),
@@ -953,8 +950,12 @@ fn start_entry(
             luclin_models,
             eq_client_core::player_models::offered(state.world.expansions()),
         );
-        let titanium_swimming = crate::generations::installed(drawn_by.0).water_read
-            && state.world.can(eq_client_core::Capability::Swimming);
+        let preparing = super::zone::Preparing {
+            navmesh: settings.navmesh,
+            titanium_swimming: crate::generations::installed(drawn_by.0).water_read
+                && state.world.can(eq_client_core::Capability::Swimming),
+            terrain_only: settings.terrain_only,
+        };
         let packs = settings.graphics_packs.clone();
         state.loading.start(id, move || {
             let loading = std::time::Instant::now();
@@ -964,7 +965,7 @@ fn start_entry(
             };
             let entry =
                 super::zone::Entry::admission(&zone, &player, drawn_by, source, generation, id)
-                    .map(|entry| entry.prepare(navmesh, titanium_swimming));
+                    .map(|entry| entry.prepare(preparing, staged));
             if entry.is_ok() {
                 // Read and prepared off the frame thread, behind the
                 // loading screen.

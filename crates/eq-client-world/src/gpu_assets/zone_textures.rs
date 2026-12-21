@@ -1,7 +1,7 @@
 //! Static scene texture bindings. The source image identifies a slot within
 //! one load. The material supplies both the archive role and the masking rule.
 use super::{ObjectAnimation, TerrainAnimation, TerrainDraw, TextureImages};
-use crate::{rich_light, scene::SceneEntity, water::WaterSurface};
+use crate::{rich_light, scene::SceneEntity, staged::Store, water::WaterSurface};
 use bevy::prelude::*;
 use eq_client_assets::{
     MaterialMode, ZoneAsset,
@@ -43,7 +43,10 @@ pub struct ZoneTextures {
 
 impl ZoneTextures {
     /// Take the zone's textures for upload, retaining only the source layout.
-    pub fn upload(zone: &mut ZoneAsset, images: &mut Assets<Image>) -> (Self, Vec<TextureImages>) {
+    pub fn upload(
+        zone: &mut ZoneAsset,
+        images: &mut impl Store<Image>,
+    ) -> (Self, Vec<TextureImages>) {
         let layout = ZoneTextureLayout::capture(zone);
         let textures = upload(zone, images);
         (
@@ -94,7 +97,7 @@ impl ZoneTextures {
         let Some(mut images) = world.get_resource_mut::<Assets<Image>>() else {
             return false;
         };
-        let textures = upload(&mut zone, &mut images);
+        let textures = upload(&mut zone, &mut *images);
         let Some(change) = Change::prepare(world, scene, &remap, &textures) else {
             return false;
         };
@@ -103,7 +106,7 @@ impl ZoneTextures {
     }
 }
 
-fn upload(zone: &mut ZoneAsset, images: &mut Assets<Image>) -> Vec<TextureImages> {
+fn upload(zone: &mut ZoneAsset, images: &mut impl Store<Image>) -> Vec<TextureImages> {
     let terrain = zone.primitives.iter().enumerate().map(|(i, part)| {
         (
             part,

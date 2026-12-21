@@ -284,7 +284,7 @@ fn delayed_updates_respect_no_skip_keep_material_state_and_end_with_the_entity()
         &[authored(false)],
         &textures,
         &mut Assets::<Mesh>::default(),
-        &mut app.world_mut().resource_mut::<Assets<StandardMaterial>>(),
+        &mut *app.world_mut().resource_mut::<Assets<StandardMaterial>>(),
     );
     let draw = draws.pop().unwrap();
     let entity = app

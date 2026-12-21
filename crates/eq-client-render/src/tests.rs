@@ -397,6 +397,7 @@ fn the_camera_starts_behind_the_player_and_turns_behind_them_on_each_zone_entry(
                 object_lights_skipped: 0,
                 collision: Vec::new(),
             };
+            let staged = scene.stage();
             scene.enter(
                 &mut commands,
                 zone::Entry {
@@ -413,8 +414,13 @@ fn the_camera_starts_behind_the_player_and_turns_behind_them_on_each_zone_entry(
                     scale: 1.0,
                     zone_scale: eq_client_assets::scale::ZoneScale::default(),
                 }
-                .prepare(false, false),
-                true,
+                .prepare(
+                    zone::Preparing {
+                        terrain_only: true,
+                        ..default()
+                    },
+                    staged,
+                ),
                 &mut eq_client_assets::regions::ZoneRegions::default(),
             );
         })

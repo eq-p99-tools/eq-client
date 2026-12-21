@@ -1,5 +1,6 @@
 //! Converts decoded asset data into Bevy images, meshes and materials.
 mod zone_textures;
+use crate::staged::Store;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{
     CompressedImageFormatSupport, CompressedImageFormats, ImageAddressMode, ImageSampler,
@@ -195,8 +196,8 @@ pub fn create_terrain_primitives(
     primitives: Vec<ZonePrimitive>,
     authored: &[TerrainMaterial],
     texture_images: &[TextureImages],
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    meshes: &mut impl Store<Mesh>,
+    materials: &mut impl Store<StandardMaterial>,
 ) -> Vec<TerrainDraw> {
     create_merged_terrain(
         primitives,
@@ -235,7 +236,7 @@ pub fn create_merged_terrain(
     authored: &[TerrainMaterial],
     (kinds, cell): (&[u8], Option<f32>),
     texture_images: &[TextureImages],
-    (meshes, materials): (&mut Assets<Mesh>, &mut Assets<StandardMaterial>),
+    (meshes, materials): (&mut impl Store<Mesh>, &mut impl Store<StandardMaterial>),
 ) -> Vec<TerrainDraw> {
     let mut shared = TerrainMaterials::new();
     let mut material = |mode, texture: Option<usize>, sides| {
@@ -246,7 +247,9 @@ pub fn create_merged_terrain(
                 let texture = texture.and_then(|index| texture_images.get(index));
                 let material = create_material(mode, texture, materials, true);
                 if let Some(double_sided) = sides {
-                    let mut value = materials.get_mut(&material).expect("just added material");
+                    let mut value = materials
+                        .get_mut(material.id())
+                        .expect("just added material");
                     value.double_sided = double_sided;
                     value.cull_mode = (!double_sided).then_some(Face::Back);
                 }
@@ -311,7 +314,7 @@ type Unmerged = (
 
 /// Merges each group of more than one surface into one mesh, and gives the
 /// rest meshes of their own; one draw per surface, in order.
-fn merge(drawn: Vec<Unmerged>, meshes: &mut Assets<Mesh>) -> Vec<TerrainDraw> {
+fn merge(drawn: Vec<Unmerged>, meshes: &mut impl Store<Mesh>) -> Vec<TerrainDraw> {
     let mut members: HashMap<Group, usize> = HashMap::new();
     for (_, _, _, group) in &drawn {
         if let Some(group) = group {
@@ -462,10 +465,10 @@ fn material_animation(
     mode: MaterialMode,
     texture_images: &[TextureImages],
     material: &Handle<StandardMaterial>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut impl Store<StandardMaterial>,
 ) -> Option<TerrainAnimation> {
     let frames = frame_images(source, mode, texture_images)?;
-    materials.get_mut(material)?.base_color_texture = Some(frames[0].clone());
+    materials.get_mut(material.id())?.base_color_texture = Some(frames[0].clone());
     Some(TerrainAnimation {
         frames,
         ..TerrainAnimation::starting(source)
@@ -546,7 +549,7 @@ pub fn animate_objects(
 #[must_use]
 pub fn create_texture_images(
     textures: Vec<eq_client_assets::ZoneTexture>,
-    images: &mut Assets<Image>,
+    images: &mut impl Store<Image>,
 ) -> Vec<TextureImages> {
     create_texture_images_masking(textures, None, images)
 }
@@ -577,7 +580,7 @@ pub fn masked_texture_use<'a>(
 pub fn create_texture_images_masking(
     textures: Vec<eq_client_assets::ZoneTexture>,
     masked_use: Option<&[bool]>,
-    images: &mut Assets<Image>,
+    images: &mut impl Store<Image>,
 ) -> Vec<TextureImages> {
     // Zone textures that came as DXT blocks go to the GPU as blocks, a
     // quarter to an eighth of their decoded size, when it takes BC.
@@ -788,8 +791,8 @@ pub fn create_render_primitives(
     primitives: Vec<ZonePrimitive>,
     authored: &[ObjectMaterial],
     texture_images: &[TextureImages],
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    meshes: &mut impl Store<Mesh>,
+    materials: &mut impl Store<StandardMaterial>,
     unlit: bool,
     usage: RenderAssetUsages,
 ) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
@@ -803,7 +806,9 @@ pub fn create_render_primitives(
                 .and_then(|index| texture_images.get(index));
             let material = create_material(primitive.material_mode, texture, materials, unlit);
             if let Some(source) = authored.get(index) {
-                let mut value = materials.get_mut(&material).expect("just added material");
+                let mut value = materials
+                    .get_mut(material.id())
+                    .expect("just added material");
                 value.double_sided = source.double_sided;
                 value.cull_mode = (!source.double_sided).then_some(Face::Back);
             }
@@ -818,8 +823,8 @@ pub fn create_zone_object_primitives(
     primitives: Vec<ZonePrimitive>,
     authored: &[ObjectMaterial],
     texture_images: &[TextureImages],
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    meshes: &mut impl Store<Mesh>,
+    materials: &mut impl Store<StandardMaterial>,
 ) -> ObjectDraws {
     let sources: Vec<_> = primitives
         .iter()
@@ -864,10 +869,10 @@ pub fn create_zone_object_primitives(
 /// variant rather than changing the source material or duplicating geometry.
 pub fn mirrored_material<S: std::hash::BuildHasher>(
     handle: &Handle<StandardMaterial>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut impl Store<StandardMaterial>,
     cache: &mut HashMap<AssetId<StandardMaterial>, Handle<StandardMaterial>, S>,
 ) -> Handle<StandardMaterial> {
-    let Some(source) = materials.get(handle) else {
+    let Some(source) = materials.get(handle.id()) else {
         return handle.clone();
     };
     let Some(face) = source.cull_mode else {
@@ -921,7 +926,7 @@ pub fn bevy_texture_coordinates(coordinates: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
 pub fn create_material(
     mode: MaterialMode,
     texture: Option<&TextureImages>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut impl Store<StandardMaterial>,
     unlit: bool,
 ) -> Handle<StandardMaterial> {
     let image = texture.map(|images| images.for_draw(mode));
