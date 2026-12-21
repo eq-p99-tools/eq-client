@@ -445,4 +445,35 @@ mod tests {
                 .on(Fix::ShowFps)
         );
     }
+
+    #[test]
+    fn frame_trace_measures_each_stage_with_the_frame_log_off_and_on() {
+        use crate::{Stage, frame_trace};
+
+        for enabled in [false, true] {
+            let mut app = app(false);
+            crate::systems::configure_stages(&mut app);
+            frame_trace::observe(&mut app);
+            crate::frame_limit::install(&mut app);
+            app.add_message::<AssetEvent<RichMaterial>>()
+                .add_message::<AssetEvent<StandardMaterial>>()
+                .add_message::<AssetEvent<Mesh>>();
+            if enabled {
+                install_log(&mut app);
+            }
+            for (stage, _) in frame_trace::STAGES {
+                app.add_systems(Update, (|| {}).in_set(stage));
+            }
+            app.add_systems(Update, frame_trace::delay.in_set(Stage::Scene));
+            app.update();
+            app.update();
+            let row = frame_trace::last(&app);
+            assert_eq!(row["wall_us"], 80_000);
+            assert_eq!(row["stages_us"]["scene"], 80_000);
+            assert_eq!(row["stages_us"]["input"], 0);
+            assert_eq!(row["outside_stages_us"], 0);
+            assert_eq!(row["last_windows_us"]["frame_log"].is_number(), enabled);
+            assert_eq!(row["last_windows_us"]["frame_limit"], 0);
+        }
+    }
 }
