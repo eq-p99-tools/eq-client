@@ -6,15 +6,34 @@
 //! means for it. How one term is worked out is decided here alone.
 use super::{Buff, BuffTracker, SpellEffect, scale_instrument_effect};
 use eq_network_game::{GameDialect, items::WornEffect};
-use std::collections::BTreeSet;
 
 /// The instrument modifier of a spell nobody plays, in tenths.
 const NEUTRAL: u32 = 10;
 /// The worn effect type of an item's passive spell.
 const PASSIVE: u32 = 2;
-/// The buff record type whose effects count the other way: the program's
-/// buff cache (Titanium 0x41002f) negates them. A drain's caster holds one.
+/// The buff record type whose summed effects count the other way: the
+/// program's buff cache (Titanium 0x41002f) takes them away instead of adding
+/// them (0x410551). A drain's caster holds one.
 const REVERSED: u8 = 4;
+
+/// Whether the program keeps only an effect's strongest value rather than the
+/// sum over every buff. Its buff cache sends these ids past the step that a
+/// record of type 4 reverses (0x410642, 0x410619 and 0x4105f0).
+const fn keeps_strongest(effect: u32) -> bool {
+    matches!(
+        effect,
+        3 | 0x0b
+            | 0x62
+            | 0x72
+            | 0x77
+            | 0xa8..=0xb4
+            | 0xb6
+            | 0xb8..=0xba
+            | 0xbc
+            | 0xc3..=0xc5
+            | 0xc8
+    )
+}
 
 /// How a carried spell's amounts count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +53,6 @@ pub struct Carried {
     instrument: u32,
     direction: Direction,
     settled: bool,
-    repeated: bool,
 }
 
 impl Carried {
@@ -54,7 +72,6 @@ impl Carried {
             instrument: NEUTRAL,
             direction: Direction::AsWritten,
             settled: true,
-            repeated: false,
         })
     }
 
@@ -71,7 +88,6 @@ impl Carried {
                 _ => Direction::AsWritten,
             },
             settled: true,
-            repeated: false,
         }
     }
 
@@ -84,7 +100,6 @@ impl Carried {
             instrument: effect.instrument_modifier,
             direction: held.map_or(Direction::AsWritten, |held| held.direction),
             settled: false,
-            repeated: false,
         }
     }
 
@@ -102,13 +117,6 @@ impl Carried {
         self.settled
     }
 
-    /// Whether an earlier slot holds the same spell, as after a server wrote
-    /// it into a second one (Titanium buff action 3).
-    #[must_use]
-    pub const fn repeated(&self) -> bool {
-        self.repeated
-    }
-
     /// Whether no instrument changed its strength.
     #[must_use]
     pub const fn plain(&self) -> bool {
@@ -123,13 +131,15 @@ impl Carried {
     }
 
     /// What one of its effects adds, None where that can't be worked out.
-    /// `formula` is the effect's, and `at_level` evaluates it at a level.
+    /// `effect` and `formula` are the effect's, and `at_level` evaluates it at
+    /// a level.
     ///
     /// Formulas 60 and 70 are unread. Without a caster level only a fixed
     /// amount is known.
     pub fn amount(
         &self,
         dialect: GameDialect,
+        effect: u32,
         formula: u32,
         at_level: impl FnOnce(u16) -> Option<i64>,
     ) -> Option<i64> {
@@ -139,6 +149,7 @@ impl Carried {
         let amount = scale_instrument_effect(dialect, at_level(self.level)?, self.instrument)?;
         match self.direction {
             Direction::AsWritten => Some(amount),
+            Direction::Reversed if keeps_strongest(effect) => Some(amount),
             Direction::Reversed => amount.checked_neg(),
             Direction::Unknown => None,
         }
@@ -159,13 +170,11 @@ pub struct Landed {
 }
 
 impl BuffTracker {
-    /// The buffs in the server's slots; None before any snapshot.
+    /// The buffs in the server's slots; None before any snapshot. A spell held
+    /// in two slots counts in both, as in the program's cache (0x41002f), which
+    /// never compares spells.
     pub fn carried(&self) -> Option<impl Iterator<Item = Carried> + '_> {
-        let mut seen = BTreeSet::new();
-        Some(self.slots()?.values().map(move |buff| Carried {
-            repeated: !seen.insert(buff.spell_id),
-            ..Carried::record(buff)
-        }))
+        Some(self.slots()?.values().map(Carried::record))
     }
 
     /// The landed effects the server has given no slot.
@@ -203,9 +212,11 @@ mod tests {
         }
     }
 
+    const STRENGTH: u32 = 4;
+
     /// Ten and a point a level, or a fixed ten.
     fn amount(carried: Carried, dialect: GameDialect, formula: u32) -> Option<i64> {
-        carried.amount(dialect, formula, |level| {
+        carried.amount(dialect, STRENGTH, formula, |level| {
             Some(match formula {
                 100 => 10,
                 _ => 10 + i64::from(level),
@@ -225,6 +236,18 @@ mod tests {
         let song = Carried::record(&buff(4, 20, 21));
         assert_eq!(amount(song, Titanium, 102), Some(-63));
         assert!(!song.plain());
+    }
+
+    #[test]
+    fn a_reversed_record_leaves_an_effect_kept_by_strength_as_it_is() {
+        let carried = Carried::record(&buff(4, 20, 10));
+        let amount = |effect| carried.amount(GameDialect::Titanium, effect, 100, |_| Some(10));
+        for summed in [4, 7, 14, 40, 46, 99, 159, 234, 246, 262] {
+            assert_eq!(amount(summed), Some(-10), "{summed}");
+        }
+        for strongest in [3, 11, 98, 114, 119, 168, 195] {
+            assert_eq!(amount(strongest), Some(10), "{strongest}");
+        }
     }
 
     #[test]

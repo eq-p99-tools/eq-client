@@ -1941,10 +1941,11 @@ fn rate(report: &Reported) -> i16 {
     }
 }
 
-/// A buff of record type 4 counts the other way in the programs' cache: a
-/// drain's caster holds the drained strength as their own.
+/// A record of type 4 takes a summed effect away in the program's cache: a
+/// drain's caster holds the drained strength as their own. Speed keeps the
+/// strongest value as the spell writes it.
 #[test]
-fn a_record_of_type_four_turns_strength_and_speed_round() {
+fn a_record_of_type_four_turns_strength_round_and_leaves_speed() {
     let reversed = |slot, spell| {
         let WorldEvent::Buff(mut update) = buff(slot, spell) else {
             unreachable!()
@@ -1964,9 +1965,9 @@ fn a_record_of_type_four_turns_strength_and_speed_round() {
     assert_eq!(weakened.capacity, before.capacity - 25);
     // Spell 1 raises speed by 30, spell 2 lowers it by 40.
     testing::news(&mut state, [fade(0, 4), reversed(0, 1)]);
-    assert_eq!(calculate(state.world(), effects).unwrap().rate, -30);
+    assert_eq!(calculate(state.world(), effects).unwrap().rate, 30);
     testing::news(&mut state, [fade(0, 1), reversed(0, 2)]);
-    assert_eq!(calculate(state.world(), effects).unwrap().rate, 40);
+    assert_eq!(calculate(state.world(), effects).unwrap().rate, -40);
     // A root holds whatever its record's type.
     testing::news(&mut state, [reversed(1, 3)]);
     assert_eq!(calculate(state.world(), effects).unwrap().rate, -1000);
@@ -2440,26 +2441,21 @@ fn scribed_scroll_consumption_reports_known_load_without_hiding_an_unresolved_ba
 }
 
 #[test]
-fn a_buff_held_twice_leaves_the_second_strength_out_and_the_report_inexact() {
+fn a_buff_held_twice_gives_its_strength_twice() {
     let mut state = online();
     ready(&mut state);
     // Spell 4 adds strength; the server writes it into a second slot
-    // (Titanium action 3), so the program holds it twice.
+    // (Titanium action 3). The program's cache never compares spells, so both
+    // copies count.
     testing::news(&mut state, [buff(0, 4)]);
-    let once = calculate(state.world(), effects).unwrap();
+    assert_eq!(calculate(state.world(), effects).unwrap().capacity, 115);
     let WorldEvent::Buff(mut twice) = buff(5, 4) else {
         unreachable!()
     };
     twice.applies = eq_client_core::buffs::Applies::BySlot;
     twice.record_type = 2;
     testing::news(&mut state, [WorldEvent::Buff(twice)]);
-    assert_eq!(calculate(state.world(), effects), Err(Missing::Effects));
-    // Bounded from the first slot's strength alone, never a higher exact
-    // figure.
-    assert_eq!(
-        super::calculate(state.world(), effects).unwrap().inputs,
-        once
-    );
+    assert_eq!(calculate(state.world(), effects).unwrap().capacity, 140);
 }
 
 /// Ignore Roots leaves a root out of the movement inputs where the session

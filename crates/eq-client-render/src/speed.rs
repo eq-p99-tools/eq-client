@@ -78,11 +78,11 @@ impl Modifiers {
 /// an effect the client cannot evaluate never hides a root or a snare after
 /// it. A term it cannot evaluate adds nothing here and marks the projection
 /// inexact, as does an effect id it does not know; the caller decides what an
-/// inexact projection proves. The strength or stamina of a landing, which may
-/// replace one already counted, and of a spell's second slot, whose sum is
-/// unread, are left out the same way; speed takes the strongest gain and snare,
-/// which neither can raise wrongly. A root holds whichever way its record
-/// counts.
+/// inexact projection proves. The strength or stamina of a landing may replace
+/// one already counted, so it is left out the same way; speed takes the
+/// strongest gain and snare, which a landing cannot raise wrongly. A root holds
+/// whatever its record's type: what the program does with one a type 4 record
+/// takes away is unread.
 fn project(effects: &[Effect], carried: &Carried, dialect: GameDialect) -> Projection {
     let mut modifiers = Modifiers::default();
     let mut exact = true;
@@ -90,7 +90,7 @@ fn project(effects: &[Effect], carried: &Carried, dialect: GameDialect) -> Proje
         match effect.id {
             ROOT => modifiers.rooted = true,
             3 | 4 | 7 | 159 => {
-                let Some(value) = carried.amount(dialect, effect.formula, |level| {
+                let Some(value) = carried.amount(dialect, effect.id, effect.formula, |level| {
                     effect.base_magnitude(level)
                 }) else {
                     exact = false;
@@ -102,7 +102,7 @@ fn project(effects: &[Effect], carried: &Carried, dialect: GameDialect) -> Proje
                         gain: value.max(0),
                         ..Modifiers::default()
                     });
-                } else if value != 0 && (!carried.settled() || carried.repeated()) {
+                } else if value != 0 && !carried.settled() {
                     exact = false;
                 } else {
                     if effect.id != 7 {

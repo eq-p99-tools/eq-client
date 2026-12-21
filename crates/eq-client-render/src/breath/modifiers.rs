@@ -87,7 +87,7 @@ fn project(
         }
         // Only how a record counts can turn an amount round: a spell that
         // takes breathing away by itself is unread.
-        let value = carried.amount(dialect, effect.formula, |level| {
+        let value = carried.amount(dialect, effect.id, effect.formula, |level| {
             effect
                 .base_magnitude(level)
                 .filter(|value| effect.id != WATER_BREATHING || *value >= 0)

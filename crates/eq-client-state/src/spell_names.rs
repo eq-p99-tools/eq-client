@@ -418,7 +418,7 @@ impl eq_client_core::resources::ResourceSpells for SpellNames {
         let projection = self
             .mechanics(carried.spell())?
             .resource_projection(|effect| {
-                carried.amount(dialect, effect.formula, |level| {
+                carried.amount(dialect, effect.id, effect.formula, |level| {
                     effect.base_magnitude(level)
                 })
             });

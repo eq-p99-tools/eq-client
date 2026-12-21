@@ -101,9 +101,11 @@ with the action and slot records. [Application and action](https://github.com/EQ
 
 What one effect adds is worked out in one place, `eq_client_core::buffs::Carried`,
 for movement, breath and resists, the shown Stamina, the poison wait and the mana
-estimate. A buff record of type 4 counts the other way, as the native cache at
-0x41002f has it: a drain's caster gains the strength it took. An actual root
-holds whatever its record's type. Without a caster level only a fixed amount
+estimate. A buff record of type 4 takes a summed effect away, as the native cache
+at 0x41002f has it (0x410551): a drain's caster gains the strength it took.
+Effects kept by their strongest value, run speed among them, don't turn round
+(0x410619). A spell held in two slots counts in both. An actual root holds
+whatever its record's type. Without a caster level only a fixed amount
 (formulas 0 and 100) is known. Each total still decides what an unproven term
 means for it.
 

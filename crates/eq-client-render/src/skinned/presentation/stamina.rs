@@ -27,7 +27,7 @@ impl Bonuses {
             if !matches!((effect.id, effect.limit), (7 | 159, _) | (262, -1 | 1)) {
                 continue;
             }
-            match carried.amount(dialect, effect.formula, |level| {
+            match carried.amount(dialect, effect.id, effect.formula, |level| {
                 effect.base_magnitude(level)
             }) {
                 // An unresolved landing may replace a counted contributor.

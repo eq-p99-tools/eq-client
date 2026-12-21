@@ -36,7 +36,7 @@ fn share(
         .iter()
         .filter(|effect| effect.id == POISON_APPLY_TIME)
     {
-        let amount = carried.amount(dialect, effect.formula, |level| {
+        let amount = carried.amount(dialect, effect.id, effect.formula, |level| {
             effect.base_magnitude(level)
         })?;
         if amount != 0 && !carried.plain() {
