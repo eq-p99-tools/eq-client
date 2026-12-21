@@ -1244,6 +1244,66 @@ mod tests {
     }
 
     #[test]
+    fn parting_many_volumes_changes_no_answer() {
+        use crate::regions::{Liquid, ZoneLine};
+        // Turned, overlapping volumes of four kinds, listed in one zone and
+        // each alone, there as lava so that it always shows its shape.
+        let volumes: Vec<_> = (0..120_u8)
+            .map(|at| {
+                let [x, y, z] = [at % 12, at / 12, at % 5].map(f32::from);
+                let tag = ["ALV_pool", "AWT_pool", "unknown", "ATP_07_exit"][usize::from(at % 4)];
+                let turn = f32::from(at) * 11.;
+                (tag, [x * 30., y * 25., z, turn, 0., 0., 19., -17., 6.])
+            })
+            .collect();
+        let regions = region_zone(1, &volumes).unwrap().regions;
+        let shapes: Vec<_> = volumes
+            .iter()
+            .map(|(tag, data)| {
+                (
+                    tag,
+                    region_zone(1, &[("ALV_shape", *data)]).unwrap().regions,
+                )
+            })
+            .collect();
+        let mut held = [0; 5];
+        for step in 0..4000_u32 {
+            let share =
+                |by: u32, over: u16| f32::from(u16::try_from(step * by % u32::from(over)).unwrap());
+            let point = render([
+                share(37, 380) - 20.,
+                share(53, 280) - 20.,
+                share(7, 24) - 10.,
+            ]);
+            let first = shapes
+                .iter()
+                .find(|(_, shape)| shape.liquid_at(point).is_some())
+                .map(|(tag, _)| **tag);
+            let (count, expected) = match first {
+                None => (0, (None, None)),
+                Some("ALV_pool") => (1, (Some(Liquid::Lava), None)),
+                Some("AWT_pool") => (2, (Some(Liquid::Water), None)),
+                Some("unknown") => (3, (None, None)),
+                Some(_) => (4, (None, Some(ZoneLine::Reference(70)))),
+            };
+            held[count] += 1;
+            let found = (regions.liquid_at(point), regions.zone_line_at(point));
+            assert_eq!(found, expected, "{point:?}");
+        }
+        assert!(held.iter().all(|&count| count > 100), "{held:?}");
+    }
+
+    #[test]
+    fn a_zone_of_too_many_volumes_is_refused() {
+        let at = |x: f32| ("ALV_pool", [x, 0., 0., 0., 0., 0., 2., 2., 2.]);
+        let apart: Vec<_> = (0..1025_u16).map(|x| at(f32::from(x) * 9.)).collect();
+        assert!(region_zone(1, &apart[..1024]).is_ok());
+        assert!(region_zone(1, &apart).is_err());
+        assert!(region_zone(1, &[at(0.); 128]).is_ok());
+        assert!(region_zone(1, &[at(0.); 129]).is_err());
+    }
+
+    #[test]
     fn floor_points_reach_the_last_of_many_volumes_under_one_floor() {
         use crate::regions::ZoneLine;
         // One large floor lies in every pool, cut by each before the exit.

@@ -46,11 +46,12 @@ pub(super) fn from_descriptor(
             let rotation = native_rotation([data[3], data[4], data[5]])
                 .ok_or_else(|| super::unreadable(name, &"unrepresentable EQGZ1 region angles"))?;
             let columns = rotation.map(|axis| Vec3::from_array(super::render(axis.to_array())));
+            let centre = Vec3::from_array(super::render(position.to_array()));
             let matrix = Mat4::from_cols(
                 (columns[0] * scale.x).extend(0.0),
                 (columns[1] * scale.y).extend(0.0),
                 (columns[2] * scale.z).extend(0.0),
-                Vec3::from_array(super::render(position.to_array())).extend(1.0),
+                centre.extend(1.0),
             );
             let inverse = matrix.inverse();
             if !inverse.is_finite() {
@@ -64,14 +65,20 @@ pub(super) fn from_descriptor(
                 let side = if index % 2 == 0 { 1.0 } else { -1.0 };
                 [row.x * side, row.y * side, row.z * side, 1.0 + row.w * side]
             });
+            // The volume is the unit cube's image: each axis reaches as far as
+            // the columns' parts along it add up to.
+            let reach = columns[0].abs() * scale.x.abs()
+                + columns[1].abs() * scale.y.abs()
+                + columns[2].abs() * scale.z.abs();
             Ok(BoundaryVolume {
                 planes,
+                bounds: [(centre - reach).to_array(), (centre + reach).to_array()],
                 kind,
                 route,
             })
         })
         .collect::<Result<Vec<_>, LoadError>>()?;
-    ZoneRegions::from_boundary_volumes(volumes)
+    ZoneRegions::from_boundary_volumes(&volumes)
 }
 
 /// What a volume's tag gives it. A tag the original's callback does not know

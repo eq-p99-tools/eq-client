@@ -45,8 +45,10 @@ Its region volumes take their meaning from their tags by the same rules as a
 classic zone's regions, since the original reads both through one callback:
 `AWT`, `ALV` and `AVW` volumes are water, lava and Velious water, and `ATP`
 volumes are zone lines, numbered by the digits after the prefix or zero without
-any. A volume with a tag that callback does not know is dry. Where volumes
-overlap, the one listed first decides.
+any. A zone line whose number no reference can hold, or whose tag is damaged
+right after the prefix, refuses the zone rather than losing an exit; a volume
+with any other unknown tag is dry. Where volumes overlap, the one listed first
+decides. More than 1,024 volumes, or 128 in one place, are refused.
 
 The actor catalog includes supported model definitions from the selected
 archive even when the descriptor does not place them. Catalog membership does
