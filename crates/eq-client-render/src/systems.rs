@@ -731,16 +731,7 @@ pub(super) fn install_overlays(app: &mut App) {
             .after(profile_files::follow)
             .before(Stage::Scene),
     );
-    // After everything that turns it: the wheel, a scrollbar's press and a
-    // script's notch.
-    app.add_systems(
-        Update,
-        windows::pointer::scroll
-            .after(windows::pointer::wheel)
-            .after(skinned::scrollbar::scroll)
-            .after(crate::script::pointer::turn)
-            .in_set(Stage::Typing),
-    );
+    windows::pointer::register(app);
     app.add_systems(
         Update,
         crate::dialogs::note::focus

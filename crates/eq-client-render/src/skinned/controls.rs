@@ -1445,6 +1445,8 @@ pub(super) fn listbox(
         if let Some(listing) = listing {
             let columns = list.columns.iter().map(|column| column.width).collect();
             filled_by(&mut rows, listing, columns);
+            // Whatever fills it, a list the client fills scrolls.
+            rows.insert(crate::windows::pointer::TakesWheel);
         }
         if let Some(look) = bar {
             list_scrollbar(
@@ -1474,44 +1476,35 @@ fn list_scrollbar(
     }
 }
 
-/// Marks a list's rows for what fills them, with each column's width, and
-/// lets the wheel scroll them.
+/// Marks a list's rows for what fills them, with each column's width.
 fn filled_by(rows: &mut EntityCommands, listing: Listing, columns: Vec<f32>) {
-    let wheel = crate::windows::pointer::TakesWheel;
     match listing {
-        Listing::Bazaar => rows.insert((crate::bazaar::Rows::new(columns), wheel)),
-        Listing::FilterCategories => {
-            rows.insert((super::option_lists::FilterRows::new(&columns), wheel))
-        }
+        Listing::Bazaar => rows.insert(crate::bazaar::Rows::new(columns)),
+        Listing::FilterCategories => rows.insert(super::option_lists::FilterRows::new(&columns)),
         Listing::ChatColors => {
             super::option_lists::chat_rows(rows, &columns);
-            rows.insert((super::option_lists::ColorRows, wheel))
+            rows.insert(super::option_lists::ColorRows)
         }
-        Listing::Keys => rows.insert((
-            ListRows {
-                listing,
-                columns,
-                filled: false,
-                filter: None,
-            },
-            wheel,
-        )),
+        Listing::Keys => rows.insert(ListRows {
+            listing,
+            columns,
+            filled: false,
+            filter: None,
+        }),
         Listing::Advancement(kind) => {
-            rows.insert((crate::purchases::aa_skin::Rows::new(kind, columns), wheel))
+            rows.insert(crate::purchases::aa_skin::Rows::new(kind, columns))
         }
-        Listing::Training => rows.insert((crate::training::SkillRows::new(columns), wheel)),
-        Listing::Tracking => rows.insert((crate::tracking::TrackRows::new(columns), wheel)),
-        Listing::SkillSelect => {
-            rows.insert((crate::abilities::picker::PickRows::new(columns), wheel))
-        }
-        Listing::InstalledSkins => rows.insert((crate::skin::browser::List, wheel)),
-        Listing::Skills => rows.insert((crate::skills::SkillsList::new(columns), wheel)),
-        Listing::Merchant => rows.insert((crate::trade::MerchantRows::new(columns), wheel)),
-        Listing::Raid(list) => rows.insert((crate::raid::RaidRows::new(list, columns), wheel)),
-        Listing::Contacts(page) => rows.insert((crate::contacts::window::Rows::new(page), wheel)),
-        Listing::Guild => rows.insert((crate::guild::roster::GuildRows::new(columns), wheel)),
-        Listing::Story => rows.insert((crate::story::StoryRows::new(columns), wheel)),
-        Listing::Files => rows.insert((crate::file_window::FileRows::default(), wheel)),
+        Listing::Training => rows.insert(crate::training::SkillRows::new(columns)),
+        Listing::Tracking => rows.insert(crate::tracking::TrackRows::new(columns)),
+        Listing::SkillSelect => rows.insert(crate::abilities::picker::PickRows::new(columns)),
+        Listing::InstalledSkins => rows.insert(crate::skin::browser::List),
+        Listing::Skills => rows.insert(crate::skills::SkillsList::new(columns)),
+        Listing::Merchant => rows.insert(crate::trade::MerchantRows::new(columns)),
+        Listing::Raid(list) => rows.insert(crate::raid::RaidRows::new(list, columns)),
+        Listing::Contacts(page) => rows.insert(crate::contacts::window::Rows::new(page)),
+        Listing::Guild => rows.insert(crate::guild::roster::GuildRows::new(columns)),
+        Listing::Story => rows.insert(crate::story::StoryRows::new(columns)),
+        Listing::Files => rows.insert(crate::file_window::FileRows::default()),
     };
 }
 

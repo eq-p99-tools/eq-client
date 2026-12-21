@@ -543,77 +543,89 @@ fn the_filters_names_choose_their_groups_and_all_chooses_none() {
     }
 }
 
-/// The kind of list after this one, so a walk from the first reaches every
-/// kind and a new one does not compile until it is walked too.
-const fn next_listing(listing: Listing) -> Option<Listing> {
-    use crate::contacts::window::Page;
-    use crate::raid::RaidList;
-    Some(match listing {
-        Listing::Bazaar => Listing::FilterCategories,
-        Listing::FilterCategories => Listing::ChatColors,
-        Listing::ChatColors => Listing::InstalledSkins,
-        Listing::InstalledSkins => Listing::Keys,
-        Listing::Keys => Listing::Training,
-        Listing::Training => Listing::Advancement(1),
-        Listing::Advancement(_) => Listing::Tracking,
-        Listing::Tracking => Listing::SkillSelect,
-        Listing::SkillSelect => Listing::Skills,
-        Listing::Skills => Listing::Merchant,
-        Listing::Merchant => Listing::Raid(RaidList::Grouped),
-        Listing::Raid(_) => Listing::Guild,
-        Listing::Guild => Listing::Contacts(Page::Friends),
-        Listing::Contacts(_) => Listing::Story,
-        Listing::Story => Listing::Files,
-        Listing::Files => return None,
-    })
-}
+/// Every list the client fills, by the window and the name the skin gives it.
+const LISTS: [(WindowId, &str); 23] = [
+    (WindowId::BazaarSearch, "BZR_ItemList"),
+    (WindowId::Options, "OFP_FilterList"),
+    (WindowId::Options, "OCP_ColorChooseList"),
+    (WindowId::Options, KEY_LIST),
+    (WindowId::LoadSkin, "SkinList"),
+    (WindowId::Training, "SkillList"),
+    (WindowId::AlternateAdvancement, "List1"),
+    (WindowId::AlternateAdvancement, "List11"),
+    (WindowId::Tracking, "TRW_TrackingList"),
+    (WindowId::SkillSelect, "SKSW_SkillSelectorList"),
+    (WindowId::Skills, "SkillList"),
+    (WindowId::Merchant, "ItemList"),
+    (WindowId::Raid, "RAID_PlayerList"),
+    (WindowId::Raid, "RAID_NoteList"),
+    (WindowId::Raid, "RAID_NotInGroupPlayerList"),
+    (WindowId::RaidOptions, "RAIDOPTIONS_LooterList"),
+    (WindowId::Guild, "MemberList"),
+    (WindowId::Friends, "FriendsList"),
+    (WindowId::Friends, "IgnoreList"),
+    (WindowId::Story, "StoryList"),
+    (WindowId::FileSelection, "FileList"),
+    (WindowId::Options, "FilterList"),
+    (WindowId::Options, "ColorChooseList"),
+];
 
 #[test]
-fn the_wheel_scrolls_every_kind_of_list() {
-    let mut app = App::new();
-    app.init_resource::<crate::windows::pointer::Wheel>()
-        .add_systems(Update, crate::windows::pointer::scroll);
-    let listings = std::iter::successors(Some(Listing::Bazaar), |listing| next_listing(*listing));
-    let mut stuck = Vec::new();
-    for listing in listings {
-        // 100 pixels of a list's 300 show.
-        let list = app
+fn the_wheel_scrolls_every_list_the_client_fills() {
+    use crate::windows::pointer::{TakesWheel, Wheel, scroll};
+    use bevy::ecs::system::RunSystemOnce;
+    for (owner, id) in LISTS {
+        assert!(owner.skin().list(id, owner).is_some(), "{owner:?} {id}");
+        let mut app = crate::testing::app();
+        app.init_resource::<Wheel>().add_systems(Update, scroll);
+        app.world_mut()
+            .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
+                let area = Area {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 100.0,
+                };
+                let list = Listbox {
+                    id: Some(id.into()),
+                    area: None,
+                    anchors: None,
+                    template: None,
+                    columns: vec![eq_client_assets::sidl::Column {
+                        heading: "Name".into(),
+                        width: 100.0,
+                        header: None,
+                    }],
+                    font: None,
+                    scrollbar: None,
+                    header: None,
+                };
+                commands.spawn(Node::default()).with_children(|window| {
+                    listbox(window, &mut art, &list, &area, owner);
+                });
+            })
+            .unwrap();
+        // The rows as the skin's list draws them, 100 of their 300 pixels showing.
+        let mut lists = app
             .world_mut()
-            .spawn((
-                Node {
-                    overflow: Overflow::scroll_y(),
-                    ..default()
-                },
-                ComputedNode {
-                    size: Vec2::splat(100.0),
-                    content_size: Vec2::new(100.0, 300.0),
-                    inverse_scale_factor: 1.0,
-                    ..default()
-                },
-            ))
-            .id();
-        filled_by(
-            &mut app.world_mut().commands().entity(list),
-            listing,
-            vec![100.0],
-        );
-        app.world_mut().flush();
-        assert!(
-            app.world()
-                .get::<crate::windows::pointer::TakesWheel>(list)
-                .is_some()
-        );
-        *app.world_mut()
-            .resource_mut::<crate::windows::pointer::Wheel>() = crate::windows::pointer::Wheel {
+            .query_filtered::<Entity, (With<TakesWheel>, With<ScrollPosition>)>();
+        let rows = lists.single(app.world()).expect("one list takes the wheel");
+        app.world_mut().entity_mut(rows).insert(ComputedNode {
+            size: Vec2::splat(100.0),
+            content_size: Vec2::new(100.0, 300.0),
+            inverse_scale_factor: 1.0,
+            ..default()
+        });
+        *app.world_mut().resource_mut::<Wheel>() = Wheel {
             pixels: -72.0,
             lines: -3.0,
-            surface: Some(list),
+            surface: Some(rows),
         };
         app.update();
-        let scrolled = app.world().get::<ScrollPosition>(list).unwrap().y;
-        if (scrolled - 72.0).abs() > f32::EPSILON {
-            stuck.push(listing);
-        }
+        assert_eq!(
+            app.world().get::<ScrollPosition>(rows).unwrap().y,
+            72.0,
+            "{owner:?} {id}"
+        );
     }
-    assert_eq!(stuck, [], "lists the wheel does not scroll");
 }

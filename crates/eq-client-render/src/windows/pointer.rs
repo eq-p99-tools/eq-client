@@ -38,13 +38,14 @@ type WheelSurfaces<'w, 's> = Query<
         &'static ComputedNode,
         &'static ComputedStackIndex,
         Option<&'static InheritedVisibility>,
-        Has<crate::chat::Panel>,
     ),
     With<TakesWheel>,
 >;
 
 /// Reads the wheel once and gives it to the topmost surface under the pointer
-/// that takes it, so one turn scrolls one thing.
+/// that takes it, so one turn scrolls one thing. One that another window
+/// covers there is not under the pointer: the turn does nothing on a window
+/// with nothing to scroll.
 pub(crate) fn wheel(
     mut events: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -76,15 +77,30 @@ pub(crate) fn wheel(
             let top = (pixels != 0.0).then(|| pointer.top_at(cursor)).flatten();
             surfaces
                 .iter()
-                .filter(|(entity, transform, node, _, visibility, chat)| {
+                .filter(|(entity, transform, node, stack, visibility)| {
                     visibility.is_none_or(|visibility| visibility.get())
                         && super::contains(cursor, transform, node)
-                        && (!chat || top.is_none_or(|top| pointer.descends_from(top, *entity)))
+                        && !top.is_some_and(|top| pointer.buries(top, *entity, stack))
                 })
                 .max_by_key(|(_, _, _, stack, ..)| stack.0)
                 .map(|(entity, ..)| entity)
         }),
     };
+}
+
+/// Scrolls after everything that turns the wheel or takes the turn away: the
+/// wheel itself, a scrollbar's press, a script's notch and a script's look,
+/// which keeps the wheel from the windows while it lasts.
+pub(crate) fn register(app: &mut App) {
+    app.add_systems(
+        Update,
+        scroll
+            .after(wheel)
+            .after(crate::skinned::scrollbar::scroll)
+            .after(crate::script::pointer::turn)
+            .after(crate::script::world_input)
+            .in_set(crate::Stage::Typing),
+    );
 }
 
 /// Scrolls the surface the wheel turns, for every surface whose content
@@ -168,6 +184,26 @@ impl PointerUi<'_, '_> {
             entity = parent.parent();
         }
         true
+    }
+
+    /// Whether `top`, the hit surface, belongs to another window than
+    /// `below` and is drawn over it.
+    fn buries(&self, top: Entity, below: Entity, stack: &ComputedStackIndex) -> bool {
+        let over = self
+            .geometry
+            .surfaces
+            .get(top)
+            .is_ok_and(|(.., top)| top.is_some_and(|top| top.0 > stack.0));
+        over && self.window_of(top) != self.window_of(below)
+    }
+
+    /// The window a node is drawn in: the root of its tree.
+    fn window_of(&self, entity: Entity) -> Entity {
+        self.geometry
+            .parents
+            .iter_ancestors(entity)
+            .last()
+            .unwrap_or(entity)
     }
 
     /// The frontmost control or blocking panel at an event's original position.
@@ -276,6 +312,56 @@ mod tests {
         app.world_mut().despawn(child);
         app.world_mut().despawn(front);
         assert_eq!(turn(&mut app), Some(back));
+    }
+
+    #[test]
+    fn a_window_over_a_list_keeps_the_wheel_from_it() {
+        let mut app = App::new();
+        app.init_resource::<Wheel>()
+            .add_message::<MouseWheel>()
+            .add_systems(Update, wheel);
+        let mut window = Window::default();
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::splat(50.0)));
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let shown = |stack| {
+            (
+                ComputedNode {
+                    size: Vec2::splat(100.0),
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(Vec2::splat(50.0)),
+                ComputedStackIndex(stack),
+                InheritedVisibility::VISIBLE,
+            )
+        };
+        let world = app.world_mut();
+        let panel = world.spawn((super::super::Frame::default(), shown(1))).id();
+        // A press on the list's box stays there, and its rows lie inside it.
+        let frame = world
+            .spawn((super::super::KeepsPress, shown(2), ChildOf(panel)))
+            .id();
+        let list = world.spawn((TakesWheel, shown(3), ChildOf(frame))).id();
+        let row = world.spawn((Button, shown(4), ChildOf(list))).id();
+        let beneath = world.spawn((super::super::Frame::default(), shown(0))).id();
+        let turn = |app: &mut App| {
+            app.world_mut().write_message(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                phase: bevy::input::touch::TouchPhase::Moved,
+                x: 0.0,
+                y: 1.0,
+                window,
+            });
+            app.update();
+            app.world().resource::<Wheel>().surface
+        };
+        assert_eq!(turn(&mut app), Some(list), "over a row");
+        app.world_mut().despawn(row);
+        assert_eq!(turn(&mut app), Some(list), "between the rows");
+        // The other window comes to the front, with nothing in it to scroll.
+        app.world_mut()
+            .entity_mut(beneath)
+            .insert(ComputedStackIndex(5));
+        assert_eq!(turn(&mut app), None, "under another window");
     }
 
     #[test]
