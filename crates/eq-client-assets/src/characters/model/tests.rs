@@ -731,6 +731,14 @@ fn changing_the_live_character_pack_starts_with_installed_pixels_and_a_fresh_out
         );
     };
     check(&old, 4, 5);
+    let path = root.0.join("graphics/packs/low/global_chr.s3d");
+    std::fs::rename(&path, path.with_file_name("previous.s3d")).unwrap();
+    root.put(
+        "low/global_chr.s3d",
+        &archive(&[("face.bmp", png(9)), ("coat.bmp", png(10))]),
+    );
+    check(&old.reloaded_graphics(&selection(&["low"])).unwrap(), 9, 10);
+    check(&old, 4, 5);
     let high = old.reloaded_graphics(&selection(&["high"])).unwrap();
     check(&high, 1, 6);
     let plain = old.reloaded_graphics(&selection(&[])).unwrap();
