@@ -37,6 +37,7 @@ mod follow;
 mod levitation;
 mod lift;
 mod melee_gate;
+mod rest;
 mod underworld;
 
 /// The session the bench admits the player in.

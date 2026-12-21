@@ -55,10 +55,10 @@ pub(crate) fn land(
     before: &Before,
     led: &Led,
     swum: &mut Swum,
-    moving: Moving,
     launched: &mut Launched,
 ) -> Option<Landed> {
     let InputWrites { controls, .. } = writes;
+    let moving = launched.moving;
     // A combined input keeps one body heading and both signed component
     // budgets. Run the usual sweep on a copy before selecting that sample.
     // A slide that spends one component on the other or a ledge that needs

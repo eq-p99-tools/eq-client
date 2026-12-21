@@ -2571,13 +2571,27 @@ const A_FALLING_BODY: AirborneFacts = AirborneFacts {
     sinking: false,
 };
 
+/// [`AirborneController::at_rest`] for a dry body on this world.
+fn rests(world: &CollisionWorld, feet: Vec3) -> impl Fn(&AirborneController) -> bool {
+    move |body| {
+        body.at_rest(
+            world,
+            feet,
+            crate::movement::PROVISIONAL_PHYSICS,
+            6.0,
+            false,
+        )
+    }
+}
+
 #[test]
-fn feet_a_little_over_a_floor_at_rest_are_not_on_it() {
+fn feet_a_little_over_a_floor_are_not_at_rest() {
     let world = floor(0.0);
-    assert!(!unsupported(&world, Vec3::ZERO));
+    let still = AirborneController::default();
+    assert!(rests(&world, Vec3::ZERO)(&still));
     // Inside the program's on-ground test, which does not stop its gravity.
-    assert!(unsupported(&world, Vec3::new(0.0, 0.25, 0.0)));
-    assert!(unsupported(&world, Vec3::new(0.0, 1.9, 0.0)));
+    assert!(!rests(&world, Vec3::new(0.0, 0.25, 0.0))(&still));
+    assert!(!rests(&world, Vec3::new(0.0, 1.9, 0.0))(&still));
 }
 
 #[test]
@@ -2588,12 +2602,15 @@ fn a_body_at_rest_is_in_the_air_only_where_nothing_holds_it() {
     assert!(!airborne(
         A_FALLING_BODY,
         Some(&resting),
-        &world,
-        Vec3::ZERO
+        rests(&world, Vec3::ZERO)
     ));
-    assert!(airborne(A_FALLING_BODY, Some(&resting), &world, high));
+    assert!(airborne(
+        A_FALLING_BODY,
+        Some(&resting),
+        rests(&world, high)
+    ));
     // A body that does not fall here is never in the air.
-    assert!(!airborne(A_FALLING_BODY, None, &world, high));
+    assert!(!airborne(A_FALLING_BODY, None, rests(&world, high)));
 }
 
 #[test]
@@ -2603,8 +2620,7 @@ fn a_moving_body_or_a_sinking_lift_is_in_the_air_over_any_floor() {
     assert!(airborne(
         A_FALLING_BODY,
         Some(&rising(&world)),
-        &world,
-        Vec3::ZERO
+        rests(&world, Vec3::ZERO)
     ));
     assert!(airborne(
         AirborneFacts {
@@ -2612,8 +2628,7 @@ fn a_moving_body_or_a_sinking_lift_is_in_the_air_over_any_floor() {
             ..A_FALLING_BODY
         },
         Some(&resting),
-        &world,
-        Vec3::ZERO
+        rests(&world, Vec3::ZERO)
     ));
 }
 
@@ -2625,7 +2640,7 @@ fn a_body_at_rest_a_little_over_a_floor_steps_until_it_stands_on_it() {
         AirborneController::default(),
         AirborneController::placed(1.0),
     ] {
-        assert!(airborne(A_FALLING_BODY, Some(&body), &world, near));
+        assert!(airborne(A_FALLING_BODY, Some(&body), rests(&world, near)));
         let mut feet = near;
         // Frames shorter than a step: the first applies no gravity.
         for _ in 0..24 {
@@ -2642,7 +2657,7 @@ fn a_body_at_rest_a_little_over_a_floor_steps_until_it_stands_on_it() {
             );
         }
         assert!(feet.y.abs() < 1e-3, "feet {feet}");
-        assert!(!airborne(A_FALLING_BODY, Some(&body), &world, feet));
+        assert!(!airborne(A_FALLING_BODY, Some(&body), rests(&world, feet)));
     }
 }
 
@@ -2668,7 +2683,10 @@ fn a_held_flying_or_swimming_body_is_not_in_the_air() {
             ..A_FALLING_BODY
         },
     ] {
-        assert!(!airborne(facts, Some(&body), &world, high), "{facts:?}");
+        assert!(
+            !airborne(facts, Some(&body), rests(&world, high)),
+            "{facts:?}"
+        );
     }
 }
 

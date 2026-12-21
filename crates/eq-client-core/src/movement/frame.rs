@@ -1786,18 +1786,6 @@ pub const fn combines_diagonal(facts: DiagonalFacts) -> bool {
         && facts.supported
 }
 
-/// Whether feet at rest are off their floor, however little, so the frame
-/// runs and brings them down. The program's step applies gravity on every
-/// dry tick at rest and stands the feet on the floor only by its clamp; its
-/// on-ground test, up to 0.501 over a floor, chooses the coefficients and
-/// holds nothing up (eqgame.exe 0x4c0391, 0x48a2f4, 0x48b6c5). A rider who
-/// steps onto a deck a little lower than the dock comes down onto it this
-/// way. That the Mac-era program (0x50ba07) does the same is inferred.
-#[must_use]
-pub fn unsupported(world: &CollisionWorld, feet: Vec3) -> bool {
-    world.support(feet).is_none()
-}
-
 /// What [`airborne`] decides from, apart from the body and the world.
 #[allow(
     clippy::struct_excessive_bools,
@@ -1816,25 +1804,23 @@ pub struct AirborneFacts {
 }
 
 /// Whether the body is in the air this frame, so that the frame runs with
-/// no key held: a jump or fall keeps going after the keys are released, and
-/// a player who may fall starts to where no ground is under them, as the
-/// server can leave them after a move it makes. A body that does not fall
-/// here (no controller) is never in the air. The world is asked only for a
-/// body at rest on a lift that holds: one already rising or falling, on a
-/// lift that sinks, or just placed by the server is in the air whatever is
-/// under it.
+/// no key held: a jump or fall keeps going after the keys are released, a
+/// lift that sinks leaves the rider to fall, and a still body whose own next
+/// step would move it takes that step, as one the server left over a floor
+/// or one that stepped onto a deck a little lower than the dock does. `rests`
+/// is that step's answer ([`AirborneController::at_rest`]), asked only of a
+/// body nothing else already moves. A body that does not fall here (no
+/// controller) is never in the air.
 #[must_use]
 pub fn airborne(
     facts: AirborneFacts,
     body: Option<&AirborneController>,
-    world: &CollisionWorld,
-    feet: Vec3,
+    rests: impl FnOnce(&AirborneController) -> bool,
 ) -> bool {
     !facts.placement_blocked
         && !facts.flying
         && !facts.swimming
-        && body
-            .is_some_and(|body| body.velocity() != 0.0 || facts.sinking || unsupported(world, feet))
+        && body.is_some_and(|body| facts.sinking || !rests(body))
 }
 
 /// What [`launches`] decides from, apart from the body and the world.

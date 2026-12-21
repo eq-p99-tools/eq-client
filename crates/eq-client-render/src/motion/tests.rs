@@ -155,6 +155,20 @@ fn a_still_rider_stands_on_a_risen_lift_only_inside_its_reach() {
     assert!((raised.y - 0.5).abs() < 0.001, "{raised:?}");
 }
 
+/// Whether a still Titanium body stays where it is with no key held.
+fn rests(
+    body: &eq_client_core::movement::AirborneController,
+    world: &eq_client_core::movement::CollisionWorld,
+    feet: Vec3,
+) -> bool {
+    let physics = climbing(
+        physics(InstalledClient::Titanium, None),
+        InstalledClient::Titanium,
+        &HUMAN,
+    );
+    body.at_rest(world, feet, physics, HUMAN.height, false)
+}
+
 #[test]
 fn a_rider_is_carried_up_through_an_overhead_surface_and_sinks_with_the_lift() {
     use eq_client_core::doors::{Door, DoorTable, DoorUpdate};
@@ -212,16 +226,17 @@ fn a_rider_is_carried_up_through_an_overhead_surface_and_sinks_with_the_lift() {
     let feet = Vec3::new(2.0, 72.0 + ride.rise, -1.0);
     world.set_door_obstacles_with(vec![(4, deck(90.0), solid)]);
     // Stood on the lift's floor at rest, with the surface in the body.
+    let still = eq_client_core::movement::AirborneController::default();
     assert!(world.clearance(feet, 6.0, 0.0).is_some_and(|c| c <= 0.0));
     assert_eq!(super::lift_support(&world, &reach.0, feet), Some(4));
-    assert!(!frame::unsupported(&world, feet));
+    assert!(rests(&still, &world, feet));
     // When it returns the rider falls with it, past nothing of the
     // zone's, onto its floor below.
     let down = start + Duration::from_secs(31);
     let sinking = super::ride(Some(&reach.0), &doors, Some((4, top)), down);
     assert!(sinking.sinking);
     world.set_door_obstacles_with(vec![(4, deck(80.0), solid)]);
-    assert!(frame::unsupported(&world, feet));
+    assert!(!rests(&still, &world, feet));
     let landing = Vec3::new(feet.x, 80.0, feet.z);
     assert_eq!(super::lift_support(&world, &reach.0, landing), Some(4));
 }
@@ -296,7 +311,7 @@ fn a_walk_up_and_down_stairs_and_across_a_slope_never_rests_in_the_air() {
                 let grounded = airborne.velocity() == 0.0 && airborne.peak().is_none();
                 grounded_steps += usize::from(grounded);
                 assert!(
-                    !grounded || !frame::unsupported(&world, feet),
+                    !grounded || rests(&airborne, &world, feet),
                     "{name} {direction} step {step}: {feet:?}"
                 );
             }
@@ -316,7 +331,7 @@ fn a_walk_up_and_down_stairs_and_across_a_slope_never_rests_in_the_air() {
                 );
             }
             assert!(
-                !frame::unsupported(&world, feet),
+                rests(&airborne, &world, feet),
                 "{name} {direction} at rest: {feet:?}"
             );
         }
