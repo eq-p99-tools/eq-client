@@ -9,7 +9,10 @@ use glam::Vec3;
 use libeq::pfs::PfsReader;
 use libeq_eqg::{mesh::MeshKind, zone};
 
-use super::{Failure, Staged, lights, mesh, placement_rotation, regions, render, unreadable};
+use super::{
+    Descriptor, Failure, Staged, actors, lights, mesh, placement_rotation, regions, render,
+    unreadable,
+};
 use crate::{
     LoadError, ObjectMaterial, TerrainMaterial, Textures, ZoneAsset, ZoneModel, ZoneObject,
     ZoneTexture,
@@ -40,16 +43,16 @@ pub(super) fn read(
     packs: &crate::GraphicsPacks,
 ) -> Result<ZoneAsset, LoadError> {
     let path = crate::archives::eqg_path(directory, name);
-    let file = File::open(&path).map_err(|source| LoadError::OpenArchive { path, source })?;
+    let file = File::open(&path).map_err(|source| LoadError::OpenArchive {
+        path: path.clone(),
+        source,
+    })?;
     let mut archive = PfsReader::open(file)?;
     let files = validate::files(&mut archive, name)?;
-    let bytes = super::descriptor(&mut archive, name)?;
-    let descriptor = zone::parse(&bytes).map_err(|error| unreadable(name, &error))?;
-    if descriptor.version != 1 || !descriptor.trailing_data.is_empty() {
-        return Err(unreadable(
-            name,
-            &"an ordinary EQG zone requires complete EQGZ1 records",
-        ));
+    let descriptor = Descriptor::read(&path, &mut archive, name)?;
+    let descriptor = descriptor.parse(name)?;
+    if !descriptor.trailing_data.is_empty() {
+        return Err(unreadable(name, &"unread EQG zone descriptor suffix"));
     }
     let mut read = Read::new(
         name,
@@ -92,7 +95,7 @@ pub(super) fn read(
             ));
         }
     }
-    for placement in &descriptor.placements {
+    for placement in actors(&descriptor) {
         let definition = placement
             .model_index
             .and_then(|index| slots.get(usize::try_from(index).ok()?))
@@ -102,7 +105,7 @@ pub(super) fn read(
             let object = ZoneObject {
                 model,
                 translation: render(placement.position),
-                rotation: placement_rotation(1, placement.rotation),
+                rotation: placement_rotation(placement.rotation),
                 scale: [placement.scale; 3],
                 light: None,
             };

@@ -1,4 +1,4 @@
-//! Explicit EQGZ1 region volumes: liquids and zone lines, by the tags the
+//! Explicit EQG region volumes: liquids and zone lines, by the tags the
 //! original's one region callback takes for classic and newer zones alike.
 
 use glam::{Mat4, Vec3};
@@ -16,12 +16,6 @@ pub(super) fn from_descriptor(
     if descriptor.regions.is_empty() {
         return Ok(ZoneRegions::default());
     }
-    if descriptor.version != 1 {
-        return Err(super::unreadable(
-            name,
-            &"EQGZ2 region interpretation is unsupported",
-        ));
-    }
     let volumes = descriptor
         .regions
         .iter()
@@ -30,21 +24,18 @@ pub(super) fn from_descriptor(
                 .string(region.name_offset)
                 .map_err(|error| super::unreadable(name, &error))?;
             let (kind, route) = tagged(tag)
-                .ok_or_else(|| super::unreadable(name, &"unsupported EQGZ1 zone line number"))?;
+                .ok_or_else(|| super::unreadable(name, &"unsupported EQG zone line number"))?;
             let data = region.data.map(f32::from_bits);
             if !data.iter().all(|value| value.is_finite()) {
-                return Err(super::unreadable(
-                    name,
-                    &"non-finite EQGZ1 region transform",
-                ));
+                return Err(super::unreadable(name, &"non-finite EQG region transform"));
             }
             let position = Vec3::new(data[0], data[1], data[2]);
             let scale = Vec3::new(data[6], data[7], data[8]);
             if scale.to_array().contains(&0.0) {
-                return Err(super::unreadable(name, &"singular EQGZ1 region transform"));
+                return Err(super::unreadable(name, &"singular EQG region transform"));
             }
             let rotation = native_rotation([data[3], data[4], data[5]])
-                .ok_or_else(|| super::unreadable(name, &"unrepresentable EQGZ1 region angles"))?;
+                .ok_or_else(|| super::unreadable(name, &"unrepresentable EQG region angles"))?;
             let columns = rotation.map(|axis| Vec3::from_array(super::render(axis.to_array())));
             let centre = Vec3::from_array(super::render(position.to_array()));
             let matrix = Mat4::from_cols(
@@ -57,7 +48,7 @@ pub(super) fn from_descriptor(
             if !inverse.is_finite() {
                 return Err(super::unreadable(
                     name,
-                    &"unrepresentable EQGZ1 region inverse",
+                    &"unrepresentable EQG region inverse",
                 ));
             }
             let planes = std::array::from_fn(|index| {

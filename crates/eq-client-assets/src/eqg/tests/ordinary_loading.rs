@@ -220,7 +220,7 @@ fn the_revamped_layout_reads_every_view_from_the_eqg_beside_a_classic_archive() 
         assert!(source.requires_geometry_key());
         assert_eq!(source.is_eqg(), layout == ZoneLayout::Revamped);
     }
-    // An EQG with no descriptor has no world to offer, as for the original.
+    // An EQG with no descriptor in or beside it has no world to offer.
     overwrite_bazaar(dir.path(), &[("root.ter", &mesh(*b"EQGT"))]);
     assert_eq!(views(ZoneLayout::Revamped), (1, 0, 0, 0));
     // A broken EQG is reported, never quietly swapped for the classic zone.
@@ -228,6 +228,62 @@ fn the_revamped_layout_reads_every_view_from_the_eqg_beside_a_classic_archive() 
     let revamped = ZoneLayout::Revamped;
     assert!(crate::load_zone_with_graphics(dir.path(), "bazaar", revamped, &[]).is_err());
     assert_eq!(views(ZoneLayout::Classic), (1, 0, 0, 0));
+}
+
+/// `mesh` as version 3 stores it: a color and a second texture coordinate in
+/// every vertex.
+fn wide(mesh: &[u8]) -> Vec<u8> {
+    let word = |at: usize| u32::from_le_bytes(mesh[at..at + 4].try_into().unwrap()) as usize;
+    let header = if mesh.starts_with(b"EQGM") { 28 } else { 24 };
+    // Two materials, the first with one property, then four vertices.
+    let vertices = header + word(8) + 28 + 16;
+    let mut wide = mesh[..vertices].to_vec();
+    wide[4] = 3;
+    for vertex in mesh[vertices..vertices + 4 * 32].chunks(32) {
+        wide.extend(&vertex[..24]);
+        words(&mut wide, &[0xff80_8080]);
+        wide.extend(&vertex[24..]);
+        floats(&mut wide, &[0.0, 0.0]);
+    }
+    wide.extend(&mesh[vertices + 4 * 32..]);
+    wide
+}
+
+#[test]
+fn a_zone_described_beside_its_archive_loads_whole_with_the_option_on() {
+    let dir = ordinary_install(&texture(), true);
+    let inside = crate::load_zone(dir.path(), "bazaar").unwrap();
+    classic_archive(dir.path(), "bazaar");
+    overwrite_bazaar(
+        dir.path(),
+        &[
+            ("root.ter", &wide(&mesh(*b"EQGT"))),
+            ("bench.mod", &wide(&mesh(*b"EQGM"))),
+            ("wall.dds", &texture()),
+            ("water.fx", b"a shader, never asked for"),
+        ],
+    );
+    // Version 2 adds each placement's count of vertex colors, and the colors.
+    let one = ordinary_descriptor();
+    let strings = u32::from_le_bytes(one[8..12].try_into().unwrap()) as usize;
+    let placements = 28 + strings + 2 * 4;
+    let mut two = one[..placements].to_vec();
+    two[4] = 2;
+    for placement in one[placements..placements + 2 * 36].chunks(36) {
+        two.extend(placement);
+        words(&mut two, &[2, 0xff11_2233, 0xff44_5566]);
+    }
+    two.extend(&one[placements + 2 * 36..]);
+    std::fs::write(dir.path().join("Bazaar.zon"), two).unwrap();
+    let revamped = ZoneLayout::Revamped;
+    let beside = crate::load_zone_with_graphics(dir.path(), "bazaar", revamped, &[]).unwrap();
+    assert_eq!(beside.collision, inside.collision);
+    assert_eq!(model_solids(&beside), model_solids(&inside));
+    assert_eq!(poses(&beside), poses(&inside));
+    let regions = crate::load_zone_regions(dir.path(), "bazaar", revamped).unwrap();
+    assert_eq!(regions.boundary_region_count(), 1);
+    let classic = crate::load_zone(dir.path(), "bazaar").unwrap();
+    assert!(classic.objects.is_empty());
 }
 
 #[test]

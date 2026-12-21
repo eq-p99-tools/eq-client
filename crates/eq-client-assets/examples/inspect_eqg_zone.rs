@@ -2,8 +2,8 @@
 //! reader takes it, without connecting to a game server.
 //!
 //! `inspect_eqg_zone <install directory> <zone> [x y z]` reads the EQG even
-//! where a classic archive is installed beside it: the archive is copied
-//! alone into a temporary directory for the ordinary read. With a point, in
+//! where a classic archive is installed beside it: the archive and any
+//! descriptor beside it are copied into a temporary directory for the read. With a point, in
 //! world coordinates, it also reports the region there and the floors under
 //! and over it.
 use eq_client_assets::ZoneAsset;
@@ -37,30 +37,121 @@ fn main() -> Result<(), Box<dyn Error>> {
         _ => return Err("supply exactly three world coordinates: x, y, z".into()),
     };
     let path = directory.join(format!("{name}.eqg"));
+    let loose = beside(&directory, &name)?;
     let mut archive = PfsReader::open(File::open(&path)?)?;
     let files = archive.filenames()?;
     members(&files);
+    let mut descriptors = Vec::new();
     for file in files.iter().filter(|file| is(file, "zon")) {
         let bytes = archive.get(file)?.ok_or("missing descriptor")?;
-        match zone::parse(&bytes) {
-            Ok(parsed) => descriptor(file, &parsed)?,
+        descriptors.push((file.clone(), bytes));
+    }
+    if let Some(loose) = &loose {
+        let name = format!("{} beside the archive", loose.display());
+        descriptors.push((name, std::fs::read(loose)?));
+    }
+    for (file, bytes) in &descriptors {
+        match zone::parse(bytes) {
+            Ok(parsed) => {
+                descriptor(file, &parsed)?;
+                volumes_against_faces(&mut archive, &files, &parsed)?;
+            }
             Err(error) => println!("{file}: {error}"),
         }
     }
-    let loose = directory.join(format!("{name}.zon"));
-    match std::fs::read(&loose) {
-        Ok(bytes) => match zone::parse(&bytes) {
-            Ok(parsed) => descriptor("Beside the archive", &parsed)?,
-            Err(error) => println!(
-                "Beside the archive: {error}; {} bytes, starting {:?}",
-                bytes.len(),
-                String::from_utf8_lossy(&bytes[..bytes.len().min(400)])
-            ),
-        },
-        Err(error) => println!("Beside the archive: {error}"),
-    }
     meshes(&mut archive, &files)?;
-    ordinary(&path, &name, point)
+    ordinary(&path, loose.as_deref(), &name, point)
+}
+
+/// The zone's descriptor beside its archive, in any case.
+fn beside(directory: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
+    let wanted = format!("{name}.zon");
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&wanted)
+        {
+            return Ok(Some(entry.path()));
+        }
+    }
+    Ok(None)
+}
+
+/// A stored angle as radians.
+type Turn = fn(f32) -> f32;
+
+/// How many of the terrain's lava and water faces lie in some liquid volume,
+/// under each reading of a volume's angles: the stored number as a step of
+/// 512 to a turn, or as radians.
+fn volumes_against_faces(
+    archive: &mut PfsReader<File>,
+    files: &[String],
+    zone: &zone::Zone<'_>,
+) -> Result<(), Box<dyn Error>> {
+    let readings: [(&str, Turn); 3] = [
+        ("steps", |angle| {
+            angle.trunc() * std::f32::consts::TAU / 512.0
+        }),
+        ("radians", |angle| angle),
+        ("radians, turned back", |angle| -angle),
+    ];
+    let mut faces = Vec::new();
+    for file in files.iter().filter(|file| is(file, "ter")) {
+        let bytes = archive.get(file)?.ok_or("missing mesh")?;
+        let mesh = mesh::parse(&bytes)?;
+        for triangle in &mesh.triangles {
+            let Some(material) = mesh.materials.get(triangle.material_index as usize) else {
+                continue;
+            };
+            let mut names =
+                String::from_utf8_lossy(mesh.string(material.name_offset)?).to_ascii_lowercase();
+            if let Some(shader) = material.shader_offset {
+                names += &String::from_utf8_lossy(mesh.string(shader)?).to_ascii_lowercase();
+            }
+            let corners = triangle
+                .vertex_indices
+                .map(|index| Vec3::from_array(mesh.vertices[index as usize].position));
+            let normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+            if (names.contains("maxlava") || names.contains("water"))
+                && normal.normalize_or_zero().z.abs() > 0.9
+            {
+                faces.push((corners[0] + corners[1] + corners[2]) / 3.0 - Vec3::Z);
+            }
+        }
+    }
+    println!("Flat lava and water faces of the terrain: {}", faces.len());
+    for (reading, turn) in readings {
+        let mut inside = vec![false; faces.len()];
+        let mut empty = 0;
+        for region in &zone.regions {
+            let tag = zone.string(region.name_offset)?;
+            if !tag.starts_with(b"A") || tag.starts_with(b"ATP") {
+                continue;
+            }
+            let data = region.data.map(f32::from_bits);
+            let rotation = Quat::from_euler(
+                glam::EulerRot::ZYX,
+                turn(data[3]),
+                -turn(data[4]),
+                turn(data[5]),
+            );
+            let centre = Vec3::new(data[0], data[1], data[2]);
+            let reach = Vec3::new(data[6], data[7], data[8]).abs();
+            let mut any = false;
+            for (face, inside) in faces.iter().zip(&mut inside) {
+                let local = rotation.inverse() * (*face - centre);
+                if local.abs().cmple(reach).all() {
+                    (*inside, any) = (true, true);
+                }
+            }
+            empty += usize::from(!any);
+        }
+        let covered = inside.iter().filter(|inside| **inside).count();
+        println!("  angles as {reading}: {covered} inside a volume, {empty} volumes hold none");
+    }
+    Ok(())
 }
 
 fn is(file: &str, extension: &str) -> bool {
@@ -197,10 +288,19 @@ fn meshes(archive: &mut PfsReader<File>, files: &[String]) -> Result<(), Box<dyn
     Ok(())
 }
 
-fn ordinary(path: &Path, name: &str, point: Option<[f32; 3]>) -> Result<(), Box<dyn Error>> {
+fn ordinary(
+    path: &Path,
+    loose: Option<&Path>,
+    name: &str,
+    point: Option<[f32; 3]>,
+) -> Result<(), Box<dyn Error>> {
     let alone = std::env::temp_dir().join(format!("inspect-eqg-{}", std::process::id()));
     std::fs::create_dir(&alone)?;
-    let copied = std::fs::copy(path, alone.join(format!("{name}.eqg")));
+    let copied = std::fs::copy(path, alone.join(format!("{name}.eqg"))).and_then(|_| {
+        loose.map_or(Ok(0), |loose| {
+            std::fs::copy(loose, alone.join(format!("{name}.zon")))
+        })
+    });
     let read = copied.map(|_| {
         (
             eq_client_assets::load_zone_collision(&alone, name),

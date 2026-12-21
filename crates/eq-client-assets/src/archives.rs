@@ -104,14 +104,47 @@ pub(crate) fn zone_file(
     }
 }
 
-/// Whether an EQG can be read and holds no zone descriptor: models only,
-/// with no world in it, as Nektulos's. The original then goes on to the S3D
-/// (`EQGraphicsDX9.dll` 0x10054d10).
+/// Whether an EQG can be read and has no zone descriptor, inside or beside
+/// it: models only, with nothing that places them. The original would show
+/// those models alone (`EQGraphicsDX9.dll` 0x10054d10). An installed classic
+/// zone is the better answer, so this departs from it.
 fn lacks_descriptor(eqg: &Path) -> bool {
+    if loose_descriptor(eqg).is_some() {
+        return false;
+    }
     File::open(eqg)
         .ok()
         .and_then(|file| PfsReader::open(file).ok()?.filenames().ok())
         .is_some_and(|names| !names.iter().any(|name| is_descriptor(name)))
+}
+
+/// The zone descriptor beside an EQG: the archive's own name with the other
+/// extension (`EQGraphicsDX9.dll` 0x10054ec4), in any case, since Nektulos's
+/// differs from its archive's.
+pub(crate) fn loose_descriptor(eqg: &Path) -> Option<PathBuf> {
+    let name = eqg.with_extension("zon");
+    let file = find(eqg.parent()?, name.file_name()?.to_str()?);
+    file.exists().then_some(file)
+}
+
+/// Finds a file in a folder by name, ignoring case, as installations copied
+/// between systems name them either way.
+pub(crate) fn find(directory: &Path, name: &str) -> PathBuf {
+    let exact = directory.join(name);
+    if exact.exists() {
+        return exact;
+    }
+    std::fs::read_dir(directory)
+        .ok()
+        .and_then(|entries| {
+            entries.filter_map(Result::ok).find(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|found| found.eq_ignore_ascii_case(name))
+            })
+        })
+        .map_or(exact, |entry| entry.path())
 }
 
 /// Whether an EQG's member is a zone descriptor, by its extension alone.

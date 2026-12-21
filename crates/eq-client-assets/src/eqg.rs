@@ -4,16 +4,15 @@
 //! [`load_eqg_zone`] reads a zone's descriptor (`<zone>.zon`, `EQGZ`), its
 //! terrain and model meshes (`EQGT`, `EQGM`) and the placements of its models
 //! into the same [`ZoneAsset`] the classic S3D loader gives. The ordinary
-//! loaders admit only a bounded static EQGZ1 profile, for a zone whose only
-//! installed archive is its EQG; other EQGs use this explicit reader. All ordinary consumers share source selection.
+//! loaders admit only a bounded static profile, for a zone whose chosen
+//! archive is its EQG; other EQGs use this explicit reader. All ordinary consumers share source selection.
 //!
-//! EQGT root face orientation and EQGZ1 placed-model rotation follow the
+//! EQGT root face orientation and placed-model rotation follow the
 //! original terrain and actor paths. Zone EQGM corner order follows the
 //! original static-model plane construction; native GPU culling is not
 //! established by that read. Other choices remain inferred (6.498), including
-//! attachment winding, EQGZ2 rotations, filename fallbacks and materials.
-//! EQGZ1 ATP boundary volumes are decoded; other region tags are rejected.
-//! Static EQGZ1 point lights are decoded; other light forms remain unsupported.
+//! attachment winding, filename fallbacks and materials. A placement's own
+//! vertex colors, which a loose descriptor carries, are not drawn.
 //! An ordinary EQG zone requires complete static geometry and supported
 //! regions. Its initial local view retains diffuse-only, opaque materials and omits
 //! EQGP packed baked samples: no complete graphics or shader parity is claimed.
@@ -96,12 +95,12 @@ fn guarded<T>(
 fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     let archive_path = crate::archives::eqg_path(eq_directory, short_name);
     let file = File::open(&archive_path).map_err(|source| LoadError::OpenArchive {
-        path: archive_path,
+        path: archive_path.clone(),
         source,
     })?;
     let mut archive = PfsReader::open(file)?;
-    let descriptor = descriptor(&mut archive, short_name)?;
-    let descriptor = zone::parse(&descriptor).map_err(|error| unreadable(short_name, &error))?;
+    let descriptor = Descriptor::read(&archive_path, &mut archive, short_name)?;
+    let descriptor = descriptor.parse(short_name)?;
     let mut textures = Vec::new();
     let mut texture_indices = TextureIndex::default();
     let mut asset = ZoneAsset {
@@ -175,7 +174,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
             }
         }
     }
-    for placement in &descriptor.placements {
+    for placement in actors(&descriptor) {
         let model = placement
             .model_index
             .and_then(|index| models.get(usize::try_from(index).ok()?).copied().flatten());
@@ -186,7 +185,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
         asset.objects.push(ZoneObject {
             model,
             translation: render(placement.position),
-            rotation: placement_rotation(descriptor.version, placement.rotation),
+            rotation: placement_rotation(placement.rotation),
             scale: [placement.scale; 3],
             light: None,
         });
@@ -195,21 +194,60 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
     Ok(asset)
 }
 
-/// The zone archive's descriptor. The original takes the member whose name
-/// holds `.ZON` and never compares it with the zone (`EQGraphicsDX9.dll`
-/// 0x10054f40): Lavastorm's is `lava.zon`. An archive with several is
-/// refused, since only their order in the archive would tell them apart.
-fn descriptor(archive: &mut PfsReader<File>, zone: &str) -> Result<Vec<u8>, LoadError> {
-    let missing = || LoadError::MissingWorld(format!("{zone}.zon"));
-    let mut found = archive
-        .filenames()?
-        .into_iter()
-        .filter(|name| crate::archives::is_descriptor(name));
-    let name = found.next().ok_or_else(missing)?;
-    if found.next().is_some() {
-        return Err(unreadable(zone, &"several EQG zone descriptors"));
+/// A zone's descriptor, not yet parsed, and the one version its place takes.
+struct Descriptor {
+    bytes: Vec<u8>,
+    version: u32,
+}
+
+impl Descriptor {
+    /// Reads the descriptor beside the archive, or without one the archive's
+    /// own member, in the original's order (`EQGraphicsDX9.dll` 0x10054d10).
+    /// It takes the member whose name holds `.ZON` and never compares it with
+    /// the zone: Lavastorm's is `lava.zon`. An archive with several is
+    /// refused, since only their order in it would tell them apart.
+    fn read(eqg: &Path, archive: &mut PfsReader<File>, zone: &str) -> Result<Self, LoadError> {
+        if let Some(path) = crate::archives::loose_descriptor(eqg) {
+            // 0x10052ba0 and 0x10053c30 take version 2 alone.
+            return match std::fs::read(&path) {
+                Ok(bytes) => Ok(Self { bytes, version: 2 }),
+                Err(source) => Err(LoadError::OpenArchive { path, source }),
+            };
+        }
+        let missing = || LoadError::MissingWorld(format!("{zone}.zon"));
+        let mut found = archive
+            .filenames()?
+            .into_iter()
+            .filter(|name| crate::archives::is_descriptor(name));
+        let name = found.next().ok_or_else(missing)?;
+        if found.next().is_some() {
+            return Err(unreadable(zone, &"several EQG zone descriptors"));
+        }
+        let bytes = archive.get(&name)?.ok_or_else(missing)?;
+        // 0x10053620 takes version 1 alone.
+        Ok(Self { bytes, version: 1 })
     }
-    archive.get(&name)?.ok_or_else(missing)
+
+    fn parse(&self, zone: &str) -> Result<zone::Zone<'_>, LoadError> {
+        let parsed = zone::parse(&self.bytes).map_err(|error| unreadable(zone, &error))?;
+        if parsed.version != self.version {
+            return Err(unreadable(
+                zone,
+                &format!(
+                    "a version {} EQG zone descriptor where version {} belongs",
+                    parsed.version, self.version
+                ),
+            ));
+        }
+        Ok(parsed)
+    }
+}
+
+/// The descriptor's placements of actors. A loose descriptor's first is the
+/// terrain's, whatever model it names (`EQGraphicsDX9.dll` 0x10053c30).
+fn actors<'a, 'b>(descriptor: &'a zone::Zone<'b>) -> &'a [zone::Placement<'b>] {
+    let terrain = usize::from(descriptor.version == 2);
+    descriptor.placements.get(terrain..).unwrap_or_default()
 }
 
 /// A model name's file in the archive: the name as it is, else with the
@@ -473,16 +511,11 @@ fn render(vector: [f32; 3]) -> [f32; 3] {
 }
 
 /// Converts a placement's rotation to a quaternion in the renderer's frame.
-fn placement_rotation(version: u32, [first, second, third]: [f32; 3]) -> [f32; 4] {
-    let rotation = if version == 1 {
-        // EQGraphicsDX9.dll 0x100537a3 and 0x1018fe36: the first angle is
-        // graphics Z, the second Y and the third X, applied X then Y then Z.
-        Quat::from_euler(EulerRot::ZYX, first, second, third)
-    } else {
-        // [I] Preserve the existing EQGZ2 interpretation until its actor path
-        // is read. The descriptor's extension words are not interpreted here.
-        Quat::from_euler(EulerRot::XYZ, first, second, third)
-    };
+fn placement_rotation([first, second, third]: [f32; 3]) -> [f32; 4] {
+    // EQGraphicsDX9.dll 0x100537a3 and 0x1018fe36: the first angle is
+    // graphics Z, the second Y and the third X, applied X then Y then Z. The
+    // loop at 0x10053c30 hands a loose descriptor's angles over the same way.
+    let rotation = Quat::from_euler(EulerRot::ZYX, first, second, third);
     eq_client_axes::wld_rotation(rotation).to_array()
 }
 
@@ -818,13 +851,13 @@ mod tests {
         assert_eq!(geometry[0].0.positions[..3], expected);
     }
 
-    fn placed_model(version: u32, angles: [f32; 3]) -> ZoneAsset {
+    fn placed_model(angles: [f32; 3]) -> ZoneAsset {
         let [heading, pitch, roll] = angles;
         let dir = install(&[
             (
                 "example.zon",
                 &descriptor_with_placements(
-                    version,
+                    1,
                     &["surface.mod"],
                     &[(0, [7.0, 11.0, 13.0, heading, pitch, roll, 2.0])],
                 ),
@@ -843,7 +876,7 @@ mod tests {
 
     #[test]
     fn eqgz1_placed_heading_turns_about_graphics_up_before_translation() {
-        let zone = placed_model(1, [std::f32::consts::FRAC_PI_2, 0.0, 0.0]);
+        let zone = placed_model([std::f32::consts::FRAC_PI_2, 0.0, 0.0]);
         // Graphics (11,-9,3) -> (9,11,3), scaled2 and translated(7,11,13).
         assert!((placed_first_point(&zone) - Vec3::new(25.0, 19.0, -33.0)).length() < 1e-5);
     }
@@ -851,7 +884,7 @@ mod tests {
     #[test]
     fn eqgz1_placed_three_angle_rotation_keeps_component_order_and_uniform_scale() {
         let angles = [0.3_f32, -0.5, 1.1];
-        let zone = placed_model(1, angles);
+        let zone = placed_model(angles);
         let [a, b, c] = angles;
         let (sa, ca) = a.sin_cos();
         let (sb, cb) = b.sin_cos();
@@ -874,11 +907,32 @@ mod tests {
     }
 
     #[test]
-    fn eqgz2_unread_placement_rotation_keeps_the_existing_policy() {
-        let zone = placed_model(2, [0.3, -0.5, 1.1]);
-        let existing =
-            eq_client_axes::wld_rotation(Quat::from_euler(EulerRot::XYZ, 0.3, -0.5, 1.1));
-        assert!(Quat::from_array(zone.objects[0].rotation).abs_diff_eq(existing, 1e-6));
+    fn a_descriptor_beside_the_archive_places_all_but_its_first_record() {
+        let zon = |version| {
+            descriptor_with_placements(
+                version,
+                &["surface.mod"],
+                &[
+                    (0, [50.0, -70.0, 90.0, 0.0, 0.0, 0.0, 3.0]),
+                    (0, [7.0, 11.0, 13.0, 0.3, -0.5, 1.1, 2.0]),
+                ],
+            )
+        };
+        let model = surfaces(*b"EQGM");
+        // The archive's own descriptor is only read where none lies beside it.
+        let dir = install(&[("example.zon", &zon(1)), ("surface.mod", &model)]);
+        let inside = load_eqg_zone(dir.path(), "example").unwrap();
+        assert_eq!(inside.objects.len(), 2);
+        std::fs::write(dir.path().join("Example.ZON"), zon(2)).unwrap();
+        let beside = load_eqg_zone(dir.path(), "example").unwrap();
+        assert_eq!(beside.objects.len(), 1);
+        assert_eq!(beside.objects[0].translation, inside.objects[1].translation);
+        assert_eq!(beside.objects[0].rotation, inside.objects[1].rotation);
+        // Each place takes its own version alone.
+        std::fs::write(dir.path().join("Example.ZON"), zon(1)).unwrap();
+        assert!(load_eqg_zone(dir.path(), "example").is_err());
+        let swapped = install(&[("example.zon", &zon(2)), ("surface.mod", &model)]);
+        assert!(load_eqg_zone(swapped.path(), "example").is_err());
     }
 
     #[test]
@@ -1033,7 +1087,14 @@ mod tests {
 
     fn region_zone(version: u32, regions: &[(&str, [f32; 9])]) -> Result<ZoneAsset, LoadError> {
         let bytes = region_descriptor(version, regions);
-        let directory = install(&[("example.zon", &bytes)]);
+        // Version 1 lies in the archive and version 2 beside it.
+        let directory = if version == 1 {
+            install(&[("example.zon", &bytes)])
+        } else {
+            let directory = install(&[]);
+            std::fs::write(directory.path().join("example.zon"), &bytes).unwrap();
+            directory
+        };
         load_eqg_zone(directory.path(), "example")
     }
 
@@ -1349,7 +1410,13 @@ mod tests {
             broken[index] = invalid;
             assert!(region_zone(1, &[("ATP_01_synthetic", broken)]).is_err());
         }
-        assert!(region_zone(2, &[("ATP_01_synthetic", data)]).is_err());
+        for version in [1, 2] {
+            let zone = region_zone(version, &[("ATP_01_synthetic", data)]).unwrap();
+            assert_eq!(
+                region_at_graphics(&zone, [1., 3., 7.]),
+                Some(crate::regions::ZoneLine::Reference(10))
+            );
+        }
     }
 
     #[test]
