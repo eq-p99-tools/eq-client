@@ -2145,7 +2145,26 @@ fn run_drop_answer(
         }
     }
     assert_eq!(asked, expected != DropAnswer::Ineligible);
-    let status = app.world().resource::<RunStatus>();
+    check_drop_outcome(
+        app.world().resource::<RunStatus>(),
+        expected,
+        pressed,
+        clicked,
+    );
+    assert_eq!(checked_piece, expected == DropAnswer::WrongName);
+    assert!(!app.world().contains_resource::<Script>());
+    let owner = app.world().resource::<Asked>();
+    assert!(owner.question().is_none());
+    assert!(!owner.has_pending_answer());
+    assert!(!showing(app));
+}
+
+fn check_drop_outcome(
+    status: &RunStatus,
+    expected: DropAnswer,
+    pressed: Option<bool>,
+    clicked: Option<bool>,
+) {
     match expected {
         DropAnswer::Click(yes) => {
             assert_eq!(status.phase(), Phase::Completed);
@@ -2180,12 +2199,6 @@ fn run_drop_answer(
             assert_eq!((pressed, clicked), (None, None));
         }
     }
-    assert_eq!(checked_piece, expected == DropAnswer::WrongName);
-    assert!(!app.world().contains_resource::<Script>());
-    let owner = app.world().resource::<Asked>();
-    assert!(owner.question().is_none());
-    assert!(!owner.has_pending_answer());
-    assert!(!showing(app));
 }
 
 /// On the XML-name attempt, check the actual lookup immediately before the driver
