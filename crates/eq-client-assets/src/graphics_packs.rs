@@ -1,6 +1,9 @@
 //! Read-only replacements for textures requested by the original materials.
 //! Opening an overlay never hands an archive or a path to a world reader.
 
+pub(crate) mod stock;
+pub use stock::ManagedLaunch;
+
 use crate::{
     ZoneTexture, decode_texture,
     pack_paths::{directories, directory, invalid, metadata, reserved},
@@ -66,20 +69,25 @@ impl GraphicsPacks {
     /// # Errors
     /// Returns selection errors or refuses an unresolved managed installation.
     pub fn for_launch(installation: &Path, ids: &[String]) -> io::Result<Self> {
-        // A switched installation may contain a different pack's geometry.
-        // A backup folder alone cannot identify the verified original files.
-        if !ids.is_empty() {
-            match fs::symlink_metadata(installation.join(".eq-launcher-graphics")) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-                Ok(_) => {
-                    return Err(invalid(
-                        "graphics packs require an installation without launcher-managed texture switches",
-                    ));
-                }
-            }
-        }
+        stock::independent(installation)?;
         Self::open(installation, ids)
+    }
+
+    /// Pin one installation's verified original archives for every reader
+    /// in this process, including collision and readers with no overlays.
+    /// Call once at startup, before opening any archives.
+    ///
+    /// # Errors
+    /// Refuses unrecognized profiles, incomplete switches, mismatches,
+    /// invalid selections and any attempt to replace a bound installation.
+    pub fn for_managed_launch(
+        installation: &Path,
+        ids: &[String],
+        expected: &ManagedLaunch<'_>,
+    ) -> io::Result<Self> {
+        let packs = Self::open(installation, ids)?;
+        stock::bind(installation, expected)?;
+        Ok(packs)
     }
 
     /// Open one original archive's texture sources once per load. A pack may

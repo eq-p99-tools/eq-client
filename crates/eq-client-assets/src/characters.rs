@@ -1,5 +1,10 @@
 //! Classic character archive discovery, independent of the renderer and session.
 
+/// The original global character archive used for the startup preview.
+pub fn global_archive(directory: &std::path::Path) -> std::path::PathBuf {
+    crate::archives::path(directory, "global_chr")
+}
+
 mod model;
 pub(crate) use model::load_eqg_item;
 pub use model::{

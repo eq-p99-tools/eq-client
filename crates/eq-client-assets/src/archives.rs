@@ -92,7 +92,7 @@ pub(crate) fn zone_file(
 
 /// The file in `directory` that holds the archive `stem`.
 pub(crate) fn path(directory: &Path, stem: &str) -> PathBuf {
-    directory.join(s3d_name(stem))
+    crate::graphics_packs::stock::archive(directory, &s3d_name(stem))
 }
 
 pub(crate) fn s3d_name(stem: &str) -> String {

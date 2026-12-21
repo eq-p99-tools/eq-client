@@ -15,6 +15,9 @@ image.workspace = true
 libeq.workspace = true
 libeq_eqg.workspace = true
 roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 
 [features]
