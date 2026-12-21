@@ -1110,8 +1110,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn surfaces_alike_wear_one_look_and_it_moves_once_a_tick() {
+    fn water_app() -> App {
         let mut app = App::new();
         app.init_resource::<eq_client_state::options::OptionsState>()
             .init_resource::<Time>()
@@ -1124,6 +1123,86 @@ mod tests {
             .options
             .qol
             .set(Fix::BetterWater, true);
+        app
+    }
+
+    #[test]
+    fn replacing_one_surface_splits_its_cached_look_even_within_the_same_tick() {
+        let mut app = water_app();
+        let [first, second, changed] = {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            std::array::from_fn(|_| images.add(Image::default()))
+        };
+        let plain = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let surface = |a: &Handle<Image>| {
+            WaterSurface::new(
+                Liquid::Water,
+                vec![a.clone(), second.clone()],
+                std::num::NonZeroU32::new(250),
+            )
+        };
+        let [left, right] = std::array::from_fn(|_| {
+            app.world_mut()
+                .spawn((surface(&first), MeshMaterial3d(plain.clone())))
+                .id()
+        });
+        let worn = |app: &App, id| {
+            app.world()
+                .get::<MeshMaterial3d<WaterMaterial>>(id)
+                .unwrap()
+                .0
+                .id()
+        };
+        let enable = |app: &mut App, on| {
+            app.world_mut()
+                .resource_mut::<eq_client_state::options::OptionsState>()
+                .options
+                .qol
+                .set(Fix::BetterWater, on);
+            app.update();
+        };
+        // Stay on frame 1. A replacement on frame 0 must update the next
+        // image without resetting the phase or touching the other surface.
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(300));
+        app.update();
+        let original = worn(&app, right);
+        assert_eq!(worn(&app, left), original);
+        for enabled in [false, true] {
+            enable(&mut app, enabled);
+            app.world_mut().entity_mut(left).insert(surface(&changed));
+            enable(&mut app, true);
+            let replacement = worn(&app, left);
+            assert_ne!(replacement, original);
+            assert_eq!(worn(&app, right), original);
+            let looks = app.world().resource::<Assets<WaterMaterial>>();
+            for (id, next) in [(original, &first), (replacement, &changed)] {
+                let ext = &looks.get(id).unwrap().extension;
+                assert_eq!(ext.frame.as_ref(), Some(&second));
+                assert_eq!(ext.next.as_ref(), Some(next));
+            }
+            enable(&mut app, false);
+            for id in [left, right] {
+                let material = app
+                    .world()
+                    .get::<MeshMaterial3d<StandardMaterial>>(id)
+                    .unwrap();
+                assert_eq!(material.0, plain);
+                assert!(app.world().get::<Parked>(id).is_none());
+            }
+            app.world_mut().entity_mut(left).insert(surface(&first));
+            enable(&mut app, true);
+            assert_eq!(worn(&app, left), original);
+        }
+    }
+
+    #[test]
+    fn surfaces_alike_wear_one_look_and_it_moves_once_a_tick() {
+        let mut app = water_app();
         let (ripple, swell) = {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
             (images.add(Image::default()), images.add(Image::default()))
