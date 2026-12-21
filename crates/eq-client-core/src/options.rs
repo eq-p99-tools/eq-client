@@ -923,8 +923,8 @@ pub struct Options {
     /// See [`Level::SoundRealism`].
     pub sound_realism: u16,
     /// The chat's font size, 0 to 6, as `/chatfontsize` sets it; none
-    /// keeps the one the official UI file names. Labelled departure: the
-    /// official client sets only the active chat window's size and keeps it
+    /// keeps the one the official UI file names. Labelled departure
+    /// `one-chat-font-size`: the official client sets only the active chat window's size and keeps it
     /// with that window's layout (read R49-22c, 0x46b099); this client sets
     /// one size for the whole chat and keeps it per character.
     pub chat_font_size: Option<u8>,

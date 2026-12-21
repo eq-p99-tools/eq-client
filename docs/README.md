@@ -16,6 +16,7 @@
 | [Consider presentation](consider-presentation.md) | Which color and phrase a consider shows, and the unpatched Titanium path |
 | [Terrain materials](terrain-materials.md) | Material sidedness and animated textures |
 | [Settings](settings.md) | Per-character files, display options and quality-of-life choices |
+| [Departures](departures.md) | Known differences from the original client that have no setting |
 | [Titanium Options audit](titanium-options-audit.md) | Native tabs, working controls, missing bindings and placement differences |
 | [Zone lighting](zone-lighting.md) | How zones without a sky are lit, as the original's engine lights them |
 | [Assets and offline previews](assets.md) | Installed assets, rendering limits, synthetic demos and screenshots |
