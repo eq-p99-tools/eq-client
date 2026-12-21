@@ -632,7 +632,15 @@ mod tests {
         assert!(whip.actor_emitters.is_empty());
         assert!(!whip.textures.is_empty());
         let held = build(whip, (&mut images, &mut meshes, &mut materials), &mut binds);
-        assert!(!held.primitives.is_empty());
+        let (mesh, material) = held.primitives.first().expect("a drawn whip surface");
+        assert!(meshes.get(mesh).unwrap().count_vertices() > 0);
+        assert!(
+            materials
+                .get(material)
+                .unwrap()
+                .base_color_texture
+                .is_some()
+        );
         assert!(held.rig.is_some());
         let shape = build(
             model,
