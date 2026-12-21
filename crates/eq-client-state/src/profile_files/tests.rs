@@ -26,7 +26,7 @@ fn failed_writes_recover_without_edits_and_survive_profile_changes() {
     store.loaded_text("second defaults".into());
     store.save("second.txt".into(), "second changes".into(), now);
     assert_eq!(store.pending.len(), 2);
-    assert_eq!(store.read("first.txt").as_deref(), Some("first changes"));
+    assert_eq!(store.text("first.txt").as_deref(), Some("first changes"));
     std::fs::remove_file(&directory).unwrap();
     std::fs::create_dir_all(&directory).unwrap();
     store.retry(now + RETRY / 2);
@@ -104,60 +104,13 @@ fn a_failing_file_waits_twice_as_long_each_time_up_to_a_minute() {
 }
 
 #[test]
-fn opening_removes_only_old_staging_files() {
-    let directory = folder();
-    let old = std::time::SystemTime::now() - STALE_STAGING * 2;
-    let planted = |name: &str, modified: std::time::SystemTime| {
-        let path = directory.join(name);
-        std::fs::write(&path, "x").unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(modified)
-            .unwrap();
-        path
-    };
-    let crashed = planted("options-W-C.4242.7.tmp", old);
-    let running = planted("options-W-C.4243.0.tmp", std::time::SystemTime::now());
-    let settings = planted("options-W-C.txt", old);
-    let other = planted("notes.1.tmp", old);
-    let mut store = Store::default();
-    store.open(Some(&directory));
-    assert!(store.loaded);
-    assert!(!crashed.exists());
-    assert!(running.exists());
-    assert!(settings.exists());
-    assert!(other.exists());
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn staging_names_are_a_stem_two_numbers_and_tmp() {
-    assert!(is_staging("options-W-C.4242.7.tmp"));
-    // As write names them.
-    let staged = Path::new("windows.txt").with_extension("12.3.tmp");
-    assert!(is_staging(staged.to_str().unwrap()));
-    for name in [
-        "options.tmp",
-        "a.1.tmp",
-        ".1.2.tmp",
-        "a.1.x.tmp",
-        "a.1.2.txt",
-        "a..2.tmp",
-    ] {
-        assert!(!is_staging(name), "{name}");
-    }
-}
-
-#[test]
 fn concurrent_writers_publish_only_complete_files() {
     const SIZE: usize = 32_768;
     const NAME: &str = "options.txt";
 
     let directory = folder();
     let path = directory.join(NAME);
-    write(&directory, &path, &"0".repeat(SIZE), None).unwrap();
+    write(&path, &"0".repeat(SIZE), None).unwrap();
     let complete = |text: &[u8]| {
         assert_eq!(text.len(), SIZE);
         assert!(text.iter().all(|byte| *byte == text[0]));
@@ -294,14 +247,14 @@ fn windows_profile_retries_after_a_reader_releases_its_handle() {
 
     let directory = folder();
     let path = directory.join(NAME);
-    write(&directory, &path, "original", Some(16)).unwrap();
+    write(&path, "original", Some(16)).unwrap();
     // Windows can refuse renames when an open handle omits delete sharing.
     let reader = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(SHARE_READ)
         .open(&path)
         .unwrap();
-    let first = write(&directory, &path, "replacement", Some(16)).unwrap_err();
+    let first = write(&path, "replacement", Some(16)).unwrap_err();
     assert!(
         matches!(
             first.raw_os_error(),
@@ -320,7 +273,7 @@ fn windows_profile_retries_after_a_reader_releases_its_handle() {
     let now = Instant::now();
     store.save(NAME.to_owned(), "replacement".to_owned(), now);
     assert!(store.pending(NAME));
-    assert_eq!(store.read(NAME).as_deref(), Some("replacement"));
+    assert_eq!(store.text(NAME).as_deref(), Some("replacement"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
     assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
 
@@ -373,4 +326,163 @@ fn each_character_on_each_world_has_a_file_of_its_own() {
         name("options", "options.txt", Some(&odd)),
         "options-a_b-__.txt"
     );
+}
+
+fn someone(character: &str) -> CharacterProfile {
+    CharacterProfile {
+        world: "World".into(),
+        character: character.into(),
+    }
+}
+
+/// Bytes that are no text, which a read refuses on every system.
+const UNREADABLE: &[u8] = b"sound = \xff\n";
+
+const KIND: FileKind = FileKind::new("options")
+    .sanitized()
+    .shared("options.txt")
+    .versioned("# options v2");
+
+/// One frame of an owner whose text is `text`.
+fn frame(
+    store: &mut Store,
+    scratch: &Scratch,
+    profile: Option<&CharacterProfile>,
+    now: Instant,
+    text: &str,
+) -> Option<Found> {
+    let text = Some(text.to_owned());
+    store.follow(&KIND, (Some(&scratch.0), profile), now, true, || text)
+}
+
+#[test]
+fn an_unreadable_file_is_never_saved_over_and_loads_once_it_can_be_read() {
+    let scratch = Scratch::new();
+    let (me, other) = (someone("Me"), someone("Other"));
+    let file = scratch.0.join("options-World-Me.txt");
+    std::fs::write(&file, UNREADABLE).unwrap();
+    std::fs::write(scratch.0.join("options.txt"), "shared").unwrap();
+    let mut store = Store::default();
+    let now = Instant::now();
+    let at = |store: &mut Store, profile, seconds, text| {
+        let now = now + Duration::from_secs(seconds);
+        frame(store, &scratch, Some(profile), now, text)
+    };
+    // It is not taken for a missing file, which the shared one would seed.
+    assert_eq!(at(&mut store, &me, 0, ""), Some(Found::Unreadable));
+    assert!(
+        store
+            .take_notice()
+            .unwrap()
+            .contains("options-World-Me.txt")
+    );
+    // Neither an edit nor leaving the character nor the exit replaces it.
+    assert_eq!(at(&mut store, &me, 0, "defaults"), None);
+    let shared = Some(Found::Shared("shared".into()));
+    assert_eq!(at(&mut store, &other, 0, "more defaults"), shared);
+    assert_eq!(at(&mut store, &me, 0, "other's"), Some(Found::Unreadable));
+    store.attempt_pending_on_exit();
+    assert_eq!(std::fs::read(&file).unwrap(), UNREADABLE);
+    // Another character's own file still saves.
+    assert_eq!(store.text("options-World-Other.txt").unwrap(), "other's");
+    // It is looked for again after a second, then two more.
+    assert_eq!(at(&mut store, &me, 1, "defaults"), None);
+    std::fs::write(&file, "mine").unwrap();
+    assert_eq!(at(&mut store, &me, 2, "defaults"), None);
+    let mine = Some(Found::Own("mine".into()));
+    assert_eq!(at(&mut store, &me, 3, "defaults"), mine);
+    assert_eq!(at(&mut store, &me, 3, "edited"), None);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "edited");
+    assert!(store.take_notice().is_none(), "said once");
+}
+
+#[test]
+fn an_unreadable_seed_saves_no_defaults_in_its_place() {
+    let scratch = Scratch::new();
+    std::fs::write(scratch.0.join("options.txt"), UNREADABLE).unwrap();
+    let mut store = Store::default();
+    let (me, now) = (someone("Me"), Instant::now());
+    let found = frame(&mut store, &scratch, Some(&me), now, "");
+    assert_eq!(found, Some(Found::Unreadable));
+    frame(&mut store, &scratch, Some(&me), now, "defaults");
+    assert!(!scratch.0.join("options-World-Me.txt").exists());
+}
+
+#[test]
+fn a_newer_clients_file_is_left_alone_and_older_ones_still_read() {
+    let scratch = Scratch::new();
+    let me = someone("Me");
+    let file = scratch.0.join("options-World-Me.txt");
+    for (text, readable) in [
+        ("# options v1\na", true),
+        ("# options v2\na", true),
+        ("no header\na", true),
+        ("", true),
+        ("# options v3\na", false),
+        ("# options v10\na", false),
+        ("# options vNext\na", false),
+    ] {
+        std::fs::write(&file, text).unwrap();
+        let mut store = Store::default();
+        let now = Instant::now();
+        let found = frame(&mut store, &scratch, Some(&me), now, "").unwrap();
+        assert_eq!(found != Found::Unreadable, readable, "{text}");
+        frame(&mut store, &scratch, Some(&me), now, "edited");
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(kept == "edited", readable, "{text}");
+    }
+}
+
+#[test]
+fn lines_an_owner_does_not_understand_stay_in_its_file() {
+    let scratch = Scratch::new();
+    let me = someone("Me");
+    let mut store = Store::default();
+    let now = Instant::now();
+    frame(&mut store, &scratch, Some(&me), now, "");
+    store.loaded_text("# options v2\nsound = true\n".into());
+    store.keep_lines(vec!["future = 1".into(), "later = 2".into()]);
+    frame(
+        &mut store,
+        &scratch,
+        Some(&me),
+        now,
+        "# options v2\nsound = false\n",
+    );
+    assert_eq!(
+        store.text("options-World-Me.txt").unwrap(),
+        "# options v2\nfuture = 1\nlater = 2\nsound = false\n"
+    );
+    // They are that file's, not the next character's.
+    let other = someone("Other");
+    frame(
+        &mut store,
+        &scratch,
+        Some(&other),
+        now,
+        "# options v2\nsound = false\n",
+    );
+    frame(
+        &mut store,
+        &scratch,
+        Some(&other),
+        now,
+        "# options v2\nsound = true\n",
+    );
+    assert_eq!(
+        store.text("options-World-Other.txt").unwrap(),
+        "# options v2\nsound = true\n"
+    );
+}
+
+#[test]
+fn an_owner_that_cannot_make_sense_of_its_file_protects_it() {
+    let scratch = Scratch::new();
+    std::fs::write(scratch.0.join("sets.txt"), "{broken").unwrap();
+    let mut store = Store::default();
+    store.open(Some(&scratch.0));
+    assert_eq!(store.load("sets.txt").unwrap().as_deref(), Some("{broken"));
+    store.protect("sets.txt", "not a list of sets");
+    store.save("sets.txt".into(), "{}".into(), Instant::now());
+    assert_eq!(store.text("sets.txt").as_deref(), Some("{broken"));
 }
