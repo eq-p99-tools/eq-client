@@ -1,6 +1,6 @@
 //! Static scene texture bindings. The source image identifies a slot within
 //! one load. The material supplies both the archive role and the masking rule.
-use super::{ObjectAnimation, TerrainAnimation, TerrainDraw, TextureImages};
+use super::{BuiltTextures, ObjectAnimation, TerrainAnimation, TerrainDraw, TextureImages};
 use crate::{rich_light, scene::SceneEntity, staged::Store, water::WaterSurface};
 use bevy::prelude::*;
 use eq_client_assets::{
@@ -47,8 +47,8 @@ impl ZoneTextures {
         zone: &mut ZoneAsset,
         images: &mut impl Store<Image>,
     ) -> (Self, Vec<TextureImages>) {
-        let layout = ZoneTextureLayout::capture(zone);
-        let textures = upload(zone, images);
+        let ZoneGraphics { layout, textures } = ZoneGraphics::take(zone);
+        let textures = textures.store(images);
         (
             Self {
                 sources: Sources::new(layout, &textures),
@@ -86,18 +86,18 @@ impl ZoneTextures {
     /// Replace only the current static scene's textures before lighting and
     /// water presentation. The caller owns request ordering. A departed scene,
     /// incompatible layout or missing binding leaves every draw unchanged.
-    pub fn replace(world: &mut World, scene: Entity, mut zone: ZoneAsset) -> bool {
+    pub fn replace(world: &mut World, scene: Entity, fresh: ZoneGraphics) -> bool {
         let Some(current) = world.get::<Self>(scene) else {
             return false;
         };
-        let layout = ZoneTextureLayout::capture(&zone);
+        let ZoneGraphics { layout, textures } = fresh;
         let Some(remap) = current.sources.layout.remap(&layout) else {
             return false;
         };
         let Some(mut images) = world.get_resource_mut::<Assets<Image>>() else {
             return false;
         };
-        let textures = upload(&mut zone, &mut *images);
+        let textures = textures.store(&mut *images);
         let Some(change) = Change::prepare(world, scene, &remap, &textures) else {
             return false;
         };
@@ -106,7 +106,29 @@ impl ZoneTextures {
     }
 }
 
-fn upload(zone: &mut ZoneAsset, images: &mut impl Store<Image>) -> Vec<TextureImages> {
+/// A zone's textures built into images, and which of its draws use them.
+pub struct ZoneGraphics {
+    layout: ZoneTextureLayout,
+    textures: BuiltTextures,
+}
+
+impl ZoneGraphics {
+    /// Builds the zone's textures, leaving it without them.
+    fn take(zone: &mut ZoneAsset) -> Self {
+        Self {
+            layout: ZoneTextureLayout::capture(zone),
+            textures: build(zone),
+        }
+    }
+}
+
+impl From<ZoneAsset> for ZoneGraphics {
+    fn from(mut zone: ZoneAsset) -> Self {
+        Self::take(&mut zone)
+    }
+}
+
+fn build(zone: &mut ZoneAsset) -> BuiltTextures {
     let terrain = zone.primitives.iter().enumerate().map(|(i, part)| {
         (
             part,
@@ -124,7 +146,7 @@ fn upload(zone: &mut ZoneAsset, images: &mut impl Store<Image>) -> Vec<TextureIm
         })
     });
     let masked = super::masked_texture_use(zone.textures.len(), terrain.chain(objects));
-    super::create_texture_images_masking(std::mem::take(&mut zone.textures), Some(&masked), images)
+    BuiltTextures::masking(std::mem::take(&mut zone.textures), Some(&masked))
 }
 
 #[derive(Default)]

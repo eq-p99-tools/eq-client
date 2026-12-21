@@ -1285,12 +1285,20 @@ pub(crate) mod tests {
                 WaterSurface::new(Liquid::Water, vec![unknown], None),
             ))
             .id();
-        assert!(!ZoneTextures::replace(app.world_mut(), scene, sheet(20)));
+        assert!(!ZoneTextures::replace(
+            app.world_mut(),
+            scene,
+            sheet(20).into()
+        ));
         app.world_mut().despawn(extra);
         app.update();
         assert_eq!(check(&app, 10), old);
         for red in [40, 70, 10] {
-            assert!(ZoneTextures::replace(app.world_mut(), scene, sheet(red)));
+            assert!(ZoneTextures::replace(
+                app.world_mut(),
+                scene,
+                sheet(red).into()
+            ));
             app.update();
             let current = check(&app, red);
             assert_ne!(current.0, old.0);

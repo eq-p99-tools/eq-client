@@ -136,7 +136,7 @@ fn masks_only_textures_a_masked_or_additive_draw_shows() {
         compressed: None,
     };
     let made =
-        create_texture_images_masking(vec![keyed(), keyed()], Some(&[false, true]), &mut images);
+        BuiltTextures::masking(vec![keyed(), keyed()], Some(&[false, true])).store(&mut images);
     assert_eq!(made[0].opaque, made[0].masked);
     assert_ne!(made[1].opaque, made[1].masked);
 }

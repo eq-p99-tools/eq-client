@@ -10,7 +10,8 @@
 //! time, as a player walking a circuit would meet them. The output is one JSON
 //! line for each zone and pass, in milliseconds, with the sizes that explain
 //! them. The models named after a zone are read one after another as the
-//! renderer reads its nearby spawns, sharing one zone's donor archives.
+//! renderer reads its nearby spawns, sharing one zone's donor archives. Each
+//! pass ends with a line for a sample of the installed item models.
 //!
 //! Steps marked `frame_` run on the frame thread in the client, so they are a
 //! freeze; the others run behind the loading screen. `scene_steps` are parts
@@ -21,7 +22,7 @@ use bevy::{
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
 };
-use eq_client_assets::{ZoneAsset, characters::DonorArchives};
+use eq_client_assets::{ZoneAsset, characters::DonorArchives, items::ItemModels};
 use eq_client_movement::PlayerBody;
 use eq_client_world::{
     gpu_assets,
@@ -40,6 +41,8 @@ use std::{
 /// The model the player is given.
 const PLAYER: &str = "HUM";
 const DDS_HEADER: usize = 128;
+/// About how many item models are read in each pass.
+const ITEMS: usize = 60;
 
 /// Runs `work`, giving its result and how many milliseconds it took.
 fn timed<T>(work: impl FnOnce() -> T) -> (T, f64) {
@@ -212,6 +215,34 @@ fn spawns(source: SceneSource<'_>, zone: &str, models: &[String], stores: &mut S
     Value::Array(rows)
 }
 
+/// Building the pictures of held items, spread over the installed ones, which
+/// the client does one model at a time during play.
+fn items(directory: &Path) -> Result<Value, Box<dyn Error>> {
+    let (library, open_ms) = timed(|| ItemModels::open(directory));
+    let mut library = library?;
+    let mut names: Vec<_> = library.names().map(str::to_owned).collect();
+    names.sort_unstable();
+    let step = names.len().div_ceil(ITEMS).max(1);
+    let (mut read, mut built, mut slowest) = (0.0, 0.0, 0.0_f64);
+    let mut count = 0;
+    for name in names.iter().step_by(step) {
+        let (model, ms) = timed(|| library.model(name));
+        read += ms;
+        let Ok(Some(model)) = model else { continue };
+        let (_textures, ms) = timed(|| gpu_assets::BuiltTextures::of(model.textures));
+        built += ms;
+        slowest = slowest.max(ms);
+        count += 1;
+    }
+    Ok(json!({
+        "open_ms": open_ms,
+        "items": count,
+        "read_ms": read,
+        "textures_ms": built,
+        "slowest_textures_ms": slowest,
+    }))
+}
+
 fn measure(
     directory: &Path,
     (zone, models): (&str, &[String]),
@@ -340,6 +371,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             row.insert("pass".into(), json!(pass));
             println!("{}", Value::Object(row));
         }
+        println!(
+            "{}",
+            json!({ "pass": pass, "item_models": items(&directory)? })
+        );
     }
     Ok(())
 }

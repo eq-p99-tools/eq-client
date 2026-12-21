@@ -16,7 +16,7 @@ use eq_client_assets::{
 use image::{RgbaImage, imageops::FilterType};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-pub use zone_textures::ZoneTextures;
+pub use zone_textures::{ZoneGraphics, ZoneTextures};
 /// A zone texture's images, as drawn and as masked.
 pub struct TextureImages {
     opaque: Handle<Image>,
@@ -545,13 +545,13 @@ pub fn animate_objects(
     }
 }
 
-/// Uploads a zone's textures as images.
+/// Builds and stores a model's textures as images.
 #[must_use]
 pub fn create_texture_images(
     textures: Vec<eq_client_assets::ZoneTexture>,
     images: &mut impl Store<Image>,
 ) -> Vec<TextureImages> {
-    create_texture_images_masking(textures, None, images)
+    BuiltTextures::of(textures).store(images)
 }
 
 /// Which textures a masked or additive draw shows, directly or as a frame
@@ -575,56 +575,74 @@ pub fn masked_texture_use<'a>(
     used
 }
 
-/// As [`create_texture_images`], but a texture that `masked_use` marks as
-/// never drawn masked shares its drawn image as its masked one.
-pub fn create_texture_images_masking(
-    textures: Vec<eq_client_assets::ZoneTexture>,
-    masked_use: Option<&[bool]>,
-    images: &mut impl Store<Image>,
-) -> Vec<TextureImages> {
-    // Zone textures that came as DXT blocks go to the GPU as blocks, a
-    // quarter to an eighth of their decoded size, when it takes BC.
-    let use_blocks = masked_use.is_some() && BC_TEXTURES.load(Ordering::Relaxed);
-    // Mip chains (and encoding them) are most of a zone's load time with an
-    // HD pack, and each texture's is its own, so they're built in parallel;
-    // only adding them to the assets stays on this thread.
-    let built = map_in_parallel(textures, |index, texture| {
-        // A texture without a key (every DDS, most BMPs) masks by its
-        // own alpha alone, so its masked image is its drawn one.
-        let keyed = |pixel: &[u8; 4]| {
-            texture.color_key.is_some_and(|key| pixel[..3] == key) && pixel[3] != 0
-        };
-        // A zone draws only a few dozen of its hundreds of textures masked,
-        // and many textures have no texel the key would clear. The rest
-        // draw the same either way, so one image serves both and the
-        // texture's memory isn't paid twice.
-        let drawn_masked = masked_use.is_none_or(|used| used.get(index).copied().unwrap_or(true));
-        let needs_mask = drawn_masked && texture.rgba8.as_chunks::<4>().0.iter().any(keyed);
-        let masked_pixels = needs_mask.then(|| {
-            let mut pixels = texture.rgba8.clone();
-            for pixel in pixels.as_chunks_mut::<4>().0 {
-                if keyed(pixel) {
-                    pixel[3] = 0;
+/// Textures as images with their mip chains, each with its masked copy where
+/// that differs, not yet stored. Making them takes long enough to stall a
+/// frame, so the job that reads the textures does it.
+#[derive(Default)]
+pub struct BuiltTextures(Vec<(Image, Option<Image>)>);
+
+impl BuiltTextures {
+    /// Any model's textures.
+    #[must_use]
+    pub fn of(textures: Vec<eq_client_assets::ZoneTexture>) -> Self {
+        Self::masking(textures, None)
+    }
+
+    /// As [`Self::of`], but a texture that `masked_use` marks as never drawn
+    /// masked shares its drawn image as its masked one.
+    #[must_use]
+    pub fn masking(
+        textures: Vec<eq_client_assets::ZoneTexture>,
+        masked_use: Option<&[bool]>,
+    ) -> Self {
+        // Zone textures that came as DXT blocks go to the GPU as blocks, a
+        // quarter to an eighth of their decoded size, when it takes BC.
+        let use_blocks = masked_use.is_some() && BC_TEXTURES.load(Ordering::Relaxed);
+        // Mip chains (and encoding them) are most of a zone's load time with an
+        // HD pack, and each texture's is its own, so they're built in parallel.
+        Self(map_in_parallel(textures, |index, texture| {
+            // A texture without a key (every DDS, most BMPs) masks by its
+            // own alpha alone, so its masked image is its drawn one.
+            let keyed = |pixel: &[u8; 4]| {
+                texture.color_key.is_some_and(|key| pixel[..3] == key) && pixel[3] != 0
+            };
+            // A zone draws only a few dozen of its hundreds of textures masked,
+            // and many textures have no texel the key would clear. The rest
+            // draw the same either way, so one image serves both and the
+            // texture's memory isn't paid twice.
+            let drawn_masked =
+                masked_use.is_none_or(|used| used.get(index).copied().unwrap_or(true));
+            let needs_mask = drawn_masked && texture.rgba8.as_chunks::<4>().0.iter().any(keyed);
+            let masked_pixels = needs_mask.then(|| {
+                let mut pixels = texture.rgba8.clone();
+                for pixel in pixels.as_chunks_mut::<4>().0 {
+                    if keyed(pixel) {
+                        pixel[3] = 0;
+                    }
                 }
-            }
-            pixels
-        });
-        let masked =
-            masked_pixels.map(|pixels| create_image(texture.width, texture.height, pixels));
-        let opaque = match texture.compressed.as_ref().filter(|_| use_blocks) {
-            Some(compressed) => create_compressed_image(&texture, compressed),
-            None => create_image(texture.width, texture.height, texture.rgba8),
-        };
-        (opaque, masked)
-    });
-    built
-        .into_iter()
-        .map(|(opaque, masked)| {
-            let opaque = images.add(opaque);
-            let masked = masked.map_or_else(|| opaque.clone(), |masked| images.add(masked));
-            TextureImages { opaque, masked }
-        })
-        .collect()
+                pixels
+            });
+            let masked =
+                masked_pixels.map(|pixels| create_image(texture.width, texture.height, pixels));
+            let opaque = match texture.compressed.as_ref().filter(|_| use_blocks) {
+                Some(compressed) => create_compressed_image(&texture, compressed),
+                None => create_image(texture.width, texture.height, texture.rgba8),
+            };
+            (opaque, masked)
+        }))
+    }
+
+    /// Stores the images, in the textures' order.
+    pub fn store(self, images: &mut impl Store<Image>) -> Vec<TextureImages> {
+        self.0
+            .into_iter()
+            .map(|(opaque, masked)| {
+                let opaque = images.add(opaque);
+                let masked = masked.map_or_else(|| opaque.clone(), |masked| images.add(masked));
+                TextureImages { opaque, masked }
+            })
+            .collect()
+    }
 }
 
 /// `work` over `items` with their indices, on as many threads as the machine

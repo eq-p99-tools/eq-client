@@ -238,7 +238,7 @@ fn the_production_zone_leave_drops_controllers_and_reentry_starts_at_frame_zero(
     assert!(!gpu_assets::ZoneTextures::replace(
         app.world_mut(),
         previous_scene,
-        zone()
+        zone().into()
     ));
     let next = &app.world().resource::<doors::Models>().0["TEST"].primitives[1].1;
     assert_ne!(next, &previous);
@@ -360,14 +360,14 @@ fn a_texture_change_keeps_the_current_frame_deadline_and_mirrored_door_material(
     assert!(!gpu_assets::ZoneTextures::replace(
         app.world_mut(),
         scene,
-        bad
+        bad.into()
     ));
     assert_eq!(ground_image(&mut app), COLORS[1]);
     assert_eq!(frame(&app, &door), COLORS[1]);
     assert!(gpu_assets::ZoneTextures::replace(
         app.world_mut(),
         scene,
-        textured_zone(true)
+        textured_zone(true).into()
     ));
     assert_eq!(ground_image(&mut app), COLORS[1]);
     for handle in [&door, &reflected] {
@@ -383,7 +383,7 @@ fn a_texture_change_keeps_the_current_frame_deadline_and_mirrored_door_material(
     assert!(gpu_assets::ZoneTextures::replace(
         app.world_mut(),
         scene,
-        textured_zone(false)
+        textured_zone(false).into()
     ));
     assert_eq!(frame(&app, &door), COLORS[2]);
     tick(&mut app, 101);

@@ -26,7 +26,9 @@ pub use eq_client_world::scene_collision::{
     SpotVerdict, check_select_spot, propose_select_spot, select_spot_main_island, select_spot_mesh,
     zone_collision,
 };
-use gpu_assets::{create_material, create_render_primitives, create_texture_images};
+#[cfg(test)]
+use gpu_assets::create_texture_images;
+use gpu_assets::{create_material, create_render_primitives};
 use motion::PlayerBody;
 #[cfg(test)]
 use scene_collision::object_transform;
