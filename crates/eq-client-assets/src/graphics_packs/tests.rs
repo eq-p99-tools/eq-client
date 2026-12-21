@@ -165,22 +165,51 @@ fn missing_and_corrupt_sources_are_distinct_and_reopening_reads_current_bytes() 
 }
 
 #[test]
-fn graphics_startup_keeps_managed_files_out_of_the_stock_fallback() {
+fn graphics_startup_uses_installed_files_with_or_without_launcher_metadata() {
     let root = Installation::new();
-    let ids = ["hd".to_owned()];
-    root.put("hd/tree.png", &png(1));
-    assert!(GraphicsPacks::for_launch(&root.0, &ids).unwrap().selected());
+    root.put("one/tree.png", &png(1));
+    root.put("two/tree.png", &png(2));
     let cache = root.0.join(".eq-launcher-graphics");
+    let check = || {
+        assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
+        for (ids, expected) in [(["one", "two"], 2), (["two", "one"], 1)] {
+            let packs = GraphicsPacks::for_launch(&root.0, &ids.map(String::from)).unwrap();
+            let tree = packs.loose_texture("tree.png").unwrap().unwrap();
+            assert_eq!(tree.rgba8[0], expected);
+        }
+    };
+    check();
     assert!(!cache.exists());
     fs::create_dir(&cache).unwrap();
     fs::write(cache.join("switch.json"), b"unfinished").unwrap();
-    assert!(GraphicsPacks::for_launch(&root.0, &ids).is_err());
-    assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
+    check();
     fs::remove_file(cache.join("switch.json")).unwrap();
     fs::create_dir(cache.join("original")).unwrap();
+    fs::write(cache.join("active.json"), b"stale").unwrap();
+    check();
+    assert!(!cache.join("switch.lock").exists());
+    assert_eq!(fs::read(cache.join("active.json")).unwrap(), b"stale");
+}
+
+#[test]
+fn graphics_switch_lock_excludes_only_an_active_writer_and_outlives_pack_reads() {
+    let root = Installation::new();
+    root.put("one/tree.png", &png(1));
+    let cache = root.0.join(".eq-launcher-graphics");
+    fs::create_dir(&cache).unwrap();
+    let writer = File::create(cache.join("switch.lock")).unwrap();
+    let ids = ["one".to_owned()];
+    let first = GraphicsPacks::for_launch(&root.0, &ids).unwrap();
+    let other = GraphicsPacks::for_launch(&root.0, &[]).unwrap();
+    assert!(writer.try_lock().is_err());
+    drop(first);
+    assert!(writer.try_lock().is_err());
+    drop(other);
+    writer.try_lock().unwrap();
     assert!(GraphicsPacks::for_launch(&root.0, &ids).is_err());
-    // A direct start reads installed archives, including any original-game replacements.
-    assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
+    assert!(GraphicsPacks::for_launch(&root.0, &[]).is_err());
+    writer.unlock().unwrap();
+    assert!(GraphicsPacks::for_launch(&root.0, &ids).unwrap().selected());
 }
 
 #[test]

@@ -13,7 +13,7 @@ use crate::{LoadError, zone_name};
 pub struct ZoneSource {
     path: PathBuf,
     eqg: bool,
-    verify_geometry: bool,
+    changing_format: bool,
 }
 
 impl ZoneSource {
@@ -30,12 +30,12 @@ impl ZoneSource {
     }
 
     /// Whether prebuild must verify its current geometry key: the zone has
-    /// an EQG installed or shares archives with a managed installation.
-    /// Its terrain or placed solids can differ between runs. A cache count based only on settings cannot distinguish those
+    /// an EQG installed, chosen or not, so its source can differ between
+    /// runs. A cache count based only on settings cannot distinguish those
     /// sources.
     #[must_use]
     pub fn requires_geometry_key(&self) -> bool {
-        self.verify_geometry
+        self.changing_format
     }
 }
 
@@ -56,6 +56,6 @@ pub fn zone_source(directory: &Path, name: &str) -> Result<ZoneSource, LoadError
     Ok(ZoneSource {
         path: file.path,
         eqg: file.format == Format::Eqg,
-        verify_geometry: file.has_eqg || crate::graphics_packs::stock::managed(directory),
+        changing_format: file.has_eqg,
     })
 }

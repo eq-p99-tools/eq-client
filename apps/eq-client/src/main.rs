@@ -304,16 +304,6 @@ struct Arguments {
     #[arg(long, value_name = "ID")]
     graphics_pack: Vec<String>,
 
-    /// Shared graphics installation profile verified by the launcher.
-    #[arg(long, requires_all = ["graphics_manifest_sha256", "graphics_active_sha256"])]
-    graphics_profile: Option<String>,
-    /// SHA-256 of the launcher's signed graphics catalog manifest.
-    #[arg(long, requires = "graphics_profile")]
-    graphics_manifest_sha256: Option<String>,
-    /// SHA-256 of the active graphics record verified before launch.
-    #[arg(long, requires = "graphics_profile")]
-    graphics_active_sha256: Option<String>,
-
     /// A sound font (`.sf2`) for the zones' music, which the installation
     /// plays as MIDI sequences; without one music is silent. Any `.sf2` the
     /// installation ships is not used: the synthesizer refuses those as they
@@ -660,41 +650,12 @@ fn texture_warning(error: &std::io::Error) {
     eprintln!("warning: could not read graphics pack, using installed textures: {error}");
 }
 
-fn launch_graphics(
-    directory: &Path,
-    arguments: &Arguments,
-) -> std::io::Result<eq_client_assets::graphics_packs::GraphicsPacks> {
-    use eq_client_assets::graphics_packs::{GraphicsPacks, ManagedLaunch};
-    let ids = &arguments.graphics_pack;
-    match (
-        arguments.graphics_profile.as_deref(),
-        arguments.graphics_manifest_sha256.as_deref(),
-        arguments.graphics_active_sha256.as_deref(),
-    ) {
-        (None, None, None) => GraphicsPacks::for_launch(directory, ids),
-        (Some(profile), Some(manifest_sha256), Some(active_sha256)) => {
-            GraphicsPacks::for_managed_launch(
-                directory,
-                ids,
-                &ManagedLaunch {
-                    profile,
-                    manifest_sha256,
-                    active_sha256,
-                },
-            )
-        }
-        _ => Err(std::io::Error::other(
-            "incomplete launcher graphics handoff",
-        )),
-    }
-}
-
 fn preview_character(
     eq_directory: &Path,
     arguments: &Arguments,
     graphics: &eq_client_assets::graphics_packs::GraphicsPacks,
 ) -> Option<eq_client_assets::characters::CharacterAsset> {
-    let archive = eq_client_assets::characters::global_archive(eq_directory);
+    let archive = eq_directory.join("global_chr.s3d");
     eq_client_assets::graphics_packs::read_textures(
         &arguments.graphics_pack,
         |ids| {
@@ -762,7 +723,11 @@ fn main() {
     let client = start
         .as_ref()
         .map(|(presets, launch)| run_client(presets, launch.preset, mode, &eq_directory));
-    let graphics = launch_graphics(&eq_directory, &arguments).unwrap_or_else(|error| {
+    let graphics = eq_client_assets::graphics_packs::GraphicsPacks::for_launch(
+        &eq_directory,
+        &arguments.graphics_pack,
+    )
+    .unwrap_or_else(|error| {
         eprintln!("error: cannot select graphics packs: {error}");
         std::process::exit(2);
     });
