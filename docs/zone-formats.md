@@ -6,14 +6,17 @@ asked: none says which version of a zone it runs.
 
 1. The layout's archive, when it is installed: the classic S3D by default, or
    the EQG with the Revamped Zones option on.
+   An EQG that holds no zone descriptor, such as Nektulos's, has no world in it
+   and does not count beside a classic archive.
 2. Otherwise the other archive, when that one is installed. The EQG is read
    through a bounded EQGZ1 route for a first local geometry and region view.
 3. Otherwise the read reports the missing classic archive.
 
 The rule lives in one function, `archives::zone_file`. A Titanium-family
 installation has Bazaar only as an EQG and uses it under either layout. The
-option matters for the zones it carries both ways: Lavastorm, Nektulos, the
-Arena and two tutorial zones.
+option matters for the zones it carries both ways, of which Lavastorm is the one
+this reader takes. The Arena and two tutorial zones keep their descriptor in a
+file beside the archive, which is not read yet, so they stay classic.
 
 The original program (`eqgame.exe` 0x444116) always tries the EQG first and
 takes the S3D only when that load fails. The option follows it; the default does

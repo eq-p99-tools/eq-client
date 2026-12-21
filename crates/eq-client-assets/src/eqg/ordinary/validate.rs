@@ -19,11 +19,15 @@ pub(super) fn files(archive: &mut PfsReader<File>, zone: &str) -> Result<Vec<Str
         let Some((stem, extension)) = file.rsplit_once('.') else {
             return Err(unreadable(zone, &"unsupported EQG zone archive member"));
         };
-        if stem.is_empty()
-            || !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || !matches!(extension, "mod" | "ter" | "zon" | "dds" | "lit" | "bat")
-            || !names.insert(file)
-        {
+        // A mesh's name becomes an actor's. Any other member is only ever
+        // asked for by the name some record gives, and Lavastorm's pictures
+        // have spaces in theirs.
+        let allowed = match extension {
+            "mod" | "ter" => stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+            "zon" | "dds" | "lit" | "bat" => true,
+            _ => false,
+        };
+        if stem.is_empty() || !allowed || !names.insert(file) {
             return Err(unreadable(
                 zone,
                 &"unsupported or ambiguous EQG zone archive member",

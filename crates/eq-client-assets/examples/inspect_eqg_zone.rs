@@ -47,6 +47,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             Err(error) => println!("{file}: {error}"),
         }
     }
+    let loose = directory.join(format!("{name}.zon"));
+    match std::fs::read(&loose) {
+        Ok(bytes) => match zone::parse(&bytes) {
+            Ok(parsed) => descriptor("Beside the archive", &parsed)?,
+            Err(error) => println!(
+                "Beside the archive: {error}; {} bytes, starting {:?}",
+                bytes.len(),
+                String::from_utf8_lossy(&bytes[..bytes.len().min(400)])
+            ),
+        },
+        Err(error) => println!("Beside the archive: {error}"),
+    }
     meshes(&mut archive, &files)?;
     ordinary(&path, &name, point)
 }

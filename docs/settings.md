@@ -361,7 +361,7 @@ windows keep their positions and receive only a temporary reachable fit.
 | Rich Lighting | `rich_lighting` | On | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
 | Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
-| Revamped Zones | `revamped_zones` | Off | Loads the newer version of a zone when the game folder has both, such as Lavastorm or Nektulos. Turn it on only for a server that uses the newer zones; it takes effect the next time you enter a zone. The original client always prefers the newer version |
+| Revamped Zones | `revamped_zones` | Off | Loads the newer version of a zone when the game folder has both, such as Lavastorm. Turn it on only for a server that uses the newer zones; it takes effect the next time you enter a zone. The original client always prefers the newer version |
 | Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting |
 | Floating Combat Text | `floating_combat_text` | On | Draws received positive damage above known targets, in addition to chat |
 | Read the Spellbook Standing | `read_while_standing` | Off | Reads the spellbook without automatic sitting |

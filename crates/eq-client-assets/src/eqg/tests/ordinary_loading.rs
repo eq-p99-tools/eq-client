@@ -220,6 +220,9 @@ fn the_revamped_layout_reads_every_view_from_the_eqg_beside_a_classic_archive() 
         assert!(source.requires_geometry_key());
         assert_eq!(source.is_eqg(), layout == ZoneLayout::Revamped);
     }
+    // An EQG with no descriptor has no world to offer, as for the original.
+    overwrite_bazaar(dir.path(), &[("root.ter", &mesh(*b"EQGT"))]);
+    assert_eq!(views(ZoneLayout::Revamped), (1, 0, 0, 0));
     // A broken EQG is reported, never quietly swapped for the classic zone.
     std::fs::write(dir.path().join("bazaar.eqg"), b"not a PFS archive").unwrap();
     let revamped = ZoneLayout::Revamped;
@@ -323,6 +326,7 @@ fn ordinary_bazaar_actor_catalog_never_invents_a_static_placement() {
             ("bench.mod", &model),
             ("onlydoor.mod", &model),
             ("wall.dds", &png),
+            ("di _cave ceiling-c copy.dds", b"never asked for"),
         ],
     );
     for zone in [

@@ -201,10 +201,10 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
 /// refused, since only their order in the archive would tell them apart.
 fn descriptor(archive: &mut PfsReader<File>, zone: &str) -> Result<Vec<u8>, LoadError> {
     let missing = || LoadError::MissingWorld(format!("{zone}.zon"));
-    let mut found = archive.filenames()?.into_iter().filter(|name| {
-        name.rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("zon"))
-    });
+    let mut found = archive
+        .filenames()?
+        .into_iter()
+        .filter(|name| crate::archives::is_descriptor(name));
     let name = found.next().ok_or_else(missing)?;
     if found.next().is_some() {
         return Err(unreadable(zone, &"several EQG zone descriptors"));

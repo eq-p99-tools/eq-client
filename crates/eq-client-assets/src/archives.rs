@@ -12,6 +12,8 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use libeq::pfs::PfsReader;
+
 use crate::ZoneLayout;
 
 /// The two formats a zone's own archive comes in.
@@ -46,8 +48,10 @@ pub(crate) fn eqg_name(stem: &str) -> String {
 /// Chooses a zone's own archive by the files installed, the same way for
 /// every zone: the layout's own archive when that is installed, else the
 /// other one when that is, else the classic path, whose read then reports
-/// the missing file. Choosing reads nothing: a chosen file may still be
-/// refused by its reader, and is never swapped for the other one then.
+/// the missing file. An EQG without a descriptor is not a zone's own archive
+/// where there is a classic one. Choosing reads no more than an EQG's member
+/// names: a chosen file may still be refused by its reader, and is never
+/// swapped for the other one then.
 ///
 /// The original program (`eqgame.exe` 0x444116) tries the EQG first. No
 /// server says which layout it runs, so the player does, and the classic one
@@ -70,7 +74,8 @@ pub(crate) fn zone_file(
     };
     // The layout's archive that is there but cannot be opened is still the
     // zone's file: its read reports why.
-    if layout == ZoneLayout::Revamped && !missing(&eqg).unwrap_or(false) {
+    if layout == ZoneLayout::Revamped && !missing(&eqg).unwrap_or(false) && !lacks_descriptor(&eqg)
+    {
         return Ok(ZoneFile {
             path: eqg,
             format: Format::Eqg,
@@ -97,6 +102,23 @@ pub(crate) fn zone_file(
         }),
         Err(error) => Err((eqg, error)),
     }
+}
+
+/// Whether an EQG can be read and holds no zone descriptor: models only,
+/// with no world in it, as Nektulos's. The original then goes on to the S3D
+/// (`EQGraphicsDX9.dll` 0x10054d10).
+fn lacks_descriptor(eqg: &Path) -> bool {
+    File::open(eqg)
+        .ok()
+        .and_then(|file| PfsReader::open(file).ok()?.filenames().ok())
+        .is_some_and(|names| !names.iter().any(|name| is_descriptor(name)))
+}
+
+/// Whether an EQG's member is a zone descriptor, by its extension alone.
+pub(crate) fn is_descriptor(member: &str) -> bool {
+    member
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("zon"))
 }
 
 /// The file in `directory` that holds the archive `stem`.
