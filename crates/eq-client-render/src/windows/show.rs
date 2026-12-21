@@ -68,8 +68,8 @@ pub(super) fn persist(
                 .0
                 .official_settings()
                 .map(|official| {
-                    let shows = official.window_shows(&playing.character, &playing.world);
-                    (installed(&shows), Vec::new())
+                    let last = official.window_shows(&playing.character, &playing.world);
+                    (installed(&last), Vec::new())
                 })
                 .unwrap_or_default()
         },

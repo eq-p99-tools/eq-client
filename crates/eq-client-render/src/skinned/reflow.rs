@@ -311,12 +311,12 @@ mod tests {
     #[test]
     fn a_saved_sizes_scope_never_changes_for_the_same_frame() {
         use eq_client_assets::sidl::Library;
+        // Players' layout files hold this number.
+        const SAVED: u64 = 0x0523_e181_8fbd_30ca;
         let mut screen = Library::parse("<XML/>", "<XML/>")
             .unwrap()
             .screen("<XML><Screen item=\"Example\"><Style_Sizable>true</Style_Sizable><Size><CX>515</CX><CY>400</CY></Size></Screen></XML>", "Example")
             .unwrap();
-        // Players' layout files hold this number.
-        const SAVED: u64 = 0x0523e1818fbd30ca;
         assert_eq!(scope("synthetic", &screen), SAVED);
         // What the frame holds is no part of it.
         screen.tooltip = Some("Another".into());
