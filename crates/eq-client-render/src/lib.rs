@@ -184,6 +184,7 @@ mod trade;
 mod tradeskills;
 mod training;
 mod translocate;
+mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
@@ -503,6 +504,7 @@ pub fn run(
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
     frame_trace::install(&mut app);
+    ui_replay::install(&mut app);
     frame_limit::install(&mut app);
     display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
