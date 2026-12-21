@@ -124,18 +124,32 @@ fn answer(
             let request = stamp.on(request);
             out.owned_proposals += 1;
             out.physical_proposals += usize::from(controls.uses_scene());
+            let n = out.owned_proposals;
+            let state = format!("{session:?}");
+            let wet = state.split(", guard:").next().unwrap_or_default();
+            eprintln!(
+                "SWIM-INSPECT {n} before={before:?} request={:?} prior={wet:.850}",
+                request.command.position
+            );
             if let Err(reason) = session.inspect_swim_replay(request.as_ref(), &controls) {
+                eprintln!("SWIM-FAIL {n} {reason}");
                 out.replay_mismatches += 1;
                 out.first_mismatch.get_or_insert_with(|| reason.to_string());
             }
             let prior_basis = session.swim_basis();
             let inject_failure = out.refuse_next_send;
+            eprintln!("SWIM-SEND {n}");
             let result = session.send_swim_sample(request.as_ref(), Some(&controls), now, |_| {
                 if std::mem::take(&mut out.refuse_next_send) {
                     anyhow::bail!("transient failure during local send");
                 }
                 Ok(())
             });
+            eprintln!(
+                "SWIM-END {n} accepted={} position={:?}",
+                result.is_ok(),
+                session.position()
+            );
             if inject_failure && !out.refuse_next_send {
                 assert!(result.is_err());
                 assert_eq!(session.swim_basis(), prior_basis);

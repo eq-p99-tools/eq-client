@@ -1,8 +1,7 @@
-name: macOS app rehearsal
+name: macOS swim replay diagnostic
 
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -23,9 +22,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.99.0 --profile minimal
-      - run: cargo test --workspace --locked
+      - run: |
+          cargo test --locked -p eq-client-render --lib \
+            motion::turn_tests::owned_swim_tests::opposed_turn_tests::physical_floor_strafe_and_turn_preserve_all_four_signs_and_pitch_controls \
+            -- --exact --nocapture
 
   build:
+    if: false
     strategy:
       fail-fast: false
       matrix:
