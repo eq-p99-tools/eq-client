@@ -552,6 +552,14 @@ impl CharacterAsset {
         )
     }
 
+    /// Read the selected texture set for this model without changing its pose data.
+    ///
+    /// # Errors
+    /// Returns an error on a missing original or unreadable replacement.
+    pub fn reloaded_graphics(&self, packs: &crate::GraphicsPacks) -> Result<Self, LoadError> {
+        self.clone().with_graphics(packs)
+    }
+
     pub(super) fn with_graphics(mut self, packs: &crate::GraphicsPacks) -> Result<Self, LoadError> {
         if self.eqg.is_none() && !self.luclin && packs.selected() {
             let archive = self
