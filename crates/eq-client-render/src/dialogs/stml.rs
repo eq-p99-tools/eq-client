@@ -60,7 +60,7 @@ impl Document {
 
     /// The document's text in reading order, each run with its color, for a
     /// box that holds one text: a table's cells follow one another, each row
-    /// on its own line.
+    /// on its own line. Reports markup it can't show, as [`Self::spawn`] does.
     pub(crate) fn runs(&self) -> Vec<(String, Color)> {
         fn read(blocks: &[Block], runs: &mut Vec<(String, Color)>) {
             for block in blocks {
@@ -83,16 +83,35 @@ impl Document {
                 }
             }
         }
+        self.report();
         let mut runs = Vec::new();
         read(&self.blocks, &mut runs);
         runs
     }
 
-    pub(super) fn spawn(&self, parent: &mut ChildSpawnerCommands) {
+    /// Reports the markup this reader doesn't show.
+    fn report(&self) {
         for gap in &self.gaps {
             eq_client_core::gaps::unshown(gap);
         }
+    }
+
+    pub(super) fn spawn(&self, parent: &mut ChildSpawnerCommands) {
+        self.report();
         spawn_blocks(parent, &self.blocks);
+    }
+}
+
+/// Shows this markup in a text's own runs, in place of what it showed.
+pub(crate) fn show(commands: &mut Commands, text: Entity, markup: &str) {
+    commands.entity(text).despawn_children();
+    for (words, color) in Document::parse(markup).runs() {
+        commands.spawn((
+            TextSpan::new(words),
+            theme::font(Size::Body),
+            TextColor(color),
+            ChildOf(text),
+        ));
     }
 }
 

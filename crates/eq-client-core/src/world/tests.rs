@@ -22,6 +22,7 @@ mod spell_impact;
 mod spell_scribe;
 mod stealth;
 mod target_end;
+mod task_journal;
 mod task_offers;
 mod wear;
 mod weather;

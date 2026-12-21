@@ -68,7 +68,9 @@ mod outline_checkbox_tests;
 mod perimeter;
 mod reflow;
 #[cfg(test)]
-mod task_offer_tests;
+pub(crate) mod task_journal_tests;
+#[cfg(test)]
+pub(crate) mod task_offer_tests;
 #[cfg(test)]
 mod trade_accept_tests;
 pub(crate) use reflow::update as reflow_layout;
@@ -143,6 +145,7 @@ fn source(id: WindowId) -> Option<(&'static str, &'static str)> {
         WindowId::AlternateAdvancement => "EQUI_AAWindow.xml",
         WindowId::Training => "EQUI_TrainWindow.xml",
         WindowId::TaskOffer => "EQUI_TaskSelectWnd.xml",
+        WindowId::TaskJournal => "EQUI_TaskWnd.xml",
         WindowId::Tracking => "EQUI_TrackingWnd.xml",
         WindowId::SkillSelect => "EQUI_SkillsSelectWindow.xml",
         WindowId::Skills => "EQUI_SkillsWindow.xml",
