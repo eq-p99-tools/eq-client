@@ -20,7 +20,7 @@ fn prompt(asked: &Asked) -> Option<Prompt> {
 
 /// Capture the semantic answer, including a button named by its skin ID.
 fn answer(buttons: &Buttons, entity: Entity) -> Option<bool> {
-    let (_, .., (_, _, _, ((_, _, _, answer, _), ..))) = buttons.get(entity).ok()?;
+    let (.., (_, _, _, ((_, _, _, answer, _), ..))) = buttons.get(entity).ok()?;
     answer.map(|answer| answer.0)
 }
 

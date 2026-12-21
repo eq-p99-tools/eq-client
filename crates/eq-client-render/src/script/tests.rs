@@ -2352,7 +2352,7 @@ fn missed_answer(app: &mut App, entity: Entity, question: crate::confirm::Questi
     let status = app.world().resource::<RunStatus>();
     assert_eq!(status.phase(), Phase::Failed);
     assert!(status.events().back().unwrap().message.contains(reason));
-    assert!(answer_receipts(status).is_empty());
+    assert_eq!(answer_receipts(status), [] as [&str; 0]);
 }
 
 #[test]
