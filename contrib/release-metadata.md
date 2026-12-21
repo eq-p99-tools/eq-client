@@ -38,3 +38,9 @@ python3 -B contrib/release_metadata.py stage \
 ```
 
 The output directory must be new. Staging checks the exact input filenames, both executable digests, Windows checksums, notices and source. It preserves both packages byte for byte and writes `eq-client-release.json`. The combined `SHA256SUMS` covers the EXE, AppImage, LICENSE, THIRD-PARTY-NOTICES.md, SOURCE_COMMIT and JSON in that order. The release workflow passes all seven files to shared verification and attestation as one `ma-release` artifact. The command does not publish or authenticate the inputs.
+
+### Rehearse staging a universal Mac package
+
+For a three-platform rehearsal, add `--macos "$mac"`, `--macos-sha256 "$DMG_SHA256"` and `--mac-record-sha256 "$RECORD_SHA256"` to the stage command. Supply all three together. The Mac directory must contain only the versioned DMG and `mac-record.json` from the post-eject verifier. Pass both digests directly from the trusted verification job, independently of the downloaded files.
+
+Staging checks the record against the source and DMG, includes the installed app executable digest in the release metadata, and inserts the DMG after the AppImage in the checksum list. The record stays private to the build. The current two-platform draft workflow requires a matching verifier update before it can accept this eight-file inventory.
