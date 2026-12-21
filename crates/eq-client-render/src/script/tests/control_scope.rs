@@ -433,6 +433,70 @@ mod cursor_storage {
     }
 
     #[test]
+    fn empty_cursor_dispatches_the_first_step_after_the_receive_pass_in_both_modes() {
+        for store in [false, true] {
+            let (mut app, rx) = setup(false, false);
+            app.world_mut().resource_mut::<Bridge>().store_cursor_items = store;
+            session::inventory(
+                &mut app.world_mut().resource_mut::<OnlineState>(),
+                InventoryUpdate::Remove(InventorySlot::CURSOR),
+            );
+            let receipt = request(
+                &mut app,
+                1,
+                json!({"op":"start","source":"press(\"W\")\nwait(1000)\n","require_empty_cursor":true}),
+            );
+            assert_eq!(receipt.code, "start_queued");
+            assert!(
+                !app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::KeyW)
+            );
+            frame(&mut app, 10);
+            assert!(
+                app.world()
+                    .resource::<ButtonInput<KeyCode>>()
+                    .pressed(KeyCode::KeyW)
+            );
+            assert!(rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn currency_or_a_changed_cursor_never_authorizes_automatic_storage() {
+        for change_item in [false, true] {
+            let (mut app, rx) = setup(false, false);
+            assert_eq!(
+                start(&mut app, 1, "press(\"W\")\nwait(1000)\n").code,
+                "start_queued"
+            );
+            let reason = if change_item {
+                session::inventory(
+                    &mut app.world_mut().resource_mut::<OnlineState>(),
+                    InventoryUpdate::Remove(InventorySlot::CURSOR),
+                );
+                "cursor_inventory_changed"
+            } else {
+                session::news(
+                    &mut app.world_mut().resource_mut::<OnlineState>(),
+                    [WorldEvent::CoinsElsewhere {
+                        cursor: eq_client_core::Coins {
+                            gold: 1,
+                            ..default()
+                        },
+                        bank: default(),
+                        given: default(),
+                        offered: default(),
+                    }],
+                );
+                "cursor_coins"
+            };
+            frame(&mut app, 10);
+            failed(&app, &rx, reason);
+        }
+    }
+
+    #[test]
     fn intentional_preloaded_start_never_moves_an_item() {
         let (mut app, rx) = setup(true, false);
         assert_eq!(
