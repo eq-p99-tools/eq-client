@@ -46,14 +46,10 @@ pub(crate) fn retry_pack_error<T>(
     }
 }
 
-/// A launcher's ordered selection, from lowest to highest priority.
+/// An ordered texture pack selection, from lowest to highest priority.
 /// Reopen after changing the installation or selection.
 #[derive(Clone, Debug, Default)]
-pub struct GraphicsPacks {
-    folders: Vec<PathBuf>,
-    // Keep the startup reader alive while other systems reopen the installed archives.
-    _switch_lock: Option<std::sync::Arc<File>>,
-}
+pub struct GraphicsPacks(Vec<PathBuf>);
 
 impl GraphicsPacks {
     /// Select installed packs under `graphics/packs`. An empty selection
@@ -62,40 +58,7 @@ impl GraphicsPacks {
     /// # Errors
     /// Missing, linked, ambiguous or duplicate selections are refused.
     pub fn open(installation: &Path, ids: &[String]) -> io::Result<Self> {
-        Ok(Self {
-            folders: directories(&installation.join("graphics"), ids, "graphics")?,
-            _switch_lock: None,
-        })
-    }
-
-    /// Use the installed files as the base, even after a launcher texture switch.
-    /// Keep this selection alive for the session to prevent concurrent writes.
-    ///
-    /// # Errors
-    /// Returns selection errors or a busy or inaccessible switch lock.
-    pub fn for_launch(installation: &Path, ids: &[String]) -> io::Result<Self> {
-        let cache = installation.join(".eq-launcher-graphics");
-        let lock = cache.join("switch.lock");
-        match directory(&cache).and_then(|()| metadata(&lock)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Self::open(installation, ids);
-            }
-            Err(error) => return Err(error),
-            Ok(info) if !info.is_file() => return Err(invalid("expected a regular switch lock")),
-            Ok(_) => {}
-        }
-        let file = File::open(lock)?;
-        file.try_lock_shared().map_err(|error| match error {
-            fs::TryLockError::WouldBlock => io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "wait for the graphics switch to finish",
-            ),
-            fs::TryLockError::Error(error) => error,
-        })?;
-        Ok(Self {
-            _switch_lock: Some(file.into()),
-            ..Self::open(installation, ids)?
-        })
+        directories(&installation.join("graphics"), ids, "graphics").map(Self)
     }
 
     /// Open one original archive's texture sources once per load. A pack may
@@ -111,7 +74,7 @@ impl GraphicsPacks {
         };
         component(filename)?;
         let mut sources = Vec::new();
-        for folder in self.folders.iter().rev() {
+        for folder in self.0.iter().rev() {
             let Some(path) = child(folder, filename)? else {
                 continue;
             };
@@ -135,7 +98,7 @@ impl GraphicsPacks {
     /// Invalid paths, ambiguous entries and unreadable replacements fail the load.
     pub fn loose_texture(&self, name: &str) -> io::Result<Option<ZoneTexture>> {
         texture_name(name)?;
-        for folder in self.folders.iter().rev() {
+        for folder in self.0.iter().rev() {
             if let Some(bytes) = loose(folder, name).map_err(|e| at(folder, &e))? {
                 return decode(folder, name, &bytes, false).map(Some);
             }
@@ -162,7 +125,7 @@ impl std::fmt::Debug for TextureIndex {
 
 impl GraphicsPacks {
     pub(super) fn selected(&self) -> bool {
-        !self.folders.is_empty()
+        !self.0.is_empty()
     }
 
     pub(super) fn index(&self, name: &str) -> Result<TextureIndex, crate::LoadError> {

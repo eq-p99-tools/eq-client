@@ -165,15 +165,15 @@ fn missing_and_corrupt_sources_are_distinct_and_reopening_reads_current_bytes() 
 }
 
 #[test]
-fn graphics_startup_uses_installed_files_with_or_without_launcher_metadata() {
+fn ordered_packs_do_not_depend_on_launcher_metadata() {
     let root = Installation::new();
     root.put("one/tree.png", &png(1));
     root.put("two/tree.png", &png(2));
     let cache = root.0.join(".eq-launcher-graphics");
     let check = || {
-        assert!(!GraphicsPacks::for_launch(&root.0, &[]).unwrap().selected());
+        assert!(!GraphicsPacks::open(&root.0, &[]).unwrap().selected());
         for (ids, expected) in [(["one", "two"], 2), (["two", "one"], 1)] {
-            let packs = GraphicsPacks::for_launch(&root.0, &ids.map(String::from)).unwrap();
+            let packs = GraphicsPacks::open(&root.0, &ids.map(String::from)).unwrap();
             let tree = packs.loose_texture("tree.png").unwrap().unwrap();
             assert_eq!(tree.rgba8[0], expected);
         }
@@ -188,28 +188,10 @@ fn graphics_startup_uses_installed_files_with_or_without_launcher_metadata() {
     fs::write(cache.join("active.json"), b"stale").unwrap();
     check();
     assert!(!cache.join("switch.lock").exists());
+    let unrelated = File::create(cache.join("switch.lock")).unwrap();
+    unrelated.try_lock().unwrap();
+    check();
     assert_eq!(fs::read(cache.join("active.json")).unwrap(), b"stale");
-}
-
-#[test]
-fn graphics_switch_lock_excludes_only_an_active_writer_and_outlives_pack_reads() {
-    let root = Installation::new();
-    root.put("one/tree.png", &png(1));
-    let cache = root.0.join(".eq-launcher-graphics");
-    fs::create_dir(&cache).unwrap();
-    let writer = File::create(cache.join("switch.lock")).unwrap();
-    let ids = ["one".to_owned()];
-    let first = GraphicsPacks::for_launch(&root.0, &ids).unwrap();
-    let other = GraphicsPacks::for_launch(&root.0, &[]).unwrap();
-    assert!(writer.try_lock().is_err());
-    drop(first);
-    assert!(writer.try_lock().is_err());
-    drop(other);
-    writer.try_lock().unwrap();
-    assert!(GraphicsPacks::for_launch(&root.0, &ids).is_err());
-    assert!(GraphicsPacks::for_launch(&root.0, &[]).is_err());
-    writer.unlock().unwrap();
-    assert!(GraphicsPacks::for_launch(&root.0, &ids).unwrap().selected());
 }
 
 #[test]
