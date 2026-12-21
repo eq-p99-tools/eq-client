@@ -179,8 +179,10 @@ fn panel(panels: &Panels) -> Option<(Entity, bool)> {
 
 fn observe(
     mut trace: ResMut<Trace>,
-    mut events: MessageReader<KeyboardInput>,
-    mut mouse: MessageReader<bevy::input::mouse::MouseButtonInput>,
+    (mut events, mut mouse): (
+        MessageReader<KeyboardInput>,
+        MessageReader<bevy::input::mouse::MouseButtonInput>,
+    ),
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     authored: Option<Res<AuthoredInput>>,
     map: Res<KeyMap>,
