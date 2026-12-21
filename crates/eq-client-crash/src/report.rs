@@ -241,7 +241,7 @@ fn markdown(
             let _ = writeln!(
                 text,
                 "- `minidump.dmp`: every thread's stack when this report was written. Open it \
-                 in WinDbg or Visual Studio with `eq-client.pdb` from the same build. It can \
+                 in WinDbg or Visual Studio with `eq_client.pdb` from the same build. It can \
                  hold names and passwords, so don't share it."
             );
         }

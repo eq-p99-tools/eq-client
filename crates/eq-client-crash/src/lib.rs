@@ -14,7 +14,7 @@
 //! - `recent-log.txt`: the client's log for the last 30 seconds before the
 //!   report, kept in memory as the client runs.
 //! - `minidump.dmp`, on Windows: every thread's stack at the moment of the
-//!   report, for a debugger and the same build's `eq-client.pdb`.
+//!   report, for a debugger and the same build's `eq_client.pdb`.
 //! - `bead-command.txt`: the one line that files `report.md` as a bead.
 //!
 //! Four things write reports:
