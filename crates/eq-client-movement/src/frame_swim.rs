@@ -337,7 +337,6 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                 return false;
             };
             let handle = SwimSceneHandle::new(scene.clone());
-            eprintln!("SWIM-RESET {at:?}");
             let Ok(motion) = SwimSceneMotion::at_reset(handle, [at.x, at.y, at.z]) else {
                 return false;
             };
@@ -411,10 +410,6 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             };
             let from = Vec3::from_array(eq_client_core::render_position(current.position));
             let [x, y, z] = frame.origin;
-            eprintln!(
-                "SWIM-FRAME heading={heading} pitch={pitch} seconds={seconds} input={input:?} raw={:?} end={:?}",
-                frame.raw, frame.origin
-            );
             let to = Vec3::new(y, z, -x);
             if !online.permits_region_step(from, to)
                 || super::stop_at_zone_line(online.regions, from, to) != to

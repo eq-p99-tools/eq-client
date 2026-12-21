@@ -137,7 +137,6 @@ impl SwimScene for SwimCollision {
         Ok(self.world.solid_ground(self.render(origin)?, 0.0, 32767.0))
     }
     fn sweep(&self, from: [f32; 3], target: [f32; 3]) -> Result<[f32; 3]> {
-        let raw_target = target;
         let start = self.render(from)?;
         let target = self.render(target)?;
         let feet = start - Vec3::Y * self.offset;
@@ -153,9 +152,7 @@ impl SwimScene for SwimCollision {
                 .wet_step_checked(feet, delta, self.height)
                 .map_err(|()| anyhow::anyhow!("unsupported swim collision query"))?
         };
-        let result = eq(moved + Vec3::Y * self.offset);
-        eprintln!("SWIM-XYZ {from:?} {raw_target:?} {result:?}");
-        Ok(result)
+        Ok(eq(moved + Vec3::Y * self.offset))
     }
     fn clear_lift(&self, from: [f32; 3], target: [f32; 3]) -> Result<bool> {
         let from = self.render(from)? - Vec3::Y * self.offset;
