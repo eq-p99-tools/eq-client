@@ -102,6 +102,10 @@ pub struct ObjectAnimation {
 }
 
 impl ObjectAnimation {
+    pub(crate) fn targets(&self) -> impl Iterator<Item = AssetId<StandardMaterial>> + '_ {
+        self.targets.iter().map(Handle::id)
+    }
+
     #[cfg(test)]
     pub(crate) fn testing(frames: Vec<Handle<Image>>, target: Handle<StandardMaterial>) -> Self {
         Self {

@@ -437,7 +437,13 @@ fn shared_object_frames_reach_lit_placements_and_their_reflections() {
     use bevy::render::render_resource::Face;
     use std::time::Duration;
 
-    let (mut app, mesh, plain) = palace();
+    let (mut app, mesh, plain) = zone(1);
+    let shadows = |app: &mut App, on| {
+        let mut options = app.world_mut().resource_mut::<OptionsState>();
+        options.options.presentation.shadows = on;
+        options.options.presentation.shadow_clip = 100;
+    };
+    shadows(&mut app, false);
     let mut images = Assets::<Image>::default();
     let first = images.add(Image::default());
     let second = images.add(Image::default());
@@ -514,6 +520,15 @@ fn shared_object_frames_reach_lit_placements_and_their_reflections() {
     app.update();
     app.update();
     check(&app, &first, true);
+    // Outdoor shadows use the same shader even without Rich Lighting.
+    set(&mut app, false);
+    shadows(&mut app, true);
+    tick(&mut app);
+    check(&app, &second, true);
+    let made = app.world().resource::<Assets<RichMaterial>>().len();
+    tick(&mut app);
+    check(&app, &first, true);
+    assert_eq!(app.world().resource::<Assets<RichMaterial>>().len(), made);
 }
 
 #[test]
