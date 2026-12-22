@@ -201,7 +201,6 @@ impl Play {
         let mut refuse = false;
         // Only a step from a place the session has carries its own path.
         let cycle = matches!(&step, StepCommand::Move(request) if request.history.is_some());
-        let zz = format!("{step:?}");
         let result = match step {
             StepCommand::Ground { request, state } => {
                 let request = stamp.on(request);
@@ -236,12 +235,6 @@ impl Play {
             ),
             StepCommand::Turn { .. } => panic!("not a sample"),
         };
-        eprintln!(
-            "{:?} {zz} -> {:?} {:?}",
-            stamp.created,
-            self.session.position(),
-            result.as_ref().err()
-        );
         let refused = result
             .err()
             .map(|reason| format!("{reason:#}"))
@@ -268,7 +261,6 @@ impl Play {
     /// Changes the player's speeds by this factor at the session now, and at
     /// the client with the session's next answer.
     fn regrant(&mut self, factor: f32) {
-        eprintln!("{:?} REGRANT {factor}", self.bench.now);
         let mut grant = swimmer_grant();
         grant.units_per_second *= factor;
         if let Some(rate) = grant.walk.as_mut() {
