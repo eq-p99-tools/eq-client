@@ -158,7 +158,7 @@ fn shape_of(asset: &CharacterAsset, race: u32, look: &Appearance, helm: bool) ->
 /// other players of armor from the neck down only with those.
 pub(super) fn tell_model(
     online: Res<super::online::OnlineState>,
-    outbox: Res<crate::outbox::Outbox>,
+    outbox: ResMut<crate::outbox::Outbox>,
     player: Query<&super::character::AnimatedCharacter, With<crate::Player>>,
     mut told: Local<eq_client_state::told::Told<bool>>,
 ) {
