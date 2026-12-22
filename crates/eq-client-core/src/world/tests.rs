@@ -26,6 +26,7 @@ mod spell_scribe;
 mod stealth;
 mod target_end;
 mod targeting;
+mod task_journal;
 mod task_offers;
 mod trade_requests;
 mod wear;
