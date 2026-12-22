@@ -246,9 +246,9 @@ fn plan(
             if looks {
                 // A look that finds no dry ground waits out the interval too
                 // (0x48a026), whichever path takes the stroke.
-                let ready = Some(before.settled.now + SURFACE_HOP_INTERVAL);
-                controls.water.surface_hop = ready;
-                rollback.hop = ready;
+                let next = Some(before.settled.now + SURFACE_HOP_INTERVAL);
+                controls.water.surface_hop = next;
+                rollback.hop = next;
             }
             let rate = wet_stroke_rate(
                 swim,
