@@ -5163,12 +5163,6 @@ fn follow_kind_to(app: &mut App, origin: Vec3, distance: f32, kind: eq_client_co
         .follow_asked = Some(FollowAsked);
 }
 
-fn unfocus(app: &mut App) {
-    let world = app.world_mut();
-    let mut windows = world.query::<&mut Window>();
-    windows.single_mut(world).unwrap().focused = false;
-}
-
 #[test]
 fn water_follow_crosses_from_land_and_keeps_swimming_while_unfocused() {
     check_water_follow(eq_client_core::SpawnKind::Player);
@@ -5196,7 +5190,7 @@ fn check_water_follow(kind: eq_client_core::SpawnKind) {
             }),
     )));
     follow_kind_to(&mut app, Vec3::Y * 3.0, 60.0, kind);
-    unfocus(&mut app);
+    crate::keys::testing::lose_window(&mut app);
     let mut saw_land = false;
     let mut saw_fall = false;
     let mut wet_samples = 0;
@@ -5266,7 +5260,7 @@ fn level_swimming_and_follow_reenter_water_after_a_surface_exit() {
         let origin = Vec3::new(0.0, -0.001, 0.0);
         if following {
             follow_to(&mut app, origin, 60.0);
-            unfocus(&mut app);
+            crate::keys::testing::lose_window(&mut app);
         } else {
             online::testing::place(
                 &mut app.world_mut().resource_mut::<online::OnlineState>(),
@@ -5345,7 +5339,7 @@ fn water_follow_stops_within_one_swim_frame_of_reach() {
         let origin = Vec3::new(0.0, -4.0, 0.0);
         follow_to(&mut app, origin, reach + 0.01);
         match keyboard_owner {
-            "another window" => unfocus(&mut app),
+            "another window" => crate::keys::testing::lose_window(&mut app),
             "chat" => {
                 app.world_mut()
                     .resource_mut::<crate::keys::Typing>()
@@ -5455,7 +5449,7 @@ fn water_follow_pauses_for_stun_and_resumes_without_a_jump() {
     let (mut app, receiver) = app();
     app.insert_resource(Collision(Some(liquid_pool(Liquid::Water))));
     follow_to(&mut app, Vec3::new(0.0, -4.0, 0.0), 60.0);
-    unfocus(&mut app);
+    crate::keys::testing::lose_window(&mut app);
     for (revision, state) in [
         (1, eq_client_core::control::StunState::Stunned),
         (2, eq_client_core::control::StunState::Clear),
@@ -5493,7 +5487,7 @@ fn water_follow_does_not_resume_on_a_reused_spawn_in_a_new_admission() {
     let (mut app, receiver) = app();
     app.insert_resource(Collision(Some(liquid_pool(Liquid::Water))));
     follow_to(&mut app, Vec3::new(0.0, -4.0, 0.0), 60.0);
-    unfocus(&mut app);
+    crate::keys::testing::lose_window(&mut app);
     app.update();
     let ClientCommand::Step(Stamped {
         stamp,

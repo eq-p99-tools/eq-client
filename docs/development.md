@@ -207,8 +207,8 @@ change that removes one lowers it.
 
 Whether the client's window is in front must not change what the client does.
 Only `keys::release_on_focus_loss` reacts to losing the window, by letting go of
-the held keys and mouse buttons, because Windows tells a window behind others of
-no release. A drag or hold ends when its button is neither down nor just
+the held keys and mouse buttons. Nothing tells a window behind others of a mouse
+button going up, and Bevy lets go of the keys only a frame later. A drag or hold ends when its button is neither down nor just
 released, so it needs no check of its own.
 
 `crates/eq-client-assets/tests/focus_reads.rs` lists the few other places that

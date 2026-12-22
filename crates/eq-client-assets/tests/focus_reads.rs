@@ -6,6 +6,10 @@
 //! and so does a changed count in a listed file. Input needs no such check: a
 //! window behind others is sent no keys, and `keys::release_on_focus_loss` in
 //! the renderer lets go of the held ones.
+//!
+//! The scan sees the text of a read, not where its answer goes. What a listed
+//! file learns stays in that file: a helper there, such as the parked pointer,
+//! is not a way for other code to ask whether the window is in front.
 
 use std::{
     collections::BTreeMap,
@@ -34,7 +38,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     (
         "crates/eq-client-render/src/keys.rs",
         2,
-        "lets go of held keys and buttons, whose release is never told",
+        "lets go of held keys and buttons as the window goes behind others",
+    ),
+    (
+        "crates/eq-client-render/src/lib.rs",
+        1,
+        "opens the window without taking the focus, when asked to at launch",
     ),
     (
         "crates/eq-client-render/src/script.rs",
@@ -95,13 +104,18 @@ fn production(source: &str) -> impl Iterator<Item = &str> {
 }
 
 /// How many times `source` reads the window's focus outside its inline test
-/// modules, comments aside: the window's `focused` field, or a message that
-/// says it changed.
+/// modules, comments aside: the window's `focused` field, by a dot or inside
+/// the braces of a `Window { .. }`, or a message that says it changed or that
+/// the window is covered.
 fn reads(source: &str) -> usize {
-    production(source)
+    let code: Vec<&str> = production(source)
         .map(|line| line.split("//").next().unwrap_or(line))
+        .collect();
+    let messages: usize = code
+        .iter()
         .map(|line| {
             names(line, "WindowFocused")
+                + names(line, "WindowOccluded")
                 + names(line, "KeyboardFocusLost")
                 + line
                     .match_indices(".focused")
@@ -110,6 +124,32 @@ fn reads(source: &str) -> usize {
                             .starts_with(|next: char| next.is_alphanumeric() || "_(".contains(next))
                     })
                     .count()
+        })
+        .sum();
+    messages + in_window_braces(&code.join("\n"))
+}
+
+/// How many times `focused` is named inside the braces of a `Window { .. }`.
+fn in_window_braces(code: &str) -> usize {
+    code.match_indices("Window {")
+        .filter(|(at, _)| {
+            let before = &code[..*at];
+            // A function that returns a window opens its own body.
+            !before.ends_with("-> ")
+                && !before.ends_with(|letter: char| letter.is_alphanumeric() || letter == '_')
+        })
+        .map(|(at, opening)| {
+            let inside = &code[at + opening.len()..];
+            let mut depth = 1;
+            let end = inside.find(|letter| {
+                match letter {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => (),
+                }
+                depth == 0
+            });
+            names(&inside[..end.unwrap_or(inside.len())], "focused")
         })
         .sum()
 }
@@ -149,6 +189,17 @@ fn the_scanner_counts_reads_of_the_window_and_nothing_else() {
         0
     );
     assert_eq!(reads("MyWindowFocused WindowFocusedAt"), 0);
+    assert_eq!(reads("covered: MessageReader<WindowOccluded>"), 1);
+    assert_eq!(reads("fn open() -> Window { Window { focused: a } }"), 1);
+    assert_eq!(reads("let Window { focused, .. } = window;"), 1);
+    assert_eq!(
+        reads("let Window {\n    mode: Mode { full },\n    focused: front,\n    ..\n} = window;"),
+        1
+    );
+    assert_eq!(
+        reads("let MyWindow { focused } = a; Window { mode } focused"),
+        0
+    );
     assert_eq!(
         reads("#[cfg(test)]\npub(crate) mod tests {\n    w.focused = false;\n}\nw.focused;"),
         1

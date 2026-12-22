@@ -1340,8 +1340,9 @@ impl Keys<'_> {
 }
 
 /// Lets go of what the player holds as another window comes to the front: the
-/// keys, the mouse buttons and the mouse look. The window system tells a
-/// window behind others of no key going up, so a held key would stick.
+/// keys, the mouse buttons and the mouse look. Nothing tells a window behind
+/// others of a button going up, so a held one would stick. Bevy lets go of the
+/// keys itself, but a frame later.
 ///
 /// This is all that losing the window does. Dialogs, scripts, movement and
 /// everything else carry on as they were, and a script may hold its own keys

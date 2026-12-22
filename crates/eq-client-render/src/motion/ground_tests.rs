@@ -2472,8 +2472,7 @@ fn native_ground_a_grant_hands_ordinary_motion_only_the_unspent_accepted_interva
     assert_eq!(scene.refusals, 0);
 }
 
-/// Windows tells a window behind others of no key going up, so a held key ends
-/// with the window. What the player set going does not.
+/// A held key ends with the window. What the player set going does not.
 #[test]
 fn losing_the_window_ends_a_held_walk_but_not_autorun() {
     let apart = |a: eq_client_core::WorldPosition, b: eq_client_core::WorldPosition| {
