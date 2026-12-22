@@ -148,6 +148,8 @@ pub struct Changes {
     /// The corpse being looted, the merchant's stock, the coins, or the
     /// training at a guildmaster changed.
     pub trade: bool,
+    /// What this said of the purchase or sale the player waited on.
+    pub merchant_trade: Option<super::TradeNews>,
     /// Newly slain known NPCs whose death names the player as killer. These
     /// IDs identify the locally projected corpses, not permission to loot.
     pub kills: Vec<u16>,

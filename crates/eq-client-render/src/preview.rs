@@ -448,7 +448,6 @@ fn spellbook(news: Res<News>, mut shown: ResMut<super::windows::Shown>) {
 fn trade(
     news: Res<News>,
     mut online: ResMut<super::online::OnlineState>,
-    mut trade: ResMut<super::trade::TradeState>,
     real: crate::real_clock::RealClock,
 ) {
     // Their windows name them as the player saw them on opening, so both are
@@ -483,7 +482,6 @@ fn trade(
             &eq_client_core::world::NoSpells,
         );
     }
-    trade.preview("Preview merchant");
     let items = items();
     news.game(WorldEvent::Coins(Coins {
         platinum: 3,

@@ -35,7 +35,10 @@ pub(super) fn shown_now(
             sits == seated
         }
         Shows::WhileSelling(selling) => {
-            matches!(trade.chosen(), Some(crate::trade::Chosen::Carried(_))) == selling
+            matches!(
+                trade.chosen(),
+                Some(eq_client_core::world::Goods::Carried(_))
+            ) == selling
         }
         Shows::PetBuff(slot) => world
             .pet_buffs()
@@ -361,20 +364,22 @@ pub(super) fn trading_text(
             .loot()
             .map(|loot| loot.name.clone())
             .unwrap_or_default(),
-        Shows::Merchant => trade.merchant().unwrap_or_default().to_owned(),
+        Shows::Merchant => crate::trade::shop_name(world).to_owned(),
         Shows::ChosenName => chosen().map_or_else(String::new, |(item, _)| {
             quantity.map_or_else(
                 || item.details.name.clone(),
                 |count| format!("{} x{count}", item.details.name),
             )
         }),
-        Shows::ChosenPrice if trade.merchant_status().is_some() => {
-            trade.merchant_status().unwrap_or_default().into()
+        Shows::ChosenPrice if crate::trade::merchant_status(world).is_some() => {
+            crate::trade::merchant_status(world)
+                .unwrap_or_default()
+                .into()
         }
         Shows::ChosenPrice => match (trade.prices(), trade.chosen(), chosen()) {
             (Some(prices), Some(kind), Some((_, Some(price)))) => price_text(
                 prices,
-                matches!(kind, crate::trade::Chosen::Ware(_)),
+                matches!(kind, eq_client_core::world::Goods::Ware(_)),
                 price,
                 messages,
             ),

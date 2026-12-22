@@ -72,11 +72,13 @@ pub use notice::{
     ChannelLine, DuelNotice, InterruptPrint, ListingNotice, Notice, OtherCaster, Party, YellBearing,
 };
 pub use raid::{Raid, RaidNotice, RaidRank};
-pub use requests::{Asked, Request, Requests, Stage, Waiting};
+pub use requests::{Asked, Request, Requests, Stage, TradeNews, Waiting};
 pub use spell_impact::{SpellImpact, SpellImpactFilter, SpellImpactLine};
 pub use target::Target;
 pub use tracking::{TrackWindow, track_color};
-pub use trade::{Asker, Exchange, Loot, LootContinuation, Merchant, uses_titanium_trade_rules};
+pub use trade::{
+    Asker, Exchange, Goods, Loot, LootContinuation, Merchant, uses_titanium_trade_rules,
+};
 pub use vitals::{HpGauge, ReportedHp, Vitals};
 pub use who::{GuildStatus, ZonePlayer};
 
@@ -407,7 +409,7 @@ impl ClientWorld {
         now: Instant,
         spells: &dyn SpellCatalog,
     ) -> Changes {
-        let changes = match update {
+        let mut changes = match update {
             WorldUpdate::Connection(link) => {
                 let mut changes = self.connection(link.connected(), link.ended());
                 changes.notices.push(Notice::Connection {
@@ -446,6 +448,9 @@ impl ClientWorld {
             | WorldUpdate::MovementPacketSnapshot(_)
             | WorldUpdate::PingTimes(_) => Changes::default(),
         };
+        if !changes.ignored {
+            changes.merchant_trade = self.follow_trade(update);
+        }
         self.void_requests();
         changes
     }
@@ -718,6 +723,7 @@ impl ClientWorld {
         if self.zone.trade.merchant.take().is_some() {
             self.merchant_revision = self.merchant_revision.wrapping_add(1);
         }
+        self.void_requests();
     }
 
     /// The player asked a character to trade, holding something to hand

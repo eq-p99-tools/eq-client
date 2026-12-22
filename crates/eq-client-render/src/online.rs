@@ -209,9 +209,9 @@ impl Panels<'_> {
     }
 
     /// Reconcile merchant intent only with admitted worker updates.
-    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes, world: &ClientWorld) {
+    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes) {
         if !changes.ignored
-            && let Some(notice) = self.trade.merchant_news(update, world)
+            && let Some(notice) = self.trade.merchant_news(update, changes.merchant_trade)
         {
             changes.notices.push(notice);
         }
@@ -440,7 +440,6 @@ impl Panels<'_> {
             // Requests and choices made in the old admission are void.
             self.combat.reset();
             *self.items = super::items::ItemState::default();
-            self.trade.reset_opening_shop();
             if let Some(book) = self.book.as_mut() {
                 **book = super::spellbook::BookSelection::default();
             }
@@ -671,7 +670,7 @@ pub(super) fn receive(
                 .sounds
                 .combat_news(&state.world, &update, &changes, death_voice, now);
             panels.sounds.door_news(&state.world, &update, now);
-            panels.merchant_news(&update, &mut changes, &state.world);
+            panels.merchant_news(&update, &mut changes);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();
                 chat.socials = super::socials::Inbox::default();

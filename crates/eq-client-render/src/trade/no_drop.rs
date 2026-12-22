@@ -13,9 +13,7 @@ use crate::{
     outbox::Outbox,
 };
 use bevy::prelude::*;
-use eq_client_core::{
-    ClientCommand, inventory::InventoryItem, no_drop::LootNoDrop, world::ClientWorld,
-};
+use eq_client_core::{inventory::InventoryItem, no_drop::LootNoDrop, world::ClientWorld};
 use std::time::{Duration, Instant};
 
 /// The question's string.

@@ -107,10 +107,16 @@ impl ClientWorld {
 
     /// News of the merchant's stock and the player's trades with them.
     pub(super) fn merchant_news(&mut self, update: &MerchantUpdate, changes: &mut Changes) {
-        if self
-            .zone
+        let zone = &mut self.zone;
+        let named = |id: u16| {
+            zone.spawns
+                .get(&id)
+                .map(|spawn| crate::entities::display_name(&spawn.state.name))
+                .unwrap_or_default()
+        };
+        if zone
             .trade
-            .merchant(update, self.merchant_revision.wrapping_add(1))
+            .merchant(update, self.merchant_revision.wrapping_add(1), named)
         {
             match update {
                 MerchantUpdate::Opened { .. }

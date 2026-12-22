@@ -2,7 +2,8 @@ use super::super::{Action, TradeState, input};
 use super::*;
 use crate::online::{OnlineState, testing};
 use eq_client_core::{
-    SpawnKind, SpawnState, WorldEvent, WorldUpdate, loot::LootUpdate, world::NoSpells,
+    ClientCommand, SpawnKind, SpawnState, WorldEvent, WorldUpdate, loot::LootUpdate,
+    world::NoSpells,
 };
 use eq_client_core::{loot::LootCommand, stamp::Stamped};
 use std::sync::mpsc::Receiver;

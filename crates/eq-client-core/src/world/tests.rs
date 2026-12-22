@@ -23,6 +23,7 @@ mod spell_scribe;
 mod stealth;
 mod target_end;
 mod task_offers;
+mod trade_requests;
 mod wear;
 mod weather;
 mod zone_line_zones;
@@ -3570,6 +3571,7 @@ fn a_merchant_offers_what_eqemu_paid_for_each_sale() {
     // which counts as one.
     let merchant = Merchant {
         merchant_id: 8,
+        name: String::new(),
         stock: std::collections::BTreeMap::new(),
         rate: rate(1.0),
     };
