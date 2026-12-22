@@ -29,7 +29,7 @@ const PAST: [f32; 3] = [1.5, 3.0, 4.5];
 /// The highest edge over the water a swimmer gets out onto: what the first
 /// surface hop clears, wherever in its stroke it is made.
 const HOP: f32 = 4.0;
-/// The most a swimmer steps down into water from a ledge.
+/// The most a swimmer steps down into water from a ledge, or comes up for air.
 const HIGHEST: f32 = 100.0;
 /// What a unit swum costs against one walked, and how much more one with the
 /// head under does.
@@ -334,8 +334,12 @@ impl Water {
         let (rise, fall) = (wet(at + up)?, wet(at - up)?);
         let high = (at.y + rise - FLOAT).min(roof.y).max(at.y);
         let low = (at.y + fall + FLOAT).max(bed.y).min(at.y);
-        // Under a roof the way keeps off it where there is room to.
-        let kept = if covered.is_some() && roof.y <= at.y + rise - FLOAT {
+        let kept = if high - at.y > self.breath.min(HIGHEST) {
+            // Some shafts have no lid, and their water goes on up outside the
+            // zone: with no surface in reach the way stays where it is.
+            at.y
+        } else if covered.is_some() && roof.y <= at.y + rise - FLOAT {
+            // Under a roof the way keeps off it where there is room to.
             high - ((high - low) / 2.0).min(0.5)
         } else {
             high
@@ -351,6 +355,19 @@ impl Water {
         });
         self.cells.entry(cell).or_default().push(id);
         Some(id)
+    }
+
+    /// The way starts in column `at`. One whose head is under there gains
+    /// nothing by staying, however far the way up for air is.
+    pub fn start(&mut self, at: u32) {
+        if self.holds(at) && self.submerged(self.column(at).at) {
+            self.under.insert(at, f32::NEG_INFINITY);
+        }
+    }
+
+    /// Whether the head of one with the feet at `at` is under.
+    fn submerged(&self, at: Vec3) -> bool {
+        self.world.liquid_at(self.head(at)) == Some(Liquid::Water)
     }
 
     /// The column shore `index` leads to.
@@ -533,7 +550,7 @@ impl Water {
         if !self.holds(to) {
             return;
         }
-        let under = if self.world.liquid_at(self.head(entry)) == Some(Liquid::Water) {
+        let under = if self.submerged(entry) {
             let before = self.under.get(&at).copied().unwrap_or(0.0);
             before + over[0].distance(over[1]) + over[1].distance(entry)
         } else {

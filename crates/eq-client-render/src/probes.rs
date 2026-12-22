@@ -2089,6 +2089,7 @@ fn inspect_mesh_routes() {
                 lifts: std::sync::Arc::default(),
                 drops,
                 swims: None,
+                ducks: None,
                 scope: Scope::Whole,
                 goal_height: None,
             });
@@ -2473,6 +2474,7 @@ fn inspect_mesh_sizes() {
             lifts: std::sync::Arc::default(),
             drops: 0.0,
             swims: None,
+            ducks: None,
             scope: Scope::Whole,
             goal_height: None,
         });
@@ -2640,6 +2642,7 @@ fn inspect_mesh_leg() {
             lifts: std::sync::Arc::default(),
             drops: 0.0,
             swims: None,
+            ducks: None,
             scope: Scope::Whole,
             goal_height: None,
         });

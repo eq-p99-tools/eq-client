@@ -50,11 +50,10 @@ pub struct Settings {
     /// name): the build asks each size for its height plus this much
     /// headroom, as the capsule's top stands that high.
     pub lift: f32,
-    /// The floor-to-ceiling room the generation's own headroom test asks of
-    /// each size standing, over its capsule's (Titanium 0x48bb83, read R1d;
-    /// checklist 6.504): a span fits a size when its headroom is at least
-    /// the larger of the two. 0 asks nothing more than the capsule.
-    pub standing_room: [f32; 3],
+    /// The floor-to-ceiling room each size passes in, for a generation that
+    /// ducks where its own headroom test refuses it upright; 0 for the
+    /// capsule's.
+    pub room: [f32; 3],
     /// How far over its feet the program raises a walking body, so what
     /// stands lower never stops it; 0 when it walks as the capsule.
     pub steps_over: f32,
@@ -91,7 +90,7 @@ impl Settings {
             height,
             sizes: [height; 3],
             lift: super::LIFT,
-            standing_room: [0.0; 3],
+            room: [0.0; 3],
             steps_over: 0.0,
             climb: super::MAX_GROUNDED_STEP,
             // What the walk's own steps are sure to get up: `climb` in every
@@ -118,30 +117,31 @@ impl Settings {
         }
     }
 
-    /// These settings with each size's standing room set by `room`, given
-    /// the size's height: the room the generation's headroom test asks.
+    /// These settings with the room each size passes in set by `room`, given
+    /// the size's height.
     ///
     /// # Panics
     ///
     /// When the room isn't shortest first, as the sizes are.
     #[must_use]
-    pub fn with_standing_room(self, room: impl Fn(f32) -> f32) -> Self {
-        let standing_room = self.sizes.map(room);
+    pub fn with_room(self, room: impl Fn(f32) -> f32) -> Self {
+        let room = self.sizes.map(room);
         assert!(
-            standing_room[0] <= standing_room[1] && standing_room[1] <= standing_room[2],
-            "standing room shortest first: {standing_room:?}"
+            room[0] <= room[1] && room[1] <= room[2],
+            "room shortest first: {room:?}"
         );
-        Self {
-            standing_room,
-            ..self
-        }
+        Self { room, ..self }
     }
 
-    /// The headroom a span needs to fit size `index`: its capsule's top, or
-    /// the generation's standing room where that is more.
+    /// The headroom a span needs to fit size `index`: the room set for it, or
+    /// else its capsule's top.
     #[must_use]
     pub fn clearance(&self, index: usize) -> f32 {
-        (self.sizes[index] + self.lift).max(self.standing_room[index])
+        if self.room[index] > 0.0 {
+            self.room[index]
+        } else {
+            self.sizes[index] + self.lift
+        }
     }
 }
 

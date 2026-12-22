@@ -87,7 +87,7 @@ fn a_zone_line_under_water_is_swum_to_at_its_highest() {
             &world,
             Some(Arc::clone(&mesh)),
             Vec3::new(-50.0, 0.0, 0.0),
-            HEIGHT,
+            (HEIGHT, None),
             1.0,
             &[],
             &Ways::default(),

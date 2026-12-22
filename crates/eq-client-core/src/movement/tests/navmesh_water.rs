@@ -73,6 +73,7 @@ fn search(
         lifts: Arc::default(),
         drops: 0.0,
         swims,
+        ducks: None,
         scope: Scope::Whole,
         goal_height: Some(1.0),
     });
@@ -177,6 +178,50 @@ fn a_tunnel_under_water_is_swum_for_as_long_as_the_breath_lasts() {
     assert!(deepest + HEIGHT <= -20.0, "{path:?}");
     let (progress, _) = search(&mesh, &world, ends, Some(50.0));
     assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
+}
+
+#[test]
+fn water_that_goes_on_past_the_top_of_a_shaft_gives_no_air() {
+    // The far pool's water has no surface anywhere near, as in a shaft drawn
+    // without a lid: a way in and out of it stays down where it came in.
+    let long = 60.0;
+    let (world, mesh) = pools(long);
+    let end = long / 2.0;
+    let boxes = vec![
+        (
+            Vec3::new(-end - 120.0, -60.0, -20.0),
+            Vec3::new(0.0, SURFACE, 20.0),
+            Liquid::Water,
+        ),
+        (
+            Vec3::new(0.0, -60.0, -20.0),
+            Vec3::new(end + 20.0, 400.0, 20.0),
+            Liquid::Water,
+        ),
+    ];
+    let world = world.with_liquids(Boxes(boxes));
+    let bank = Vec3::new(-140.0, 0.0, 0.0);
+    let shaft = Vec3::new(end + 10.0, -28.0, 0.0);
+    for ends in [(bank, shaft), (shaft, bank)] {
+        let (progress, held) = search(&mesh, &world, ends, Some(150.0));
+        let path = found(progress);
+        assert_eq!(fallback(&*held), None);
+        let highest = path.iter().filter(|at| at.x > 0.0).map(|at| at.y);
+        assert!(highest.fold(f32::MIN, f32::max) < -20.0, "{path:?}");
+    }
+}
+
+#[test]
+fn one_already_under_water_is_led_out_however_far_it_is() {
+    let (world, mesh) = pools(60.0);
+    let bank = Vec3::new(-140.0, 0.0, 0.0);
+    let middle = Vec3::new(0.0, -28.0, 0.0);
+    let (progress, _) = search(&mesh, &world, (bank, middle), Some(5.0));
+    assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
+    let (progress, out) = search(&mesh, &world, (middle, bank), Some(5.0));
+    let path = found(progress);
+    assert_eq!(fallback(&*out), None);
+    assert!(path.last().unwrap().distance(bank) < 1.0, "{path:?}");
 }
 
 #[test]

@@ -500,7 +500,7 @@ impl MeshSearch {
                     world,
                     feet,
                     Vec2::new(path[board].x, path[board].z),
-                    self.request.height,
+                    self.request.low_height(),
                 )
                 .is_some_and(|end| (end.y - path[board].y).abs() <= MAX_GROUNDED_STEP)
             {
@@ -526,7 +526,7 @@ impl MeshSearch {
                     &onto.world,
                     path[at],
                     Vec2::new(goal.x, goal.z),
-                    self.request.height,
+                    self.request.low_height(),
                 )
                 .is_some_and(|end| (end.y - goal.y).abs() <= MAX_GROUNDED_STEP)
             });
@@ -579,6 +579,10 @@ impl MeshSearch {
             toll: DOOR_TOLL,
             below: MAX_GROUNDED_STEP,
             refused: self.shut.clone(),
+            low: self
+                .request
+                .ducks
+                .map(|ducked| (world.without_doors(doors), ducked.room)),
             ..Areas::default()
         };
         for (door, low, high) in world.door_bounds() {
@@ -645,8 +649,16 @@ impl MeshSearch {
         let (Some(from), Some(to)) = (place(start), place(goal)) else {
             return Err(Fallback::OffMesh);
         };
-        let mut links = super::doors::links(&self.mesh, world, doors, self.request.height);
-        let pads = super::pads::links(&self.mesh, world, &self.request.pads, self.request.height);
+        if let Some(water) = &mut water {
+            water.start(from);
+        }
+        let mut links = super::doors::links(&self.mesh, world, doors, self.request.low_height());
+        let pads = super::pads::links(
+            &self.mesh,
+            world,
+            &self.request.pads,
+            self.request.low_height(),
+        );
         // A stroke costs more than its length. An estimate that leaves this
         // out sends the search over a whole sea, a column at a time.
         let weight = if water.is_some() {
@@ -772,7 +784,7 @@ impl MeshSearch {
     /// first cut into pieces, and a leg or piece the edge tests refuse
     /// starts a repair.
     fn check(&mut self, world: &CollisionWorld, leg: Leg) -> Checked {
-        let height = self.request.height;
+        let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
         if matches!(leg.passage, Some(Passage::Pad | Passage::Swim)) {
             // No walk joins a pad to where it lands: the last leg ended on
@@ -887,7 +899,7 @@ impl MeshSearch {
     /// The walker's own drop from where it stands, taken where it lands where
     /// the mesh's drop did.
     fn steps_down(&mut self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
-        let SearchRequest { height, drops, .. } = self.request;
+        let (height, drops) = (self.request.low_height(), self.request.drops);
         let landing = drop(world, from, Vec2::new(to.x, to.z), height, drops).filter(|landing| {
             flat(*landing - to) <= REPAIR_REACH && (landing.y - to.y).abs() <= MAX_GROUNDED_STEP
         });
@@ -940,7 +952,7 @@ impl MeshSearch {
             REPAIR_REACH
         };
         Box::new(
-            PathSearch::new(from, to, reach, self.request.height)
+            PathSearch::new(from, to, reach, self.request.low_height())
                 .with_drops(self.request.drops)
                 .with_doors(self.request.doors.clone())
                 .with_goal_height(if last { self.request.goal_height } else { None })
@@ -954,7 +966,7 @@ impl MeshSearch {
     /// that moves its start back along its own line. False when the walk
     /// fails even with the door open.
     fn through_door(&mut self, world: &CollisionWorld, door: u8, to: Vec3) -> bool {
-        let height = self.request.height;
+        let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
         let Some((_, low, high)) = world.door_bounds().into_iter().find(|(id, ..)| *id == door)
         else {
@@ -1058,7 +1070,12 @@ impl MeshSearch {
         let mut at = from;
         for share in super::shares(flat(to - from), CELL / 2.0) {
             let next = from.lerp(to, share);
-            let Some(end) = walk(world, at, Vec2::new(next.x, next.z), self.request.height) else {
+            let Some(end) = walk(
+                world,
+                at,
+                Vec2::new(next.x, next.z),
+                self.request.low_height(),
+            ) else {
                 break;
             };
             at = end;

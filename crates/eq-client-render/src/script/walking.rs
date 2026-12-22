@@ -14,8 +14,8 @@ use eq_client_assets::{
 use eq_client_core::{
     WorldPosition,
     movement::{
-        CollisionWorld, GridNavigator, Navigator, PathProgress, Route, Scope as SearchScope,
-        SearchRequest,
+        CollisionWorld, Ducked, GridNavigator, Navigator, PathProgress, Route,
+        Scope as SearchScope, SearchRequest,
         navmesh::{MeshNavigator, NavMesh},
         water::WetCaps,
     },
@@ -251,6 +251,7 @@ pub(super) fn prepare(
     } else {
         eq_client_movement::harmless_drop(client, online.world())
     };
+    let ducks = crate::motion::stance::ducked(client, online.world(), &body);
     // A zone line is walked into, not up to.
     let range = exit_of(step).map_or(range, |_| range.min(EXIT_REACH));
     let scope = Scope::capture(online)?;
@@ -407,7 +408,7 @@ pub(super) fn prepare(
                             &snapshot,
                             mesh,
                             from,
-                            body.height,
+                            (body.height, ducks),
                             range,
                             &doors,
                             &ways,
@@ -486,6 +487,7 @@ pub(super) fn prepare(
     if let Some(breath) = swims {
         route = route.with_swimming(breath);
     }
+    route = route.with_ducking(ducks);
     if let Some(mesh) = mesh {
         if mesh.locate(standing).is_none() {
             script.progress.event(
@@ -676,7 +678,7 @@ fn choose_exit(
     world: &CollisionWorld,
     mesh: Option<Arc<NavMesh>>,
     from: Vec3,
-    height: f32,
+    (height, ducks): (f32, Option<Ducked>),
     range: f32,
     doors: &[u8],
     ways: &Ways,
@@ -695,7 +697,7 @@ fn choose_exit(
             (opened.support(*point).is_some()
                 || swims.is_some() && opened.in_swimmable_water(*point, height))
                 && opened
-                    .clearance(*point, height, 0.0)
+                    .clearance(*point, ducks.map_or(height, |ducked| ducked.height), 0.0)
                     .is_none_or(|distance| distance >= 0.0)
         })
         .collect();
@@ -748,6 +750,7 @@ fn choose_exit(
             lifts: Arc::clone(&ways.lifts),
             drops,
             swims,
+            ducks,
             scope: SearchScope::Whole,
             goal_height: Some(range.min(eq_client_core::movement::MAX_GROUNDED_STEP)),
         });

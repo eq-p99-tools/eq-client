@@ -5,7 +5,7 @@
 use super::NavMesh;
 use super::water::{STROKE_TOLL, Stroke, Water};
 use crate::movement::{
-    Lifts, Passage,
+    CollisionWorld, Lifts, MAX_GROUNDED_STEP, Passage,
     path::{CLEARANCE, DOOR_TOLL, LIFT_TOLL},
 };
 use glam::{Vec2, Vec3};
@@ -28,6 +28,13 @@ pub(super) struct GroundLink {
     pub start: Vec3,
     pub end: Vec3,
 }
+
+/// What a unit walked ducked costs over one walked upright: about what the
+/// slower pace does (inferred).
+const DUCK_TOLL: f32 = 1.0;
+/// How far apart a move is looked up from for a ceiling too low to walk
+/// upright under.
+const LOOK: f32 = 4.0;
 
 /// What the way from `start` to `end` through `passage` costs: a walk its
 /// length, a door a toll more, a pad the toll alone and a lift a longer one
@@ -99,7 +106,7 @@ impl Crossing {
 /// floor that passes through one costs a toll, or can't be made. Only the
 /// moves through a door's own box are marked, so the rooms on either side of
 /// it stay as they are.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Areas {
     /// Boxes, low corner then high, that cost `toll` more to pass through.
     pub tolled: Vec<(Vec3, Vec3)>,
@@ -111,6 +118,9 @@ pub(super) struct Areas {
     pub below: f32,
     /// Moves from one polygon to the next that a walker was refused.
     pub refused: HashSet<(u32, u32)>,
+    /// For a walker who ducks: the world, and how far over the floor a ceiling
+    /// has to be to walk upright under it.
+    pub low: Option<(CollisionWorld, f32)>,
 }
 
 impl Areas {
@@ -121,11 +131,31 @@ impl Areas {
         if self.closed.iter().any(through) {
             return None;
         }
-        Some(if self.tolled.iter().any(through) {
+        let door = if self.tolled.iter().any(through) {
             self.toll
         } else {
             0.0
-        })
+        };
+        Some(door + self.ducked(a, b) * DUCK_TOLL)
+    }
+
+    /// How much of the move from `a` to `b` the walker goes ducked.
+    fn ducked(&self, a: Vec3, b: Vec3) -> f32 {
+        let Some((world, room)) = &self.low else {
+            return 0.0;
+        };
+        let knees = MAX_GROUNDED_STEP;
+        let long = a.distance(b);
+        super::shares(long, LOOK)
+            .windows(2)
+            .filter(|share| {
+                let at = a.lerp(b, f32::midpoint(share[0], share[1]));
+                world
+                    .ray_distance(at + Vec3::Y * knees, Vec3::Y, room - knees)
+                    .is_some()
+            })
+            .map(|share| (share[1] - share[0]) * long)
+            .sum()
     }
 }
 
