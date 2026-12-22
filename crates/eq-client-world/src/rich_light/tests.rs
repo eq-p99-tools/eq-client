@@ -91,6 +91,11 @@ pub(crate) fn palace() -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
 }
 
 fn zone(sky: u8) -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
+    // A palace, or an open zone with a day.
+    zone_of(sky, if sky == 0 { 4 } else { 2 })
+}
+
+fn zone_of(sky: u8, time_type: u8) -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
     let mut online = OnlineState::new(true);
     let mut own = session::player(7);
     own.appearance.light = 2;
@@ -99,8 +104,7 @@ fn zone(sky: u8) -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
         &mut online,
         [WorldEvent::Sky(ZoneSky {
             sky,
-            // A palace, or an open zone with a day.
-            time_type: if sky == 0 { 4 } else { 2 },
+            time_type,
             fog: [Fog {
                 color: [0; 3],
                 near: 0.0,
@@ -352,6 +356,23 @@ fn outdoors_lights_wait_for_the_night_and_keep_their_strength_through_it() {
     // One stop down: drawn at twice, graded back to half the strength.
     assert!((outdoor_scale(-1.0) - 1.0).abs() < 1e-6);
     assert!((outdoor_scale(-2.0) - 3.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_day_without_a_sky_takes_no_tone_curve() {
+    // Everfrost: coloured by vertex like the palace, and lit by the day.
+    let (mut app, ..) = zone_of(0, 2);
+    set(&mut app, true);
+    app.update();
+    app.update();
+    let world = app.world_mut();
+    assert!(world.resource::<RichState>().interior());
+    let (tone, glow) = world
+        .query::<(&Tonemapping, Has<Bloom>)>()
+        .single(world)
+        .unwrap();
+    assert_eq!(*tone, Tonemapping::Linear);
+    assert!(glow);
 }
 
 #[test]

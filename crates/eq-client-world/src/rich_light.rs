@@ -17,8 +17,8 @@
 //! - The camera draws in high dynamic range with a soft glow.
 //!
 //! In a zone that isn't outdoors, the base is the engine's base with a fill and the wash
-//! ([`base`]), and a tone curve rolls a bright pool off rather than clipping
-//! it to flat yellow. With a sky, the base is the plain texture as before,
+//! ([`base`]). Where no day reaches it either, a tone curve rolls a bright pool off
+//! rather than clipping it to flat yellow. With a sky, the base is the plain texture as before,
 //! and the lights show only as the night darkens (`outdoor_scale`).
 //!
 //! None of this is the original's; it exists because Adam asked for better
@@ -321,6 +321,9 @@ pub struct RichState {
     active: bool,
     /// The zone isn't outdoors: the base holds all its light.
     interior: bool,
+    /// No daylight reaches the zone at any hour, so its brightest places are
+    /// its lamps' pools and the camera takes the tone curve.
+    lamplit: bool,
     /// The zone the materials below belong to.
     zone: String,
     lit: HashSet<AssetId<Mesh>>,
@@ -599,6 +602,10 @@ pub fn gather(
         && qol.on(eq_client_core::qol::Fix::RichLighting)
         && lighting::in_scene(scene.as_deref(), world);
     state.interior = state.active && lighting::by_vertex(scene.as_deref(), world);
+    state.lamplit = state.interior
+        && !world
+            .sky()
+            .is_some_and(|sky| crate::daylight::follows_day(&sky));
     let presentation = options.options.presentation;
     let shadows_only = !state.active
         && presentation.shadows
@@ -1046,9 +1053,9 @@ pub fn grade(
             .build();
         }
     }
-    // The tone curve only where the base holds all the light: outdoors it
-    // would darken the plain day.
-    let curve = if state.active && state.interior {
+    // The tone curve only where no day comes: it would grey one, and noon on
+    // Everfrost's snow lost its shape to it.
+    let curve = if state.active && state.lamplit {
         tuning.tone
     } else {
         Tonemapping::Linear
