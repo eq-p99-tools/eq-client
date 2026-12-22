@@ -11,6 +11,7 @@ use carrier_filter::SweepPurpose;
 #[cfg(test)]
 mod carrier_walls;
 mod choices;
+mod facing;
 mod falls;
 mod flight;
 pub mod frame;
@@ -1540,6 +1541,8 @@ impl CollisionWorld {
                 let height = self.body.height_or(height);
                 let (_, capsule) = body_from(feet, self.body.base(), height);
                 mesh.cast_descent(&pose, velocity, &capsule, options)?
+            } else if self.body.one_sided() {
+                mesh.cast_facing(&pose, velocity, shape.as_ref(), options)
             } else {
                 cast_shapes(
                     &pose,
