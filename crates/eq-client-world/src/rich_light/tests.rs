@@ -366,7 +366,10 @@ fn a_day_without_a_sky_takes_no_tone_curve() {
     app.update();
     app.update();
     let world = app.world_mut();
-    assert!(world.resource::<RichState>().interior());
+    let state = world.resource::<RichState>();
+    assert!(state.interior());
+    // The lights keep to the room the base leaves instead.
+    assert_eq!(state.limits, Vec4::new(1.5, 0.0, 0.0, 1.0));
     let (tone, glow) = world
         .query::<(&Tonemapping, Has<Bloom>)>()
         .single(world)
