@@ -84,6 +84,7 @@ impl SightCatalog for SightProvider {
                 Application::Landing(effect) => {
                     (Carried::landed(effect), Some(effect.caster_level))
                 }
+                _ => continue,
             };
             let Some(mechanics) = provider
                 .get(carried.spell())
@@ -157,9 +158,6 @@ pub struct Provider {
 }
 
 impl Provider {
-    pub fn p99_gem_start(&self) -> bool {
-        self.binding.policy() == eq_client_core::spell_tables::Policy::Project1999
-    }
     pub fn new(binding: Binding, base: Arc<Definitions>) -> Self {
         let readiness = if binding.policy().requires_server_tables() {
             Readiness::AwaitingRegistration

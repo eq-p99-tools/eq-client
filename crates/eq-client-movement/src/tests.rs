@@ -2280,7 +2280,7 @@ pub(super) fn standing_jump(client: InstalledClient) -> (Bench, mpsc::Receiver<C
         zone: "qeytoqrg".into(),
         player: Box::new(player),
         far_clip: None,
-        spell_landing_flag: None,
+        server: eq_client_core::server_rules::Server::EqEmu,
         zone_id: 0,
     }]);
     state.connect(true);
@@ -4370,7 +4370,7 @@ fn jesus_mode_is_inert_where_the_session_withholds_gameplay_departures() {
             zone: "qeytoqrg".into(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }]);
         state.connect(true);
@@ -6053,7 +6053,7 @@ fn a_player_left_in_the_air_falls_with_no_key_held() {
         zone: "qeytoqrg".into(),
         player: Box::new(player),
         far_clip: None,
-        spell_landing_flag: None,
+        server: eq_client_core::server_rules::Server::EqEmu,
         zone_id: 0,
     }]);
     state.connect(true);
@@ -6838,7 +6838,7 @@ fn landing(
         zone: "qeytoqrg".into(),
         player: Box::new(player),
         far_clip: None,
-        spell_landing_flag: None,
+        server: eq_client_core::server_rules::Server::EqEmu,
         zone_id: 0,
     }]);
     state.connect(true);

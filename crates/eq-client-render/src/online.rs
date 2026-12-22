@@ -531,10 +531,10 @@ fn vanished(front: Option<&super::login::FrontEnd>) -> bool {
     !front.is_some_and(super::login::FrontEnd::session_closed)
 }
 
-/// Tells the world which generation's program carries spawns on between
-/// reports: the installed client's.
+/// Tells the world which generation's program is played while no server has
+/// said its own: the installed client's.
 pub(super) fn carry_as(settings: Res<ViewerSettings>, mut state: ResMut<OnlineState>) {
-    if settings.is_changed() || state.is_added() {
+    if (settings.is_changed() || state.is_added()) && state.world.rules().is_none() {
         state
             .world
             .carry_as(crate::generations::speaks(settings.0.installed_client));
