@@ -279,6 +279,14 @@ fn page_and_rows(app: &mut App, index: usize) -> (Entity, Entity) {
     (page, rows)
 }
 
+/// Whether any page shows its own scrollbar.
+fn page_bar(app: &mut App) -> bool {
+    app.world_mut()
+        .query_filtered::<&Node, With<crate::skinned::scrollbar::PageBar>>()
+        .iter(app.world())
+        .any(|node| node.display == Display::Flex)
+}
+
 /// A second row of tabs takes its height from the list, whichever way the
 /// skin sizes it, so the headings stay and only the rows scroll. The list
 /// gets the height back once the tabs fit one row.
@@ -314,12 +322,13 @@ fn a_wrapped_tab_row_shortens_the_list_and_never_scrolls_the_page() {
             ((Some(placed), None), 4.0),
             ((None, Some(stretched)), 4.0),
         ] {
-            for scale in [1.0, 1.5] {
+            for scale in [0.75, 1.0, 1.5] {
                 let what = format!("{owner:?} {how:?} at {scale}");
                 let (_, pixels) = fixture();
                 let mut app = app(scale, pixels);
                 crate::clicks::testing::install(&mut app);
-                app.init_resource::<Tabs>().add_systems(Update, tabs);
+                app.init_resource::<Tabs>()
+                    .add_systems(Update, (tabs, crate::skinned::scrollbar::page_layout));
                 let tab_box = TabBox {
                     name: "Tabs".into(),
                     area: None,
@@ -333,6 +342,10 @@ fn a_wrapped_tab_row_shortens_the_list_and_never_scrolls_the_page() {
                     spawn_tab_box(&mut app, owner, tab_box, Vec2::new(386.0, 180.0));
                 for _ in 0..3 {
                     app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
                 }
                 let check = |app: &mut App, index: usize| {
                     let (page, rows) = page_and_rows(app, index);
@@ -361,9 +374,24 @@ fn a_wrapped_tab_row_shortens_the_list_and_never_scrolls_the_page() {
                 app.world_mut().get_mut::<Node>(root).unwrap().width = px(550);
                 for _ in 0..3 {
                     app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
                 }
                 assert!(tab(&app, 8).min.y < tab(&app, 0).max.y, "one row of tabs");
                 assert!(check(&mut app, 4) >= two_rows + 15.0 * scale, "{what}");
+
+                // Dragged small again, the page is a frame ahead of its list.
+                app.world_mut().get_mut::<Node>(root).unwrap().width = px(386);
+                for _ in 0..3 {
+                    app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
+                }
+                assert_eq!(check(&mut app, 4), two_rows, "{what}");
             }
         }
     }

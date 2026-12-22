@@ -5,7 +5,7 @@
 //!
 //! The original never has a second row: it draws equal tabs in one and cuts
 //! their names short (0x5a3c80). Keeping whole names is this client's choice.
-use super::{SkinPage, extensions, frame::Insets};
+use super::{SkinPage, WindowId, extensions, frame::Insets, reflow};
 use bevy::prelude::*;
 use eq_client_assets::{
     sidl::{Anchor, Anchors, Element},
@@ -30,10 +30,17 @@ pub(crate) struct Inside {
     pub(super) least: f32,
 }
 
+impl Inside {
+    /// How high the pieces are laid out in a page drawn this high.
+    pub(super) fn height(&self, page: f32) -> f32 {
+        (page - self.insets.top - self.insets.bottom).max(self.least)
+    }
+}
+
 /// A page's pieces as they follow its height, from `height` inside its frame
 /// as the skin places them, with the least height they need. A list the skin
 /// gives a fixed place follows the page's bottom when nothing lies below it.
-pub(super) fn following(pieces: &[Piece], height: f32) -> (Vec<Piece>, f32) {
+pub(super) fn following(pieces: &[Piece], height: f32, owner: WindowId) -> (Vec<Piece>, f32) {
     let placed: Vec<Area> = pieces
         .iter()
         .filter_map(|(_, element)| area(element, height))
@@ -56,9 +63,9 @@ pub(super) fn following(pieces: &[Piece], height: f32) -> (Vec<Piece>, f32) {
     }
     let least = pieces
         .iter()
-        .filter_map(|(_, element)| least(element, height))
+        .filter_map(|(_, element)| least(element, height, owner))
         .fold(0.0, f32::max);
-    (pieces, least.min(height))
+    (pieces, least)
 }
 
 /// How a piece stretches with its container, when the skin anchors it.
@@ -83,16 +90,31 @@ fn area(element: &Element, height: f32) -> Option<Area> {
     )
 }
 
-/// The least page height that shows enough of a piece: all of one with its
-/// own height, and a list's first rows, with what the skin leaves below it.
-fn least(element: &Element, height: f32) -> Option<f32> {
-    let follows = matches!(
+/// Whether the page's bottom moves the piece's, as the skin anchors it and
+/// as the window's pieces are drawn.
+fn follows(element: &Element, owner: WindowId) -> bool {
+    let kept = match element {
+        Element::Listbox(_) => true,
+        Element::Button(_) | Element::View(_) | Element::TextBox(_) => {
+            reflow::retains_geometry(owner)
+        }
+        Element::Label(_) => reflow::labels_follow(owner),
+        _ => false,
+    };
+    kept && matches!(
         anchors(element),
         Some(Anchors {
             bottom: Anchor::End(_),
             ..
         })
-    );
+    )
+}
+
+/// The least page height that shows enough of a piece: all of one that stays
+/// where it is drawn, and a list's first rows, with what the skin leaves
+/// below it.
+fn least(element: &Element, height: f32, owner: WindowId) -> Option<f32> {
+    let follows = follows(element, owner);
     match (element, area(element, height)) {
         (Element::Listbox(_), None) => Some(LEAST_LIST),
         (Element::Listbox(_), Some(area)) if follows => {
@@ -123,10 +145,48 @@ pub(crate) fn fit(
             continue;
         };
         let width = (page.x - inside.insets.left - inside.insets.right).max(0.0);
-        let height = (page.y - inside.insets.top - inside.insets.bottom).max(inside.least);
+        let height = inside.height(page.y);
         if (node.width, node.height) != (px(width), px(height)) {
             node.width = px(width);
             node.height = px(height);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eq_client_assets::sidl::{Align, Label};
+
+    /// Only the chat's labels move with their page, so one anchored to the
+    /// bottom of another window's page still needs the height it is drawn at.
+    #[test]
+    fn a_piece_that_stays_where_it_is_drawn_keeps_its_page_that_high() {
+        let label = Element::Label(Label {
+            area: Area {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            anchors: Some(Anchors {
+                left: Anchor::Start(0.0),
+                top: Anchor::End(30.0),
+                right: Anchor::End(0.0),
+                bottom: Anchor::End(10.0),
+            }),
+            text: "Example".into(),
+            color: None,
+            font: None,
+            align: Align::Left,
+            wraps: false,
+            eq_type: None,
+            id: None,
+            client_value: None,
+        });
+        let pieces = [("Example".to_owned(), label)];
+        let least = |owner| following(&pieces, 160.0, owner).1;
+        assert_eq!(least(WindowId::AlternateAdvancement), 150.0);
+        assert_eq!(least(WindowId::Chat), 0.0);
     }
 }

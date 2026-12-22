@@ -2555,8 +2555,7 @@ fn label(
     if skin.leaves_out_label(name) {
         return;
     }
-    let geometry = owner
-        .is_chat()
+    let geometry = reflow::labels_follow(owner)
         .then(|| label.anchors.map(reflow::Geometry))
         .flatten();
     if label.client_value == Some(eq_client_assets::sidl::LabelValue::ExperiencePercent) {

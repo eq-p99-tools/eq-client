@@ -1066,7 +1066,7 @@ fn fitted_page(
         width: area.width - insets.left - insets.right,
         height: area.height - insets.top - insets.bottom,
     };
-    let (pieces, least) = super::pages::following(&page.pieces, inside.height);
+    let (pieces, least) = super::pages::following(&page.pieces, inside.height, context.id);
     let page = viewport.target_entity();
     viewport
         .spawn(page_body(insets.top + least + insets.bottom))
