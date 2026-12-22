@@ -1,4 +1,5 @@
-//! Explicitly approximate Titanium maxima, worked out from what is known now.
+//! The inventory's numbers as Titanium adds them up, and explicitly approximate
+//! maxima, worked out from what is known now.
 use super::{ViewerSettings, hud::HudState, online::OnlineState, spellbook::SpellNames};
 use attributes::Attribute;
 use bevy::prelude::*;
@@ -8,6 +9,88 @@ use eq_client_core::{
 };
 
 pub(crate) mod attributes;
+mod combat;
+
+/// One of the inventory's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Number {
+    pub(crate) value: i64,
+    /// Whether everything it is worked out from is known.
+    pub(crate) known: bool,
+    /// What the program compares it with to colour it: the number without
+    /// what is lent to the player (0x5593bf).
+    pub(crate) plain: i64,
+}
+
+impl Number {
+    /// Its digits, marked while only a part of its inputs is known.
+    pub(crate) fn text(self) -> String {
+        let mark = if self.known { "" } else { "~" };
+        format!("{mark}{}", self.value)
+    }
+
+    /// Green above the plain number, red below it, else light grey.
+    pub(crate) fn ink(self) -> Color {
+        match self.value.cmp(&self.plain) {
+            std::cmp::Ordering::Greater => Color::srgb_u8(0, 255, 0),
+            std::cmp::Ordering::Less => Color::srgb_u8(255, 0, 0),
+            std::cmp::Ordering::Equal => Color::srgb_u8(192, 192, 192),
+        }
+    }
+}
+
+/// The number a label's `EQType` prints, where it is one that the client adds
+/// up: the attributes, the resists, the armor class and the attack. None
+/// without a character, for another label and for a program whose sums are
+/// unread.
+pub(crate) fn number(world: &ClientWorld, names: &SpellNames, kind: u32) -> Option<Number> {
+    if !crate::generations::dialect(world.generation()).attribute_text_read {
+        return None;
+    }
+    let player = world.player()?;
+    if let Some(of) = Attribute::labelled(kind) {
+        let (value, terms, known) = attributes::parts(world, names, player, of);
+        let base = player
+            .base_attributes
+            .map_or(0, |base| i64::from(of.base(&base)));
+        return Some(Number {
+            value,
+            known,
+            plain: base + terms.advancement,
+        });
+    }
+    match kind {
+        22 => Some(combat::armor_class(world, names, player)),
+        23 => Some(combat::attack(world, names, player)),
+        _ => crate::breath::resists::shown(
+            world,
+            names,
+            crate::breath::resists::Resist::labelled(kind)?,
+        ),
+    }
+}
+
+/// The maximum hit points a label prints, by the server's word, coloured by
+/// what spells and worn effects lend (effects 69 and 0).
+pub(crate) fn hit_point_ink(world: &ClientWorld, names: &SpellNames, maximum: u32) -> Color {
+    let value = i64::from(maximum);
+    let lent = world.player().map_or(0, |player| {
+        [69, 0]
+            .map(|id| {
+                attributes::parts(world, names, player, Attribute::Effect(id))
+                    .1
+                    .lent()
+            })
+            .iter()
+            .sum()
+    });
+    Number {
+        value,
+        known: true,
+        plain: value - lent,
+    }
+    .ink()
+}
 
 /// Recomputes from current admission data; never carries a maximum across a disconnect.
 pub(super) fn update(

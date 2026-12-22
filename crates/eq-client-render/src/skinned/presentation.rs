@@ -1,9 +1,6 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
 use super::{Shows, Step, gem_name};
-use crate::{
-    resources::attributes::{self, Attribute},
-    theme,
-};
+use crate::{resources::attributes::Attribute, theme};
 use bevy::prelude::*;
 
 #[cfg(test)]
@@ -167,10 +164,13 @@ fn show_labels(
                 ),
                 None,
             ),
-            Shows::Label(kind) => (
-                label_text(world, hud.resource_estimate, load, kind, names),
-                None,
-            ),
+            Shows::Label(kind) => match resources::number(world, names, kind) {
+                Some(number) => (number.text(), Some(number.ink())),
+                None => (
+                    label_text(world, hud.resource_estimate, load, kind, names),
+                    label_ink(world, load, kind, names),
+                ),
+            },
             Shows::GemName(gem) => (gem_name(world, names, gem), None),
             Shows::Coins(place, coin) => (crate::coins::shown(world, place, coin), None),
             Shows::Offered(coin) => (
@@ -610,15 +610,17 @@ pub(super) fn label_text(
     let number = |value: Option<u32>| value.map_or_else(String::new, |value| value.to_string());
     let vitals = world.vitals();
     let in_force = crate::generations::dialect(world.generation()).attribute_text_read;
+    if let Some(number) = resources::number(world, names, kind) {
+        return number.text();
+    }
+    if in_force && Attribute::labelled(kind).is_some() {
+        return String::new();
+    }
     if let Some(of) = Attribute::labelled(kind) {
         // The base attribute, for a program whose label is unread.
-        return if in_force {
-            attributes::text(world, names, of)
-        } else {
-            player
-                .and_then(|player| player.base_attributes.as_ref())
-                .map_or_else(String::new, |base| of.base(base).to_string())
-        };
+        return player
+            .and_then(|player| player.base_attributes.as_ref())
+            .map_or_else(String::new, |base| of.base(base).to_string());
     }
     match kind {
         1 => player.map_or_else(String::new, |player| player.name.clone()),
@@ -636,7 +638,8 @@ pub(super) fn label_text(
         // Titanium reads carried weight and strength for these labels.
         // An unavailable movement rate need not hide either number.
         24 => number(load.map(|load| u32::from(load.weight))),
-        25 if in_force => attributes::text(world, names, Attribute::Strength),
+        25 if in_force => resources::number(world, names, 5)
+            .map_or_else(String::new, resources::Number::text),
         25 => number(load.and_then(|load| load.capacity)),
         // Titanium EQType 17 prints the signed HP getter, up to the maximum
         // (0x55a592 -> 0x417e07).
@@ -680,6 +683,37 @@ pub(super) fn label_text(
         126 => number(vitals.endurance),
         127 => number(estimate.map(|(_, endurance)| endurance)),
         _ => String::new(),
+    }
+}
+
+/// The colour the program gives a label whose text isn't one of
+/// [`resources::number`]'s, None for one the skin colours: a load over
+/// the player's strength is red. That any other load has a plain number's
+/// light grey is inferred.
+fn label_ink(
+    world: &eq_client_core::world::ClientWorld,
+    load: Option<crate::speed::DisplayLoad>,
+    kind: u32,
+    names: &crate::spellbook::SpellNames,
+) -> Option<Color> {
+    if !crate::generations::dialect(world.generation()).attribute_text_read {
+        return None;
+    }
+    match kind {
+        18 => world
+            .hit_points()
+            .map(|(_, maximum)| resources::hit_point_ink(world, names, maximum)),
+        24 => load.map(|load| {
+            let over = load
+                .capacity
+                .is_some_and(|capacity| u32::from(load.weight) > capacity);
+            if over {
+                Color::srgb_u8(255, 0, 0)
+            } else {
+                Color::srgb_u8(192, 192, 192)
+            }
+        }),
+        _ => None,
     }
 }
 

@@ -388,6 +388,8 @@ pub struct ClientWorld {
     wallet: crate::money::Wallet,
     /// Cursor receipt is independent of the bank balance, which is not carried.
     known_cursor_coins: Option<crate::Coins>,
+    /// The server's word that the player is berserk, for this admission.
+    berserk: bool,
     /// How fed and watered the player is, as the server last said.
     nourishment: Option<crate::food::Nourishment>,
     casting: Casting,
@@ -993,7 +995,7 @@ impl ClientWorld {
 
             // Nothing here shows the world's other rules, its chat server,
             // or the rest of the zone header. Nor does it apply charm or other server
-            // control or spin players. Berserk remains informational; raw stun durations
+            // control or spin players; raw stun durations
             // are interpreted by the session's OwnStun. The target
             // the server sets and whom it targets, a quest's ding, a
             // sacrifice offer wait for their front ends too; until
@@ -1014,7 +1016,6 @@ impl ClientWorld {
             | WorldEvent::ServerTick(_)
             | WorldEvent::Stun(_)
             | WorldEvent::Controlled(_)
-            | WorldEvent::Berserk(_)
             | WorldEvent::Spun
             | WorldEvent::Target(_)
             | WorldEvent::TargetOfTarget(_)
@@ -1309,6 +1310,7 @@ impl ClientWorld {
 
             // The player's abilities.
             WorldEvent::AbilitiesOffered(offered) => self.abilities.offer(offered),
+            WorldEvent::Berserk(berserk) => self.berserk = *berserk,
             WorldEvent::SkillReady(skill) => self.skill_ready(*skill),
             WorldEvent::KnightAnswer(answer) => self.knight_answer(answer, news, now),
             WorldEvent::AbilityAnswer(answer) => self.ability_answer(answer, now, news),
@@ -1863,6 +1865,7 @@ impl ClientWorld {
                 self.forget_admission();
                 self.wallet = crate::money::Wallet::default();
                 self.known_cursor_coins = None;
+                self.berserk = false;
                 self.nourishment = None;
                 // The server sends the inventory again after each admission.
                 self.inventory = Inventory::default();
@@ -1881,6 +1884,7 @@ impl ClientWorld {
                 self.inventory = Inventory::default();
                 self.wallet = crate::money::Wallet::default();
                 self.known_cursor_coins = None;
+                self.berserk = false;
                 self.abilities.forget();
                 self.nourishment = None;
                 self.spellbook.forget_book();
