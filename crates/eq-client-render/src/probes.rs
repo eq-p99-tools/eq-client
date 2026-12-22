@@ -2088,6 +2088,7 @@ fn inspect_mesh_routes() {
                 pads: Arc::clone(&pads),
                 lifts: std::sync::Arc::default(),
                 drops,
+                swims: None,
                 scope: Scope::Whole,
                 goal_height: None,
             });
@@ -2471,6 +2472,7 @@ fn inspect_mesh_sizes() {
             pads: std::sync::Arc::default(),
             lifts: std::sync::Arc::default(),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: None,
         });
@@ -2637,6 +2639,7 @@ fn inspect_mesh_leg() {
             pads: std::sync::Arc::default(),
             lifts: std::sync::Arc::default(),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: None,
         });

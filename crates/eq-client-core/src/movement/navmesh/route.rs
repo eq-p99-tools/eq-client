@@ -3,6 +3,7 @@
 //! share.
 
 use super::NavMesh;
+use super::water::{STROKE_TOLL, Stroke, Water};
 use crate::movement::{
     Lifts, Passage,
     path::{CLEARANCE, DOOR_TOLL, LIFT_TOLL},
@@ -37,6 +38,7 @@ pub(super) fn passage_cost(passage: Option<Passage>, start: Vec3, end: Vec3) -> 
         Some(Passage::Door(_)) => start.distance(end) + DOOR_TOLL,
         Some(Passage::Pad) => DOOR_TOLL,
         Some(Passage::Ride(_)) => start.distance(end) + LIFT_TOLL,
+        Some(Passage::Swim) => start.distance(end) * STROKE_TOLL,
     }
 }
 
@@ -55,6 +57,8 @@ enum Via {
     Drop(u32),
     /// A collision-checked walk through a doorway, or a pad or lift.
     Ground(usize),
+    /// Through water, past two places on the way.
+    Swim([Vec3; 2]),
 }
 
 /// A step along a corridor.
@@ -71,6 +75,12 @@ pub(super) enum Crossing {
         start: Vec3,
         end: Vec3,
     },
+    /// Through water from one place to the next, past two on the way.
+    Swim {
+        from: Vec3,
+        over: [Vec3; 2],
+        to: Vec3,
+    },
 }
 
 impl Crossing {
@@ -80,6 +90,7 @@ impl Crossing {
             Self::Edge(Portal { left, right }) => (left, right),
             Self::Drop { top, landing } => (top, landing),
             Self::Ground { start, end, .. } => (start, end),
+            Self::Swim { from, to, .. } => (from, to),
         }
     }
 }
@@ -164,6 +175,8 @@ pub(super) struct PolygonSearch {
     /// The zone's lifts, which come down on some of the drops' landings.
     lifts: Arc<Lifts>,
     ground_links: Vec<GroundLink>,
+    /// The zone's water, for a walker who may swim it.
+    water: Option<Box<Water>>,
     best: HashMap<u32, Reached>,
     done: HashSet<u32>,
     open: BinaryHeap<Open>,
@@ -239,6 +252,7 @@ impl PolygonSearch {
             drops,
             lifts: Arc::default(),
             ground_links: Vec::new(),
+            water: None,
             best: HashMap::from([(from, (0.0, start, None))]),
             done: HashSet::new(),
             open: BinaryHeap::from([Open(weight * start.distance(goal), from)]),
@@ -254,6 +268,12 @@ impl PolygonSearch {
     /// Takes no drop that lands under one of `lifts`.
     pub fn with_lifts(mut self, lifts: Arc<Lifts>) -> Self {
         self.lifts = lifts;
+        self
+    }
+
+    /// Goes on through `water`.
+    pub fn with_water(mut self, water: Option<Box<Water>>) -> Self {
+        self.water = water;
         self
     }
 
@@ -295,8 +315,8 @@ impl PolygonSearch {
             // through the edges' middles would follow how the floor is cut
             // into polygons.
             let goal = self.goal;
-            let polygon = &mesh.polygons[at as usize];
-            let links = polygon.links.iter().enumerate().flat_map(|(k, link)| {
+            let links = mesh.polygons.get(at as usize).map_or(&[][..], |p| &p.links);
+            let links = links.iter().enumerate().flat_map(|(k, link)| {
                 let (left, right) = mesh.roomy(at, k);
                 // The stretch's ends stand by for an entry a shut door
                 // refuses.
@@ -315,12 +335,13 @@ impl PolygonSearch {
                 })
             });
             let leaps = self.leaps(mesh, at);
+            let strokes = self.strokes(at, point);
             let mut refused = None;
-            for step in links.chain(leaps) {
+            for step in links.chain(leaps).chain(strokes) {
                 let Step { to, entry, via, .. } = step;
                 let edge = match via {
                     Via::Link(k) => Some(k),
-                    Via::Seam(_) | Via::Drop(_) | Via::Ground(_) => None,
+                    Via::Seam(_) | Via::Drop(_) | Via::Ground(_) | Via::Swim(_) => None,
                 };
                 if self.done.contains(&to)
                     || (step.spare && refused != edge)
@@ -333,8 +354,8 @@ impl PolygonSearch {
                     refused = edge;
                     continue;
                 };
-                // A strip can lie in a doorway.
-                if matches!(via, Via::Seam(_)) {
+                // A strip can lie in a doorway, and a grate in water.
+                if matches!(via, Via::Seam(_) | Via::Swim(_)) {
                     let Some(over) = self.areas.cost(step.leave, entry) else {
                         continue;
                     };
@@ -353,6 +374,9 @@ impl PolygonSearch {
                 let next = cost + point.distance(step.leave) + step.extra + onward + toll;
                 if self.best.get(&to).is_none_or(|(old, _, _)| next < *old) {
                     self.best.insert(to, (next, entry, Some((at, via))));
+                    if let (Via::Swim(over), Some(water)) = (via, &mut self.water) {
+                        water.came(at, to, over, entry);
+                    }
                     let estimate = next + self.weight * entry.distance(self.goal);
                     self.open.push(Open(estimate, to));
                 }
@@ -412,6 +436,32 @@ impl PolygonSearch {
         seams.chain(drops).chain(ground).collect()
     }
 
+    /// The strokes off place `at`, which the way comes to at `point`.
+    fn strokes(&mut self, at: u32, point: Vec3) -> Vec<Step> {
+        let Some(water) = &mut self.water else {
+            return Vec::new();
+        };
+        let afloat = water.holds(at);
+        let step = |stroke: Stroke| Step {
+            to: stroke.to,
+            leave: if afloat { point } else { stroke.over[0] },
+            entry: stroke.entry,
+            extra: stroke.cost,
+            via: Via::Swim(stroke.over),
+            spare: false,
+        };
+        water.strokes(at).into_iter().map(step).collect()
+    }
+
+    /// The steps found, with those through water as the legs a swimmer keeps
+    /// to.
+    pub fn swum(&self, start: Vec3, steps: Vec<Crossing>) -> Vec<Crossing> {
+        match &self.water {
+            Some(water) => water.straightened(start, self.goal, steps),
+            None => steps,
+        }
+    }
+
     /// The polygons of the corridor found, the goal's among them.
     pub fn polygons(&self) -> Vec<u32> {
         let mut polygons = vec![self.to];
@@ -430,7 +480,7 @@ impl PolygonSearch {
         let mut edges = Vec::new();
         let mut at = self.to;
         while let Some(&(_, _, Some((parent, via)))) = self.best.get(&at) {
-            at = parent;
+            let left_for = std::mem::replace(&mut at, parent);
             let k = match via {
                 Via::Link(k) => k,
                 Via::Ground(index) => {
@@ -448,6 +498,17 @@ impl PolygonSearch {
                         passage: None,
                         start: seam.start,
                         end: seam.end,
+                    });
+                    continue;
+                }
+                Via::Swim(over) => {
+                    let place = |at: u32| self.best.get(&at).map(|&(_, place, _)| place);
+                    let water = self.water.as_ref();
+                    let ashore = water.is_none_or(|water| !water.holds(parent));
+                    edges.push(Crossing::Swim {
+                        from: if ashore { None } else { place(parent) }.unwrap_or(over[0]),
+                        over,
+                        to: place(left_for).unwrap_or(over[1]),
                     });
                     continue;
                 }

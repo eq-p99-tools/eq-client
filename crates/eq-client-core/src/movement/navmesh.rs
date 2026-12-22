@@ -18,6 +18,7 @@ mod pads;
 mod plain;
 mod route;
 mod seams;
+mod water;
 
 use super::CollisionWorld;
 pub use build::{BuildReport, RefusedTile};

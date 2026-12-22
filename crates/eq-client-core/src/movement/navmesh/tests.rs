@@ -1012,6 +1012,7 @@ mod routes {
             pads: Arc::default(),
             lifts: Arc::default(),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: None,
         }
@@ -2396,6 +2397,7 @@ mod sizes {
             pads: Arc::default(),
             lifts: Arc::default(),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: None,
         });
@@ -2815,3 +2817,5 @@ fn a_small_solid_s_hole_in_a_wide_tile_keeps_its_tile() {
 mod navmesh_lifts;
 #[path = "../tests/navmesh_pads.rs"]
 mod navmesh_pads;
+#[path = "../tests/navmesh_water.rs"]
+mod navmesh_water;

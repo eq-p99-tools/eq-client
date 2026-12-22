@@ -3223,9 +3223,10 @@ fn past_climb(
     }
 }
 
-struct Pool {
-    top: f32,
-    liquid: Liquid,
+#[derive(Clone)]
+pub(crate) struct Pool {
+    pub(crate) top: f32,
+    pub(crate) liquid: Liquid,
 }
 
 impl Liquids for Pool {
@@ -3248,8 +3249,8 @@ impl Liquids for Pool {
     fn liquid_surface(&self, top: Vec3, bottom: f32) -> Option<(f32, Liquid)> {
         (top.y > self.top && bottom < self.top).then_some((self.top, self.liquid))
     }
-    fn within(&self, _: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
-        None
+    fn within(&self, low: Vec3, _: Vec3) -> Option<Box<dyn Liquids>> {
+        (low.y <= self.top).then(|| Box::new(self.clone()) as _)
     }
 }
 
@@ -3990,7 +3991,7 @@ fn the_look_keys_steer_a_swimmer_in_the_chase_view_within_the_level_speed() {
     }
 }
 
-const WET_SWIMMER: eq_client_core::movement::SwimCalibration =
+pub(crate) const WET_SWIMMER: eq_client_core::movement::SwimCalibration =
     eq_client_core::movement::SwimCalibration {
         forward: 1.7,
         walk: 1.46,

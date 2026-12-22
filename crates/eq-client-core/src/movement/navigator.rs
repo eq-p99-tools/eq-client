@@ -46,6 +46,8 @@ pub enum Passage {
     /// A ride on a lift to this end of its travel, where this position is
     /// where the walker stands.
     Ride(LiftEnd),
+    /// A stretch of water, swum straight to the position at its own height.
+    Swim,
 }
 
 impl Passage {
@@ -55,7 +57,7 @@ impl Passage {
     pub const fn whole(self) -> bool {
         matches!(
             self,
-            Self::Pad | Self::Board(_) | Self::Ride(_) | Self::Alight(_)
+            Self::Pad | Self::Board(_) | Self::Ride(_) | Self::Alight(_) | Self::Swim
         )
     }
 
@@ -88,6 +90,10 @@ pub struct SearchRequest {
     pub lifts: Arc<Lifts>,
     /// How far down the path may step off a ledge; 0 for not at all.
     pub drops: f32,
+    /// How far the path may go with the walker's head under water in one go,
+    /// where only a way through deep water leads there; None for one who keeps
+    /// out of it.
+    pub swims: Option<f32>,
     /// How far the search looks.
     pub scope: Scope,
 }
@@ -282,6 +288,7 @@ mod tests {
                     pads: Arc::default(),
                     lifts: Arc::default(),
                     drops: crate::movement::HARMLESS_DROP,
+                    swims: None,
                     scope,
                     goal_height: None,
                 });

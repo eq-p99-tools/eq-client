@@ -186,6 +186,7 @@ fn a_search_rides_a_lift_to_a_platform_no_walk_reaches() {
             pads: Arc::default(),
             lifts: Arc::clone(lifts),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });
@@ -468,6 +469,7 @@ fn a_walker_on_a_lift_rides_it_or_gets_off_it_first() {
             pads: Arc::default(),
             lifts: scene.lifts(),
             drops: 0.0,
+            swims: None,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });
@@ -521,6 +523,7 @@ fn no_way_drops_to_where_a_lift_comes_to_stand() {
             pads: Arc::default(),
             lifts,
             drops: crate::movement::HARMLESS_DROP,
+            swims: None,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });

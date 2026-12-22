@@ -372,6 +372,7 @@ fn start(
                 pads: std::sync::Arc::default(),
                 lifts: std::sync::Arc::default(),
                 drops: 0.0,
+                swims: None,
                 scope: Scope::Whole,
             },
             &cancel,
