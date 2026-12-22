@@ -65,6 +65,8 @@ pub(crate) mod looks;
 mod merchant_grid_tests;
 #[cfg(test)]
 mod outline_checkbox_tests;
+mod pages;
+pub(crate) use pages::fit as fit_pages;
 mod perimeter;
 mod reflow;
 #[cfg(test)]

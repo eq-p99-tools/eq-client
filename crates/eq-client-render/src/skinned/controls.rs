@@ -1384,7 +1384,7 @@ pub(super) fn listbox(
         BackgroundColor(theme::INSET),
         crate::windows::KeepsPress,
     ));
-    if owner.is_chat() || owner.skin().resizes_lists() {
+    if lists_follow(owner) {
         if let Some(anchors) = list.anchors {
             drawn.insert(super::reflow::Geometry(anchors));
         } else if list.area.is_none() {
@@ -1427,7 +1427,7 @@ pub(super) fn listbox(
             },
             ScrollPosition::default(),
         ));
-        if owner.is_chat() || owner.skin().resizes_lists() {
+        if lists_follow(owner) {
             let insets = list
                 .template
                 .as_ref()
@@ -1461,6 +1461,13 @@ pub(super) fn listbox(
     });
 }
 
+/// Whether a window's lists follow the size of what they lie in: the window,
+/// or a page under tabs that wrap.
+fn lists_follow(owner: WindowId) -> bool {
+    let skin = owner.skin();
+    owner.is_chat() || skin.resizes_lists() || skin.tabs().is_some_and(|tabs| tabs.wraps)
+}
+
 fn list_scrollbar(
     frame: &mut ChildSpawnerCommands,
     art: &mut crate::sheets::Art,
@@ -1469,7 +1476,7 @@ fn list_scrollbar(
     (scrolled, owner): (Entity, WindowId),
     size: Vec2,
 ) {
-    if owner.skin().resizes_lists() {
+    if lists_follow(owner) {
         super::scrollbar::retained(frame, art, look, client, (scrolled, Some(owner)), size);
     } else {
         super::scrollbar::spawn(frame, art, look, client, (scrolled, Some(owner)));
