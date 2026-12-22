@@ -53,6 +53,11 @@ impl Atlas {
         self.labelled.entry(zone).or_default().extend(leads);
     }
 
+    /// Takes over the maps' labels that `read` was given.
+    pub fn take_labels(&mut self, read: Self) {
+        self.labelled = read.labelled;
+    }
+
     /// What the server has told, a zone to a line, for a later run to
     /// [`Self::read`].
     #[must_use]

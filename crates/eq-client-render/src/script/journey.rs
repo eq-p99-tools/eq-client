@@ -20,6 +20,9 @@ pub(super) struct Journey {
     pub(super) deadline: Duration,
     /// The crossings that could not be walked, from one zone to the next.
     shut: BTreeSet<(u16, u16)>,
+    /// The crossings that came out in another zone than their line was said to
+    /// lead to, once each.
+    astray: BTreeSet<(u16, u16)>,
     /// The crossing being walked.
     crossing: Option<(u16, u16)>,
     /// Since when this zone's lines have been waited for.
@@ -99,6 +102,7 @@ impl Journey {
             to: zones::number(zone).ok_or_else(|| format!("no zone is named {zone}"))?,
             deadline,
             shut: BTreeSet::new(),
+            astray: BTreeSet::new(),
             crossing: None,
             waiting: None,
         })
@@ -111,7 +115,7 @@ impl Journey {
         ways: &mut ZoneWays,
         now: Duration,
     ) -> Result<Next, String> {
-        self.crossing = None;
+        let crossed = self.crossing.take();
         if now >= self.deadline {
             return Err("travel_to ran out of time".into());
         }
@@ -122,6 +126,12 @@ impl Journey {
             .ok_or("travel_to needs a zone to start in")?;
         if here == self.to {
             return Ok(Next::There);
+        }
+        // Once can be a summons or a death; a second time, it leads elsewhere.
+        if let Some(crossing) = crossed.filter(|(_, to)| *to != here)
+            && !self.astray.insert(crossing)
+        {
+            self.shut.insert(crossing);
         }
         let maps = ways.maps_read();
         if online.scene_loading() {

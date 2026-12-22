@@ -32,7 +32,7 @@ enum Maps {
     #[default]
     Unread,
     Wanted,
-    Reading(Task<Vec<(u16, Vec<String>)>>),
+    Reading(Task<Atlas>),
     Read,
 }
 
@@ -154,25 +154,24 @@ fn read_maps(settings: Res<crate::ViewerSettings>, mut ways: ResMut<ZoneWays>) {
             };
             let packs = settings.0.map_packs.clone();
             *maps = Maps::Reading(AsyncComputeTaskPool::get().spawn(async move {
-                (0..NUMBERS)
-                    .filter_map(|number| {
-                        let zone = zones::short_name(number)?;
-                        let map = ZoneMap::load_with_packs(&directory, zone, &packs).ok()??;
-                        let labels = map.labels.into_iter().map(|label| label.text).collect();
-                        Some((u16::try_from(number).ok()?, labels))
-                    })
-                    .collect()
+                // What each label names is worked out here too: a label is
+                // held against every zone's name.
+                let mut read = Atlas::default();
+                for number in 0..NUMBERS {
+                    if let Some(zone) = zones::short_name(number)
+                        && let Ok(Some(map)) = ZoneMap::load_with_packs(&directory, zone, &packs)
+                        && let Ok(number) = u16::try_from(number)
+                    {
+                        read.label(number, map.labels.iter().map(|label| label.text.as_str()));
+                    }
+                }
+                read
             }));
         }
         Maps::Reading(task) => {
             if let Some(read) = block_on(poll_once(task)) {
-                for (zone, labels) in &read {
-                    atlas.label(*zone, labels.iter().map(String::as_str));
-                }
-                info!(
-                    maps = read.len(),
-                    "Read the installed maps for the ways between zones"
-                );
+                atlas.take_labels(read);
+                info!("Read the installed maps for the ways between zones");
                 *maps = Maps::Read;
             }
         }

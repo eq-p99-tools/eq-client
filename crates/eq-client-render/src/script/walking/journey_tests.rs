@@ -157,3 +157,24 @@ fn a_journey_whose_crossing_cannot_be_walked_says_so_once_no_other_is_left() {
         assert!(end.contains(said), "{end}");
     }
 }
+
+#[test]
+fn a_crossing_that_comes_out_elsewhere_twice_is_left_out() {
+    let mut app = journey("travel_to(\"butcher\", 600000)\n", [8.0, 12.0]);
+    let onward = |app: &App| crossing(app) == Some(PlaceDestination::ExitZone(number("gfaydark")));
+    for (admission, zone) in [(2, "steamfont"), (3, "qeytoqrg"), (4, "steamfont")] {
+        until(&mut app, onward);
+        enter(&mut app, admission, zone, "gfaydark");
+    }
+    until(&mut app, onward);
+    enter(&mut app, 5, "qeytoqrg", "gfaydark");
+    until(&mut app, |app| {
+        app.world().resource::<Script>().status().phase() == Phase::Failed
+    });
+    let script = app.world().resource::<Script>();
+    let end = &script.status().events().back().unwrap().message;
+    assert!(
+        end.contains("that can be walked from qeytoqrg to butcher"),
+        "{end}"
+    );
+}
