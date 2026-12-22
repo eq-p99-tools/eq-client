@@ -2747,7 +2747,7 @@ fn collect_keys(
     seen.0.extend(events.read().cloned());
 }
 
-fn native_key(app: &mut App, window: Entity, key_code: KeyCode, pressed: bool) {
+pub(super) fn native_key(app: &mut App, window: Entity, key_code: KeyCode, pressed: bool) {
     use bevy::input::{ButtonState, keyboard::KeyboardInput};
     let state = if pressed {
         ButtonState::Pressed

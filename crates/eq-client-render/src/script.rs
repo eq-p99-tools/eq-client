@@ -39,6 +39,7 @@ mod doors;
 mod finding;
 mod frame;
 mod guiding;
+pub(crate) mod map_walk;
 mod menus;
 mod scene_click;
 pub(super) use crate::motion::drops;
