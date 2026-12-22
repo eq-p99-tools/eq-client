@@ -44,6 +44,7 @@ mod notice;
 mod pet_buffs;
 mod phase;
 mod place;
+mod pools;
 mod popup;
 mod raid;
 mod read;
@@ -425,6 +426,18 @@ impl ClientWorld {
         now: Instant,
         spells: &dyn SpellCatalog,
     ) -> Changes {
+        let before = self.shown_pools();
+        let changes = self.take_update(update, now, spells);
+        self.log_update(before, update);
+        changes
+    }
+
+    fn take_update(
+        &mut self,
+        update: &WorldUpdate,
+        now: Instant,
+        spells: &dyn SpellCatalog,
+    ) -> Changes {
         let mut changes = match update {
             WorldUpdate::Connection(link) => {
                 let mut changes = self.connection(link.connected(), link.ended());
@@ -557,9 +570,11 @@ impl ClientWorld {
     /// replaces what is left. Without a report there is nothing to take it
     /// from.
     pub fn spend_endurance(&mut self, cost: u32) {
+        let before = self.shown_pools();
         if let Some(endurance) = self.vitals.endurance.as_mut() {
             *endurance = endurance.saturating_sub(cost);
         }
+        self.log_pools(before, pools::Cause::Own("Jump"));
     }
 
     /// Whether the player camped to the desktop, once: a front end ends the

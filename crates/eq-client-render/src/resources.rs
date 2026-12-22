@@ -10,6 +10,7 @@ use eq_client_core::{
 
 pub(crate) mod attributes;
 mod combat;
+mod log;
 
 /// One of the inventory's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,8 +99,10 @@ pub(super) fn update(
     online: Res<OnlineState>,
     names: Res<SpellNames>,
     mut hud: ResMut<HudState>,
+    mut logged: Local<Option<log::Inputs>>,
 ) {
     let world = online.world();
+    log::inputs(&mut logged, world, &names);
     let maxima = (settings.0.estimate_titanium_resources
         && world.connected()
         && !world.is_dead()
