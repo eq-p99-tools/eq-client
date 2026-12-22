@@ -775,7 +775,7 @@ pub(super) fn receive(
                 );
             }
             if let WorldUpdate::Game(WorldEvent::ZoningAnswer(answer)) = &update
-                && let eq_client_core::ZoningAnswer::LineZones { zones } = &answer.event
+                && let eq_client_core::ZoningAnswer::LineZones { zones, .. } = &answer.event
                 && state.world.session_id() == Some(answer.session_id)
                 && let Some(lines) = state.zone_lines.take()
             {
@@ -973,7 +973,9 @@ fn start_entry(
         state.loading.start(id, move || {
             let loading = std::time::Instant::now();
             let layout = eq_client_assets::layout_on_server(&directory, &zone, asked, || {
-                told.recv_timeout(ZONE_LINES_WAIT).ok()
+                let listed = told.recv_timeout(ZONE_LINES_WAIT).ok();
+                info!(zone, ?listed, "The zone lines the server lists");
+                listed
             });
             if layout != asked {
                 info!(

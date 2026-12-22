@@ -82,8 +82,11 @@ of a diffuse one (`Opaque_MaxTerrain.fx`, four fifths of Lavastorm's terrain) is
 drawn as the original's `RegionTerrain` effect draws it: each picture by the
 vertex's share of it, which the mesh keeps as its second texture coordinates,
 summed, doubled and multiplied by the coverage picture, whose own coordinates run
-at `e_fCoverageScale` times the others'. That this effect serves the material is
-inferred from its parameters, which match no other's. The ground takes light by
+at `e_fCoverageScale` times the others', and by the vertex's colour. That colour
+is taken as the 0x808080 the loader gives every vertex (0x10052720), which undoes
+the doubling; whether the baked `.LIT` colours replace it is not read. That this
+effect serves the material is inferred from its parameters, which match no
+other's. The ground takes light by
 the rule every other zone surface does (`blended_ground.rs`, `rich_light.wgsl`).
 
 A surface whose picture is not in the archive is drawn a plain grey and named

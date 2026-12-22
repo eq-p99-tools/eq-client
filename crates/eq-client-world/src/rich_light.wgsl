@@ -61,13 +61,19 @@ fn to_linear(gamma: vec3<f32>) -> vec3<f32> {
 
 // EQGraphicsDX9.dll's RegionTerrain effect, in gamma space as it works:
 // each picture by the vertex's share of it, each share held to 0-1 but the
-// two not made to add up to 1, then doubled and shaded by the coverage.
+// two not made to add up to 1, then doubled, shaded by the coverage and
+// multiplied by the vertex's colour. The loader gives every vertex the same
+// grey, 0x808080 (0x10052720), which undoes the doubling. That this grey is
+// what reaches the effect is inferred: the ground's baked colours, which are
+// not read here, may take its place.
+const VERTEX_GREY: f32 = 128.0 / 255.0;
+
 fn ground(first: vec3<f32>, in: VertexOutput) -> vec3<f32> {
     let share = saturate(in.uv_b);
     let second = textureSample(second_texture, second_sampler, in.uv).rgb;
     let coverage = textureSample(coverage_texture, coverage_sampler, in.uv * own_light(in).scale.x).rgb;
     let mixed = to_gamma(first) * share.x + to_gamma(second) * share.y;
-    return to_linear(saturate(mixed * 2.0 * to_gamma(coverage)));
+    return to_linear(saturate(mixed * 2.0 * to_gamma(coverage) * VERTEX_GREY));
 }
 #endif
 
@@ -106,7 +112,7 @@ fn fragment(
         // shadow map sampled to darken areas in geometric shadow.
         var shadow = 1.0;
         let view_z = (view.view_from_world * pbr_input.world_position).z;
-        for (var i = 0u; i < lights.n_directional_lights; i += 1u) {
+        for (var i = 0u; i < lights.n_directional_lights && limits.z < 1.5; i += 1u) {
             if (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
                 shadow = min(shadow, fetch_directional_shadow(i, pbr_input.world_position,
                     pbr_input.world_normal, view_z, pbr_input.frag_coord.xy));

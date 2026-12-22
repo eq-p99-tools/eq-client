@@ -958,6 +958,79 @@ fn held_entry(session_id: u64) -> WorldUpdate {
     })
 }
 
+/// An installation of one zone in both versions, neither with any ground:
+/// the EQG has a single zone line, numbered 10.
+fn both_versions() -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("eq-both-zone-versions-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let name = b"ATP_01_Exit\0";
+    let mut descriptor = b"EQGZ".to_vec();
+    for word in [1, u32::try_from(name.len()).unwrap(), 0, 0, 1, 0] {
+        descriptor.extend(word.to_le_bytes());
+    }
+    descriptor.extend(name);
+    descriptor.extend(0_u32.to_le_bytes());
+    for value in [0.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0] {
+        descriptor.extend(value.to_le_bytes());
+    }
+    for (file, member, bytes) in [
+        ("synthetic.eqg", "synthetic.zon", descriptor.as_slice()),
+        ("synthetic.s3d", "other.txt", b"nothing".as_slice()),
+    ] {
+        let mut writer = libeq::pfs::PfsWriter::create(std::io::Cursor::new(Vec::new())).unwrap();
+        writer.insert(member, bytes).unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        std::fs::write(directory.join(file), archive).unwrap();
+    }
+    directory
+}
+
+/// The complaint of the load, once the server has listed `lines` for the
+/// session just admitted, and other lines for the one before.
+fn load_told(installation: &std::path::Path, lines: u32) -> String {
+    let (mut app, sender) = held_rules_receiver();
+    app.insert_resource(crate::loading::Loading::waiting_for_gesture(false));
+    let mut own = eq_client_core::options::Options::default();
+    own.qol.set(eq_client_core::qol::Fix::RevampedZones, true);
+    app.insert_resource(super::super::options::OptionsState::new(&own));
+    app.insert_resource(ViewerSettings(super::super::ViewerConfig {
+        eq_directory: Some(installation.to_owned()),
+        ..default()
+    }));
+    let listed = |session_id, number| {
+        WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
+            session_id,
+            event: eq_client_core::ZoningAnswer::LineZones {
+                zones: [(number, 54)].into_iter().collect(),
+            },
+        }))
+    };
+    sender.send(held_entry(2)).unwrap();
+    sender.send(listed(1, 11 - lines)).unwrap();
+    sender.send(listed(2, lines)).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    loop {
+        app.update();
+        let chat = app.world().resource::<super::super::chat::ChatState>();
+        let system = chat.history.lines(eq_client_core::chat::ChatTab::System);
+        if let Some((_, line)) = system.last() {
+            return line.message.text.clone();
+        }
+        assert!(std::time::Instant::now() < deadline, "the load never ended");
+    }
+}
+
+#[test]
+fn the_load_takes_the_version_whose_zone_lines_the_server_lists() {
+    let installation = both_versions();
+    let revamped = load_told(&installation, 10);
+    let classic = load_told(&installation, 1);
+    std::fs::remove_dir_all(&installation).unwrap();
+    assert!(classic.contains("synthetic.wld"), "{classic}");
+    assert!(!revamped.contains("synthetic.wld"), "{revamped}");
+}
+
 #[test]
 fn within_run_loading_keeps_held_admission_and_rules_in_order() {
     let (mut app, sender) = held_rules_receiver();

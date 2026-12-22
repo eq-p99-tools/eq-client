@@ -437,7 +437,7 @@ impl Fix {
                 "Draw water and lava with flowing motion, sky reflections, sun glints, depth tint and shoreline foam, and haze the view under the surface. Turn it off to keep the original client's flat water."
             }
             Self::RevampedZones => {
-                "Load the newer version of a zone when your game folder has both, such as Lavastorm. Where the server's own list of zone exits shows it uses the classic version, you still get that one. Takes effect the next time you enter a zone."
+                "Load the newer version of a zone when your game folder has both, such as Lavastorm. Where the server's own list of zone exits shows it uses the classic version, you should still get that one; if floors or exits seem out of place, turn this off. Takes effect the next time you enter a zone."
             }
             Self::WalkWhileWinded => {
                 "Allow horizontal movement while stunned. Attacks, spells, items and jumping still obey stun restrictions."

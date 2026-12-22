@@ -296,11 +296,13 @@ impl RichState {
     }
 
     /// The limits of a surface that wears the lit material whether Rich
-    /// Lighting is on or not: while it is off, z has the shader draw the
-    /// plain look.
+    /// Lighting is on or not. While it is off, z has the shader draw the
+    /// plain look: 1 with the sun's shadows, where the zone's other surfaces
+    /// take them, and 2 without.
     #[must_use]
     pub fn surface_limits(&self) -> Vec4 {
-        self.limits.with_z(if self.active { 0.0 } else { 1.0 })
+        let plain = if self.limits.z > 0.5 { 1.0 } else { 2.0 };
+        self.limits.with_z(if self.active { 0.0 } else { plain })
     }
 
     /// How Better Water's surfaces take the lights (`rich` in

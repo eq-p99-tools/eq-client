@@ -1,10 +1,8 @@
 use super::*;
 use bevy::{
-    app::PluginsState,
     asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
     render::{
-        RenderPlugin,
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
         view::screenshot::{Screenshot, ScreenshotCaptured},
     },
@@ -19,7 +17,7 @@ fn blended(shares: [f32; 2]) -> [f32; 3] {
     std::array::from_fn(|channel| {
         let mixed = first[channel] * shares[0].clamp(0.0, 1.0)
             + second[channel] * shares[1].clamp(0.0, 1.0);
-        (mixed * 2.0 * coverage[channel]).min(1.0) * 255.0
+        (mixed * 2.0 * coverage[channel] * 128.0 / 255.0).min(1.0) * 255.0
     })
 }
 
@@ -40,7 +38,7 @@ fn picture(rgb: [u8; 3]) -> Image {
 
 #[test]
 fn a_ground_is_dressed_once_and_again_after_its_pictures_change() {
-    let mut app = App::new();
+    let mut app = crate::testing::app();
     app.init_resource::<Assets<StandardMaterial>>()
         .init_resource::<Assets<GroundMaterial>>()
         .init_resource::<Assets<Image>>()
@@ -93,14 +91,6 @@ fn a_ground_is_dressed_once_and_again_after_its_pictures_change() {
 #[derive(Default, Resource)]
 struct Captured(Option<[u8; 4]>);
 
-fn wait(app: &mut App, what: &str, ready: impl Fn(&mut App) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !ready(app) {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
 fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
     for _ in 0..12 {
         app.update();
@@ -114,40 +104,26 @@ fn pixel(app: &mut App, image: &Handle<Image>) -> [u8; 4] {
                 pixels.0 = Some(bytes[middle..middle + 4].try_into().unwrap());
             },
         );
-    wait(app, "no screenshot", |app| {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
         app.update();
-        app.world().resource::<Captured>().0.is_some()
-    });
-    app.world_mut().resource_mut::<Captured>().0.take().unwrap()
+        if let Some(pixel) = app.world_mut().resource_mut::<Captured>().0.take() {
+            return pixel;
+        }
+        assert!(Instant::now() < deadline, "no screenshot");
+    }
 }
 
 #[test]
 #[ignore = "requires a GPU adapter, but no desktop window or game session"]
 fn a_ground_is_drawn_from_both_pictures_by_its_shares_under_either_light() {
-    let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: None,
-                ..default()
-            })
-            .set(RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
-            .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>(),
-    )
-    .init_resource::<Captured>()
-    .insert_resource(ClearColor(Color::BLACK));
-    crate::rich_light::register(&mut app);
-    register(&mut app);
-    app.add_systems(Update, dress);
-    wait(&mut app, "the GPU did not start", |app| {
-        app.plugins_state() != PluginsState::Adding
+    let mut app = crate::testing::gpu_app(|app| {
+        crate::rich_light::register(app);
+        register(app);
+        app.init_resource::<Captured>()
+            .insert_resource(ClearColor(Color::BLACK))
+            .add_systems(Update, dress);
     });
-    app.finish();
-    app.cleanup();
     let mut target = Image::new_target_texture(64, 64, TextureFormat::Rgba8UnormSrgb, None);
     target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
