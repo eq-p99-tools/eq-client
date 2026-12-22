@@ -5,7 +5,10 @@ use crate::{
     inventory::InventorySlot,
     stamp::Admitted,
     tradeskills::CombineUpdate,
-    world::tests::{admitted, entered, game},
+    world::{
+        changes::Ignored,
+        tests::{admitted, entered, game},
+    },
 };
 
 fn stands(world: &mut ClientWorld, session_id: u64, request: WaitedRequest, state: WaitState) {
@@ -13,7 +16,8 @@ fn stands(world: &mut ClientWorld, session_id: u64, request: WaitedRequest, stat
         session_id,
         event: RequestWait { request, state },
     });
-    assert_eq!(game(world, news).ignored, session_id != 1);
+    let earlier = (session_id != 1).then_some(Ignored::Earlier);
+    assert_eq!(game(world, news).ignored, earlier);
 }
 
 fn opened(drop_id: u32) -> WorldEvent {
