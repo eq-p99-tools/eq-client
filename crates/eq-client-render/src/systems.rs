@@ -584,6 +584,7 @@ pub(super) fn schedule(app: &mut App) {
                 outbox::grey_out,
                 select_preview::veil,
                 outfit::dress,
+                eq_client_world::actor_light::update,
                 character::animate,
                 target::marker::update,
                 crate::marquee::present,

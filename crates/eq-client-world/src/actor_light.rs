@@ -130,7 +130,8 @@ pub fn take_light<'a>(
     }
 }
 
-/// Registers the lights' picture and what keeps it.
+/// Registers the lights' picture. The renderer's order runs [`update`], which
+/// keeps it.
 ///
 /// # Panics
 ///
@@ -140,12 +141,6 @@ pub fn register(app: &mut App) {
         .resource_mut::<Assets<Image>>()
         .insert(LIGHTS.id(), picture(&[]))
         .expect("a fixed id is always free");
-    app.add_systems(
-        Update,
-        update
-            .in_set(eq_client_state::Stage::Present)
-            .after(crate::character::animate),
-    );
 }
 
 fn picture(rows: &[Row]) -> Image {
