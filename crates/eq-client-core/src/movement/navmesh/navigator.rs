@@ -7,7 +7,7 @@ use super::NavMesh;
 use super::route::{
     Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
 };
-use super::water::{Shores, Water};
+use super::water::{STROKE_TOLL, Shores, Water};
 use crate::movement::BODY_REACH;
 use crate::movement::lift::{Onto, WayOff};
 use crate::movement::navigator::LOCAL_EXPANSIONS;
@@ -647,9 +647,13 @@ impl MeshSearch {
         };
         let mut links = super::doors::links(&self.mesh, world, doors, self.request.height);
         let pads = super::pads::links(&self.mesh, world, &self.request.pads, self.request.height);
-        // A pad can land nearer the goal than the way still to go, so no
-        // estimate by distance holds: the search takes the cheapest first.
-        let weight = if pads.is_empty() { MESH_WEIGHT } else { 0.0 };
+        // A stroke costs more than its length. An estimate that leaves this
+        // out sends the search over a whole sea, a column at a time.
+        let weight = if water.is_some() {
+            STROKE_TOLL
+        } else {
+            MESH_WEIGHT
+        };
         links.extend(pads);
         links.extend(super::pads::rides(&self.mesh, &self.request.lifts));
         if links.is_empty() && water.is_none() && !self.mesh.reaches(from, to, self.request.drops) {

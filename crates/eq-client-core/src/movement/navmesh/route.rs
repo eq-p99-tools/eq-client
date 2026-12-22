@@ -175,6 +175,9 @@ pub(super) struct PolygonSearch {
     /// The zone's lifts, which come down on some of the drops' landings.
     lifts: Arc<Lifts>,
     ground_links: Vec<GroundLink>,
+    /// Where each pad is stepped on, and the least way on to the goal from
+    /// where it lands.
+    pads: Vec<(Vec3, f32)>,
     /// The zone's water, for a walker who may swim it.
     water: Option<Box<Water>>,
     best: HashMap<u32, Reached>,
@@ -252,6 +255,7 @@ impl PolygonSearch {
             drops,
             lifts: Arc::default(),
             ground_links: Vec::new(),
+            pads: Vec::new(),
             water: None,
             best: HashMap::from([(from, (0.0, start, None))]),
             done: HashSet::new(),
@@ -262,7 +266,39 @@ impl PolygonSearch {
 
     pub fn with_ground_links(mut self, ground_links: Vec<GroundLink>) -> Self {
         self.ground_links = ground_links;
+        let pads: Vec<_> = self
+            .ground_links
+            .iter()
+            .filter(|link| link.passage == Some(Passage::Pad))
+            .map(|link| (link.start, link.end))
+            .collect();
+        self.pads = pads
+            .iter()
+            .map(|(start, end)| (*start, end.distance(self.goal)))
+            .collect();
+        // One pad can lead on to the next: as often as there are pads.
+        for _ in 0..pads.len() {
+            let mut nearer = false;
+            for (index, (_, end)) in pads.iter().enumerate() {
+                let rest = self.ahead(*end);
+                if rest < self.pads[index].1 {
+                    self.pads[index].1 = rest;
+                    nearer = true;
+                }
+            }
+            if !nearer {
+                break;
+            }
+        }
         self
+    }
+
+    /// The least way there can be from `at` to the goal, by a pad or without.
+    fn ahead(&self, at: Vec3) -> f32 {
+        self.pads
+            .iter()
+            .map(|(start, rest)| at.distance(*start) + rest)
+            .fold(at.distance(self.goal), f32::min)
     }
 
     /// Takes no drop that lands under one of `lifts`.
@@ -295,11 +331,13 @@ impl PolygonSearch {
     /// Expands up to `budget` polygons.
     pub fn advance(&mut self, mesh: &NavMesh, budget: usize) -> Corridor {
         for _ in 0..budget.max(1) {
-            let Some(Open(estimate, at)) = self.open.pop() else {
+            let Some(Open(_, at)) = self.open.pop() else {
                 return Corridor::Failed;
             };
-            if estimate > self.limit {
-                return Corridor::Failed;
+            let (cost, point, _) = self.best[&at];
+            // By the least it can come to: the estimate may weigh more.
+            if cost + self.ahead(point) > self.limit {
+                continue;
             }
             if at == self.to {
                 return Corridor::Found(self.edges(mesh));
@@ -308,7 +346,6 @@ impl PolygonSearch {
                 continue;
             }
             self.expanded += 1;
-            let (cost, point, _) = self.best[&at];
             // Across a shared edge, at no extra cost, where the stretch of
             // it with room lies on the shortest way on to the goal: a way's
             // cost is then near its length once straightened, where one
@@ -377,7 +414,7 @@ impl PolygonSearch {
                     if let (Via::Swim(over), Some(water)) = (via, &mut self.water) {
                         water.came(at, to, over, entry);
                     }
-                    let estimate = next + self.weight * entry.distance(self.goal);
+                    let estimate = next + self.weight * self.ahead(entry);
                     self.open.push(Open(estimate, to));
                 }
             }
