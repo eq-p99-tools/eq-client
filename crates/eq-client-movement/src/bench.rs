@@ -7,6 +7,10 @@
 //! The sender takes every command stamped in the current admission. The
 //! renderer's own outbox checks more (capabilities, the spell book); what
 //! it refuses is tested there.
+//!
+//! The keyboard here holds commands, not keys. Which key gives which command,
+//! remapped or throttled, is the renderer's key table, and the motion tests
+//! that stay in the renderer press real keys through it.
 use crate::{
     Attack, Controls, Drawn, FollowAsked, InputReads, KeyFacts, Look, PlayerBody, Pointer,
     StepOutput, StepState, Viewing, melee, step,
