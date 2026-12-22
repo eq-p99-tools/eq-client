@@ -46,6 +46,13 @@ pub(super) fn independent(step: &super::Step) -> bool {
     }
 }
 
+/// Whether the step types keys, which an open text field would take.
+pub(super) const fn types(step: &super::Step) -> bool {
+    use super::Step;
+
+    matches!(step, Step::Press(_) | Step::Hold(..) | Step::KeyDown(_))
+}
+
 /// Origins for this frame's synthesized keyboard and pointer input.
 #[derive(Default, Resource)]
 pub(crate) struct AuthoredInput {
