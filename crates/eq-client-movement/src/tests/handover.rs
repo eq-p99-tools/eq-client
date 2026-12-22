@@ -51,7 +51,9 @@ pub(super) struct Play {
     forgives: bool,
     /// Refuse the next sample.
     refuse_next: bool,
-    jumps: usize,
+    /// The postures the player asked for.
+    pub(super) asked: Vec<Posture>,
+    pub(super) jumps: usize,
     falls: usize,
     /// The swim samples told.
     swims: usize,
@@ -112,6 +114,7 @@ impl Play {
             refused: Vec::new(),
             forgives: false,
             refuse_next: false,
+            asked: Vec::new(),
             jumps: 0,
             falls: 0,
             swims: 0,
@@ -182,15 +185,23 @@ impl Play {
                 ..
             }) => return self.session.set_climb(per_step),
             ClientCommand::Posture(Stamped {
-                command: PostureCommand::Jump { .. },
+                command: PostureCommand::Jump { posture, .. },
                 ..
             }) => {
+                if posture == JumpPosture::StandIfDucked {
+                    self.duck(false);
+                }
                 self.session.check_jump().unwrap();
                 self.jumps += 1;
                 return self.session.jumped();
             }
-            // The wind-up of a jump from rest, which the guard has no say in.
-            ClientCommand::Posture(_) => return,
+            ClientCommand::Posture(Stamped {
+                command: PostureCommand::Set { posture, .. },
+                ..
+            }) => {
+                self.asked.push(posture);
+                return self.duck(posture == Posture::Ducking);
+            }
             ClientCommand::Hazard(_) => {
                 self.falls += 1;
                 return;
@@ -280,6 +291,19 @@ impl Play {
         grant.diagonal.run = grant.diagonal.run.map(|rate| rate * factor);
         grant.diagonal.walk = grant.diagonal.walk.map(|rate| rate * factor);
         self.session.calibrate(grant, self.bench.now).unwrap();
+        self.bench.news([told(&grant)]);
+    }
+
+    /// Ducks the player or stands them up, as the session does and tells it.
+    pub(super) fn duck(&mut self, ducks: bool) {
+        let grant = stance_grant(ducks);
+        self.session.calibrate(grant, self.bench.now).unwrap();
+        let posture = if ducks {
+            eq_client_core::PostureState::Ducking
+        } else {
+            eq_client_core::PostureState::Standing
+        };
+        report_posture(&mut self.bench, posture);
         self.bench.news([told(&grant)]);
     }
 
@@ -883,17 +907,23 @@ fn following_takes_over_from_a_run_and_a_strafe() {
 /// steps, a ledge and level ground, with a new speed now and then or none.
 #[test]
 fn no_mix_of_keys_is_refused() {
-    generated_walks(false);
+    generated_walks(false, false);
 }
 
 #[test]
 fn no_mix_of_keys_and_speeds_is_refused() {
-    generated_walks(true);
+    generated_walks(true, false);
+}
+
+#[test]
+fn no_mix_of_keys_and_ducking_is_refused() {
+    generated_walks(false, true);
 }
 
 /// A new speed that comes while an answer is a fifth of a second late can put
 /// more into one word than any speed covers, and the session puts that right.
-fn generated_walks(speeds: bool) {
+/// A duck is a new speed too, and so is the crouch before a jump.
+fn generated_walks(speeds: bool, ducks: bool) {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let mut next = move |below: u64| {
         seed ^= seed << 13;
@@ -922,7 +952,7 @@ fn generated_walks(speeds: bool) {
             collision,
             3.0,
             5 + next(40),
-            [0, 50, if speeds { 120 } else { 200 }][usize::try_from(next(3)).unwrap()],
+            [0, 50, 120][usize::try_from(next(3)).unwrap()],
         );
         play.forgives = true;
         for change in 0..40 {
@@ -933,6 +963,11 @@ fn generated_walks(speeds: bool) {
             play.frame = Duration::from_millis(5 + next(60));
             if speeds && next(6) == 0 {
                 play.regrant([0.5, 0.7, 1.0, 1.3, 1.6][usize::try_from(next(5)).unwrap()]);
+            }
+            if ducks && next(4) == 0 {
+                let ducked = play.bench.online.world.posture(PLAYER)
+                    == Some(eq_client_core::PostureState::Ducking);
+                play.duck(!ducked);
             }
             // The mouse holds the player to a heading, or lets them be.
             let mouse = next(4) == 0;

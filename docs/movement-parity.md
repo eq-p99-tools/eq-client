@@ -116,6 +116,13 @@ existing Titanium walking body physics and body-specific reach.
   while they go forward or back. A strafe alone goes on through a turn.
 - [R] With no forward or back input, each axis of the velocity is dropped once
   it is under 0.01, after the input is added. That holds for a strafe alone.
+- [R] A ducked player goes by the same step: half the walk ahead and back and half
+  the strafe alone, while a diagonal's sidestep keeps its own (`0x4a1d74`).
+  Each frame is checked against the ducked body's room, and one that goes tests
+  the return from a duck the client took itself, as each move does in the
+  program (`0x48bd31..0x48be35`).
+- [R] A jump asks only for forward input, so out of a strafe alone it crouches
+  first as from rest (`0x4aca17..0x4acbd3`), and backing up cancels it.
 - [I] The program does not turn the player for a mouse move that is almost all
   up or down (sideways under a fifth of it). Ours turns by the sideways part,
   so such a frame drops a diagonal's sidestep here and not there.
@@ -123,8 +130,8 @@ existing Titanium walking body physics and body-specific reach.
 Per-sample rise/drop budgets are checked against both the received basis and
 every posted observation that could already have been admitted, without assuming
 acceptance. Unsupported edges, unknown liquid metadata, moving support, water,
-flight, crouch, jump, boosted run, routes, follow and melee positioning's own
-steps retain their existing paths. Only a run goes over the bridge onto a deck
+flight, a jump and its crouch, boosted run, routes, follow and melee
+positioning's own steps retain their existing paths. Only a run goes over the bridge onto a deck
 below; the other ways hand over there. Slippery-region friction is not
 separately modeled. Zero vertical wire velocity at this horizontal-only seam is
 inferred, not a native slope-velocity claim.

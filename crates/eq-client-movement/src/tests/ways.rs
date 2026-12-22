@@ -42,14 +42,17 @@ impl Program {
 
 /// What the keys lead to, ahead and to the right. A frame that turns the
 /// player takes no sidestep with the rest.
-fn led(acts: &[Act], walking: bool, turned: bool) -> (f64, f64) {
+/// Ducked they go half a walk ahead and back, and half as fast aside alone
+/// (0x4a1d74).
+fn led(acts: &[Act], (walking, ducked): (bool, bool), turned: bool) -> (f64, f64) {
     let held = |act| acts.contains(&act);
     let speed = if walking { WALK } else { RUN };
+    let half = if ducked { 0.5 } else { 1.0 };
     // Back and the right strafe key win.
     let ahead = if held(Act::Back) {
-        -WALK
+        -WALK * half
     } else if held(Act::Forward) {
-        speed
+        if ducked { WALK * half } else { speed }
     } else {
         0.0
     };
@@ -61,7 +64,7 @@ fn led(acts: &[Act], walking: bool, turned: bool) -> (f64, f64) {
         0.0
     };
     match (ahead == 0.0, turned) {
-        (true, _) => (0.0, right),
+        (true, _) => (0.0, right * half),
         (false, false) => (ahead, right * 0.5),
         (false, true) => (ahead, 0.0),
     }
@@ -133,9 +136,13 @@ const WAYS: [&[Act]; 34] = [
 ];
 
 /// Goes these ways and holds every frame to the program's.
-fn follow(frames: u32, turning: Turning, walks: impl Fn(usize) -> bool) {
+fn follow(frames: u32, turning: Turning, ducked: bool, walks: impl Fn(usize) -> bool) {
     let mut play = Play::new(plain(), 13.0, 16, 0);
     play.frame = Duration::from_secs(1) / frames;
+    if ducked {
+        play.duck(true);
+        play.frames(1);
+    }
     let seconds = play.frame.as_secs_f64();
     let start = play.bench.controls.ground.current.unwrap();
     let mut program = Program {
@@ -169,7 +176,9 @@ fn follow(frames: u32, turning: Turning, walks: impl Fn(usize) -> bool) {
             }
             play.frames(1);
             count += 1;
-            let note = format!("{frames} a second, {turning:?}, way {way} {acts:?}, frame {frame}");
+            let note = format!(
+                "{frames} a second, {turning:?}, ducked {ducked}, way {way} {acts:?}, frame {frame}"
+            );
             assert_eq!(play.physics(), Some(Physics::Ground), "{note}");
             let shown = play.bench.controls.ground.current.unwrap();
             let turned = crate::arc(facing, shown.facing) != 0.0;
@@ -177,7 +186,11 @@ fn follow(frames: u32, turning: Turning, walks: impl Fn(usize) -> bool) {
             if turning == Turning::Mouse {
                 assert!(crate::arc(facing, mouse).abs() < 0.001, "{note}");
             }
-            program.step(facing, led(acts, walking, turned || turns), seconds);
+            program.step(
+                facing,
+                led(acts, (walking, ducked), turned || turns),
+                seconds,
+            );
             let velocity = shown.motion.velocity();
             let place = shown.drawn.translation;
             let off = |ours: [f32; 2], theirs: [f64; 2]| {
@@ -204,9 +217,11 @@ fn every_way_goes_as_the_programs_step_does() {
     for frames in [30, 60, 144] {
         for turning in [Turning::Never, Turning::Keys, Turning::Mouse] {
             // At a run, at a walk, and changing between them.
-            follow(frames, turning, |_| false);
-            follow(frames, turning, |_| true);
-            follow(frames, turning, |way| way % 3 == 1);
+            for ducked in [false, true] {
+                follow(frames, turning, ducked, |_| false);
+                follow(frames, turning, ducked, |_| true);
+                follow(frames, turning, ducked, |way| way % 3 == 1);
+            }
         }
     }
 }
@@ -233,6 +248,124 @@ fn autorun_goes_straight_on_through_a_turn_with_a_strafe_held() {
     play.settled("autorun");
 }
 
+/// The program asks a jump only for forward input (0x4aca17), so out of a
+/// strafe alone it winds up as from rest: ducked, and going on at half the
+/// speed until it goes.
+#[test]
+fn a_jump_out_of_a_strafe_crouches_first() {
+    for acts in [&[L][..], &[R]] {
+        let mut play = Play::new(plain(), 13.0, 16, 0);
+        play.hold(acts).frames(30);
+        play.hold(&[acts[0], Act::Jump]).frames(1);
+        play.hold(acts);
+        let (mut frames, mut from) = (0, Vec3::ZERO);
+        while play.jumps == 0 {
+            play.frames(1);
+            frames += 1;
+            assert!(frames < 60, "{acts:?}");
+            let at = play.bench.drawn.translation;
+            match frames {
+                12 => from = at,
+                28 => {
+                    let speed = (at - from).length() / 0.256;
+                    assert!((13.0..15.5).contains(&speed), "{acts:?} {speed}");
+                }
+                _ => (),
+            }
+        }
+        // Half a second of it.
+        assert!((29..=36).contains(&frames), "{acts:?}: {frames}");
+        assert_eq!(play.asked, [Posture::Ducking], "{acts:?}");
+        play.frames(80);
+        play.settled(&format!("{acts:?}"));
+    }
+}
+
+/// A passage too low to stand in, from 20 to 32 ahead.
+fn passage() -> CollisionWorld {
+    use eq_client_core::movement::{BodySphere, HeadroomProbe};
+    let at = |ahead: f32, y: f32, aside: f32| [aside, y, ahead];
+    let mut faces = stretch(-60.0, 200.0, 10.0);
+    let (near, far, low, high) = (20.0, 32.0, 17.9, 40.0);
+    faces.extend([
+        [
+            at(near, low, -20.0),
+            at(near, low, 20.0),
+            at(far, low, 20.0),
+        ],
+        [
+            at(near, low, -20.0),
+            at(far, low, 20.0),
+            at(far, low, -20.0),
+        ],
+        [
+            at(near, low, -20.0),
+            at(near, high, 20.0),
+            at(near, low, 20.0),
+        ],
+        [
+            at(near, low, -20.0),
+            at(near, high, -20.0),
+            at(near, high, 20.0),
+        ],
+    ]);
+    let radius = 1.78;
+    CollisionWorld::new(faces)
+        .unwrap()
+        .with_liquids(super::surface::Water)
+        .with_titanium_walking(3.75)
+        .with_body_sphere(BodySphere::new(radius, 3.75, 1.9))
+        .with_body_room(
+            HeadroomProbe {
+                floor_radius: 0.375,
+                ceiling_radius: radius,
+                floor_bias: 0.001,
+                floor_offset: 0.0,
+                retreat: 0.001,
+                permits_missing_floor: false,
+                permits_missing_ceiling: true,
+            },
+            7.5,
+            0.5,
+        )
+}
+
+/// The client's own duck goes under a low ceiling on the ground frames and
+/// ends on them where there is room, with the key held throughout.
+#[test]
+fn a_duck_the_client_took_itself_ends_where_there_is_room() {
+    let mut play = Play::new(passage(), 13.75, 16, 0);
+    play.bench.body = PlayerBody {
+        feet_offset: 3.75,
+        height: 6.677_319_5,
+        size: 6.0,
+    };
+    play.bench.auto.duck = true;
+    play.hold(&[F]);
+    let ahead = |play: &Play| play.bench.drawn.translation.with_y(0.0).length();
+    let (mut crawled, mut frames) = (0, 0);
+    while play.asked.len() < 2 {
+        play.frames(1);
+        frames += 1;
+        assert!(
+            frames < 1200,
+            "{:?} at {}",
+            play.asked,
+            play.bench.drawn.translation
+        );
+        if play.asked == [Posture::Ducking] && play.physics() == Some(Physics::Ground) {
+            crawled += 1;
+        }
+    }
+    assert_eq!(play.asked, [Posture::Ducking, Posture::Standing]);
+    assert!(ahead(&play) > 32.0, "{}", ahead(&play));
+    assert!(crawled > 60, "{crawled}");
+    play.frames(60);
+    assert_eq!(play.physics(), Some(Physics::Ground));
+    assert_eq!(play.asked.len(), 2);
+    play.settled("beyond the passage");
+}
+
 /// Every way to go, with what it leads to at a run: a direction and a pace.
 const DIRECTIONS: [&[Act]; 8] = [&[F], &[F, R], &[R], &[B, R], &[B], &[B, L], &[L], &[F, L]];
 
@@ -242,7 +375,7 @@ const DIRECTIONS: [&[Act]; 8] = [&[F], &[F, R], &[R], &[B, R], &[B], &[B, L], &[
 /// [`stretch`]: super::physics::stretch
 fn along(collision: CollisionWorld, acts: &[Act]) -> Play {
     let mut play = Play::new(collision, 13.0, 16, 0);
-    let (ahead, right) = led(acts, false, false);
+    let (ahead, right) = led(acts, (false, false), false);
     #[allow(clippy::cast_possible_truncation, reason = "an angle under a turn")]
     let sideways = right.atan2(ahead) as f32;
     let facing = eq_client_core::render_heading(384.0) + sideways;
@@ -307,7 +440,7 @@ fn slopes_are_the_same_whichever_way_the_player_goes() {
             let (way, ground) = travel(body, acts, 1000);
             assert!(ground, "{rise} {acts:?}");
             let last = way.last().unwrap();
-            let pace = led(acts, false, false);
+            let pace = led(acts, (false, false), false);
             let pace = pace.0.hypot(pace.1) * SCALE * 0.8 / 0.375;
             assert!(f64::from(last.x) > 0.85 * pace, "{rise} {acts:?} {last}");
             assert!(

@@ -1,0 +1,3 @@
+fixes:
+  - "Moving while ducked is now as precise as walking and running, in every direction and under low ceilings."
+  - "Jumping while you only strafe now crouches for half a second first, as a jump from rest does in Titanium. Hold **Forward** to jump at once."
