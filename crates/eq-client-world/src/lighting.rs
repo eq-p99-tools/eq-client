@@ -268,7 +268,9 @@ fn hourly(minute: Option<u16>, row: impl Fn(usize) -> f32) -> f32 {
 /// time types 1, 2 and 5, whatever the sky. Its colour is the program's
 /// grey hourly table (0x78f618). The sun turns a quarter of the way round
 /// every six hours, whatever the sky, with the moon opposite (0x4439c0,
-/// 0x443c03); that it is overhead at noon is inferred.
+/// 0x443c03). Inferred: it is overhead at noon, and the program gives its
+/// direction in the frame the engine draws the zone file in, so it rises
+/// in the east and sets in the west.
 ///
 /// Labelled departure `steady-sun-colour`: while a zone shows no sky, the
 /// original keeps the sun colour of the last zone that did, or black after
@@ -280,7 +282,7 @@ fn sunlight(time_type: u8, minute: Option<u16>, day: Option<&DayLight>) -> Optio
     let up = if sun.z < 0.0 { -sun } else { sun };
     Some(Sunlight {
         rgb: [hourly(minute, |hour| day.sun[hour]); 3],
-        toward: eq_client_axes::from_world(up).to_array(),
+        toward: eq_client_axes::from_wld(up).to_array(),
     })
 }
 
@@ -339,19 +341,14 @@ impl SceneLights {
 
 /// Maps the native ambient onto this renderer's ambient/exposure controls,
 /// for what is still lit by Bevy's lights in a zone that isn't outdoors
-/// (boats; the zone's own geometry is coloured per vertex instead). The
-/// interior is its ambient and whether it has a sun.
-pub fn adjust(
-    lit: &mut Lighting,
-    vision: Vision,
-    interior: Option<([f32; 3], bool)>,
-    darkness: f32,
-) {
-    if let Some((rgb, sun)) = interior {
+/// (boats; the zone's own geometry is coloured per vertex instead). Bevy's sun
+/// goes out there, by day too: the vertex colours already hold the zone's
+/// sun by each vertex's weight, and with Rich Lighting the surfaces would
+/// take Bevy's on top of it, halls included.
+pub fn adjust(lit: &mut Lighting, vision: Vision, interior: Option<[f32; 3]>, darkness: f32) {
+    if let Some(rgb) = interior {
         let peak = rgb.into_iter().fold(0.0_f32, f32::max).max(f32::EPSILON);
-        if !sun {
-            lit.sun.0 = 0.0;
-        }
+        lit.sun.0 = 0.0;
         lit.ambient = (150.0 * peak, rgb.map(|channel| channel / peak));
     } else if vision != Vision::Ordinary {
         // Outdoor terrain uses the existing time-of-day grade. Preserve the

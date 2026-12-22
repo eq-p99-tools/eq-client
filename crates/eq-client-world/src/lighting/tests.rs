@@ -244,6 +244,13 @@ fn the_sun_shines_by_the_time_type_and_turns_with_the_hour() {
         // Halfway down by mid-afternoon; the moon is overhead at midnight.
         let late = sunlight(time_type, Some(15 * 60), Some(&day)).unwrap();
         assert!((late.toward[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        // In the west by afternoon and the east by morning: X is west.
+        let across = |minute| {
+            let sun = sunlight(time_type, Some(minute), Some(&day)).unwrap();
+            eq_client_axes::to_world(Vec3::from_array(sun.toward))
+        };
+        assert!(across(15 * 60).x > 0.7 && across(9 * 60).x < -0.7);
+        assert!(across(15 * 60).y.abs() < 1e-5 && across(9 * 60).y.abs() < 1e-5);
         let midnight = sunlight(time_type, Some(0), Some(&day)).unwrap();
         assert!(midnight.toward[1] > 0.999 && midnight.rgb[0] < noon.rgb[0]);
         assert_eq!(sunlight(time_type, None, None), None);
@@ -278,11 +285,11 @@ fn time_types_one_two_and_five_follow_the_installed_day_table() {
 
 #[test]
 fn an_interior_puts_out_the_sun_and_scales_the_ambient() {
-    let lit = |interior| {
+    let lit_as = |time_type, interior| {
         let mut lit = crate::daylight::lighting(
             &ZoneSky {
                 sky: 0,
-                time_type: 4,
+                time_type,
                 fog: [Fog {
                     color: [0; 3],
                     near: 0.0,
@@ -295,13 +302,15 @@ fn an_interior_puts_out_the_sun_and_scales_the_ambient() {
         adjust(&mut lit, Vision::Ordinary, interior, 0.0);
         lit
     };
-    let palace = lit(Some(([0.5; 3], false)));
+    let lit = |interior| lit_as(4, interior);
+    let palace = lit(Some([0.5; 3]));
     assert_eq!(palace.sun.0, 0.0);
     assert_eq!(palace.ambient, (75.0, [1.0; 3]));
-    assert_eq!(lit(Some(([0.1; 3], false))).ambient, (15.0, [1.0; 3]));
-    // A zone the day lights keeps its sun.
-    let field = lit(Some(([0.9; 3], true)));
-    assert!(field.sun.0 > 0.0 && field.ambient.0 > palace.ambient.0);
+    assert_eq!(lit(Some([0.1; 3])).ambient, (15.0, [1.0; 3]));
+    // At noon in a zone the day lights too: its vertices hold that sun.
+    for time_type in [1, 2, 5] {
+        assert_eq!(lit_as(time_type, Some([0.9; 3])).sun.0, 0.0);
+    }
     assert!(lit(None).sun.0 > 0.0);
 }
 

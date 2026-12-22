@@ -133,7 +133,9 @@ sets it by the time type every frame. No step tests the sky.
 the sky (0x4439c0, 0x443c03). The sun turns a quarter of the way round every
 six hours in one plane, and the moon is opposite. [I] It is overhead at noon:
 the program's four starting angles fit that, but the hour each belongs to
-isn't worked through.
+isn't worked through. [I] It rises in the east and sets in the west: that takes
+the program's direction to be in the frame the zone file stores, as the
+geometry it lights is.
 
 **Labelled departure `steady-sun-colour`.** [R] The sky system changes its
 sun, moon and ambient colours only while a zone shows a sky. In a zone
@@ -193,7 +195,9 @@ Further inferences:
 - Blended surfaces take the same colours as opaque ones. Additive surfaces
   (glows) are drawn as before. The engine's alpha path isn't read.
 - Boats in these zones are still lit by the renderer's own ambient light, set
-  from the same zone ambient, and by its own sun where the zone has a day.
+  from the same zone ambient. They take no sun, by day too: the renderer's own sun is out in every
+  zone drawn by the sum. With Rich Lighting it would light the zone's surfaces a
+  second time, on top of the sun in their vertex colours and without its weight.
 
 ## Rich Lighting (enabled by default)
 

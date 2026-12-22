@@ -109,16 +109,15 @@ pub const fn outdoors(zone: &ZoneSky) -> bool {
 }
 
 /// How a zone is lit at a minute after the sky hour's 12 AM, by a look of day and
-/// night. The sun follows the day where the zone does, and the picture is
-/// graded by it only [`outdoors`]; a time not yet given counts as noon.
+/// night. Only [`outdoors`] follows it; every other zone keeps the day's
+/// light here and takes the hour in its vertex colours (`lighting`). A time
+/// not yet given counts as noon.
 pub fn lighting(sky: &ZoneSky, minute: Option<u16>, look: &DayNight) -> Lighting {
-    let at = |followed| match minute {
-        Some(minute) if followed => (look.daylight(minute), look.twilight(minute)),
+    let outdoors = outdoors(sky);
+    let (light, dusk) = match minute {
+        Some(minute) if outdoors => (look.daylight(minute), look.twilight(minute)),
         _ => (1.0, 0.0),
     };
-    let outdoors = outdoors(sky);
-    let (light, dusk) = at(outdoors);
-    let (sunlight, sunset) = at(follows_day(sky));
     let sky_color = if sky.sky != 0 {
         mix(
             mix(look.night_sky, look.day_sky, light),
@@ -145,8 +144,8 @@ pub fn lighting(sky: &ZoneSky, minute: Option<u16>, look: &DayNight) -> Lighting
         temperature: look.night_temperature * night + look.twilight_temperature * dusk,
         saturation: 1.0 - (1.0 - look.night_saturation) * night,
         sun: (
-            NIGHT_SUN + (DAY_SUN - NIGHT_SUN) * sunlight,
-            mix(mix(MOONLIGHT, [1.0; 3], sunlight), SUNSET, sunset * 0.5),
+            NIGHT_SUN + (DAY_SUN - NIGHT_SUN) * light,
+            mix(mix(MOONLIGHT, [1.0; 3], light), SUNSET, dusk * 0.5),
         ),
         ambient: (
             NIGHT_AMBIENT + (DAY_AMBIENT - NIGHT_AMBIENT) * light,
@@ -300,15 +299,14 @@ pub fn update(
             &mut lit,
             vision,
             interior.then(|| {
-                let ambient = crate::lighting::interior_ambient(
+                crate::lighting::interior_ambient(
                     sky.time_type,
                     lit_minute,
                     vision,
                     scene_lights
                         .as_deref()
                         .and_then(crate::lighting::SceneLights::day),
-                );
-                (ambient, follows_day(&sky))
+                )
             }),
             darkness,
         );
