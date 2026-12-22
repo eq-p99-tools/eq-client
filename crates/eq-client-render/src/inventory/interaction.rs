@@ -4,6 +4,7 @@ use crate::{
     online::OnlineState,
     outbox::{Outbox, Stamp},
 };
+use bevy::log::info;
 use eq_client_core::items::ItemCommand;
 use eq_client_core::{
     ClientCommand,
@@ -68,9 +69,18 @@ pub(crate) enum SplitAction {
     Cancel,
 }
 
+/// The Bard's class number.
+const BARD: u32 = 8;
+
 /// The most of one coin kind `/autoinventory` puts in the purse: a move
 /// that would pass it says nothing and sends nothing (0x475ce4, read R49-8 c).
 const PURSE_LIMIT: u64 = 1_000_000_000;
+
+enum StoreFailure {
+    Actor(anyhow::Error),
+    Destination(anyhow::Error),
+    Move(anyhow::Error),
+}
 
 impl InventoryState {
     pub(crate) fn select_merchant(
@@ -163,6 +173,23 @@ impl InventoryState {
         }
     }
 
+    /// An item used while a cast holds it back goes nowhere. The Titanium
+    /// program says so only to a Bard (0x51a2e1); for any other class it
+    /// returns with no line (0x51a2f5, 0x51a316).
+    fn refuse_during_cast(
+        &mut self,
+        world: &eq_client_core::world::ClientWorld,
+        slot: InventorySlot,
+    ) {
+        info!("Item use in slot {} not sent: a cast is under way", slot.0);
+        if world
+            .player()
+            .is_some_and(|player| player.class == Some(BARD))
+        {
+            self.refused_line = Some(super::STOP_SINGING);
+        }
+    }
+
     /// Queues an explicit click effect without predicting charges or inventory changes.
     pub(super) fn use_slot(
         &mut self,
@@ -176,16 +203,16 @@ impl InventoryState {
         if online.world().ability_reply_pending() {
             return;
         }
+        if casting {
+            self.refuse_during_cast(online.world(), slot);
+            return;
+        }
         self.actions.auto_store = false;
         self.actions.split = None;
         let inventory = online.world().inventory();
         let result = (|| -> anyhow::Result<()> {
             use anyhow::{Context, ensure};
             let stamp = sender.stamp(online.world())?;
-            ensure!(
-                !casting,
-                "Wait for the current cast to finish or interrupt it"
-            );
             ensure!(
                 !online.world().inventory_moves_pending(),
                 "Finish the pending inventory move first"
@@ -583,6 +610,17 @@ impl InventoryState {
         self.actions.split = Some(selection);
     }
 
+    fn store_one(&mut self, online: &mut OnlineState, sender: &Outbox) -> Result<(), StoreFailure> {
+        let actor = self.actor(online).map_err(StoreFailure::Actor)?;
+        let slot = online
+            .world()
+            .inventory()
+            .auto_store_destination(actor)
+            .map_err(StoreFailure::Destination)?;
+        self.try_click(slot, None, online, sender)
+            .map_err(StoreFailure::Move)
+    }
+
     /// Prepare one controlled test move into carried storage. Unlike
     /// /autoinventory, this rule never chooses a worn slot or moves coins.
     pub(crate) fn store_test_item(
@@ -593,14 +631,12 @@ impl InventoryState {
         if self.demo || self.actions.coins.is_some() || self.actions.pending_use.is_some() {
             return Err("cursor_unavailable");
         }
-        let actor = self.actor(online).map_err(|_| "cursor_unavailable")?;
-        let slot = online
-            .world()
-            .inventory()
-            .auto_store_destination(actor)
-            .map_err(|_| "cursor_no_room")?;
-        self.try_click(slot, None, online, sender)
-            .map_err(|_| "cursor_move_refused")?;
+        self.store_one(online, sender)
+            .map_err(|error| match error {
+                StoreFailure::Actor(_) => "cursor_unavailable",
+                StoreFailure::Destination(_) => "cursor_no_room",
+                StoreFailure::Move(_) => "cursor_move_refused",
+            })?;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -615,12 +651,12 @@ impl InventoryState {
             self.actions.auto_store = false;
             return;
         }
-        let destination = self
-            .actor(online)
-            .and_then(|actor| inventory.auto_store_destination(actor));
-        let result =
-            destination.and_then(|destination| self.try_click(destination, None, online, sender));
-        if let Err(error) = result {
+        if let Err(
+            StoreFailure::Actor(error)
+            | StoreFailure::Destination(error)
+            | StoreFailure::Move(error),
+        ) = self.store_one(online, sender)
+        {
             self.actions.auto_store = false;
             self.refuse(crate::outbox::window_line(&error));
         }

@@ -81,7 +81,11 @@ pub(super) fn register_layout(app: &mut App) {
     // Restore saved placement before reflowing a rebuilt window.
     app.add_systems(
         PostUpdate,
-        (layout::remember, crate::skinned::reflow_layout)
+        (
+            layout::remember,
+            crate::skinned::fit_pages,
+            crate::skinned::reflow_layout,
+        )
             .chain()
             .before(bevy::ui::UiSystems::Layout),
     );
@@ -585,10 +589,6 @@ pub(super) fn input(
         drag.active = None;
         return;
     };
-    if !crate::keys::window_owns_input(&windows, script.as_deref()) {
-        drag.active = None;
-        return;
-    }
     for Minimize(frame) in minimizes.iter() {
         let Ok((mut node, _, _, mut state)) = frames.get_mut(*frame) else {
             continue;
@@ -654,11 +654,8 @@ pub(super) fn input(
             return;
         }
         Some(sample.at)
-    } else if window.focused {
-        window.physical_cursor_position()
     } else {
-        drag.active = None;
-        return;
+        window.physical_cursor_position()
     };
     if mouse.just_released(MouseButton::Left) || !mouse.pressed(MouseButton::Left) {
         drag.active = None;

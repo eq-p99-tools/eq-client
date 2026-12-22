@@ -55,10 +55,10 @@ pub(crate) fn land(
     before: &Before,
     led: &Led,
     swum: &mut Swum,
-    moving: Moving,
     launched: &mut Launched,
 ) -> Option<Landed> {
     let InputWrites { controls, .. } = writes;
+    let moving = launched.moving;
     // A combined input keeps one body heading and both signed component
     // budgets. Run the usual sweep on a copy before selecting that sample.
     // A slide that spends one component on the other or a ledge that needs
@@ -439,7 +439,7 @@ fn room_refusal(
     let Placed {
         body,
         placement_blocked,
-        carry: Carry { linked, feet, .. },
+        carry: Carry { feet, .. },
         ..
     } = *before.placed;
     let InputReads {
@@ -485,14 +485,9 @@ fn room_refusal(
                         ),
                         {
                             let stand = super::stance::stand_height(client, online.world(), body);
-                            // Native 0x489a32 leaves a linked boat's probe at the
-                            // ordinary origin. Native frames share these exact terms.
-                            let lift = headroom::walking_lift(
-                                client,
-                                online.world(),
-                                body,
-                                raised && linked.is_none(),
-                            );
+                            // Native 0x489a32 reads no boat link: a rider's
+                            // probe is raised as any walker's.
+                            let lift = headroom::walking_lift(client, online.world(), body, raised);
                             (
                                 super::stance::headroom_probe(client, online.world(), stand),
                                 lift,
@@ -597,8 +592,10 @@ fn jump(
     // The server charges the jump's endurance; the arc travels in position
     // updates. A refused movement candidate does not cancel an otherwise
     // eligible launch's command or endurance (the accepted jump bridge).
+    let mut made = now;
     if jumped
         && let Err(reason) = outbox.post(online.world(), |stamp| {
+            made = made.max(stamp.created);
             ClientCommand::Posture(stamp.on(PostureCommand::Jump {
                 posture: jump_posture,
             }))
@@ -610,7 +607,9 @@ fn jump(
         return None;
     }
     if jumped {
-        controls.vertical.last_jump = Some(now);
+        // The session spaces jumps by their commands' stamps, so the next one
+        // is counted from this one's, not from the frame's earlier start.
+        controls.vertical.last_jump = Some(made);
         // The program takes the jump's endurance off at take-off; the
         // server's next report replaces it.
         controls.vertical.endurance_spent =

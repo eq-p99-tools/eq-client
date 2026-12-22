@@ -71,6 +71,7 @@ mod compass;
 mod confirm;
 mod contacts;
 mod corpses;
+mod counters;
 mod creation_preview;
 mod daylight;
 mod device_pixels;
@@ -173,6 +174,7 @@ mod spell_effects;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
+mod sprites;
 mod story;
 mod surname;
 mod target;
@@ -505,6 +507,7 @@ pub fn run(
     scene(&mut app);
     navigation::install(&mut app);
     zone_navmesh::install(&mut app, navmesh);
+    counters::install(&mut app);
     frame_trace::install(&mut app);
     frame_limit::install(&mut app);
     display_options::install(&mut app);
@@ -1304,7 +1307,7 @@ fn move_player(
     let Ok((mut camera, free)) = cameras.single_mut() else {
         return;
     };
-    let accepts_input = keys.focused() && !free;
+    let accepts_input = keys.has_keyboard() && !free;
     let (horizontal, vertical) = if accepts_input {
         (
             keys.map

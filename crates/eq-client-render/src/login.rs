@@ -14,7 +14,7 @@ mod worlds;
 
 pub(super) use form::form;
 pub(super) use official::{LoginLook, login_screen, read as read_look, worlds_screen};
-pub(super) use worlds::{LoginStrings, scroll, worlds};
+pub(super) use worlds::{LoginStrings, follow_highlight, worlds};
 
 use super::{
     online::OnlinePresentation, online::OnlineState, online::Updates, outbox::Outbox, theme,
@@ -667,8 +667,7 @@ pub(super) fn quit(
         .any(|action| matches!(action, super::character_select::Action::Quit))
         || *escape == super::escape::Escape::Back;
     if !pressed
-        || !(keys.focused()
-            || editor.is_some_and(|editor| editor.active()) && keys.window_focused())
+        || !(keys.has_keyboard() || editor.is_some_and(|editor| editor.active()))
         || front.screen(&online) != Screen::Characters
     {
         return;

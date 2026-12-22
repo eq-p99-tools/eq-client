@@ -860,6 +860,11 @@ impl Script {
         }
     }
 
+    fn cursor_event(&mut self, message: &'static str) {
+        self.progress.event(message);
+        info!(line = ?self.progress.line(), "{message}");
+    }
+
     fn exhausted(&self) -> bool {
         self.steps.is_empty() && self.language.as_ref().is_none_or(language::Run::done)
     }
@@ -1282,7 +1287,7 @@ type Buttons<'w, 's> = Query<
     ),
 >;
 
-/// Where the pointer is over each slider, which a scripted press sets.
+/// Where the pointer is over each control that reads it, set for the script's.
 type Pointers<'w, 's> = Query<'w, 's, &'static mut bevy::ui::RelativeCursorPosition>;
 
 /// Every UI node's display and parent: a closed window is only left out of
@@ -1762,7 +1767,7 @@ fn run<'w, 's>(
             script.retire(&mut commands);
             return;
         }
-        script.progress.event("Drop declined and cursor retained");
+        script.cursor_event("Drop declined and cursor retained");
     }
     // Let the first receive and guard pass run before dispatching any command.
     if script.cursor_start.is_some() {
@@ -2059,7 +2064,7 @@ fn run<'w, 's>(
             Ok(false) => return,
             Ok(true) => {
                 script.cursor_storage = None;
-                script.progress.event("Cursor storage settled");
+                script.cursor_event("Cursor storage settled");
             }
             Err(reason) => {
                 script.stop(&mut keys, &mut mouse, reason);
@@ -2075,6 +2080,10 @@ fn run<'w, 's>(
         && let Ok((_, mut interaction, ..)) = buttons.get_mut(entity)
     {
         interaction.set_if_neq(Interaction::Hovered);
+    }
+    // The focus system forgets where a pointer it does not own is too.
+    if let Some(entity) = script.pressed {
+        rest(entity, &aim, &mut pointers);
     }
     // A click on a thing in the scene runs frame by frame through the
     // scene's own pick, until it is done.

@@ -71,10 +71,15 @@ defaults for unrelated extensions. Detached-camera controls and keyboard hotbar
 editing remain assignable in Options, with no starting keys. An explicit saved
 assignment can reuse a native chord.
 
-A binding does not grant an unavailable server action. Text entry and focus
+A binding does not grant an unavailable server action. Text entry
 guards prevent gameplay keys from firing while composing chat, searching the
 map, editing a script or changing a binding. Scripts using `press` use these
 same assignments; their semantic `move` command is independent of the key map.
+
+Switching to another application changes nothing in the client except the keys
+and mouse buttons you hold down, which are let go. A walk on a held key ends and
+a window you are dragging stays where it is. Autorun, `/follow`, scripts, open
+questions, text you are typing and a hotbar button you carry go on.
 
 Type `/find <name>` to draw a route on your map to a visible character the
 client already knows about in the current zone. If several characters share
@@ -317,8 +322,7 @@ unknown entities
 are gray. Small gold squares show ground items within 240
 units of your reported position; hover to see
 their model and position. World fixtures such as forges are excluded, and map
-item markers do not pick up or target anything. The current TAKP and Quarm adapters
-do not expose ground items, so those servers have no ground-item markers.
+item markers do not pick up or target anything.
 Your larger arrow follows the displayed character and its facing and appears
 above other markers and map labels. A short black line with a colored tip shows
 the direction you or an NPC are moving. It disappears when movement stops or
@@ -392,7 +396,6 @@ select or `/camp desktop` to camp and then close the client.
 Item links stay purple and retain their structured payload. Clicking one requests
 item details where item inspection is offered; received definitions are cached
 for the session and shown read-only. Inspection does not equip/use an item.
-Quarm's current policy does not offer item inspection.
 
 Explicit `http://` and `https://` URLs appear underlined and open the default
 system browser on release over the pressed link. Bare domains and other schemes

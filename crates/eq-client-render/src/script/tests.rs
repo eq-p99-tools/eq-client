@@ -1436,16 +1436,17 @@ fn scripted_clicks_reach_only_buttons_in_open_windows() {
             .id()
     };
     let closed = button(&mut world, Display::None);
-    let mut state = SystemState::<(Commands, Buttons, Layout, Pointers)>::new(&mut world);
-    let (_, buttons, layout, _) = state.get_mut(&mut world).unwrap();
+    let mut state =
+        SystemState::<(Commands, Buttons, Layout, Pointers, pointer::Aim)>::new(&mut world);
+    let (_, buttons, layout, ..) = state.get_mut(&mut world).unwrap();
     assert_eq!(find(ClickTarget::Give, &buttons, &layout), None);
     let open = button(&mut world, Display::Flex);
-    let (mut commands, mut buttons, layout, mut pointers) = state.get_mut(&mut world).unwrap();
+    let (mut commands, mut buttons, layout, mut pointers, aim) = state.get_mut(&mut world).unwrap();
     assert_eq!(find(ClickTarget::Give, &buttons, &layout), Some(open));
     press(
         &mut commands,
-        open,
-        ClickTarget::Give,
+        (open, marked(MouseButton::Left, ClickTarget::Give)),
+        &aim,
         &mut buttons,
         &mut pointers,
     );
@@ -2153,10 +2154,12 @@ fn run_drop_answer(
     );
     assert_eq!(checked_piece, expected == DropAnswer::WrongName);
     assert!(!app.world().contains_resource::<Script>());
+    // Only the question no step answered still waits, for the player.
+    let waits = expected == DropAnswer::WrongName;
     let owner = app.world().resource::<Asked>();
-    assert!(owner.question().is_none());
+    assert_eq!(owner.question(), waits.then_some(prompt));
     assert!(!owner.has_pending_answer());
-    assert!(!showing(app));
+    assert_eq!(showing(app), waits);
 }
 
 fn check_drop_outcome(
@@ -2202,7 +2205,7 @@ fn check_drop_outcome(
 }
 
 /// On the XML-name attempt, check the actual lookup immediately before the driver
-/// runs and the ordinary focus cleanup in the same frame.
+/// runs.
 fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -> bool {
     use crate::{
         confirm::Asked,
@@ -2232,23 +2235,21 @@ fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -
         );
     let (buttons, layout, keys, windows) = state.get_mut(app.world_mut()).unwrap();
     assert!(!windows.single().unwrap().focused);
-    assert!(keys.window_focused());
+    assert!(keys.has_keyboard());
     let no = find(ClickTarget::Answer(false), &buttons, &layout).unwrap();
     let named = ClickTarget::Button("confirmation", "No_Button");
     assert_eq!(find(named, &buttons, &layout), Some(no));
     assert_eq!(find(piece, &buttons, &layout), None);
 
     frame_at(app, at);
-    // The failed background script relinquishes input before the ground-drop
-    // owner runs. The unfocused window then loses the unanswered question.
+    // The failed background script relinquishes input. The question it left
+    // unanswered stays, though the window is behind others.
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Failed);
     assert!(!script.unattended());
-    let (_, _, keys, _) = state.get_mut(app.world_mut()).unwrap();
-    assert!(!keys.window_focused());
-    assert!(app.world().resource::<Asked>().question().is_none());
+    assert_eq!(app.world().resource::<Asked>().question(), Some(prompt));
     assert!(
-        !app.world()
+        app.world()
             .resource::<Shown>()
             .is_open(WindowId::Confirmation)
     );
@@ -2764,7 +2765,7 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
     assert!(app.world().resource::<Script>().pointer_owned());
     assert!(
         app.world_mut()
-            .run_system_once(|keys: crate::keys::Keys| keys.focused())
+            .run_system_once(|keys: crate::keys::Keys| keys.has_keyboard())
             .unwrap()
     );
     app.world_mut()
@@ -4130,16 +4131,20 @@ fn scripts_set_each_combat_color_through_the_ordinary_slider_input() {
     };
     use bevy::ui::RelativeCursorPosition;
     use eq_client_core::options::Level;
-    for level in [
+    // The ends count too: each must land on the control, not beside it.
+    for (level, percent) in [
         Level::CombatTextOutgoingRed,
         Level::CombatTextOutgoingGreen,
         Level::CombatTextOutgoingBlue,
         Level::CombatTextIncomingRed,
         Level::CombatTextIncomingGreen,
         Level::CombatTextIncomingBlue,
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|level| [0, 67, 100].map(|percent| (level, percent)))
+    {
         let program = Program::parse(
-            &format!("click(\"slider\", \"{}\", 67)\n", level.key()),
+            &format!("click(\"slider\", \"{}\", {percent})\n", level.key()),
             Path::new("."),
         )
         .unwrap();
@@ -4172,7 +4177,7 @@ fn scripts_set_each_combat_color_through_the_ordinary_slider_input() {
         );
         assert_eq!(
             app.world().resource::<OptionsState>().options.level(level),
-            67
+            percent
         );
     }
 }
@@ -4474,7 +4479,7 @@ fn a_modified_click_holds_its_keys_from_the_press_until_after_the_release() {
     }
     // The press: the button and the modifier go down together.
     frame_at(&mut app, 250);
-    assert_eq!(interaction(&app, give), Interaction::Pressed);
+    assert_eq!(interaction(&app, give), Interaction::Hovered);
     assert_eq!(held(&app), (true, true));
     // The release: the button goes up first, as a person lets go,
     // so a control that acts on the release still reads Alt.
@@ -5025,7 +5030,7 @@ fn merchant_list(steps: Vec<Step>, rows: u32, content: u32) -> (App, Entity, Vec
             (
                 crate::windows::pointer::wheel,
                 pointer::turn,
-                super::super::skinned::scroll_lists,
+                crate::windows::pointer::scroll,
                 lay_out,
             )
                 .chain()
@@ -6277,15 +6282,20 @@ fn gem_take_observation(app: &App, ms: u64, button: MouseButton) -> (String, usi
     );
     if pressed {
         assert_eq!(script.clicked, Some(button), "{trace}");
+        let shown = if button == MouseButton::Left {
+            Interaction::Pressed
+        } else {
+            Interaction::Hovered
+        };
         assert!(
             matches!(
                 cell,
                 Some((
                     _,
                     Some(crate::trade::Action::Take { place: 0, .. }),
-                    Some(Interaction::Pressed),
+                    Some(interaction),
                     true
-                ))
+                )) if *interaction == shown
             ),
             "a real press must reach the original Take cell: {trace}"
         );
