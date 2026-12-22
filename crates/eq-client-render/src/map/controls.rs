@@ -12,7 +12,6 @@ use bevy::{
     clipboard::{Clipboard, ClipboardRead},
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::PrimaryWindow,
 };
 
 #[derive(Component)]
@@ -42,20 +41,16 @@ pub(crate) enum SearchBox {
 #[derive(Component)]
 pub(crate) struct WatchList;
 
-/// Claim text input before chat sees the same frame's keys. Clicking elsewhere,
-/// closing the map or losing desktop focus releases it.
+/// Claim text input before chat sees the same frame's keys. Clicking elsewhere
+/// or closing the map releases it.
 pub(crate) fn focus(
     mouse: Res<ButtonInput<MouseButton>>,
     shown: Res<Shown>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     boxes: Query<(&Interaction, &SearchBox)>,
     mut view: ResMut<MapView>,
     mut typing: ResMut<Typing>,
 ) {
-    if !shown.displayed(WindowId::Map)
-        || !windows.single().is_ok_and(|window| window.focused)
-        || boxes.is_empty()
-    {
+    if !shown.displayed(WindowId::Map) || boxes.is_empty() {
         typing.set(Holder::MapSearch, false);
         return;
     }
@@ -268,27 +263,6 @@ pub(crate) fn update(
         hidden: view.hidden_packs.clone(),
         zone: view.zone.as_ref().map(|(name, _)| name.clone()),
     });
-}
-
-/// Map lists consume wheel input instead of zooming the world camera.
-#[allow(
-    clippy::type_complexity,
-    reason = "the query shares scrolling across two Bevy lists"
-)]
-pub(crate) fn scroll(
-    wheel: Res<windows::pointer::Wheel>,
-    mut lists: Query<
-        (&ComputedNode, &mut ScrollPosition),
-        Or<(With<WatchList>, With<landmarks::List>)>,
-    >,
-) {
-    if let Some(surface) = wheel.surface
-        && let Ok((node, mut scroll)) = lists.get_mut(surface)
-    {
-        let maximum =
-            ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0);
-        scroll.0.y = (scroll.0.y - wheel.pixels).clamp(0.0, maximum);
-    }
 }
 
 pub(super) fn button(label: &str) -> impl Bundle {

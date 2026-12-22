@@ -97,7 +97,7 @@ window-layout file.
 
 General uses the existing autosplit and presence commands and displays the received state. Allow Auto-Duck controls automatic crouching for low passages. Fast Item Destroy starts off. Enabling it skips the cursor **item** question and keeps the current item and session checks. Coins still require confirmation. Item Dropping uses the same saved choice as `/fastdrop`.
 
-Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited, and shows on every open window at once. The fade slider sets the share of a window's own opacity that remains once the pointer has left it. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments. Titanium window shortcuts can be reassigned in Keyboard. Titanium's F10 and the existing Alt+Enter both switch between resizable windowed mode and borderless fullscreen.
+Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited, and shows on every open window at once. The fade slider sets the share of a window's own opacity that remains once the pointer has left it, as Titanium draws it (0x5a1070). One difference remains: Titanium multiplies a window in use by its own opacity a second time (0x5a0e50 fades it back to that opacity, and 0x5a1070 multiplies the two), so at 50 percent a window under the pointer draws at about 25 percent. That was read in the program and not yet seen in it. This client draws a window in use at the opacity the slider shows. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments. Titanium window shortcuts can be reassigned in Keyboard. Titanium's F10 and the existing Alt+Enter both switch between resizable windowed mode and borderless fullscreen.
 
 Mouse → Right-handed Mouse uses Windows' current primary and secondary mouse roles when checked. Clear it to swap those roles inside the client, including which button starts the usual held mouse look. An ongoing mouse gesture keeps its roles through release.
 
@@ -416,16 +416,22 @@ time. These measurements exclude playback, queuing and the initial bank scan.
 
 To look for leaks in a long session, set `EQ_COUNTERS` to a new file in an
 existing directory before starting the viewer. The viewer appends one JSON
-line a minute, or every `EQ_COUNTERS_SECONDS` whole seconds. Each line holds
+line a minute, or every `EQ_COUNTERS_SECONDS` whole seconds from 1 to 3600, and
+stops when the file reaches 256 MiB. Each line holds
 the time, the zone and the frame times since the line before. It counts the
 entities of the main and render worlds by component, the assets in each
 collection and the GPU objects the viewer still holds, and gives the GPU
-memory allocated and reserved. A null value marks an unavailable count.
+memory allocated and reserved. `by_kind` splits the allocated memory by what
+it holds, such as zone, character and item textures, with the 16 largest kinds
+named and the rest added together. A null value marks an unavailable count.
+Metal and OpenGL report no GPU memory, and some graphics built into the
+processor report almost none under Direct3D 12, because their textures lie
+outside what is counted.
 Compare lines from equal situations, such as the same place in the same zone
 after equal loading, since a first visit fills caches. Process memory and
 handles are not included: sample them from outside and join the rows by
 `unix_ms`. Counting walks every entity type once per line and shows in that
-frame's time. The file contains no chat, names of characters or packet
+frame's time; `sample_ms` says how long it took. The file contains no chat, names of characters or packet
 contents.
 
 These choices take effect in the current session. Controls are unavailable where

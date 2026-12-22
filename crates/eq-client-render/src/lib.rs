@@ -174,6 +174,7 @@ mod spell_effects;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
+mod sprites;
 mod story;
 mod surname;
 mod target;
@@ -1306,7 +1307,7 @@ fn move_player(
     let Ok((mut camera, free)) = cameras.single_mut() else {
         return;
     };
-    let accepts_input = keys.focused() && !free;
+    let accepts_input = keys.has_keyboard() && !free;
     let (horizontal, vertical) = if accepts_input {
         (
             keys.map
