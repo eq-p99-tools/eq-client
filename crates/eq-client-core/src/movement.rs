@@ -43,6 +43,8 @@ pub use eq_network_game::movement::{
     CARRIER_REACH, CarrierSample, Carriers, MotionAnswer, MotionCommand, MovementOptions,
     MovementPath, MovementPoint, PostureOptions, RunSpeedMultiplier, carrier_local, carrier_world,
 };
+/// The session guard's own limits, which the host paces its samples by.
+pub use eq_network_game::movement::{FRAME_CAP, MAX_SAMPLE_INTERVAL, MIN_SAMPLE_INTERVAL};
 pub use eq_network_game::movement::{
     SHORELINE_COOLDOWN, SHORELINE_FRAME_MILLIS, SHORELINE_FRAMES, ShorelineFrame, ShorelineStroke,
     ShorelineTrace, ShorelineVelocity,
@@ -1185,11 +1187,6 @@ impl CollisionWorld {
                 _ => (rise.abs(), MAX_GROUNDED_STEP),
             };
             if held > limit + 0.001 {
-                break;
-            }
-            // Lateral NPC walls and overhead support are separate queries.
-            // Keep the last good stride when the body's headroom is refused.
-            if !self.carrier_headroom(next, height) {
                 break;
             }
             let moved = next.distance_squared(position) > 1e-10;

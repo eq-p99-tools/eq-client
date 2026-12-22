@@ -792,10 +792,12 @@ fn a_press_by_the_player_ends_a_scripted_resize_and_is_at_the_players_own_pointe
         let (mut app, frame) = resize_script(1.0, r#"resize("chat", "right", 70, 0)"#);
         crate::script::install_input(&mut app);
         context::install(&mut app);
-        app.init_resource::<Points>()
-            .add_systems(Update, |pointer: Pointer, mut points: ResMut<Points>| {
-                points.0.push(pointer.point())
-            });
+        app.init_resource::<Points>().add_systems(
+            Update,
+            |pointer: Pointer, mut points: ResMut<Points>| {
+                points.0.push(pointer.point());
+            },
+        );
         let world = app.world_mut();
         let window = world
             .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()

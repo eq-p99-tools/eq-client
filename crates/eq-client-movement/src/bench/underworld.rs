@@ -146,7 +146,7 @@ fn a_local_underworld_return_clears_momentum_keeps_heading_and_accepts_a_later_s
         bench.now,
         &NoSpells,
     );
-    assert!(replay.ignored);
+    assert!(replay.ignored());
     assert!(replay.underworld_return.is_none());
     let correction = WorldPosition { x: 88., ..landing };
     bench.news([WorldEvent::Position {
@@ -343,7 +343,7 @@ fn missing_scale_waits_for_a_complete_header_then_a_new_threshold_rearms_early()
 }
 
 #[test]
-fn a_body_the_server_places_just_over_a_floor_comes_down_with_no_key_held() {
+fn a_body_just_over_a_floor_comes_down_with_no_key_held() {
     // Frames shorter than a step: the first applies no gravity.
     let span = Duration::from_millis(16);
     let admitted = |origin: Vec3| {
@@ -364,11 +364,13 @@ fn a_body_the_server_places_just_over_a_floor_comes_down_with_no_key_held() {
     let mut rested = admitted(Vec3::Y * 5.);
     rested.controls.same_zone_landed();
     let rest = settle(&mut rested);
-    // Inside the on-ground band, so nothing but the placement moves it.
-    let mut bench = admitted(Vec3::Y * (rest + 0.28));
-    let waiting = settle(&mut bench) - rest;
-    assert!((waiting - 0.28).abs() < 1e-3, "feet {waiting}");
-    bench.controls.same_zone_landed();
-    let feet = settle(&mut bench) - rest;
-    assert!(feet.abs() < 0.01, "feet {feet}");
+    // Inside the program's on-ground band, placed by the server or not.
+    for placed in [false, true] {
+        let mut bench = admitted(Vec3::Y * (rest + 0.28));
+        if placed {
+            bench.controls.same_zone_landed();
+        }
+        let feet = settle(&mut bench) - rest;
+        assert!(feet.abs() < 0.01, "placed {placed}: feet {feet}");
+    }
 }
