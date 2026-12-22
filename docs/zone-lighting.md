@@ -95,7 +95,8 @@ far as the zone does; four go to the sides.
 
 **Labelled departure `floor-in-steps`.** The original eases L toward each new
 measure over a second or two. Here a change writes the colours of the whole zone
-again, so one of less than 0.1 waits and a larger one shows at once.
+again, so one of less than 0.05 waits. A larger one spreads over two seconds as the sun's
+does, or shows at once where it would be seen spreading, which takes ultravision's floor.
 
 ## Each vertex (the single-pass effects)
 
