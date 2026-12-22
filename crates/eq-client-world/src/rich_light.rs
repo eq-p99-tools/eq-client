@@ -8,10 +8,9 @@
 //! - Zone surfaces draw with a lit material: the vertex colour's light (the
 //!   base) plus Bevy's point lights per pixel, with a soft specular
 //!   highlight.
-//! - Every placed light is a point light, not the first three of a mesh's
-//!   list, with a smooth falloff, so a lamp's pool follows the floor rather
-//!   than the edges of its triangles. The nearest are drawn, two of them
-//!   casting shadows.
+//! - Every placed light is a point light, with a smooth falloff, so a lamp's
+//!   pool follows the floor rather than the edges of its triangles. The
+//!   nearest are drawn, two of them casting shadows.
 //! - The carried lights follow their bearers, the first casting shadows when
 //!   the player asks for them (`Fix::TorchShadows`).
 //! - Warm lights flicker a little, as a flame does.
@@ -68,7 +67,7 @@ pub struct Tuning {
     pub wash: f32,
     /// How many radii a light's wash reaches.
     pub wash_span: f32,
-    /// A placed light's strength against the engine's slot 0 and 1 term
+    /// A placed light's strength against the engine's own term
     /// (0.05 R² / d²).
     pub lamp: f32,
     /// Outdoors, the lights' strength against that, under the night.
@@ -486,9 +485,8 @@ fn cluster_on_cpu(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSet
 ///
 /// A vertex at a known place and facing also takes the sun and the wash: each placed light near
 /// it tints it by the light's own colour, fading smoothly to nothing at
-/// [`Tuning::wash_span`] radii, and overlapping lights give their mean. It keeps the rooms' colours (the palace's
-/// blues and greens), which the engine gets from each mesh's third light
-/// at full strength, without that light's hard edge where meshes meet.
+/// [`Tuning::wash_span`] radii, and overlapping lights give their mean. The
+/// original's walls take no such light.
 pub fn base(
     (effect, baked): (Effect, [u8; 4]),
     inputs: BaseInputs,
@@ -516,9 +514,8 @@ pub fn base(
         }
     }
     let wash = wash.map(|channel| channel / weight.max(1.0));
-    // The inputs hold the ambient halved.
     std::array::from_fn(|channel| {
-        base[channel] + tuning.fill * inputs.ambient[channel] * 2.0 + tuning.wash * wash[channel]
+        base[channel] + tuning.fill * inputs.ambient[channel] + tuning.wash * wash[channel]
     })
 }
 
@@ -584,7 +581,10 @@ type Positions<'w, 's> = (
 pub fn gather(
     online: Res<OnlineState>,
     options: Res<OptionsState>,
-    scene: Option<Res<SceneLights>>,
+    (scene, collision): (
+        Option<Res<SceneLights>>,
+        Option<Res<crate::scene_collision::Collision>>,
+    ),
     nearby: Res<NearbyEntities>,
     (eye, player, transforms): Positions,
     tuning: Res<Tuning>,
@@ -638,6 +638,7 @@ pub fn gather(
                 .map_or(own.translation, |camera| camera.translation);
             lighting::carried_lights(
                 world,
+                collision.as_deref(),
                 &nearby,
                 eye,
                 (own.translation, body.height),

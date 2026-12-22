@@ -10,7 +10,8 @@ use eq_client_state::online::testing as session;
 
 #[test]
 fn the_base_lifts_every_vertex_by_a_little_of_the_zone_ambient() {
-    let inputs = lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None);
+    let inputs =
+        lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None, (0.1, [0.0; 3]));
     // A palace vertex: its own light, no ambient weight.
     let engine = zone_light::base_light([200, 100, 0, 0], inputs, None);
     let tuning = Tuning::default();
@@ -60,7 +61,8 @@ fn lamp() -> PlacedLight {
 #[test]
 fn the_wash_tints_by_the_lights_nearby_and_fades_smoothly_to_nothing() {
     let tuning = Tuning::default();
-    let inputs = lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None);
+    let inputs =
+        lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None, (0.1, [0.0; 3]));
     let near = near(&[lamp()], ([0.0; 3], [200.0, 0.0, 0.0]), &tuning);
     assert_eq!(near.len(), 1);
     let alone = base((Effect::Region, [0, 0, 0, 0]), inputs, None, &[], &tuning);
@@ -120,6 +122,7 @@ fn zone(sky: u8) -> (App, Handle<Mesh>, Handle<StandardMaterial>) {
     let positions = vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 0.0, 100.0]];
     scene.meshes.push(lighting::LitMesh {
         effect: Effect::Region,
+        faces: Vec::new(),
         offset: 0,
         mesh: mesh.clone(),
         light: vec![[100, 50, 0, 0]; 3],
@@ -299,7 +302,8 @@ fn rich_lighting_swaps_the_zone_in_and_out_whole() {
         Some(bevy::mesh::VertexAttributeValues::Float32x4(colours)) => colours.clone(),
         other => panic!("no vertex colours: {other:?}"),
     };
-    let inputs = lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None);
+    let inputs =
+        lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None, (0.1, [0.0; 3]));
     assert_eq!(
         colours[1],
         zone_light::vertex_colour(base(
