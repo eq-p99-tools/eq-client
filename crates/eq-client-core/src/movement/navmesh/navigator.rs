@@ -291,20 +291,23 @@ fn straightened(mesh: &NavMesh, areas: &Areas, from: Vec3, mut corners: Vec<Vec3
 /// wall's end the corners keep the route's room, and the straight leg
 /// between two of them cuts inside the arc. The new corner lies where the
 /// leg came nearest, moved out to the route's room, and joins `new`.
-fn rounded(
+pub(super) fn rounded(
     mesh: &NavMesh,
     areas: &Areas,
     from: Vec3,
     mut corners: Vec<Vec3>,
     new: &mut Vec<Vec3>,
 ) -> Vec<Vec3> {
-    // How finely a leg is measured, how much nearer than its ends counts,
-    // and the most corners one leg is given.
+    // How finely a leg is measured, how much nearer than its ends counts and
+    // how far from them a corner stands, and the most corners one of the
+    // way's own legs is given, its pieces' among them.
     const STEP: f32 = 0.25;
     const NEARER: f32 = 0.1;
     const MOST: usize = 3;
     let room = |at: Vec3| mesh.outline_near(at, CLEARANCE);
-    let (mut at, mut added) = (0, 0);
+    // The corners given to the way's own leg being measured, and how many of
+    // them are still ahead.
+    let (mut at, mut added, mut ahead) = (0, 0, 0);
     while at < corners.len() {
         let before = if at == 0 { from } else { corners[at - 1] };
         let to = corners[at];
@@ -329,7 +332,12 @@ fn rounded(
                 let (_, floor) = mesh.locate(Vec3::new(moved.x, point.y, moved.y))?;
                 let corner = Vec3::new(moved.x, floor, moved.y);
                 let tolls = |a: Vec3, b: Vec3| areas.cost(a, b);
-                (room(corner).is_none_or(|(room, _)| room >= CLEARANCE - NEARER)
+                // A leg that ends at a wall is pushed back to where it began.
+                let apart = [before, to]
+                    .into_iter()
+                    .all(|end| flat(corner - end) > NEARER);
+                (apart
+                    && room(corner).is_none_or(|(room, _)| room >= CLEARANCE - NEARER)
                     && tolls(before, corner)
                         .zip(tolls(corner, to))
                         .map(|(a, b)| a + b)
@@ -340,9 +348,14 @@ fn rounded(
             new.push(corner);
             corners.insert(at, corner);
             added += 1;
+            ahead += 1;
         } else {
             at += 1;
-            added = 0;
+            if ahead == 0 {
+                added = 0;
+            } else {
+                ahead -= 1;
+            }
         }
     }
     corners

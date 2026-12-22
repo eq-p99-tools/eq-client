@@ -1055,6 +1055,37 @@ mod routes {
         assert!(!crosses(&mesh, &doorway));
     }
 
+    /// A leg that climbs as it nears a wall ends too high over the wall's foot
+    /// to count it, and only its middle is near: the corner that would keep
+    /// the middle clear is where the leg begins. It gets none, where it was
+    /// given that same corner over and over without end.
+    #[test]
+    fn a_leg_that_climbs_to_a_wall_is_given_no_corner_where_it_begins() {
+        let corner = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let vertices = vec![
+            corner(-20.0, 0.0),
+            corner(20.0, 0.0),
+            corner(20.0, 40.0),
+            corner(-20.0, 40.0),
+        ];
+        let floor = super::Polygon {
+            vertices,
+            links: Vec::new(),
+            size: 2,
+        };
+        let mesh = NavMesh::from_parts(vec![floor], Vec::new());
+        let (from, to) = (corner(0.0, 2.0), Vec3::new(0.0, 1.5, 0.5));
+        let mut new = Vec::new();
+        let way = super::super::navigator::rounded(
+            &mesh,
+            &super::super::route::Areas::default(),
+            from,
+            vec![to],
+            &mut new,
+        );
+        assert_eq!((way, new), (vec![to], Vec::new()));
+    }
+
     /// Two rooms joined by a doorway 10 wide, with a sill `sill` high across
     /// it. The sill has no top: the floor of the far room starts 2 further
     /// on, 1.0 up, and the ground under the near room runs on until there.
