@@ -105,8 +105,12 @@ impl Question {
     /// question without a time stays until it is answered.
     pub(crate) const fn wait(self) -> Option<Duration> {
         let seconds = match self {
-            // Reads R49-11 b and R49-33 d. The surname's is the same.
-            Self::DestroyCoins { .. } | Self::GuildInvite | Self::Surname => 10,
+            // Reads R49-11 b and R49-33 d. The surname's is the same, and the
+            // journal's is inferred.
+            Self::DestroyCoins { .. }
+            | Self::GuildInvite
+            | Self::Surname
+            | Self::RemoveTask { .. } => 10,
             // Reads R45b (0x52b9d5) and 0x49c472. The ground drop's is the same.
             Self::LootNoDrop { .. } | Self::GuildDisband | Self::DropItem { .. } => 20,
             // 0xea60 ms (0x4ea552).
