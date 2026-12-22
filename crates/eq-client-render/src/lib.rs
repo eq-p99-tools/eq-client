@@ -181,6 +181,7 @@ mod story;
 mod surname;
 mod target;
 mod targeted;
+mod task_journal;
 mod task_offer;
 mod task_words;
 mod theme;
@@ -194,7 +195,7 @@ mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
-pub(crate) use eq_client_world::water;
+pub(crate) use eq_client_world::{blended_ground, water};
 mod weather;
 mod whereabouts;
 mod who;
@@ -897,6 +898,16 @@ fn spawn_static_zone(
             })
         })
         .collect();
+    let grounds: Vec<_> = zone
+        .primitives
+        .iter()
+        .enumerate()
+        .filter(|(_, primitive)| gpu_assets::drawn(primitive))
+        .map(|(index, _)| {
+            let blend = zone.terrain_materials.get(index)?.blend.as_ref()?;
+            blended_ground::BlendedGround::of(blend, &texture_images)
+        })
+        .collect();
     let mut lights = lighting::SceneLights::new(
         zone.short_name,
         zone.point_lights,
@@ -930,8 +941,11 @@ fn spawn_static_zone(
         &texture_images,
         (meshes, materials),
     );
-    for ((draw, (light, positions, normals, mode)), surface) in
-        terrain.into_iter().zip(lit_terrain).zip(surfaces)
+    for (((draw, (light, positions, normals, mode)), surface), ground) in terrain
+        .into_iter()
+        .zip(lit_terrain)
+        .zip(surfaces)
+        .zip(grounds)
     {
         let placed_at = (normals.len() == positions.len()).then_some((positions, normals));
         // Each surface keeps its own light, written into its part of a
@@ -947,6 +961,11 @@ fn spawn_static_zone(
             continue;
         }
         bindings.terrain(&draw, mode);
+        if let Some((_, shares)) = &ground
+            && let Some(mut mesh) = meshes.get_mut(&draw.mesh)
+        {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, shares.clone());
+        }
         let mut entity = commands.spawn((
             SceneEntity,
             Mesh3d(draw.mesh),
@@ -954,6 +973,9 @@ fn spawn_static_zone(
         ));
         if let Some(animation) = draw.animation {
             entity.insert(animation);
+        }
+        if let Some((ground, _)) = ground {
+            entity.insert(ground);
         }
         if let Some(surface) = surface {
             entity.insert(surface);
