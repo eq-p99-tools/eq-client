@@ -94,9 +94,10 @@ fn selected_model_requires_current_header_region_posture_and_admission() {
     state.regions = ZoneRegions::default();
     assert!(query(source, &state).is_none());
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
-    assert!(
-        query(source, &state).is_none(),
-        "swimming keeps its existing controller"
+    assert_eq!(
+        query(source, &state).unwrap().sphere,
+        body.sphere,
+        "one body in the water and out of it"
     );
     state.regions = ZoneRegions::test_region_above(-100.0);
     testing::news(&mut state, [header(None)]);
@@ -364,7 +365,7 @@ fn frame_uses_only_current_admission_owned_origin_before_region_selection() {
         &mut state,
         eq_client_core::world_position([0.0, 3.75, 0.0], 0.0),
     );
-    state.regions = ZoneRegions::test_kind_surface(0.0, RegionKind::WATER);
+    state.regions = ZoneRegions::test_region_above(0.0);
     let source = selected(&state);
     let mut controls = eq_client_movement::Controls::default();
     let frame =
@@ -378,16 +379,16 @@ fn frame_uses_only_current_admission_owned_origin_before_region_selection() {
     );
     assert!(
         source.frame(online(&state), &controls, current).is_some(),
-        "old admission's wet frame must not replace current dry origin"
+        "old admission's frame must not replace the current known origin"
     );
     controls.ground.start(11, &frame);
     assert!(
         source.frame(online(&state), &controls, current).is_none(),
-        "genuine current owned wet origin declines dry activation"
+        "the current frame's own origin has no known region"
     );
 }
 #[test]
-fn water_and_a_lift_decline_the_dry_body_and_a_boat_keeps_it() {
+fn a_lift_declines_the_body_and_water_and_a_boat_keep_it() {
     use eq_client_core::{
         GameDialect,
         movement::{Carriers, MovementOptions},
@@ -402,7 +403,8 @@ fn water_and_a_lift_decline_the_dry_body_and_a_boat_keeps_it() {
     );
     let before = source.frame(online(&state), &controls, current).unwrap();
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
-    assert!(source.frame(online(&state), &controls, current).is_none());
+    let swimming = source.frame(online(&state), &controls, current).unwrap();
+    assert_eq!(before.sphere, swimming.sphere);
     state.regions = ZoneRegions::test_region_above(-100.0);
     controls.carrier.riding = Some((1, controls.now(), 0.0));
     assert!(source.frame(online(&state), &controls, current).is_none());

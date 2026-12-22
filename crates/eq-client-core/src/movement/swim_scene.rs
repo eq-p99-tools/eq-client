@@ -157,10 +157,9 @@ impl SwimScene for SwimCollision {
     fn clear_lift(&self, from: [f32; 3], target: [f32; 3]) -> Result<bool> {
         let from = self.render(from)? - Vec3::Y * self.offset;
         let to = self.render(target)? - Vec3::Y * self.offset;
-        Ok(self
-            .world
+        self.world
             .swim_clear(from, to - from, self.height)
-            .map_err(|_| anyhow::anyhow!("unknown swim floor lift"))?)
+            .map_err(|_| anyhow::anyhow!("unknown swim floor lift"))
     }
 }
 

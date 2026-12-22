@@ -373,7 +373,7 @@ fn a_wall_at_the_surface_turns_the_run_along_it_and_does_not_end_it() {
     for step in 0..40 {
         let velocity = clock
             .as_ref()
-            .map_or_else(WetVelocity::default, |clock| clock.velocity());
+            .map_or_else(WetVelocity::default, SurfaceClock::velocity);
         let plan = SurfaceClock::plan(clock.as_ref(), &world, feet, velocity, aim)
             .unwrap_or_else(|reason| panic!("step {step} at {feet}: {reason:?}"));
         met += u32::from((plan.feet - feet - plan.led).with_y(0.).length() > 0.01);
@@ -823,7 +823,11 @@ fn surface_dry_handback_keeps_the_original_owner_peak_through_a_later_fall() {
         landed.fall_distance > second.feet.y - floor,
         "the prior peak cannot shrink to the handback point"
     );
-    // A genuine wet refresh legitimately starts a new history epoch.
+}
+
+#[test]
+fn a_return_to_the_water_ends_the_dry_peak() {
+    let world = pool(-1000.);
     let a = SurfaceClock::plan(
         None,
         &world,

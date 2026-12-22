@@ -219,12 +219,12 @@ fn plan(
             controls.choices.autorun,
         )
         .map_or(0., |(pitch, _)| pitch);
-        let ready = controls
+        let rested = controls
             .water
             .surface_hop
             .is_none_or(|ready| before.settled.now >= ready);
         if swimming
-            && ready
+            && rested
             && pitch > 0.
             && surface_hop_ground(world, feet, body.feet_offset, ahead)
         {

@@ -584,10 +584,10 @@ impl CollisionWorld {
     /// Doors and spawns are left out. Every plan resolves each physical piece
     /// against the current world ([`SurfaceClock::plan`]), so a door or a
     /// spawn that moves elsewhere cannot change a stroke, and one that
-    /// reaches the body turns it as any solid does. Counting them stopped the clock each time
-    /// a mob or a door moved anywhere in the zone, and the ordinary path's
-    /// surface crossing then lost most of the swimmer's forward travel
-    /// (6.663).
+    /// reaches the body turns it as any solid does. Counting them stopped
+    /// the clock each time a mob or a door moved anywhere in the zone, and
+    /// the ordinary path's surface crossing then lost most of the swimmer's
+    /// forward travel (6.663).
     fn surface_context_change(&self, other: &Self) -> Option<&'static str> {
         let same_liquids = match (&self.liquids, &other.liquids) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
