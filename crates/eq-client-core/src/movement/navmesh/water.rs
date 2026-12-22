@@ -96,18 +96,13 @@ impl Shores {
     pub fn of(mesh: &NavMesh, world: &CollisionWorld, height: f32) -> Self {
         let doors: Vec<u8> = world.door_bounds().iter().map(|door| door.0).collect();
         let world = world.without_doors(&doors);
-        let part = mesh.outline.len().div_ceil(super::build_threads()).max(1);
-        let all: Vec<Shore> = std::thread::scope(|scope| {
-            let parts: Vec<_> = mesh
-                .outline
-                .chunks(part)
-                .map(|part| scope.spawn(|| along(mesh, &world, height, part)))
-                .collect();
-            parts
-                .into_iter()
-                .flat_map(|part| part.join().unwrap_or_default())
-                .collect()
-        });
+        let threads = super::build_threads();
+        let each = |outline: &Outline| along(mesh, &world, height, outline);
+        let (mut all, _) =
+            super::drops::over_outline(mesh, threads, &|| false, &each).unwrap_or_default();
+        let mut seen = HashSet::new();
+        all.retain(|shore: &(Cell, Shore)| seen.insert((shore.0, shore.1.polygon)));
+        let all: Vec<Shore> = all.into_iter().map(|(_, shore)| shore).collect();
         let island = |shore: &Shore| mesh.island_of(shore.polygon);
         Self {
             into: all.iter().map(island).collect(),
@@ -117,22 +112,23 @@ impl Shores {
     }
 }
 
-/// The shores along `part` of the mesh's outline, one for each polygon and
-/// cell.
-fn along(mesh: &NavMesh, world: &CollisionWorld, height: f32, part: &[Outline]) -> Vec<Shore> {
-    let mut seen = HashSet::new();
-    let mut shores = Vec::new();
-    for outline in part {
-        let across = outline.b - outline.a;
-        for share in super::shares(Vec2::new(across.x, across.z).length(), SHORE) {
-            let at = outline.a.lerp(outline.b, share);
-            let key = (cell_of(at), outline.polygon);
-            if !seen.contains(&key)
-                && let Some(shore) = shore(mesh, world, height, outline, at)
-            {
-                seen.insert(key);
-                shores.push(shore);
-            }
+/// The shores along one stretch of the mesh's outline, one for each cell, and
+/// the cells.
+fn along(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    height: f32,
+    outline: &Outline,
+) -> Vec<(Cell, Shore)> {
+    let mut shores: Vec<(Cell, Shore)> = Vec::new();
+    let across = outline.b - outline.a;
+    for share in super::shares(Vec2::new(across.x, across.z).length(), SHORE) {
+        let at = outline.a.lerp(outline.b, share);
+        let cell = cell_of(at);
+        if shores.last().is_none_or(|&(last, _)| last != cell)
+            && let Some(shore) = shore(mesh, world, height, outline, at)
+        {
+            shores.push((cell, shore));
         }
     }
     shores
