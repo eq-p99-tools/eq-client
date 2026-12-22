@@ -323,21 +323,30 @@ fn a_wide_sea_is_crossed_without_a_search_all_over_it() {
     assert!(looked < 20_000, "{looked}");
 }
 
-/// The farthest `path` from `start` goes with the head under in one go.
-fn longest_dive(start: Vec3, path: &[Vec3], search: &dyn RouteSearch) -> f32 {
-    let (mut at, mut run, mut most) = (start, 0.0_f32, 0.0_f32);
-    for to in swum(path, search) {
+/// The farthest `path` from `start` goes with the head under in one go, before
+/// it first comes up and after.
+fn dives(start: Vec3, path: &[Vec3], search: &dyn RouteSearch) -> (f32, f32) {
+    let (mut at, mut run, mut first) = (start, 0.0_f32, start.y + HEIGHT < SURFACE);
+    let (mut before, mut after) = (0.0_f32, 0.0_f32);
+    for (&to, passage) in path.iter().zip(search.passages()) {
         for share in super::super::shares(at.distance(to), 0.2).windows(2) {
-            if at.lerp(to, share[0]).y + HEIGHT < SURFACE {
+            if passage == Some(Passage::Swim) && at.lerp(to, share[0]).y + HEIGHT < SURFACE {
                 run += at.distance(to) * (share[1] - share[0]);
-                most = most.max(run);
+                let most = if first { &mut before } else { &mut after };
+                *most = most.max(run);
             } else {
-                run = 0.0;
+                (run, first) = (0.0, false);
             }
         }
         at = to;
     }
-    most
+    (before, after)
+}
+
+/// The farther of the two.
+fn longest_dive(start: Vec3, path: &[Vec3], search: &dyn RouteSearch) -> f32 {
+    let (before, after) = dives(start, path, search);
+    before.max(after)
 }
 
 #[test]
@@ -390,4 +399,158 @@ fn a_straightened_way_comes_up_where_the_search_did() {
         let most = longest_dive(start, &found(progress), &*held);
         assert!(most <= 60.0, "{most} from {start}");
     }
+}
+
+/// A solid from `low` to `high` with its own underside.
+fn lid(low: Vec3, high: Vec3) -> Vec<[[f32; 3]; 3]> {
+    let mut lid = block(low.to_array(), high.to_array());
+    lid.extend(quad(
+        [low.x, low.y, low.z],
+        [high.x, low.y, low.z],
+        [high.x, low.y, high.z],
+        [low.x, low.y, high.z],
+    ));
+    lid
+}
+
+#[test]
+fn a_straightened_way_keeps_the_air_between_two_dives() {
+    let ground = [
+        strip(&[(-120.0, -45.0), (120.0, -45.0)]),
+        lid(Vec3::new(-90.0, -30.0, -20.0), Vec3::new(-8.0, 20.0, 20.0)),
+        lid(Vec3::new(8.0, -30.0, -20.0), Vec3::new(90.0, 20.0, 20.0)),
+        strip(&[(120.0, 0.0), (150.0, 0.0)]),
+    ]
+    .concat();
+    let water = (
+        Vec3::new(-120.0, -60.0, -20.0),
+        Vec3::new(120.0, SURFACE, 20.0),
+    );
+    let (world, mesh) = zone(&ground, vec![water]);
+    let ends = (Vec3::new(-110.0, -5.0, 0.0), Vec3::new(110.0, -5.0, 0.0));
+    for breath in [160.0, 200.0, 240.0] {
+        let (progress, held) = search(&mesh, &world, ends, Some(breath));
+        let most = longest_dive(ends.0, &found(progress), &*held);
+        assert!(most <= breath, "{most} on {breath}");
+    }
+}
+
+#[test]
+fn one_deep_under_open_water_comes_up_first() {
+    let bed = strip(&[
+        (-840.0, 0.0),
+        (-740.0, -120.0),
+        (740.0, -120.0),
+        (840.0, 0.0),
+    ]);
+    let sea = (
+        Vec3::new(-840.0, -160.0, -20.0),
+        Vec3::new(840.0, SURFACE, 20.0),
+    );
+    let (world, mesh) = zone(&bed, vec![sea]);
+    let bank = Vec3::new(-839.0, -0.5, 0.0);
+    for depth in [20.0, 60.0, 80.0, 118.0] {
+        for breath in [60.0, 150.0, 400.0] {
+            let start = Vec3::new(600.0, -depth, 5.0);
+            let (progress, held) = search(&mesh, &world, (start, bank), Some(breath));
+            let most = longest_dive(start, &found(progress), &*held);
+            assert!(most <= depth + 20.0, "{most} from {depth} on {breath}");
+        }
+    }
+}
+
+/// Numbers that look random and are the same every time.
+struct Dice(u64);
+
+impl Dice {
+    fn between(&mut self, low: f32, high: f32) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        low + (high - low) * f32::from((self.0 >> 48) as u16) / f32::from(u16::MAX)
+    }
+}
+
+#[test]
+fn a_way_through_any_water_is_found_and_never_outlasts_the_breath() {
+    let mut dice = Dice(7);
+    let (mut dived, mut gasped) = (0, 0);
+    for shape in 0..15 {
+        // A basin between two banks, with lids that hang into it here and there
+        // and walls that stand up in it.
+        let bed = dice.between(-90.0, -25.0);
+        let mut ground = strip(&[
+            (-180.0, 0.0),
+            (-150.0, 0.0),
+            (-120.0, bed),
+            (120.0, bed),
+            (150.0, 0.0),
+            (180.0, 0.0),
+        ]);
+        let (mut from, mut solids) = (-115.0, Vec::new());
+        while from < 90.0 {
+            let to = from + dice.between(6.0, 70.0);
+            let (low, high) = if dice.between(0.0, 1.0) < 0.7 {
+                (dice.between(bed + 10.0, SURFACE + 5.0), 20.0)
+            } else {
+                (bed - 5.0, dice.between(bed + 5.0, SURFACE - 8.0))
+            };
+            let solid = (Vec3::new(from, low, -20.0), Vec3::new(to, high, 20.0));
+            ground.extend(lid(solid.0, solid.1));
+            solids.push(solid);
+            from = to + dice.between(10.0, 50.0);
+        }
+        let water = (
+            Vec3::new(-150.0, bed - 10.0, -20.0),
+            Vec3::new(150.0, SURFACE, 20.0),
+        );
+        let (world, mesh) = zone(&ground, vec![water]);
+        for _ in 0..6 {
+            let mut place = || {
+                if dice.between(0.0, 1.0) < 0.4 {
+                    return Some(Vec3::new(-170.0, 0.0, 0.0));
+                }
+                let at = Vec3::new(
+                    dice.between(-118.0, 118.0),
+                    dice.between(bed, SURFACE - 4.0),
+                    dice.between(-15.0, 15.0),
+                );
+                let within = |&(low, high): &(Vec3, Vec3)| {
+                    at.cmpge(low - Vec3::Y * HEIGHT).all() && at.cmple(high).all()
+                };
+                let open = !solids.iter().any(within);
+                open.then(|| world.swimmer_at(at, HEIGHT)).flatten()
+            };
+            let (Some(start), Some(goal)) = (place(), place()) else {
+                continue;
+            };
+            let breath = dice.between(5.0, 17.0).powi(2);
+            let (progress, held) = search(&mesh, &world, (start, goal), Some(breath));
+            let PathProgress::Found(path) = progress else {
+                // Then there is none that the breath lasts for.
+                let (free, held) = search(&mesh, &world, (start, goal), Some(1e6));
+                let most = longest_dive(start, &found(free), &*held);
+                assert!(
+                    most > breath,
+                    "{most} on {breath} in {shape}, {start} to {goal}"
+                );
+                continue;
+            };
+            let (before, after) = dives(start, &path, &*held);
+            let what = format!("{after} on {breath} in {shape}, {start} to {goal}: {path:?}");
+            assert!(after <= breath + 0.5, "{what}");
+            // Only one who starts too far down for it gasps.
+            if before > breath + 0.5 {
+                gasped += 1;
+                let up = SURFACE - start.y - HEIGHT;
+                let open = world
+                    .ray_distance(start + Vec3::Y * HEIGHT, Vec3::Y, up + 1.0)
+                    .is_none();
+                assert!(!open || up + 10.0 > breath, "{before}, {what}");
+            }
+            dived += u32::from(before.max(after) > 20.0);
+        }
+    }
+    assert!(dived > 15 && gasped > 0, "{dived} {gasped}");
 }

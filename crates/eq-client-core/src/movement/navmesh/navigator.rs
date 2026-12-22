@@ -15,8 +15,8 @@ use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
 };
 use crate::movement::{
-    CollisionWorld, Fallback, GridNavigator, LiftLink, MAX_GROUNDED_STEP, Navigator, Passage,
-    PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
+    CollisionWorld, Fallback, GridNavigator, LiftLink, Liquid, MAX_GROUNDED_STEP, Navigator,
+    Passage, PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
 };
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
@@ -152,6 +152,9 @@ struct MeshSearch {
     shut: HashSet<(u32, u32)>,
     failed: Option<Fallback>,
     fallback: Option<Fallback>,
+    /// Whether a swimmer who starts with the head under may go however far it
+    /// is to the first air: once no way was found their breath lasts for.
+    gasps: bool,
     /// The mesh's shores, once no dry way was found for a walker who swims.
     shores: Option<Arc<Shores>>,
     refused: Refusals,
@@ -467,6 +470,7 @@ impl MeshSearch {
             shut: HashSet::new(),
             failed: None,
             fallback: None,
+            gasps: false,
             shores: None,
             refused: Refusals::default(),
             longest_check: Duration::ZERO,
@@ -553,10 +557,20 @@ impl MeshSearch {
     /// The stage once no dry way is left, for the reason `why`: the same search
     /// through the zone's water, for a walker who may swim, then the grid.
     fn dry_failed(&mut self, world: &CollisionWorld, why: Fallback) -> Stage {
-        if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
-            let height = self.request.height;
+        let swims = self.request.swims.is_some() && world.liquids.is_some();
+        let height = self.request.height;
+        let head = self.request.start + Vec3::Y * height;
+        let again = if swims && self.shores.is_none() {
             let shores = Shores::of(&self.mesh, &self.openable(world), height);
             self.shores = Some(Arc::new(shores));
+            true
+        } else {
+            // One whose head is under where they start gains nothing by
+            // staying there, however far it is to the first air.
+            let under = world.liquid_at(head) == Some(Liquid::Water);
+            swims && under && !std::mem::replace(&mut self.gasps, true)
+        };
+        if again {
             self.shut.clear();
             let doors = self.request.doors.clone();
             if let Ok(search) = self.polygons(world, &doors) {
@@ -644,6 +658,7 @@ impl MeshSearch {
             let (shores, breath) = (Arc::clone(way.0), way.1);
             let world = world.without_doors(doors);
             let height = self.request.height;
+            let breath = (breath, self.gasps);
             Box::new(Water::new(&self.mesh, shores, world, height, breath))
         });
         // On the mesh, or else in water.
@@ -655,7 +670,7 @@ impl MeshSearch {
             return Err(Fallback::OffMesh);
         };
         if let Some(water) = &mut water {
-            water.start(from);
+            water.ends((start, from), (goal, to));
         }
         let mut links = super::doors::links(&self.mesh, world, doors, self.request.low_height());
         let pads = super::pads::links(
@@ -701,7 +716,7 @@ impl MeshSearch {
         let SearchRequest { start, goal, .. } = self.request;
         let found = corridor.and_then(|corridor| {
             let way = (&*self.mesh, search.areas());
-            let swum = search.swum(start, corridor.clone());
+            let swum = search.swum(start, corridor.clone())?;
             let plain = legs(way, start, goal, &swum, false);
             let legs = legs(way, start, goal, &swum, true);
             let (cost, doors) = cost(search.areas(), start, &legs);

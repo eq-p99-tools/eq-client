@@ -38,6 +38,8 @@ const UNDER_TOLL: f32 = 1.0;
 /// The same for one who starts with the head under and has yet to come up:
 /// nobody knows how much breath they have left.
 const GASP_TOLL: f32 = 4.0;
+/// What the rounding of a way's many lengths may add to it.
+const ROUNDING: f32 = 0.05;
 /// The room a straightened way keeps on either side where it can.
 const ROOM: f32 = 1.2;
 /// The longest leg given to a swimmer, who drifts off a longer one's height.
@@ -122,31 +124,32 @@ fn shore(
     } else {
         side
     };
-    let (past, level) = PAST.into_iter().find_map(|past| {
+    let stand = stand(at)?;
+    let lifted = |at: Vec3| at + Vec3::Y * 0.5;
+    let origin = world.swim_probe(height).y;
+    // The nearest place to float with room for the body: a bank too steep to
+    // walk leaves none close by.
+    PAST.into_iter().find_map(|past| {
         let past = at + out * past;
         let level = afloat(world, height, past)?;
-        (0.0..=HIGHEST)
-            .contains(&(at.y - level))
-            .then_some((past, level))
-    })?;
-    let stand = stand(at)?;
-    // Over the ledge's own lip, then down.
-    let over = past.with_y(stand.y);
-    let lifted = |at: Vec3| at + Vec3::Y * 0.5;
-    let afloat = past.with_y(level);
-    let origin = world.swim_probe(height).y;
-    let rim = stand.y - (level + FLOAT + origin);
-    // The hop is made at the bank, where the program looks for dry ground.
-    let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
-    (world.in_swimmable_water(afloat, height)
-        && clear(world, height, lifted(stand), lifted(over))
-        && clear(world, height, lifted(over), afloat))
-    .then_some(Shore {
-        polygon,
-        stand,
-        over,
-        afloat,
-        back: hops,
+        if !(0.0..=HIGHEST).contains(&(at.y - level)) {
+            return None;
+        }
+        // Over the ledge's own lip, then down.
+        let (over, afloat) = (past.with_y(stand.y), past.with_y(level));
+        let rim = stand.y - (level + FLOAT + origin);
+        // The hop is made at the bank, where the program looks for dry ground.
+        let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
+        (world.in_swimmable_water(afloat, height)
+            && clear(world, height, lifted(stand), lifted(over))
+            && clear(world, height, lifted(over), afloat))
+        .then_some(Shore {
+            polygon,
+            stand,
+            over,
+            afloat,
+            back: hops,
+        })
     })
 }
 
@@ -234,6 +237,15 @@ pub(super) struct Stroke {
     pub over: [Vec3; 2],
 }
 
+/// How a swimmer is off for breath at a place on the way.
+#[derive(Clone, Copy, Debug, Default)]
+struct Held {
+    /// How far they have come since the head was last out.
+    under: f32,
+    /// Whether they started with the head under and haven't been up since.
+    first: bool,
+}
+
 /// The water as one search comes to know it. Its columns are numbered on from
 /// the mesh's polygons.
 pub(super) struct Water {
@@ -241,6 +253,11 @@ pub(super) struct Water {
     height: f32,
     /// How far the swimmer may go with the head under in one go.
     breath: f32,
+    /// Whether one who starts with the head under may go however far it is to
+    /// the first air.
+    gasps: bool,
+    /// Where the way ends, if that is in a column.
+    last: Option<(u32, Vec3)>,
     first: u32,
     columns: Vec<Column>,
     cells: HashMap<Cell, Vec<u32>>,
@@ -251,9 +268,8 @@ pub(super) struct Water {
     beside: HashMap<u32, Vec<u32>>,
     /// The column each shore leads to.
     leads: HashMap<u32, u32>,
-    /// How far the best way to a column has gone with the head under when it
-    /// gets there; endlessly negative on the way up from a start under water.
-    under: HashMap<u32, f32>,
+    /// The breath held where the best way to a column gets there.
+    held: HashMap<u32, Held>,
 }
 
 /// Places of a search are numbered in u32, far more than any mesh has.
@@ -273,13 +289,14 @@ fn middle(cell: Cell, y: f32) -> Vec3 {
 
 impl Water {
     /// The water of `world` beside `mesh` for a body `height` tall that may go
-    /// `breath` with its head under.
+    /// `breath` with its head under, or, with `gasps`, however far it is to the
+    /// first air from a start under water.
     pub fn new(
         mesh: &NavMesh,
         shores: Arc<Shores>,
         world: CollisionWorld,
         height: f32,
-        breath: f32,
+        (breath, gasps): (f32, bool),
     ) -> Self {
         let mut unseen: HashMap<Cell, Vec<u32>> = HashMap::new();
         let mut beside: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -292,6 +309,8 @@ impl Water {
             world,
             height,
             breath,
+            gasps,
+            last: None,
             first,
             columns: Vec::new(),
             cells: HashMap::new(),
@@ -299,7 +318,7 @@ impl Water {
             unseen,
             beside,
             leads: HashMap::new(),
-            under: HashMap::new(),
+            held: HashMap::new(),
         }
     }
 
@@ -337,9 +356,10 @@ impl Water {
         let (rise, fall) = (wet(at + up)?, wet(at - up)?);
         let high = (at.y + rise - FLOAT).min(roof.y).max(at.y);
         let low = (at.y + fall + FLOAT).max(bed.y).min(at.y);
-        let kept = if high - at.y > self.breath.min(HIGHEST) {
-            // Some shafts have no lid, and their water goes on up outside the
-            // zone: with no surface in reach the way stays where it is.
+        // Some shafts have no lid, and their water goes on up outside the zone:
+        // with no surface in reach the way stays where it is.
+        let deep = high - at.y > self.breath.min(HIGHEST);
+        let kept = if deep {
             at.y
         } else if covered.is_some() && roof.y <= at.y + rise - FLOAT {
             // Under a roof the way keeps off it where there is room to.
@@ -347,25 +367,55 @@ impl Water {
         } else {
             high
         };
-        let cell = cell_of(at);
         let id = self.first + number(self.columns.len());
-        self.columns.push(Column {
-            cell,
-            low,
-            high,
-            at: at.with_y(kept),
-            shores: Vec::new(),
-        });
-        self.cells.entry(cell).or_default().push(id);
+        // The air over deep water is a place of its own, for one with the
+        // breath to go up there.
+        let air = (deep && !self.submerged(at.with_y(high))).then_some(high);
+        let cell = cell_of(at);
+        for (id, y) in (id..).zip([Some(kept), air].into_iter().flatten()) {
+            self.columns.push(Column {
+                cell,
+                low,
+                high,
+                at: at.with_y(y),
+                shores: Vec::new(),
+            });
+            self.cells.entry(cell).or_default().push(id);
+        }
         Some(id)
     }
 
-    /// The way starts in column `at`. One whose head is under there gains
-    /// nothing by staying, however far the way up for air is.
-    pub fn start(&mut self, at: u32) {
-        if self.holds(at) && self.submerged(self.column(at).at) {
-            self.under.insert(at, f32::NEG_INFINITY);
+    /// The way leads from the point `start`, at place `from`, to `goal`, at
+    /// place `to`.
+    pub fn ends(&mut self, (start, from): (Vec3, u32), (goal, to): (Vec3, u32)) {
+        self.last = self.holds(to).then_some((to, goal));
+        if self.holds(from) {
+            let up = self.column(from).at;
+            let held = Held {
+                under: self.dive(0.0, &[start, up]).0,
+                first: self.submerged(start) && self.submerged(up),
+            };
+            self.held.insert(from, held);
         }
+    }
+
+    /// How the breath goes on a way through `points` for one who has come
+    /// `under` with the head under before it: how far that is at its end, and
+    /// the farthest it gets on the way. Air counts where the way comes up to
+    /// it at a point of its own, and a leg that has the head under anywhere
+    /// counts whole.
+    fn dive(&self, mut under: f32, points: &[Vec3]) -> (f32, f32) {
+        let mut most = under;
+        for leg in points.windows(2).filter(|leg| leg[0] != leg[1]) {
+            if self.ducks(leg[0], leg[1]) {
+                under += leg[0].distance(leg[1]);
+                most = most.max(under);
+            }
+            if !self.submerged(leg[1]) {
+                under = 0.0;
+            }
+        }
+        (under, most)
     }
 
     /// Whether the head of one with the feet at `at` is under.
@@ -488,9 +538,10 @@ impl Water {
         let gets = |y: f32| {
             let (a, b) = (from.level(y), place.with_y(y));
             liquids.liquid_at(b + probe) == Some(Liquid::Water)
-                && liquids
-                    .first_outside(a + probe, b + probe, Liquid::Water)
-                    .is_none()
+                && (a == b
+                    || liquids
+                        .first_outside(a + probe, b + probe, Liquid::Water)
+                        .is_none())
                 && !self.burns(a, b)
                 && clear(&self.world, self.height, a, b)
         };
@@ -541,9 +592,20 @@ impl Water {
         let way = [from.at, over[0], over[1], entry];
         let length: f32 = way.windows(2).map(|leg| leg[0].distance(leg[1])).sum();
         let ducked = self.ducked(&way);
-        let held = self.under.get(&at).copied().unwrap_or(0.0) + ducked;
-        let toll = if held < 0.0 { GASP_TOLL } else { UNDER_TOLL };
-        (ducked == 0.0 || held <= self.breath).then_some(Stroke {
+        let held = self.held.get(&at).copied().unwrap_or_default();
+        let onward = self.last.filter(|&(last, _)| last == to);
+        let (_, most) = self.dive(
+            held.under,
+            &[
+                way[0],
+                way[1],
+                way[2],
+                entry,
+                onward.map_or(entry, |(_, goal)| goal),
+            ],
+        );
+        let toll = if held.first { GASP_TOLL } else { UNDER_TOLL };
+        (most <= self.breath || held.first && self.gasps).then_some(Stroke {
             to,
             entry,
             cost: length * STROKE_TOLL + ducked * toll,
@@ -557,23 +619,29 @@ impl Water {
         if !self.holds(to) {
             return;
         }
-        let under = if self.submerged(entry) {
-            let before = self.under.get(&at).copied().unwrap_or(0.0);
-            let from = if self.holds(at) {
-                self.column(at).at
-            } else {
-                over[0]
-            };
-            before + self.ducked(&[from, over[0], over[1], entry])
+        let before = self.held.get(&at).copied().unwrap_or_default();
+        let from = if self.holds(at) {
+            self.column(at).at
         } else {
-            0.0
+            over[0]
         };
-        self.under.insert(to, under);
+        let held = Held {
+            under: self.dive(before.under, &[from, over[0], over[1], entry]).0,
+            first: before.first && self.submerged(entry),
+        };
+        self.held.insert(to, held);
     }
 
     /// The steps of a way from `start` to `goal`, with every run of strokes
-    /// among them straightened and cut into the legs a swimmer keeps to.
-    pub fn straightened(&self, start: Vec3, goal: Vec3, steps: Vec<Crossing>) -> Vec<Crossing> {
+    /// among them straightened and cut into the legs a swimmer keeps to. None
+    /// where that has the head under for longer than the breath lasts: this is
+    /// the one place that answers for it, whatever made the way.
+    pub fn straightened(
+        &self,
+        start: Vec3,
+        goal: Vec3,
+        steps: Vec<Crossing>,
+    ) -> Option<Vec<Crossing>> {
         let wet = |at| self.world.in_swimmable_water(at, self.height);
         let mut way = Vec::new();
         let mut run = if matches!(steps.first(), None | Some(Crossing::Swim { .. })) && wet(start) {
@@ -594,7 +662,29 @@ impl Water {
             run.push(goal);
         }
         way.extend(self.legs(run));
-        way
+        self.breathes(start, &way).then_some(way)
+    }
+
+    /// Whether the breath lasts for `way` from `start`.
+    fn breathes(&self, start: Vec3, way: &[Crossing]) -> bool {
+        let mut under = 0.0;
+        let mut first = self.gasps && self.submerged(start);
+        way.iter().all(|step| {
+            let Crossing::Ground {
+                passage: Some(Passage::Swim),
+                start,
+                end,
+            } = *step
+            else {
+                (under, first) = (0.0, false);
+                return true;
+            };
+            let (left, most) = self.dive(under, &[start, end]);
+            let lasts = first || most <= self.breath + ROUNDING;
+            under = left;
+            first &= self.submerged(end);
+            lasts
+        })
     }
 
     /// The legs of one run of strokes through `points`.
@@ -604,29 +694,41 @@ impl Water {
         let Some(liquids) = &self.world.liquids else {
             return Vec::new();
         };
-        let straight = |a: Vec3, b: Vec3, under: f32| {
+        let straight = |a: Vec3, b: Vec3| {
             let side = Vec3::new(b.z - a.z, 0.0, a.x - b.x).normalize_or_zero() * ROOM;
             liquids
                 .first_outside(a + probe, b + probe, Liquid::Water)
                 .is_none()
                 && !self.burns(a, b)
-                && self.ducked(&[a, b]) <= under + 0.01
                 && [Vec3::ZERO, side, -side]
                     .into_iter()
                     .all(|by| clear(&self.world, self.height, a + by, b + by))
         };
+        // The breath along the way as it was found, to each point.
+        let mut found = vec![(0.0, 0.0)];
+        for leg in points.windows(2) {
+            let (under, _) = found[found.len() - 1];
+            found.push(self.dive(under, leg));
+        }
         let mut legs = Vec::new();
-        let mut at = 0;
+        let (mut at, mut under) = (0, 0.0);
         while at + 1 < points.len() {
-            // Farther and farther on, while the straight way holds and has the
-            // head under no longer than the way it takes the place of.
+            // Farther and farther on, while the straight way holds. A swimmer
+            // gets to every point it keeps with the breath the way found left
+            // them there, or more, and on the way there never holds it for
+            // longer: so what the search answered for still holds.
             let (mut next, mut ahead) = (at + 1, 1);
-            let mut under = self.ducked(&points[at..=next]);
             while next + ahead < points.len() {
                 let farther = next + ahead;
-                let longest = under + self.ducked(&points[next..=farther]);
-                if straight(points[at], points[farther], longest) {
-                    (next, ahead, under) = (farther, ahead * 2, longest);
+                let (left, most) = self.dive(under, &[points[at], points[farther]]);
+                let longest = found[at + 1..=farther]
+                    .iter()
+                    .map(|&(_, most)| most)
+                    .fold(0.0, f32::max);
+                let lasts =
+                    left <= found[farther].0 + ROUNDING / 2.0 && most <= longest + ROUNDING / 2.0;
+                if lasts && straight(points[at], points[farther]) {
+                    (next, ahead) = (farther, ahead * 2);
                 } else if ahead > 1 {
                     ahead = 1;
                 } else {
@@ -634,6 +736,7 @@ impl Water {
                 }
             }
             let (from, to) = (points[at], points[next]);
+            (under, _) = self.dive(under, &[from, to]);
             let shares = super::shares(from.distance(to), LONGEST);
             legs.extend(shares.windows(2).map(|share| Crossing::Ground {
                 passage: Some(Passage::Swim),

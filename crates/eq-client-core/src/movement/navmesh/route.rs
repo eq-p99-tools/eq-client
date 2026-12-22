@@ -522,10 +522,10 @@ impl PolygonSearch {
 
     /// The steps found, with those through water as the legs a swimmer keeps
     /// to.
-    pub fn swum(&self, start: Vec3, steps: Vec<Crossing>) -> Vec<Crossing> {
+    pub fn swum(&self, start: Vec3, steps: Vec<Crossing>) -> Option<Vec<Crossing>> {
         match &self.water {
             Some(water) => water.straightened(start, self.goal, steps),
-            None => steps,
+            None => Some(steps),
         }
     }
 
