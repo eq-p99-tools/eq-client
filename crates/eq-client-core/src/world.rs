@@ -457,7 +457,7 @@ impl ClientWorld {
             | WorldUpdate::MovementPacketSnapshot(_)
             | WorldUpdate::PingTimes(_) => Changes::default(),
         };
-        if !changes.ignored {
+        if !changes.ignored() {
             changes.merchant_trade = self.follow_trade(update);
         }
         self.void_requests();
