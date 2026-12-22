@@ -2048,7 +2048,7 @@ fn script_speed_frame(scene: &mut Scene, held: bool) -> Row {
 
 fn script_speed_grant(scene: &mut Scene, (run, walk): (f32, f32)) {
     // The session has the new speed before the client hears of it.
-    let at = scene.now() + SPEED_FRAME - Duration::from_millis(1);
+    let at = scene.now() + (SPEED_FRAME - Duration::from_millis(1));
     let calibration = eq_client_core::MotionCalibration {
         units_per_second: run,
         velocity_scale: 1.,
@@ -2130,6 +2130,7 @@ fn speed_leg_result(scene: &Scene, origin: SpeedOrigin, walking: bool, last: Row
     let mut ordinary_span = 0.;
     let mut ground_samples = 0;
     for sample in scene.speed_trace.as_ref().unwrap() {
+        assert_ne!(sample.outcome, SpeedOutcome::Refused, "{sample:?}");
         let distance = speed_distance(sample.from, sample.accepted);
         if distance > 0.000_1 {
             assert_eq!(sample.mode, expected);
