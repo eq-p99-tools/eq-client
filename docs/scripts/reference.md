@@ -41,6 +41,13 @@ Each step posts one request for the current admission and moves on. It never wai
 
 A fact not yet received is `null`. Each list is `{count, listed}`, with at most 64 entries listed. Trainable and activatable are for reading only: the session judges every request again.
 
+## Tasks
+
+- `accept_task(task_id)`: takes the task with this id from the offer the task window shows.
+- `decline_tasks()`: declines the whole offer.
+
+Each step answers the offer held when it runs, as the window's own buttons do, and never waits for the server. The script stops when no task is offered, when the offer doesn't have that id or when the session takes no task requests. Only a local EQEmu session takes them for now.
+
 ## Your current session
 
 Run a script from the workbench while logged in to act on your current character. Commands use your existing target and UI state. Login and character-selection commands are unnecessary for this workflow.
@@ -123,9 +130,9 @@ Run a script from the workbench while logged in to act on your current character
   release after the final input frame. Each axis is limited to +/-4096 physical
   pixels. `look("world", 0, 0, 500)` holds the view still for half a second.
 
-World gestures require `--script-background` and an attached camera with a
-player present. The drawn script pointer chooses an uncovered world point;
-the step refuses when no sampled point is clear. Wheel Zoom, Mouse Sensitivity,
+World gestures require an attached camera with a player present. The drawn
+script pointer chooses an uncovered world point; the step refuses when no
+sampled point is clear. Wheel Zoom, Mouse Sensitivity,
 Invert Y, attached camera limits and Look Spring retain their ordinary effects.
 The wheel uses the normal chase/first-person transition; `camera` sets a chase
 frame directly and therefore cannot test that transition. The look gesture

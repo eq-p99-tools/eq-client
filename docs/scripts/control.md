@@ -18,8 +18,8 @@ held script input; other input there makes it wait, and status reports
 `waiting_for_input` when it is waiting to take ownership. Background clicks and
 holds use the script pointer while native hit testing is isolated; the physical
 pointer is never moved and cannot create a second synthetic click target.
-The default remains attended on public servers. See Run controls for the full
-input handoff rules and the platform limits on initial non-activation.
+See Run controls for the full input handoff rules and the platform limits on
+initial non-activation.
 
 Use `--script-follow` to append actions during a healthy running scenario. The
 control inbox lets you explicitly start another scenario after completion, Stop,
@@ -46,12 +46,34 @@ Status includes `cursor_setup` with `required_by_default`, the observed
 `empty`. Rejections use `cursor_unavailable`, `cursor_inventory_unknown`,
 `cursor_pending`, `cursor_item`, `cursor_queued`, `cursor_coins_unknown`
 or `cursor_coins`. Wait for missing data or explicitly prepare the character,
-then use a new request ID. This checks the local view and never moves or
-destroys anything. It cannot predict future server updates.
+then use a new request ID. The check-only mode reads the local view and leaves items in place. It cannot predict future server updates.
 
-A start may set `"require_empty_cursor": true` for a single check or
-`false` for an intentional preloaded cursor, login or cleanup. Without
-the environment setting or a request override, starts work as before.
+To put items away automatically, launch with `EQ_TEST_EMPTY_CURSOR=store`
+instead. With that mode enabled, an accepted guarded start can **move real
+items** before its first script step. Status reports `cursor_setup.store_items`.
+Each move fills a compatible stack or uses a free general or bag slot. Setup
+never equips, swaps, drops or destroys an item, and leaves coins alone.
+The next move waits for the worker's settled inventory to match the expected
+slots and queue. The normal refusal window can settle moves by silence on
+some servers. This does not prove server acceptance.
+
+If space runs out, setup fails with `cursor_no_room`. Already stored items
+stay in place and the remainder stays on the cursor. A refusal, a changed
+inventory, an unexpected confirmation, a session change or a timeout also
+stops setup. There is no replay or rollback of submitted moves. Storage is
+bounded to 60 seconds from its first attempt, including time spent paused,
+and at most 128 moves. If storage is needed, a script with only function
+definitions is rejected before anything moves. Check the run result as well
+as the start receipt.
+
+**For the script that logs in**, include `"require_empty_cursor": false`
+in its start request. With either `1` or `store` enabled, a guarded start
+before world entry is rejected with `cursor_unavailable`. Omit the override
+on subsequent starts to use the session setting again.
+
+Use `false` for cleanup or an intentional preloaded cursor too. A start can
+set `"require_empty_cursor": true` for a single check. Without the environment
+setting or a request override, starts work as before.
 
 To start an immutable source snapshot:
 
