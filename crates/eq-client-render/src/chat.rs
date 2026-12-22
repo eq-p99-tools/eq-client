@@ -10,7 +10,6 @@ use crate::{
 use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
-    window::PrimaryWindow,
 };
 use eq_client_core::CastCommand;
 use eq_client_core::LeaveCommand;
