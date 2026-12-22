@@ -125,7 +125,7 @@ fn a_walk_down_through_water_looks_down_and_leaves_the_camera_alone() {
         set: water::LIQUID_5,
         slower: water::LIQUID_6_TO_8,
     });
-    let goal = eq_client_core::world_position([0.0, -18.0, 8.0], 0.0);
+    let goal = eq_client_core::world_position([0.0, -18.0, 0.0], 0.0);
     app.insert_resource(
         Script::new(vec![Step::WalkPlace {
             destination: PlaceDestination::Coordinates([goal.x, goal.y, goal.z]),

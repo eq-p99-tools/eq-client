@@ -309,7 +309,7 @@ fn a_wide_sea_is_crossed_without_a_search_all_over_it() {
     // between them: far more of it than one search looks at.
     let near = strip(&[(-840.0, 0.0), (-800.0, -20.0)]);
     let far = strip(&[(800.0, -20.0), (840.0, 0.0)]);
-    let rock = block([-20.0, -60.0, -250.0], [20.0, 30.0, 250.0]).to_vec();
+    let rock = block([-20.0, -60.0, -250.0], [20.0, 30.0, 250.0]);
     let sea = (
         Vec3::new(-840.0, -60.0, -840.0),
         Vec3::new(840.0, SURFACE, 840.0),
@@ -345,7 +345,7 @@ fn a_dive_counts_from_the_surface_and_back_to_it() {
     // A wall 50 deep across a basin of 70.
     let ground = [
         strip(&[(-60.0, -70.0), (60.0, -70.0)]),
-        block([-30.0, -50.0, -20.0], [30.0, 20.0, 20.0]).to_vec(),
+        block([-30.0, -50.0, -20.0], [30.0, 20.0, 20.0]),
         quad(
             [-30.0, -50.0, -20.0],
             [30.0, -50.0, -20.0],

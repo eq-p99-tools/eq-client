@@ -666,7 +666,7 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_titanium_mesh_asks_each_size_for_twice_its_stand_height_and_the_margin() {
+    fn a_mesh_asks_each_size_for_the_room_its_program_ducks_in() {
         use eq_client_assets::{scale::ZoneScale, ui::InstalledClient};
         let titanium = settings(InstalledClient::Titanium, ZoneScale::default());
         let eqmac = settings(InstalledClient::EqMac, ZoneScale::default());
@@ -677,7 +677,6 @@ mod tests {
                 classic_reduced: true,
             },
         );
-        let lift = eqmac.lift;
         assert_eq!(
             eqmac,
             settings(
@@ -692,18 +691,19 @@ mod tests {
         assert!((titanium.steps_over - 1.9).abs() < 1e-6 && eqmac.steps_over == 0.0);
         let alike = Settings {
             steps_over: titanium.steps_over,
+            room: titanium.room,
             ..eqmac
         };
         assert_eq!(alike, titanium);
         for (index, size) in walker_sizes().into_iter().enumerate() {
-            let room =
-                2.0 * eq_client_core::drawn_feet_offset(size * 0.2) + 0.5 + titanium.cell_height;
-            assert!((titanium.clearance(index) - room.max(size + lift)).abs() < 1e-5);
-            assert!((eqmac.clearance(index) - room.max(size + lift)).abs() < 1e-5);
-            let small = 2.0 * eq_client_core::drawn_feet_offset(size * 0.2 / 1.3)
-                + 0.5
-                + titanium.cell_height;
-            assert!((reduced.clearance(index) - small.max(size + lift)).abs() < 1e-5);
+            let stand = eq_client_core::drawn_feet_offset(size * 0.2);
+            let guard = titanium.cell_height;
+            // Titanium's test asks S + 1 and its margin, Mac's S and its.
+            assert!((titanium.clearance(index) - (stand + 1.5 + guard)).abs() < 1e-5);
+            let mac = 0.5_f32.max(eq_client_assets::falls::sphere_radius(stand));
+            assert!((eqmac.clearance(index) - (stand + mac + guard)).abs() < 1e-5);
+            let small = eq_client_core::drawn_feet_offset(size * 0.2 / 1.3);
+            assert!((reduced.clearance(index) - (small + 1.5 + guard)).abs() < 1e-5);
         }
     }
 

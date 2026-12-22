@@ -360,31 +360,39 @@ fn duck(
             now,
         );
         if controls.vertical.headroom_retry {
-            // The current grant is still standing here. Retain its observed
-            // rate envelope before Duck replaces it with half-walk rates.
-            // This extends posture queries only; the worker remains the sole
-            // authority for every subsequent movement speed and sample.
-            let factor = controls
-                .choices
-                .movement_options
-                .run_speed_multiplier
-                .factor();
-            let grant = online.world().motion().unwrap_or_else(|| controls.speeds());
-            let rate = [
-                grant.units_per_second.map(|rate| rate * factor),
-                grant.walk_units_per_second.map(|rate| rate * factor),
-                grant.backward_units_per_second,
-                grant.strafe_units_per_second,
-                grant.strafe_walk_units_per_second,
-                Some(speed),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|rate| rate.is_finite() && *rate >= 0.0)
-            .fold(0.0_f32, f32::max);
+            let rate = standing_rate(reads, controls, speed);
             controls.vertical.headroom.remember_standing_rate(rate);
         }
     }
+}
+
+/// The fastest the player goes standing. The current grant is still standing
+/// here. Its observed rate envelope is kept before Duck replaces it with
+/// half-walk rates. This extends posture queries only; the worker remains the
+/// sole authority for every subsequent movement speed and sample.
+fn standing_rate(reads: &InputReads, controls: &Controls, speed: f32) -> f32 {
+    let factor = controls
+        .choices
+        .movement_options
+        .run_speed_multiplier
+        .factor();
+    let grant = reads
+        .online
+        .world()
+        .motion()
+        .unwrap_or_else(|| controls.speeds());
+    [
+        grant.units_per_second.map(|rate| rate * factor),
+        grant.walk_units_per_second.map(|rate| rate * factor),
+        grant.backward_units_per_second,
+        grant.strafe_units_per_second,
+        grant.strafe_walk_units_per_second,
+        Some(speed),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|rate| rate.is_finite() && *rate >= 0.0)
+    .fold(0.0_f32, f32::max)
 }
 
 /// The heading the body faces and the heading the sample sends: the turn

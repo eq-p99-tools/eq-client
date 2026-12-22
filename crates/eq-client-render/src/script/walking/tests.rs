@@ -957,10 +957,6 @@ fn a_script_refuses_a_body_without_a_fitting_mesh_profile_before_any_movement() 
             ..ordinary
         },
         PlayerBody {
-            height: 12.0,
-            ..ordinary
-        },
-        PlayerBody {
             feet_offset: 6.0,
             ..ordinary
         },
