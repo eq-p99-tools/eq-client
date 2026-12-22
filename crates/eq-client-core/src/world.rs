@@ -1246,15 +1246,8 @@ impl ClientWorld {
                 self.casting.active_discipline = discipline.map_or(Active::Inactive, Active::EqMac);
             }
             WorldEvent::DisciplineAnswer(answer) => self.discipline_answer(answer, news),
-            WorldEvent::Mana(mana) => {
-                tracing::debug!(target: "eq_client_core::vitals", "Own mana reported {mana}");
-                self.vitals.mana = Some(*mana);
-            }
+            WorldEvent::Mana(mana) => self.vitals.mana = Some(*mana),
             WorldEvent::Resources { mana, endurance } => {
-                tracing::debug!(
-                    target: "eq_client_core::vitals",
-                    "Own mana and endurance reported {mana}, {endurance}"
-                );
                 self.vitals.mana = Some(*mana);
                 self.vitals.endurance = Some(*endurance);
             }
