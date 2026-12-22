@@ -19,7 +19,8 @@ Protect `v*` tags with a GitHub ruleset. Restrict creation to approved
 release maintainers and prevent changes and deletion. A tag can otherwise
 select a commit with a modified workflow. Review changes to shared workflow
 and signing pins together, including Dependabot updates. Use the same full
-commit SHA for the release workflows, signing actions and release notes check.
+commit SHA for all release jobs, including signing and draft notes. CI and
+the read-only pull request preview follow the shared `v1` tag.
 
 ## Build a candidate
 
@@ -68,7 +69,7 @@ release and keep it as long as anyone may run that version.
 ## Windows signing
 
 Restrict the `windows-signing` environment to protected release tags.
-Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/d131c1041639f9f50cd7aabe7edf6bf1f9b57b00/actions/sign-windows)
+Configure its six [Azure signing variables](https://github.com/eq-p99-tools/release-workflows/tree/80630d9fb29ef6dbd5e07671381d6750ca4bf915/actions/sign-windows)
 and bind a dedicated GitHub OIDC identity to this environment. Limit Azure
 signing rights to the intended Public Trust profile.
 
@@ -80,7 +81,7 @@ as the executable's publisher and timestamp before running it.
 ## Mac signing
 
 Restrict `macos-signing` to the protected release tags. Configure the
-[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/d131c1041639f9f50cd7aabe7edf6bf1f9b57b00/actions/sign-macos)
+[Apple credentials](https://github.com/eq-p99-tools/release-workflows/tree/80630d9fb29ef6dbd5e07671381d6750ca4bf915/actions/sign-macos)
 in that environment. Review the source and unsigned archive digest before
 approval. A fresh runner verifies the archive, signs both the app and DMG
 with Developer ID, notarizes the image and staples its ticket. Each native
