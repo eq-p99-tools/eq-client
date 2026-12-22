@@ -220,7 +220,7 @@ impl Mover {
             match trigger {
                 Avoid::Required(id) => rects.push(shown(*id)),
                 Avoid::FirstLogin => {
-                    rects.extend(FIRST_LOGIN.map(shown).into_iter().chain([launcher]))
+                    rects.extend(FIRST_LOGIN.map(shown).into_iter().chain([launcher]));
                 }
                 Avoid::PackSlots | Avoid::OffScreen => rects.push(None),
             }
