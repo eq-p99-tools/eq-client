@@ -320,6 +320,21 @@ fn a_no_clicked_as_the_drop_question_expires_is_not_taken() {
     }
 }
 
+/// Another window in front leaves the question open, and it takes the answer
+/// given behind that window or after the player comes back.
+#[test]
+fn the_drop_question_stays_open_while_another_window_is_in_front() {
+    for back in [ASKED + 5, NO_UP + 2] {
+        let mut recording = recording("drop_declined");
+        recording.frames[ASKED + 2].input = vec![Input::Focus(false), Input::KeyboardLost];
+        recording.frames[back].input = vec![Input::Focus(true)];
+        let (run, taken) = declined(&recording);
+        assert_eq!(taken, [NO_UP], "back in frame {back}");
+        assert!(dropped(&run).is_empty(), "back in frame {back}");
+        assert_eq!(run.difference(&recording), None, "back in frame {back}");
+    }
+}
+
 /// Another item comes in behind the one asked about and takes its place
 /// around the click on Yes. Only the item the question named ever goes, and
 /// only if it is still there.
