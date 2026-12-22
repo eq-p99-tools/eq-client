@@ -286,6 +286,11 @@ fn centroid_key(point: Vec3) -> [i64; 3] {
 pub fn register(app: &mut App) {
     material(app);
     crate::underwater::register(app);
+    systems(app);
+}
+
+/// Dresses the water for the frame, once the day's light and the sky are set.
+fn systems(app: &mut App) {
     app.add_systems(
         Update,
         (
@@ -293,17 +298,16 @@ pub fn register(app: &mut App) {
             even_light,
             depth,
             animate,
-            weather.after(crate::sky::refresh_sky),
+            // The haze is the camera's fog, whose colour the surface takes: a
+            // surface that took the zone's fog would stand out as a pale band
+            // from below. The sky keeps the zone's own.
+            underwater
+                .after(crate::daylight::update)
+                .after(crate::sky::refresh_sky),
+            weather,
             rich_lit,
         )
             .chain()
-            .in_set(eq_client_state::Slot::Ahead),
-    )
-    .add_systems(
-        Update,
-        underwater
-            .after(crate::daylight::update)
-            .after(weather)
             .in_set(eq_client_state::Slot::Ahead),
     );
 }
@@ -1494,6 +1498,106 @@ pub(crate) mod tests {
                     .is_some()
             );
         }
+    }
+
+    /// Seen from below, the surface closes in the haze's colour, though the
+    /// day writes the zone's pale fog afresh each frame. Above, it takes the
+    /// zone's.
+    #[test]
+    fn the_surface_takes_the_haze_from_below_and_the_zones_fog_from_above() {
+        const PALE: Color = Color::srgb(0.8, 0.8, 0.9);
+        let mut app = App::new();
+        app.init_resource::<eq_client_state::options::OptionsState>()
+            .init_resource::<Time>()
+            .init_resource::<Assets<Mesh>>()
+            .insert_resource(Assets::<StandardMaterial>::default())
+            .insert_resource(Assets::<WaterMaterial>::default())
+            .insert_resource(crate::online::OnlineState::new(false))
+            .insert_resource(crate::scene_collision::Collision(Some(
+                eq_client_core::movement::CollisionWorld::new([[
+                    [-9.0, -90.0, -9.0],
+                    [-9.0, -90.0, 9.0],
+                    [9.0, -90.0, 0.0],
+                ]])
+                .expect("a floor")
+                .with_liquids(crate::scene_collision::ZoneLiquids(
+                    ZoneRegions::test_liquid_surface(0.0, Liquid::Water),
+                )),
+            )));
+        app.world_mut()
+            .resource_mut::<eq_client_state::options::OptionsState>()
+            .options
+            .qol
+            .set(Fix::BetterWater, true);
+        systems(&mut app);
+        app.add_systems(
+            Update,
+            (|mut fogs: Query<&mut DistanceFog>| {
+                for mut fog in &mut fogs {
+                    fog.color = PALE;
+                }
+            })
+            .before(wear),
+        );
+        let below = GlobalTransform::from_xyz(0.0, -20.0, 0.0);
+        let camera = app
+            .world_mut()
+            .spawn((
+                crate::camera::OrbitCamera {
+                    focus: Vec3::ZERO,
+                    radius: 120.0,
+                    yaw: 0.0,
+                    pitch: -0.5,
+                    pulled: None,
+                    view: default(),
+                    look: 0.0,
+                },
+                below,
+                DistanceFog::default(),
+            ))
+            .id();
+        let plain = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        app.world_mut().spawn((
+            WaterSurface::new(
+                Liquid::Water,
+                vec![Handle::default()],
+                std::num::NonZeroU32::new(250),
+            ),
+            MeshMaterial3d(plain),
+        ));
+        let colours = |app: &mut App| {
+            for _ in 0..3 {
+                app.update();
+            }
+            let fog = app
+                .world()
+                .get::<DistanceFog>(camera)
+                .expect("the camera has fog")
+                .color
+                .to_linear();
+            let (_, look) = app
+                .world()
+                .resource::<Assets<WaterMaterial>>()
+                .iter()
+                .next()
+                .expect("the surface wears a look");
+            (
+                Vec4::new(fog.red, fog.green, fog.blue, 1.0),
+                look.extension.params.sky,
+            )
+        };
+        let pale = PALE.to_linear();
+        let pale = Vec4::new(pale.red, pale.green, pale.blue, 1.0);
+        let (haze, surface) = colours(&mut app);
+        assert_ne!(haze, pale);
+        assert_eq!(surface, haze);
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(GlobalTransform::from_xyz(0.0, 20.0, 0.0));
+        assert_eq!(colours(&mut app), (pale, pale));
     }
 
     #[test]
