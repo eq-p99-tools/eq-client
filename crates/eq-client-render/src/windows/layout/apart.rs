@@ -81,122 +81,125 @@ enum Obstacles {
     EveryWindow,
 }
 
-// Priority order. Only one move can use the current measured rectangles.
-fn movers(protect_packs: bool) -> impl Iterator<Item = Mover> {
-    [
-        // The official first-run places can put the group window over the
-        // player window, or in the corner under the EQ button.
-        Mover {
-            id: WindowId::Group,
-            anchor: Anchor::LeftTop,
-            off: &[Avoid::Launcher, Avoid::IfVisible(WindowId::Player)],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        // On a small screen the official first-run places put the spell bar
-        // over the hotbar.
-        Mover {
-            id: WindowId::Spells,
-            anchor: Anchor::LeftTop,
-            off: &[Avoid::IfVisible(WindowId::Actions)],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        // On a small screen the official first-run places put the chat over
-        // the hotbar and target windows. With no gap wide enough for the chat,
-        // the target has to make room first.
-        Mover {
-            id: WindowId::Target,
-            anchor: Anchor::LeftTop,
-            off: &[
-                Avoid::IfVisible(WindowId::Group),
-                Avoid::IfVisible(WindowId::Chat),
-            ],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        Mover {
-            id: WindowId::Chat,
-            anchor: Anchor::LeftTop,
-            off: &[
-                Avoid::IfVisible(WindowId::Actions),
-                Avoid::IfVisible(WindowId::Target),
-            ],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        Mover {
-            id: WindowId::ShortEffects,
-            anchor: Anchor::RightTop,
-            off: &[Avoid::Required(WindowId::Group), Avoid::OffScreen],
-            obstacles: Obstacles::DefaultNeighbours {
-                always: &[WindowId::Group, WindowId::Effects],
-                extra: &[WindowId::ActionsWindow],
-            },
-            gap: 0.0,
-            while_minimized: true,
-            remember_scale_origin: false,
-        },
-        Mover {
-            id: WindowId::ActionsWindow,
-            anchor: Anchor::LeftTop,
-            off: &[
-                Avoid::Launcher,
-                Avoid::IfVisible(WindowId::Player),
-                Avoid::IfVisible(WindowId::Group),
-                Avoid::IfVisible(WindowId::Actions),
-            ],
-            obstacles: Obstacles::EveryWindow,
-            // Independently rounded UI edges need one physical pixel.
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        // First-run positions can put the Effects column over other HUD
-        // windows. Keep the arranged right anchor alone.
-        Mover {
-            id: WindowId::Effects,
-            anchor: Anchor::LeftTop,
-            off: &[
-                Avoid::Launcher,
-                Avoid::IfVisible(WindowId::Group),
-                Avoid::IfVisible(WindowId::Chat),
-                Avoid::IfVisible(WindowId::Target),
-            ],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: true,
-        },
-        // Some skins open the compass over the spell bar's first gem.
-        Mover {
-            id: WindowId::Compass,
-            anchor: Anchor::LeftTop,
-            off: &[Avoid::IfVisible(WindowId::Spells)],
-            obstacles: Obstacles::EveryWindow,
-            gap: 1.0,
-            while_minimized: false,
-            remember_scale_origin: false,
-        },
-    ]
-    .into_iter()
-    .chain((22..=29).filter(move |_| protect_packs).map(|slot| Mover {
-        id: WindowId::Bag(slot),
+/// The windows of the first screen in priority order. Only one move can use
+/// the current measured rectangles.
+const MOVERS: [Mover; 8] = [
+    // The official first-run places can put the group window over the
+    // player window, or in the corner under the EQ button.
+    Mover {
+        id: WindowId::Group,
         anchor: Anchor::LeftTop,
-        off: &[Avoid::PackSlots],
+        off: &[Avoid::Launcher, Avoid::IfVisible(WindowId::Player)],
+        obstacles: Obstacles::EveryWindow,
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    // On a small screen the official first-run places put the spell bar
+    // over the hotbar.
+    Mover {
+        id: WindowId::Spells,
+        anchor: Anchor::LeftTop,
+        off: &[Avoid::IfVisible(WindowId::Actions)],
+        obstacles: Obstacles::EveryWindow,
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    // On a small screen the official first-run places put the chat over
+    // the hotbar and target windows. With no gap wide enough for the chat,
+    // the target has to make room first.
+    Mover {
+        id: WindowId::Target,
+        anchor: Anchor::LeftTop,
+        off: &[
+            Avoid::IfVisible(WindowId::Group),
+            Avoid::IfVisible(WindowId::Chat),
+        ],
+        obstacles: Obstacles::EveryWindow,
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    Mover {
+        id: WindowId::Chat,
+        anchor: Anchor::LeftTop,
+        off: &[
+            Avoid::IfVisible(WindowId::Actions),
+            Avoid::IfVisible(WindowId::Target),
+        ],
+        obstacles: Obstacles::EveryWindow,
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    Mover {
+        id: WindowId::ShortEffects,
+        anchor: Anchor::RightTop,
+        off: &[Avoid::Required(WindowId::Group), Avoid::OffScreen],
+        obstacles: Obstacles::DefaultNeighbours {
+            always: &[WindowId::Group, WindowId::Effects],
+            extra: &[WindowId::ActionsWindow],
+        },
+        gap: 0.0,
+        while_minimized: true,
+        remember_scale_origin: false,
+    },
+    Mover {
+        id: WindowId::ActionsWindow,
+        anchor: Anchor::LeftTop,
+        off: &[
+            Avoid::Launcher,
+            Avoid::IfVisible(WindowId::Player),
+            Avoid::IfVisible(WindowId::Group),
+            Avoid::IfVisible(WindowId::Actions),
+        ],
+        obstacles: Obstacles::EveryWindow,
+        // Independently rounded UI edges need one physical pixel.
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    // First-run positions can put the Effects column over other HUD
+    // windows. Keep the arranged right anchor alone.
+    Mover {
+        id: WindowId::Effects,
+        anchor: Anchor::LeftTop,
+        off: &[
+            Avoid::Launcher,
+            Avoid::IfVisible(WindowId::Group),
+            Avoid::IfVisible(WindowId::Chat),
+            Avoid::IfVisible(WindowId::Target),
+        ],
+        obstacles: Obstacles::EveryWindow,
+        gap: 1.0,
+        while_minimized: false,
+        remember_scale_origin: true,
+    },
+    // Some skins open the compass over the spell bar's first gem.
+    Mover {
+        id: WindowId::Compass,
+        anchor: Anchor::LeftTop,
+        off: &[Avoid::IfVisible(WindowId::Spells)],
         obstacles: Obstacles::EveryWindow,
         gap: 1.0,
         while_minimized: false,
         remember_scale_origin: false,
-    }))
+    },
+];
+
+fn movers(protect_packs: bool) -> impl Iterator<Item = Mover> {
+    MOVERS
+        .into_iter()
+        .chain((22..=29).filter(move |_| protect_packs).map(|slot| Mover {
+            id: WindowId::Bag(slot),
+            anchor: Anchor::LeftTop,
+            off: &[Avoid::PackSlots],
+            obstacles: Obstacles::EveryWindow,
+            gap: 1.0,
+            while_minimized: false,
+            remember_scale_origin: false,
+        }))
 }
 
 #[derive(PartialEq)]

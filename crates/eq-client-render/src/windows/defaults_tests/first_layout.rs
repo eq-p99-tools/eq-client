@@ -145,9 +145,12 @@ const SIZES: [(&str, [[i32; 2]; 9]); 3] = [
     ),
 ];
 
+/// A screen's size, and places on it.
+type OnScreen = ((u32, u32), [[i32; 2]; 5]);
+
 /// First-run places some installations give the first five of [`PLACED`] for
 /// one screen: the group window in the corner, over the player window.
-const CORNER: [((u32, u32), [[i32; 2]; 5]); 4] = [
+const CORNER: [OnScreen; 4] = [
     (
         (800, 600),
         [[676, 0], [674, 382], [672, 432], [549, 411], [0, 310]],
@@ -168,21 +171,23 @@ const CORNER: [((u32, u32), [[i32; 2]; 5]); 4] = [
 
 /// Every first-run section, with or without places for one screen.
 fn defaults(corner: bool) -> String {
-    let mut text = String::new();
-    for (index, (_, name, _)) in PLACED.into_iter().enumerate() {
-        let section = if name == "ChatWindow" {
+    let section = |(index, (_, name, _)): (usize, (&str, &str, [i32; 2]))| {
+        let name = if name == "ChatWindow" {
             "MainChat"
         } else {
             name
         };
-        text += &format!("[{section}]\nXPos2560x1600=0\n");
-        for ((width, height), places) in CORNER {
-            if corner && let Some([x, y]) = places.get(index) {
-                text += &format!("XPos{width}x{height}={x}\nYPos{width}x{height}={y}\n");
-            }
-        }
-    }
-    text
+        let places = CORNER.into_iter().filter(|_| corner);
+        let places = places.filter_map(|((width, height), places)| {
+            let [x, y] = places.get(index)?;
+            Some(format!(
+                "XPos{width}x{height}={x}\nYPos{width}x{height}={y}\n"
+            ))
+        });
+        // A place for a screen no test uses still makes a section.
+        format!("[{name}]\nXPos2560x1600=0\n{}", places.collect::<String>())
+    };
+    PLACED.into_iter().enumerate().map(section).collect()
 }
 
 #[test]
