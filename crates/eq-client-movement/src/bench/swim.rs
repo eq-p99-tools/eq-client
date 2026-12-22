@@ -191,10 +191,22 @@ fn a_routed_walk_steps_off_a_dock_and_hops_out_onto_the_one_across() {
             (0.0, dock),
             (40.0, dock),
         ]);
-        let goal = Vec3::new(30.0, dock, 0.0);
-        let start = Vec3::new(-130.0, dock, 0.0);
-        let path = swim_in(&ground, RimPool(100.0), start, goal);
-        let end = *path.last().unwrap();
-        assert!(end.distance(goal) < 1.5, "{end} for {goal}");
+        // From far back, from the brink and at angles: the water carries a
+        // swimmer along the far side, and they climb out where it has.
+        for (from, z, to) in [
+            (-130.0, 0.0, 0.0),
+            (-130.0, -10.0, 17.0),
+            (-104.0, -16.0, -16.0),
+            (-101.5, 0.0, 0.0),
+            (-101.5, 14.0, -3.0),
+        ] {
+            let start = Vec3::new(from, dock, z);
+            let goal = Vec3::new(30.0, dock, to);
+            let path = swim_in(&ground, RimPool(100.0), start, goal);
+            let end = *path.last().unwrap();
+            assert!(end.distance(goal) < 1.5, "{end} for {goal}");
+            let back: f32 = path.windows(2).map(|at| (at[0].x - at[1].x).max(0.0)).sum();
+            assert!(back < 10.0, "{back} back from {start} to {goal}");
+        }
     }
 }

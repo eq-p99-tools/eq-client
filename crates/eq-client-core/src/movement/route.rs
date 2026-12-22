@@ -6,8 +6,8 @@
 use super::lift::ABOARD;
 use super::navigator::{Ducked, low_height};
 use super::{
-    CollisionWorld, GridNavigator, Ledges, LiftEnd, Lifts, MAX_GROUNDED_STEP, Navigator, PadLink,
-    Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
+    CollisionWorld, GridNavigator, Ledges, LiftEnd, Lifts, Liquid, MAX_GROUNDED_STEP, Navigator,
+    PadLink, Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
@@ -404,8 +404,8 @@ pub struct Route {
     swims: Option<f32>,
     /// What the walker is ducked; see [`SearchRequest::ducks`].
     ducks: Option<Ducked>,
-    /// Whether the last waypoint reached ended a stretch of water.
-    swum: bool,
+    /// The last waypoint reached, where it ended a stretch of water.
+    swum: Option<Vec3>,
     /// The last finished search's expansions, and whether positions remained.
     searched: Option<(usize, bool)>,
     /// What planned the last finished search.
@@ -448,7 +448,7 @@ impl Route {
             ledges: Ledges::default(),
             swims: None,
             ducks: None,
-            swum: false,
+            swum: None,
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
@@ -797,7 +797,7 @@ impl Route {
         self.waypoints.clear();
         self.crossings.clear();
         self.reached = 0;
-        self.swum = false;
+        self.swum = None;
         self.unreachable = false;
         self.partial = false;
         self.best = None;
@@ -995,7 +995,7 @@ impl Route {
         const NEAR: f32 = 1.0;
         let to = match (self.waypoints.front(), self.crossings.front()) {
             (Some(to), Some(Some(Passage::Swim))) => *to,
-            (None, _) if self.swum => goal,
+            (None, _) if self.swum.is_some() => goal,
             _ => return None,
         };
         let steep = (to.y - feet.y) / flat(to - feet).max(NEAR);
@@ -1144,13 +1144,13 @@ impl Route {
             {
                 return RouteStep::Lift(*end);
             }
-            (Some(next), _) => *next,
+            (Some(next), _) => self.bank_ahead(world, feet, *next).unwrap_or(*next),
             // A target may move after the route ends, or the final sample
             // may overshoot. A new tail is still an edge to validate; it
             // cannot turn an empty path into permission to leave a platform.
             (None, _) if !self.partial => {
                 if !falling
-                    && !self.swum
+                    && self.swum.is_none()
                     && !walk(goal).is_some_and(|end| {
                         (end.y - goal.y).abs() <= self.goal_height.unwrap_or(MAX_GROUNDED_STEP)
                     })
@@ -1179,6 +1179,26 @@ impl Route {
                 .is_some_and(|at| (at.y - beside.y).abs() <= MAX_GROUNDED_STEP)
         };
         holds.then_some(beside)
+    }
+
+    /// Where a swimmer about to climb out at `bank` does so from where the
+    /// water carried them: as far along it, if it is level that far. One who
+    /// turned to the place meant would face along the bank and never hop.
+    fn bank_ahead(&self, world: &CollisionWorld, feet: Vec3, bank: Vec3) -> Option<Vec3> {
+        let from = self.swum?;
+        if self.crossings.front() != Some(&Some(Passage::Swim))
+            || world.in_swimmable_water(bank, self.height)
+            || world.support(feet).is_some()
+        {
+            return None;
+        }
+        let across = (bank - from).with_y(0.0).normalize_or_zero();
+        let drifted = (feet - from).with_y(0.0).reject_from(across);
+        let ahead = bank + drifted;
+        world
+            .ground(ahead, self.height, self.height)
+            .filter(|floor| (floor - bank.y).abs() <= MAX_GROUNDED_STEP)
+            .map(|floor| ahead.with_y(floor))
     }
 
     fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
@@ -1232,6 +1252,7 @@ impl Route {
                 // At its height too: the way on can lead through an opening.
                 flat_to_segment(waypoint, from, feet) <= FINAL_REACH
                     && (waypoint.y - feet.y).abs() <= FINAL_REACH
+                    || self.swum_by(world, feet, waypoint)
             } else if matches!(passage, Some(Passage::Ride(_))) {
                 // They have arrived wherever on it they stand.
                 (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
@@ -1249,9 +1270,24 @@ impl Route {
             }
             self.waypoints.pop_front();
             self.crossings.pop_front();
-            self.swum = passage == Some(Passage::Swim);
+            self.swum = (passage == Some(Passage::Swim)).then_some(waypoint);
             self.reached += 1;
         }
+    }
+
+    /// Whether a swimmer drifted by `waypoint` but is as near to the one after
+    /// it, with the straight way there open: they swim on from where they are.
+    /// Not where they were to come up for air, unless they have it.
+    fn swum_by(&self, world: &CollisionWorld, feet: Vec3, waypoint: Vec3) -> bool {
+        let (Some(&next), Some(Some(Passage::Swim))) =
+            (self.waypoints.get(1), self.crossings.get(1))
+        else {
+            return false;
+        };
+        let under = |at: Vec3| world.liquid_at(at + Vec3::Y * self.height) == Some(Liquid::Water);
+        feet.distance(next) <= waypoint.distance(next)
+            && (under(waypoint) || !under(feet))
+            && world.swims_straight(feet, next, self.height)
     }
 
     /// Whether the feet stand on the lift, where the next waypoint is the

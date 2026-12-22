@@ -117,10 +117,9 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.walk_failed(&mut *keys, &mut *mouse, "walk lost its goal or collision");
                 return false;
             };
-            // The route is planned and followed in its own view; what the
-            // body itself does on a leg is asked of the zone's.
-            let solid = world;
-            let world = &eq_client_movement::body_model::route_world(client, solid);
+            // The route is planned and followed in its own view. Its drops hurt
+            // nobody, and every step the body takes is checked as it is taken.
+            let world = &eq_client_movement::body_model::route_world(client, world);
             let range = match step {
                 Step::Walk(range, _)
                 | Step::WalkObject { range, .. }
@@ -265,23 +264,6 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let call = call.elapsed();
             let stroke = route.stroke(world, feet, goal);
             if let RouteStep::Toward(toward) = step {
-                if !falling
-                    && stroke.is_none()
-                    && !route.climbing()
-                    && script.following.is_none_or(|last| last.toward != toward)
-                    && let Err(reason) = drops::leg(
-                        &solid.clone().with_collision_height(height),
-                        online.world(),
-                        client,
-                        body,
-                        feet,
-                        toward,
-                        script.allow_drops,
-                    )
-                {
-                    script.walk_failed(&mut *keys, &mut *mouse, reason);
-                    return false;
-                }
                 let traced = script.following.and_then(|following| following.traced);
                 let mut following = Following {
                     toward,

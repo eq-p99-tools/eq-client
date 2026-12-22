@@ -617,6 +617,14 @@ impl MeshSearch {
             self.walked = self.unwalked();
             self.beyond = self.request.lifts.gone(world, None).map(Arc::new);
         }
+        // One who bobs out of the water, or falls to it, sets out afloat.
+        let start = self.request.start;
+        if self.request.swims.is_some()
+            && self.mesh.locate(start).is_none()
+            && let Some(afloat) = world.floats_at(start, height)
+        {
+            self.request.start = afloat;
+        }
         let beyond = self.beyond.clone();
         let world = beyond.as_deref().unwrap_or(world);
         // A lift's floor is no part of the mesh, so a goal there is one beside
