@@ -18,6 +18,7 @@
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
 pub(crate) mod control;
 mod input;
+use crate::outbox::Issuer;
 pub(crate) use eq_client_script::language;
 pub use eq_client_script::parse;
 pub use eq_client_script::{MAX_MINUTES, RunLength};
@@ -1413,7 +1414,6 @@ impl Keyboard<'_, '_> {
         }
         if let Some(authored) = &mut self.authored {
             authored.buttons.insert(button);
-            authored.left_button |= button == MouseButton::Left;
             authored
                 .pointer_targets
                 .extend(target.map(|target| (button, target)));
@@ -1505,7 +1505,7 @@ pub(super) fn guard_scope(
         reason
     };
     // Nothing of the run's is left to send for.
-    outbox.issue_for(None);
+    outbox.issue_for(Issuer::Player);
     let pointer_presses = script
         .clicked
         .zip(script.pressed)
@@ -1715,7 +1715,7 @@ fn run<'w, 's>(
     if let Some(authored) = &mut keys.authored {
         **authored = AuthoredInput::default();
     }
-    observed.1.issue_for(None);
+    observed.1.issue_for(Issuer::Player);
     let Some(mut script) = script else {
         return;
     };
@@ -1935,7 +1935,9 @@ fn run<'w, 's>(
     script.owns_input = !native_busy || script.walking();
     if script.background_owns_input() {
         // The player gives no input this frame, so what it sends is the run's.
-        observed.1.issue_for(script.chat_admission());
+        observed
+            .1
+            .issue_for(Issuer::Script(script.chat_admission()));
     }
     if script.owns_input {
         restore(&mut keys.state, script.held.iter().chain(&script.latched));

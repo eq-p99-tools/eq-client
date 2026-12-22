@@ -57,6 +57,24 @@ pub use eq_client_core::outbox::UNAVAILABLE;
 /// in the client's own words.
 pub const MISSING: &str = "Not in this client yet";
 
+/// Whose input a send comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Issuer {
+    /// The player's own.
+    Player,
+    /// A script's, with the admission its run belongs to, where it has one.
+    Script(Option<u64>),
+}
+
+impl Issuer {
+    const fn admission(self) -> Option<u64> {
+        match self {
+            Self::Player => None,
+            Self::Script(admission) => admission,
+        }
+    }
+}
+
 /// The session's command queue, and the refusals not yet shown.
 ///
 /// Its state sits behind locks and atomics, so that one outbox can be shared
@@ -74,10 +92,10 @@ pub struct Outbox {
     refused: Arc<Mutex<Vec<Refusal>>>,
     book: Arc<Mutex<BookQueue>>,
     cursor_drop: Arc<Mutex<cursor_drop::Pending>>,
-    /// The admission a script run belongs to, on a facade its step sends
-    /// through, and on the shared outbox in a frame whose input is the
-    /// script's ([`Outbox::issue_for`]). The player's own sends have none.
-    chat_admission: Option<u64>,
+    /// Who sends: a script on a facade its step sends through, and on the
+    /// shared outbox in a frame whose input is the script's
+    /// ([`Outbox::issue_for`]).
+    issuer: Issuer,
     /// An explicit deferred action keeps its original admission and time.
     origin: Option<Stamp>,
     /// The language the active chat window speaks, by the servers' number
@@ -251,7 +269,7 @@ impl Outbox {
             refused: Arc::new(Mutex::new(Vec::new())),
             book: Arc::default(),
             cursor_drop: Arc::default(),
-            chat_admission: None,
+            issuer: Issuer::Player,
             origin: None,
             language: Arc::default(),
             sent_chat: Arc::default(),
@@ -265,14 +283,14 @@ impl Outbox {
     /// One synchronous script dispatch, sharing ordinary queue/book feedback
     /// while binding any legacy chat it emits to its originating admission.
     #[must_use]
-    pub fn for_script(&self, chat_admission: Option<u64>) -> Self {
+    pub fn for_script(&self, admission: Option<u64>) -> Self {
         Self {
             queue: self.queue.clone(),
             spell_ready: self.spell_ready.clone(),
             refused: self.refused.clone(),
             book: self.book.clone(),
             cursor_drop: self.cursor_drop.clone(),
-            chat_admission,
+            issuer: admission.map_or(Issuer::Player, |id| Issuer::Script(Some(id))),
             origin: self.origin,
             language: self.language.clone(),
             sent_chat: Arc::default(),
@@ -284,16 +302,22 @@ impl Outbox {
     }
 
     /// Says whose input this frame's clicks and keys are, before any system
-    /// reads them: a script's, with the admission its run belongs to, or the
-    /// player's. No system that sends asks again.
-    pub const fn issue_for(&mut self, admission: Option<u64>) {
-        self.chat_admission = admission;
+    /// reads them. No system asks again.
+    pub const fn issue_for(&mut self, issuer: Issuer) {
+        self.issuer = issuer;
+    }
+
+    /// Whether this frame's clicks and keys are a script's.
+    #[must_use]
+    pub const fn scripted(&self) -> bool {
+        matches!(self.issuer, Issuer::Script(_))
     }
 
     /// Whether the admission this outbox is bound to, if any, is still the
     /// world's.
     pub fn current(&self, world: &ClientWorld) -> bool {
-        self.chat_admission
+        self.issuer
+            .admission()
             .is_none_or(|admission| world.session_id() == Some(admission))
     }
 
@@ -305,7 +329,7 @@ impl Outbox {
     /// The world a script started now would be for, in this facade's admission.
     pub fn script_world(&self, world: &ClientWorld) -> Option<eq_client_script::ExpectedWorld> {
         Some(eq_client_script::ExpectedWorld {
-            admission_id: self.chat_admission?,
+            admission_id: self.issuer.admission()?,
             zone: world.zone().to_owned(),
         })
     }
@@ -540,9 +564,9 @@ impl Outbox {
         // A typed line goes out in the active window's tongue, bound to the
         // admission it was typed in (a script's, or the one current).
         let tongue = self.tongue(world);
-        let command = match (command, self.chat_admission.or(world.session_id())) {
+        let command = match (command, self.issuer.admission().or(world.session_id())) {
             (ClientCommand::SendChat(message), Some(session_id))
-                if self.chat_admission.is_some() || tongue != Tongue::COMMON =>
+                if self.issuer.admission().is_some() || tongue != Tongue::COMMON =>
             {
                 ClientCommand::Chat(
                     Stamp::now(session_id).on(ChatCommand::InAdmission { message, tongue }),

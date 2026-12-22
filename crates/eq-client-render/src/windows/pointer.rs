@@ -26,11 +26,20 @@ pub(crate) struct Point {
 }
 
 impl Point {
-    /// Whether a press by `presser` may dismiss what this point opened: the
-    /// player's always does, a script's only what a script opened.
+    /// Whether a press by `presser` may dismiss what this point opened (see
+    /// [`yields`]).
     pub(crate) fn yields_to(self, presser: Option<Self>) -> bool {
-        self.scripted || !presser.is_some_and(|presser| presser.scripted)
+        yields(
+            self.scripted,
+            presser.is_some_and(|presser| presser.scripted),
+        )
     }
+}
+
+/// Whether input by a script or the player may dismiss what one of them
+/// opened: the player's always does, a script's only what a script opened.
+pub(crate) const fn yields(opened_by_script: bool, script: bool) -> bool {
+    opened_by_script || !script
 }
 
 /// The one answer to where the pointer is. A script's pointer and the

@@ -931,8 +931,8 @@ fn a_scripted_escape_closes_the_chat_line_as_a_real_one_does() {
 }
 
 #[test]
-fn mixed_enter_events_attribute_submission_to_the_actual_submitting_key() {
-    for scripted_first in [false, true] {
+fn a_scripts_enter_never_submits_a_social_command_and_the_players_does() {
+    for scripted in [false, true] {
         let mut app = scripted_keyboard();
         let command = [
             KeyCode::Slash,
@@ -964,47 +964,24 @@ fn mixed_enter_events_attribute_submission_to_the_actual_submitting_key() {
             "/social cancel"
         );
         assert!(!app.world().resource::<crate::keys::Typing>().composing);
-        app.init_resource::<AuthoredInput>().add_systems(
-            Update,
-            (move |mut keyboard: Keyboard, mut ran: Local<bool>| {
-                if std::mem::replace(&mut *ran, true) {
-                    return;
-                }
-                for scripted in [scripted_first, !scripted_first] {
-                    if scripted {
-                        keyboard.press(KeyCode::Enter);
-                        keyboard.release(KeyCode::Enter);
-                    } else {
-                        for state in [
-                            bevy::input::ButtonState::Pressed,
-                            bevy::input::ButtonState::Released,
-                        ] {
-                            keyboard.typed.write(bevy::input::keyboard::KeyboardInput {
-                                key_code: KeyCode::Enter,
-                                logical_key: bevy::input::keyboard::Key::Enter,
-                                state,
-                                text: None,
-                                repeat: false,
-                                window: Entity::PLACEHOLDER,
-                            });
-                        }
-                    }
-                }
-            })
-            .before(crate::chat::input),
-        );
-        app.update();
+        app.world_mut()
+            .resource_mut::<crate::outbox::Outbox>()
+            .issue_for(if scripted {
+                Issuer::Script(Some(1))
+            } else {
+                Issuer::Player
+            });
+        // Enter opens the line again, and Enter submits it.
+        for _ in 0..2 {
+            run_keys(&mut app, &[(KeyCode::Enter, true), (KeyCode::Enter, false)]);
+        }
         let chat = app.world().resource::<crate::chat::ChatState>();
-        let native_cancel = chat
+        let cancelled = chat
             .socials
             .request
             .as_ref()
             .is_some_and(|queued| matches!(queued.request, crate::socials::Request::Cancel));
-        assert_eq!(native_cancel, scripted_first);
-        assert_eq!(
-            app.world().resource::<crate::keys::Typing>().composing,
-            !scripted_first
-        );
+        assert_eq!(cancelled, !scripted);
     }
 }
 
