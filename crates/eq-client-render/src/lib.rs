@@ -913,9 +913,11 @@ fn spawn_static_zone(
     let lit_terrain: Vec<_> = zone
         .primitives
         .iter()
-        .filter(|primitive| gpu_assets::drawn(primitive))
-        .map(|primitive| {
+        .enumerate()
+        .filter(|(_, primitive)| gpu_assets::drawn(primitive))
+        .map(|(index, primitive)| {
             let count = primitive.positions.len();
+            let material = zone.terrain_materials.get(index);
             let light = if primitive.light.len() == count {
                 primitive.light.clone()
             } else {
@@ -926,7 +928,7 @@ fn spawn_static_zone(
                 primitive.positions.clone(),
                 primitive.normals.clone(),
                 primitive.material_mode,
-                eqg && primitive.light.is_empty(),
+                eqg && material.is_some_and(|material| material.glows),
             )
         })
         .collect();

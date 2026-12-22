@@ -1157,6 +1157,7 @@ pub(crate) mod tests {
                     skip_frames: false,
                 }),
                 blend: None,
+                glows: false,
             }],
             textures: [red, red + 1]
                 .into_iter()

@@ -95,8 +95,8 @@ undone here: the ground of the original's Lavastorm is no brighter in pictures o
 which fits the 0x808080 the loader gives every vertex beside its baked colour
 (0x10052720) (inferred). That this effect serves the material is inferred from its
 parameters, which match no other's (`blended_ground.rs`, `rich_light.wgsl`). Where
-the ground has baked light, it is split by the squares of a grid 256 units a side,
-so that each piece takes the lights near it.
+the ground has baked light, all of it but the lava is split by the squares of a grid 256
+units a side, so that each piece takes the lights near it.
 
 A surface whose picture is not in the archive is drawn a plain grey and named
 once in the log. The original looks only in the archive too, and draws the

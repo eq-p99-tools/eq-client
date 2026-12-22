@@ -118,8 +118,7 @@ pub struct ZonePrimitive {
     pub material_mode: MaterialMode,
     /// The light baked into each vertex, as RGBA bytes: the RGB is light the
     /// vertex has of its own and the alpha how much of the zone ambient it
-    /// takes. One per position, or empty when the mesh has none, as an EQG's
-    /// lava, which glows. See
+    /// takes. One per position, or empty when the mesh has none. See
     /// `docs/zone-lighting.md`.
     pub light: Vec<[u8; 4]>,
 }
@@ -278,6 +277,8 @@ pub struct TerrainMaterial {
     pub animation: Option<TextureAnimation>,
     /// What an EQG's ground blends with the draw's own texture.
     pub blend: Option<GroundBlend>,
+    /// Whether it is an EQG's lava, which shows its glow whatever the light.
+    pub glows: bool,
 }
 
 /// Ground drawn from two pictures and shaded by a third, as the original
@@ -646,6 +647,7 @@ fn authored_material(
         double_sided: true,
         animation: None,
         blend: None,
+        glows: false,
     };
     let Some(material) = material_definition(doc, name, reference) else {
         return Ok(result);

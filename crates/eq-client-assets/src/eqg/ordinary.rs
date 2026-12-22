@@ -117,7 +117,7 @@ pub(super) fn read(
         // EQGT is a raw world root, not an unplaced or missing actor.
     }
     read.asset.textures = read.textures;
-    read.asset.read_sky(directory);
+    read.asset.finish_light(directory);
     Ok(read.asset)
 }
 

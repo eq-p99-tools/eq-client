@@ -292,6 +292,7 @@ fn textured_zone(split: bool) -> ZoneAsset {
                 skip_frames: false,
             }),
             blend: None,
+            glows: false,
         });
     if split {
         let mut separate = zone.textures.clone();

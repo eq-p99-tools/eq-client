@@ -162,3 +162,60 @@ fn the_blended_ground_is_split_by_squares_once_it_has_light() {
     assert_eq!(pieces[1].positions, face(300.0));
     assert_eq!(pieces[1].indices, [0, 1, 2]);
 }
+
+/// Four faces a thousand units apart, alternately of a wall and of lava.
+fn caves() -> Vec<u8> {
+    let (table, at) = strings(&["Wall", "Opaque_MaxCB1.fx", "Lava", "Opaque_MaxLava.fx"]);
+    let mut bytes = b"EQGT".to_vec();
+    words(
+        &mut bytes,
+        &[1, u32::try_from(table.len()).unwrap(), 2, 12, 4],
+    );
+    bytes.extend(&table);
+    words(&mut bytes, &[0, at[0], at[1], 0, 1, at[2], at[3], 0]);
+    for far in [0.0, 1000.0, 2000.0, 3000.0] {
+        for [x, y] in [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]] {
+            floats(&mut bytes, &[far + x, y, 5.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        }
+    }
+    for face in 0..4 {
+        words(
+            &mut bytes,
+            &[face * 3, face * 3 + 1, face * 3 + 2, face % 2, 0],
+        );
+    }
+    bytes
+}
+
+#[test]
+fn walls_across_the_zone_are_split_and_lava_stays_whole_without_light() {
+    let zon = descriptor_with_placements(1, &["caves.ter", "more.ter"], &[]);
+    let (caves, more) = (caves(), mesh(*b"EQGT"));
+    let (light, short) = (listed(&colours::<12>(1)), listed(&colours::<3>(1)));
+    let dir = install(&[
+        ("example.zon", &zon),
+        ("caves.ter", &caves),
+        ("caves.lit", &light),
+        ("more.ter", &more),
+        ("more.lit", &short),
+        ("wall.dds", &texture()),
+    ]);
+    let zone = load_eqg_zone(dir.path(), "example").unwrap();
+    let glows: Vec<_> = zone
+        .terrain_materials
+        .iter()
+        .map(|material| material.glows)
+        .collect();
+    assert_eq!(glows, [false, false, true, false, false]);
+    assert_eq!(red(&zone.primitives[0].light), [1, 2, 3]);
+    assert_eq!(red(&zone.primitives[1].light), [7, 8, 9]);
+    assert_eq!(zone.primitives[2].positions.len(), 6);
+    assert_eq!(zone.primitives[2].light, [] as [[u8; 4]; 0]);
+    // A ground mesh whose list doesn't fit is dark, not lava.
+    for part in &zone.primitives[3..] {
+        assert_eq!(
+            part.light,
+            vec![[0x1f, 0x1f, 0x1f, 0]; part.positions.len()]
+        );
+    }
+}

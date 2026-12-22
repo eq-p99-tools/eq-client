@@ -204,7 +204,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
         });
     }
     asset.textures = textures;
-    asset.read_sky(eq_directory);
+    asset.finish_light(eq_directory);
     Ok(asset)
 }
 
@@ -579,24 +579,27 @@ impl Staged {
         })
     }
 
-    /// Splits the blended ground by the squares of a grid. Its one mesh spans
-    /// the zone, while a draw takes the few lights nearest to it: the original
-    /// draws it by region.
+    /// Splits the ground by the squares of a grid, all but its lava, which
+    /// takes no light. A material's faces span the zone, while a draw takes
+    /// the few lights nearest to it: the original draws them by region.
     fn split(&mut self) {
-        let primitives = std::mem::take(&mut self.primitives);
+        let whole = std::mem::take(&mut self.primitives);
         let blends = std::mem::take(&mut self.blends);
-        for (primitive, blend) in primitives.into_iter().zip(blends) {
-            let Some(blend) = blend else {
+        let glows = std::mem::take(&mut self.glows);
+        for ((primitive, blend), glows) in whole.into_iter().zip(blends).zip(glows) {
+            if glows {
                 self.primitives.push(primitive);
-                self.blends.push(None);
+                self.blends.push(blend);
+                self.glows.push(true);
                 continue;
-            };
+            }
             for corners in squares(&primitive) {
                 self.primitives.push(primitive.only(&corners));
-                self.blends.push(Some(GroundBlend {
+                self.blends.push(blend.as_ref().map(|blend| GroundBlend {
                     shares: picked(&blend.shares, &corners),
-                    ..blend
+                    ..*blend
                 }));
+                self.glows.push(false);
             }
         }
     }
@@ -612,6 +615,9 @@ impl Staged {
         }
     }
 }
+
+/// The baked colour of ground without a list.
+const UNLISTED: [u8; 4] = [0x1f, 0x1f, 0x1f, 0];
 
 /// The side of a square the ground is split by, in world units: what a
 /// terrain mesh of a classic zone is merged by, and so a draw's usual size.
@@ -672,20 +678,30 @@ impl ZoneAsset {
             ground.split();
             self.surface_light = crate::SurfaceLight::Eqg;
         }
+        let materials = ground.blends.into_iter().zip(ground.glows);
         self.terrain_materials
-            .extend(ground.blends.into_iter().map(|blend| TerrainMaterial {
+            .extend(materials.map(|(blend, glows)| TerrainMaterial {
                 double_sided: false,
                 animation: None,
                 blend,
+                glows,
             }));
         self.primitives.extend(ground.primitives);
         self.collision.extend(ground.collision);
     }
 
-    /// Reads the colours of the zone's sky, where its light needs them.
-    fn read_sky(&mut self, eq_directory: &Path) {
-        if self.surface_light == crate::SurfaceLight::Eqg {
-            self.sky_light = crate::lighting::sky_light(eq_directory, &self.short_name);
+    /// Completes the light of a zone whose ground has it baked in, once all of
+    /// it is read: its sky's colours, and the original's dark grey for a
+    /// ground mesh without a list of its own (`EQGraphicsDX9.dll` 0x10021260).
+    fn finish_light(&mut self, eq_directory: &Path) {
+        if self.surface_light != crate::SurfaceLight::Eqg {
+            return;
+        }
+        self.sky_light = crate::lighting::sky_light(eq_directory, &self.short_name);
+        for (primitive, material) in self.primitives.iter_mut().zip(&self.terrain_materials) {
+            if primitive.light.is_empty() && !material.glows {
+                primitive.light = vec![UNLISTED; primitive.positions.len()];
+            }
         }
     }
 
