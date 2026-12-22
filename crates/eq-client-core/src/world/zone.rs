@@ -135,7 +135,7 @@ pub(super) struct Zone {
     pub(super) native_practice_skills: std::collections::BTreeSet<u32>,
     /// The world container the player asked to open, until the server
     /// answers.
-    pub(super) asked_container: Option<u32>,
+    pub(super) asked_container: Option<super::waits::AskedContainer>,
     /// Generic object requests and their alternate container grant.
     pub(super) object_clicks: ObjectClicks,
     /// The world container open for the player, such as a forge.
@@ -838,7 +838,7 @@ impl super::ClientWorld {
             .session_id
             .zip(self.player.as_ref())
             .zip(self.zone.objects.entries().get(&id))
-            .filter(|_| self.zone.asked_container.is_none() && self.zone.container.is_none())
+            .filter(|_| self.pending_container_open().is_none() && self.zone.container.is_none())
             .map(|((admission, player), object)| ObjectClick {
                 admission,
                 actor: player.spawn_id,
@@ -859,7 +859,7 @@ impl super::ClientWorld {
             return false;
         };
         let accepted = !self.zone.object_clicks.exhausted
-            && self.zone.asked_container.is_none()
+            && self.pending_container_open().is_none()
             && self.zone.container.is_none()
             && matches!(view.object_type, 15 | 17 | 19 | 21 | 22)
             && self.session_id == Some(click.admission)
@@ -967,9 +967,7 @@ impl super::ClientWorld {
             {
                 grant.closing = true;
             }
-            if self.zone.asked_container == Some(*drop_id) {
-                self.zone.asked_container = None;
-            }
+            self.container_refused(*drop_id);
             if self
                 .zone
                 .container
@@ -989,7 +987,7 @@ impl super::ClientWorld {
         }
         if let crate::ground::ObjectUpdate::Container(view) = update
             && own.is_some_and(|own| u32::from(own) == view.player_id)
-            && (self.zone.asked_container == Some(view.drop_id) || self.solicited_object_view(view))
+            && (self.asked_container(view.drop_id) || self.solicited_object_view(view))
         {
             self.zone.asked_container = None;
             if view.open {
@@ -1013,9 +1011,7 @@ impl super::ClientWorld {
                 if let Some(click) = self.zone.object_clicks.pending.get_mut(&drop_id) {
                     *click = None;
                 }
-                if self.zone.asked_container == Some(drop_id) {
-                    self.zone.asked_container = None;
-                }
+                self.container_refused(drop_id);
                 changes.notices.push(Notice::GroundRefused(error.clone()));
             }
             _ => changes.ignore(self.unlinked().unwrap_or(Ignored::ByDesign)),

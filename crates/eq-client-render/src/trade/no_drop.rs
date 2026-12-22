@@ -6,7 +6,7 @@
 use super::{PendingLoot, TradeState, no_drop as is_no_drop};
 use crate::{
     chat::{ChatState, system_line},
-    confirm::{Asked, Question},
+    confirm::{Answer, Asked, Question},
     hud::messages::Messages,
     online::OnlineState,
     options::OptionsState,
@@ -17,19 +17,16 @@ use eq_client_core::loot::LootCommand;
 use eq_client_core::{
     ClientCommand, inventory::InventoryItem, no_drop::LootNoDrop, world::ClientWorld,
 };
-use std::time::{Duration, Instant};
 
 /// The question's string.
 pub(crate) const QUESTION: u32 = 0x818;
-/// How long the question waits for an answer.
-const WAIT: Duration = Duration::from_secs(20);
 
 /// A NO DROP loot asked about, or waiting to be.
 #[derive(Default)]
 pub(super) struct Confirm {
     /// The question retains the destination chosen by the original click.
     wanted: Option<Question>,
-    asking: Option<(Question, Instant)>,
+    asking: Option<Question>,
 }
 
 impl Confirm {
@@ -138,29 +135,25 @@ pub(crate) fn confirm(
     real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
-    if let Some((question, since)) = trade.no_drop.asking {
-        let answer = asked.answer(question);
+    if let Some(question) = trade.no_drop.asking {
         let still = asked_item(world, question).is_some() && trade.loot.is_some();
-        if answer == Some(true) && still {
+        if !still {
+            asked.withdraw(question);
             trade.no_drop.asking = None;
-            take(&mut trade, world, &outbox, question, &mut chat);
-        } else if answer.is_some() {
+        } else if let Some(answer) = asked.answer(question) {
             trade.no_drop.asking = None;
-        } else if !still
-            || real.now().saturating_duration_since(since) >= WAIT
-            || asked.question() != Some(question)
-        {
-            if asked.question() == Some(question) {
-                asked.withdraw();
+            if answer == Answer::Yes {
+                take(&mut trade, world, &outbox, question, &mut chat);
             }
-            trade.no_drop.asking = None;
         }
     }
     if let Some(question) = trade.no_drop.wanted.take()
         && trade.no_drop.asking.is_none()
-        && asked.ask(question)
     {
-        trade.no_drop.asking = Some((question, real.now()));
+        match asked.ask(question, world, real.now()) {
+            Ok(()) => trade.no_drop.asking = Some(question),
+            Err(busy) => chat.refuse(crate::chat::Said::own(busy.to_string())),
+        }
     }
 }
 
