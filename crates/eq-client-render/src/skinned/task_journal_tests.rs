@@ -321,21 +321,19 @@ fn a_second_finished_quest_chosen_at_once_waits_its_turn_and_a_silent_one_is_giv
 }
 
 #[test]
-fn a_closed_journal_is_drawn_again_only_once_it_opens() {
+fn a_closed_journal_has_no_lists_to_fill() {
     let (mut app, _received) = journal();
-    let count = |app: &mut App| rows(app, 1)[0].1[1].clone();
-    assert_eq!(count(&mut app), "1/3");
+    let lists = |app: &mut App| {
+        let world = app.world_mut();
+        world.query::<&Rows>().iter(world).count() + world.query::<&Details>().iter(world).count()
+    };
+    assert_eq!(lists(&mut app), 5);
     app.world_mut()
         .resource_mut::<Shown>()
         .close(WindowId::TaskJournal);
-    hear(&mut app, step(3, TASK, 0, objective(2)));
-    assert_eq!(count(&mut app), "1/3");
-    app.world_mut()
-        .resource_mut::<Shown>()
-        .open(WindowId::TaskJournal);
     app.update();
     app.update();
-    assert_eq!(count(&mut app), "2/3");
+    assert_eq!(lists(&mut app), 0);
 }
 
 #[test]

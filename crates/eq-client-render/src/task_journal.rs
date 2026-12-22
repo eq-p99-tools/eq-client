@@ -626,12 +626,8 @@ fn scripted(
 
 const ROW_HEIGHT: f32 = 16.0;
 
-/// Whether the window shows, so that a closed one costs nothing.
-fn showing(shown: Res<Shown>) -> bool {
-    shown.is_open(WINDOW)
-}
-
-/// Draws each list again when what it shows changes.
+/// Draws each list again when what it shows changes. A closed window has no
+/// lists, so it costs nothing.
 fn fill(
     mut commands: Commands,
     online: Res<OnlineState>,
@@ -802,7 +798,7 @@ impl Plugin for TaskJournalPlugin {
             (
                 (buttons, answer).chain().in_set(Slot::Buttons),
                 follow.in_set(Slot::Opening),
-                (fill, details).in_set(Slot::Fill).run_if(showing),
+                (fill, details).in_set(Slot::Fill),
             ),
         );
     }

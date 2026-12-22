@@ -97,7 +97,7 @@ fn an_entry_keeps_its_steps_until_another_takes_its_slot() {
     // The next admission starts empty and takes only its own news.
     game(&mut world, entered(2));
     assert_eq!(held(&world), []);
-    assert!(game(&mut world, answer(1, describe(4, SLOT, 7))).ignored);
+    assert!(game(&mut world, answer(1, describe(4, SLOT, 7))).ignored());
     assert_eq!(held(&world), []);
 }
 
