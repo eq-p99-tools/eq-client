@@ -1252,7 +1252,7 @@ mod apart {
                 let group = frame(&mut world, WindowId::Group, scaled(original), scale);
                 let initial = scaled(Rect::new(549., 411., 673., 598.));
                 let actions = frame(&mut world, WindowId::ActionsWindow, initial, scale);
-                let launcher = scaled(Rect::new(746., 546., 788., 588.));
+                let launcher = scaled(Rect::new(0., 0., 16., 16.));
                 world.spawn((Launcher, Node::default(), measured(launcher, scale)));
                 let before = edges(&world, actions);
                 world.run_system_once(constrain).unwrap();
@@ -1380,16 +1380,14 @@ mod apart {
             }
             let settled =
                 [group, effects, short, actions].map(|entity| projected(&world, entity, viewport));
-            assert_eq!(settled[0], group_rect);
             for (index, rect) in settled.iter().enumerate() {
                 assert!(on_screen(*rect, viewport));
-                if index != 0 {
-                    assert!(!overlaps(*rect, launcher));
-                }
+                assert!(!overlaps(*rect, launcher));
                 for other in &settled[index + 1..] {
                     assert!(!overlaps(*rect, *other), "{settled:?}");
                 }
             }
+            assert_eq!(settled[0].size(), group_rect.size());
             assert_eq!(settled[1].size(), effects_rect.size());
             assert_eq!(settled[2].size(), short_rect.size());
             let before = [group, effects, short, actions].map(|entity| edges(&world, entity));

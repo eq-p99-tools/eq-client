@@ -412,12 +412,21 @@ fn installed_effects_neighbours(directory: &std::path::Path, skin: &str, screen:
     let size = scene.rect(effects).size();
     let fixed = fitted_pair(&mut scene, skin, [chat, target]);
     let compass_fixed = scene.rect(compass);
+    let group = scene.rect(scene.neighbors[0]);
     scene.enable();
     effects_clear(&scene, size);
     let settled = scene.rect(effects);
     let neighbours = [chat, target].map(|entity| scene.rect(entity));
-    // The two move only to clear each other.
-    if !overlaps(fixed[0], fixed[1]) {
+    // The two move only to clear each other and the group window, which moves
+    // off the launcher.
+    if ![
+        (fixed[0], fixed[1]),
+        (fixed[1], group),
+        (group, scene.rect(scene.launcher)),
+    ]
+    .into_iter()
+    .any(|(a, b)| overlaps(a, b))
+    {
         assert_eq!(
             neighbours, fixed,
             "{skin} {screen:?} neighbours changed during arrangement"

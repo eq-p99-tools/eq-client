@@ -84,6 +84,17 @@ enum Obstacles {
 // Priority order. Only one move can use the current measured rectangles.
 fn movers(protect_packs: bool) -> impl Iterator<Item = Mover> {
     [
+        // The official first-run places can put the group window over the
+        // player window, or in the corner under the EQ button.
+        Mover {
+            id: WindowId::Group,
+            anchor: Anchor::LeftTop,
+            off: &[Avoid::Launcher, Avoid::IfVisible(WindowId::Player)],
+            obstacles: Obstacles::EveryWindow,
+            gap: 1.0,
+            while_minimized: false,
+            remember_scale_origin: true,
+        },
         // On a small screen the official first-run places put the spell bar
         // over the hotbar.
         Mover {
@@ -101,7 +112,10 @@ fn movers(protect_packs: bool) -> impl Iterator<Item = Mover> {
         Mover {
             id: WindowId::Target,
             anchor: Anchor::LeftTop,
-            off: &[Avoid::IfVisible(WindowId::Chat)],
+            off: &[
+                Avoid::IfVisible(WindowId::Group),
+                Avoid::IfVisible(WindowId::Chat),
+            ],
             obstacles: Obstacles::EveryWindow,
             gap: 1.0,
             while_minimized: false,
@@ -138,6 +152,7 @@ fn movers(protect_packs: bool) -> impl Iterator<Item = Mover> {
                 Avoid::Launcher,
                 Avoid::IfVisible(WindowId::Player),
                 Avoid::IfVisible(WindowId::Group),
+                Avoid::IfVisible(WindowId::Actions),
             ],
             obstacles: Obstacles::EveryWindow,
             // Independently rounded UI edges need one physical pixel.
@@ -344,7 +359,7 @@ fn search(turns: &[Turn], at: &[Rect], measured: &Measured) -> Option<Rect> {
     for place in free_places(measured.viewport, at[own], &blocked, &touching) {
         let mut trial = at.to_vec();
         trial[own] = place;
-        let Some(clear) = left_clear(mover, own, later, &mut trial, measured) else {
+        let Some(clear) = left_clear(mover, own, later, &trial, measured) else {
             continue;
         };
         if clear == later.len() {
@@ -358,32 +373,49 @@ fn search(turns: &[Turn], at: &[Rect], measured: &Measured) -> Option<Rect> {
 }
 
 /// How many of the later windows find a clear place around the mover's;
-/// `None` where one would be left under it.
+/// `None` where one would be left under it. Each takes the nearest place where
+/// only later ones lie. Where that leaves some without room, it is counted
+/// again with each first looking for a place clear of the later ones too.
 fn left_clear(
     mover: &Mover,
     own: usize,
     later: &[Turn],
-    trial: &mut [Rect],
+    at: &[Rect],
     measured: &Measured,
 ) -> Option<usize> {
-    let mut clear = 0;
-    for (turn, &(other, index)) in later.iter().enumerate() {
-        if other.needed(index, trial, measured) == Some(true) {
-            let blocked = other.obstacles(index, trial, measured, &later[turn + 1..]);
-            if let Some(corner) = free_position(measured.viewport, trial[index], &blocked) {
-                trial[index] = Rect::from_corners(corner, corner + trial[index].size());
+    let count = |spare_later: bool| {
+        let mut at = at.to_vec();
+        let mut clear = 0;
+        for (turn, &(other, index)) in later.iter().enumerate() {
+            if other.needed(index, &at, measured) == Some(true) {
+                let free = |giving_way: &[Turn]| {
+                    let blocked = other.obstacles(index, &at, measured, giving_way);
+                    free_position(measured.viewport, at[index], &blocked)
+                };
+                let corner = spare_later
+                    .then(|| free(&[]))
+                    .flatten()
+                    .or_else(|| free(&later[turn + 1..]));
+                if let Some(corner) = corner {
+                    at[index] = Rect::from_corners(corner, corner + at[index].size());
+                    clear += 1;
+                }
+            } else {
                 clear += 1;
             }
-        } else {
-            clear += 1;
+            if mover.obstacles.includes(&measured.seen[index])
+                && overlaps(at[own], mover.padded(at[index]))
+            {
+                return None;
+            }
         }
-        if mover.obstacles.includes(&measured.seen[index])
-            && overlaps(trial[own], mover.padded(trial[index]))
-        {
-            return None;
-        }
+        Some(clear)
+    };
+    let clear = count(false);
+    if clear == Some(later.len()) {
+        return clear;
     }
-    Some(clear)
+    clear.max(count(true))
 }
 
 /// Whether this turn's window needs a place: it has to leave where it lies, or
@@ -406,7 +438,7 @@ fn in_the_way(turns: &[Turn], turn: usize, at: &[Rect], measured: &Measured) -> 
         index != own
             && mover.obstacles.includes(&measured.seen[index])
             && overlaps(at[own], mover.padded(at[index]))
-    }) || left_clear(mover, own, later, &mut at.to_vec(), measured) != Some(later.len())
+    }) || left_clear(mover, own, later, at, measured) != Some(later.len())
 }
 
 /// The place this turn's window had when its triggers last lay as they do now,

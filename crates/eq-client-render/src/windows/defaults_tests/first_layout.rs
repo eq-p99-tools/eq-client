@@ -14,7 +14,7 @@ const OPEN: [WindowId; 9] = [
 ];
 
 /// The windows of a first login that still cover another, once settled.
-fn covered(directory: &std::path::Path, skin: &str, screen: UVec2) -> Vec<String> {
+fn covered_at(directory: &std::path::Path, skin: &str, screen: UVec2) -> Vec<String> {
     let mut scene = Scene::new(directory, skin, screen, 100, 1.0);
     // Neither short effects nor the client's own Status panel show yet.
     let [group, effects, songs, status] = scene.neighbors;
@@ -64,63 +64,144 @@ fn covered(directory: &std::path::Path, skin: &str, screen: UVec2) -> Vec<String
     covered
 }
 
-/// The installed skins at common screen sizes.
-pub(super) fn check(directory: &std::path::Path) {
-    let mut found = Vec::new();
-    for skin in ["default", "velious"] {
-        for (width, height) in [
-            (800, 600),
-            (1024, 768),
-            (1280, 720),
-            (1280, 960),
-            (1600, 900),
-            (1920, 1080),
-        ] {
-            found.extend(covered(directory, skin, UVec2::new(width, height)));
-        }
-    }
-    assert!(found.is_empty(), "{}", found.join("\n"));
+/// The same at common screen sizes.
+fn covered(directory: &std::path::Path, skin: &str) -> Vec<String> {
+    [
+        (800, 600),
+        (1024, 768),
+        (1280, 720),
+        (1280, 960),
+        (1600, 900),
+        (1920, 1080),
+    ]
+    .into_iter()
+    .flat_map(|(width, height)| covered_at(directory, skin, UVec2::new(width, height)))
+    .collect()
 }
 
-/// The default skin's sizes, as measured at 800 by 600: its spell bar opens
-/// over the first hotbar there.
-#[test]
-fn no_window_of_a_first_login_covers_another() {
-    let mut defaults = String::new();
-    let windows = [
-        ("EQUI_PlayerWindow.xml", "PlayerWindow", [516, 2, 144, 90]),
-        ("EQUI_TargetWindow.xml", "TargetWindow", [516, 245, 140, 44]),
-        ("EQUI_GroupWindow.xml", "GroupWindow", [516, 78, 147, 204]),
-        ("EQUI_CastSpellWnd.xml", "CastSpellWnd", [0, 27, 45, 285]),
-        ("EQUI_HotButtonWnd.xml", "HotButtonWnd", [0, 222, 94, 258]),
-        ("EQUI_ChatWindow.xml", "ChatWindow", [98, 282, 418, 198]),
-        ("EQUI_CompassWnd.xml", "CompassWindow", [0, 25, 98, 23]),
-        ("EQUI_BuffWindow.xml", "BuffWindow", [430, 2, 133, 391]),
-        (
-            "EQUI_ActionsWindow.xml",
-            "ActionsWindow",
-            [516, 292, 124, 187],
-        ),
-    ];
-    for (_, name, [x, y, ..]) in windows {
+/// The installed skins.
+pub(super) fn check(directory: &std::path::Path) {
+    let found = ["default", "velious"].map(|skin| covered(directory, skin));
+    assert!(found.concat().is_empty(), "{}", found.concat().join("\n"));
+}
+
+/// A window's file, its screen, and where the skins place it on the screen of
+/// 640 by 480 they were made for.
+const PLACED: [(&str, &str, [i32; 2]); 9] = [
+    ("EQUI_PlayerWindow.xml", "PlayerWindow", [516, 0]),
+    ("EQUI_TargetWindow.xml", "TargetWindow", [516, 242]),
+    ("EQUI_GroupWindow.xml", "GroupWindow", [516, 78]),
+    ("EQUI_ActionsWindow.xml", "ActionsWindow", [516, 292]),
+    ("EQUI_HotButtonWnd.xml", "HotButtonWnd", [0, 230]),
+    ("EQUI_CastSpellWnd.xml", "CastSpellWnd", [0, 27]),
+    ("EQUI_ChatWindow.xml", "ChatWindow", [98, 282]),
+    ("EQUI_CompassWnd.xml", "CompassWindow", [0, 25]),
+    ("EQUI_BuffWindow.xml", "BuffWindow", [430, 2]),
+];
+
+/// The sizes of three skins' windows, in the order of [`PLACED`].
+const SIZES: [(&str, [[i32; 2]; 9]); 3] = [
+    (
+        "small-group",
+        [
+            [130, 88],
+            [144, 50],
+            [144, 150],
+            [124, 187],
+            [96, 260],
+            [45, 285],
+            [418, 198],
+            [98, 23],
+            [133, 391],
+        ],
+    ),
+    (
+        "tall-group",
+        [
+            [147, 92],
+            [147, 50],
+            [147, 204],
+            [124, 187],
+            [96, 260],
+            [45, 285],
+            [418, 198],
+            [98, 23],
+            [133, 391],
+        ],
+    ),
+    (
+        "wide-windows",
+        [
+            [270, 65],
+            [270, 65],
+            [256, 215],
+            [144, 175],
+            [215, 215],
+            [45, 285],
+            [418, 198],
+            [98, 23],
+            [133, 391],
+        ],
+    ),
+];
+
+/// First-run places some installations give the first five of [`PLACED`] for
+/// one screen: the group window in the corner, over the player window.
+const CORNER: [((u32, u32), [[i32; 2]; 5]); 4] = [
+    (
+        (800, 600),
+        [[676, 0], [674, 382], [672, 432], [549, 411], [0, 310]],
+    ),
+    (
+        (1024, 768),
+        [[898, 527], [898, 476], [899, 602], [897, 289], [0, 478]],
+    ),
+    (
+        (1280, 720),
+        [[1154, 479], [1155, 429], [1155, 554], [94, 525], [0, 430]],
+    ),
+    (
+        (1600, 900),
+        [[1474, 659], [1475, 609], [1475, 734], [-1, 461], [0, 610]],
+    ),
+];
+
+/// Every first-run section, with or without places for one screen.
+fn defaults(corner: bool) -> String {
+    let mut text = String::new();
+    for (index, (_, name, _)) in PLACED.into_iter().enumerate() {
         let section = if name == "ChatWindow" {
             "MainChat"
         } else {
             name
         };
-        let _ = std::fmt::Write::write_fmt(
-            &mut defaults,
-            format_args!("[{section}]\nXPos640x480={x}\nYPos640x480={y}\n"),
-        );
+        text += &format!("[{section}]\nXPos2560x1600=0\n");
+        for ((width, height), places) in CORNER {
+            if corner && let Some([x, y]) = places.get(index) {
+                text += &format!("XPos{width}x{height}={x}\nYPos{width}x{height}={y}\n");
+            }
+        }
     }
-    let install = Install::new("first-layout", &defaults);
-    for (file, name, [x, y, width, height]) in windows {
-        std::fs::write(install.0.join("uifiles/default").join(file), format!(
-            "<XML><Screen item=\"{name}\"><Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>{width}</CX><CY>{height}</CY></Size></Screen></XML>"
-        )).unwrap();
+    text
+}
+
+#[test]
+fn no_window_of_a_first_login_covers_another() {
+    let mut found = Vec::new();
+    for (name, sizes) in SIZES {
+        for corner in [false, true] {
+            let install = Install::new(&format!("{name}-{corner}"), &defaults(corner));
+            for ((file, screen, [x, y]), [width, height]) in PLACED.into_iter().zip(sizes) {
+                std::fs::write(install.0.join("uifiles/default").join(file), format!(
+                    "<XML><Screen item=\"{screen}\"><Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>{width}</CX><CY>{height}</CY></Size></Screen></XML>"
+                )).unwrap();
+            }
+            found.extend(
+                covered(&install.0, "default")
+                    .into_iter()
+                    .map(|pair| format!("{name}, corner places {corner}, {pair}")),
+            );
+        }
     }
-    for (width, height) in [(800, 600), (1024, 768), (1280, 720), (1920, 1080)] {
-        let covered = covered(&install.0, "default", UVec2::new(width, height));
-        assert!(covered.is_empty(), "{}", covered.join("\n"));
-    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
