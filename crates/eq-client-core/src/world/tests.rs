@@ -21,6 +21,7 @@ mod p99_gems;
 mod pet_buffs;
 mod qol;
 mod sacrifice;
+mod services;
 mod spell_impact;
 mod spell_scribe;
 mod stealth;
@@ -9093,7 +9094,7 @@ fn a_melody_sees_the_local_song_stop_as_it_sees_a_server_stop() {
         );
         let melody = world.casting().melody.clone();
         let gems = [42, 43].map(|spell| gem_remaining(&world, spell, now));
-        let step = world.take_melody_step();
+        let step = world.take_melody_step(Instant::now());
         (melody, gems, step)
     };
     let local = stopped(0x318e);

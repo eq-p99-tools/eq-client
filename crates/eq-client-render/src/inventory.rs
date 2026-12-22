@@ -58,6 +58,8 @@ pub(super) struct InventoryState {
     /// The original's own line for the last refusal that has one, on its way
     /// to the chat.
     refused_line: Option<ProgramLine>,
+    /// The slot of a script's item use that a cast held back.
+    held_back: Option<InventorySlot>,
     /// What the player's actions said besides, such as a buff's fade, on
     /// their way to the chat.
     said: Vec<eq_client_core::chat::ChatLine>,
@@ -156,7 +158,11 @@ impl InventoryState {
     pub(crate) fn activate_shortcut(
         &mut self,
         slot: InventorySlot,
-        online: (&super::online::OnlineState, &crate::spellbook::SpellNames),
+        online: (
+            &super::online::OnlineState,
+            &crate::spellbook::SpellNames,
+            &eq_client_core::qol::Settings,
+        ),
         sender: &crate::outbox::Outbox,
         target: Option<u16>,
         before: impl FnOnce() -> Vec<eq_client_core::chat::ChatLine>,
@@ -357,7 +363,17 @@ pub(super) fn say_refusals(
     mut state: ResMut<InventoryState>,
     mut chat: ResMut<super::chat::ChatState>,
     messages: Option<Res<super::hud::messages::Messages>>,
+    script: Option<ResMut<super::script::Script>>,
 ) {
+    if state.held_back.is_some()
+        && let Some(slot) = state.held_back.take()
+        && let Some(mut script) = script
+    {
+        script.note(format!(
+            "Item use in slot {} not sent: a cast or song is under way",
+            slot.0
+        ));
+    }
     if state.refused.is_empty() && state.said.is_empty() && state.refused_line.is_none() {
         return;
     }
@@ -414,9 +430,10 @@ pub(super) fn input(
         Res<crate::skinned::Skinned>,
         ResMut<crate::trade::TradeState>,
     ),
-    (spells, settings): (
+    (spells, settings, options): (
         Res<crate::spellbook::SpellNames>,
         Res<crate::ViewerSettings>,
+        Option<Res<crate::options::OptionsState>>,
     ),
     tabs: crate::clicks::Clicks<TabButton>,
     clicks: crate::clicks::Clicks<SlotButton>,
@@ -486,9 +503,11 @@ pub(super) fn input(
         Some(right_button::Action::Close(id)) => items.close_held(id.item),
         Some(right_button::Action::Tap(slot)) if ctrl && !shift && !alt => {
             if let Some(chat) = chat.as_deref_mut() {
-                match chat.compose_owned_link(slot.slot, &online) {
-                    Ok(()) => keys.p1().composing = true,
-                    Err(reason) => chat.refuse(reason),
+                let written = chat.write_line(&mut keys.p1(), sender.scripted(), |chat| {
+                    chat.compose_owned_link(slot.slot, &online)
+                });
+                if let Err(reason) = written {
+                    chat.refuse(reason);
                 }
             }
         }
@@ -499,7 +518,16 @@ pub(super) fn input(
                 &sender,
                 &mut shown,
                 &mut state,
-                |state| use_clicked(state, slot.slot, (&online, &sender), &spells, &settings),
+                |state| {
+                    use_clicked(
+                        state,
+                        (slot.slot, online.world().target().selected),
+                        (&online, &sender),
+                        &spells,
+                        &settings,
+                        &options.map_or_else(Default::default, |options| options.options.qol),
+                    );
+                },
             );
         }
         _ => {}
@@ -526,25 +554,54 @@ pub(super) fn input(
 /// Uses the item in a slot, on right-button release, on the target.
 fn use_clicked(
     state: &mut InventoryState,
-    slot: InventorySlot,
+    (slot, target): (InventorySlot, Option<u16>),
     (online, sender): (&super::online::OnlineState, &crate::outbox::Outbox),
     spells: &crate::spellbook::SpellNames,
     settings: &crate::ViewerSettings,
+    qol: &eq_client_core::qol::Settings,
 ) {
-    state.use_slot(
-        slot,
-        (online, spells),
-        sender,
-        online.world().target().selected,
-        || {
-            super::invisibility::drop_before_cast(
-                online.world(),
-                sender,
-                spells,
-                settings.0.installed_client,
-            )
-        },
-    );
+    state.use_slot(slot, (online, spells, qol), sender, target, || {
+        super::invisibility::drop_before_cast(
+            online.world(),
+            sender,
+            spells,
+            settings.0.installed_client,
+        )
+    });
+}
+
+/// Breaks a song off for an item clicked while singing, then uses the item
+/// once the song has stopped (`Fix::UseItemsWhileSinging`). Singing again is
+/// the melody's step ([`super::hud::melody::melody`]).
+pub(super) fn song_break(
+    mut state: ResMut<InventoryState>,
+    mut online: ResMut<super::online::OnlineState>,
+    sender: ResMut<crate::outbox::Outbox>,
+    (spells, settings, options): (
+        Res<crate::spellbook::SpellNames>,
+        Res<crate::ViewerSettings>,
+        Option<Res<crate::options::OptionsState>>,
+    ),
+    real: crate::real_clock::RealClock,
+) {
+    let now = real.now();
+    // Where the stop can't be sent the outbox says why, and the song goes on.
+    if let Some(item) = state.take_song_break()
+        && online.world().song_to_break().is_some()
+        && super::hud::melody::stop_song(&online, &sender)
+    {
+        online.break_song(item, now);
+    }
+    if let Some(item) = online.take_song_break_item(now) {
+        use_clicked(
+            &mut state,
+            (item.slot, item.target),
+            (&online, &sender),
+            &spells,
+            &settings,
+            &options.map_or_else(Default::default, |options| options.options.qol),
+        );
+    }
 }
 
 /// Right-clicking a carried item: with the skin's bag windows, a bag opens
@@ -578,6 +635,9 @@ fn right_click(
         // which answers for it.
         false
     };
+    if held && sender.scripted() {
+        state.held_back = Some(slot);
+    }
     if held || (8000..=8031).contains(&slot.0) {
         return;
     }

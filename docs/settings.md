@@ -383,6 +383,7 @@ windows keep their positions and receive only a temporary reachable fit.
 | Answer List Presence Polls | `answer_list_polls` | Off | Answers supported P99 presence polls after a local delay; does not join a list or answer numeric challenges |
 | Duel Answer Card | `duel_answer_card` | On | Asks Yes or No when another player challenges you to a duel; Yes accepts as `/duel` does and No sends nothing. The original client has no card and takes only `/duel`; turn it off to play that way |
 | Use Picks Nearest | `use_picks_nearest` | Off | Lets the Use key use the nearest door, item on the ground or world container within reach, wherever you face, as this client used to. The original client uses only what lies at the centre of the view: the first character there, else a door (read R49-19) |
+| Use Items While Singing | `use_items_while_singing` | Off | Lets a Bard use an item's click effect while singing. One click stops the song, uses the item and starts the same song again; the song is silent meanwhile. The original client asks you to stop singing first. |
 
 For testing, launch with `--force-qol show_fps` to keep Show FPS on over saved
 choices. The persisted option key is `show_fps`. `EQ_FPS` and `EQ_FRAME_LOG`
@@ -594,6 +595,10 @@ described in [Controls](controls.md#keyboard).
 - **Receive Guild Invites** controls new offers to join another guild. When off,
   the client answers those offers with a decline. Rank changes in your current
   guild use the normal rank rules.
+  Known server fault: EQEmu (seen on our local server) joins you to the guild
+  even when you answer No or let the question run out. The original client sends
+  the same answer, and this option when off sends it too. `/guildremove` with
+  your own name leaves again.
 - **Join General Channels** starts on unless the installation or character settings turn it off. It uses the installed Titanium `AutoChannels.txt`
   rules for automatic help, class and regional channels. The client evaluates
   the rules from your received level, class and zone, and asks the connected

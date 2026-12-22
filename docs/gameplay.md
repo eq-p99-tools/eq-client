@@ -612,6 +612,20 @@ While a song is up, using an item's click effect is refused with the official
 client's line about stopping the song. Food, drink, poison, books, bags and
 item moves still work.
 
+With **Use Items While Singing** on (Options, QoL, off by default), that click
+stops the song, uses the item at the target you had when you clicked, and then
+sings the same song again at its own target. The song is silent from the stop
+until its cast finishes again. Clicked while the song's own cast bar runs, the
+item waits up to a second for the stop, since the server sends no answer to it.
+A `/melody` sings the interrupted song again and goes on from there. The song
+comes back whether the item works, fails or is interrupted. It stays off if you
+press a gem, type `/stopsong` or `/melody`, sit, duck, die or zone first;
+standing up again does not bring it back. It also stays off if its gem no longer
+holds it. A song
+that can't be sung again then, such as one still on its timer, says why as any
+gem press does. The option leaves the refusal in place while you sit and for a
+song that an item started, since no gem can bring it back.
+
 On P99 and Titanium EQEmu, a bash from a player, or a kick from a Warrior above
 level 54, can also stun you or interrupt your cast or song on your side alone,
 as the official client rolls it (read R49-50). Ogres and Oggok citizens are
@@ -1100,9 +1114,10 @@ scope ends, the draft keeps its text and link labels as plain text.
 
 Click a rendered entity to target it, or press F1 for yourself. On Titanium
 servers Tab swaps between yourself and your last target: from another target it
-selects you, and from yourself it goes back. **Target Next** and **Target
-Previous** cycle the nearby rendered set. They have no default key on Titanium;
-on Mac-era servers Tab is Target Next. Escape clears the target after
+selects you, and from yourself it goes back to the one Tab last left, not one
+you left with F1 or a click. With no target it selects you. **Target Next** and
+**Target Previous** cycle the nearby rendered set. They have no default key on
+Titanium; on Mac-era servers Tab is Target Next. Escape clears the target after
 higher-priority UI actions. The target panel shows identity and known HP. The
 map's explicit Target button shares these checks; selecting alone does not
 attack or cast.
