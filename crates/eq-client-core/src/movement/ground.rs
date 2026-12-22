@@ -7,8 +7,44 @@ use glam::{DVec3, Vec3};
 use std::time::Duration;
 
 const DRAG: f32 = 0.625;
-const INPUT: f32 = 0.8;
 const OWN_CLEAR: f32 = 0.01;
+
+/// Where the held movement keys push the player.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Push {
+    /// The velocity it leads to when it is held.
+    steady: Vec3,
+    /// Whether a part of it is forward or back.
+    lengthwise: bool,
+}
+
+impl Push {
+    /// No movement key is held.
+    pub const NONE: Self = Self {
+        steady: Vec3::ZERO,
+        lengthwise: false,
+    };
+
+    /// Forward or back, with a sidestep or without: held, it leads to this
+    /// velocity.
+    #[must_use]
+    pub fn lengthwise(steady: Vec3) -> Self {
+        Self {
+            steady: steady.with_y(0.0),
+            lengthwise: true,
+        }
+    }
+
+    /// A sidestep alone.
+    #[must_use]
+    pub fn sideways(steady: Vec3) -> Self {
+        Self {
+            steady: steady.with_y(0.0),
+            lengthwise: false,
+        }
+    }
+}
+
 /// Locally owned ordinary dry position and horizontal velocity.
 ///
 /// The Titanium read (6.670/253) supplies the per-frame drag/input recurrence,
@@ -62,11 +98,10 @@ impl GroundMotion {
 
     /// One actual frame's input and geometry, on a disposable copy.
     ///
-    /// `forward` is the genuinely observed input; a zero displacement never
-    /// implies release. `direction` is its horizontal facing and `speed` is
-    /// the current independently granted ordinary Forward cap. The velocity
-    /// remains owned state when collision stops a position; it is not rebuilt
-    /// from interval travel. No native stationary-delta inference is added.
+    /// `push` is the genuinely observed input; a zero displacement never
+    /// implies release. The velocity remains owned state when collision stops
+    /// a position; it is not rebuilt from interval travel. No native
+    /// stationary-delta inference is added.
     ///
     /// None changes nothing. Unknown liquid, moving support, an unsupported edge or
     /// an invalid body/control keeps the existing ordinary movement path.
@@ -75,40 +110,24 @@ impl GroundMotion {
         self,
         world: &CollisionWorld,
         height: f32,
-        direction: Vec3,
-        speed: f32,
-        forward: bool,
+        push: Push,
         elapsed: Duration,
     ) -> Option<Self> {
-        self.frame_using(
-            world, height, direction, speed, forward, elapsed, None, true,
-        )
+        self.frame_using(world, height, push, elapsed, None, true)
     }
 
     /// Uses the same grounded body physics as the ordinary walking controller.
     /// An airborne result declines; no new vertical velocity owner is created.
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
     pub fn frame_with_physics(
         self,
         world: &CollisionWorld,
         height: f32,
-        direction: Vec3,
-        speed: f32,
-        forward: bool,
+        push: Push,
         elapsed: Duration,
         physics: VerticalPhysics,
     ) -> Option<Self> {
-        self.frame_using(
-            world,
-            height,
-            direction,
-            speed,
-            forward,
-            elapsed,
-            Some(physics),
-            true,
-        )
+        self.frame_using(world, height, push, elapsed, Some(physics), true)
     }
 
     /// The ordinary grounded collision step after a static-ground handover.
@@ -118,27 +137,15 @@ impl GroundMotion {
     /// The caller must obtain genuine carrier support and submit the resulting
     /// observation through the existing ordinary movement guard.
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
     pub fn ordinary_frame_with_physics(
         self,
         world: &CollisionWorld,
         height: f32,
-        direction: Vec3,
-        speed: f32,
-        forward: bool,
+        push: Push,
         elapsed: Duration,
         physics: VerticalPhysics,
     ) -> Option<Self> {
-        self.frame_using(
-            world,
-            height,
-            direction,
-            speed,
-            forward,
-            elapsed,
-            Some(physics),
-            false,
-        )
+        self.frame_using(world, height, push, elapsed, Some(physics), false)
     }
 
     fn land_step(
@@ -167,14 +174,11 @@ impl GroundMotion {
         Some((landed, airborne.body_floor))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn frame_using(
         self,
         world: &CollisionWorld,
         height: f32,
-        direction: Vec3,
-        speed: f32,
-        forward: bool,
+        push: Push,
         elapsed: Duration,
         physics: Option<VerticalPhysics>,
         static_ground: bool,
@@ -184,9 +188,7 @@ impl GroundMotion {
             return None;
         }
         let feet = self.feet();
-        if !speed.is_finite()
-            || speed <= 0.0
-            || !direction.is_finite()
+        if !push.steady.is_finite()
             || !height.is_finite()
             || height < 1.0
             || world.support(feet).is_none()
@@ -196,17 +198,12 @@ impl GroundMotion {
         {
             return None;
         }
-        let direction = direction.with_y(0.0).normalize_or_zero();
-        if forward && direction == Vec3::ZERO {
-            return None;
-        }
-        // Normalize the read's native input to the *existing* calibrated steady
-        // speed. This keeps the 0.8 input factor, not a fitted speed multiplier.
-        let input = direction * (speed * (1.0 - DRAG) / INPUT);
-        let mut velocity = self.velocity * DRAG;
-        if forward {
-            velocity += input * INPUT;
-        } else {
+        // The program keeps this much of its velocity each frame and adds the
+        // input; the granted steady speeds say what is added.
+        let mut velocity = self.velocity * DRAG + push.steady * (1.0 - DRAG);
+        // With no forward input it drops the last of either part, a sidestep's
+        // drift along the way it faces included (0x4bfe0f).
+        if !push.lengthwise {
             for component in [&mut velocity.x, &mut velocity.z] {
                 if (*component * PROGRAM_STEP_SECONDS).abs() <= OWN_CLEAR {
                     *component = 0.0;
@@ -243,7 +240,7 @@ impl GroundMotion {
         // height changes and handovers to the ordinary carrier owner.
         let landed = if world.body_probe().is_none()
             && static_ground
-            && !forward
+            && push == Push::NONE
             && velocity == Vec3::ZERO
             && seconds > 0.
         {

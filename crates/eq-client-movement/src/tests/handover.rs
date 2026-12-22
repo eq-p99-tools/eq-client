@@ -38,10 +38,10 @@ struct Shown {
 
 /// A player, the session that answers them after `delay`, and what the
 /// screen showed.
-struct Play {
-    bench: Bench,
+pub(super) struct Play {
+    pub(super) bench: Bench,
     session: MotionSession,
-    frame: Duration,
+    pub(super) frame: Duration,
     delay: Duration,
     answers: VecDeque<Answer>,
     shown: Vec<Shown>,
@@ -49,7 +49,7 @@ struct Play {
     /// Leave out the refused steps the older path took from a place the
     /// session had, which this file does not test.
     forgives: bool,
-    /// Refuse the next sample of the older path.
+    /// Refuse the next sample.
     refuse_next: bool,
     jumps: usize,
     falls: usize,
@@ -82,7 +82,7 @@ fn told(grant: &eq_client_core::MotionCalibration) -> WorldEvent {
 impl Play {
     /// A level 50 player at rest, their origin at this height, facing the
     /// way [`stretch`] goes.
-    fn new(collision: CollisionWorld, height: f32, frame: u64, delay: u64) -> Self {
+    pub(super) fn new(collision: CollisionWorld, height: f32, frame: u64, delay: u64) -> Self {
         let origin = Vec3::Y * height;
         let mut bench = Bench::new(collision, origin, 384.0);
         let position = world_position(origin.to_array(), 384.0);
@@ -123,7 +123,7 @@ impl Play {
         play
     }
 
-    fn frames(&mut self, count: usize) -> &mut Self {
+    pub(super) fn frames(&mut self, count: usize) -> &mut Self {
         for _ in 0..count {
             let now = self.bench.now + self.frame;
             while self.answers.front().is_some_and(|answer| answer.due <= now) {
@@ -202,6 +202,10 @@ impl Play {
         // Only a step from a place the session has carries its own path.
         let cycle = matches!(&step, StepCommand::Move(request) if request.history.is_some());
         let result = match step {
+            StepCommand::Ground { .. } if std::mem::take(&mut self.refuse_next) => {
+                refuse = true;
+                Ok(())
+            }
             StepCommand::Ground { request, state } => {
                 let request = stamp.on(request);
                 match self
@@ -280,7 +284,7 @@ impl Play {
     }
 
     /// Holds these keys and no others from the next frame.
-    fn hold(&mut self, acts: &[Act]) -> &mut Self {
+    pub(super) fn hold(&mut self, acts: &[Act]) -> &mut Self {
         for act in Act::ALL {
             let key = ActSet::of(&[act]);
             if acts.contains(&act) {
@@ -313,6 +317,11 @@ impl Play {
             .collect()
     }
 
+    /// What moved the player last.
+    pub(super) fn physics(&self) -> Option<Physics> {
+        self.shown.last().and_then(|shown| shown.physics)
+    }
+
     /// How many frames ago the ground frames moved the player last.
     fn since_ground(&self) -> usize {
         self.shown
@@ -323,8 +332,9 @@ impl Play {
     }
 
     /// Nothing was refused, and the player ends where the session has them.
-    fn settled(&mut self, note: &str) {
-        self.hold(&[]).lasting(1500);
+    pub(super) fn settled(&mut self, note: &str) {
+        // Frames wait for answers a fifth of a second late, and a slide with them.
+        self.hold(&[]).lasting(3000);
         assert!(self.refused.is_empty(), "{note}: {:?}", self.refused);
         let session = Vec3::from_array(eq_client_core::render_position(self.session.position()));
         let drawn = self.shown.last().unwrap().at;
@@ -346,7 +356,7 @@ fn ground_pacings() -> impl Iterator<Item = (u64, u64)> {
 }
 
 /// This ground over a lake whose surface is at 0.
-fn over_water(ground: Vec<[[f32; 3]; 3]>) -> CollisionWorld {
+pub(super) fn over_water(ground: Vec<[[f32; 3]; 3]>) -> CollisionWorld {
     CollisionWorld::new(ground)
         .unwrap()
         .with_liquids(Water)
@@ -473,15 +483,20 @@ fn a_strafe_joins_a_run_without_a_stop() {
 
 #[test]
 fn a_slower_movement_takes_a_run_over_without_a_stop() {
-    for (frame, delay) in pacings() {
-        for acts in [&[Act::Back][..], &[Act::StrafeRight], &[Act::StrafeLeft]] {
+    for (frame, delay) in ground_pacings() {
+        for (acts, slowest) in [
+            // Backing up stops the run on its way.
+            (&[Act::Back][..], 0.0),
+            (&[Act::StrafeRight], 19.0),
+            (&[Act::StrafeLeft], 19.0),
+        ] {
             let note = format!("{frame} ms frames, answers {delay} ms late, {acts:?}");
             let mut play = Play::new(zone(10.0), 13.0, frame, delay);
             play.run_up();
             play.hold(acts);
             let count = lasting(&play, 300);
             play.frames(count);
-            assert_goes_on(&play, count, (19.0, RUN), &note);
+            assert_goes_on(&play, count, (slowest, RUN), &note);
             play.settled(&note);
         }
         let note = format!("{frame} ms frames, answers {delay} ms late, walk");
@@ -694,7 +709,14 @@ fn a_refused_sample_puts_the_player_back_and_they_go_on() {
             }
             play.frames(1);
         }
-        assert_eq!(play.refused.len(), 1, "{note}");
+        // Frames already on their way go on from the refused one, so the
+        // session refuses those too.
+        assert!(!play.refused.is_empty(), "{note}");
+        assert!(
+            delay > 0 || play.refused.len() == 1,
+            "{note}: {:?}",
+            play.refused
+        );
         play.refused.clear();
         let before = play.session.position();
         play.lasting(600);
@@ -912,6 +934,16 @@ fn generated_walks(speeds: bool) {
             if speeds && next(6) == 0 {
                 play.regrant([0.5, 0.7, 1.0, 1.3, 1.6][usize::try_from(next(5)).unwrap()]);
             }
+            // The mouse holds the player to a heading, or lets them be.
+            let mouse = next(4) == 0;
+            play.bench.look = mouse.then_some(crate::Look {
+                held: true,
+                left: false,
+            });
+            play.bench.aim = mouse.then(|| crate::Pointer {
+                heading: Some(f32::from(u16::try_from(next(512)).unwrap())),
+                ..crate::Pointer::default()
+            });
             play.hold(&held)
                 .frames(1 + usize::try_from(next(12)).unwrap());
             assert!(

@@ -12,7 +12,7 @@ which state (stunned, on a lift, jumping and so on) rules out which of them. A
 new state is a new row there.
 
 [I] The program has one owner and never hands a player over. Where a player on
-the move leaves the ground frame (a jump, a ledge, another movement key), the
+the move leaves the ground frame (a jump, a ledge, the water's edge), the
 ordinary path goes on from the place they are shown, a frame at a time, and
 tells the session every 100 ms, or 50 ms after a jump and at the water's edge
 (`crates/eq-client-movement/src/stride.rs`). The ground frame takes a player
@@ -25,8 +25,8 @@ this: the next frame goes toward it as the program's does. The states
 from the place the session has. The first stroke in water and the first step on
 a boat's deck take a cycle of their own; the body is drawn slower into its
 place meanwhile, for up to about 0.2 s. A run with a strafe goes faster than
-the run, so a jump or a turn out of one waits a frame or two with its word, and
-slows to half for that time.
+the run, so a jump out of one waits a frame or two with its word, and slows to
+half for that time.
 
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.
@@ -36,7 +36,7 @@ lost except obvious cues that ask for attention. While a text field has the
 keyboard the movement keys are not read, but autorun, a follow, a fall and a
 swimmer's drift go on by the same physics.
 
-## 6.670 — ordinary forward run and release glide
+## 6.670 — ordinary ground movement and release glide
 
 [R] Titanium samples input before its motion step. On release it clears
 Forward immediately, while owned horizontal velocity decays by 0.625 per
@@ -91,22 +91,37 @@ substituted for acceptance.
 [I] The host's precise observed frame duration replaces the native whole-ms
 clock. Input is normalized to the existing independently calibrated steady
 speed; the 150 ms cap, movement guard and packet pacing remain unchanged.
-The per-move stationary-delta test is not inferred from distance. Current
-scope is Titanium ordinary Forward running on positively known, static,
-dry geometry with ordinary grounded support. Static walkable slopes and
-risers use the existing Titanium walking body physics and body-specific reach;
-the horizontal recurrence stays the same through keyboard turns. Per-sample
-rise/drop budgets are checked against both the received basis and every posted
-observation that could already have been admitted, without assuming acceptance.
-Walk, calibrated Strafe and GroundedDiagonal, backward, unsupported edges,
-unknown liquid metadata, moving support, water, flight, crouch, jump, boosted run,
-routes and follow retain their existing paths. Slippery-region friction is
-not separately modeled. Zero vertical wire velocity at this horizontal-only
-seam is inferred, not a native slope-velocity claim.
+The per-move stationary-delta test is not inferred from distance.
 
-Camera-relative actions which select Forward and face their direction can
-also use this Forward path; they are distinct from calibrated body-relative
-Strafe. No new lateral normalization or rate is introduced. Uncertain or moving
+**Current scope.** Running, walking, backing up, strafing and their diagonals,
+on positively known, static, dry geometry with ordinary grounded support.
+`GroundMotion` in `eq-client-core` takes where the keys push the player as one
+vector, so every way goes by the same step, up slopes and risers too, with the
+existing Titanium walking body physics and body-specific reach.
+
+- [R] The steady speeds are the granted ones. The sideways part of a diagonal
+  is half the base speed, and the way ahead keeps its own; nothing is
+  normalized to one length.
+- [R] Of two keys held against each other the one read last counts: the right
+  strafe key over the left, and Back over Forward and autorun (`0x4a1d74`).
+- [R] A frame that turns the player, by key or by mouse, takes no sidestep
+  while they go forward or back. A strafe alone goes on through a turn.
+- [R] With no forward or back input, each axis of the velocity is dropped once
+  it is under 0.01, after the input is added. That holds for a strafe alone.
+- [I] The program does not turn the player for a mouse move that is almost all
+  up or down (sideways under a fifth of it). Ours turns by the sideways part,
+  so such a frame drops a diagonal's sidestep here and not there.
+
+Per-sample rise/drop budgets are checked against both the received basis and
+every posted observation that could already have been admitted, without assuming
+acceptance. Unsupported edges, unknown liquid metadata, moving support, water,
+flight, crouch, jump, boosted run, routes, follow and melee positioning's own
+steps retain their existing paths. Only a run goes over the bridge onto a deck
+below; the other ways hand over there. Slippery-region friction is not
+separately modeled. Zero vertical wire velocity at this horizontal-only seam is
+inferred, not a native slope-velocity claim.
+
+Uncertain or moving
 support still uses the admitted-prefix handback above; a static riser replay
 does not establish a moving-carrier transfer.
 
