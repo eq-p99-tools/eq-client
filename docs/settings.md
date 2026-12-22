@@ -321,11 +321,18 @@ Three lines in the options file choose between the classic player models and the
 | `classic_models = ELM,ELF` | Draws these players with the classic models |
 | `all_luclin_models_off = true` | Draws every race but Vah Shir with the classic models, whatever the other two lines say |
 
-Each code names one race and gender: `HUM` is a human male and `HUF` a human female. A code in both lines is classic, so take it out of `classic_models` when you add it to `luclin_models`. A code in neither line follows the server: Luclin where the server offers Luclin or Planes of Power, classic elsewhere. Vah Shir without a code are always Luclin.
+Each code names one race and gender: `HUM` is a human male and `HUF` a human female. A code in both lines is classic, so take it out of `classic_models` when you add it to `luclin_models`.
 
 As in the original client, two races also follow others. Humans are drawn with the Luclin model when the Erudite code of the same gender is on, and Wood Elves when the Dark Elf, Half Elf or High Elf one is.
 
-A character starts from the `UseLuclin…` and `AllLuclinPcModelsOff` choices in the installation's `eqclient.ini`. The client writes them into these lines when it first saves the character's options, so `classic_models` can hold codes you never typed. A character's own file is used before the shared one.
+A model that neither line names is chosen in this order:
+
+1. The matching `UseLuclin…` key in the installation's `eqclient.ini`, such as `UseLuclinHumanMale`. When the client saves the character's options, it writes these choices into the two lines, so `classic_models` can hold codes you never typed.
+2. The server, where that key is missing too: Luclin models where it offers Luclin or Planes of Power, classic ones elsewhere. Vah Shir are Luclin on every server.
+
+`all_luclin_models_off` starts from `AllLuclinPcModelsOff` in the same way. A character's own options file is used instead of the shared one. A change shows from the next zone you enter.
+
+A Luclin model is drawn in its base look with the items it holds. Worn armor doesn't show on it yet.
 
 ## Inspect Others
 
