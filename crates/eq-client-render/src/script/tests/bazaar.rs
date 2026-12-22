@@ -3,7 +3,7 @@ use super::{background, frame_at, laid_out};
 use crate::keys::Holder;
 use crate::{
     outbox::Outbox,
-    script::{InputMode, Phase, Program, RunStatus, Script},
+    script::{Phase, Program, RunStatus, Script},
     skinned::SkinId,
     windows::{Shown, WindowId},
 };
@@ -26,6 +26,7 @@ fn fixture(frame_layout: bool) -> (App, mpsc::Receiver<ClientCommand>) {
         (
             bevy::ui::widget::update_editable_text_styles,
             bevy::ui::widget::update_editable_text_layout,
+            bevy::ui::update::update_clipping_system,
         )
             .chain()
             .after(bevy::text::EditableTextSystems)
@@ -100,9 +101,7 @@ click("button", "bazaar", "BZR_QueryButton")
     .unwrap();
     for frame_layout in [false, true] {
         let (mut app, received) = fixture(frame_layout);
-        app.insert_resource(
-            Script::from_program(program.clone()).input_mode(InputMode::Background),
-        );
+        app.insert_resource(Script::from_program(program.clone()));
         for ms in (10..=2_000).step_by(10) {
             frame_at(&mut app, ms);
         }
@@ -146,7 +145,7 @@ press("escape")
     )
     .unwrap();
     let (mut app, received) = fixture(true);
-    app.insert_resource(Script::from_program(program).input_mode(InputMode::Background));
+    app.insert_resource(Script::from_program(program));
     for ms in (10..=3_000).step_by(10) {
         frame_at(&mut app, ms);
     }
@@ -215,7 +214,7 @@ slash("bazaar")
         Path::new("."),
     )
     .unwrap();
-    app.insert_resource(Script::from_program(program).input_mode(InputMode::Background));
+    app.insert_resource(Script::from_program(program));
     let mut saw_edited = false;
     let mut saw_closed = false;
     let mut saw_blurred_still_open = false;

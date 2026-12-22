@@ -84,9 +84,9 @@ pub enum Fix {
     /// engine's: lamps and carried lights shine per pixel with a soft
     /// falloff and a flame's flicker, the player's light casts shadows
     /// when [`Fix::TorchShadows`] asks for them, surfaces take a soft highlight and the camera a
-    /// soft glow. Without a sky, each room keeps its lamps' colours as a
+    /// soft glow. Without a sky or a day, each room keeps its lamps' colours as a
     /// smooth wash and a tone curve takes the place of clipped colours;
-    /// with one, the day is unchanged and the lamps and torches show by
+    /// with both, the day is unchanged and the lamps and torches show by
     /// night. Experimental (Adam's request of 11-24); off, every zone draws
     /// as before.
     RichLighting,
@@ -101,6 +101,11 @@ pub enum Fix {
     /// shoreline foam, and a haze when the camera is under the surface.
     /// Only the drawn scene changes. Adam's experiment (11-24).
     BetterWater,
+    /// Loads the revamped version of a zone the installation carries both
+    /// ways, such as Lavastorm, where the server's zone lines don't settle
+    /// which one it runs (Adam's choice, 12-22). The original program always
+    /// tries the revamped one first. It takes effect as the next zone loads.
+    RevampedZones,
     /// Allows horizontal movement while stunned; other stun restrictions remain.
     WalkWhileWinded,
     /// The Feign Death press sends the feign request alone, without the
@@ -122,6 +127,11 @@ pub enum Fix {
     MeleePositioning,
     /// Walk through static object placements and ordinary door leaves.
     WalkThroughObjects,
+    /// Lets the player pick a place on the map and have the character walk
+    /// there by itself, over the route a script's walk takes. The player's own
+    /// movement ends it. The original client has nothing like it (Adam's
+    /// request of 12-22).
+    WalkFromMap,
     /// Draws received positive damage above known targets without changing chat.
     FloatingCombatText,
     /// Reads the spellbook without automatically sitting.
@@ -170,6 +180,11 @@ pub enum Fix {
     /// view and uses only what it hits: the first spawn, else a door (read
     /// R49-19). Off by default; the reach checks are the same either way.
     UsePicksNearest,
+    /// Lets a Bard use an item's click effect while singing: the client stops
+    /// the song, uses the item and presses the song's gem again, each as the
+    /// player could by hand. The Titanium program refuses the item and asks
+    /// for the song to be stopped first (0x51a306). Adam's choice (12-22).
+    UseItemsWhileSinging,
     /// Shows the local frame-rate meter independently of diagnostic logging.
     ShowFps,
     /// Marks tracked entities on the compass, with turn hints beyond its visible strip.
@@ -214,7 +229,7 @@ pub enum Fix {
 impl Fix {
     /// Every fix: the settings in the order the quality-of-life page lists
     /// them, then the fixes that are always on.
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 48] = [
         Self::SkipModifiedFood,
         Self::HiddenWindows,
         Self::AskBeforeDeletingSpells,
@@ -227,6 +242,7 @@ impl Fix {
         Self::RichLighting,
         Self::TorchShadows,
         Self::BetterWater,
+        Self::RevampedZones,
         Self::WalkWhileWinded,
         Self::MoveWhileFeigned,
         Self::StaySittingWhenHit,
@@ -234,6 +250,7 @@ impl Fix {
         Self::AutoLoot,
         Self::MeleePositioning,
         Self::WalkThroughObjects,
+        Self::WalkFromMap,
         Self::FloatingCombatText,
         Self::ReadWhileStanding,
         Self::MemorizeWhileStanding,
@@ -248,6 +265,7 @@ impl Fix {
         Self::ZoneAnywhere,
         Self::DuelAnswerCard,
         Self::UsePicksNearest,
+        Self::UseItemsWhileSinging,
         Self::ShowFps,
         Self::TrackedCompass,
         Self::ActWhileCasting,
@@ -283,6 +301,7 @@ impl Fix {
             Self::RichLighting => "rich_lighting",
             Self::TorchShadows => "torch_shadows",
             Self::BetterWater => "better_water",
+            Self::RevampedZones => "revamped_zones",
             Self::WalkWhileWinded => "walk_while_winded",
             Self::MoveWhileFeigned => "move_while_feigned",
             Self::ActWhileCasting => "act_while_casting",
@@ -290,6 +309,7 @@ impl Fix {
             Self::KeepCampingWhenHit => "keep_camping_when_hit",
             Self::AutoLoot => "auto_loot",
             Self::WalkThroughObjects => "walk_through_objects",
+            Self::WalkFromMap => "walk_from_map",
             Self::MeleePositioning => "melee_positioning",
             Self::FloatingCombatText => "floating_combat_text",
             Self::ReadWhileStanding => "read_while_standing",
@@ -303,6 +323,7 @@ impl Fix {
             Self::ZoneAnywhere => "zone_anywhere",
             Self::DuelAnswerCard => "duel_answer_card",
             Self::UsePicksNearest => "use_picks_nearest",
+            Self::UseItemsWhileSinging => "use_items_while_singing",
             Self::FrameCap => "frame_cap",
             Self::ShowFps => "show_fps",
             Self::GreyedControls => "greyed_controls",
@@ -341,6 +362,7 @@ impl Fix {
             Self::RichLighting => "Rich Lighting",
             Self::TorchShadows => "Torch Shadows",
             Self::BetterWater => "Better Water",
+            Self::RevampedZones => "Revamped Zones",
             Self::WalkWhileWinded => "Walk While Winded",
             Self::MoveWhileFeigned => "Move While Feigned",
             Self::ActWhileCasting => "Act While Casting",
@@ -348,6 +370,7 @@ impl Fix {
             Self::KeepCampingWhenHit => "Keep Camping When Hit",
             Self::AutoLoot => "Loot Corpses Automatically",
             Self::WalkThroughObjects => "Walk Through Objects and Doors",
+            Self::WalkFromMap => "Walk From the Map",
             Self::MeleePositioning => "Stay in Melee Range",
             Self::FloatingCombatText => "Floating Combat Text",
             Self::ReadWhileStanding => "Read the Spellbook Standing",
@@ -361,6 +384,7 @@ impl Fix {
             Self::ZoneAnywhere => "Zone Anywhere",
             Self::DuelAnswerCard => "Duel Answer Card",
             Self::UsePicksNearest => "Use Picks Nearest",
+            Self::UseItemsWhileSinging => "Use Items While Singing",
             Self::FrameCap => "Cap Frames at 60",
             Self::ShowFps => "Show FPS",
             Self::GreyedControls => "Grey Out What Is Unavailable",
@@ -427,6 +451,9 @@ impl Fix {
             Self::BetterWater => {
                 "Draw water and lava with flowing motion, sky reflections, sun glints, depth tint and shoreline foam, and haze the view under the surface. Turn it off to keep the original client's flat water."
             }
+            Self::RevampedZones => {
+                "When your game folder has two versions of a zone, such as Lavastorm, you get the one that matches the server's own list of zone exits. Turn this on to get the newer version where that list doesn't settle it. Takes effect the next time you enter a zone."
+            }
             Self::WalkWhileWinded => {
                 "Allow horizontal movement while stunned. Attacks, spells, items and jumping still obey stun restrictions."
             }
@@ -447,6 +474,9 @@ impl Fix {
             }
             Self::WalkThroughObjects => {
                 "Pass through placed trees, rocks, structures and closed doors. Placed objects also stop supporting your feet. Zone terrain, lifts and ships stay solid."
+            }
+            Self::WalkFromMap => {
+                "Right-click the map, or a character on it, to walk there by yourself: around walls, through doors, and by lifts and teleporter pads. Your own movement keys or Stop Walking end it. Nothing fights, casts or avoids enemies for you."
             }
             Self::MeleePositioning => {
                 "While auto-attack is on, approach and face the current target on clear ground, then use strafe/turn keys to circle it. RMB turns only the camera while locked. Forward/back or autorun releases follow; attack on, a new target choice or toggling this setting rearms it. Jump suspends until landing. Typing, casting, questions and other steering keep priority. Stops at obstacles and zone/carrier boundaries; never selects a target or enables attack."
@@ -483,6 +513,9 @@ impl Fix {
             }
             Self::UsePicksNearest => {
                 "Let the Use key use the nearest door, item on the ground or world container within reach, wherever you face. The original client uses only what lies at the centre of your view; turn this off to play it that way."
+            }
+            Self::UseItemsWhileSinging => {
+                "Let a Bard use an item's click effect while singing: one click stops the song, uses the item and starts the same song again. The song is silent meanwhile. The original client asks you to stop singing first."
             }
             Self::AnswerListPolls => {
                 "Answer supported P99 list presence polls after a local delay. This does not join a list or answer numeric challenges."
@@ -533,12 +566,14 @@ impl Fix {
             | Self::KeepCampingWhenHit
             | Self::AutoLoot
             | Self::WalkThroughObjects
+            | Self::WalkFromMap
             | Self::MeleePositioning
             | Self::Fly
             | Self::JesusMode
             | Self::IgnoreRoots
             | Self::GillsForDays
             | Self::ExitAtOnce
+            | Self::UseItemsWhileSinging
             | Self::ZoneAnywhere => Kind::Acts,
             Self::HiddenWindows
             | Self::MapEverywhere
@@ -551,6 +586,7 @@ impl Fix {
             | Self::RichLighting
             | Self::TorchShadows
             | Self::BetterWater
+            | Self::RevampedZones
             | Self::ReadWhileStanding
             | Self::ShowInvisible
             | Self::FloatingCombatText
@@ -598,6 +634,7 @@ impl Fix {
             | Self::MemorizeWhileStanding
             | Self::ZoneAnywhere
             | Self::WalkThroughObjects
+            | Self::WalkFromMap
             | Self::MeleePositioning => Some(Capability::GameplayDepartures),
             // A server with no looting has no corpse to open by itself.
             Self::AutoLoot => Some(Capability::Looting),
@@ -605,6 +642,8 @@ impl Fix {
             Self::ExitAtOnce => Some(Capability::Camping),
             Self::DuelAnswerCard => Some(Capability::Dueling),
             Self::ReadWhileStanding => Some(Capability::Spellbook),
+            // The same presses as a melody's: a song stop, then a gem.
+            Self::UseItemsWhileSinging => Some(Capability::Melody),
             Self::HiddenWindows
             | Self::MapEverywhere
             | Self::ShowTimesInChat
@@ -615,6 +654,7 @@ impl Fix {
             | Self::RichLighting
             | Self::TorchShadows
             | Self::BetterWater
+            | Self::RevampedZones
             | Self::ShowInvisible
             | Self::FloatingCombatText
             | Self::TrackedCompass
@@ -663,12 +703,14 @@ impl Fix {
             | Self::ShowTimesInChat
             | Self::ClearView
             | Self::TorchShadows
+            | Self::RevampedZones
             | Self::WalkWhileWinded
             | Self::MoveWhileFeigned
             | Self::ActWhileCasting
             | Self::KeepCampingWhenHit
             | Self::AutoLoot
             | Self::WalkThroughObjects
+            | Self::WalkFromMap
             | Self::MeleePositioning
             | Self::ReadWhileStanding
             | Self::MemorizeWhileStanding
@@ -682,6 +724,7 @@ impl Fix {
             | Self::ZoneAnywhere
             // The program's centre ray unless the player asks (6.609).
             | Self::UsePicksNearest
+            | Self::UseItemsWhileSinging
             | Self::ShowFps => Availability::Setting { default: false },
             Self::MapEverywhere
             | Self::FrameCap
@@ -711,6 +754,7 @@ impl Fix {
             self,
             Self::WalkWhileWinded
                 | Self::WalkThroughObjects
+                | Self::WalkFromMap
                 | Self::MeleePositioning
                 | Self::MoveWhileFeigned
                 | Self::ActWhileCasting
@@ -770,6 +814,18 @@ impl Settings {
         if fix.is_setting() {
             self.fixes[fix as usize] = on;
         }
+    }
+
+    /// These choices without the Dangerous ones, the run speed included:
+    /// what a new character takes over from the settings all characters
+    /// start from. Each character chooses its own risks.
+    #[must_use]
+    pub fn without_dangerous(mut self) -> Self {
+        for fix in Fix::settings().filter(|fix| fix.is_unsafe()) {
+            self.set(fix, false);
+        }
+        self.run_speed_multiplier = RunSpeedMultiplier::NORMAL;
+        self
     }
 }
 
@@ -846,6 +902,7 @@ mod tests {
                 Fix::RichLighting,
                 Fix::TorchShadows,
                 Fix::BetterWater,
+                Fix::RevampedZones,
                 Fix::WalkWhileWinded,
                 Fix::MoveWhileFeigned,
                 Fix::StaySittingWhenHit,
@@ -853,6 +910,7 @@ mod tests {
                 Fix::AutoLoot,
                 Fix::MeleePositioning,
                 Fix::WalkThroughObjects,
+                Fix::WalkFromMap,
                 Fix::FloatingCombatText,
                 Fix::ReadWhileStanding,
                 Fix::MemorizeWhileStanding,
@@ -867,6 +925,7 @@ mod tests {
                 Fix::ZoneAnywhere,
                 Fix::DuelAnswerCard,
                 Fix::UsePicksNearest,
+                Fix::UseItemsWhileSinging,
                 Fix::ShowFps,
                 Fix::TrackedCompass,
                 Fix::ActWhileCasting,
@@ -885,12 +944,14 @@ mod tests {
         for fix in [
             Fix::ClearView,
             Fix::TorchShadows,
+            Fix::RevampedZones,
             Fix::WalkWhileWinded,
             Fix::MoveWhileFeigned,
             Fix::KeepCampingWhenHit,
             Fix::AutoLoot,
             Fix::MeleePositioning,
             Fix::WalkThroughObjects,
+            Fix::WalkFromMap,
             Fix::ReadWhileStanding,
             Fix::MemorizeWhileStanding,
             Fix::ShowInvisible,
@@ -902,6 +963,7 @@ mod tests {
             Fix::ExitAtOnce,
             Fix::ZoneAnywhere,
             Fix::UsePicksNearest,
+            Fix::UseItemsWhileSinging,
             Fix::ShowFps,
         ] {
             assert!(!settings.on(fix), "{fix:?}");
@@ -912,7 +974,7 @@ mod tests {
             Some(Capability::GameplayDepartures)
         );
         // Skipping the air counter withholds drowning reports a session that
-        // takes them expects, so it is a departure like the others.
+        // takes them expects, so it needs the capability like the others.
         assert_eq!(
             Fix::GillsForDays.needs(),
             Some(Capability::GameplayDepartures)
@@ -923,6 +985,8 @@ mod tests {
         assert!(settings.on(Fix::DuelAnswerCard));
         assert_eq!(Fix::DuelAnswerCard.needs(), Some(Capability::Dueling));
         assert!(!Fix::DuelAnswerCard.is_unsafe());
+        // An ordinary convenience: it sends only what the player could.
+        assert!(!Fix::UseItemsWhileSinging.is_unsafe());
     }
 
     #[test]
@@ -948,6 +1012,7 @@ mod tests {
                 Fix::KeepCampingWhenHit,
                 Fix::MeleePositioning,
                 Fix::WalkThroughObjects,
+                Fix::WalkFromMap,
                 Fix::MemorizeWhileStanding,
                 Fix::IgnoreEnvironmentalDamage,
                 Fix::GillsForDays,
@@ -971,6 +1036,16 @@ mod tests {
             assert_eq!(fix.availability(), Availability::Setting { default: false });
             assert!(!settings.on(fix), "{fix:?}");
         }
+        let mut all = settings;
+        for fix in Fix::settings() {
+            all.set(fix, true);
+        }
+        all.run_speed_multiplier = RunSpeedMultiplier::MAX;
+        let safe = all.without_dangerous();
+        for fix in Fix::settings() {
+            assert_eq!(safe.on(fix), !fix.is_unsafe(), "{fix:?}");
+        }
+        assert_eq!(safe.run_speed_multiplier, settings.run_speed_multiplier);
     }
 
     #[test]
@@ -1055,9 +1130,12 @@ mod tests {
                 writeln!(text, "{key} = {}", index.is_multiple_of(2) != invert).unwrap();
             }
             let options = Options::read(&text, Options::default());
-            assert_eq!(Fix::ALL.len(), LEGACY_KEYS.len() + 2);
+            assert_eq!(Fix::ALL.len(), LEGACY_KEYS.len() + 5);
             assert!(options.qol.on(Fix::TrackedCompass));
             assert!(!options.qol.on(Fix::ActWhileCasting));
+            assert!(!options.qol.on(Fix::RevampedZones));
+            assert!(!options.qol.on(Fix::UseItemsWhileSinging));
+            assert!(!options.qol.on(Fix::WalkFromMap));
             for (index, key) in LEGACY_KEYS.iter().enumerate() {
                 let fix = Fix::from_key(key).expect("existing named option");
                 assert_eq!(fix.key(), *key);

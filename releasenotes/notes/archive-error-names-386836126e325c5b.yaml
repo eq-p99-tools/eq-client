@@ -1,0 +1,3 @@
+fixes:
+  - "If an archive fails to load, the error now identifies the archive and the file inside it."
+  - "Skin cursors and loading screens now have the same size limits as other textures."

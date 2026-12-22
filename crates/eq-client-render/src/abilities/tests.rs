@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls_base::{Button, Interaction};
 use crate::online::testing;
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
 use eq_client_core::{stamp::Stamped, targets::TargetCommand};
@@ -415,7 +416,7 @@ fn a_session_without_knight_abilities_keeps_the_combat_page_unchanged() {
             zone: "qeytoqrg".into(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );

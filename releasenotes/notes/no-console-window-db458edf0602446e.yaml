@@ -1,0 +1,2 @@
+fixes:
+  - "Double-clicking the Windows client opens just the game, though a console may flash briefly before Windows 11 24H2. Terminal and script launches still support console output, redirection and exit codes."

@@ -4,10 +4,11 @@
 //! never picked or focused by Bevy, so only `Stage::Typing` translates keyboard
 //! messages. This also lets admission guards withdraw script input first.
 use super::{Field, Form};
+use crate::controls_base::Interaction;
 use crate::keys::Holder;
 use crate::{
     keys::{Typing, modifiers},
-    windows::{Shown, WindowId},
+    windows::{Shown, WindowId, pointer::Pointer},
 };
 use bevy::{
     clipboard::Clipboard,
@@ -17,8 +18,7 @@ use bevy::{
     text::{
         EditableText, EditableTextFilter, FontCx, LayoutCx, LineBreak, TextEdit, TextLayoutInfo,
     },
-    ui::{ContentSize, widget::TextScroll},
-    window::PrimaryWindow,
+    ui::ContentSize,
 };
 
 type Scope = Option<(u64, Option<u64>)>;
@@ -57,7 +57,6 @@ pub(crate) fn spawn(
                 active: false,
             },
             super::Words(field),
-            TextScroll::default(),
             TextLayoutInfo::default(),
             ContentSize::default(),
             EditableText {
@@ -118,7 +117,6 @@ fn visible(mut entity: Entity, nodes: &Query<(Option<&Node>, Option<&ChildOf>)>)
 
 /// Runs before engine focused dispatch as well as after `Stage::Receive`. Acquiring a
 /// visible Bazaar field retires the old editor focus, never targets our child.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn focus(
     shown: Res<Shown>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -127,13 +125,9 @@ pub(super) fn focus(
     mut form: ResMut<Form>,
     mut typing: ResMut<Typing>,
     mut focus: Option<ResMut<InputFocus>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    script: Option<Res<crate::script::Script>>,
 ) {
     form.input.suppress_edges = false;
-    if !shown.displayed(WindowId::BazaarSearch)
-        || !crate::keys::window_owns_input(&windows, script.as_deref())
-    {
+    if !shown.displayed(WindowId::BazaarSearch) {
         form.editing = None;
         form.submit = false;
     } else if mouse.any_just_pressed([MouseButton::Left, MouseButton::Right]) {
@@ -157,7 +151,6 @@ pub(super) fn focus(
 
 /// Native clicks must hand off before the workbench forwards Note input.
 /// Script clicks are rechecked by `focus` after `Stage::Receive` and `guard_scope`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn native_focus(
     shown: Res<Shown>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -166,20 +159,8 @@ pub(crate) fn native_focus(
     form: ResMut<Form>,
     typing: ResMut<Typing>,
     input_focus: Option<ResMut<InputFocus>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    script: Option<Res<crate::script::Script>>,
 ) {
-    focus(
-        shown,
-        mouse,
-        fields,
-        nodes,
-        form,
-        typing,
-        input_focus,
-        windows,
-        script,
-    );
+    focus(shown, mouse, fields, nodes, form, typing, input_focus);
 }
 
 /// Translate snapshots, not final modifier state: scripted chords can arrive
@@ -221,31 +202,18 @@ type Shape<'w> = (
     Option<ResMut<'w, LayoutCx>>,
     Option<ResMut<'w, Clipboard>>,
 );
-type Geometry<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static ComputedNode,
-        &'static UiGlobalTransform,
-        &'static ComputedUiRenderTargetInfo,
-        &'static TextScroll,
-    ),
->;
+type Geometry<'w, 's> = Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>;
 
 fn pointer_edit(
     entity: Entity,
     extend: bool,
-    windows: &Query<&Window, With<PrimaryWindow>>,
+    pointer: &Pointer<'_, '_>,
     geometry: &Geometry<'_, '_>,
-    ui_scale: f32,
+    scroll: Vec2,
 ) -> Option<TextEdit> {
-    let point = windows.single().ok()?.cursor_position()?;
-    let (node, transform, target, scroll) = geometry.get(entity).ok()?;
-    let local = transform
-        .try_inverse()?
-        .transform_point2(point * target.scale_factor() / ui_scale)
-        - node.content_box().min
-        + scroll.0;
+    let point = pointer.point()?.at;
+    let (node, transform) = geometry.get(entity).ok()?;
+    let local = transform.try_inverse()?.transform_point2(point) - node.content_box().min + scroll;
     Some(if extend {
         TextEdit::ExtendSelectionToPoint(local)
     } else {
@@ -258,17 +226,13 @@ pub(super) fn edit(
     mut messages: MessageReader<KeyboardInput>,
     keys: Res<ButtonInput<Key>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    pointer: Pointer,
     geometry: Geometry,
-    ui_scale: Option<Res<UiScale>>,
     mut form: ResMut<Form>,
     mut typing: ResMut<Typing>,
     mut lines: Query<(Entity, &mut Line, &mut EditableText)>,
     (fonts, layout, clipboard): Shape,
 ) {
-    // Retire the previous frame even when hidden, unfocused or without a
-    // usable editor. Chat consumes a new claim exactly once after this system.
-    typing.retire_early_escape();
     let events: Vec<_> = messages.read().cloned().collect();
     form.input.ready = true;
     for (_, mut line, mut edit) in &mut lines {
@@ -296,9 +260,9 @@ pub(super) fn edit(
         && let Some(point) = pointer_edit(
             entity,
             !mouse.just_pressed(MouseButton::Left),
-            &windows,
+            &pointer,
             &geometry,
-            ui_scale.as_ref().map_or(1.0, |scale| scale.0),
+            edit.viewport.offset,
         )
     {
         edit.queue_edit(point);
@@ -342,16 +306,8 @@ pub(super) fn edit(
 
 /// Engine layout supplies the selection and caret geometry. Only presentation
 /// is opt-in: the child stays outside automatic keyboard/pointer dispatch.
-fn present(
-    mut lines: Query<(
-        &Line,
-        &EditableText,
-        &ComputedNode,
-        &mut TextLayoutInfo,
-        &mut TextScroll,
-    )>,
-) {
-    for (line, edit, node, mut layout, mut scroll) in &mut lines {
+fn present(mut lines: Query<(&Line, &mut EditableText, &ComputedNode, &mut TextLayoutInfo)>) {
+    for (line, mut edit, node, mut layout) in &mut lines {
         if !line.active {
             layout.selection_rects.clear();
             if let Some((visible, _)) = &mut layout.cursor {
@@ -369,15 +325,15 @@ fn present(
             Vec2::new(cursor.x1 as f32, cursor.y1 as f32),
         );
         layout.cursor = Some((true, cursor));
-        scroll.0.x = reveal(
-            scroll.0.x,
+        edit.viewport.offset.x = reveal(
+            edit.viewport.offset.x,
             node.content_box().width(),
             cursor,
             layout.size.x,
         );
         // The wrapper already centers a single line. Never reintroduce a
         // multiline vertical scroll into the authored numeric client height.
-        scroll.0.y = 0.0;
+        edit.viewport.offset.y = 0.0;
     }
 }
 
@@ -408,7 +364,8 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             PostUpdate,
             present
-                .after(bevy::ui::widget::scroll_editable_text)
+                .after(bevy::ui::UiSystems::Layout)
+                .after(bevy::ui::widget::update_editable_text_layout)
                 .in_set(bevy::ui::UiSystems::PostLayout),
         );
 }

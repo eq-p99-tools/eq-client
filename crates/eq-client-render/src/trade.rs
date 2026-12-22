@@ -3,6 +3,7 @@
 //! L loots the targeted corpse, U trades with the targeted NPC, and Escape
 //! closes the window (see `escape`). A window closes only once the server has
 //! been told, so the server never keeps a session the player can no longer end.
+use crate::controls_base::{Button, Interaction};
 use crate::{
     online::OnlineState,
     outbox::{Outbox, Refusal, Stamp},
@@ -13,29 +14,30 @@ use eq_client_core::abilities::SkillCommand;
 use eq_client_core::combat::CombatCommand;
 use eq_client_core::loot::LootCommand;
 use eq_client_core::merchant::MerchantCommand;
-use eq_client_core::{ClientCommand, SpawnKind, inventory::InventoryItem, world::ClientWorld};
+use eq_client_core::{
+    ClientCommand, SpawnKind,
+    inventory::{InventoryItem, InventorySlot},
+    no_drop::is_no_drop,
+    services::Service,
+    world::{Asked, ClientWorld, Goods, Request, TradeRefused, holds_items},
+};
 
 use super::windows;
 
 mod auto_loot;
 mod loot_clicks;
 pub(crate) mod loot_range;
-mod loot_requests;
 mod merchant;
 mod merchant_quantity;
 pub(crate) mod no_drop;
-pub(crate) use merchant_quantity::Selection as MerchantSelection;
+pub(crate) use merchant_quantity::{Selection as MerchantSelection, merchant_status};
 pub(crate) mod spawn_use;
-use loot_requests::PendingLoot;
 pub(crate) use merchant::{
     ChosenPicture, MerchantRows, MerchantSlot, chosen, fill as fill_wares, picture,
 };
 
-/// The NPC class that answers ordinary shop requests; servers ignore other classes.
-const MERCHANT_CLASS: u8 = 41;
-
-/// The NPC class that keeps the player's bank.
-const BANKER_CLASS: u8 = 40;
+/// Why nothing is looted while the cursor holds an item.
+const CURSOR_FULL: &str = "Your cursor must be empty to loot.";
 
 /// The open loot and merchant windows: what they show besides the world's
 /// lists, which say what is on the corpse and for sale.
@@ -46,12 +48,17 @@ pub(super) struct TradeState {
     automatic: auto_loot::AutoLoot,
     /// One scene click, consumed once in its own admission.
     right_clicked: Option<(u64, u16)>,
-    loot: Option<LootWindow>,
-    merchant: Option<MerchantWindow>,
-    /// Shop open was queued. Only a matching received answer or a new
-    /// admission resolves it for scripted interaction.
-    opening_shop: Option<(u64, u16)>,
-    merchant_pending: Option<merchant_quantity::Pending>,
+    /// Whether the player asked for everything on the open corpse.
+    loot_all: bool,
+    /// The admission and corpse whose looting waits for an empty cursor, as
+    /// the chat has said.
+    waits_for_cursor: Option<(u64, u16)>,
+    /// Whether the merchant window is on the player's screen, as last drawn.
+    /// The world says whether a shop is open; this only says what a press on
+    /// a carried item was made at, in the frame the shop opens or closes.
+    shop_shown: bool,
+    /// What the merchant window has chosen to buy or to sell.
+    chosen: Option<Goods>,
     /// Words/pricing retained for a matched sale result, never a local success.
     merchant_sale: Option<merchant_quantity::SaleNotice>,
     /// Revisions bound when the current item was selected.
@@ -62,29 +69,6 @@ pub(super) struct TradeState {
     prices: Option<eq_client_assets::merchants::MerchantPrices>,
     /// A NO DROP loot the dialog asks about, or is about to.
     no_drop: no_drop::Confirm,
-}
-
-struct LootWindow {
-    name: String,
-    /// The opening action awaiting a local disposition.
-    opening: Option<PendingLoot>,
-    /// The item action awaiting its local disposition or the server's reply.
-    pending: Option<PendingLoot>,
-    loot_all: bool,
-}
-
-struct MerchantWindow {
-    name: String,
-    /// What the skin's merchant window has chosen to buy or to sell.
-    chosen: Option<Chosen>,
-}
-
-/// An item chosen in the skin's merchant window: one of the merchant's
-/// wares, by list slot, or one of the player's carried items to sell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Chosen {
-    Ware(u32),
-    Carried(i32),
 }
 
 impl TradeState {
@@ -98,34 +82,19 @@ impl TradeState {
         revision: Option<u64>,
     ) {
         let world = online.world();
-        if self.loot.is_some()
-            || world.loot().is_some()
-            || self.merchant.is_some()
-            || world.merchant().is_some()
-            || self.merchant_pending.is_some()
-            || world.exchange().is_some()
-            || world.container().is_some()
-            || world.pending_container_open().is_some()
-            || world.combining().is_some()
-            || world.training().is_some()
-            || world.inventory_moves_pending()
-        {
+        if world.busy() {
             return;
         }
-        let Some(spawn) = world.spawn(target).filter(|spawn| {
+        if !world.spawn(target).is_some_and(|spawn| {
             Some(spawn.revision) == revision
                 && world.target().selected == Some(target)
                 && !world.target_stale()
                 && !spawn.state.invisible
-                && matches!(
-                    spawn.state.kind,
-                    SpawnKind::NpcCorpse | SpawnKind::PlayerCorpse
-                )
-        }) else {
+                && Service::of(&spawn.state) == Some(Service::Corpse)
+        }) {
             return;
-        };
-        let name = eq_client_core::entities::display_name(&spawn.state.name);
-        let _ = self.open_loot(online, outbox, stamp, target, name);
+        }
+        let _ = self.open_loot(online, outbox, stamp, target);
     }
 
     /// A script withdrawn before release must not leave a native right gesture.
@@ -142,20 +111,23 @@ impl TradeState {
     ) -> bool {
         let ready = !world.ability_reply_pending()
             && !self.range.closing(world)
-            && self
-                .loot
-                .as_ref()
-                .is_some_and(|window| window.pending.is_none())
+            && !taking_loot(world)
             && world
                 .loot()
                 .is_some_and(|loot| loot.items.contains_key(&place));
         if ready && !loot_clicks::cursor_empty(world) {
-            chat.history.push(super::chat::system_line(
-                "Your cursor must be empty to loot.",
-            ));
+            chat.history.push(super::chat::system_line(CURSOR_FULL));
             return false;
         }
         ready
+    }
+
+    /// Says that looting everything on a corpse waits for an empty cursor,
+    /// once until the cursor empties or the player asks again.
+    fn wait_for_cursor(&mut self, corpse: (u64, u16), chat: &mut super::chat::ChatState) {
+        if self.waits_for_cursor.replace(corpse) != Some(corpse) {
+            chat.history.push(super::chat::system_line(CURSOR_FULL));
+        }
     }
 
     /// The spawn a scene click or the Use key asked to use, until taken.
@@ -164,9 +136,45 @@ impl TradeState {
         self.right_clicked.map(|(_, id)| id)
     }
 
-    #[cfg(test)]
-    pub(crate) const fn has_loot_window(&self) -> bool {
-        self.loot.is_some()
+    /// Opens what a spawn offers. A right click, the loot and trade keys and
+    /// a script's `interact` all end here.
+    fn open_service(
+        &mut self,
+        online: &mut OnlineState,
+        outbox: &Outbox,
+        shown: &mut windows::Shown,
+        stamp: Stamp,
+        (id, service): (u16, Service),
+    ) -> Result<(), &'static str> {
+        match service {
+            Service::Corpse => self.open_loot(online, outbox, stamp, id),
+            // Only the server's answer opens the window. Where the reach is
+            // unread, a merchant out of the server's range gets no answer
+            // and nothing opens; whether the official client says anything
+            // then is inferred (item 6.236).
+            Service::Merchant => {
+                let player = online.world().player().ok_or("Enter the world first")?;
+                let own_id = player.spawn_id;
+                open_shop(online, outbox, stamp, id, own_id)
+            }
+            Service::AdventureMerchant => {
+                crate::purchases::open_adventure(online.world(), outbox, id)
+            }
+            // A banker opens the bank, drawn from the skin, while in reach.
+            Service::Banker => {
+                shown.open(windows::WindowId::Bank);
+                Ok(())
+            }
+            // A guildmaster's answer opens the Training window.
+            Service::Guildmaster => outbox
+                .send(
+                    online.world(),
+                    ClientCommand::Skill(stamp.on(SkillCommand::Train {
+                        request: eq_client_core::training::TrainingRequest::Open { trainer: id },
+                    })),
+                )
+                .map_err(Refusal::text),
+        }
     }
 
     fn open_loot(
@@ -175,9 +183,8 @@ impl TradeState {
         outbox: &Outbox,
         stamp: Stamp,
         corpse_id: u16,
-        name: String,
     ) -> Result<(), &'static str> {
-        if online.world().ability_reply_pending() || online.world().casting().holds_courtesy() {
+        if holds_corpses_shut(online.world()) {
             return Err("Wait for the current action");
         }
         outbox
@@ -186,77 +193,22 @@ impl TradeState {
                 ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
             )
             .map_err(Refusal::text)?;
-        online.open_loot(corpse_id);
+        online.asked(stamp, Request::OpenCorpse { corpse_id });
         // Reopening even the same corpse is a fresh native close latch.
         self.range = loot_range::RangeClose::default();
-        self.loot = Some(LootWindow {
-            name,
-            opening: Some(PendingLoot::new(
-                stamp,
-                eq_client_core::loot::LootRequest::Open { corpse_id },
-            )),
-            pending: None,
-            loot_all: false,
-        });
+        self.loot_all = false;
         self.changed();
         Ok(())
     }
 
-    fn open_shop(
-        &mut self,
-        world: &ClientWorld,
-        outbox: &Outbox,
-        stamp: Stamp,
-        merchant_id: u16,
-        own_id: u16,
-    ) -> Result<(), &'static str> {
-        outbox
-            .send(
-                world,
-                ClientCommand::Merchant(stamp.on(MerchantCommand::Shop {
-                    merchant_id,
-                    own_id,
-                    open: true,
-                })),
-            )
-            .map_err(Refusal::text)?;
-        // The latest request is the one awaiting an answer. A request the
-        // server never answers must not keep the fence on its merchant.
-        self.opening_shop = Some((stamp.session_id, merchant_id));
-        Ok(())
-    }
-
-    pub(crate) fn opening_shop(&self, world: &ClientWorld) -> Option<u16> {
-        let (admission, merchant) = self.opening_shop?;
-        (world.session_id() == Some(admission)
-            && world
-                .merchant()
-                .is_none_or(|shop| shop.merchant_id != merchant))
-        .then_some(merchant)
-    }
-
-    pub(crate) fn reset_opening_shop(&mut self) {
-        self.opening_shop = None;
-    }
-
-    /// The name of the corpse the loot window is open on.
-    pub(crate) fn corpse(&self) -> Option<&str> {
-        self.loot.as_ref().map(|window| window.name.as_str())
-    }
-
-    /// The name of the merchant the merchant window is open at.
-    pub(crate) fn merchant(&self) -> Option<&str> {
-        self.merchant.as_ref().map(|window| window.name.as_str())
-    }
-
     /// What the skin's merchant window has chosen, if anything.
-    pub(crate) fn chosen(&self) -> Option<Chosen> {
-        self.merchant.as_ref().and_then(|window| window.chosen)
+    pub(crate) const fn chosen(&self) -> Option<Goods> {
+        self.chosen
     }
 
     /// A persistent inventory selection while its merchant and item remain.
     pub(crate) fn selected_sale(&self, world: &ClientWorld, slot: i32) -> bool {
-        self.chosen() == Some(Chosen::Carried(slot))
+        self.chosen() == Some(Goods::Carried(slot))
             && world.merchant().is_some()
             && !world.inventory().stale()
             && world
@@ -270,10 +222,10 @@ impl TradeState {
     /// click to the inventory, when no merchant is open or the slot is not
     /// one a merchant buys from.
     pub(crate) fn offer(&mut self, slot: i32) -> bool {
-        let Some(window) = self.merchant.as_mut().filter(|_| sellable_slot(slot)) else {
+        if !self.shop_shown || !InventorySlot(slot).is_carried() {
             return false;
-        };
-        window.chosen = Some(Chosen::Carried(slot));
+        }
+        self.chosen = Some(Goods::Carried(slot));
         self.merchant_choice = None;
         self.changed();
         true
@@ -322,87 +274,109 @@ impl TradeState {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Opens the offline preview's loot and merchant windows, named as the
-    /// player's own requests would name them.
-    pub(crate) fn preview(&mut self, corpse: &str, merchant: &str) {
-        self.loot = Some(LootWindow {
-            name: corpse.into(),
-            opening: None,
-            pending: None,
-            loot_all: false,
-        });
-        self.merchant = Some(MerchantWindow {
-            name: merchant.into(),
-            chosen: None,
-        });
-        self.changed();
-    }
-
-    /// Closes the windows whose corpse or merchant the world no longer has
-    /// open: the server closed or refused them, or the zone ended. Opens the
-    /// merchant window once the server opens a merchant, named as the
-    /// merchant is shown.
+    /// Drops what the windows had chosen or asked for once the corpse or the
+    /// shop it was about is no longer open in the world: the server closed or
+    /// refused it, or the zone ended.
     pub(super) fn follow(&mut self, world: &ClientWorld) {
-        if self.opening_shop(world).is_none() {
-            self.opening_shop = None;
+        if world.loot().is_none() {
+            self.loot_all = false;
         }
-        if self
-            .merchant_choice
-            .is_some_and(|selection| !selection.same_shop(world))
-        {
-            self.merchant = None;
-            self.merchant_choice = None;
-            self.merchant_pending = None;
+        if world.requests().get(Asked::Trade).is_none() {
             self.merchant_sale = None;
-            self.changed();
         }
-        if self.loot.is_some() && world.loot().is_none() {
-            self.loot = None;
+        let open = world.merchant().is_some();
+        let stale = self
+            .merchant_choice
+            .is_some_and(|selection| !selection.same_shop(world));
+        if stale || self.shop_shown != open {
+            self.shop_shown = open;
+            self.chosen = None;
+            self.merchant_choice = None;
             self.changed();
-        }
-        match (self.merchant.is_some(), world.merchant()) {
-            (true, None) => {
-                self.merchant = None;
-                self.merchant_pending = None;
-                self.merchant_sale = None;
-                self.merchant_choice = None;
-                self.changed();
-            }
-            (false, Some(merchant)) => {
-                let name = world
-                    .spawn(merchant.merchant_id)
-                    .map(|spawn| eq_client_core::entities::display_name(&spawn.state.name))
-                    .unwrap_or_default();
-                self.merchant = Some(MerchantWindow { name, chosen: None });
-                self.changed();
-            }
-            _ => (),
         }
     }
 
-    /// The server answered a request for a place on the corpse.
-    pub(super) fn taken(&mut self, place: u16, accepted: bool) {
-        if let Some(window) = self.loot.as_mut() {
-            if window.pending.and_then(PendingLoot::place) == Some(place) {
-                window.pending = None;
-            }
-            if !accepted {
-                window.loot_all = false;
-            }
-        }
+    /// The player gets no more of the corpse by themselves asking for it
+    /// all: an item was refused, or came with a receipt that does not say
+    /// the next one may be asked for.
+    pub(super) fn stop_looting_all(&mut self) {
+        self.loot_all = false;
         self.changed();
     }
+}
 
-    /// Receipt retires the matching manual request, without claiming item
-    /// delivery or driving another automatic request.
-    pub(super) fn received(&mut self, place: u16) {
-        if let Some(window) = self.loot.as_mut() {
-            if window.pending.and_then(PendingLoot::place) == Some(place) {
-                window.pending = None;
-            }
-            window.loot_all = false;
-        }
-        self.changed();
+/// Whether an action under way keeps the player from opening a corpse.
+fn holds_corpses_shut(world: &ClientWorld) -> bool {
+    world.ability_reply_pending() || world.casting().holds_courtesy()
+}
+
+/// What the trade key opens at the target. An NPC whose class the server left
+/// out is asked to trade, and its silence is the answer.
+fn trade_key_opens(world: &ClientWorld) -> Option<(u16, Service)> {
+    let id = world.target().selected?;
+    let spawn = &world.spawn(id)?.state;
+    let service = match Service::of(spawn) {
+        None if spawn.kind == SpawnKind::Npc && spawn.class.is_none() => Service::Merchant,
+        service => service?,
+    };
+    (service != Service::Corpse && !spawn.invisible).then_some((id, service))
+}
+
+/// Whether an item on the corpse is on its way.
+fn taking_loot(world: &ClientWorld) -> bool {
+    world.requests().get(Asked::Loot).is_some()
+}
+
+/// Asks a merchant to trade; only the server's answer opens the shop. The
+/// world keeps the request until some shop answers.
+fn open_shop(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    stamp: Stamp,
+    merchant_id: u16,
+    own_id: u16,
+) -> Result<(), &'static str> {
+    outbox
+        .send(
+            online.world(),
+            ClientCommand::Merchant(stamp.on(MerchantCommand::Shop {
+                merchant_id,
+                own_id,
+                open: true,
+            })),
+        )
+        .map_err(Refusal::text)?;
+    online.asked(stamp, Request::OpenShop { merchant_id });
+    Ok(())
+}
+
+/// Asks for an item on the corpse; the world keeps the request until its
+/// answer.
+fn take_loot(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    stamp: Stamp,
+    (corpse_id, own_id, place, auto): (u16, u16, u16, bool),
+) {
+    let command = LootCommand::Take {
+        corpse_id,
+        own_id,
+        place,
+        auto,
+    };
+    if outbox
+        .send(online.world(), ClientCommand::Looting(stamp.on(command)))
+        .is_ok()
+    {
+        online.asked(
+            stamp,
+            Request::TakeLoot {
+                corpse_id,
+                own_id,
+                place,
+                auto,
+            },
+        );
     }
 }
 
@@ -542,6 +516,9 @@ pub(super) fn input(
         eq_client_core::no_drop::LootNoDrop::Take
     };
     trade.follow(online.world());
+    if loot_clicks::cursor_empty(online.world()) {
+        trade.waits_for_cursor = None;
+    }
     inventory.refresh_merchant(&trade, online.world());
     if trade.chosen().is_some() && trade.merchant_choice.is_none() {
         trade.merchant_choice = trade.quantity_selection(online.world());
@@ -588,20 +565,14 @@ pub(super) fn input(
     let send = |world: &eq_client_core::world::ClientWorld, command: ClientCommand| {
         outbox.send(world, command).is_ok()
     };
-    // The target's ID, kind, class, visibility and shown name.
-    let targeted = right_clicked
-        .map(spawn_use::Use::id)
-        .or(online.world().target().selected)
-        .and_then(|id| {
-            let spawn = &online.world().spawn(id)?.state;
-            Some((
-                id,
-                spawn.kind,
-                spawn.class,
-                spawn.invisible,
-                eq_client_core::entities::display_name(&spawn.name),
-            ))
-        });
+    let used = match right_clicked {
+        Some(spawn_use::Use::Open(id, service)) => Some((id, service)),
+        _ => None,
+    };
+    let (used_corpse, used_trader) = match used {
+        Some((_, Service::Corpse)) => (used, None),
+        _ => (None, used),
+    };
     // Loot cells have their own two-button rule; do not also consume their
     // generic left-release/OnPress action, including a scripted right press.
     let mut clicked: Vec<Action> = buttons
@@ -617,99 +588,47 @@ pub(super) fn input(
         }
         _ => (),
     }
-    if keys.pressed(super::keys::Act::Loot)
-        || matches!(right_clicked, Some(spawn_use::Use::Loot(_)))
-    {
-        if trade.loot.is_some() {
+    if keys.pressed(super::keys::Act::Loot) || used_corpse.is_some() {
+        let corpse = used_corpse.or_else(|| {
+            let id = online.world().target().selected?;
+            let service = Service::of(&online.world().spawn(id)?.state)?;
+            (service == Service::Corpse).then_some((id, service))
+        });
+        if online.world().loot().is_some() {
             clicked.push(Action::EndLoot);
-        } else if let Some((corpse_id, _, _, _, name)) = targeted
-            .clone()
-            .filter(|(_, kind, ..)| matches!(kind, SpawnKind::NpcCorpse | SpawnKind::PlayerCorpse))
-        {
-            let _ = trade.open_loot(&mut online, &outbox, stamp, corpse_id, name);
+        } else if let Some(corpse) = corpse {
+            let _ = trade.open_service(&mut online, &outbox, &mut shown, stamp, corpse);
         } else {
             chat.history
                 .push(super::chat::system_line("Target a corpse to loot it."));
         }
     }
-    if keys.pressed(super::keys::Act::Trade)
-        || matches!(right_clicked, Some(spawn_use::Use::Trade(_)))
-    {
-        let banker = targeted.as_ref().is_some_and(|(_, kind, class, ..)| {
-            *kind == SpawnKind::Npc && *class == Some(BANKER_CLASS)
-        });
-        let guildmaster = targeted
-            .as_ref()
-            .filter(|(_, kind, class, invisible, _)| {
-                *kind == SpawnKind::Npc && !invisible && super::training::is_guildmaster(*class)
-            })
-            .map(|(trainer, ..)| *trainer);
-        let adventure = targeted
-            .as_ref()
-            .filter(|(_, kind, class, invisible, _)| {
-                *kind == SpawnKind::Npc
-                    && *class == Some(eq_client_core::purchases::ADVENTURE_MERCHANT_CLASS)
-                    && !invisible
-            })
-            .map(|(merchant, ..)| *merchant);
-        if trade.merchant.is_some() {
+    if keys.pressed(super::keys::Act::Trade) || used_trader.is_some() {
+        if online.world().merchant().is_some() {
             clicked.push(Action::EndShop);
-        } else if let Some(merchant) = adventure {
-            let _ = crate::purchases::open_adventure(online.world(), &outbox, merchant);
-        } else if let Some((merchant_id, ..)) = targeted.filter(|(_, kind, class, invisible, _)| {
-            *kind == SpawnKind::Npc
-                && !invisible
-                && class.is_none_or(|class| class == MERCHANT_CLASS)
-        }) {
-            let out_of_reach = merchant_reach(settings.0.installed_client).is_some_and(|reach| {
-                online
-                    .world()
-                    .player()
-                    .zip(online.world().spawn(merchant_id))
-                    .is_some_and(|(player, merchant)| {
-                        !reach.admits(player.position, merchant.state.position)
-                    })
-            });
+        } else if let Some((id, service)) = used_trader.or_else(|| trade_key_opens(online.world()))
+        {
+            let out_of_reach = service == Service::Merchant
+                && merchant_reach(settings.0.installed_client).is_some_and(|reach| {
+                    online
+                        .world()
+                        .player()
+                        .zip(online.world().spawn(id))
+                        .is_some_and(|(player, merchant)| {
+                            !reach.admits(player.position, merchant.state.position)
+                        })
+                });
             if out_of_reach {
                 // Out of the generation's reach the program considers the
                 // merchant instead of asking to trade (TAKP read T6).
-                send(
-                    online.world(),
-                    ClientCommand::Combat(
-                        Stamp {
-                            session_id,
-                            created: now,
-                        }
-                        .on(CombatCommand::Consider {
-                            own_id,
-                            target_id: merchant_id,
-                        }),
-                    ),
-                );
+                let consider = CombatCommand::Consider {
+                    own_id,
+                    target_id: id,
+                };
+                let _ = outbox.send(online.world(), ClientCommand::Combat(stamp.on(consider)));
             } else {
-                // Only the server's answer opens the window. Where the reach
-                // is unread, a merchant out of the server's range gets no
-                // answer and nothing opens; whether the official client says
-                // anything then is inferred (item 6.236).
-                let _ = trade.open_shop(online.world(), &outbox, stamp, merchant_id, own_id);
+                let _ = trade.open_service(&mut online, &outbox, &mut shown, stamp, (id, service));
             }
-        } else if let Some(trainer) = guildmaster {
-            // A guildmaster's answer opens the Training window.
-            send(
-                online.world(),
-                ClientCommand::Skill(
-                    Stamp {
-                        session_id,
-                        created: now,
-                    }
-                    .on(SkillCommand::Train {
-                        request: eq_client_core::training::TrainingRequest::Open { trainer },
-                    }),
-                ),
-            );
-        } else if banker {
-            // A banker opens the bank, drawn from the skin, while in reach.
-            shown.open(windows::WindowId::Bank);
         } else {
             chat.history.push(super::chat::system_line(
                 "Target a merchant to trade with it.",
@@ -725,10 +644,9 @@ pub(super) fn input(
     if closing {
         inventory.cancel_merchant();
     } else if let Some((selection, quantity)) = inventory.take_merchant()
-        && let Err(reason) =
-            trade.submit_quantity(online.world(), &outbox, stamp, selection, quantity)
+        && let Err(reason) = trade.submit_quantity(&mut online, &outbox, stamp, selection, quantity)
     {
-        say_refused(&mut chat, &messages, &trade, online.world(), reason);
+        say_refused(&mut chat, &messages, online.world(), reason);
     }
     for action in clicked {
         if trade.range.closing(online.world())
@@ -749,14 +667,14 @@ pub(super) fn input(
                 continue;
             }
             let choice = match action {
-                Action::Buy(slot) => Some(Chosen::Ware(slot)),
-                Action::Sell(slot) => Some(Chosen::Carried(slot)),
+                Action::Buy(slot) => Some(Goods::Ware(slot)),
+                Action::Sell(slot) => Some(Goods::Carried(slot)),
                 Action::BuyChosen => trade
                     .chosen()
-                    .filter(|choice| matches!(choice, Chosen::Ware(_))),
+                    .filter(|choice| matches!(choice, Goods::Ware(_))),
                 Action::SellChosen => trade
                     .chosen()
-                    .filter(|choice| matches!(choice, Chosen::Carried(_))),
+                    .filter(|choice| matches!(choice, Goods::Carried(_))),
                 _ => None,
             };
             if let Some(choice) = choice {
@@ -770,28 +688,16 @@ pub(super) fn input(
                 }
                 match trade.quantity_limit(online.world(), choice) {
                     Ok(limit) => {
-                        if let Some(window) = trade.merchant.as_mut() {
-                            window.chosen = Some(choice);
-                        }
+                        trade.chosen = Some(choice);
                         trade.changed();
                         if let Some(selection) = trade.quantity_selection(online.world()) {
                             trade.merchant_choice = Some(selection);
                             inventory.cancel_merchant();
                             if limit == 1 {
-                                if let Err(reason) = trade.submit_quantity(
-                                    online.world(),
-                                    &outbox,
-                                    stamp,
-                                    selection,
-                                    1,
-                                ) {
-                                    say_refused(
-                                        &mut chat,
-                                        &messages,
-                                        &trade,
-                                        online.world(),
-                                        reason,
-                                    );
+                                if let Err(reason) =
+                                    trade.submit_quantity(&mut online, &outbox, stamp, selection, 1)
+                                {
+                                    say_refused(&mut chat, &messages, online.world(), reason);
                                 }
                             } else {
                                 inventory.select_merchant(selection, limit);
@@ -806,7 +712,7 @@ pub(super) fn input(
                         }
                     }
                     Err(reason) => {
-                        say_refused(&mut chat, &messages, &trade, online.world(), reason);
+                        say_refused(&mut chat, &messages, online.world(), reason);
                     }
                 }
             }
@@ -815,21 +721,13 @@ pub(super) fn input(
         // The skin's Buy and Sell act on what its window has chosen.
         let chosen = trade.chosen();
         let action = match (action, chosen) {
-            (Action::BuyChosen, Some(Chosen::Ware(slot))) => Action::Buy(slot),
-            (Action::SellChosen, Some(Chosen::Carried(slot))) => {
+            (Action::BuyChosen, Some(Goods::Ware(slot))) => Action::Buy(slot),
+            (Action::SellChosen, Some(Goods::Carried(slot))) => {
                 if online.world().ability_reply_pending() {
-                    say_refused(
-                        &mut chat,
-                        &messages,
-                        &trade,
-                        online.world(),
-                        merchant_quantity::Refused::SaleHeld,
-                    );
+                    say_refused(&mut chat, &messages, online.world(), TradeRefused::SaleHeld);
                     continue;
                 }
-                if let Some(window) = trade.merchant.as_mut() {
-                    window.chosen = None;
-                }
+                trade.chosen = None;
                 trade.changed();
                 Action::Sell(slot)
             }
@@ -848,36 +746,13 @@ pub(super) fn input(
                     trade.no_drop.want(question);
                     continue;
                 }
-                if let Some(window) = trade
-                    .loot
-                    .as_mut()
-                    .filter(|window| window.pending.is_none())
-                    && let Some(corpse_id) = corpse
-                    && send(
-                        online.world(),
-                        ClientCommand::Looting(
-                            Stamp {
-                                session_id,
-                                created: now,
-                            }
-                            .on(LootCommand::Take {
-                                corpse_id,
-                                own_id,
-                                place,
-                                auto,
-                            }),
-                        ),
-                    )
-                {
-                    window.pending = Some(PendingLoot::new(
+                if let Some(corpse_id) = corpse {
+                    take_loot(
+                        &mut online,
+                        &outbox,
                         stamp,
-                        eq_client_core::loot::LootRequest::Item {
-                            corpse_id,
-                            own_id,
-                            place,
-                            auto,
-                        },
-                    ));
+                        (corpse_id, own_id, place, auto),
+                    );
                 }
             }
             Action::TakeAll => {
@@ -885,12 +760,13 @@ pub(super) fn input(
                     chat.history.push(super::chat::system_line(
                         "Take items individually; automatic looting is unavailable here.",
                     ));
-                } else if let Some(window) = trade.loot.as_mut() {
-                    window.loot_all = true;
+                } else if online.world().loot().is_some() {
+                    trade.loot_all = true;
+                    trade.waits_for_cursor = None;
                 }
             }
             Action::EndLoot => {
-                if let Some(corpse_id) = corpse.filter(|_| trade.loot.is_some())
+                if let Some(corpse_id) = corpse
                     && send(
                         online.world(),
                         ClientCommand::Looting(
@@ -899,7 +775,7 @@ pub(super) fn input(
                     )
                 {
                     online.close_loot();
-                    trade.loot = None;
+                    trade.loot_all = false;
                     trade.changed();
                 }
             }
@@ -907,11 +783,12 @@ pub(super) fn input(
                 // The Mac-era client sends no buy the coins on the player
                 // don't cover, and says so.
                 if let Some(short) = short_of(&trade, online.world(), slot, 1) {
-                    let names = short_names(&trade, online.world(), slot);
+                    let names = short_names(online.world(), slot);
                     chat.refuse(messages.said(short, &names));
                     continue;
                 }
-                if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some()) {
+                if let Some(merchant_id) = merchant.filter(|_| online.world().merchant().is_some())
+                {
                     send(
                         online.world(),
                         ClientCommand::Merchant(
@@ -940,7 +817,7 @@ pub(super) fn input(
                 else {
                     continue;
                 };
-                if no_drop(item) {
+                if is_no_drop(item) {
                     chat.history.push(super::chat::system_line(
                         "The merchant will not buy NO DROP items.",
                     ));
@@ -961,7 +838,8 @@ pub(super) fn input(
                 {
                     continue;
                 }
-                if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some()) {
+                if let Some(merchant_id) = merchant.filter(|_| online.world().merchant().is_some())
+                {
                     send(
                         online.world(),
                         ClientCommand::Merchant(
@@ -987,16 +865,15 @@ pub(super) fn input(
                     .world()
                     .merchant()
                     .is_some_and(|merchant| merchant.stock.contains_key(&slot))
-                    && let Some(window) = trade.merchant.as_mut()
                 {
-                    window.chosen = Some(Chosen::Ware(slot));
+                    trade.chosen = Some(Goods::Ware(slot));
                     trade.changed();
                     trade.merchant_choice = trade.quantity_selection(online.world());
                 }
             }
             Action::BuyChosen | Action::SellChosen => (),
             Action::EndShop => {
-                if let Some(merchant_id) = merchant.filter(|_| trade.merchant.is_some())
+                if let Some(merchant_id) = merchant.filter(|_| online.world().merchant().is_some())
                     && send(
                         online.world(),
                         ClientCommand::Merchant(
@@ -1013,24 +890,20 @@ pub(super) fn input(
                     )
                 {
                     online.close_shop();
-                    trade.merchant = None;
-                    trade.changed();
+                    trade.follow(online.world());
                 }
             }
         }
     }
     // Preserve the existing loop only where its reply boundary is supported.
-    let next = trade
-        .loot
-        .as_ref()
-        .filter(|window| window.loot_all && window.pending.is_none())
+    let next = Some(())
+        .filter(|()| trade.loot_all && !taking_loot(online.world()))
         // Both explicit Loot All and automatic continuation retain their work
         // through casting, independently of the manual courtesy choice.
-        .filter(|_| !crate::spellbook::action_pending(online.world()))
-        .filter(|_| !online.world().ability_reply_pending())
-        .filter(|_| !trade.range.closing(online.world()))
-        .filter(|_| loot_clicks::cursor_empty(online.world()))
-        .filter(|_| online.world().loot_continuation().automatic())
+        .filter(|()| !crate::spellbook::action_pending(online.world()))
+        .filter(|()| !online.world().ability_reply_pending())
+        .filter(|()| !trade.range.closing(online.world()))
+        .filter(|()| online.world().loot_continuation().automatic())
         .and(online.world().loot())
         .filter(|loot| loot.listed)
         .map(|loot| {
@@ -1041,44 +914,27 @@ pub(super) fn input(
             let place = loot
                 .items
                 .iter()
-                .find(|(_, item)| (!automatic || !no_drop(item)) && !asks(item))
+                .find(|(_, item)| (!automatic || !is_no_drop(item)) && !asks(item))
                 .map(|(place, _)| *place);
             let held = loot.items.values().any(asks);
             (loot.corpse_id, place, held)
         });
     match next {
-        Some((_, None, true)) => {
-            if let Some(window) = trade.loot.as_mut() {
-                window.loot_all = false;
+        Some((corpse_id, place, _)) if !loot_clicks::cursor_empty(online.world()) => {
+            if place.is_some() {
+                trade.wait_for_cursor((session_id, corpse_id), &mut chat);
             }
         }
+        Some((_, None, true)) => {
+            trade.loot_all = false;
+        }
         Some((corpse_id, Some(place), _)) => {
-            if send(
-                online.world(),
-                ClientCommand::Looting(
-                    Stamp {
-                        session_id,
-                        created: now,
-                    }
-                    .on(LootCommand::Take {
-                        corpse_id,
-                        own_id,
-                        place,
-                        auto: true,
-                    }),
-                ),
-            ) && let Some(window) = trade.loot.as_mut()
-            {
-                window.pending = Some(PendingLoot::new(
-                    stamp,
-                    eq_client_core::loot::LootRequest::Item {
-                        corpse_id,
-                        own_id,
-                        place,
-                        auto: true,
-                    },
-                ));
-            }
+            take_loot(
+                &mut online,
+                &outbox,
+                stamp,
+                (corpse_id, own_id, place, true),
+            );
         }
         Some((corpse_id, None, false))
             if send(
@@ -1087,7 +943,7 @@ pub(super) fn input(
             ) =>
         {
             online.close_loot();
-            trade.loot = None;
+            trade.loot_all = false;
             trade.changed();
         }
         Some(_) | None => (),
@@ -1098,9 +954,13 @@ pub(super) fn input(
         && buttons.iter().next().is_none()
         && matches!(*escape, super::escape::Escape::Unused)
     {
-        trade.open_automatic(&mut online, &outbox, stamp);
+        trade.open_automatic(&mut online, &outbox, stamp, &mut chat);
     }
 }
+
+/// What the loot and merchant windows were last drawn from: the revisions of
+/// the choices and the inventory, the open corpse and the open shop.
+type Drawn = ([u64; 2], Option<u16>, Option<u16>);
 
 /// Rebuilds the loot and merchant windows' contents whenever they change, keeping
 /// each list's scroll offset so a sale does not jump back to the top. A window
@@ -1112,10 +972,15 @@ pub(super) fn present(
     online: Res<super::online::OnlineState>,
     panels: Query<(Entity, &Panel)>,
     lists: Query<(&Rows, &ScrollPosition)>,
-    mut shown: Local<Option<(u64, u64)>>,
+    mut shown: Local<Option<Drawn>>,
 ) {
     let inventory = online.world().inventory();
-    let signature = (trade.revision, inventory.revision());
+    // A reset of the world closes the corpse and the shop without other news.
+    let signature = (
+        [trade.revision, inventory.revision()],
+        online.world().loot().map(|loot| loot.corpse_id),
+        online.world().merchant().map(|shop| shop.merchant_id),
+    );
     if *shown == Some(signature) {
         return;
     }
@@ -1138,11 +1003,8 @@ pub(super) fn present(
     };
     // A local request keeps its cancellation state without drawing a window.
     // The received grant opens even an empty corpse or a delayed item list.
-    let loot = trade
-        .loot
-        .as_ref()
-        .zip(online.world().loot().filter(|loot| loot.granted));
-    let merchant = trade.merchant.as_ref().zip(online.world().merchant());
+    let loot = online.world().loot().filter(|loot| loot.granted);
+    let merchant = online.world().merchant();
     let (loot_frame, merchant_frame) = (
         loot.and_then(|_| frame(Rows::Loot)),
         merchant.and_then(|_| frame(Rows::Merchant)),
@@ -1158,7 +1020,7 @@ pub(super) fn present(
             let frame = windows::frame(&mut commands, windows::WindowId::Loot, Node::default());
             commands.entity(frame).insert(Panel(Rows::Loot));
         }
-    } else if let Some((window, contents)) = loot {
+    } else if let Some(contents) = loot {
         let rows: Vec<(Action, String)> = contents
             .items
             .iter()
@@ -1187,7 +1049,7 @@ pub(super) fn present(
         show_panel(
             &mut commands,
             loot_frame,
-            &format!("{}: {status}", window.name),
+            &format!("{}: {status}", contents.name),
             (Rows::Loot, &rows, loot_offset),
             actions,
         );
@@ -1198,8 +1060,8 @@ pub(super) fn present(
             let frame = windows::frame(&mut commands, windows::WindowId::Merchant, Node::default());
             commands.entity(frame).insert(Panel(Rows::Merchant));
         }
-    } else if let Some((window, stock)) = merchant {
-        let rows = merchant_rows(&trade, online.world(), stock, inventory);
+    } else if let Some(shop) = merchant {
+        let rows = merchant_rows(&trade, online.world(), shop, inventory);
         let coins = online
             .world()
             .coins()
@@ -1207,7 +1069,7 @@ pub(super) fn present(
         show_panel(
             &mut commands,
             merchant_frame,
-            &format!("{}   Your coin: {coins}", window.name),
+            &format!("{}   Your coin: {coins}", shop.name),
             (Rows::Merchant, &rows, merchant_offset),
             &[(Action::EndShop, "Done")],
         );
@@ -1236,7 +1098,7 @@ fn merchant_rows(
         .items()
         .values()
         .filter(|item| {
-            sellable_slot(item.slot.0) && !no_drop(item) && !holds_items(item, inventory.items())
+            item.slot.is_carried() && !is_no_drop(item) && !holds_items(item, inventory.items())
         })
         .map(|item| {
             (
@@ -1272,75 +1134,50 @@ const SHORT_COLOUR: u32 = 0x111;
 fn say_refused(
     chat: &mut super::chat::ChatState,
     messages: &super::hud::messages::Messages,
-    trade: &TradeState,
     world: &ClientWorld,
-    refused: merchant_quantity::Refused,
+    refused: TradeRefused,
 ) {
-    use merchant_quantity::Refused;
     match refused {
-        Refused::Silent => (),
-        Refused::SaleHeld => {
+        TradeRefused::Silent => (),
+        TradeRefused::SaleHeld => {
             chat.history
                 .push(crate::chat::system_line(crate::notices::held_sale_line(
-                    trade.merchant().unwrap_or_default(),
+                    shop_name(world),
                     Some(messages),
                 )));
         }
-        Refused::CursorItem => chat.refuse(
+        TradeRefused::CursorItem => chat.refuse(
             messages
                 .said_text(CURSOR_ITEM_LINE, "Place the cursor item before trading")
                 .typed(CURSOR_ITEM_COLOUR),
         ),
-        Refused::Short(slot) => chat.refuse(
+        TradeRefused::Short(slot) => chat.refuse(
             messages
-                .said(SHORT_LINE, &short_names(trade, world, slot))
+                .said(SHORT_LINE, &short_names(world, slot))
                 .typed(SHORT_COLOUR),
         ),
-        Refused::Words(words) => chat.refuse(words.to_owned()),
+        TradeRefused::Words(words) => chat.refuse(words.to_owned()),
     }
+}
+
+/// The name of the merchant whose shop is open, empty where none is.
+pub(crate) fn shop_name(world: &ClientWorld) -> &str {
+    world
+        .merchant()
+        .map(|merchant| merchant.name.as_str())
+        .unwrap_or_default()
 }
 
 /// What the refusal of a buy the coins don't cover names: the merchant
 /// (`%1`) and the ware (`%2`), as the string's placeholders take them.
-fn short_names(trade: &TradeState, world: &ClientWorld, slot: u32) -> [String; 2] {
-    let merchant = trade
-        .merchant
-        .as_ref()
-        .map(|window| window.name.clone())
-        .unwrap_or_default();
+fn short_names(world: &ClientWorld, slot: u32) -> [String; 2] {
+    let merchant = shop_name(world).to_owned();
     let ware = world
         .merchant()
         .and_then(|merchant| merchant.stock.get(&slot))
         .map(|ware| ware.item.details.name.clone())
         .unwrap_or_default();
     [merchant, ware]
-}
-
-/// Scrolls the loot or merchant list the wheel turns.
-pub(super) fn scroll(
-    wheel: Res<windows::pointer::Wheel>,
-    mut lists: Query<(&ComputedNode, &mut ScrollPosition), With<Rows>>,
-) {
-    if let Some((node, mut position)) = wheel.surface.and_then(|list| lists.get_mut(list).ok()) {
-        windows::scroll_by(&mut position, node, wheel.pixels);
-    }
-}
-
-/// Carried slots and their bag contents; equipment and the cursor are excluded.
-fn sellable_slot(slot: i32) -> bool {
-    eq_client_core::inventory::InventorySlot(slot).is_carried()
-}
-
-/// A container with anything inside: selling it would sell its contents too, and
-/// the official client asks for it to be emptied first.
-fn holds_items(
-    item: &InventoryItem,
-    items: &std::collections::BTreeMap<eq_client_core::inventory::InventorySlot, InventoryItem>,
-) -> bool {
-    item.bag_slots > 0
-        && (0..10)
-            .filter_map(|index| item.slot.child(index))
-            .any(|child| items.contains_key(&child))
 }
 
 /// Display pricing only; submission eligibility is checked separately.
@@ -1363,10 +1200,6 @@ fn sale_base(
         return Some(0);
     }
     item.details.price
-}
-
-fn no_drop(item: &InventoryItem) -> bool {
-    item.details.flags.iter().any(|flag| flag == "NO DROP")
 }
 
 fn item_label(item: &InventoryItem) -> String {

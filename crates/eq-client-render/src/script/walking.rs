@@ -7,7 +7,10 @@ use crate::{
 };
 use bevy::prelude::Vec3;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, poll_once};
-use eq_client_assets::{regions::ZoneLine, ui::InstalledClient};
+use eq_client_assets::{
+    regions::{ZoneLine, ZoneRegions},
+    ui::InstalledClient,
+};
 use eq_client_core::{
     WorldPosition,
     movement::{
@@ -21,8 +24,19 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod carried;
+use carried::Ways;
 #[cfg(test)]
-mod tests;
+pub(crate) use carried::find as zone_pads;
+pub(super) use carried::{Carried, Moves};
+#[cfg(test)]
+mod journey_tests;
+#[cfg(test)]
+mod lifts_tests;
+#[cfg(test)]
+mod pads_tests;
+#[cfg(test)]
+pub(super) mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Scope {
@@ -33,11 +47,12 @@ pub(super) struct Scope {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Generation {
     mesh: Option<u64>,
-    exit_zones: Option<u64>,
+    /// What the server said of the zone's lines: where they lead and land.
+    lines: Option<u64>,
 }
 
 impl Scope {
-    fn capture(online: &OnlineState) -> Result<Self, String> {
+    pub(super) fn capture(online: &OnlineState) -> Result<Self, String> {
         let world = online.world();
         let admission = world
             .session_id()
@@ -91,6 +106,97 @@ pub(super) fn scene_ready(script: &mut Script, online: &OnlineState) -> Result<b
     }
 }
 
+/// How near the chosen place in a zone line a walk's route must come: that
+/// place lies inside it, and the walk ends in it, whatever its own range.
+const EXIT_REACH: f32 = 1.0;
+/// How many places in a zone line are tried on each part of the mesh that
+/// holds some, since any one can lie behind something.
+const EXIT_TRIES: usize = 4;
+/// How many are tried in all.
+const EXIT_POINTS: usize = 64;
+/// How far down the floor under a walker in the air is looked for.
+const FALL: f32 = 1000.0;
+/// How long a walker stands in a zone line for the server to take them on.
+pub(super) const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The zone line a step walks into, if it is a walk to one.
+pub(super) const fn exit_of(step: &Step) -> Option<PlaceDestination> {
+    match step {
+        Step::WalkPlace {
+            destination: exit @ (PlaceDestination::ExitReference(_) | PlaceDestination::ExitZone(_)),
+            ..
+        } => Some(*exit),
+        _ => None,
+    }
+}
+
+fn in_line(online: &OnlineState, exit: PlaceDestination, at: WorldPosition) -> bool {
+    online
+        .regions
+        .zone_line_at(eq_client_core::render_position(at))
+        .is_some_and(|line| matches_exit(exit, line, online.world().zone_line_zones()))
+}
+
+/// Looks at a walk to `exit` this frame. Whether the player stands in it, where
+/// the session asks the server for the crossing.
+pub(super) fn watch_exit(
+    script: &mut Script,
+    online: &OnlineState,
+    exit: PlaceDestination,
+    now: std::time::Duration,
+) -> bool {
+    let inside = online
+        .world()
+        .player()
+        .is_some_and(|player| in_line(online, exit, player.position));
+    script.exit_since = inside.then(|| script.exit_since.unwrap_or(now));
+    inside
+}
+
+/// What a zone line did with the player who walked to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Taken {
+    No,
+    /// They are between two zones.
+    Leaving,
+    /// To another zone, or elsewhere in this one.
+    On,
+}
+
+/// Whether the zone line `exit` took the player on, which is what a walk to it
+/// is for. Only from within the line: a summons, or another line on the way,
+/// ends the walk as any change of zone does.
+pub(super) fn taken(script: &Script, online: &OnlineState, exit: PlaceDestination) -> Taken {
+    let world = online.world();
+    if world.is_dead() || world.ended() {
+        return Taken::No;
+    }
+    let (Some(began), Some(old)) = (&script.walk_scope, script.walk_moves) else {
+        return Taken::No;
+    };
+    let moves = Moves::of(online);
+    let entry = world.last_local_pad().filter(|_| old.pad != moves.pad);
+    if entry.is_some_and(|pad| in_line(online, exit, pad.entry)) {
+        return Taken::On;
+    }
+    // The player can step into the line and be taken on between two frames.
+    let inside = script.exit_since.is_some()
+        || world
+            .player()
+            .is_some_and(|player| in_line(online, exit, player.position));
+    let current = world.session_id().filter(|_| world.connected());
+    match (world.pending_transfer(), current) {
+        _ if !inside => Taken::No,
+        (Some(offer), _) if offer.to_bind => Taken::No,
+        (Some(_), _) => Taken::On,
+        (None, None) => Taken::Leaving,
+        (None, Some(session)) if session != began.admission || old.placed != moves.placed => {
+            Taken::On
+        }
+        (None, Some(_)) => Taken::No,
+    }
+}
+
 /// A queued request is not yet a route. Building waits without injecting
 /// Forward; failure stays distinct from Disabled's explicit grid fallback.
 #[allow(
@@ -106,29 +212,45 @@ pub(super) fn prepare(
     body: PlayerBody,
     world: &CollisionWorld,
     meshes: Option<&ZoneNavMesh>,
+    models: Option<&crate::doors::Models>,
     falls: bool,
     range: f32,
 ) -> Result<bool, String> {
+    // How far down it may step off a ledge. One that hurts would be held back
+    // at the edge, so without leave for that no way takes it.
+    let drops = if !falls {
+        0.0
+    } else if script.allow_drops {
+        eq_client_core::movement::HARMLESS_DROP
+    } else {
+        eq_client_movement::harmless_drop(client, online.world())
+    };
+    // A zone line is walked into, not up to.
+    let range = exit_of(step).map_or(range, |_| range.min(EXIT_REACH));
     let scope = Scope::capture(online)?;
     if script.walk_scope.as_ref().is_some_and(|old| *old != scope) {
         return Err("walk cancelled by a zone or admission change".into());
     }
     script.walk_scope = Some(scope.clone());
+    // The server's word on the zone's lines matters to a walk to one of them,
+    // and to any that may take a pad: one the mesh plans, but no chase, which
+    // follows its target on foot, by pads and lifts alike.
+    let to_zone = matches!(
+        step,
+        Step::WalkPlace {
+            destination: PlaceDestination::ExitZone(_),
+            ..
+        }
+    );
+    let takes_ways = !matches!(step, Step::Chase(..));
     let generation = Generation {
         mesh: meshes.map(ZoneNavMesh::generation),
-        exit_zones: matches!(
-            step,
-            Step::WalkPlace {
-                destination: PlaceDestination::ExitZone(_),
-                ..
-            }
-        )
-        .then(|| online.world().zone_line_zones_revision()),
+        lines: (to_zone || takes_ways && meshes.is_some())
+            .then(|| online.world().zone_line_zones_revision()),
     };
-    // With neither a mesh nor an exit map there is nothing to invalidate a
-    // route against, as before the exit map joined this key.
+    // With neither there is nothing to invalidate a route against.
     let generation =
-        (generation.mesh.is_some() || generation.exit_zones.is_some()).then_some(generation);
+        (generation.mesh.is_some() || generation.lines.is_some()).then_some(generation);
     if script.walk_generation != generation {
         script.route = None;
         script.place_lookup = None;
@@ -144,6 +266,17 @@ pub(super) fn prepare(
             script.place = None;
         }
         script.walk_generation = generation;
+    }
+    // A pad or the server moved the player: the way on starts where they
+    // are now, for the same destination.
+    let moves = Moves::of(online);
+    if script
+        .walk_moves
+        .replace(moves)
+        .is_some_and(|old| old != moves)
+    {
+        script.route = None;
+        script.place_lookup = None;
     }
     if script.route.is_some() {
         return Ok(true);
@@ -166,6 +299,18 @@ pub(super) fn prepare(
         }
         Some(Err(reason)) => (None, Some(reason)),
         None => (None, Some(GridReason::Missing)),
+    };
+    // Only the mesh plans across pads and lifts.
+    let ways = match meshes.zip(mesh.as_ref()) {
+        Some(mesh) if takes_ways => {
+            let found = carried::ready(script, &scope, online, body, world, mesh, models);
+            let Some(ways) = found else {
+                wait(script, "finding the zone's teleporter pads and lifts");
+                return Ok(false);
+            };
+            ways
+        }
+        _ => Ways::default(),
     };
     if let Step::WalkPlace { destination, .. } = step
         && script.place.is_none()
@@ -192,13 +337,19 @@ pub(super) fn prepare(
                     z: from.y,
                     heading: 0.0,
                 }));
-                same_floor(mesh, from, goal)?
+                let from = ways.lifts.standing(
+                    world,
+                    landing(world, &ways, from, body.height),
+                    body.height,
+                );
+                same_floor(mesh, from, goal, &ways)?
             }
             exit => {
                 if script.place_lookup.is_none() {
                     let player = online.world().player().ok_or("walk needs a player")?;
                     let from = Vec3::from_array(eq_client_core::render_position(player.position))
                         - Vec3::Y * body.feet_offset;
+                    let from = landing(world, &ways, from, body.height);
                     let floors = meshes
                         .and_then(|mesh| mesh.floors(&scope.zone))
                         .unwrap_or_else(|| Arc::new(world.terrain_triangles()));
@@ -207,15 +358,18 @@ pub(super) fn prepare(
                     let snapshot = world.clone();
                     let mesh = mesh.clone();
                     let doors = openable_doors(online);
+                    let ways = ways.clone();
                     let cancelled = Arc::new(AtomicBool::new(false));
                     let cancellation = Arc::clone(&cancelled);
                     let task = AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(async move {
-                        let points = regions.zone_line_floor_points(
+                        let keep = |line| matches_exit(exit, line, &exit_zones);
+                        let mut points = regions.zone_line_floor_points(
                             &floors,
                             body.feet_offset,
-                            |line| matches_exit(exit, line, &exit_zones),
+                            keep,
                             &|| cancellation.load(Ordering::Relaxed),
                         );
+                        points.extend(mesh_points(mesh.as_deref(), &regions, body, keep));
                         choose_exit(
                             points,
                             &snapshot,
@@ -224,7 +378,8 @@ pub(super) fn prepare(
                             body.height,
                             range,
                             &doors,
-                            falls,
+                            &ways,
+                            drops,
                             &cancellation,
                         )
                     });
@@ -274,19 +429,29 @@ pub(super) fn prepare(
                 ..
             }
         ) && world.in_swimmable_water(goal, body.height);
-        if world.ground(goal, tolerance, tolerance).is_none() && !water_goal {
+        if world.ground(goal, tolerance, tolerance).is_none()
+            && !water_goal
+            && !ways.lifts.reach(world, goal, body.height)
+        {
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }
+    let feet = landing(world, &ways, feet, body.height);
+    let standing = ways.lifts.standing(world, feet, body.height);
     let mut route = Route::new(feet, goal, range, body.height)
-        .with_drops(falls)
+        .with_drops(drops)
         .with_doors(openable_doors(online))
+        .with_pads(ways.pads)
+        .with_lifts(ways.lifts)
         .with_background(Arc::new(crate::background::ComputePool));
     if script.place.is_some() || matches!(step, Step::Chase(..)) {
         route = route.with_exact_height();
     }
+    if exit_of(step).is_some() {
+        route = route.with_walk_to_goal();
+    }
     if let Some(mesh) = mesh {
-        if mesh.locate(feet).is_none() {
+        if mesh.locate(standing).is_none() {
             script.progress.event(
                 "Walk start is off the mesh; this is a projection issue, not a door connection"
                     .to_owned(),
@@ -316,25 +481,34 @@ pub(super) fn prepare(
     }
     script.route = Some(route);
     script.door_wait = None;
+    script.lift_wait = None;
     script.following = None;
     script.quiet = None;
     Ok(true)
 }
 
 /// At the requested XY, prefer the floor closest in elevation to the player
-/// among the polygons connected to their standing surface.
+/// among the polygons connected to their standing surface, or else among
+/// those the zone's pads and lifts lead to from there.
 fn same_floor(
     mesh: &eq_client_core::movement::navmesh::NavMesh,
     from: Vec3,
     goal: Vec3,
+    ways: &Ways,
 ) -> Result<Vec3, &'static str> {
     let (source, height) = mesh
         .locate(from)
-        .ok_or("the player's feet are not on the navigation mesh")?;
+        .ok_or("no mapped floor under your feet to start from")?;
     let endpoint = Vec3::new(goal.x, height, goal.z);
     let y = mesh
         .floor_among(endpoint, |polygon| mesh.connected(source, polygon))
-        .ok_or("no connected navmesh floor at that x/y")?;
+        .or_else(|| {
+            let islands = mesh.islands_carried(source, &ways.pads, &ways.lifts);
+            mesh.floor_among(endpoint, |polygon| {
+                islands.contains(&mesh.island_of(polygon))
+            })
+        })
+        .ok_or("no floor there can be reached from where you stand")?;
     Ok(Vec3::new(goal.x, y, goal.z))
 }
 
@@ -376,9 +550,50 @@ pub(super) fn end(
     }
 }
 
+/// Where a walk by someone at `feet` starts: there, or on the floor under them
+/// if they hang in the air, as they may on entering a zone until they move.
+/// A lift that carries them is no part of `world`, and the way off it is the
+/// route's to find.
+fn landing(world: &CollisionWorld, ways: &Ways, feet: Vec3, height: f32) -> Vec3 {
+    if world.support(feet).is_some()
+        || world.in_swimmable_water(feet, height)
+        || ways.lifts.standing(world, feet, height) != feet
+    {
+        return feet;
+    }
+    let above = feet + Vec3::Y * eq_client_core::movement::MAX_GROUNDED_STEP;
+    world
+        .ray_distance(above, Vec3::NEG_Y, FALL)
+        .map_or(feet, |down| above - Vec3::Y * down)
+}
+
+/// The places of the mesh in the zone lines `keep` takes. A line can lie over
+/// one floor that runs on for miles, whose middle is nowhere near the way in.
+fn mesh_points(
+    mesh: Option<&NavMesh>,
+    regions: &ZoneRegions,
+    body: PlayerBody,
+    keep: impl Fn(ZoneLine) -> bool,
+) -> Vec<[f32; 3]> {
+    let Some(mesh) = mesh else {
+        return Vec::new();
+    };
+    (0..u32::try_from(mesh.polygon_count()).unwrap_or(u32::MAX))
+        .filter_map(|polygon| mesh.polygon_point(polygon))
+        .filter(|feet| {
+            let origin = *feet + Vec3::Y * body.feet_offset;
+            regions.zone_line_at(origin.to_array()).is_some_and(&keep)
+        })
+        .map(|feet| feet.to_array())
+        .collect()
+}
+
 /// Candidate selection is background route work, not a second mesh bake.
-/// A bounded set is searched rather than guessing that a nearby point behind
-/// a wall is reachable. The actual route is re-evaluated from current feet.
+/// No nearby point is guessed to be reachable, since a wall may stand before it.
+/// The nearest few of each part of the mesh are tried, those of the parts that
+/// a walk from here is known to reach first: where a few of one part can't be
+/// reached, the rest of it can't either. The actual route is re-evaluated from
+/// current feet.
 #[allow(
     clippy::too_many_arguments,
     reason = "one bounded exit search snapshot"
@@ -391,9 +606,13 @@ fn choose_exit(
     height: f32,
     range: f32,
     doors: &[u8],
-    falls: bool,
+    ways: &Ways,
+    drops: f32,
     cancelled: &AtomicBool,
 ) -> Result<Vec3, String> {
+    if points.is_empty() {
+        return Err("this zone has no such zone line, or no floor in it".into());
+    }
     let opened = world.without_doors(doors);
     let mut points: Vec<_> = points
         .into_iter()
@@ -405,16 +624,42 @@ fn choose_exit(
                     .is_none_or(|distance| distance >= 0.0)
         })
         .collect();
+    if points.is_empty() {
+        return Err("no place in that zone line has room to stand".into());
+    }
     points.sort_by(|a, b| {
         a.distance_squared(from)
             .total_cmp(&b.distance_squared(from))
     });
     points.dedup_by(|a, b| a.distance_squared(*b) < 0.01);
+    if let Some(mesh) = &mesh {
+        let part = |at| Some(mesh.island_of(mesh.locate(at)?.0));
+        let start = ways.lifts.standing(world, from, height);
+        let joined = mesh
+            .locate(start)
+            .map(|(polygon, _)| mesh.islands_carried(polygon, &ways.pads, &ways.lifts))
+            .unwrap_or_default();
+        let mut tried = std::collections::BTreeMap::new();
+        let mut order: Vec<_> = points
+            .into_iter()
+            .map(|point| {
+                let part = part(point);
+                let turn: &mut usize = tried.entry(part).or_default();
+                *turn += 1;
+                let apart = part.is_none_or(|part| !joined.contains(&part));
+                ((apart, *turn), point)
+            })
+            .filter(|((_, turn), _)| *turn <= EXIT_TRIES)
+            .collect();
+        order.sort_by_key(|(order, _)| *order);
+        points = order.into_iter().map(|(_, point)| point).collect();
+    }
+    points.truncate(EXIT_POINTS);
     let planner: Box<dyn Navigator> = mesh.map_or_else(
         || Box::new(GridNavigator) as Box<dyn Navigator>,
         |mesh| Box::new(MeshNavigator::new(mesh)),
     );
-    for goal in points.into_iter().take(64) {
+    for goal in points {
         if cancelled.load(Ordering::Relaxed) {
             return Err("exit lookup cancelled".into());
         }
@@ -424,7 +669,9 @@ fn choose_exit(
             reach: range,
             height,
             doors: doors.to_vec(),
-            drops: falls,
+            pads: Arc::clone(&ways.pads),
+            lifts: Arc::clone(&ways.lifts),
+            drops,
             scope: SearchScope::Whole,
             goal_height: Some(range.min(eq_client_core::movement::MAX_GROUNDED_STEP)),
         });
@@ -439,7 +686,7 @@ fn choose_exit(
             }
         }
     }
-    Err("no reachable floor in the requested authored zone line".into())
+    Err("no way was found from here to that zone line".into())
 }
 
 /// Only routed destination walks have movement-only native takeover.

@@ -1,5 +1,6 @@
 //! A spell gem's skin pieces, drawn as the installed client's program draws
 //! them where that is read ([`eq_client_assets::ui::InstalledClient::gem_draw`]).
+use crate::controls_base::Interaction;
 use crate::{hud::SpellGem, online::OnlineState, spellbook::SpellNames};
 use bevy::prelude::*;
 use eq_client_assets::ui::{GemDraw, InstalledClient};
@@ -115,7 +116,7 @@ fn refresh_at(
             .flatten();
         let blocked = spell.is_some_and(|spell| blocked(world, names, *gem, spell, now));
         refresh.poll(spell.map(|spell| (world.session_id(), spell)), blocked);
-        if world.casting().p99_gem_start() && !blocked {
+        if world.casting().early_gem_press() && !blocked {
             // Eligible means visibly eligible now. Stock Titanium's restore
             // tail must not suggest that an admitted P99 press should wait.
             refresh.fade = Fade::default();

@@ -1,5 +1,6 @@
 //! The installed Friends window uses the same per-character lists as chat.
 use super::{Asked, answer};
+use crate::controls_base::{Button, Interaction};
 use crate::keys::Holder;
 use crate::{
     chat::{ChatState, submit_typed_line, system_line},
@@ -255,8 +256,15 @@ impl WindowState {
             }
             Action::Contact => {
                 if let Some(name) = self.pages[0].selected(&chat.contacts.lists.friends).first() {
-                    chat.contact_draft(&messages.text(13_974, "/tell"), name);
-                    typing.composing = true;
+                    let tell = messages.text(13_974, "/tell");
+                    let written: Result<(), &str> =
+                        chat.write_line(typing, outbox.scripted(), |chat| {
+                            chat.contact_draft(&tell, name);
+                            Ok(())
+                        });
+                    if let Err(reason) = written {
+                        chat.refuse(reason);
+                    }
                 }
             }
             Action::Who => {

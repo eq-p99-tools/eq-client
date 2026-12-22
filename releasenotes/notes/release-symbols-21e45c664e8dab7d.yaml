@@ -1,0 +1,2 @@
+other:
+  - "Windows debugging symbols are available to maintainers for 90 days as `windows-symbols`. They include file and line numbers for reading crash dumps and are separate from the release download."

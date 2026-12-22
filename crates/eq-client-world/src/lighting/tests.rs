@@ -77,6 +77,7 @@ fn the_scene_colours_vertices_by_baked_placed_and_carried_light() {
     // A palace vertex: light of its own, no ambient weight.
     let baked = [100, 50, 0, 0];
     scene.meshes.push(LitMesh {
+        effect: Effect::Region,
         offset: 0,
         mesh: mesh.clone(),
         light: vec![baked; 3],
@@ -91,6 +92,7 @@ fn the_scene_colours_vertices_by_baked_placed_and_carried_light() {
         .insert_resource(ViewerSettings(eq_client_state::ViewerConfig::default()))
         .init_resource::<OptionsState>()
         .init_resource::<NearbyEntities>()
+        .init_resource::<Time>()
         .add_systems(Update, update);
     app.world_mut().spawn((
         Player,
@@ -117,7 +119,7 @@ fn the_scene_colours_vertices_by_baked_placed_and_carried_light() {
         .qol
         .set(eq_client_core::qol::Fix::RichLighting, false);
     let inputs = interior_inputs(4, None, Vision::Ordinary, None);
-    let base = zone_light::base_light(baked, inputs);
+    let base = zone_light::base_light(baked, inputs, None);
     let expect = |lights: &[PassLight], index: usize| {
         let mut light = base;
         for (slot, pass) in lights.iter().enumerate() {
@@ -204,55 +206,105 @@ fn zone_surfaces_stay_unlit_and_fogged() {
 #[test]
 fn the_interior_ambient_follows_the_time_type_raised_to_the_floor() {
     // 0x441295: type 4 is 0.5 grey and the others without a table 0.1.
-    assert_eq!(interior_ambient(4, None, Vision::Ordinary, None), [0.5; 3]);
+    assert_eq!(interior_ambient(4, Vision::Ordinary, None), [0.5; 3]);
     for time_type in [0, 3, 6, 255] {
         assert_eq!(
-            interior_ambient(time_type, Some(0), Vision::Ordinary, None),
+            interior_ambient(time_type, Vision::Ordinary, None),
             [0.1; 3]
         );
     }
     // The floor is per channel: infravision lifts red above 0.1 but
     // leaves type 4's 0.5 alone.
-    let infra = interior_ambient(0, None, Vision::Infra, None);
+    let infra = interior_ambient(0, Vision::Infra, None);
     assert_eq!(infra, [65.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0]);
-    assert_eq!(interior_ambient(4, None, Vision::Ultra, None), [0.5; 3]);
+    assert_eq!(interior_ambient(4, Vision::Ultra, None), [0.5; 3]);
+}
+
+/// Made-up tables: hour h is h/24 of red ambient, with a fixed green and
+/// blue, and a sun of 0.4 + h/40.
+fn made_up_day() -> DayLight {
+    let hour = |hour| f32::from(u8::try_from(hour).unwrap());
+    DayLight {
+        ambient: std::array::from_fn(|row| [hour(row) / 24.0, 0.2, 0.05]),
+        sun: std::array::from_fn(|row| 0.4 + hour(row) / 40.0),
+    }
+}
+
+#[test]
+fn the_sun_shines_by_the_time_type_and_turns_with_the_hour() {
+    let day = made_up_day();
+    // Palaces and dungeons have none, whatever the hour.
+    for time_type in [0, 3, 4, 6, 255] {
+        assert_eq!(
+            sunlight(time_type, None, Some(day.at(lit_minute(None)))),
+            None
+        );
+    }
+    for time_type in [1, 2, 5] {
+        // Overhead at noon, and at noon while the time isn't given.
+        let noon = sunlight(time_type, Some(12 * 60), Some(day.at(12 * 60))).unwrap();
+        assert_eq!(
+            Some(noon),
+            sunlight(time_type, None, Some(day.at(lit_minute(None))))
+        );
+        assert!(noon.toward[1] > 0.999);
+        assert!(noon.rgb.iter().all(|channel| (channel - 0.7).abs() < 1e-6));
+        // Halfway down by mid-afternoon; the moon is overhead at midnight.
+        let late = sunlight(time_type, Some(15 * 60), Some(day.at(15 * 60))).unwrap();
+        assert!((late.toward[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        // In the west by afternoon and the east by morning: X is west.
+        let across = |minute| {
+            let sun = sunlight(time_type, Some(minute), Some(day.at(minute))).unwrap();
+            eq_client_axes::to_world(Vec3::from_array(sun.toward))
+        };
+        assert!(across(15 * 60).x > 0.7 && across(9 * 60).x < -0.7);
+        assert!(across(15 * 60).y.abs() < 1e-5 && across(9 * 60).y.abs() < 1e-5);
+        let midnight = sunlight(time_type, Some(0), Some(day.at(0))).unwrap();
+        assert!(midnight.toward[1] > 0.999 && midnight.rgb[0] < noon.rgb[0]);
+        assert_eq!(sunlight(time_type, None, None), None);
+        // A sky's all but black sun and moon are none.
+        let mut black = day.at(12 * 60);
+        (black.sun, black.moon) = ([1.0 / 255.0; 3], [1.0 / 255.0; 3]);
+        assert_eq!(sunlight(time_type, None, Some(black)), None);
+    }
 }
 
 #[test]
 fn time_types_one_two_and_five_follow_the_installed_day_table() {
-    // A made-up table: row h is h/24 red, a fixed green and blue.
-    let day: DayAmbient =
-        std::array::from_fn(|hour| [f32::from(u8::try_from(hour).unwrap()) / 24.0, 0.2, 0.05]);
+    let day = made_up_day();
     for time_type in [1, 2, 5] {
         // Noon, and noon when the time isn't given.
         assert_eq!(
-            zone_ambient(time_type, Some(12 * 60), Some(&day)),
+            zone_ambient(time_type, Some(day.at(12 * 60))),
             [0.5, 0.2, 0.05]
         );
-        assert_eq!(zone_ambient(time_type, None, Some(&day)), [0.5, 0.2, 0.05]);
+        assert_eq!(
+            zone_ambient(time_type, Some(day.at(lit_minute(None)))),
+            [0.5, 0.2, 0.05]
+        );
         // Raised to the floor per channel.
         assert_eq!(
-            interior_ambient(time_type, Some(0), Vision::Ordinary, Some(&day)),
+            interior_ambient(time_type, Vision::Ordinary, Some(day.at(0))),
             [0.08, 0.2, 0.08]
         );
         // Half past six, halfway from the 6 AM row to the 7 AM one.
-        let half = zone_ambient(time_type, Some(6 * 60 + 30), Some(&day));
+        let half = zone_ambient(time_type, Some(day.at(6 * 60 + 30)));
         assert!((half[0] - 6.5 / 24.0).abs() < 1e-6);
         // 11:30 PM goes halfway toward 12 AM's row.
-        let late = zone_ambient(time_type, Some(23 * 60 + 30), Some(&day));
+        let late = zone_ambient(time_type, Some(day.at(23 * 60 + 30)));
         assert!((late[0] - 11.5 / 24.0).abs() < 1e-6);
         // Without the installed table, 0.1 grey.
-        assert_eq!(zone_ambient(time_type, Some(12 * 60), None), [0.1; 3]);
+        assert_eq!(zone_ambient(time_type, None), [0.1; 3]);
     }
 }
 
 #[test]
 fn an_interior_puts_out_the_sun_and_scales_the_ambient() {
-    let lit = |interior| {
+    let lit_as = |time_type, interior| {
         let mut lit = crate::daylight::lighting(
             &ZoneSky {
                 sky: 0,
-                time_type: 4,
+                time_type,
                 fog: [Fog {
                     color: [0; 3],
                     near: 0.0,
@@ -265,10 +317,15 @@ fn an_interior_puts_out_the_sun_and_scales_the_ambient() {
         adjust(&mut lit, Vision::Ordinary, interior, 0.0);
         lit
     };
+    let lit = |interior| lit_as(4, interior);
     let palace = lit(Some([0.5; 3]));
     assert_eq!(palace.sun.0, 0.0);
     assert_eq!(palace.ambient, (75.0, [1.0; 3]));
     assert_eq!(lit(Some([0.1; 3])).ambient, (15.0, [1.0; 3]));
+    // At noon in a zone the day lights too: its vertices hold that sun.
+    for time_type in [1, 2, 5] {
+        assert_eq!(lit_as(time_type, Some([0.9; 3])).sun.0, 0.0);
+    }
     assert!(lit(None).sun.0 > 0.0);
 }
 
@@ -312,4 +369,285 @@ fn low_light_vision_comes_from_the_known_race_and_current_buffs() {
         })],
     );
     assert_eq!(observer(online.world(), Some(&names)), Vision::Infra);
+}
+
+#[test]
+fn an_eqg_with_baked_ground_is_lit_by_vertex_under_a_sky_too() {
+    let mut online = OnlineState::new(true);
+    session::admit(&mut online, 5, session::player(7));
+    let sky = |sky| {
+        WorldEvent::Sky(ZoneSky {
+            sky,
+            time_type: 2,
+            fog: [Fog {
+                color: [0; 3],
+                near: 0.0,
+                far: 0.0,
+            }; 4],
+        })
+    };
+    let mut scene = SceneLights::new(online.world().zone().to_owned(), Vec::new(), None);
+    assert!(!by_vertex(Some(&scene), online.world()));
+    session::news(&mut online, [sky(1)]);
+    assert!(!by_vertex(Some(&scene), online.world()));
+    scene.surface_light = SurfaceLight::Eqg;
+    assert!(by_vertex(Some(&scene), online.world()));
+    session::news(&mut online, [sky(0)]);
+    scene.surface_light = SurfaceLight::Classic;
+    assert!(by_vertex(Some(&scene), online.world()));
+
+    // Its night is in its light: the frame isn't darkened again.
+    let night = ZoneSky {
+        sky: 1,
+        time_type: 2,
+        fog: [Fog {
+            color: [0; 3],
+            near: 0.0,
+            far: 0.0,
+        }; 4],
+    };
+    let look = eq_client_core::daylight::PROVISIONAL_DAY_NIGHT;
+    let mut lit = crate::daylight::lighting(&night, Some(0), &look);
+    assert!(lit.exposure < 0.0);
+    let dark = lit.sky;
+    adjust(&mut lit, Vision::Ordinary, Some([0.08, 0.08, 0.3]), 1.0);
+    assert_eq!(
+        (lit.exposure, lit.temperature, lit.saturation),
+        (0.0, 0.0, 1.0)
+    );
+    assert_eq!(lit.sky, dark);
+}
+
+#[test]
+fn a_model_takes_the_strongest_lights_where_it_stands_however_far() {
+    let lamp = |x: f32, radius| PassLight {
+        position: [x, 0.0, 0.0],
+        radius,
+        rgb: [1.0; 3],
+    };
+    let bounds = ([-1.0; 3], [1.0; 3]);
+    let lights = [
+        lamp(1000.0, 100.0),
+        lamp(60.0, 100.0),
+        lamp(-50.0, 20.0),
+        lamp(400.0, 200.0),
+        lamp(300.0, 100.0),
+    ];
+    let model = Effect::Model([0.0; 3]);
+    let picked = strongest([0.0; 3], lights.into_iter());
+    assert_eq!(picked, [lights[1], lights[2], lights[3]]);
+    assert_eq!(taken(model, bounds, lights.into_iter()), picked);
+    // One too far to be seen keeps its slot from the next.
+    let far = [lamp(60.0, 100.0), lamp(50.0, 20.0), lamp(600.0, 100.0)];
+    let faint = lamp(110.0, 3.0);
+    assert_eq!(
+        taken(model, bounds, far.into_iter().chain([faint])),
+        far[..2]
+    );
+    // The ground takes the nearest it is within reach of.
+    assert_eq!(
+        taken(Effect::Ground, bounds, lights.into_iter()),
+        [lights[1]]
+    );
+}
+
+/// Ground of nine squares, each in two meshes, and models near and far, two to
+/// a mesh.
+fn crater(meshes: &mut Assets<Mesh>) -> SceneLights {
+    let mut scene = SceneLights::new("crater".to_owned(), Vec::new(), None);
+    let mut add = |parts: &[(Effect, Vec3, f32)]| {
+        let mesh = meshes.add(
+            Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; parts.len() * 100]),
+        );
+        for (part, (effect, at, size)) in parts.iter().enumerate() {
+            let place = |index: u8| {
+                let across = [index % 10, index / 10].map(|step| f32::from(step) / 9.0 - 0.5);
+                (*at + Vec3::new(across[0], 0.0, across[1]) * *size).to_array()
+            };
+            scene.meshes.push(LitMesh {
+                mesh: mesh.clone(),
+                offset: part * 100,
+                light: vec![[60, 60, 60, 113]; 100],
+                placed_at: Some(((0..100).map(place).collect(), vec![[0.0, 1.0, 0.0]; 100])),
+                effect: *effect,
+                additive: false,
+            });
+        }
+    };
+    for square in 0_u8..9 {
+        let at = [square % 3, square / 3].map(|step| (f32::from(step) - 1.0) * 256.0);
+        for _ in 0..2 {
+            add(&[(Effect::Ground, Vec3::new(at[0], 0.0, at[1]), 256.0)]);
+        }
+    }
+    for far in [60.0, 300.0, 600.0, 900.0] {
+        add(&[0.0, 20.0].map(|beside| {
+            let at = Vec3::new(far, 0.0, beside);
+            (Effect::Model(at.to_array()), at, 10.0)
+        }));
+    }
+    scene
+}
+
+#[test]
+fn a_carried_light_writes_only_what_shows_it_move() {
+    let mut meshes = Assets::<Mesh>::default();
+    let mut scene = crater(&mut meshes);
+    let night = Colouring::Lit(
+        BaseInputs::new([0.08, 0.08, 0.3], [0.08; 3], None),
+        false,
+        true,
+    );
+    let tuning = crate::rich_light::Tuning::default();
+    let lamp = |step: u8| {
+        vec![PassLight {
+            position: [f32::from(step) * 0.7 - 40.0, 4.0, 5.0],
+            radius: 200.0,
+            rgb: [0.4, 0.996, 0.996],
+        }]
+    };
+    scene.colour(&mut meshes, night, lamp(0), &tuning, 0.0);
+    assert_eq!(scene.written.len(), scene.meshes.len());
+    scene.written.clear();
+    for step in 1..=100 {
+        scene.colour(&mut meshes, night, lamp(step), &tuning, 0.0);
+        // At most half of the ground and the nearest models, never them all.
+        assert!(scene.written.len() <= 11, "{}", scene.written.len());
+        // Two parts of a mesh go in the same frame.
+        let near = scene.meshes[18].mesh.id();
+        let parts = scene.written.iter().filter(|part| part.0 == near).count();
+        assert!(parts % 2 == 0, "{parts} at {step}");
+        for (mesh, _, _) in scene.written.drain(..) {
+            let far = scene.meshes.iter().rposition(|lit| lit.mesh.id() == mesh);
+            assert!(far.is_some_and(|index| index < 22), "{far:?} at {step}");
+        }
+    }
+    // Once it stands still, those that waited are written and then nothing.
+    scene.colour(&mut meshes, night, lamp(100), &tuning, 0.0);
+    assert!(!scene.waiting);
+    scene.written.clear();
+    scene.colour(&mut meshes, night, lamp(100), &tuning, 0.0);
+    assert_eq!(scene.written, []);
+
+    let mut fresh_meshes = Assets::<Mesh>::default();
+    let mut fresh = crater(&mut fresh_meshes);
+    fresh.colour(&mut fresh_meshes, night, lamp(100), &tuning, 0.0);
+    for (kept, new) in scene.meshes.iter().zip(&fresh.meshes) {
+        let colours = |meshes: &Assets<Mesh>, lit: &LitMesh| {
+            let mesh = meshes.get(&lit.mesh).unwrap();
+            let Some(bevy::mesh::VertexAttributeValues::Float32x4(all)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!("no colours");
+            };
+            all[lit.offset..lit.offset + 100]
+                .iter()
+                .map(|&[red, green, blue, _]| Color::linear_rgb(red, green, blue).to_srgba())
+                .collect::<Vec<_>>()
+        };
+        for (kept, new) in colours(&meshes, kept)
+            .iter()
+            .zip(colours(&fresh_meshes, new))
+        {
+            for (kept, new) in kept.to_f32_array().into_iter().zip(new.to_f32_array()) {
+                assert!((kept - new).abs() <= UNSEEN + 1e-4, "{kept} for {new}");
+            }
+        }
+    }
+}
+
+/// Every colour the scene's meshes show.
+fn shown(scene: &SceneLights, meshes: &Assets<Mesh>) -> Vec<[f32; 4]> {
+    let drawn: HashMap<_, _> = scene
+        .meshes
+        .iter()
+        .map(|lit| (lit.mesh.id(), &lit.mesh))
+        .collect();
+    let mut drawn: Vec<_> = drawn.into_iter().collect();
+    drawn.sort_by_key(|(id, _)| *id);
+    drawn
+        .into_iter()
+        .flat_map(
+            |(_, mesh)| match meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_COLOR) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x4(all)) => all.clone(),
+                _ => panic!("no colours"),
+            },
+        )
+        .collect()
+}
+
+/// The light of an open zone as the sun stands this many degrees from
+/// overhead.
+fn sunlit(degrees: f32) -> Colouring {
+    let (away, up) = degrees.to_radians().sin_cos();
+    let sun = Sunlight {
+        rgb: [0.8; 3],
+        toward: [away, up, 0.0],
+    };
+    Colouring::Lit(BaseInputs::new([0.4; 3], [0.08; 3], Some(sun)), false, true)
+}
+
+#[test]
+fn a_turning_sun_writes_a_few_meshes_a_frame() {
+    let tuning = crate::rich_light::Tuning::default();
+    let at_once = |light: Colouring| {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut scene = crater(&mut meshes);
+        scene.colour(&mut meshes, light, Vec::new(), &tuning, 0.0);
+        shown(&scene, &meshes)
+    };
+    let mut meshes = Assets::<Mesh>::default();
+    let mut scene = crater(&mut meshes);
+    // The first light reaches every mesh at once.
+    scene.colour(&mut meshes, sunlit(40.0), Vec::new(), &tuning, 0.0);
+    assert_eq!(scene.written.len(), scene.meshes.len());
+    assert!(std::mem::take(&mut scene.fresh));
+    scene.written.clear();
+
+    // A minute later the sun has turned a quarter of a degree.
+    let mut frames = |scene: &mut SceneLights, light, count| {
+        let mut writes = Vec::new();
+        for _ in 0..count {
+            scene.colour(&mut meshes, light, Vec::new(), &tuning, 0.05);
+            // One mesh, with both its parts where it has two.
+            let written: std::collections::HashSet<_> =
+                scene.written.iter().map(|part| part.0).collect();
+            assert!(written.len() <= 1, "{written:?}");
+            let parts = scene
+                .meshes
+                .iter()
+                .filter(|lit| written.contains(&lit.mesh.id()));
+            assert_eq!(scene.written.len(), parts.count());
+            writes.extend(written);
+            scene.written.clear();
+        }
+        (writes, shown(scene, &meshes))
+    };
+    // Halfway, the next minute comes: it goes on with the meshes still to do.
+    let (first, colours) = frames(&mut scene, sunlit(40.25), 20);
+    assert_ne!(colours, at_once(sunlit(40.25)));
+    assert!(!scene.spread_out);
+    let (rest, colours) = frames(&mut scene, sunlit(40.5), 45);
+    assert_eq!(colours, at_once(sunlit(40.5)));
+    assert!(std::mem::take(&mut scene.spread_out) && !scene.fresh);
+    assert!(
+        rest[..22 - first.len()]
+            .iter()
+            .all(|id| !first.contains(id))
+    );
+    // It writes nothing while the light stays as it is.
+    assert_eq!(frames(&mut scene, sunlit(40.5), 45).0.len(), 0);
+    assert!(!scene.spread_out);
+
+    // One long frame does all that has come due.
+    scene.colour(&mut meshes, sunlit(40.75), Vec::new(), &tuning, 5.0);
+    assert_eq!(shown(&scene, &meshes), at_once(sunlit(40.75)));
+    // A change that would show from one mesh to the next is never spread.
+    scene.colour(&mut meshes, sunlit(60.0), Vec::new(), &tuning, 0.0);
+    assert_eq!(shown(&scene, &meshes), at_once(sunlit(60.0)));
+    assert!(scene.fresh);
 }

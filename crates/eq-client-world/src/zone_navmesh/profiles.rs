@@ -133,7 +133,9 @@ fn a_long_roofed_doorway_keeps_mesh_routing_for_the_body_that_fits() {
                     reach: 0.5,
                     height: body().height,
                     doors: if allowed { vec![7] } else { vec![] },
-                    drops: false,
+                    pads: std::sync::Arc::default(),
+                    lifts: std::sync::Arc::default(),
+                    drops: 0.0,
                     scope: Scope::Whole,
                     goal_height: Some(0.5),
                 });
@@ -150,7 +152,11 @@ fn a_long_roofed_doorway_keeps_mesh_routing_for_the_body_that_fits() {
                     "{:?}",
                     search.planned()
                 );
-                assert!(search.doors_along().contains(&Some(7)));
+                assert!(
+                    search
+                        .passages()
+                        .contains(&Some(eq_client_core::movement::Passage::Door(7)))
+                );
             } else {
                 assert_eq!(result, PathProgress::Failed);
             }
@@ -176,7 +182,9 @@ fn a_coordinate_beyond_the_authored_floor_stays_unreachable() {
         reach: 0.5,
         height: body().height,
         doors: vec![],
-        drops: false,
+        pads: std::sync::Arc::default(),
+        lifts: std::sync::Arc::default(),
+        drops: 0.0,
         scope: Scope::Whole,
         goal_height: Some(0.5),
     });

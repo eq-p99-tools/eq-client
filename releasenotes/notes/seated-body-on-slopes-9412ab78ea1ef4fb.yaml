@@ -1,0 +1,2 @@
+fixes:
+  - "Sitting on a slope or using a height-changing illusion could make you stand right back up and interrupt resting or camping. Sitting, kneeling, freezing or lying down now keeps your standing collision shape."

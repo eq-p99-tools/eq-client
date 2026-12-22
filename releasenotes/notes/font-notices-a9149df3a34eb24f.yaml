@@ -1,0 +1,2 @@
+other:
+  - "`THIRD-PARTY-NOTICES.md` now includes the licenses for all five bundled fonts. A test checks their versions against `Cargo.lock`."

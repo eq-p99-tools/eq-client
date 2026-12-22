@@ -1,21 +1,23 @@
 //! Interactive point purchases using admission-stamped received offers.
+use crate::controls_base::{Button, Interaction};
 pub(crate) mod aa_skin;
 
 use eq_client_core::alternate_advancement::AdvancementCommand;
 use eq_client_core::purchases::PurchaseCommand;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use bevy::prelude::*;
 use eq_client_assets::{db_strings::DbStrings, ui::InstalledClient};
 use eq_client_core::{
     Capability, ClientCommand,
     options::Toggle,
-    purchases::{Action, Update, leadership_cost, leadership_prerequisite},
-    world::ClientWorld,
+    purchases::{Action, leadership_cost, leadership_prerequisite},
+    stamp::Stamp,
+    world::{ClientWorld, Purchase, PurchaseEnd, Request},
 };
 
 use crate::{
-    confirm::{Asked, Question},
+    confirm::{Answer, Asked, Question},
     online::OnlineState,
     options::OptionsState,
     outbox::Outbox,
@@ -28,35 +30,28 @@ const WINDOWS: [WindowId; 3] = [
     WindowId::AdventureMerchant,
     WindowId::Leadership,
 ];
-const AA_WAIT: Duration = Duration::from_secs(5);
 /// Room for the points line, "Waiting for the server." or a result, and a
 /// wrapped result.
 const STATUS_HEIGHT: f32 = 44.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Purchase {
-    Aa { rank: u32, cost: u32 },
-    Points(Action),
-}
-
-impl Purchase {
-    const fn window(self) -> WindowId {
-        match self {
-            Self::Aa { .. } => WindowId::AlternateAdvancement,
-            Self::Points(Action::TrainLeadership { .. }) => WindowId::Leadership,
-            Self::Points(Action::BuyAdventure { .. } | Action::OpenAdventure { .. }) => {
-                WindowId::AdventureMerchant
-            }
+/// The window that sells it.
+const fn sold_in(purchase: Purchase) -> WindowId {
+    match purchase {
+        Purchase::Advancement { .. } => WindowId::AlternateAdvancement,
+        Purchase::Points(Action::TrainLeadership { .. }) => WindowId::Leadership,
+        Purchase::Points(Action::BuyAdventure { .. } | Action::OpenAdventure { .. }) => {
+            WindowId::AdventureMerchant
         }
     }
+}
 
-    const fn toggle(self) -> Toggle {
-        match self {
-            Self::Aa { .. } => Toggle::FastAaPurchase,
-            Self::Points(Action::TrainLeadership { .. }) => Toggle::FastLeadershipPurchase,
-            Self::Points(Action::BuyAdventure { .. } | Action::OpenAdventure { .. }) => {
-                Toggle::FastAdventurePurchase
-            }
+/// The option that buys it without a question.
+const fn unasked(purchase: Purchase) -> Toggle {
+    match purchase {
+        Purchase::Advancement { .. } => Toggle::FastAaPurchase,
+        Purchase::Points(Action::TrainLeadership { .. }) => Toggle::FastLeadershipPurchase,
+        Purchase::Points(Action::BuyAdventure { .. } | Action::OpenAdventure { .. }) => {
+            Toggle::FastAdventurePurchase
         }
     }
 }
@@ -68,18 +63,11 @@ pub(crate) struct OfferKey {
     purchase: Purchase,
 }
 
-struct Submitted {
-    key: OfferKey,
-    at: Instant,
-    previous_result: Option<u64>,
-}
-
 #[derive(Resource, Default)]
 pub(crate) struct PurchaseState {
     /// Each window's selected row, which its buy button acts on.
     selected: Vec<(WindowId, RowId)>,
     asking: Option<OfferKey>,
-    submitted: Option<Submitted>,
     shown_catalog: Option<(u64, u64)>,
     feedback: Option<(u64, WindowId, String)>,
 }
@@ -230,12 +218,12 @@ fn available(world: &ClientWorld, window: WindowId) -> bool {
 }
 
 fn current(world: &ClientWorld, key: OfferKey) -> bool {
-    if !available(world, key.purchase.window()) || world.session_id() != Some(key.session) {
+    if !available(world, sold_in(key.purchase)) || world.session_id() != Some(key.session) {
         return false;
     }
     let points = world.point_purchases();
     match key.purchase {
-        Purchase::Aa { rank, cost } => world
+        Purchase::Advancement { rank, cost } => world
             .alternate_advancement()
             .definition(rank)
             .is_some_and(|offer| offer.cost == cost && aa_trainable(world, offer)),
@@ -272,12 +260,89 @@ fn current(world: &ClientWorld, key: OfferKey) -> bool {
     }
 }
 
+/// Whether this offer can be bought now, or why not.
+fn open_to(world: &ClientWorld, key: OfferKey) -> Result<(), &'static str> {
+    if world.buying().is_some() {
+        Err("A purchase is still waiting for the server")
+    } else if current(world, key) {
+        Ok(())
+    } else {
+        Err("You can't train that ability now")
+    }
+}
+
+/// Asks the server for the offer and waits for its answer.
+fn buy(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    key: OfferKey,
+    now: Instant,
+) -> Result<(), crate::outbox::Refusal> {
+    let world = online.world();
+    outbox.post(world, |stamp| match key.purchase {
+        Purchase::Advancement { rank, .. } => {
+            ClientCommand::Advancement(stamp.on(AdvancementCommand::Train { rank_id: rank }))
+        }
+        Purchase::Points(action) => {
+            ClientCommand::Purchase(stamp.on(PurchaseCommand::Points { action }))
+        }
+    })?;
+    let after = world
+        .point_purchases()
+        .outcome
+        .as_ref()
+        .map(|(revision, _)| *revision);
+    online.asked(
+        Stamp {
+            session_id: key.session,
+            created: now,
+        },
+        Request::Purchase {
+            purchase: key.purchase,
+            after,
+        },
+    );
+    Ok(())
+}
+
+/// Buys an AA rank by its id for a script, as the window's button and a Yes
+/// do. The answer is why the window would not offer the rank now, if so.
+///
+/// # Errors
+/// Nothing can be bought here, or the outbox refused.
+pub(crate) fn train(
+    online: &mut OnlineState,
+    outbox: &Outbox,
+    rank: u32,
+    now: Instant,
+) -> Result<Option<&'static str>, &'static str> {
+    let world = online.world();
+    let session = world
+        .session_id()
+        .filter(|_| aa_available(world))
+        .ok_or("this server's AA ranks can't be trained here")?;
+    let cost = world
+        .alternate_advancement()
+        .definition(rank)
+        .map_or(0, |rank| rank.cost);
+    let key = OfferKey {
+        session,
+        purchase: Purchase::Advancement { rank, cost },
+    };
+    if let Err(reason) = open_to(world, key) {
+        return Ok(Some(reason));
+    }
+    buy(online, outbox, key, now)
+        .map(|()| None)
+        .map_err(crate::outbox::Refusal::text)
+}
+
 pub(crate) fn question(world: &ClientWorld, key: OfferKey, titles: Option<&Titles>) -> String {
     if !current(world, key) {
         return "This offer is no longer available.".to_owned();
     }
     match key.purchase {
-        Purchase::Aa { rank, cost } => {
+        Purchase::Advancement { rank, cost } => {
             let name = world
                 .alternate_advancement()
                 .definition(rank)
@@ -310,11 +375,16 @@ pub(crate) fn question(world: &ClientWorld, key: OfferKey, titles: Option<&Title
 }
 
 impl PurchaseState {
-    fn append_feedback(&self, words: &mut String, which: WindowId, session: u64) {
-        if self
-            .submitted
-            .as_ref()
-            .is_some_and(|submitted| submitted.key.purchase.window() == which)
+    fn append_feedback(
+        &self,
+        words: &mut String,
+        world: &ClientWorld,
+        which: WindowId,
+        session: u64,
+    ) {
+        if world
+            .buying()
+            .is_some_and(|purchase| sold_in(purchase) == which)
         {
             words.push_str("\nWaiting for the server.");
         }
@@ -357,7 +427,7 @@ impl PurchaseState {
             let cost = rank.cost;
             let key = OfferKey {
                 session: selected,
-                purchase: Purchase::Aa {
+                purchase: Purchase::Advancement {
                     rank: rank.id,
                     cost,
                 },
@@ -374,91 +444,37 @@ impl PurchaseState {
 
     /// Whether the window's buy button is on.
     fn buyable(&self, world: &ClientWorld, window: WindowId) -> bool {
-        self.asking.is_none() && self.submitted.is_none() && self.chosen(world, window).is_some()
+        self.asking.is_none() && world.buying().is_none() && self.chosen(world, window).is_some()
     }
 
-    fn submit(&mut self, world: &ClientWorld, outbox: &Outbox, key: OfferKey, now: Instant) {
-        if self.submitted.is_some() || !current(world, key) {
-            return;
-        }
-        self.feedback = None;
-        if outbox
-            .post(world, |stamp| match key.purchase {
-                Purchase::Aa { rank, .. } => ClientCommand::Advancement(
-                    stamp.on(AdvancementCommand::Train { rank_id: rank }),
-                ),
-                Purchase::Points(action) => {
-                    ClientCommand::Purchase(stamp.on(PurchaseCommand::Points { action }))
-                }
-            })
-            .is_ok()
-        {
-            self.submitted = Some(Submitted {
-                key,
-                at: now,
-                previous_result: world
-                    .point_purchases()
-                    .outcome
-                    .as_ref()
-                    .map(|(revision, _)| *revision),
-            });
+    fn submit(&mut self, online: &mut OnlineState, outbox: &Outbox, key: OfferKey, now: Instant) {
+        if open_to(online.world(), key).is_ok() {
+            self.feedback = None;
+            // A refusal is the outbox's to say.
+            let _ = buy(online, outbox, key, now);
         }
     }
 
-    fn reconcile(&mut self, world: &ClientWorld, now: Instant) {
-        let Some(submitted) = self.submitted.as_ref() else {
+    /// Says what came of the purchase that waited.
+    fn reconcile(&mut self, online: &mut OnlineState, now: Instant) {
+        let Some((purchase, end)) = online.world.take_purchase_end(now) else {
             return;
         };
-        let key = submitted.key;
-        if world.session_id() != Some(key.session) {
-            self.submitted = None;
-            return;
-        }
-        let result = match key.purchase {
-            Purchase::Aa { rank, .. } => world
-                .alternate_advancement()
-                .selections()
-                .filter(|received| received.iter().any(|entry| entry.id == rank))
-                .map(|_| "Trained rank received from the server.".to_owned()),
-            Purchase::Points(action) => world
-                .point_purchases()
-                .outcome
-                .as_ref()
-                .filter(|(revision, _)| Some(*revision) != submitted.previous_result)
-                .and_then(|(_, result)| point_result(action, result)),
+        let words = match end {
+            PurchaseEnd::Trained => "Trained rank received from the server.".to_owned(),
+            PurchaseEnd::Led => "New leadership rank and remaining points received.".to_owned(),
+            PurchaseEnd::Delivered => {
+                "The selected item and matching new adventure point balance arrived.".to_owned()
+            }
+            PurchaseEnd::Refused(reason) => reason,
+            PurchaseEnd::Unknown => {
+                "No matching result received. The purchase outcome is unknown.".to_owned()
+            }
         };
-        if let Some(result) = result.or_else(|| {
-            (now.saturating_duration_since(submitted.at) >= AA_WAIT)
-                .then(|| "No matching result received. The purchase outcome is unknown.".to_owned())
-        }) {
-            self.submitted = None;
-            self.feedback = Some((key.session, key.purchase.window(), result));
-        }
-    }
-}
-
-fn point_result(action: Action, result: &Update) -> Option<String> {
-    match (action, result) {
-        (
-            Action::TrainLeadership { ability, rank, .. },
-            Update::LeadershipRank {
-                ability: received,
-                rank: new_rank,
-                ..
-            },
-        ) if ability == *received && rank.checked_add(1) == Some(*new_rank) => {
-            Some("New leadership rank and remaining points received.".to_owned())
-        }
-        (Action::BuyAdventure { item, .. }, Update::AdventureReceived(received))
-            if item == *received =>
-        {
-            Some("The selected item and matching new adventure point balance arrived.".to_owned())
-        }
-        (want, Update::Refused(received, reason)) if want == *received => Some(reason.clone()),
-        (want, Update::NoAnswer(received)) if want == *received => {
-            Some("No matching result received. The purchase outcome is unknown.".to_owned())
-        }
-        _ => None,
+        self.feedback = online
+            .world()
+            .session_id()
+            .map(|session| (session, sold_in(purchase), words));
     }
 }
 
@@ -484,7 +500,7 @@ pub(crate) fn input(
         crate::clicks::Clicks<crate::skinned::SkinTab>,
     ),
     buttons: crate::clicks::Clicks<BuyButton>,
-    online: Res<OnlineState>,
+    mut online: ResMut<OnlineState>,
     outbox: ResMut<Outbox>,
     options: Res<OptionsState>,
     shown: Res<Shown>,
@@ -492,8 +508,7 @@ pub(crate) fn input(
     mut purchases: ResMut<PurchaseState>,
     real: crate::real_clock::RealClock,
 ) {
-    let world = online.world();
-    purchases.reconcile(world, real.now());
+    purchases.reconcile(&mut online, real.now());
     if tabs
         .iter()
         .any(|tab| tab.window == WindowId::AlternateAdvancement)
@@ -507,33 +522,37 @@ pub(crate) fn input(
     }
     if let Some(key) = purchases.asking {
         let question = Question::Purchase(key);
-        let open = shown.displayed(key.purchase.window());
-        if let Some(confirmed) = asked.answer(question) {
+        let open = shown.displayed(sold_in(key.purchase));
+        if let Some(answer) = asked.answer(question) {
             purchases.asking = None;
-            if confirmed && open {
-                purchases.submit(world, &outbox, key, real.now());
+            if answer == Answer::Yes && open {
+                purchases.submit(&mut online, &outbox, key, real.now());
             }
             return;
         }
-        if !open || !current(world, key) {
-            if asked.question() == Some(question) {
-                asked.withdraw();
-            }
+        if !open || !current(online.world(), key) {
+            asked.withdraw(question);
             purchases.asking = None;
         }
     }
-    if purchases.asking.is_some() || purchases.submitted.is_some() {
+    if purchases.asking.is_some() || online.world().buying().is_some() {
         return;
     }
     if let Some(key) = buttons
         .iter()
         .filter(|button| shown.displayed(button.0))
-        .find_map(|button| purchases.chosen(world, button.0))
+        .find_map(|button| purchases.chosen(online.world(), button.0))
     {
-        if options.on(key.purchase.toggle()) {
-            purchases.submit(world, &outbox, key, real.now());
-        } else if asked.ask(Question::Purchase(key)) {
-            purchases.asking = Some(key);
+        if options.on(unasked(key.purchase)) {
+            purchases.submit(&mut online, &outbox, key, real.now());
+        } else {
+            match asked.ask(Question::Purchase(key), online.world(), real.now()) {
+                Ok(()) => purchases.asking = Some(key),
+                Err(busy) => {
+                    let window = sold_in(key.purchase);
+                    purchases.feedback = Some((key.session, window, busy.to_string()));
+                }
+            }
         }
     }
 }
@@ -750,7 +769,7 @@ fn display(
                         },
                         key: next.map(|rank| OfferKey {
                             session,
-                            purchase: Purchase::Aa {
+                            purchase: Purchase::Advancement {
                                 rank: rank.id,
                                 cost: rank.cost,
                             },
@@ -836,7 +855,7 @@ pub(crate) fn fill(
     let titles = titles.as_deref().unwrap_or(&fallback);
     for (status, mut text) in &mut statuses {
         let mut words = display(world, status.0, titles, session).0;
-        state.append_feedback(&mut words, status.0, session);
+        state.append_feedback(&mut words, world, status.0, session);
         if text.0 != words {
             text.0 = words;
         }

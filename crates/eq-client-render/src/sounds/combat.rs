@@ -50,12 +50,7 @@ impl Voice {
             if world.death().is_some() {
                 return None;
             }
-            let model = |slot| {
-                world.held_model_estimate(slot).map_or_else(
-                    || player.appearance.material(slot),
-                    |hand| u32::from(hand.material()),
-                )
-            };
+            let model = |slot| player.appearance.material(slot);
             return Some(Self {
                 race: player.race,
                 gender: player.gender,
@@ -239,7 +234,7 @@ impl Sounds {
         death: Option<Voice>,
         now: Instant,
     ) {
-        if let Some(voice) = death.filter(|_| !changes.ignored) {
+        if let Some(voice) = death.filter(|_| !changes.ignored()) {
             let number = self.combat.slot(voice, 10);
             self.voice(voice, [number, None]);
         }
@@ -247,7 +242,7 @@ impl Sounds {
             return;
         }
         if let WorldUpdate::Game(WorldEvent::Animation(motion)) = update
-            && !changes.ignored
+            && !changes.ignored()
             && let Some(voice) = Voice::get(world, motion.spawn_id, now)
         {
             let sounds = self.combat.swing(voice, motion.action);

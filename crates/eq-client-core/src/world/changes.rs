@@ -66,16 +66,13 @@ pub enum Reply {
         /// error while suppressing a second notice for an already reported root.
         present_error: bool,
     },
-    /// Local disposition of the original loot action; never server completion.
-    LootRequest {
-        /// The admission named by the original command.
-        session_id: u64,
-        /// Original open/item creation time; existing close commands have none.
-        created: Option<std::time::Instant>,
-        /// Every original corpse/player/place/placement parameter.
+    /// The session refused the loot request that waited, or a close, and
+    /// sent nothing.
+    LootRefused {
+        /// What was refused.
         request: crate::loot::LootRequest,
-        /// Transport submission or local refusal, separate from server updates.
-        status: crate::loot::LootRequestStatus,
+        /// Why.
+        reason: String,
     },
     /// The server received a request and retired its corpse-view place.
     /// This says nothing about delivery; ordinary inventory events alone
@@ -102,6 +99,62 @@ pub enum Reply {
     ZoneLineRefused,
     /// The worker declined the local player's underworld check.
     UnderworldRefused,
+}
+
+/// Why the world ignored an update, as the place that ignored it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ignored {
+    /// Nothing is lost: the original client leaves it unsaid too, a newer
+    /// word overtook it, or what it ends is over already. Not a gap.
+    ByDesign,
+    /// It came during a zone change.
+    ZoneChange,
+    /// It came while not connected.
+    NotConnected,
+    /// It came before the zone let the player in.
+    NotAdmitted,
+    /// It came while the player was dead.
+    Dead,
+    /// It was for an earlier zone entry, connection or list.
+    Earlier,
+    /// Nothing waited for it, or it does not fit what the world holds.
+    Unexpected,
+    /// It was about another spawn, whose state of this kind is not kept.
+    AboutAnother,
+    /// This client or server type has no use for it.
+    Unsupported,
+}
+
+impl Ignored {
+    /// Why the news was lost, in the gap file's fixed words; none when
+    /// nothing is lost.
+    #[must_use]
+    pub const fn lost(self) -> Option<&'static str> {
+        Some(match self {
+            Self::ByDesign => return None,
+            Self::ZoneChange => "it came during a zone change",
+            Self::NotConnected => "it came while not connected",
+            Self::NotAdmitted => "it came before the zone let the player in",
+            Self::Dead => "it came while the player was dead",
+            Self::Earlier => "it was for an earlier zone entry, connection or list",
+            Self::Unexpected => "nothing waited for it",
+            Self::AboutAnother => "it was about another spawn",
+            Self::Unsupported => "this client or server type has no use for it",
+        })
+    }
+}
+
+impl Changes {
+    /// Marks the update as ignored, and why.
+    pub(super) const fn ignore(&mut self, why: Ignored) {
+        self.ignored = Some(why);
+    }
+
+    /// Whether the update changed nothing of what it is about.
+    #[must_use]
+    pub const fn ignored(&self) -> bool {
+        self.ignored.is_some()
+    }
 }
 
 /// What an update changed that a front end must redo.
@@ -151,6 +204,8 @@ pub struct Changes {
     /// The corpse being looted, the merchant's stock, the coins, or the
     /// training at a guildmaster changed.
     pub trade: bool,
+    /// What this said of the purchase or sale the player waited on.
+    pub merchant_trade: Option<super::TradeNews>,
     /// Newly slain known NPCs whose death names the player as killer. These
     /// IDs identify the locally projected corpses, not permission to loot.
     pub kills: Vec<u16>,
@@ -179,10 +234,11 @@ pub struct Changes {
     pub spawn_effect: Option<crate::effects::Effect>,
     /// Answers to the front end's own requests.
     pub replies: Vec<Reply>,
-    /// The update was for an earlier admission, or came when the world takes
-    /// no such news, so nothing changed.
-    pub ignored: bool,
+    /// Why the world ignored the update, where it did: set only by
+    /// `Changes::ignore`, and told to the session's gap file
+    /// ([`ClientWorld::left`](super::ClientWorld::left)).
+    pub(super) ignored: Option<Ignored>,
     /// The kind of news the world heard but does not show yet, by its name
-    /// alone, for the session's gap file ([`crate::gaps`]).
+    /// alone, for the session's gap file ([`ClientWorld::left`](super::ClientWorld::left)).
     pub unshown: Option<&'static str>,
 }

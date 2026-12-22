@@ -1,0 +1,2 @@
+other:
+  - "Add `--demo-sky` to `--demo-player` to preview a zone with its usual sky, lighting and fog. The zone screenshot checks use the same settings."

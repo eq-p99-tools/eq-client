@@ -73,8 +73,12 @@ pub(super) fn finished(mut frame: Frame<'_, '_, '_>, step: &Step, since: Duratio
         script.owns_input = false;
     }
     script.route = None;
+    if walking::is_step(step) {
+        script.map_walk = false;
+    }
     script.walk_scope = None;
     script.walk_generation = None;
+    script.walk_moves = None;
     script.walk_waiting = None;
     script.walk_camera_pause = None;
     script.place = None;

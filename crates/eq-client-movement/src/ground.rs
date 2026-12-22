@@ -1,4 +1,6 @@
 //! Completed native dry frames; prediction and local admission remain separate.
+use super::choice::Why;
+use super::stride::{Basis, Stride};
 use super::{
     Controls, Drawn, Held, LiquidBasis, MOVE_RESULT_WAIT, MotionInput, PlayerBody,
     START_CYCLE_DURATION, TURN_RATE, TapBuffer, arc, boats, headroom, pose, stop_at_zone_line,
@@ -6,6 +8,7 @@ use super::{
 };
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::movement::MotionCommand;
+use eq_client_core::movement::physics::State;
 use eq_client_core::{
     ClientCommand, GroundState, HeadingUpdate, MovementMode, MovementRequest, StepCommand,
     WorldPosition,
@@ -27,10 +30,13 @@ use std::{
 // to retire delayed receipts without playing their distance for a second time.
 const MAX_OBSERVATIONS: usize = 4096;
 
-// Host scheduling only, matching the ordinary guard's existing50ms minimum.
+// Host scheduling only, by the ordinary guard's own minimum.
 // Each genuine completed Move still passes that guard; this is not permission
 // to accept a queued observation or spend its time twice.
-const ORDINARY_OBSERVATION_INTERVAL: Duration = Duration::from_millis(50);
+const ORDINARY_OBSERVATION_INTERVAL: Duration = eq_client_core::movement::MIN_SAMPLE_INTERVAL;
+
+// The session counts its intervals in single precision.
+const CLOCK: Duration = Duration::from_millis(1);
 
 /// One completed observation of the ground simulation: where the body is,
 /// how it moves and how it is drawn.
@@ -190,6 +196,7 @@ impl Frame {
         let mut request = MovementRequest::new(MovementMode::Forward, self.position);
         request.heading = self.heading;
         request.support = self.support.map(eq_client_core::Support::Spawn);
+        request.asked = self.state.forward();
         Stamp {
             session_id: session,
             created: self.at,
@@ -221,7 +228,9 @@ pub struct Control {
     pub blocked: bool,
     admitted: Option<Instant>,
     epoch: Option<Instant>,
-    retired: Option<Frame>,
+    /// When the frames began that another owner goes on from. The session may
+    /// still have some of them to take.
+    retired: Option<Instant>,
     /// Whether the control handed back to the ordinary controller and its last
     /// frame is still to be settled.
     pub cold_handback: bool,
@@ -328,10 +337,47 @@ impl Control {
     }
 
     fn handback(&mut self) {
-        let checkpoint = self.current;
         self.retire();
-        self.retired = checkpoint;
+        self.retired = self.epoch;
         self.cold_handback = true;
+    }
+
+    /// Hands a player on the move to the ordinary path a frame at a time,
+    /// from the place they are shown. Any frame the session has not answered
+    /// may be the last it took.
+    fn stride(&mut self, run: f32) -> Option<Stride> {
+        let current = self.current?;
+        let epoch = self.epoch?;
+        // The session takes a frame unless it took one less than its shortest
+        // interval before, so nothing older than that is still its last.
+        let last = self.last_posted.or(self.accepted.map(|frame| frame.at))?;
+        let bases = self
+            .accepted
+            .into_iter()
+            .chain(
+                self.sent
+                    .iter()
+                    .filter(|sent| Some(sent.session) == self.session && sent.frame.at >= epoch)
+                    .map(|sent| sent.frame),
+            )
+            .filter(|frame| {
+                last.saturating_duration_since(frame.at) <= ORDINARY_OBSERVATION_INTERVAL + CLOCK
+            })
+            .map(|frame| {
+                let (from, to) = (frame.position, current.position);
+                Basis {
+                    at: frame.at,
+                    place: from,
+                    // The frames ran at the speed they were granted.
+                    ran: (run * current.at.saturating_duration_since(frame.at).as_secs_f32())
+                        .max((to.x - from.x).hypot(to.y - from.y)),
+                    until: current.at,
+                }
+            })
+            .collect();
+        self.retire();
+        self.retired = Some(epoch);
+        Some(Stride::new(current.position, bases))
     }
 
     /// The liquid basis while this control runs the session's movement; `None`
@@ -463,12 +509,10 @@ impl Control {
         if !refused
             && position == sent.frame.position
             && self.current.is_none()
-            && self
-                .retired
-                .is_some_and(|retired| retired.same_state(sent.frame))
+            && self.retired.is_some_and(|epoch| sent.frame.at >= epoch)
         {
-            // These exact facts were admitted before handback. A redundant
-            // late receipt cannot overwrite a new legacy preview or replay.
+            // Another owner goes on from the last of these frames. The
+            // session took this one, so there is nothing to put back.
             self.admitted = Some(created);
             return true;
         }
@@ -518,7 +562,7 @@ impl Headroom {
         world: &CollisionWorld,
         body: &PlayerBody,
         points: (Vec3, Vec3),
-        (seconds, linked): (f32, bool),
+        seconds: f32,
     ) -> bool {
         headroom::refused_probe(
             client,
@@ -526,7 +570,7 @@ impl Headroom {
             (body, self.stand),
             points,
             (false, self.mounted),
-            (self.probe, if linked { 0. } else { self.lift }, seconds),
+            (self.probe, self.lift, seconds),
         )
         .is_none()
     }
@@ -543,7 +587,11 @@ pub(crate) struct Context<'a> {
     pub now: Instant,
     pub first_span: Duration,
     pub physics: VerticalPhysics,
-    pub eligible: bool,
+    /// The state that rules the ground frame out, where one does.
+    pub against: Option<State>,
+    /// Whether the ordinary path may go on with a moving player a frame at a
+    /// time.
+    pub strides: bool,
     pub mouse_heading: Option<f32>,
     pub headroom: Headroom,
 }
@@ -554,7 +602,11 @@ pub(crate) struct Context<'a> {
     clippy::too_many_lines,
     reason = "one completed-frame publication and disposable physics transaction"
 )]
-pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: MotionInput) -> bool {
+pub(crate) fn input(
+    controls: &mut Controls,
+    context: Context<'_>,
+    intent: MotionInput,
+) -> Result<(), Why> {
     let Context {
         client,
         online,
@@ -565,13 +617,14 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         now,
         first_span,
         physics,
-        eligible,
+        against,
+        strides,
         mouse_heading,
         headroom,
     } = context;
     if controls.ground.blocked {
         controls.ground.blocked = false;
-        return true;
+        return Ok(());
     }
     match controls.ground.report(online.world(), outbox, now) {
         Ok(Some(created)) => {
@@ -582,43 +635,51 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         Err(reason) => {
             controls.send_failed(reason);
             controls.sample.held = Some(Held::Refused);
-            return true;
+            return Ok(());
         }
     }
-    let eligible = eligible && intent.mode == MovementMode::Forward && intent.diagonal.is_none();
     if controls.ground.current.is_none() {
-        if !eligible
-            || controls.sample.moving
-            || controls.sample.pending.is_some()
-            || controls
-                .display
-                .visual
-                .as_ref()
-                .is_some_and(|visual| !visual.finished())
+        if let Some(state) = against {
+            return Err(Why::State(state));
+        }
+        if controls.stride.is_some() {
+            return Err(Why::Declined("the ordinary path goes on"));
+        }
+        if controls.sample.moving || controls.sample.pending.is_some() {
+            return Err(Why::Declined("the last sample has not ended"));
+        }
+        if controls.counts_jump(physics) {
+            return Err(Why::Declined("the session still counts a jump"));
+        }
+        if controls
+            .display
+            .visual
+            .as_ref()
+            .is_some_and(|visual| !visual.finished())
             || controls.display.preview.is_some()
         {
-            return false;
+            return Err(Why::Declined("the last step is still drawn"));
         }
         let (Some(player), Some(session)) = (online.world().player(), online.world().session_id())
         else {
-            return false;
+            return Err(Why::State(State::NotReady));
         };
         let origin = Vec3::from_array(eq_client_core::render_position(player.position));
         let feet = origin - Vec3::Y * body.feet_offset;
         // An invalid starting room belongs to the existing posture controller,
         // even when known dry geometry would otherwise qualify native input.
-        if !headroom.allows(client, world, body, (feet, feet), (0., false)) {
-            return false;
+        if !headroom.allows(client, world, body, (feet, feet), 0.) {
+            return Err(Why::Declined("no headroom to start in"));
         }
         let shown = controls
             .display
             .restored_translation
             .unwrap_or(drawn.translation);
         if shown.distance_squared(origin) > 0.000_001 {
-            return false;
+            return Err(Why::Declined("the player is drawn away from their place"));
         }
         let Some(motion) = GroundMotion::new(origin - Vec3::Y * body.feet_offset) else {
-            return false;
+            return Err(Why::Declined("the place is no point to start from"));
         };
         // Establish the same positive geometry evidence even on an idle frame.
         let Some(motion) = motion.frame_with_physics(
@@ -630,7 +691,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             Duration::ZERO,
             physics,
         ) else {
-            return false;
+            return Err(Why::Declined("no clear ground to start on"));
         };
         let Some(rest) = Frame::observed(
             now,
@@ -644,13 +705,13 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             HeadingUpdate::Rate,
             false,
         ) else {
-            return false;
+            return Err(Why::Declined("the place is no point to start from"));
         };
         controls.ground.start_at(session, &rest, player.position);
     }
     // Only an established native owner publishes its body reach. A restored
     // grant on unsupported geometry must not manufacture a setup command.
-    if eligible
+    if against.is_none()
         && let Some(session) = online.world().session_id()
         && controls.vertical.climb_sent != Some((session, physics.reach()))
     {
@@ -660,14 +721,14 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         }) {
             controls.send_failed(reason);
             controls.sample.held = Some(Held::Refused);
-            return true;
+            return Ok(());
         }
         controls.vertical.climb_sent = Some((session, per_step));
     }
     let current = controls.ground.current.expect("active ground frame");
     // A new model/scale basis cannot reinterpret a completed old frame's
     // soles or manufacture a vertical move. Settle and hand back normally.
-    let eligible = eligible
+    let eligible = against.is_none()
         && current.feet_offset.to_bits() == body.feet_offset.to_bits()
         && !(controls.ground.ordinary
             && controls.ground.settled()
@@ -679,7 +740,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     } else {
         now.saturating_duration_since(current.at)
     };
-    let seconds = seconds.min(Duration::from_millis(150));
+    let seconds = seconds.min(eq_client_core::movement::FRAME_CAP);
     let forward = intent.mode == MovementMode::Forward && intent.direction != Vec3::ZERO;
     let mut facing = current.facing;
     if let Some(owned) = controls
@@ -814,7 +875,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
                 world,
                 body,
                 (current.motion.feet(), motion.feet()),
-                (seconds.as_secs_f32(), current.carrier.is_some()),
+                seconds.as_secs_f32(),
             ))
         .then_some(motion)
     });
@@ -832,7 +893,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
             },
             mouse_heading.is_some() || intent.turn != 0.,
         ) else {
-            return true;
+            return Ok(());
         };
         frame.carrier = carrier;
         frame.support = controls
@@ -858,7 +919,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         if let Err(reason) = legal {
             controls.send_failed(reason);
             controls.sample.held = Some(Held::Refused);
-            return true;
+            return Ok(());
         }
         if ordinary && !controls.ground.ordinary {
             tracing::debug!(
@@ -878,7 +939,25 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         controls.sample.taps = TapBuffer::default();
         controls.water.surface.pause();
         controls.sample.held = None;
-        return true;
+        return Ok(());
+    }
+    if strides
+        && controls.sample.moving
+        && !controls.ground.ordinary
+        && current.carrier.is_none()
+        && current.support.is_none()
+        && !controls.ground.timed_out(now)
+    {
+        controls.stride = controls
+            .ground
+            .stride(controls.granted.speed.unwrap_or(0.0));
+        controls.sample.last_accepted = current.at;
+        controls.sample.last_sent = Some(current.at);
+        controls.clear_poses();
+        return Err(against.map_or(
+            Why::Declined("the ground frames under way could not go on"),
+            Why::State,
+        ));
     }
     if controls.ground.handback_ready(now) {
         let admitted = controls.ground.admitted();
@@ -896,7 +975,10 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
         // No frozen interval becomes a catch-up sample. The existing cold
         // span is bounded by time since every queued native observation.
         controls.clear_poses();
-        return false;
+        return Err(against.map_or(
+            Why::Declined("the ground frames under way could not go on"),
+            Why::State,
+        ));
     }
     // A genuine observation of a paused simulation. No old request is
     // restamped, no refused step is committed and no lost time is replayed.
@@ -916,7 +998,7 @@ pub(crate) fn input(controls: &mut Controls, context: Context<'_>, intent: Motio
     });
     controls.ground.observe(paused.as_ref());
     controls.sample.held = Some(Held::Waiting);
-    true
+    Ok(())
 }
 
 #[cfg(test)]

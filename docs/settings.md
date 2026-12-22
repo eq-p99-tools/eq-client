@@ -24,6 +24,20 @@ where both names are written as hexadecimal bytes so that two names the sanitize
 would merge keep separate files. `login-servers.txt` holds [login presets](login.md).
 These files can contain account/character identifiers and should not be committed.
 
+A settings file that cannot be read is never replaced. That covers a file the
+system refuses to open, one that is not UTF-8 text, and one whose first line
+names a newer format version than this client knows. The client plays on with
+the defaults, says so once in chat, and saves no changes to those settings. It
+looks at the file again after a second, then less often up to once a minute, and
+loads it once it can. `login-servers.txt` follows the same rule, but is read only
+at startup. Lines this client does not understand in the options, key,
+window-layout and shown-window files stay in the file when it saves.
+
+A changed setting is saved half a second after the change, together with whatever
+else changed in those files by then, and written off the frame thread. A control
+being dragged is saved as it goes, at most twice a second. An orderly exit writes
+what is still waiting; a crash can lose the last half second.
+
 **Tip of the Day** stays closed on world entry by default. Titanium opens it
 when no preference is saved. This client still honors a saved
 `show_tip_of_the_day` choice and uses the installation's `[Tips]` setting
@@ -83,7 +97,7 @@ window-layout file.
 
 General uses the existing autosplit and presence commands and displays the received state. Allow Auto-Duck controls automatic crouching for low passages. Fast Item Destroy starts off. Enabling it skips the cursor **item** question and keeps the current item and session checks. Coins still require confirmation. Item Dropping uses the same saved choice as `/fastdrop`.
 
-Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited, and shows on every open window at once. The fade slider sets the share of a window's own opacity that remains once the pointer has left it. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments. Titanium window shortcuts can be reassigned in Keyboard. Titanium's F10 and the existing Alt+Enter both switch between resizable windowed mode and borderless fullscreen.
+Display offers the mode switch for the current fullscreen state. Each global fade or opacity slider overrides that property once edited, and shows on every open window at once. The fade slider sets the share of a window's own opacity that remains once the pointer has left it, as Titanium draws it (0x5a1070). One difference remains: Titanium multiplies a window in use by its own opacity a second time (0x5a0e50 fades it back to that opacity, and 0x5a1070 multiplies the two), so at 50 percent a window under the pointer draws at about 25 percent. That was read in the program and not yet seen in it. This client draws a window in use at the opacity the slider shows. Other properties still use the individual window's appearance settings. Keyboard → Reload Defaults restores the active generation's default key assignments. Titanium window shortcuts can be reassigned in Keyboard. Titanium's F10 and the existing Alt+Enter both switch between resizable windowed mode and borderless fullscreen.
 
 Mouse → Right-handed Mouse uses Windows' current primary and secondary mouse roles when checked. Clear it to swap those roles inside the client, including which button starts the usual held mouse look. An ongoing mouse gesture keeps its roles through release.
 
@@ -252,9 +266,9 @@ numbers between the two lists (32 to 161) name the installation's numbered
 sounds, and that a new track starts at once rather than fading in.
 
 Music plays through a synthesizer on a SoundFont (`.sf2`) that you name with
-`--soundfont <file>` or `EQ_CLIENT_SOUNDFONT`, a stated departure: the
-instruments are your file's, and how the original program plays its music is
-unread. An installation may ship `.sf2` files of its own, but this client's
+`--soundfont <file>` or `EQ_CLIENT_SOUNDFONT`, the labelled
+departure `music-sound-font`: the instruments are your file's, and how the
+original program plays its music is unread. An installation may ship `.sf2` files of its own, but this client's
 synthesizer refuses them as they stand, so name another, such as a General
 MIDI SoundFont. Without one, or with a file that is missing, unreadable,
 refused or larger than 512 MB, music is silent and the log says why once.
@@ -296,6 +310,29 @@ follows its own Music option. The emitters use at most eight voices of their
 own, nearest first, so they never take a voice from a spell, combat or
 interface sound. A zone change, a camp, a logout or a lost connection stops
 all of them.
+
+### Player models (Luclin or classic)
+
+Three lines in the options file choose between the classic player models and the newer ones that came with Luclin. No window in the client sets them yet, so close the client before you edit the file.
+
+| Line | Meaning |
+| --- | --- |
+| `luclin_models = HUM,HUF` | Draws these players with the Luclin models |
+| `classic_models = ELM,ELF` | Draws these players with the classic models |
+| `all_luclin_models_off = true` | Draws every race but Vah Shir with the classic models, whatever the other two lines say |
+
+Each code names one race and gender: `HUM` is a human male and `HUF` a human female. A code in both lines is classic, so take it out of `classic_models` when you add it to `luclin_models`.
+
+As in the original client, two races also follow others. Humans are drawn with the Luclin model when the Erudite code of the same gender is on, and Wood Elves when the Dark Elf, Half Elf or High Elf one is.
+
+A model that neither line names is chosen in this order:
+
+1. The matching `UseLuclin…` key in the installation's `eqclient.ini`, such as `UseLuclinHumanMale`. When the client saves the character's options, it writes these choices into the two lines, so `classic_models` can hold codes you never typed.
+2. The server, where that key is missing too: Luclin models where it offers Luclin or Planes of Power, classic ones elsewhere. Vah Shir are Luclin on every server.
+
+`all_luclin_models_off` starts from `AllLuclinPcModelsOff` in the same way. A character's own options file is used instead of the shared one. A change shows from the next zone you enter.
+
+A Luclin model is drawn in its base look with the items it holds. Worn armor doesn't show on it yet.
 
 ## Inspect Others
 
@@ -361,13 +398,15 @@ windows keep their positions and receive only a temporary reachable fit.
 | Rich Lighting | `rich_lighting` | On | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
 | Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
-| Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting |
+| Revamped Zones | `revamped_zones` | Off | When the game folder has two versions of a zone, such as Lavastorm, the client loads the one that matches the server's list of zone exits. This option picks the newer version where that list does not settle it. To keep the classic version everywhere, move the zone's `.eqg` file out of the game folder. It takes effect the next time you enter a zone. The original client always prefers the newer version |
+| Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting. While your cursor holds an item it waits and says so in chat |
 | Floating Combat Text | `floating_combat_text` | On | Draws received positive damage above known targets, in addition to chat |
 | Read the Spellbook Standing | `read_while_standing` | Off | Reads the spellbook without automatic sitting |
 | Show Invisible Entities | `show_invisible` | Off | Draws known invisible spawns with parenthesized names; targeting rules remain unchanged |
 | Answer List Presence Polls | `answer_list_polls` | Off | Answers supported P99 presence polls after a local delay; does not join a list or answer numeric challenges |
 | Duel Answer Card | `duel_answer_card` | On | Asks Yes or No when another player challenges you to a duel; Yes accepts as `/duel` does and No sends nothing. The original client has no card and takes only `/duel`; turn it off to play that way |
 | Use Picks Nearest | `use_picks_nearest` | Off | Lets the Use key use the nearest door, item on the ground or world container within reach, wherever you face, as this client used to. The original client uses only what lies at the centre of the view: the first character there, else a door (read R49-19) |
+| Use Items While Singing | `use_items_while_singing` | Off | Lets a Bard use an item's click effect while singing. One click stops the song, uses the item and starts the same song again; the song is silent meanwhile. The original client asks you to stop singing first. |
 
 For testing, launch with `--force-qol show_fps` to keep Show FPS on over saved
 choices. The persisted option key is `show_fps`. `EQ_FPS` and `EQ_FRAME_LOG`
@@ -402,22 +441,28 @@ time. These measurements exclude playback, queuing and the initial bank scan.
 
 To look for leaks in a long session, set `EQ_COUNTERS` to a new file in an
 existing directory before starting the viewer. The viewer appends one JSON
-line a minute, or every `EQ_COUNTERS_SECONDS` whole seconds. Each line holds
+line a minute, or every `EQ_COUNTERS_SECONDS` whole seconds from 1 to 3600, and
+stops when the file reaches 256 MiB. Each line holds
 the time, the zone and the frame times since the line before. It counts the
 entities of the main and render worlds by component, the assets in each
 collection and the GPU objects the viewer still holds, and gives the GPU
-memory allocated and reserved. A null value marks an unavailable count.
+memory allocated and reserved. `by_kind` splits the allocated memory by what
+it holds, such as zone, character and item textures, with the 16 largest kinds
+named and the rest added together. A null value marks an unavailable count.
+Metal and OpenGL report no GPU memory, and some graphics built into the
+processor report almost none under Direct3D 12, because their textures lie
+outside what is counted.
 Compare lines from equal situations, such as the same place in the same zone
 after equal loading, since a first visit fills caches. Process memory and
 handles are not included: sample them from outside and join the rows by
 `unix_ms`. Counting walks every entity type once per line and shows in that
-frame's time. The file contains no chat, names of characters or packet
+frame's time; `sample_ms` says how long it took. The file contains no chat, names of characters or packet
 contents.
 
 These choices take effect in the current session. Controls are unavailable where
 their required session feature is absent. Walk While Winded, Move While
-Feigned, Stay Sitting When Hit, Memorize Without Sitting, Run a Little
-Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
+Feigned, Stay Sitting When Hit, Memorize Without Sitting, Walk From the
+Map, Run a Little Faster, Fly, Jesus Mode and Ignore Roots depart from the official client's behaviour, so they are offered only where the server type lists gameplay
 departures; where it does not, they are greyed out and the session keeps the
 official client's movement and memorization whatever the saved settings say.
 Every checked server type lists them while they are under test (2026-11-06). Automatic looting requires supported
@@ -436,6 +481,7 @@ The **Dangerous** section sits below the ordinary settings and includes the
 | Stay Sitting When Hit | `stay_sitting_when_hit` | Off | Stay seated or kneeling to loot when hit; off stands you up as the original client does. A lying player is never stood |
 | Keep Camping When Hit | `keep_camping_when_hit` | Off | Stay seated through an ordinary hit during a normal camp countdown, including `/camp desktop`. Movement, standing, stun or death can still interrupt the countdown. Stay Sitting When Hit applies as usual outside camp. |
 | Walk Through Objects and Doors | `walk_through_objects` | Off | Walk through placed models (including trees, rocks and structures) and closed doors without opening them. Placed models also cease to support your feet. Zone terrain, lifts and ships retain collision. Changes apply to player movement immediately. |
+| Walk From the Map | `walk_from_map` | Off | Pick a place on the map and your character walks there: around walls, through doors, and by lifts and teleporter pads. See [Walking from the map](controls.md#walking-from-the-map). Any movement key ends the walk. Nothing fights, casts or avoids enemies for you. The original client has nothing like it |
 | Stay in Melee Range | `melee_positioning` | Off | Approach and face the current valid auto-attack target, then circle it with bound strafe/turn actions. RMB independently rotates the camera while locked. Forward/back, two-button forward and autorun release follow; explicit attack-on, a new target choice or toggling this option rearms it. Jump suspends through landing. Uses ordinary current movement grants and stops at obstacles, zone lines and carriers; never chooses a target or enables attack. The server decides every swing |
 | Memorize Without Sitting | `memorize_while_standing` | Off | Memorizes without automatic sitting or the client preparation pause; scribing keeps its normal rules |
 | Ignore Environmental Damage | `ignore_environmental_damage` | Off | Withhold reports of falls, drowning, lava heat and Velious cold. The air counter keeps running and server damage still applies |
@@ -573,6 +619,10 @@ described in [Controls](controls.md#keyboard).
 - **Receive Guild Invites** controls new offers to join another guild. When off,
   the client answers those offers with a decline. Rank changes in your current
   guild use the normal rank rules.
+  Known server fault: EQEmu (seen on our local server) joins you to the guild
+  even when you answer No or let the question run out. The original client sends
+  the same answer, and this option when off sends it too. `/guildremove` with
+  your own name leaves again.
 - **Join General Channels** starts on unless the installation or character settings turn it off. It uses the installed Titanium `AutoChannels.txt`
   rules for automatic help, class and regional channels. The client evaluates
   the rules from your received level, class and zone, and asks the connected
@@ -616,3 +666,5 @@ Old saved `stand_when_hit` and `take_environmental_damage` values are inverted
 when read, preserving the chosen behavior. Missing values use the new OFF
 defaults. Saved files use the new keys; a valid new key wins over an old key
 regardless of their order in a file. Every Dangerous option defaults OFF.
+A character with no options file takes over the shared `options.txt`, except the
+Dangerous options and the run speed: each character chooses those for itself.

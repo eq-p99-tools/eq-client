@@ -89,9 +89,51 @@ connection must pass the ordinary collision walk with only that door removed;
 static walls, missing ground and other closed doors still block it. Following
 approaches the door, uses the existing interaction, then waits until its actual
 collider allows passage. A rejected or nonopening door is excluded from the
-replanned route. Ordinary hinges and Titanium type-15 slides are supported;
-lifts and unsupported mechanisms remain obstacles. A door request is not
+replanned route. Every door that swings, slides, rises or sinks out of the way
+is supported, a portcullis included; a lift, and a mechanism whose motion the
+client does not know, remain obstacles. A door request is not
 confirmation that the server unlocked or opened it.
+
+A walk to a zone line goes on into it and ends when the server takes the player
+on to the next zone. If it stands in the line and the server does not answer in
+15 seconds, or no way leads there, it stops with that reason. A walk that begins
+in the air, as on entering a zone over its floor, is planned from the floor
+below.
+
+A walk to another zone goes through the zones between, one exit walk at a time.
+The server lists the lines of the zone the player is in and no others, so the
+client keeps what it listed in each zone visited, a file to a world. For zones
+not seen yet it goes by the installed maps' labels, and by the way back over a
+line that is known. The server's list always wins over those, and the way is
+found again in every zone, so a wrong guess costs a detour.
+
+Scripted walks also take the zone's own teleporter pads. A pad is a line of
+the installed zone that the session says lands within the same zone, so no
+zone or pad is named in the client. The route walks onto the floor under the
+line and holds there until the player is moved, then plans again from where
+they really arrive. A pad that never fires stalls the walk as a wall does. A
+pad counts as a short detour, so a walk takes one where it saves more than
+that or where nothing else leads on. One that lands over no floor, in lava, in
+water to swim in, or above a drop that could hurt is left out. A walk planned
+by the grid search takes none, and neither does a chase.
+
+Scripted walks ride lifts the same way. The lifts are the doors the server
+places that carry a rider up or down, and where to get on and off comes from
+the lift's own model set at each end of its travel, tried with the ordinary
+collision walk; no lift or zone is named in the client. The route waits beside
+the lift until its floor stands there, walks on, rides standing still, and
+steps off at the other end, from wherever on it the player stands. A player on
+a part of the lift that leads to no way off, such as the wheel it hangs from,
+steps down from it where that is safe. A lift at its other end is called with
+whatever is in use reach, the lift itself or one of its levers, and one already
+on its way is left alone, because a use would turn it round. One that can't be called and
+won't come back by itself is left out, and the walk plans again without it. One
+away from its rest that goes back by itself is planned round as if it had gone,
+and a walk it stands in the way of waits for it to leave. A ride counts as a
+longer detour than a pad. A place on a lift's own floor, as it lies at either
+end, is walked to as well: the walk gets on there once the lift has come. Neither
+the grid search nor a chase takes one.
+
 Ducking lowers the movement collision top to the program's ducked room:
 S + 1.5 on Titanium, S + 0.5 on Mac, where S is the model's stand height
 including the zone's classic scale. The existing capsule radius and base
@@ -142,7 +184,8 @@ available to this host.
 
 A refused standing move can arm automatic duck on Titanium when Allow Auto-Duck
 is enabled. The installed setting is `[Defaults] AllowAutoDuck` and defaults
-on. Allow Auto-Stand controls getting up from sitting to move. The client also
+on. A scripted walk along a route ducks whatever the setting, since nobody is
+at the keys to do it. Allow Auto-Stand controls getting up from sitting to move. The client also
 checks for a passable ducked continuation before arming at a wall.
 The reported required room includes the strict 0.5 margin. For an ordinary
 human with S = 3.75 the opening must exceed 8.0 standing or 5.25 ducked.
@@ -189,18 +232,24 @@ reach rather than the origin is the stricter reading (recording
 checklist 6.484). Ducking, an origin in water and the Mac-era generation
 keep the old behaviour, where an edge at the body stops it.
 
+A swimmer looking up slides along the surface: while its middle is out and
+its feet are still in the water, a rise slower than one unit a tick is
+cleared (0x4c08ad). A stronger rise, as a hop gives, leaves the water.
+
 A swimmer stroking forward with the view pitched up, with dry ground just
 ahead and a little below the origin, hops: at most once in 1500 ms the
-program adds three times the jump strength to the rise and half a unit a
-tick along the heading (0x48a793 and 0x48a026, read R33b). The wet step
-ends on the frame whose travel takes the origin out of the water, and
-the fall that follows carries the velocity it left with, so the hop
-lifts the swimmer clear. A fall whose origin has left the water, the
-feet still in it, passes over what the walk would climb (origin + 1.25),
-so a pool's rim up to about 3.3 above the water, as at Temple of Life in
-North Qeynos, lands the swimmer on it (recording checklists 6.483b and
-6.483c; the jump strength's value and the pitch the test reads are
-inferred). A body that falls back into the water keeps the speed it fell
+program adds 10.125 to the rise and half a unit a tick along the heading
+(0x48a793 and 0x48a026, read R33b). The lift is fixed with the body
+(0x47fc51), so health and weight, which scale a jump, leave it alone. The
+wet step ends on the frame whose travel takes the origin out of the water,
+and the fall that follows carries the velocity it left with, so the hop
+lifts the swimmer clear. A fall whose origin has left the water, the feet
+still in it, passes over what the walk would climb (origin + 1.25), so a
+pool's rim, as at Temple of Life in North Qeynos, or a river bank lands the
+swimmer on it (recording checklists 6.483b and 6.483c; the pitch the test
+reads is inferred). Sliding along the bank on the way up doesn't end the
+rise; only a move that goes nowhere or is refused does (0x48b3cd, as for a
+jump). A body that falls back into the water keeps the speed it fell
 with, so a wall that stopped it doesn't stop the stroke. A swimmer that
 surfaces under a ramp or deck over the water, its head inside it, drops
 back into the water: a fall straight down is led by the lower body when
@@ -242,9 +291,10 @@ supported passive falls continue. The readiness guide records calculation
 limits and deferred live checks.
 
 Use the current [key bindings](controls.md#keyboard). Autorun stops on the relevant
-movement/posture input or when free camera takes control. Losing focus or typing
-suppresses new movement input; an existing fall continues. The viewer does not
-impose a fixed safe-area bounding box.
+movement/posture input or when free camera takes control. While you type, the
+movement keys are not read, and switching to another window lets go of the keys
+you hold. Autorun, a follow and a fall go on either way, by the same physics. The
+viewer does not impose a fixed safe-area bounding box.
 
 Falling and jumping are separate capabilities, both offered by all four server
 policies. P99 jump notices are capture-backed; Quarm's movement and transfers
@@ -356,11 +406,12 @@ resist, never under 10. The cold resist is the program's own total: the
 profile's base (a Barbarian's is 35, an Iksar's 10 lower), cold and
 all-resist effects, the Ranger and Beastlord bonus and worn items' cold.
 Rune absorbs aren't taken off any hazard's amount yet, so the server
-applies its own; that's a labelled departure. When the fire or cold
-resist total can't be worked out yet (a buff's or an item's resist isn't
-known), no lava or cold report goes out, where the program reports by its
-own total: another labelled departure, counted in the gap log each time it
-holds a report back (checklist 6.632). Water's other kinds,
+applies its own; that's labelled departure `rune-absorbs-unmodelled`. A report always goes
+out, as the program's does. Where the client can't read something that
+changes the fire or cold resist (a buff's spell, an item's resist, an alternate
+advancement rank), it leaves that part out of the total, so the amount can
+differ from the program's (labelled departure `unread-resist-left-out`),
+counted in the gap log each time (checklist 6.632). Water's other kinds,
 including slime, report nothing. Ignore Environmental Damage suppresses cold reports when enabled,
 along with the other supported hazards.
 
@@ -370,9 +421,12 @@ updates remain separate observations.
 
 Installed WLD boundary regions supply zone-line detection. Numbered boundaries
 resolve through the server's destination table; older absolute boundaries carry
-their own destination. Crossing queues a request and the server decides whether
-to accept it. Arriving inside a boundary does not immediately retrigger it, and
-standing in a rejected boundary does not continuously resend requests.
+their own destination. Their tags are read field by field as `eqgame.exe`
+0x489cc2 reads them, a decimal point included; a boundary whose tag names no
+zone is logged when the zone loads, and crossing it does nothing. Crossing
+queues a request and the server decides whether to accept it. Arriving inside a
+boundary does not immediately retrigger it, and standing in a rejected boundary
+does not continuously resend requests.
 
 Server-directed transfers and death/bind offers suspend old-zone actions, use
 the world/zone handoff, and install a new admission with its own placement and
@@ -411,8 +465,24 @@ The button has an eleven-second wait. The client tracks your bandages and
 the result of your attempt regardless of who receives the bandage. If an
 attempt expires, the notice distinguishes missing stock evidence from a
 missing bandaging result after stock was received.
-A missing result holds the next P99 bandage request until the reply arrives
-or you re-enter the zone. Unrelated inventory actions can continue.
+A missing result holds the next P99 bandage request until the reply arrives,
+or for about 10 seconds more. Unrelated inventory actions can continue.
+
+### Requests the server never answers
+
+A server can refuse a request without a word. Practicing, spellbook edits,
+buying and selling, crafting stations, combines, `/assist` on Project 1999,
+bandages, poisons, begging and picking pockets each wait a limited time for the
+answer, between 3 and 30 seconds, and then let you go on. None needs you to
+leave the zone. Where asking twice could spend coins, use an item up or act
+twice, the same request can go again only about 10 seconds later, and the
+client says so if you try. An answer that comes late still counts, but a late
+`/assist` answer selects nothing. The client never sends a request again by
+itself, and an outage of the connection doesn't count as a missing answer.
+
+The original Titanium client keeps spells and items on hold after a beg or a
+pick pocket until the answer comes, however long that takes. This client ends
+that hold after 10 seconds.
 
 ## Inventory and banking
 
@@ -431,6 +501,13 @@ presentation only, not item data sent to the server.
   The quantity picker supports its slider, number input and confirmation/cancellation.
 - **Auto inventory** fills compatible stacks and then empty carried slots. It
   waits between requests and stops on manual intervention or an error.
+- On an EQEmu server, an NPC's task offer opens the skin's task window.
+  Choose a task to read about it, then accept it or decline them all; closing
+  the window or walking away from the NPC declines too. The Quest Journal
+  (Alt+Q) lists the tasks and quests you hold and those you have finished.
+  Remove asks before it drops one, and its progress is lost. Every finished
+  one is marked Q, as in the Titanium program: the server's list of them does
+  not say which were tasks.
 - Right-click a note or book to request its text where reading is offered;
   the reading window opens when the server replies. A right-button tap on a
   worn or top-level carried item uses its click effect where available, on the
@@ -462,7 +539,7 @@ says the cursor holds more than one kind, the others stay shown there, as the
 server still holds them; the program would hide them (checklist 6.512c).
 Scripts use the same control and dialog.
 
-On P99 and local-only Titanium EQEmu, release a short left click on the world view
+On P99 and Titanium EQEmu, release a short left click on the world view
 with an ordinary eligible item on the cursor to ask before dropping it.
 Visible UI and spawns take precedence. The fallback **Drop cursor item**
 button uses the same confirmation. It asks before dropping one
@@ -470,6 +547,8 @@ ordinary, verified droppable item or whole stack. The server chooses the
 location. The session offers this action by provider because the protocol
 has no negotiated drop flag. If the item lacks a verified instance serial
 or droppable flag, a click cannot authorize a drop.
+A click that drops nothing says why in chat, for example while the server's
+answer to your last item move is still awaited.
 A known item moved onto the cursor can be dropped after the ordinary
 move settles. The cursor attachment clears after enqueue. A definite refusal
 before submission restores the unsent cursor presentation. Successful submission
@@ -510,9 +589,7 @@ uncertain move. No application-level retry silently repeats inventory actions.
 
 On Quarm, submitting an item move does not confirm it: prediction labels and
 origins persist until covering authoritative updates or a full snapshot. A
-contradiction requires a complete snapshot. Quarm item/coin moves and personal
-banking are offered independently of merchants, meals and exchanges, which
-remain disabled. Coin moves use a local ledger because ordinary transfers have
+contradiction requires a complete snapshot. Coin moves use a local ledger because ordinary transfers have
 no acceptance reply; compare authoritative balances after re-admission when
 uncertain, rather than resending a transfer.
 
@@ -535,9 +612,9 @@ The program's wait is effect 234's total in ms, from your buffs (a type-4 record
 
 The spellbook supports scribing from a cursor scroll, memorizing into eight gems,
 and forgetting. Moving book entries and deleting spells are separate capabilities:
-P99 offers moving entries but not deleting them; EQEmu offers both. TAKP and
-Quarm offer casting and basic spellbook operations but not those edits. Quarm's
-spell actions are source-checked and tested offline; public validation is pending.
+P99 offers moving entries but not deleting them; EQEmu, TAKP and Quarm offer
+both. On TAKP and Quarm these edits come from each server's source and are not
+yet checked live.
 When Titanium uses the installed spell table, a cursor scroll with a known
 class or level restriction is checked before sending a scribe request.
 Whether the official client makes that check locally is unread (inferred,
@@ -550,16 +627,31 @@ release over the same gem, as the official client is seen to do; its source is
 unread, inferred, recording checklist 6.405). Casts use the
 selected target or self when none is selected. Movement and posture changes can
 interrupt a cast. The cast timer estimates progress while the server reports
-the result. On Titanium EQEmu, Bards can type `/stopsong` during a tracked
-gem cast or while a song is pulsing. An item cast or a cast of unknown source
-blocks the request. If the server gives no matching cast update within one
-second, the client releases the tracked cast and reports that the stop is
-unconfirmed. When no cast is held, the client reports unconfirmed song state
-as soon as it submits the request. Song buffs and gem timers follow the
+the result. On P99 and Titanium EQEmu, Bards can type `/stopsong` during a
+song's cast or while the song is pulsing. The next gem or item can go at once,
+as in the original, without waiting for the server to answer the stop. If you
+stop a song, sing the same one again within a second and miss a note, the gems
+stay held for up to a second longer. Song buffs and gem timers follow the
 server's updates. On P99 and Titanium EQEmu, a song with no recast time can
 be played again when it stops. Stock Titanium clears shared recovery for Bard
 songs. When either server interrupts a Bard's song or cast, its line shows in the
 song colour and follows the Bard songs filter, like the song stop line.
+While a song is up, using an item's click effect is refused with the official
+client's line about stopping the song. Food, drink, poison, books, bags and
+item moves still work.
+
+With **Use Items While Singing** on (Options, QoL, off by default), that click
+stops the song, uses the item at the target you had when you clicked, and then
+sings the same song again at its own target. The song is silent from the stop
+until its cast finishes again.
+A `/melody` sings the interrupted song again and goes on from there. The song
+comes back whether the item works, fails or is interrupted. It stays off if you
+press a gem, type `/stopsong` or `/melody`, sit, duck, die or zone first;
+standing up again does not bring it back. It also stays off if its gem no longer
+holds it. A song
+that can't be sung again then, such as one still on its timer, says why as any
+gem press does. The option leaves the refusal in place while you sit and for a
+song that an item started, since no gem can bring it back.
 
 On P99 and Titanium EQEmu, a bash from a player, or a kick from a Warrior above
 level 54, can also stun you or interrupt your cast or song on your side alone,
@@ -587,14 +679,14 @@ example `slash("melody 1 2")`.
 
 Spellbook operations wait for matching answers one at a time. After 30
 seconds without a matching reply, the session reports the edit as unconfirmed
-and allows edits whose replies it can tell apart. Re-enter the zone to retry
-an edit with an indistinguishable reply. An interruption can leave the
+and allows edits whose replies it can tell apart. The same edit can go again
+about 10 seconds later. An interruption can leave the
 client waiting for the session's result on the same admission. Late updates
 still change the affected slots as reported by the server. The skinned
 spellbook reports a worker timeout as unconfirmed and keeps a pending receipt
 across a temporary link interruption in the same admission. A timed-out scribe
 holds inventory actions until a received cursor update accounts for the
-scroll or you leave the zone. Deletion confirmation is invalidated when its
+scroll, or for about 10 seconds more. Deletion confirmation is invalidated when its
 selection or admission changes.
 
 Click **Search spells** in the book to filter learned spells by name. The
@@ -761,12 +853,12 @@ bug/feedback routing is this client's own rule:
 - `/petition` sends its words and echoes them in the official line. With no
   words it prints the official line for that and sends nothing.
   `/guidehelp` is the same, with its own two lines.
-- Where the world turns the petition window on, the official client shows
-  its petition window instead and ignores the words. Which window that is
-  is unread, so this client sends the words as above: a departure.
+- Where the world turns the petition window on, `/petition` opens it and
+  ignores the words, as the official client does.
 - Bare or whitespace-only `/bugreport` and `/feedback` open the installed
   skin's bug report and feedback windows. Nonblank text submits a report
-  directly; the original client opens the windows and ignores those words:
+  directly; the original client opens the windows and ignores those words
+  (labelled departure `report-words-sent`):
   - Opening the bug report fills its three place labels with where you
     stand, each cut to a whole number, and clears its four check boxes and
     the target's name. The place and heading go with the report as shown.
@@ -792,18 +884,20 @@ bug/feedback routing is this client's own rule:
   - Yes, or `SendSystemInfo=1`, has the official client add your
     processor, video card and driver to the report. This client never
     sends anything about your machine, so the report is the same for
-    either answer, and it prints a line of its own saying so (a
-    departure).
+    either answer, and it prints a line of its own saying so
+    (labelled departure `no-machine-details`).
   - **Cancel** prints the official cancelled line and closes the window;
     the box keeps its words. A question already up stays up, and its
     answer still sends what the box holds, as the official client does.
-  - A second Send while the question is up does nothing (a departure: the
-    official client would ask again in a second dialog).
+  - A second Send while the question is up does nothing (labelled
+    departure `one-report-question`: the official client would ask again in
+    a second dialog).
   - If you leave the world while the question is up (zoning, camping, a
     disconnect, `/quit`), the question goes away and nothing is sent, as
     with the official client. The official client then still clears the
     box and prints its sent line; this client keeps the words and prints
-    no sent line for a report that never went (a departure).
+    no sent line for a report that never went (labelled departure
+    `lost-report-kept`).
   - The feedback window's **Send** sends the words with your place and
     heading, clears the box and closes, with no line; empty, it only
     closes. Its **Cancel** clears the box and closes.
@@ -1045,16 +1139,22 @@ scope ends, the draft keeps its text and link labels as plain text.
 
 ## Targeting and interaction
 
-Click a rendered entity, use Tab/Shift+Tab to cycle the nearby rendered set, or
-F1 for self. Escape clears the target after higher-priority UI actions. The target
-panel shows identity and known HP. The map's explicit Target button shares these
-checks; selecting alone does not attack or cast.
+Click a rendered entity to target it, or press F1 for yourself. On Titanium
+servers Tab swaps between yourself and your last target: from another target it
+selects you, and from yourself it goes back to the one Tab last left, not one
+you left with F1 or a click. With no target it selects you. **Target Next** and
+**Target Previous** cycle the nearby rendered set. They have no default key on
+Titanium; on Mac-era servers Tab is Target Next. Escape clears the target after
+higher-priority UI actions. The target panel shows identity and known HP. The
+map's explicit Target button shares these checks; selecting alone does not
+attack or cast.
 
 Titanium See Invisible can reveal an ordinary invisible player or NPC when
 the worker knows the effect and the spawn's appearance. Unclassified
 invisibility values remain hidden. Titanium zones without a sky are lit as the
-original lights them: by each vertex's baked light, the zone's ambient, and up
-to three nearby placed or carried lights (see [Zone lighting](zone-lighting.md)).
+original lights them: by each vertex's baked light, the zone's ambient, the sun
+where the zone follows the time of day, and up to three nearby placed or
+carried lights (see [Zone lighting](zone-lighting.md)).
 Known race and buff effects can change low-light vision. **See the World Clearly** and **Show Invisible Entities** are local
 presentation settings.
 
@@ -1132,9 +1232,11 @@ one unit is available; a single unit goes directly through the same checked
 submission. The picker starts at one and is bounded by the received stack,
 stock and known purse. The selected name and quote follow its count. Cancel,
 closing the merchant or changing its catalog, inventory or admission discards
-the selection. Only one merchant action can be pending. An unanswered action
-shows an unknown outcome and is never retried automatically; received items
-and coin updates remain the session's responsibility.
+the selection. Only one merchant action can be pending. An action unanswered
+for 3 seconds shows an unknown outcome and leaves the purse unknown until the
+server answers after all, states the coins, or stays silent for about 10 seconds
+more, which means that it refused. The window lets another trade go meanwhile,
+but not the same one. It is never retried automatically.
 
 Selecting a carried item for a merchant keeps its inventory square highlighted
 when the pointer leaves. Titanium shows its local sale quote before submission;
@@ -1178,12 +1280,10 @@ points. Gameplay validation of this change remains separate from unit/CI checks.
 
 EQEmu retains its existing point and purse projection after a matching received
 skill or language increase. The update contains no point or cost receipt;
-re-entering the zone supplies fresh profile balances for verification. A language
-practice that times out or loses its trainer leaves points unknown and also
-withdraws the purse when coins may have been spent. Free practice uncertainty
-preserves known coins. Expired or invalidated unanswered openings require a
-fresh admission before that trainer can be asked again. An already answered
-offer can reopen after invalidation through a fresh request and received offer.
+re-entering the zone supplies fresh profile balances for verification. A
+practice left unanswered for 5 seconds keeps its point and its cost back from
+other practices for about 10 seconds more, and the balances shown stay as they
+are. A guildmaster who doesn't answer can be asked again after 5 seconds.
 Silence never reports success.
 
 Grouping, raids, pets, training, reading and consent dialogs have separate
@@ -1243,12 +1343,12 @@ prices keep their exact copper. Clearing level bounds uses 1–100. Reset change
 only the form, and Refresh Traders only rebuilds local choices from received
 trader signs.
 
-Query needs known received traders, an admitted Bazaar visit and a session
-that offers read-only search. Subsequent queries wait for received completion
-and at least three seconds. An incomplete ten-second wait discards partial
-rows and allows an explicit retry. It does not claim success or retry itself.
-The current local-only EQEmu staging route remains opt-in; ordinary/public
-sessions and P99 are not activated by opening this window.
+Query works only while you are in the Bazaar, on a server that offers the
+search, and an empty Bazaar just finds nothing. When Query or Welcome can't be
+sent, it is greyed out and a press says why in the chat. Subsequent queries
+wait for received completion and at least three seconds. An incomplete
+ten-second wait discards partial rows and allows an explicit retry. It does not claim success or retry itself.
+Stock EQEmu servers offer the search; P99 does not.
 
 ## Zone music and ambient sound
 

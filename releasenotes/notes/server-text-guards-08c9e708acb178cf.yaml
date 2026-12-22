@@ -1,0 +1,4 @@
+fixes:
+  - "Fixed a crash when a nameless item link in a foreign-language chat message came before an accented or unreadable character."
+  - "Chat logs stay in `Logs` even if the server’s short name contains special characters. Linux and macOS replace `:`, `*`, `?`, `\"`, `<`, `>` and `|` with `_` and leave ordinary log names alone."
+  - "`/outputfile guild` now works when your guild name starts with a reserved Windows device name such as `NUL.`."

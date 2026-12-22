@@ -5,8 +5,8 @@ use super::enter::Entered;
 use super::ready::Ready;
 use super::{
     Act, ActSet, Capability, Crouch, Drawn, Duration, InputReads, InputWrites, Instant, Keyboard,
-    MotionInput, Notice, TOO_TIRED_TO_JUMP, Vec3, arc, boats, debug, frame, jump_too_soon,
-    key_turn, melee, swim_stroke, too_tired_to_jump, turn_cap,
+    MotionInput, Notice, TOO_TIRED_TO_JUMP, Vec3, arc, boats, debug, frame, key_turn, melee,
+    swim_stroke, too_tired_to_jump, turn_cap,
 };
 
 /// What a frame knows once its keys are read and its facing is turned.
@@ -33,8 +33,6 @@ pub(crate) struct Steered {
     pub orbit_input_paused: bool,
     /// Melee positioning is about to move the player.
     pub melee_waiting: bool,
-    /// A script's guidance turned the player this frame.
-    pub guided_script_turn: bool,
 }
 
 /// Reads the keys and turns the player, in the order the system always had
@@ -78,7 +76,7 @@ pub(crate) fn steer(
         melee_waiting,
     } = yield_melee(reads, writes, entered, settled, own, &keyboard);
     let guidance = guidance(reads, writes, settled, own, context_holds);
-    let guided_script_turn = face(reads, writes, settled, guidance.as_ref(), &keyboard, cap);
+    face(reads, writes, settled, guidance.as_ref(), &keyboard, cap);
     shoreline(reads, writes, settled, shoreline_active, &keyboard);
     release(reads, writes, entered, settled, shoreline_active, &keyboard);
     Steered {
@@ -91,7 +89,6 @@ pub(crate) fn steer(
         manual: own.manual,
         orbit_input_paused,
         melee_waiting,
-        guided_script_turn,
     }
 }
 
@@ -139,10 +136,7 @@ fn jump(
     shoreline_active: bool,
 ) {
     let Entered {
-        client,
-        detached,
-        flying,
-        ..
+        detached, flying, ..
     } = *entered;
     let Ready {
         focused,
@@ -165,11 +159,12 @@ fn jump(
     }
     // Held until the next sample; jumps rise and fall like falls, so only
     // where the session takes both, and no sooner after the last than the
-    // installed client allows. A rooted player's jump is refused where the
+    // generation's program allows. A rooted player's jump is refused where the
     // generation's program refuses it (read R22 c): the press is dropped.
     // Nor does a seated player or a looter jump, and nothing stands them for
     // it: the jump waits on the can-move flag, which only standing and
     // ducking pass (read R19 c; the Mac-era client inferred, 6.600).
+    let gate = online.world().generation().jump_gate();
     match frame::jump(frame::JumpFacts {
         focused,
         pressed: keys.pressed(Act::Jump),
@@ -179,17 +174,13 @@ fn jump(
         stunned: online.world().is_stunned(),
         lying,
         posture,
-        only_standing_or_ducking: online
-            .world()
-            .generation()
-            .jump_gate()
-            .only_standing_or_ducking,
+        only_standing_or_ducking: gate.only_standing_or_ducking,
         rooted: controls.granted.speed == Some(0.0),
         root_jumps: online.world().generation().root().jumps,
         airborne: controls.vertical.airborne.is_some(),
         crouching: controls.vertical.crouch.is_some(),
         offered: online.world().can(Capability::Jumping),
-        too_soon: jump_too_soon(client, controls.vertical.last_jump, now),
+        too_soon: gate.too_soon(controls.vertical.last_jump, now),
         too_tired: too_tired_to_jump(
             online.world().vitals().endurance,
             resources.map(|(_, endurance)| endurance),
@@ -247,8 +238,8 @@ fn sample(
     }
     // The turn keys ramp up from the frame one is first held, and start
     // over when the way changes or both are let go.
-    // A locked orbit can read an authored turn in the background. The
-    // physical keyboard has already been cleared when it lacks focus.
+    // A locked orbit can read an authored turn while a text field has the
+    // keyboard. The physical keys have already been cleared then.
     let authored_orbit =
         locked_camera && settled.melee_available && !keys.script_orbit_keys.is_empty();
     let turn_keys = frame::turn_keys(frame::TurnKeysFacts {
@@ -312,8 +303,7 @@ fn own(
     let InputWrites { controls, .. } = writes;
     let scripted = keys.scripted();
     // The side keys melee positioning orbits by count wherever it may move
-    // the player, the window's keyboard or not: a background window's keys
-    // are let go already, so only a script's are read there.
+    // the player.
     let orbit_side = if melee_available {
         melee::side(ownership_keys, keys.orbit_input())
     } else {
@@ -348,7 +338,7 @@ fn own(
             online
                 .world()
                 .player()
-                .is_some_and(|player| arc(player.position.heading, heading) != 0.)
+                .is_some_and(|player| arc(controls.stands(player.position).heading, heading) != 0.)
         }),
         released_turn: controls.turn.released_turn != 0.,
         walk_pressed: keys.pressed(Act::Walk),
@@ -495,7 +485,7 @@ fn guidance(
             let player = online.world().player()?;
             let (body, _) = spawned.as_ref()?;
             let goal_body = melee::Body {
-                position: player.position,
+                position: controls.stands(player.position),
                 height: body.height,
                 offset: body.feet_offset,
                 seconds: controls.next_span(now),
@@ -527,8 +517,7 @@ fn guidance(
 }
 
 /// Turns the held facing: by guidance where it owns the turn, by the turn
-/// keys where they do, and otherwise yields it. Returns whether a script's
-/// guidance turned the player.
+/// keys where they do, and otherwise yields it.
 fn face(
     reads: &InputReads,
     writes: &mut InputWrites,
@@ -536,12 +525,11 @@ fn face(
     guidance: Option<&(f32, key_turn::Source)>,
     keyboard: &Keyboard,
     cap: f32,
-) -> bool {
+) {
     let Ready {
         focused,
         lying,
         seat_holds_facing,
-        scripted_facing,
         now,
         ..
     } = *settled;
@@ -563,7 +551,6 @@ fn face(
         crate::generations::dialect(online.world().generation()).frame_turns && delta.is_some();
     #[cfg(any(test, feature = "testing"))]
     let frame_turns = frame_turns && !controls.test.suppress_key_facing;
-    let mut guided_script_turn = false;
     if let (true, Some(player), Some((_, drawn)), Some(camera)) = (
         frame_turns || guidance.is_some(),
         online.world().player(),
@@ -576,7 +563,7 @@ fn face(
             &physical,
             scripted,
             focused,
-            (camera.yaw, player.position.heading),
+            (camera.yaw, controls.stands(player.position).heading),
             look.as_ref(),
         );
         let owner = frame::TurnOwnerFacts {
@@ -590,7 +577,6 @@ fn face(
             owner,
             lying: lying || seat_holds_facing,
             melee_faces: controls.melee.owns_facing(),
-            script_faces: scripted_facing.is_some(),
             free: intent.preserve_facing || intent.direction == Vec3::ZERO,
         });
         let turning = Turning {
@@ -608,24 +594,23 @@ fn face(
                 ..owner
             })
         }) {
-            guided_script_turn = guide(reads, writes, &turning, guidance);
+            guide(reads, writes, &turning, guidance);
         } else if own {
             turn_by_keys(reads, writes, &turning, &intent);
         } else {
             controls.yield_key_facing(*drawn);
         }
     }
-    guided_script_turn
 }
 
 /// Turns the held facing toward what guidance asks, taking the facing up
-/// first where another source held it. Returns whether a script guides.
+/// first where another source held it.
 fn guide(
     reads: &InputReads,
     writes: &mut InputWrites,
     turning: &Turning,
     guidance: &(f32, key_turn::Source),
-) -> bool {
+) {
     let Turning {
         now,
         cap,
@@ -660,7 +645,9 @@ fn guide(
                 .carrier
                 .boat
                 .and_then(|riding| riding.carried(online.world().carriers(), now))
-                .map_or(player.position.heading, |riding| riding.position.heading)
+                .map_or(controls.stands(player.position).heading, |riding| {
+                    riding.position.heading
+                })
         } else {
             eq_client_core::world_heading(forward.x.atan2(forward.z))
         };
@@ -683,10 +670,8 @@ fn guide(
         *goal,
         cap,
     );
-    let guided_script_turn = matches!(source, key_turn::Source::Script(_));
     controls.turn.facing = None;
     controls.turn.released_turn = 0.;
-    guided_script_turn
 }
 
 /// Turns the held facing by the turn keys, and keeps what the turn had
@@ -729,7 +714,9 @@ fn turn_by_keys(
         .carrier
         .boat
         .and_then(|riding| riding.carried(online.world().carriers(), now))
-        .map_or(player.position.heading, |riding| riding.position.heading);
+        .map_or(controls.stands(player.position).heading, |riding| {
+            riding.position.heading
+        });
     if controls.turn.key_facing.is_none() && intent.turn != 0. {
         let forward = drawn.rotation * Vec3::Z;
         let heading = if std::mem::take(&mut controls.turn.restore_key_facing) {
@@ -828,6 +815,7 @@ fn release(
     let Entered { flying, .. } = *entered;
     let Ready {
         focused,
+        free,
         standing,
         scripted_facing,
         mouse_aim,
@@ -854,7 +842,7 @@ fn release(
     let release_safe = frame::release_safe(frame::ReleaseFacts {
         drawn: controls.display.visual.is_some(),
         own_step: controls.sample.release_sample,
-        focused,
+        free,
         stunned: controls.choices.stun_active,
         standing,
         flying,
@@ -890,7 +878,7 @@ fn release(
                     keyboard,
                     scripted,
                     focused,
-                    (camera.yaw, player.position.heading),
+                    (camera.yaw, controls.stands(player.position).heading),
                     look.as_ref(),
                 );
                 intent.direction == Vec3::ZERO && intent.turn == 0.0

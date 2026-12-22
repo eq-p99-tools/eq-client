@@ -172,8 +172,8 @@ enum Changes {
 }
 
 /// An archive held in memory, opened for reading.
-fn open(archive: &[u8]) -> libeq::pfs::PfsReader<std::io::Cursor<&[u8]>> {
-    libeq::pfs::PfsReader::open(std::io::Cursor::new(archive)).unwrap()
+fn open(archive: &[u8]) -> crate::Archive<std::io::Cursor<&[u8]>> {
+    crate::Archive::new(std::io::Cursor::new(archive), Path::new("test.s3d")).unwrap()
 }
 
 /// Reads three small zones, and the actors of the one that has them, with
@@ -439,7 +439,7 @@ fn baked_vertex_light_loads_for_terrain_and_fitting_placements() {
     assert_eq!(zone.objects[2].light, None);
     assert_eq!(zone.object_lights_skipped, 1);
     // No program in this install: no day table.
-    assert_eq!(zone.day_ambient, None);
+    assert_eq!(zone.day_light, None);
 }
 
 /// A zone whose object archive holds a plain object, a tree built on a
@@ -1067,7 +1067,7 @@ fn installed_triangles_wind_counter_clockwise_around_their_normals() {
         Path::new(&install),
         "qeynos2",
         "HUM",
-        &crate::characters::DonorArchives::default(),
+        &crate::characters::CharacterArchives::default(),
     )
     .unwrap();
     let (terrain, character) = (

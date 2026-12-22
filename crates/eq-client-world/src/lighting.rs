@@ -1,23 +1,25 @@
-//! Titanium light definitions, and zones without a sky drawn as the
+//! Titanium light definitions, and zones that aren't `outdoors` drawn as the
 //! graphics engine's base and light passes draw them: each vertex's baked
-//! light, the zone ambient by its weight, the floor, and point lights,
+//! light, the zone ambient and the sun by its weight, the floor, and point lights,
 //! worked out per vertex here (`zone_light`, `docs/zone-lighting.md`).
 use crate::{
     camera::OrbitCamera,
-    daylight::Lighting,
+    daylight::{Lighting, outdoors},
     entities::NearbyEntities,
     online::OnlineState,
     scene::Player,
-    zone_light::{self, BaseInputs, PassLight},
+    zone_light::{self, BaseInputs, Effect, PassLight, Sunlight},
 };
 use bevy::prelude::*;
 use eq_client_assets::{
-    lighting::{DayAmbient, PlacedLight},
+    SurfaceLight,
+    lighting::{DayLight, Daytime, PlacedLight, SkyLight},
     spells::{BaseDuration, Mechanics},
 };
 use eq_client_core::{render_position, world::ClientWorld};
 use eq_client_movement::PlayerBody;
 use eq_client_state::{ViewerSettings, options::OptionsState, spell_names::SpellNames};
+use std::collections::HashMap;
 
 /// How many lights others carry are worked out at once, nearest the camera
 /// first (a bound of this client's, not the original's).
@@ -37,6 +39,19 @@ enum Colouring {
     Lit(BaseInputs, bool, bool),
 }
 
+impl Colouring {
+    /// Whether meshes coloured this way and that can be drawn side by side
+    /// without the difference showing.
+    fn blends_with(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Lit(from, rich, dynamic), Self::Lit(to, now_rich, now_dynamic)) => {
+                (rich, dynamic) == (now_rich, now_dynamic) && from.most_change(to) <= UNSEEN_STEP
+            }
+            _ => self == other,
+        }
+    }
+}
+
 /// One drawn zone mesh whose vertices the zone light colours.
 pub struct LitMesh {
     /// The mesh.
@@ -48,11 +63,13 @@ pub struct LitMesh {
     /// ambient weight (inferred) where the file gives none.
     pub light: Vec<[u8; 4]>,
     /// World positions and normals, for a mesh drawn once in one place,
-    /// which point lights reach. None for a mesh several placements or a
-    /// door share: the base light alone (inferred).
+    /// which the sun and point lights reach. None for a mesh several
+    /// placements or a door share: the base light alone (inferred).
     pub placed_at: Option<Placed>,
-    /// Additive geometry, drawn as before (the engine's alpha path is
-    /// unread; inferred).
+    /// Which of the engine's effects draws it.
+    pub effect: Effect,
+    /// Drawn with no light: additive geometry (the engine's alpha path is
+    /// unread; inferred), and the lava of an EQG lit by its baked light.
     pub additive: bool,
 }
 
@@ -63,6 +80,8 @@ pub struct LitMesh {
 struct Worked {
     bounds: Option<([f32; 3], [f32; 3])>,
     placed: Vec<PassLight>,
+    /// Which of the scene's drawn meshes it is part of, by number.
+    mesh: usize,
     base: Vec<[f32; 3]>,
     assigned: Vec<PassLight>,
 }
@@ -75,8 +94,13 @@ pub struct SceneLights {
     pub zone: String,
     /// The zone's placed lights.
     pub placed: Vec<PlacedLight>,
-    /// The installed program's day ambient table, when it holds one.
-    day: Option<DayAmbient>,
+    /// The installed program's day light tables, when it holds them.
+    day: Option<DayLight>,
+    /// The colours of the zone's own sky, which the original prefers to the
+    /// program's tables, where they are read.
+    pub sky: Option<SkyLight>,
+    /// Which of the original's effects light the zone.
+    pub surface_light: SurfaceLight,
     /// The meshes the zone light colours by vertex.
     pub meshes: Vec<LitMesh>,
     /// The zone's other drawn meshes, which take no vertex light: only Rich
@@ -87,11 +111,19 @@ pub struct SceneLights {
     applied: Option<Colouring>,
     /// The carried lights the meshes were last coloured with.
     carried: Vec<PassLight>,
+    /// Which meshes may be written this time as a light moves, by turns.
+    turn: usize,
+    /// Whether a mesh still waits for its turn.
+    waiting: bool,
+    /// The small change of light on its way to every mesh.
+    spread: Spread,
     /// For a look that reworks the colours after they are written (Better
     /// Water's even light on water): whether every mesh was coloured
     /// afresh, and each part written since, by mesh, start and length.
     /// That look takes them each frame.
     pub fresh: bool,
+    /// Whether a change spread over many frames has reached every mesh.
+    pub spread_out: bool,
     /// Each part written since, by mesh, start and length.
     pub written: Vec<(AssetId<Mesh>, usize, usize)>,
 }
@@ -99,19 +131,181 @@ pub struct SceneLights {
 impl SceneLights {
     /// A zone's lights, with no mesh to colour yet.
     #[must_use]
-    pub fn new(zone: String, placed: Vec<PlacedLight>, day: Option<&DayAmbient>) -> Self {
+    pub fn new(zone: String, placed: Vec<PlacedLight>, day: Option<&DayLight>) -> Self {
         Self {
             zone,
             placed,
             day: day.copied(),
+            sky: None,
+            surface_light: SurfaceLight::Classic,
             meshes: Vec::new(),
             plain: Vec::new(),
             worked: Vec::new(),
             applied: None,
             carried: Vec::new(),
+            turn: 0,
+            waiting: false,
+            spread: Spread::default(),
             fresh: false,
+            spread_out: false,
             written: Vec::new(),
         }
+    }
+
+    /// Works out the box and the placed lights of each mesh.
+    fn prepare(&mut self) {
+        let placed: Vec<_> = self
+            .placed
+            .iter()
+            .map(|light| PassLight {
+                position: light.position,
+                radius: light.radius,
+                // The light's level scales its colour (inferred).
+                rgb: light.rgb.map(|channel| channel * light.level),
+            })
+            .collect();
+        let mut numbers = HashMap::new();
+        let mut vertices = Vec::new();
+        self.worked = self
+            .meshes
+            .iter()
+            .map(|lit| {
+                let bounds = lit
+                    .placed_at
+                    .as_ref()
+                    .and_then(|(positions, _)| bounds(positions));
+                let next = numbers.len();
+                let mesh = *numbers.entry(lit.mesh.id()).or_insert(next);
+                if mesh == vertices.len() {
+                    vertices.push(0);
+                }
+                vertices[mesh] += lit.light.len();
+                Worked {
+                    bounds,
+                    mesh,
+                    placed: bounds.map_or_else(Vec::new, |bounds| {
+                        taken(lit.effect, bounds, placed.iter().copied())
+                    }),
+                    ..Worked::default()
+                }
+            })
+            .collect();
+        self.spread = Spread::over(&vertices);
+        self.applied = None;
+    }
+
+    /// Colours the meshes, under the lights people carry. A mesh is written
+    /// again when the lights its draw takes change. A change of the zone's own
+    /// light too small to see reaches the meshes over [`SPREAD_SECONDS`], of
+    /// which `seconds` have passed since the last call; any other reaches
+    /// them all now.
+    fn colour(
+        &mut self,
+        meshes: &mut Assets<Mesh>,
+        colouring: Colouring,
+        carried: Vec<PassLight>,
+        tuning: &crate::rich_light::Tuning,
+        seconds: f64,
+    ) {
+        if self.worked.len() != self.meshes.len() {
+            self.prepare();
+        }
+        let (inputs, rich, dynamic) = match colouring {
+            Colouring::White => (None, false, false),
+            Colouring::Lit(inputs, rich, dynamic) => (Some(inputs), rich, dynamic),
+        };
+        let refresh = self
+            .applied
+            .is_none_or(|applied| !applied.blends_with(&colouring));
+        if refresh {
+            self.spread.stop();
+        } else if self.applied != Some(colouring) {
+            self.spread.start();
+        }
+        let spreading = self.spread.left > 0;
+        let share = self.spread.share(seconds);
+        self.spread_out |= spreading && self.spread.left == 0;
+        let moved = self.waiting || carried != self.carried;
+        // Nothing a draw takes can have changed: the placed lights stay put.
+        if !refresh && !spreading && !moved {
+            return;
+        }
+        self.turn = (self.turn + 1) % TURNS;
+        self.waiting = false;
+        for (lit, worked) in self.meshes.iter().zip(&mut self.worked) {
+            let renew = refresh || share.contains(&worked.mesh);
+            if !renew && !moved {
+                continue;
+            }
+            if renew {
+                worked.base = match inputs {
+                    Some(inputs) if !lit.additive && rich => {
+                        let near = match (&lit.placed_at, worked.bounds) {
+                            (Some(_), Some(bounds)) => {
+                                crate::rich_light::near(&self.placed, bounds, tuning)
+                            }
+                            _ => Vec::new(),
+                        };
+                        lit.light
+                            .iter()
+                            .enumerate()
+                            .map(|(index, baked)| {
+                                let at = lit
+                                    .placed_at
+                                    .as_ref()
+                                    .map(|(positions, normals)| (positions[index], normals[index]));
+                                crate::rich_light::base(
+                                    (lit.effect, *baked),
+                                    inputs,
+                                    at,
+                                    &near,
+                                    tuning,
+                                )
+                            })
+                            .collect()
+                    }
+                    Some(inputs) if !lit.additive => lit
+                        .light
+                        .iter()
+                        .enumerate()
+                        .map(|(index, baked)| {
+                            lit.effect.base_light(*baked, inputs, normal(lit, index))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+            }
+            let assigned = match (worked.bounds, worked.base.is_empty()) {
+                (Some(bounds), false) if !rich && dynamic => taken(
+                    lit.effect,
+                    bounds,
+                    worked.placed.iter().chain(&carried).copied(),
+                ),
+                _ => Vec::new(),
+            };
+            if !renew
+                && (assigned == worked.assigned
+                    || worked.bounds.is_some_and(|bounds| {
+                        most_change(lit.effect, bounds, &worked.assigned, &assigned) <= UNSEEN
+                    }))
+            {
+                continue;
+            }
+            if !renew && worked.mesh % TURNS != self.turn {
+                self.waiting = true;
+                continue;
+            }
+            worked.assigned = assigned;
+            if let Some(mut mesh) = meshes.get_mut(&lit.mesh) {
+                let colours = colours(lit, worked);
+                self.written
+                    .push((lit.mesh.id(), lit.offset, colours.len()));
+                write_colours(&mut mesh, lit.offset, colours);
+            }
+        }
+        self.fresh |= refresh;
+        self.applied = Some(colouring);
+        self.carried = carried;
     }
 
     /// Writes every mesh's colours afresh on the next update, as when a
@@ -121,9 +315,9 @@ impl SceneLights {
     }
 }
 
-/// Whether the zone draws as the Titanium engine's no-sky scene: the
+/// Whether the zone draws by the Titanium engine's own sum: the
 /// installed client is Titanium (or `RoF2`, inferred), the player is in the
-/// zone the scene was built for, and the zone has no sky. The Mac-era
+/// zone the scene was built for, and the zone isn't [`outdoors`]. The Mac-era
 /// engine is unread, and See the World Clearly draws the plain textures.
 pub fn interior(
     scene: Option<&SceneLights>,
@@ -134,7 +328,15 @@ pub fn interior(
     !clearly
         && eq_client_state::generations::installed(settings.0.installed_client).interior_light
         && in_scene(scene, world)
-        && world.sky().is_some_and(|sky| sky.sky == 0)
+        && by_vertex(scene, world)
+}
+
+/// Whether the zone's light belongs in its vertices: it isn't [`outdoors`],
+/// or it is an EQG whose ground has light baked into it. Such ground is drawn
+/// by its baked colour under any sky, so the plain texture is never its look.
+pub fn by_vertex(scene: Option<&SceneLights>, world: &ClientWorld) -> bool {
+    let eqg = scene.is_some_and(|scene| scene.surface_light == SurfaceLight::Eqg);
+    world.sky().is_some_and(|sky| eqg || !outdoors(&sky))
 }
 
 /// Whether the player is in the world, in the zone the scene was built for.
@@ -235,27 +437,60 @@ pub fn observer(world: &ClientWorld, names: Option<&SpellNames>) -> Vision {
 }
 
 /// The zone ambient eqgame.exe 0x441295 picks by the zone header's time
-/// type (header offset 424, [0x923b88]) at a minute after the sky's 12 AM:
-/// types 1, 2 and 5 follow the program's day table (0x78f708, read from
-/// the installed eqgame.exe), an hour's row toward the next by the minute
-/// (the hour the sky follows is taken as the table's; inferred); type 4 is
-/// 0.5 grey and every other type 0.1 grey. A time not yet given counts as
-/// noon. Without the table, types 1, 2 and 5 take 0.1 grey too. A sky
-/// object's colour, which replaces the table, belongs to zones with a sky.
-fn zone_ambient(time_type: u8, minute: Option<u16>, day: Option<&DayAmbient>) -> [f32; 3] {
-    match (time_type, day) {
-        (1 | 2 | 5, Some(day)) => {
-            let minute = minute.unwrap_or(12 * 60) % (24 * 60);
-            let hour = usize::from(minute / 60);
-            let part = f32::from(minute % 60) / 60.0;
-            let (from, to) = (day[hour], day[(hour + 1) % 24]);
-            std::array::from_fn(|channel| {
-                (from[channel] + (to[channel] - from[channel]) * part).min(1.0)
-            })
-        }
+/// type (header offset 424, [0x923b88]):
+/// types 1, 2 and 5 follow the day ([`SceneLights::daytime`]; the hour the sky
+/// follows is taken as its hour, inferred); type 4 is 0.5 grey and every
+/// other type 0.1 grey. Without the day's colours, types 1, 2 and 5 take 0.1
+/// grey too. The original takes the sky system's colour before the program's
+/// table, and keeps the last sky's while a zone shows none; the table stands
+/// in for it in every zone whose sky's colours aren't read
+/// (`steady-sun-colour`, see [`sunlight`]).
+fn zone_ambient(time_type: u8, now: Option<Daytime>) -> [f32; 3] {
+    match (time_type, now) {
+        (1 | 2 | 5, Some(now)) => now.ambient,
         (4, _) => [0.5; 3],
         _ => [0.1; 3],
     }
+}
+
+/// The minute after 12 AM the light follows: a time not yet given counts as
+/// noon.
+const fn lit_minute(minute: Option<u16>) -> u16 {
+    match minute {
+        Some(minute) => minute,
+        None => 12 * 60,
+    }
+}
+
+/// The sun, or the moon by night, as eqgame.exe 0x4437e5 sets it: only for
+/// time types 1, 2 and 5, whatever the sky. Its colour is the zone's own
+/// sky's where that is read, else the program's grey hourly table (0x78f618). The sun turns a quarter of the way round
+/// every six hours, whatever the sky, with the moon opposite (0x4439c0,
+/// 0x443c03). Inferred: it is overhead at noon, and the program gives its
+/// direction in the frame the engine draws the zone file in, so it rises
+/// in the east and sets in the west.
+///
+/// Labelled departure `steady-sun-colour`: while a zone shows no sky, the
+/// original keeps the sun colour of the last zone that did, or black after
+/// login. Here the table gives the same light however the player arrived.
+fn sunlight(time_type: u8, minute: Option<u16>, now: Option<Daytime>) -> Option<Sunlight> {
+    let now = now.filter(|_| matches!(time_type, 1 | 2 | 5))?;
+    let turn = (f32::from(lit_minute(minute)) / (24.0 * 60.0) - 0.5) * std::f32::consts::TAU;
+    let sun = Vec3::new(0.0, turn.sin(), turn.cos());
+    let (up, rgb) = if sun.z < 0.0 {
+        (-sun, now.moon)
+    } else {
+        (sun, now.sun)
+    };
+    // A sky can give a sun of one part in 255, which no colour shows; as it
+    // turned, every vertex of the zone would be written again each minute.
+    if rgb.iter().all(|channel| *channel < 0.005) {
+        return None;
+    }
+    Some(Sunlight {
+        rgb,
+        toward: eq_client_axes::from_wld(up).to_array(),
+    })
 }
 
 /// The ambient floor eqgame.exe 0x441295 raises the zone ambient to, from
@@ -269,23 +504,18 @@ fn floor(vision: Vision) -> [f32; 3] {
     }
 }
 
-/// A no-sky zone's ambient: the zone ambient raised to the floor per
+/// The ambient of a zone drawn this way: the zone ambient raised to the floor per
 /// channel (0x441295).
-pub fn interior_ambient(
-    time_type: u8,
-    minute: Option<u16>,
-    vision: Vision,
-    day: Option<&DayAmbient>,
-) -> [f32; 3] {
-    let zone = zone_ambient(time_type, minute, day);
+pub fn interior_ambient(time_type: u8, vision: Vision, now: Option<Daytime>) -> [f32; 3] {
+    let zone = zone_ambient(time_type, now);
     let floor = floor(vision);
     std::array::from_fn(|channel| zone[channel].max(floor[channel]))
 }
 
-/// What 0x441295 hands the engine for a no-sky zone: the ambient, and the
-/// floor as the special ambient's base.
+/// What the program hands the engine for a zone drawn this way: the ambient, the
+/// floor as the special ambient's base (0x441295), and the sun (0x4437e5).
 ///
-/// Known permissive departure: 0x441295 scales the floor by (1 - fade),
+/// Labelled departure `carried-light-floor`: 0x441295 scales the floor by (1 - fade),
 /// where the fade follows the player's own carried light (\[0x698a08\]) by
 /// 0.01 a call. The light value's scale isn't read, so the floor applies
 /// unscaled. That is brighter than the original only while the player
@@ -295,29 +525,39 @@ pub fn interior_inputs(
     time_type: u8,
     minute: Option<u16>,
     vision: Vision,
-    day: Option<&DayAmbient>,
+    now: Option<Daytime>,
 ) -> BaseInputs {
     BaseInputs::new(
-        interior_ambient(time_type, minute, vision, day),
+        interior_ambient(time_type, vision, now),
         floor(vision),
+        sunlight(time_type, minute, now),
     )
 }
 
 impl SceneLights {
-    /// The installed program's day ambient table, when it holds one.
-    pub fn day(&self) -> Option<&DayAmbient> {
-        self.day.as_ref()
+    /// The sun, moon and ambient at a minute after the sky hour's 12 AM: the
+    /// zone's own sky's, else the installed program's.
+    pub fn daytime(&self, minute: Option<u16>) -> Option<Daytime> {
+        let minute = lit_minute(minute);
+        let sky = self.sky.as_ref().map(|sky| sky.at(minute));
+        sky.or_else(|| self.day.as_ref().map(|day| day.at(minute)))
     }
 }
 
 /// Maps the native ambient onto this renderer's ambient/exposure controls,
-/// for what is still lit by Bevy's lights in a no-sky zone (boats; the
-/// zone's own geometry is coloured per vertex instead).
+/// for what is still lit by Bevy's lights in a zone that isn't outdoors
+/// (boats; the zone's own geometry is coloured per vertex instead). Bevy's sun
+/// goes out there, by day too: the vertex colours already hold the zone's
+/// sun by each vertex's weight, and with Rich Lighting the surfaces would
+/// take Bevy's on top of it, halls included.
 pub fn adjust(lit: &mut Lighting, vision: Vision, interior: Option<[f32; 3]>, darkness: f32) {
     if let Some(rgb) = interior {
         let peak = rgb.into_iter().fold(0.0_f32, f32::max).max(f32::EPSILON);
         lit.sun.0 = 0.0;
         lit.ambient = (150.0 * peak, rgb.map(|channel| channel / peak));
+        // An EQG under a sky holds the hour in its light, so the night isn't
+        // graded on top.
+        (lit.exposure, lit.temperature, lit.saturation) = (0.0, 0.0, 1.0);
     } else if vision != Vision::Ordinary {
         // Outdoor terrain uses the existing time-of-day grade. Preserve the
         // sky/fog interpolation and apply only a bounded dark-time lift.
@@ -387,6 +627,135 @@ fn assign(bounds: ([f32; 3], [f32; 3]), lights: impl Iterator<Item = PassLight>)
         .take(zone_light::SLOTS)
         .map(|(_, light)| light)
         .collect()
+}
+
+/// The lights a placed model takes: the strongest where it stands, by radius
+/// over squared distance, however far they are (0x1000bb70).
+fn strongest(at: [f32; 3], lights: impl Iterator<Item = PassLight>) -> Vec<PassLight> {
+    let score = |light: &PassLight| light.radius / light.distance_squared((at, at));
+    let mut lights: Vec<_> = lights.collect();
+    lights.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    lights.truncate(zone_light::SLOTS);
+    lights
+}
+
+/// The lights a mesh's draw takes, of those offered. Lights too far to change
+/// a colour are left out once they have taken their slots, so that one
+/// carried far off doesn't have every model written again as it moves.
+fn taken(
+    effect: Effect,
+    bounds: ([f32; 3], [f32; 3]),
+    lights: impl Iterator<Item = PassLight>,
+) -> Vec<PassLight> {
+    match effect {
+        Effect::Region | Effect::Ground => assign(bounds, lights),
+        Effect::Model(at) => {
+            let mut lights = strongest(at, lights);
+            lights.retain(|light| {
+                light.distance_squared(bounds) < 25.0 * light.radius * light.radius
+            });
+            lights
+        }
+    }
+}
+
+/// A mesh a carried light moves near is written once in this many frames, by
+/// turns, so that one frame doesn't pay for them all. A runner covers less
+/// than a unit in a frame, too little to see one mesh behind the next.
+const TURNS: usize = 2;
+
+/// The most a vertex's light may differ from what a fresh writing would give
+/// it: two steps of 255.
+const UNSEEN: f32 = 2.0 / 255.0;
+
+/// The most a change of the zone's light may come to for some meshes to show
+/// it before others: eight steps of 255. A minute of the game's day changes it
+/// by a step or two.
+const UNSEEN_STEP: f32 = 8.0 / 255.0;
+
+/// How long a change of the zone's light takes to reach every mesh. The sun
+/// turns with each minute of the game's day, which is three seconds long, and
+/// a zone's colours are too many to write and send to the graphics card in
+/// one frame.
+const SPREAD_SECONDS: f64 = 2.0;
+
+/// A change of light on its way to a scene's drawn meshes, a few each frame,
+/// going round them by number.
+#[derive(Default)]
+struct Spread {
+    /// How long each mesh takes, by its share of the scene's vertices.
+    seconds: Vec<f64>,
+    /// The mesh whose turn is next.
+    next: usize,
+    /// How many meshes the change has yet to reach.
+    left: usize,
+    /// The time not yet spent on a mesh, or below zero, spent ahead.
+    time: f64,
+}
+
+impl Spread {
+    /// Nothing on its way yet, over meshes of this many vertices.
+    fn over(vertices: &[usize]) -> Self {
+        let share = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
+        let all = share(vertices.iter().sum::<usize>().max(1));
+        Self {
+            seconds: vertices
+                .iter()
+                .map(|count| SPREAD_SECONDS * share(*count) / all)
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// A change sets out. One still on its way gives way to it, and the
+    /// meshes it had yet to reach come first.
+    fn start(&mut self) {
+        self.left = self.seconds.len();
+    }
+
+    /// No change is on its way any more.
+    fn stop(&mut self) {
+        (self.left, self.time) = (0, 0.0);
+    }
+
+    /// The meshes the change reaches as this much time passes.
+    fn share(&mut self, seconds: f64) -> Vec<usize> {
+        let mut share = Vec::new();
+        self.time += seconds;
+        while self.left > 0 && self.time > 0.0 {
+            share.push(self.next);
+            self.time -= self.seconds[self.next];
+            self.next = (self.next + 1) % self.seconds.len();
+            self.left -= 1;
+        }
+        if self.left == 0 {
+            self.stop();
+        }
+        share
+    }
+}
+
+/// The most the light on a vertex in a draw's box can have changed since its
+/// colours were written. A carried light moves every frame, and each writing
+/// sends the whole mesh to the graphics card again.
+fn most_change(
+    effect: Effect,
+    bounds: ([f32; 3], [f32; 3]),
+    written: &[PassLight],
+    now: &[PassLight],
+) -> f32 {
+    (0..written.len().max(now.len()))
+        .map(|slot| match (written.get(slot), now.get(slot)) {
+            (Some(from), Some(to)) if (from.radius, from.rgb) == (to.radius, to.rgb) => {
+                effect.most_moved(slot, from, to, bounds)
+            }
+            (from, to) => [from, to]
+                .into_iter()
+                .flatten()
+                .map(|light| effect.most_light(slot, light, bounds))
+                .sum(),
+        })
+        .sum()
 }
 
 fn bounds(positions: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
@@ -487,11 +856,13 @@ fn colours(lit: &LitMesh, worked: &Worked) -> Vec<[f32; 4]> {
             let mut light = *base;
             if let Some((positions, normals)) = &lit.placed_at {
                 for (slot, pass) in worked.assigned.iter().enumerate() {
-                    let add = zone_light::point_light(slot, pass, positions[index], normals[index]);
+                    let add = lit
+                        .effect
+                        .point_light(slot, pass, positions[index], normals[index]);
                     light = std::array::from_fn(|channel| light[channel] + add[channel]);
                 }
             }
-            zone_light::vertex_colour(light)
+            lit.effect.vertex_colour(light, lit.light[index])
         })
         .collect()
 }
@@ -501,6 +872,11 @@ type Positions<'w, 's> = (
     Query<'w, 's, (&'static Transform, &'static PlayerBody), (With<Player>, Without<OrbitCamera>)>,
     Query<'w, 's, &'static Transform, (Without<OrbitCamera>, Without<Player>)>,
 );
+
+/// The way a mesh's vertex faces, where the mesh is drawn in one place.
+fn normal(lit: &LitMesh, index: usize) -> Option<[f32; 3]> {
+    lit.placed_at.as_ref().map(|(_, normals)| normals[index])
+}
 
 /// Colours the zone's meshes as the engine's single-pass effects light
 /// them, or white when the zone isn't drawn so. The base light is worked
@@ -517,7 +893,7 @@ pub fn update(
     (eye, player, transforms): Positions,
     mut meshes: ResMut<Assets<Mesh>>,
     tuning: Option<Res<crate::rich_light::Tuning>>,
-    real: eq_client_state::real_clock::RealClock,
+    (real, time): (eq_client_state::real_clock::RealClock, Res<Time>),
 ) {
     let tuning = tuning.map_or_else(crate::rich_light::Tuning::default, |tuning| *tuning);
     let world = online.world();
@@ -525,17 +901,15 @@ pub fn update(
     let Some(mut scene) = scene else {
         return;
     };
-    // Rich Lighting is this client's own look, so it lights a zone without
-    // a sky on any installed client, the Mac-era one too.
+    // Rich Lighting is this client's own look, so it lights a zone that
+    // isn't outdoors on any installed client, the Mac-era one too.
     let rich_on = !clearly
         && options
             .options
             .qol
             .on(eq_client_core::qol::Fix::RichLighting);
     let lit = interior(Some(&scene), world, &settings, clearly)
-        || (rich_on
-            && in_scene(Some(&scene), world)
-            && world.sky().is_some_and(|sky| sky.sky == 0));
+        || (rich_on && in_scene(Some(&scene), world) && by_vertex(Some(&scene), world));
     let rich = lit && rich_on;
     let dynamic = options.options.presentation.advanced_lighting;
     let inputs = world.sky().filter(|_| lit).map(|sky| {
@@ -548,7 +922,7 @@ pub fn update(
             sky.time_type,
             minute,
             observer(world, names.as_deref()),
-            scene.day.as_ref(),
+            scene.daytime(minute),
         )
     });
     // With Rich Lighting the GPU lights each pixel; the colours hold the
@@ -568,95 +942,16 @@ pub fn update(
         }
         _ => Vec::new(),
     };
-    let scene = &mut *scene;
-    if scene.worked.len() != scene.meshes.len() {
-        let placed: Vec<_> = scene
-            .placed
-            .iter()
-            .map(|light| PassLight {
-                position: light.position,
-                radius: light.radius,
-                // The light's level scales its colour (inferred).
-                rgb: light.rgb.map(|channel| channel * light.level),
-            })
-            .collect();
-        scene.worked = scene
-            .meshes
-            .iter()
-            .map(|lit| {
-                let bounds = lit
-                    .placed_at
-                    .as_ref()
-                    .and_then(|(positions, _)| bounds(positions));
-                Worked {
-                    bounds,
-                    placed: bounds
-                        .map_or_else(Vec::new, |bounds| assign(bounds, placed.iter().copied())),
-                    ..Worked::default()
-                }
-            })
-            .collect();
-        scene.applied = None;
-    }
     let colouring = inputs.map_or(Colouring::White, |inputs| {
         Colouring::Lit(inputs, rich, dynamic)
     });
-    let refresh = scene.applied != Some(colouring);
-    // Nothing a draw takes can have changed: the placed lights stay put.
-    if !refresh && carried == scene.carried {
-        return;
-    }
-    for (lit, worked) in scene.meshes.iter().zip(&mut scene.worked) {
-        if refresh {
-            worked.base = match inputs {
-                Some(inputs) if !lit.additive && rich => {
-                    let near = match (&lit.placed_at, worked.bounds) {
-                        (Some(_), Some(bounds)) => {
-                            crate::rich_light::near(&scene.placed, bounds, &tuning)
-                        }
-                        _ => Vec::new(),
-                    };
-                    lit.light
-                        .iter()
-                        .enumerate()
-                        .map(|(index, baked)| {
-                            let at = lit
-                                .placed_at
-                                .as_ref()
-                                .map(|(positions, _)| positions[index]);
-                            crate::rich_light::base(*baked, inputs, at, &near, &tuning)
-                        })
-                        .collect()
-                }
-                Some(inputs) if !lit.additive => lit
-                    .light
-                    .iter()
-                    .map(|baked| zone_light::base_light(*baked, inputs))
-                    .collect(),
-                _ => Vec::new(),
-            };
-        }
-        let assigned = match (worked.bounds, worked.base.is_empty()) {
-            (Some(bounds), false) if !rich && dynamic => {
-                assign(bounds, worked.placed.iter().chain(&carried).copied())
-            }
-            _ => Vec::new(),
-        };
-        if !refresh && assigned == worked.assigned {
-            continue;
-        }
-        worked.assigned = assigned;
-        if let Some(mut mesh) = meshes.get_mut(&lit.mesh) {
-            let colours = colours(lit, worked);
-            scene
-                .written
-                .push((lit.mesh.id(), lit.offset, colours.len()));
-            write_colours(&mut mesh, lit.offset, colours);
-        }
-    }
-    scene.fresh |= refresh;
-    scene.applied = Some(colouring);
-    scene.carried = carried;
+    scene.colour(
+        &mut meshes,
+        colouring,
+        carried,
+        &tuning,
+        time.delta_secs_f64(),
+    );
 }
 
 #[cfg(test)]

@@ -1,0 +1,2 @@
+fixes:
+  - "In scripts, `click scroll_up` and `scroll_down` in **Options** no longer pick up scrollbars from **Alternate Advancement**."

@@ -83,13 +83,15 @@ Genuine keyboard, button or wheel activity in the client gives the player the in
 
 When the script holds no controls, waits use their normal deadlines. Observations, reports and the direct `gm("push …")` test fixture can also run while a physical key is held. When a step needs input, it stays first in line until the first frame clear of native activity. Later steps wait behind it. This applies to clicks, scripted keys, slash commands and social activation.
 
+A chat line you have open is yours. A click by the script leaves it open, and a `press`, `hold` or `key_down` waits in the same way until you send or close it, so a script's keys never add to your words or send them. Keys go into a line the script opened itself, until you add words to it, which makes it yours. It opens empty: words you left in a closed line move to the lines Shift+Up brings back. The chat's Send button does nothing for a script with a line of yours. The same goes for an item link a script puts in the line: a step waits, and a click on a control that writes in the line, such as an item link or Link All, writes nothing in yours. A script's keys do go into any other box you leave open.
+
 During a routed destination walk, you can type chat, click UI controls, orbit the camera and zoom while the character keeps walking. A bound movement input or mouse steering that turns the character interrupts the walk. Detaching Free Camera pauses travel. Reattaching it replans the route from the character’s current position.
 
-A run can minimize and restore the Runbook through its ordinary window controls; dragging and resizing still need real window focus.
+A run can minimize, restore, drag and resize the Runbook through its ordinary window controls.
 
 Bounded `wheel("world", …)` and `look("world", …)` gestures use the script's drawn pointer
-and the ordinary world camera path. While one is active, native mouse motion
-in the focused client cancels it. Motion while using another app does not. See the [command reference](reference.md).
+and the ordinary world camera path. Moving the mouse alone never stops a run
+or changes a scripted look. See the [command reference](reference.md).
 
 Running without focus does not enable `gm` or `chat`, change the selected server, or imply an online launch. Network restrictions, gameplay validation, named-control visibility and geometry checks, source and runtime limits, and Stop remain in effect.
 
@@ -101,6 +103,7 @@ Running without focus does not enable `gm` or `chat`, change the selected server
 - Run: at most 15 minutes under the default run length, excluding explicit pauses.
 - Key holds and traces: at most 10 seconds each.
 - Ordinary waits and pointer waits: at most 2 minutes each.
+- Walks: at most 30 minutes each. Time spent waiting for the zone's floors and mesh is not counted; that wait ends after 5 minutes. A walk that gets no nearer ends within seconds, however long it was given.
 - World-entry waits: at most 3 minutes.
 
 ### Run length

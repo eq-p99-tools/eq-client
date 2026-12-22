@@ -1,0 +1,6 @@
+features:
+  - "In scripts, `look(\"world\", ...)` can turn the free camera. The wheel scrolls under the script’s pointer, and a scrollbar follows whichever pointer started the drag."
+fixes:
+  - "Scripted keystrokes wait while you’re typing in chat."
+  - "Scripts open an empty chat line and won’t send text you left in a closed one. Press **Shift+Up** to bring your draft back."
+  - "Scripted clicks on item links, **Link All** or a friend’s **Contact** button no longer insert text into your open chat line."

@@ -4,6 +4,7 @@
 //! moves a whole stack, and a right tap uses it while a hold inspects it, as in the client's own inventory window. Corpse and
 //! merchant cells retain their separate loot and catalog actions.
 use super::{Skinned, at, picture};
+use crate::controls_base::Button;
 use crate::{
     hud::hotbar,
     inventory::SlotButton,
@@ -268,7 +269,7 @@ pub(crate) fn frames(
     if settings.0.eq_directory.is_none() {
         return;
     }
-    if !state.bank_open() {
+    if !state.bank_open(online.world()) {
         shown.close(WindowId::Bank);
     }
     let items = online.world().inventory().items();

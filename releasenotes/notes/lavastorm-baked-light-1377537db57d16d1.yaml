@@ -1,0 +1,2 @@
+fixes:
+  - "In the newer Lavastorm, the ground, trees and rocks now combine built-in lighting with day and night sky colors and lights players carry. Fog matches the sky and starts at the original distance. Other newer zones with built-in ground lighting use the same rules."

@@ -885,7 +885,7 @@ fn a_button_the_client_does_not_have_yet_says_so_on_hover() {
         &Needs,
         Has<Interaction>,
         Has<crate::tooltip::Tooltip>,
-        Has<bevy::prelude::Button>,
+        Has<crate::controls_base::Button>,
     )>();
     let drawn: Vec<_> = controls
         .iter(app.world())
@@ -2513,11 +2513,12 @@ fn gauges_and_labels_show_what_their_numbers_say() {
     assert_eq!(label_text(world, Some((100, 100)), None, 20), "50");
     assert_eq!(label_text(world, Some((100, 100)), None, 21), "25");
     assert_eq!(label_text(world, None, None, 20), "0");
-    // What the player carries and can carry, as the speed inputs count
-    // them; capacity is unknown before the profile.
+    // What the player carries. What they can carry is their strength.
     assert_eq!(label_text(world, None, Some((123, Some(150))), 24), "123");
-    assert_eq!(label_text(world, None, Some((123, Some(150))), 25), "150");
-    assert_eq!(label_text(world, None, Some((123, None)), 25), "");
+    assert_eq!(
+        label_text(world, None, None, 25),
+        label_text(world, None, None, 5)
+    );
     // Numbers the client does not know yet show nothing.
     assert_eq!(label_text(world, None, None, 99), "");
     assert_eq!(fraction(world, None, 16), None);
@@ -2787,14 +2788,7 @@ fn the_group_window_shows_each_other_member_in_their_place() {
     assert_eq!(fraction(world, None, 18), None);
     // Empty places, and the pet of a member out of view, are hidden;
     // Invite and Disband show while no invitation waits.
-    let shown = |shows| {
-        shown_now(
-            shows,
-            world,
-            &crate::combat::CombatState::default(),
-            &crate::trade::TradeState::default(),
-        )
-    };
+    let shown = |shows| shown_now(shows, world, &crate::trade::TradeState::default());
     assert_eq!(shown(Shows::Member(1)), Some(true));
     assert_eq!(shown(Shows::Member(2)), Some(false));
     assert_eq!(shown(Shows::MemberPet(0)), Some(true));
@@ -2859,7 +2853,6 @@ fn the_players_pet_gauge_shows_only_while_they_have_a_pet() {
         shown_now(
             Shows::Pet,
             state.world(),
-            &crate::combat::CombatState::default(),
             &crate::trade::TradeState::default(),
         )
     };
@@ -3499,14 +3492,7 @@ fn raid_buttons_run_the_raid_commands_and_the_labels_count_the_raid() {
     assert_eq!(raid_text(Shows::RaidCount, state.world()), "2");
     assert_eq!(raid_text(Shows::RaidLevel, state.world()), "17");
     // In the raid, no invitation waits: Invite and Disband show.
-    let shown = |shows| {
-        shown_now(
-            shows,
-            state.world(),
-            &crate::combat::CombatState::default(),
-            &crate::trade::TradeState::default(),
-        )
-    };
+    let shown = |shows| shown_now(shows, state.world(), &crate::trade::TradeState::default());
     assert_eq!(shown(Shows::WhileRaidInvited(false)), Some(true));
     assert_eq!(shown(Shows::WhileRaidInvited(true)), Some(false));
     assert_eq!(shown(Shows::WhileRaidLocked(false)), Some(true));

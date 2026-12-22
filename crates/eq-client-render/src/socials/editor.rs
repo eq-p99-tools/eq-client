@@ -1,5 +1,6 @@
 //! The skinned editor stages changes to one character's fixed social slot.
 use super::{State, page};
+use crate::controls_base::{Button, Interaction};
 use crate::keys::Holder;
 use crate::{
     clicks::Clicks,
@@ -154,7 +155,7 @@ impl Draft {
 struct Editor(Option<Draft>);
 
 fn open(
-    (mouse, keys): (Res<ButtonInput<MouseButton>>, crate::keys::Keys),
+    mouse: Res<ButtonInput<MouseButton>>,
     state: Res<State>,
     online: Res<OnlineState>,
     targets: Query<(Entity, &page::Control, &Interaction)>,
@@ -172,9 +173,11 @@ fn open(
     if editor.0.is_none() && shown.is_open(WINDOW) {
         shown.close(WINDOW);
     }
-    let Some(admission) = online.world().session_id().filter(|_| {
-        keys.window_focused() && online.in_world() && shown.displayed(WindowId::ActionsWindow)
-    }) else {
+    let Some(admission) = online
+        .world()
+        .session_id()
+        .filter(|_| online.in_world() && shown.displayed(WindowId::ActionsWindow))
+    else {
         *held = None;
         return;
     };

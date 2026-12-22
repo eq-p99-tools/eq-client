@@ -9,13 +9,15 @@ use super::place::{Carry, Placed};
 use super::ready::Ready;
 use super::wet::Swum;
 use super::{
-    AirborneController, Before, CollisionWorld, Controls, Crouch, Duration, Held, InputReads,
-    InputWrites, JumpPosture, MAX_CYCLE, MotionInput, MovementMode, Posture, Vec3, VerticalPhysics,
-    carrier_walking_world, debug, frame, post_posture, shoreline,
+    AirborneController, Before, CollisionWorld, Controls, Crouch, Held, InputReads, InputWrites,
+    JumpPosture, MotionInput, MovementMode, Posture, Vec3, VerticalPhysics, carrier_walking_world,
+    debug, frame, post_posture, shoreline,
 };
 
 /// What a sample proposes to move by, and what it is tried in.
 pub(crate) struct Launched {
+    /// The walk's physics, and whether the body is off its floor.
+    pub moving: Moving,
     /// The travel the sample asks for, before collision.
     pub delta: Vec3,
     pub direction: Vec3,
@@ -112,6 +114,7 @@ pub(crate) fn launch(
     }
     let diagonal_heading = mouse_snapshot.unwrap_or(current_heading);
     Some(Launched {
+        moving,
         delta,
         direction,
         speed,
@@ -145,6 +148,13 @@ fn crouch(
     let InputWrites {
         outbox, controls, ..
     } = writes;
+    if controls
+        .stride
+        .as_ref()
+        .is_some_and(|stride| stride.holds_jump(now))
+    {
+        return Some(false);
+    }
     let jump = controls.vertical.jump.take().is_some();
     let crouched = controls.vertical.crouch == Some(Crouch::Over);
     if crouched {
@@ -190,7 +200,7 @@ fn shore(
     physics: VerticalPhysics,
 ) -> Option<shoreline::Proposal> {
     let Ready {
-        focused,
+        free,
         water_enabled,
         ..
     } = *before.settled;
@@ -206,14 +216,10 @@ fn shore(
     let world = before.placed.world();
     if !placement_blocked
         && water_enabled
-        && focused
+        && free
         && let Some((grant, sampled)) = controls.granted.speed.zip(controls.sample.last_sent)
     {
-        let limit = if controls.sample.moving {
-            Duration::from_secs_f32(MAX_CYCLE)
-        } else {
-            Duration::from_millis(100)
-        };
+        let limit = controls.span_limit();
         controls.water.shoreline.plan(
             shoreline::Body {
                 world,

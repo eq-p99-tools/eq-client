@@ -1,0 +1,2 @@
+fixes:
+  - "In `--demo-entities` previews, moving no longer turns you north, resets your movement or interrupts memorizing a spell set. The preview was treating your own steps as corrections from the server."

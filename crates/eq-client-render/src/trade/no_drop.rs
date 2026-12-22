@@ -3,33 +3,31 @@
 //! item at once from the player's own corpse, an item that isn't NO DROP,
 //! or as the option allows; otherwise the dialog asks (string 0x818) for 20
 //! seconds, and a question not answered by then takes nothing.
-use super::{PendingLoot, TradeState, no_drop as is_no_drop};
+use super::TradeState;
 use crate::{
     chat::{ChatState, system_line},
-    confirm::{Asked, Question},
+    confirm::{Answer, Asked, Question},
     hud::messages::Messages,
     online::OnlineState,
     options::OptionsState,
     outbox::Outbox,
 };
 use bevy::prelude::*;
-use eq_client_core::loot::LootCommand;
 use eq_client_core::{
-    ClientCommand, inventory::InventoryItem, no_drop::LootNoDrop, world::ClientWorld,
+    inventory::InventoryItem,
+    no_drop::{LootNoDrop, is_no_drop},
+    world::ClientWorld,
 };
-use std::time::{Duration, Instant};
 
 /// The question's string.
 pub(crate) const QUESTION: u32 = 0x818;
-/// How long the question waits for an answer.
-const WAIT: Duration = Duration::from_secs(20);
 
 /// A NO DROP loot asked about, or waiting to be.
 #[derive(Default)]
 pub(super) struct Confirm {
     /// The question retains the destination chosen by the original click.
     wanted: Option<Question>,
-    asking: Option<(Question, Instant)>,
+    asking: Option<Question>,
 }
 
 impl Confirm {
@@ -130,7 +128,7 @@ pub(crate) fn text(world: &ClientWorld, question: Question, messages: Option<&Me
 /// Asks what a click wanted asked, and loots on Yes. No, the 20 seconds
 /// running out, or the item or window going takes nothing.
 pub(crate) fn confirm(
-    online: Res<OnlineState>,
+    mut online: ResMut<OnlineState>,
     outbox: ResMut<Outbox>,
     mut trade: ResMut<TradeState>,
     mut asked: ResMut<Asked>,
@@ -138,29 +136,25 @@ pub(crate) fn confirm(
     real: crate::real_clock::RealClock,
 ) {
     let world = online.world();
-    if let Some((question, since)) = trade.no_drop.asking {
-        let answer = asked.answer(question);
-        let still = asked_item(world, question).is_some() && trade.loot.is_some();
-        if answer == Some(true) && still {
+    if let Some(question) = trade.no_drop.asking {
+        let still = asked_item(world, question).is_some();
+        if !still {
+            asked.withdraw(question);
             trade.no_drop.asking = None;
-            take(&mut trade, world, &outbox, question, &mut chat);
-        } else if answer.is_some() {
+        } else if let Some(answer) = asked.answer(question) {
             trade.no_drop.asking = None;
-        } else if !still
-            || real.now().saturating_duration_since(since) >= WAIT
-            || asked.question() != Some(question)
-        {
-            if asked.question() == Some(question) {
-                asked.withdraw();
+            if answer == Answer::Yes {
+                take(&trade, &mut online, &outbox, question, &mut chat);
             }
-            trade.no_drop.asking = None;
         }
     }
     if let Some(question) = trade.no_drop.wanted.take()
         && trade.no_drop.asking.is_none()
-        && asked.ask(question)
     {
-        trade.no_drop.asking = Some((question, real.now()));
+        match asked.ask(question, online.world(), real.now()) {
+            Ok(()) => trade.no_drop.asking = Some(question),
+            Err(busy) => chat.refuse(crate::chat::Said::own(busy.to_string())),
+        }
     }
 }
 
@@ -168,8 +162,8 @@ pub(crate) fn confirm(
 /// (0x52b9d5). Yes submits that request for either button (0x52b48e).
 /// Recheck the item and window here. Casting gates only a new click.
 fn take(
-    trade: &mut TradeState,
-    world: &ClientWorld,
+    trade: &TradeState,
+    online: &mut OnlineState,
     outbox: &Outbox,
     question: Question,
     chat: &mut crate::chat::ChatState,
@@ -183,6 +177,7 @@ fn take(
     else {
         return;
     };
+    let world = online.world();
     if !trade.can_take_loot(world, place, chat) {
         return;
     }
@@ -192,30 +187,7 @@ fn take(
     ) else {
         return;
     };
-    let Some(window) = trade
-        .loot
-        .as_mut()
-        .filter(|window| window.pending.is_none())
-    else {
-        return;
-    };
-    let command = ClientCommand::Looting(stamp.on(LootCommand::Take {
-        corpse_id,
-        own_id,
-        place,
-        auto,
-    }));
-    if outbox.send(world, command).is_ok() {
-        window.pending = Some(PendingLoot::new(
-            stamp,
-            eq_client_core::loot::LootRequest::Item {
-                corpse_id,
-                own_id,
-                place,
-                auto,
-            },
-        ));
-    }
+    super::take_loot(online, outbox, stamp, (corpse_id, own_id, place, auto));
 }
 
 /// Answers a `/lootnodrop`: a word sets the choice and says it; no word,

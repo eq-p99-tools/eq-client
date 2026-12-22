@@ -1,0 +1,2 @@
+fixes:
+  - "Dragging a slider no longer writes the options file every frame. Settings save in the background at most twice a second per file."

@@ -1,33 +1,34 @@
 //! Bounded scenarios shared by the in-game workbench and command-line runner.
 //!
-//! Public-server runs require focus unless background input is explicitly enabled.
-//! Offline and network-constrained local test runs can proceed without focus;
-//! all runs have bounded time and use the ordinary input and action paths.
+//! A run goes on whether or not the window has focus, has bounded time, and
+//! uses the ordinary input and action paths. It waits while the player's own
+//! keys or buttons are down.
 
 #![allow(
     clippy::wildcard_imports,
     reason = "the executor's modules are one system split across files and share its names"
 )]
-//! Attended clicks wait for the real pointer to leave the window. Explicit
-//! background ownership isolates native UI focus without moving that pointer;
-//! each click
-//! and hover first glides the script's own pointer to its control (the
-//! `pointer` module), scrolling a list the control has scrolled out of view as
-//! the wheel does, and lands only on the control under it. A followed
-//! script keeps reading complete lines appended to its file, under the same limits.
+//! While a script owns input, native UI focus is isolated without moving the
+//! real pointer. Each click and hover first glides the script's own pointer to
+//! its control (the `pointer` module), scrolling a list the control has
+//! scrolled out of view as the wheel does, and lands only on the control under
+//! it. A followed script keeps reading complete lines appended to its file, under the same limits.
 //! `gm` lines, `chat`, emote, roll and `social` steps run on any server, as
 //! the player's own would; the server decides what a `#` line does (6.584).
 //! Only the `gm("depop")` helper for a selected NPC is local-test only.
 pub(crate) mod control;
 mod input;
+use crate::controls_base::Interaction;
+use crate::outbox::Issuer;
 pub(crate) use eq_client_script::language;
 pub use eq_client_script::parse;
 pub use eq_client_script::{MAX_MINUTES, RunLength};
 use eq_client_script::{execution, program, source};
-pub(crate) use input::AuthoredInput;
-pub use input::InputMode;
 pub(crate) use input::world::WorldInput;
 pub(super) use input::world::apply as world_input;
+#[cfg(test)]
+pub(crate) use input::world::resources as world_input_resources;
+pub(crate) use input::{AuthoredInput, BackgroundInput};
 pub(super) use input::{install as install_input, interrupt_walk};
 mod chase_route;
 mod clicking;
@@ -38,6 +39,8 @@ mod doors;
 mod finding;
 mod frame;
 mod guiding;
+mod journey;
+pub(crate) mod map_walk;
 mod menus;
 mod scene_click;
 pub(super) use crate::motion::drops;
@@ -51,6 +54,8 @@ mod sight;
 mod starting;
 mod walking;
 pub(crate) use scope::{ExpectedWorld, refusal as world_refusal};
+#[cfg(test)]
+pub(crate) use walking::zone_pads;
 
 use eq_client_core::alternate_advancement::AdvancementCommand;
 use eq_client_core::{stamp::Stamp, targets::TargetCommand};
@@ -162,8 +167,9 @@ pub struct Script {
     cursor_start: Option<u64>,
     cursor_storage: Option<cursor_storage::Storage>,
     crossing: Option<safeguards::Crossing>,
+    /// The walk through zones a `travel_to` step makes, one crossing at a time.
+    journey: Option<journey::Journey>,
     guards: safeguards::Guards,
-    paused: bool,
     /// Newest chat line already included in a report.
     chat_seen: u64,
     /// Newest chat line `seen_text` and `wait_text` look past: set when the
@@ -175,16 +181,14 @@ pub struct Script {
     follow: Option<Follow>,
     accepted: usize,
     /// The session only reaches servers on this machine's network (a local
-    /// `EQEmu` test server): `gm` steps may send `#` commands there, and steps run
-    /// without anyone watching the window.
+    /// `EQEmu` test server): `gm` steps may send `#` commands there.
     local: bool,
-    /// The preview runs offline: no step can reach a server, so steps run
-    /// without anyone watching the window, but `gm` steps stay refused.
+    /// The preview runs offline: no step can reach a server, and `gm` steps
+    /// stay refused.
     offline: bool,
-    input_mode: InputMode,
     /// How long the player lets this run go.
     length: RunLength,
-    /// True only after this frame's background ownership check succeeds.
+    /// True only after this frame's check that the player's input is idle.
     owns_input: bool,
     /// Explicit consent for known damaging descents, for this run only.
     allow_drops: bool,
@@ -196,8 +200,15 @@ pub struct Script {
     drop_refusal_seen: Option<std::time::Instant>,
     /// The route a `walk` step is searching for or following.
     route: Option<eq_client_core::movement::Route>,
+    /// Whether the walk under way, or the next step, is one this script picked
+    /// on the map.
+    map_walk: bool,
     walk_scope: Option<walking::Scope>,
     walk_generation: Option<walking::Generation>,
+    /// The last times the player was moved, not walked, that the walk knows of.
+    walk_moves: Option<walking::Moves>,
+    /// The zone's teleporter pads and lifts, kept from one walk to the next.
+    carried: Option<walking::Carried>,
     walk_waiting: Option<&'static str>,
     /// Detached camera time does not spend a destination's steering timeout.
     walk_camera_pause: Option<Duration>,
@@ -205,6 +216,14 @@ pub struct Script {
     place_lookup: Option<walking::FindingExit>,
     /// The closed door the walk is opening, if any.
     door_wait: Option<DoorWait>,
+    /// The lift the walk is waiting for, or riding, if any.
+    lift_wait: Option<LiftWait>,
+    /// Since when a walk has waited for the zone's floors and mesh.
+    walk_held: Option<Duration>,
+    /// Since when a walk to a zone line has stood in it.
+    exit_since: Option<Duration>,
+    /// Whether the last step was a walk to a zone line that took the player on.
+    walked_out: bool,
     /// Where the walk last headed, for the stall line and the follower trace.
     following: Option<Following>,
     /// Since when a following walk has seen no movement sample sent, and
@@ -225,9 +244,9 @@ pub struct Script {
     /// The wheel turning over a list until the control a click or hover
     /// names shows whole in it, before the glide to the control.
     scrolling: Option<pointer::Scrolling>,
-    /// The notch the wheel turns this frame over a list, in pixels with
-    /// upward positive, which [`pointer::turn`] gives the list.
-    notch: Option<(Entity, f32)>,
+    /// The wheel lines turned this frame at the script's pointer, upward
+    /// positive.
+    notch: Option<f32>,
     /// The control the script pointer last hovered on its way, whose hover
     /// it clears as it leaves.
     pointed: Option<Entity>,
@@ -341,15 +360,14 @@ impl Script {
             cursor_start: None,
             cursor_storage: None,
             crossing: None,
+            journey: None,
             guards: safeguards::Guards::default(),
-            paused: false,
             chat_seen: 0,
             text_mark: None,
             relocation_seen: None,
             follow: None,
             local: false,
             offline: false,
-            input_mode: InputMode::Attended,
             length: RunLength::Default,
             owns_input: false,
             allow_drops: false,
@@ -359,13 +377,20 @@ impl Script {
             chase_route_reason: None,
             drop_refusal_seen: None,
             route: None,
+            map_walk: false,
             walk_scope: None,
             walk_generation: None,
+            walk_moves: None,
+            carried: None,
             walk_waiting: None,
             walk_camera_pause: None,
             place: None,
             place_lookup: None,
             door_wait: None,
+            lift_wait: None,
+            walk_held: None,
+            exit_since: None,
+            walked_out: false,
             following: None,
             quiet: None,
             search_frames: None,
@@ -425,14 +450,13 @@ impl Script {
         script
     }
 
-    /// Builds a viewer run with the process's explicit input policy and the
-    /// existing local/offline permissions. Replacement runs use this same path.
+    /// Builds a viewer run with the process's local/offline permissions.
+    /// Replacement runs use this same path.
     #[must_use]
     pub fn for_viewer(program: Program, config: &crate::ViewerConfig, online: bool) -> Self {
         Self::from_program(program)
             .local_session(config.local_session)
             .offline_preview(!online)
-            .input_mode(config.script_input_mode)
             .run_length(config.script_run_length)
     }
 
@@ -476,13 +500,6 @@ impl Script {
         self
     }
 
-    /// Selects input ownership without changing session or command permissions.
-    #[must_use]
-    pub fn input_mode(mut self, mode: InputMode) -> Self {
-        self.input_mode = mode;
-        self
-    }
-
     /// The player's chosen run length. It lifts only the run's overall
     /// counts; paces, waits, input rules and Stop stay as they are.
     #[must_use]
@@ -493,24 +510,6 @@ impl Script {
             run.counted(length.counted());
         }
         self
-    }
-
-    /// Whether this frame accepts scripted input without native window focus.
-    #[must_use]
-    pub(crate) const fn unattended(&self) -> bool {
-        match self.input_mode {
-            InputMode::Attended => self.local || self.offline,
-            InputMode::Background => self.owns_input,
-        }
-    }
-
-    /// Background runs yield their drawn pointer and carried overlay together
-    /// with their input; existing attended/local pointer behavior is retained.
-    pub(crate) fn pointer_owned(&self) -> bool {
-        match self.input_mode {
-            InputMode::Attended => true,
-            InputMode::Background => self.owns_input && !self.walking(),
-        }
     }
 
     /// Whether this executor currently holds this exact button on this control.
@@ -537,7 +536,7 @@ impl Script {
             .as_ref()
             .is_some_and(|expected| scope::refusal(expected, online).is_some())
             || !std::sync::Arc::ptr_eq(&self.progress.identity, owner)
-            || (self.input_mode == InputMode::Background && !self.owns_input)
+            || !self.owns_input
             || !matches!(self.progress.phase, Phase::Running | Phase::Following)
         {
             return None;
@@ -556,9 +555,15 @@ impl Script {
             .map(|expected| expected.admission_id)
     }
 
-    /// Whether native pointer hit testing yields to the explicit script owner.
+    /// Whether the script's pointer, its carried overlay and its hit test stand
+    /// in for the real pointer's.
     pub(crate) fn background_owns_input(&self) -> bool {
-        matches!(self.input_mode, InputMode::Background) && self.owns_input && !self.walking()
+        self.owns_input && !self.walking()
+    }
+
+    /// Whether the script's own pointer is the one in use this frame.
+    pub(crate) fn points(&self) -> bool {
+        input::owns_ui_focus(self)
     }
 
     /// A destination walk shares native chat, UI and camera input.
@@ -860,6 +865,19 @@ impl Script {
         }
     }
 
+    /// Records in the run's log what became of its step.
+    pub(crate) fn note(&mut self, message: String) {
+        self.progress.event(message);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_event(&self) -> Option<&str> {
+        self.progress
+            .events()
+            .back()
+            .map(|event| event.message.as_str())
+    }
+
     fn cursor_event(&mut self, message: &'static str) {
         self.progress.event(message);
         info!(line = ?self.progress.line(), "{message}");
@@ -923,6 +941,16 @@ impl Script {
         if let Some(crossing) = &self.crossing {
             return crossing.stage(online).map(Some).map_err(str::to_owned);
         }
+        // A walk into a zone line is meant to leave that world, and a run that
+        // ends with one has no more use for it.
+        let over = match &self.current {
+            Some((step, _)) => walking::exit_of(step)
+                .is_some_and(|exit| walking::taken(self, online, exit) != walking::Taken::No),
+            None => self.walked_out && self.follow.is_none() && self.exhausted(),
+        };
+        if over {
+            return Ok(None);
+        }
         self.progress
             .expected_world
             .as_ref()
@@ -948,11 +976,36 @@ impl Script {
         self.release(keys, mouse);
         self.clear_world_step();
         self.crossing = None;
+        self.journey = None;
         self.steps.clear();
         self.language = None;
         self.follow = None;
         self.progress.finish(Phase::Failed, reason);
         info!("Script stopped: {reason}");
+    }
+
+    /// A walk can't go on. A journey leaves that crossing out and looks for
+    /// another way from here; any other walk ends the script.
+    fn walk_failed(
+        &mut self,
+        keys: &mut Keyboard,
+        mouse: &mut ButtonInput<MouseButton>,
+        reason: &str,
+    ) {
+        let walking = self
+            .crossing
+            .as_ref()
+            .is_some_and(safeguards::Crossing::at_source);
+        if !walking || !self.journey.as_mut().is_some_and(journey::Journey::shut) {
+            self.stop(keys, mouse, reason);
+            return;
+        }
+        self.release(keys, mouse);
+        self.clear_world_step();
+        self.crossing = None;
+        self.progress
+            .event(format!("Looking for another way: {reason}"));
+        info!("Script journey looks for another way: {reason}");
     }
 
     /// Forget only work and UI targets belonging to the previous world.
@@ -965,6 +1018,9 @@ impl Script {
         self.menu_opening = None;
         self.following = None;
         self.door_wait = None;
+        self.lift_wait = None;
+        self.walk_held = None;
+        self.exit_since = None;
         self.quiet = None;
         self.search_frames = None;
         self.chase_seen = None;
@@ -973,6 +1029,8 @@ impl Script {
         self.route = None;
         self.walk_scope = None;
         self.walk_generation = None;
+        self.walk_moves = None;
+        self.carried = None;
         self.walk_waiting = None;
         self.walk_camera_pause = None;
         self.place = None;
@@ -1013,8 +1071,9 @@ impl Script {
     /// this check: the next statement is the queued action's line, or the
     /// program's. Every caller has released input.
     fn breakpoint(&mut self, now: Duration) -> bool {
-        // A menu entry that waits for its menu has already passed the check.
-        if self.menu_opening.is_some() {
+        // A menu entry that waits for its menu has already passed the check, and
+        // so has a journey under way.
+        if self.menu_opening.is_some() || self.journey.is_some() {
             return false;
         }
         let edge = self.language.as_mut().and_then(language::Run::take_edge);
@@ -1278,13 +1337,22 @@ type Buttons<'w, 's> = Query<
                         Option<&'static super::tracking::TrackRow>,
                         Has<super::tracking::TrackButton>,
                         Option<&'static super::abilities::picker::PickRow>,
+                        Option<&'static super::task_offer::TaskRow>,
                     ),
-                    Option<&'static super::report_windows::ReportBox>,
+                    (
+                        Option<&'static super::report_windows::ReportBox>,
+                        Option<&'static Named>,
+                    ),
                 ),
             ),
         ),
     ),
 >;
+
+/// The target a script names this control by. A control that carries it needs
+/// no component of its own in [`Buttons`].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Named(pub(crate) ClickTarget);
 
 /// Where the pointer is over each control that reads it, set for the script's.
 type Pointers<'w, 's> = Query<'w, 's, &'static mut bevy::ui::RelativeCursorPosition>;
@@ -1324,7 +1392,6 @@ type Observed<'w, 's> = (
     Res<'w, super::hud::HudState>,
     ResMut<'w, crate::outbox::Outbox>,
     ResMut<'w, super::trade::TradeState>,
-    Res<'w, super::combat::CombatState>,
     Res<'w, super::motion::Controls>,
     Option<Res<'w, crate::loading::Loading>>,
     Option<Res<'w, super::doors::Hinges>>,
@@ -1344,6 +1411,8 @@ type Observed<'w, 's> = (
         Option<Res<'w, crate::select_preview::Preview>>,
         crate::skills::ListInputs<'w>,
         Query<'w, 's, (&'static crate::skinned::pack_options::Line, &'static Text)>,
+        Option<Res<'w, super::doors::Models>>,
+        Option<ResMut<'w, crate::zone_ways::ZoneWays>>,
     ),
 );
 
@@ -1442,7 +1511,6 @@ impl Keyboard<'_, '_> {
         }
         if let Some(authored) = &mut self.authored {
             authored.buttons.insert(button);
-            authored.left_button |= button == MouseButton::Left;
             authored
                 .pointer_targets
                 .extend(target.map(|target| (button, target)));
@@ -1454,15 +1522,19 @@ impl Keyboard<'_, '_> {
             .as_ref()
             .is_some_and(|state| state.buttons.contains(&button))
     }
+}
 
-    /// A backend focus-loss reset must not retrigger held actions or type text.
-    fn restore(&mut self, held: &[KeyCode]) {
-        for &key in held {
-            if !self.state.pressed(key) {
-                self.state.press(key);
-                self.state.clear_just_pressed(key);
-                self.state.clear_just_released(key);
-            }
+/// Holds again what the script holds after [`crate::keys::release_on_focus_loss`]
+/// let go of it, with no new press: that would repeat actions and type text.
+fn restore<'a, T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
+    input: &mut ButtonInput<T>,
+    held: impl IntoIterator<Item = &'a T>,
+) {
+    for &held in held {
+        if !input.pressed(held) {
+            input.press(held);
+            input.clear_just_pressed(held);
+            input.clear_just_released(held);
         }
     }
 }
@@ -1473,9 +1545,10 @@ impl Keyboard<'_, '_> {
 pub(super) fn guard_scope(
     mut commands: Commands,
     script: Option<ResMut<Script>>,
-    (online, inventory): (
+    (online, inventory, mut outbox): (
         Res<crate::online::OnlineState>,
         Option<Res<crate::inventory::InventoryState>>,
+        ResMut<crate::outbox::Outbox>,
     ),
     (mut keys, mut mouse): Input,
     mut buttons: Buttons,
@@ -1528,6 +1601,8 @@ pub(super) fn guard_scope(
     } else {
         reason
     };
+    // Nothing of the run's is left to send for.
+    outbox.issue_for(Issuer::Player);
     let pointer_presses = script
         .clicked
         .zip(script.pressed)
@@ -1664,8 +1739,6 @@ pub(super) fn drive(
         raid_editors,
         messages,
     ): DriverContext,
-    focus: MessageReader<bevy::window::WindowFocused>,
-    reported_focus: Local<Option<(Entity, bool)>>,
     exit: MessageWriter<AppExit>,
 ) {
     run(
@@ -1692,8 +1765,6 @@ pub(super) fn drive(
             raid_editors,
             messages,
         ),
-        focus,
-        reported_focus,
         exit,
     );
 }
@@ -1735,19 +1806,13 @@ fn run<'w, 's>(
         mut raid_editors,
         messages,
     ): DriverContext<'w, 's>,
-    mut focus: MessageReader<bevy::window::WindowFocused>,
-    mut reported_focus: Local<Option<(Entity, bool)>>,
     mut exit: MessageWriter<'w, AppExit>,
 ) {
-    // Observe focus even between runs. A script started from the workbench
-    // must not wait for another focus event from an already focused window.
-    for event in focus.read().filter(|event| windows.contains(event.window)) {
-        *reported_focus = Some((event.window, event.focused));
-    }
     let (mut keys, mut mouse) = input;
     if let Some(authored) = &mut keys.authored {
         **authored = AuthoredInput::default();
     }
+    observed.1.issue_for(Issuer::Player);
     let Some(mut script) = script else {
         return;
     };
@@ -1757,7 +1822,7 @@ fn run<'w, 's>(
         if let Err(reason) = press.check_decline(
             online.world(),
             inventory.as_deref(),
-            observed.10.as_deref(),
+            observed.9.as_deref(),
             &shown,
             &buttons,
             &layout,
@@ -1781,9 +1846,10 @@ fn run<'w, 's>(
     if let Some(gesture) = &mut script.world_gesture {
         gesture.clear_frame();
     }
+    script.notch = None;
     script.stepped_social = false;
     let now = time.elapsed();
-    match script.drop_response(observed.4.sample.script_drop_refused.as_ref()) {
+    match script.drop_response(observed.3.sample.script_drop_refused.as_ref()) {
         Some(DropResponse::FindRoute) => script.release_step(&mut keys, &mut mouse),
         Some(DropResponse::Stop(reason)) => {
             script.stop(&mut keys, &mut mouse, reason);
@@ -1909,7 +1975,7 @@ fn run<'w, 's>(
                 }
                 if let safeguards::Stage::Destination(scope) = stage
                     && let Some(player) = online.world().player()
-                    && !observed.5.as_ref().is_some_and(|loading| loading.covered())
+                    && !observed.4.as_ref().is_some_and(|loading| loading.covered())
                 {
                     script.guards.arrived(&scope, player.position.z, real.now());
                     script.progress.expected_world = Some(scope);
@@ -1963,34 +2029,37 @@ fn run<'w, 's>(
         return;
     }
     let window = windows.single().ok();
-    let native_busy = script.input_mode == InputMode::Background
-        && keys.background.as_ref().is_none_or(|state| state.busy());
-    if script.input_mode == InputMode::Background {
-        script.owns_input = !native_busy || script.walking();
-        if script.owns_input {
-            keys.restore(&script.held);
-            keys.restore(&script.latched);
-        } else {
-            if script.holding() {
-                script.cancel_press(&mut buttons, &mut commands);
-                script.stop(
-                    &mut keys,
-                    &mut mouse,
-                    "native input reclaimed the background window",
-                );
-                script.retire(&mut commands);
-                return;
-            }
-            if script
-                .current
-                .as_ref()
-                .map(|(step, _)| step)
-                .or_else(|| script.steps.front().map(|queued| &queued.step))
-                .is_some_and(|step| !input::independent(step))
-            {
-                script.progress.phase = Phase::WaitingForInput;
-                return;
-            }
+    let native_busy = keys.background.as_ref().is_some_and(|state| state.busy());
+    script.owns_input = !native_busy || script.walking();
+    if script.background_owns_input() {
+        // The player gives no input this frame, so what it sends is the run's.
+        observed
+            .1
+            .issue_for(Issuer::Script(script.chat_admission()));
+    }
+    if script.owns_input {
+        restore(&mut keys.state, script.held.iter().chain(&script.latched));
+        restore(&mut mouse, &script.clicked);
+    } else {
+        if script.holding() {
+            script.cancel_press(&mut buttons, &mut commands);
+            script.stop(
+                &mut keys,
+                &mut mouse,
+                "native input reclaimed the background window",
+            );
+            script.retire(&mut commands);
+            return;
+        }
+        if script
+            .current
+            .as_ref()
+            .map(|(step, _)| step)
+            .or_else(|| script.steps.front().map(|queued| &queued.step))
+            .is_some_and(|step| !input::independent(step))
+        {
+            script.progress.phase = Phase::WaitingForInput;
+            return;
         }
     }
     if script.current.is_none() {
@@ -2018,33 +2087,6 @@ fn run<'w, 's>(
             return;
         }
     }
-    if !may_run(
-        script.unattended() || native_busy,
-        reported_focus
-            .filter(|(window, _)| windows.contains(*window))
-            .map(|(_, focused)| focused),
-        window.is_some_and(|window| window.focused),
-    ) {
-        if script.holding() {
-            script.cancel_press(&mut buttons, &mut commands);
-            script.stop(
-                &mut keys,
-                &mut mouse,
-                "window lost focus while holding input",
-            );
-        } else {
-            if !script.paused {
-                info!("Script paused until the client window is focused");
-            }
-            script.paused = true;
-            script.progress.phase = Phase::WaitingForFocus;
-        }
-        return;
-    }
-    if std::mem::take(&mut script.paused) {
-        // Regaining focus or input does not cancel a requested boundary pause.
-        info!("Script input available again");
-    }
     if script.cursor_storage.is_some() && script.mode == RunMode::PauseRequested {
         script.advance(now);
         return;
@@ -2058,7 +2100,7 @@ fn run<'w, 's>(
             &mut online,
             inventory.as_deref_mut(),
             &observed.1,
-            observed.10.as_deref(),
+            observed.9.as_deref(),
         ) {
             Ok(false) => return,
             Ok(true) => {
@@ -2074,7 +2116,7 @@ fn run<'w, 's>(
     }
     // The focus system clears a hover no pointer is over; a hovered control
     // stays hovered.
-    if script.pointer_owned()
+    if script.background_owns_input()
         && let Some(entity) = script.hovering
         && let Ok((_, mut interaction, ..)) = buttons.get_mut(entity)
     {
@@ -2094,14 +2136,18 @@ fn run<'w, 's>(
             return;
         };
         // The thing must still be the one reported, every frame up to the
-        // last release: an id reused mid-click is refused, not clicked.
+        // last release: an id reused mid-click is refused, not clicked. An
+        // object picked up by the click leaves the ground, which is no fault.
+        let picked_up = script
+            .scene
+            .is_some_and(|click| click.picked_up(scene.acted));
         let named = match &step {
             Step::Click(target) | Step::RightClick(target) | Step::ClickWith { target, .. } => {
                 scene_thing(*target, online.world())
             }
             _ => None,
         };
-        if let Some(Err(reason)) = named {
+        if let Some(Err(reason)) = named.filter(|_| !picked_up) {
             script.stop(&mut keys, &mut mouse, reason);
             return;
         }
@@ -2279,42 +2325,35 @@ fn answered(
     }
 }
 
-/// Steps run only while someone watches the window, unless the session is
-/// local-only or there is none. A window counts as focused before winit
-/// reports anything (and a hidden one never gets a report), so only a
-/// reported focus counts.
-fn may_run(unattended: bool, reported_focus: Option<bool>, window_focused: bool) -> bool {
-    unattended || (reported_focus == Some(true) && window_focused)
-}
-
-/// Posts a script's AA request for this admission, or says why it can't.
+/// Posts a script's AA request for this admission, or says why it can't. The
+/// answer is what the chat says of a rank that isn't on offer now.
 fn aa_request(
     request: parse::AaRequest,
     admission: Option<u64>,
     outbox: &crate::outbox::Outbox,
-    online: &crate::online::OnlineState,
-) -> Result<(), String> {
+    online: &mut crate::online::OnlineState,
+    now: std::time::Instant,
+) -> Result<Option<&'static str>, String> {
     use eq_client_core::ClientCommand;
     let world = online.world();
     if admission.is_some_and(|admission| world.session_id() != Some(admission)) {
         return Err("the AA step's admission has ended".into());
     }
+    let outbox = outbox.for_script(admission);
+    let command = match request {
+        parse::AaRequest::Train(rank_id) => {
+            return crate::purchases::train(online, &outbox, rank_id, now).map_err(str::to_owned);
+        }
+        // No window of the client asks for these two yet.
+        parse::AaRequest::Activate(rank_id) => AdvancementCommand::Activate {
+            rank_id,
+            target: None,
+        },
+        parse::AaRequest::Split(percentage) => AdvancementCommand::SetSplit { percentage },
+    };
     outbox
-        .for_script(admission)
-        .post(world, |stamp| match request {
-            parse::AaRequest::Train(rank_id) => {
-                ClientCommand::Advancement(stamp.on(AdvancementCommand::Train { rank_id }))
-            }
-            parse::AaRequest::Activate(rank_id) => {
-                ClientCommand::Advancement(stamp.on(AdvancementCommand::Activate {
-                    rank_id,
-                    target: None,
-                }))
-            }
-            parse::AaRequest::Split(percentage) => {
-                ClientCommand::Advancement(stamp.on(AdvancementCommand::SetSplit { percentage }))
-            }
-        })
+        .post(world, |stamp| ClientCommand::Advancement(stamp.on(command)))
+        .map(|()| None)
         .map_err(|refusal| refusal.text().to_owned())
 }
 

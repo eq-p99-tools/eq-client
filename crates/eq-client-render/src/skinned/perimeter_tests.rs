@@ -1,5 +1,6 @@
 //! Generated SIDL/art through the production border and Bevy layout/clip paths.
 //! Pixel sampling below is a CPU UV check, not a GPU/native render comparison.
+use crate::controls_base::ClipRect as _;
 mod capture;
 mod capture_pixels;
 mod color_field;
@@ -88,6 +89,7 @@ fn app(scale: f32, pixels: image::RgbaImage) -> App {
             PostUpdate,
         ))
         .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::RemSize>()
         .init_resource::<bevy::text::TextPipeline>()
         .init_resource::<bevy::text::FontCx>()
         .init_resource::<bevy::text::ScaleCx>()
@@ -103,6 +105,7 @@ fn app(scale: f32, pixels: image::RgbaImage) -> App {
             PostUpdate,
             (
                 propagate_ui_target_cameras,
+                pages::fit,
                 reflow::update,
                 ui_layout_system,
                 pixel_edges::snap,
@@ -443,7 +446,7 @@ fn resize_reflows_real_nested_chat_widgets_clips_and_perimeter_without_replaceme
                 .collect::<std::collections::BTreeSet<_>>(),
             entities.into_iter().collect()
         );
-        let clip = world.get::<CalculatedClip>(input).unwrap().clip;
+        let clip = world.get::<CalculatedClip>(input).unwrap().clip_rect();
         assert!(clip.max.cmple(bounds(world, root).max).all());
         let perimeter = world
             .query::<(&reflow::Geometry, &pixel_edges::Piece)>()
@@ -547,7 +550,10 @@ fn assert_frame_bounds(
             piece.min.cmpge(frame.min).all() && piece.max.cmple(frame.max).all(),
             "{tag}: {piece:?} outside {frame:?}"
         );
-        assert_eq!(world.get::<CalculatedClip>(*entity).unwrap().clip, clip);
+        assert_eq!(
+            world.get::<CalculatedClip>(*entity).unwrap().clip_rect(),
+            clip
+        );
         assert_cut(world, *entity, tag, piece);
     }
 }
@@ -558,7 +564,7 @@ fn geometry(world: &World, entities: &BTreeMap<String, Entity>) -> Vec<(Rect, Re
         .map(|entity| {
             (
                 bounds(world, *entity),
-                world.get::<CalculatedClip>(*entity).unwrap().clip,
+                world.get::<CalculatedClip>(*entity).unwrap().clip_rect(),
             )
         })
         .collect()
@@ -618,7 +624,11 @@ fn perimeter_joins_and_uv_margins_survive_fractional_physical_scales() {
                 ),
                 "{tag} at {scale}"
             );
-            let clip = app.world().get::<CalculatedClip>(entity).unwrap().clip;
+            let clip = app
+                .world()
+                .get::<CalculatedClip>(entity)
+                .unwrap()
+                .clip_rect();
             assert_eq!(clip, root_bounds);
             assert_cut(app.world(), entity, tag, rect);
         }
@@ -718,7 +728,10 @@ fn perimeter_small_and_empty_windows_keep_nonnegative_clients_and_clipped_art() 
                 let drawn = bounds(app.world(), *entity);
                 assert!(drawn.width() > 0.0 && drawn.height() > 0.0);
                 assert_eq!(
-                    app.world().get::<CalculatedClip>(*entity).unwrap().clip,
+                    app.world()
+                        .get::<CalculatedClip>(*entity)
+                        .unwrap()
+                        .clip_rect(),
                     root
                 );
             }
@@ -750,6 +763,115 @@ fn perimeter_zero_size_caps_preserve_the_corner_anchor_without_drawing() {
             let start = bounds(app.world(), entities["Left"]).min.y;
             let logical = if present { 14.0 } else { 11.0 };
             assert_eq!(start, (logical * scale).round());
+        }
+    }
+}
+
+/// A long step's words lay over the next columns: they are cut where their
+/// own column ends.
+#[test]
+fn a_lists_words_are_cut_at_their_column() {
+    let mut app = app(1.0, fixture().1);
+    let row = app
+        .world_mut()
+        .run_system_once(|mut commands: Commands| {
+            let row = commands.spawn(at(10.0, 10.0, 200.0, 20.0)).id();
+            let cells = ["A long step".to_owned(), "1/3".to_owned()];
+            crate::list_cells::text(&mut commands, row, cells, [60.0, 40.0]);
+            row
+        })
+        .unwrap();
+    app.update();
+    app.update();
+    let world = app.world();
+    let cuts: Vec<_> = world
+        .get::<Children>(row)
+        .unwrap()
+        .iter()
+        .map(|cell| {
+            let words = world.get::<Children>(cell).unwrap()[0];
+            assert!(world.get::<Text>(words).is_some());
+            let clip = world.get::<CalculatedClip>(words).unwrap().clip_rect();
+            (clip.min.x, clip.max.x)
+        })
+        .collect();
+    assert_eq!(cuts, [(10.0, 70.0), (70.0, 110.0)]);
+}
+
+/// A long name in the track list ran on behind its scrollbar, and its last
+/// letter showed past it: a column wider than the list's box ends where the
+/// bar begins, in a list that keeps its place and in one that follows its
+/// window.
+#[test]
+fn a_lists_rows_end_where_its_scrollbar_begins() {
+    use eq_client_assets::sidl::{Column, Listbox, ScrollbarLook};
+    for (owner, id, follows) in [
+        (WindowId::Tracking, "TRW_TrackingList", false),
+        (WindowId::TaskJournal, "TASK_TaskList", true),
+    ] {
+        let list = Listbox {
+            id: Some(id.into()),
+            area: None,
+            anchors: None,
+            template: None,
+            columns: vec![Column {
+                heading: "Name".into(),
+                width: 400.0,
+                header: None,
+            }],
+            font: None,
+            scrollbar: Some(ScrollbarLook::default()),
+            header: None,
+        };
+        let mut app = app(1.0, fixture().1);
+        let root = app
+            .world_mut()
+            .run_system_once(move |mut commands: Commands, mut art: crate::sheets::Art| {
+                let mut root = commands.spawn(at(0.0, 0.0, 200.0, 100.0));
+                root.with_children(|root| {
+                    let inside = Area {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 200.0,
+                        height: 100.0,
+                    };
+                    controls::listbox(root, &mut art, &list, &inside, owner);
+                });
+                root.id()
+            })
+            .unwrap();
+        let world = app.world_mut();
+        let rows = world
+            .query_filtered::<Entity, With<crate::windows::pointer::TakesWheel>>()
+            .single(world)
+            .unwrap();
+        let bar = world
+            .query_filtered::<Entity, With<scrollbar::Scrollbar>>()
+            .single(world)
+            .unwrap();
+        let cell = world
+            .run_system_once(move |mut commands: Commands| {
+                let ink = Color::WHITE;
+                let cell = crate::list_cells::cell("A long name", ink, 400.0, ());
+                let row = commands.spawn((Node::default(), ChildOf(rows))).id();
+                commands.spawn((cell, ChildOf(row))).id()
+            })
+            .unwrap();
+        for width in if follows {
+            &[200.0, 300.0][..]
+        } else {
+            &[200.0]
+        } {
+            app.world_mut().get_mut::<Node>(root).unwrap().width = px(*width);
+            app.update();
+            app.update();
+            let world = app.world();
+            let words = world.get::<Children>(cell).unwrap()[0];
+            let shown = world.get::<CalculatedClip>(words).unwrap().clip_rect();
+            let bar = bounds(world, bar);
+            assert_eq!(bar.max.x, *width, "{owner:?}");
+            // Two pixels lie between a list's rows and its edges.
+            assert_eq!(shown.max.x, bar.min.x - 2.0, "{owner:?} {width} wide");
         }
     }
 }
@@ -807,7 +929,10 @@ fn check_map_reflow(screen: Screen) {
         let after = bounds(world, canvas);
         assert!((after.width() - before.width() - delta.x).abs() < 1.1);
         assert!((after.height() - before.height() - delta.y).abs() < 1.1);
-        let clip = world.get::<bevy::ui::CalculatedClip>(canvas).unwrap().clip;
+        let clip = world
+            .get::<bevy::ui::CalculatedClip>(canvas)
+            .unwrap()
+            .clip_rect();
         assert!(clip.max.cmple(bounds(world, root).max).all());
         assert!(world.get::<crate::map::MapCanvas>(canvas).is_some());
     }

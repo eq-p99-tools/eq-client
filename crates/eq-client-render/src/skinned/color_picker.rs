@@ -1,5 +1,6 @@
 //! Shared HSV and hex editor for byte-precision chat colors and percentage-based combat text.
 use super::{at, controls::SkinSlider};
+use crate::controls_base::{Button, Interaction};
 use crate::keys::Holder;
 use crate::{
     keys::{Typing, search},
@@ -11,7 +12,6 @@ use bevy::{
     input::keyboard::{Key, KeyboardInput},
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
-    window::PrimaryWindow,
 };
 use eq_client_core::options::{Level, Options};
 
@@ -305,34 +305,29 @@ pub(crate) fn focus(
         Res<ButtonInput<MouseButton>>,
         Res<crate::profile_files::Profile>,
     ),
-    windows: Query<&Window, With<PrimaryWindow>>,
     fields: Query<(&Part, &Interaction, &InheritedVisibility, &ComputedNode)>,
     mut edit: ResMut<HexEdit>,
     mut typing: ResMut<Typing>,
 ) {
     let old = edit.field;
     let clicked = mouse.any_just_pressed([MouseButton::Left, MouseButton::Right]);
-    let field = if windows.single().is_ok_and(|window| window.focused) {
-        fields
-            .iter()
-            .find_map(|(part, interaction, visible, node)| match part {
-                Part::Hex(id)
-                    if visible.get()
-                        && node.size().min_element() > 0.0
-                        && (if clicked {
-                            mouse.just_pressed(MouseButton::Left)
-                                && *interaction == Interaction::Pressed
-                        } else {
-                            Some(*id) == old && edit.profile.as_ref() == profile.key_ref()
-                        }) =>
-                {
-                    Some(*id)
-                }
-                _ => None,
-            })
-    } else {
-        None
-    };
+    let field = fields
+        .iter()
+        .find_map(|(part, interaction, visible, node)| match part {
+            Part::Hex(id)
+                if visible.get()
+                    && node.size().min_element() > 0.0
+                    && (if clicked {
+                        mouse.just_pressed(MouseButton::Left)
+                            && *interaction == Interaction::Pressed
+                    } else {
+                        Some(*id) == old && edit.profile.as_ref() == profile.key_ref()
+                    }) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        });
     if old != field {
         *edit = HexEdit {
             field,

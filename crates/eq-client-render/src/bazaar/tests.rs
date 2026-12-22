@@ -26,7 +26,7 @@ pub(crate) fn online(at: Instant) -> OnlineState {
             zone_id: eq_client_core::bazaar::ZONE_ID,
             player: Box::new(testing::player(12)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
         }],
         at,
     );
@@ -411,4 +411,53 @@ fn bazaar_expired_selected_trader_blocks_query_instead_of_broadening_to_any() {
         if matches!(&request.command, BazaarCommand::Search { criteria } if criteria.trader.is_none()))
     );
     assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn bazaar_query_searches_with_no_trader_known_and_says_why_when_it_cannot() {
+    let (mut app, received, start) = app();
+    let said = |app: &App| {
+        app.world()
+            .resource::<ChatState>()
+            .history
+            .lines(eq_client_core::chat::ChatTab::All)
+            .iter()
+            .map(|line| line.1.message.text.clone())
+            .collect::<Vec<_>>()
+    };
+    news(
+        &mut app,
+        start,
+        BazaarEvent::TraderSign {
+            spawn: 5,
+            on: false,
+        },
+    );
+    let empty = action(&mut app, Action::Query);
+    click(&mut app, empty);
+    assert!(received.try_recv().is_err());
+    assert!(
+        said(&app)
+            .iter()
+            .any(|line| line.contains("choose a filter")),
+        "{:?}",
+        said(&app)
+    );
+    let query = query(&mut app);
+    app.update();
+    assert!(app.world().get::<Greyed>(query).is_none());
+    click(&mut app, query);
+    assert!(matches!(
+        received.try_recv().unwrap(),
+        ClientCommand::Bazaar(_)
+    ));
+    click(&mut app, query);
+    assert!(received.try_recv().is_err());
+    assert!(
+        said(&app)
+            .iter()
+            .any(|line| line.contains("Wait for the last search to finish")),
+        "{:?}",
+        said(&app)
+    );
 }

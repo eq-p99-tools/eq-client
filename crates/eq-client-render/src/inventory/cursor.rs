@@ -2,6 +2,7 @@
 //! cursor attachment where the skin has one, or else the client's own box
 //! with the item's name.
 use super::{InventorySlot, InventoryState};
+use crate::controls_base::Interaction;
 use crate::hud::hotbar::carry::{Carry, Face, Picture};
 use crate::skinned::CursorPlace;
 use crate::theme::{self, Size};
@@ -141,7 +142,7 @@ pub(crate) fn update(
             scripted
                 .0
                 .as_ref()
-                .is_some_and(|script| script.pointer_owned())
+                .is_some_and(|script| script.background_owns_input())
         })
         .map(|pointer| pointer.0 / factor);
     let primary = window.primary.single().ok();

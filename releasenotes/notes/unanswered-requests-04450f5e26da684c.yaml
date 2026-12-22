@@ -1,0 +1,8 @@
+fixes:
+  - |-
+    If the server doesn’t answer, you can try again after a timeout without zoning. The client still accepts late replies and won’t send a request twice.
+    - This covers practice, spellbook changes, buying and selling, crafting stations, combines, Project 1999 `/assist`, bandages, poisons, begging and picking pockets.
+    - Begging and picking pockets block spells and items for at most 10 seconds. The original client has no timeout here.
+    - Confirmation prompts close when you answer, time runs out or the session ends. If another prompt prevents a loot confirmation, chat tells you.
+    - The cast bar, cooldown display and scripts now agree on spell gems, song refreshes and Project 1999 gem timers.
+    - Script reports list pending and late requests under `waits`. The session gap file counts unanswered requests.

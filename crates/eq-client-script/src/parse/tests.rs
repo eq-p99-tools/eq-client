@@ -61,10 +61,16 @@ fn task_steps_name_a_task_or_decline_the_offer() {
     use super::TaskRequest;
     let base = Path::new("private");
     assert_eq!(
-        parse("accept_task(1000)\ndecline_tasks()\n", base).unwrap(),
+        parse(
+            "accept_task(1000)\ndecline_tasks()\nremove_task(7)\ntask_history(7)\n",
+            base
+        )
+        .unwrap(),
         [
             Step::Task(TaskRequest::Accept(1000)),
             Step::Task(TaskRequest::Decline),
+            Step::Task(TaskRequest::Remove(7)),
+            Step::Task(TaskRequest::History(7)),
         ]
     );
     for bad in [
@@ -73,6 +79,8 @@ fn task_steps_name_a_task_or_decline_the_offer() {
         "accept_task(-1)",
         "accept_task(1, 2)",
         "decline_tasks(1)",
+        "remove_task(0)",
+        "task_history()",
     ] {
         assert!(parse(bad, base).is_err(), "{bad}");
     }
@@ -235,11 +243,11 @@ fn dialog_and_player_inspection_steps_require_scoped_choices() {
     assert_eq!(
         parse("popup(6, 14, \"no\")\ninspect_player(6, 42, 12)", base).unwrap(),
         [
-            Step::RespondToPopup {
+            Step::Click(ClickTarget::Dialog {
                 admission: 6,
                 serial: 14,
                 action: eq_client_core::popups::PopupAction::Negative
-            },
+            }),
             Step::InspectPlayer {
                 admission: 6,
                 spawn: 42,
@@ -469,7 +477,7 @@ fn parses_bounded_steps_and_rejects_unsafe_input() {
         "click(\"memorize\", 0)",
         "create(\"lowercase\", 1, 2, 0, 212, 1, 4)",
         "create(\"Testbad\", 1, 17, 0, 212, 1, 4)",
-        "walk(8, 90000)",
+        "walk(8, 1800001)",
         "walk(0, 1000)",
         "gm(\"\")",
     ] {
@@ -634,6 +642,36 @@ fn map_controls_name_the_maps_own_buttons_and_rows() {
         "click(\"map_pack\", \"Atlas\", \"Trails\")",
         "click(\"map_marker\", 5, 42)",
         "click(\"map_style\", \"bright\")",
+    ] {
+        assert!(parse(&format!("{line}\n"), base).is_err(), "{line}");
+    }
+}
+
+#[test]
+fn a_walk_from_the_map_starts_from_a_spot_or_its_own_buttons() {
+    let base = std::path::Path::new(".");
+    assert_eq!(
+        parse(
+            concat!(
+                "right_click(\"map_spot\", -120, 45)\n",
+                "click(\"map_walk\", \"selected\")\n",
+                "click(\"map_walk\", \"landmark\")\n",
+            ),
+            base
+        )
+        .unwrap(),
+        [
+            Step::RightClick(ClickTarget::MapSpot(-120, 45)),
+            Step::Click(ClickTarget::MapWalk(false)),
+            Step::Click(ClickTarget::MapWalk(true)),
+        ]
+    );
+    for line in [
+        "click(\"map_spot\", -120, 45)",
+        "right_click(\"map_spot\", -120)",
+        "right_click(\"map_spot\", 1.5, 45)",
+        "right_click(\"map_spot\", 40000, 45)",
+        "click(\"map_walk\", \"stop\")",
     ] {
         assert!(parse(&format!("{line}\n"), base).is_err(), "{line}");
     }
@@ -965,7 +1003,7 @@ fn an_object_walk_names_a_tradeskill_container_kind() {
         "walk(\"object\", 256, 12, 8000)",
         "walk(\"object\", \"wheel\", 12, 8000)",
         "walk(\"object\", 21, 0, 8000)",
-        "walk(\"object\", 21, 12, 60001)",
+        "walk(\"object\", 21, 12, 1800001)",
     ] {
         assert!(parse(bad, base).is_err(), "{bad}");
     }
@@ -1181,17 +1219,20 @@ fn a_script_may_make_and_command_a_pet() {
 }
 
 #[test]
-fn a_script_may_choose_and_follow_a_tracked_spawn() {
+fn a_script_may_click_a_list_row_and_follow_a_tracked_spawn() {
     let base = Path::new("private");
     assert_eq!(
         parse(
-            "click(\"tracking\", 2)\nclick(\"skill_select\", 3)\nclick(\"track\")\nclick(\"done\", \"tracking\")\n",
+            "click(\"tracking\", 2)\nclick(\"skill_select\", 3)\nclick(\"task_offer\", 1)\nclick(\"journal\", 2)\nclick(\"journal_done\", 3)\nclick(\"track\")\nclick(\"done\", \"tracking\")\n",
             base
         )
         .unwrap(),
         [
             Step::Click(ClickTarget::TrackRow(1)),
             Step::Click(ClickTarget::SkillRow(2)),
+            Step::Click(ClickTarget::TaskRow(TaskList::Offered, 0)),
+            Step::Click(ClickTarget::TaskRow(TaskList::Held, 1)),
+            Step::Click(ClickTarget::TaskRow(TaskList::Finished, 2)),
             Step::Click(ClickTarget::Track),
             Step::Click(ClickTarget::Done("tracking")),
         ]
@@ -1437,7 +1478,7 @@ fn parses_place_walks_without_a_target() {
         "walk_to(0, 0, 0, 0, 10)",
         "walk_exit(-1, 1, 10)",
         "walk_exit(\"zone\", 65536, 1, 10)",
-        "walk_exit(7, 1, 60001)",
+        "walk_exit(7, 1, 1800001)",
     ] {
         assert!(parse(bad, base).is_err(), "{bad}");
     }
@@ -1518,7 +1559,7 @@ fn travel_and_guard_forms_589_are_bounded() {
         })
     ));
     assert!(
-        matches!(parse_words("cross_zone",&["QEYNOS","7","2","100"]),Ok(Step::CrossZone{zone,exit:Some((7,_)),..}) if zone=="qeynos")
+        matches!(parse_words("cross_zone",&["QEYNOS","7","2","100"]),Ok(Step::CrossZone{zone,exit:Some((PlaceDestination::ExitReference(7),_)),..}) if zone=="qeynos")
     );
     assert!(parse_words("cross_zone", &["qeynos", "120001"]).is_err());
     assert!(parse_words("cross_zone", &["?", "100"]).is_err());
@@ -1526,6 +1567,36 @@ fn travel_and_guard_forms_589_are_bounded() {
     assert!(parse_words("abort_if", &["height_rise", "NaN"]).is_err());
     assert!(parse_words("abort_if", &["popup", "1"]).is_err());
     assert!(parse_words("runbook_mark", &["0", "x"]).is_err());
+}
+
+#[test]
+fn a_journey_names_a_zone_and_maybe_a_place_there() {
+    let minute = Duration::from_secs(60);
+    assert_eq!(
+        parse_words("travel_to", &["QeyToQrg", "60000"]),
+        Ok(Step::Travel {
+            zone: "qeytoqrg".into(),
+            place: None,
+            timeout: minute,
+        })
+    );
+    assert_eq!(
+        parse_words("travel_to", &["qeytoqrg", "1", "-2", "3", "5", "60000"]),
+        Ok(Step::Travel {
+            zone: "qeytoqrg".into(),
+            place: Some(([1.0, -2.0, 3.0], 5.0)),
+            timeout: minute,
+        })
+    );
+    for words in [
+        vec!["qeytoqrg"],
+        vec!["?", "60000"],
+        vec!["qeytoqrg", "10800001"],
+        vec!["qeytoqrg", "1", "2", "5", "60000"],
+        vec!["qeytoqrg", "1", "2", "NaN", "5", "60000"],
+    ] {
+        assert!(parse_words("travel_to", &words).is_err(), "{words:?}");
+    }
 }
 
 #[test]
@@ -1537,16 +1608,16 @@ fn sacrifice_answer_requires_exact_identity_and_a_deliberate_yes_or_no() {
         )
         .unwrap(),
         [
-            Step::AnswerSacrifice {
+            Step::Click(ClickTarget::Sacrifice {
                 admission: 6,
                 sequence: 14,
                 accept: true
-            },
-            Step::AnswerSacrifice {
+            }),
+            Step::Click(ClickTarget::Sacrifice {
                 admission: 6,
                 sequence: 15,
                 accept: false
-            },
+            }),
         ]
     );
     for text in [

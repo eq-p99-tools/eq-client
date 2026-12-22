@@ -1,0 +1,7 @@
+fixes:
+  - |-
+    Bonuses from gear and spells now apply consistently to run speed, carrying capacity, breath, resistances, STA, poison timing and estimated mana.
+    - Strength and mana calculations respect reversed effects. Casting a strength drain no longer reduces your own carrying capacity.
+    - Run speed uses the strongest speed bonus and snare. A strength spell in two slots counts twice for carrying capacity, as do duplicate heat and cold bonuses for their respective resistances.
+    - Bonuses with a fixed value still count when the caster’s level is unknown.
+    - The delay between jumps starts when the client sends the first jump.

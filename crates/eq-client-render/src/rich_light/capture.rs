@@ -22,7 +22,7 @@ use eq_client_core::{
     render_position,
 };
 use eq_client_movement::PlayerBody;
-use eq_client_world::scene::Player;
+use eq_client_world::{scene::Player, static_scene::StaticScene};
 use std::time::{Duration, Instant};
 
 fn point(name: &str) -> Option<Vec3> {
@@ -82,7 +82,7 @@ fn capture() {
             zone: name.clone(),
             player: Box::new(own),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::stand_in_server(eq_client_core::GameDialect::default()),
             zone_id: 0,
         }],
         now,
@@ -100,7 +100,7 @@ fn capture() {
         [
             WorldEvent::Sky(ZoneSky {
                 sky,
-                time_type: 4,
+                time_type: if sky == 0 { 4 } else { 2 },
                 fog: [fog; 4],
             }),
             WorldEvent::Weather(weather),
@@ -208,14 +208,8 @@ fn capture() {
               mut materials: ResMut<Assets<StandardMaterial>>,
               mut ambient: ResMut<GlobalAmbientLight>| {
             let zone = eq_client_core::locks::lock(&zone).take().unwrap();
-            crate::spawn_static_zone(
-                &mut commands,
-                zone,
-                false,
-                &mut images,
-                &mut meshes,
-                &mut materials,
-            );
+            StaticScene::build(zone, false, &mut *images, &mut *meshes, &mut *materials)
+                .spawn(&mut commands);
             crate::spawn_lighting(&mut commands, &mut ambient);
             commands.spawn((
                 Player,
@@ -230,7 +224,7 @@ fn capture() {
                 Camera3d::default(),
                 bevy::camera::RenderTarget::from(camera_image.clone()),
                 Msaa::Off,
-                Tonemapping::None,
+                Tonemapping::Linear,
                 Projection::Perspective(PerspectiveProjection {
                     near: 1.0,
                     ..default()

@@ -202,6 +202,14 @@ impl Keyboard {
         }
     }
 
+    /// Lets go the keys bound to exactly these commands. One pressed since
+    /// the last frame stays fresh.
+    pub fn release(&mut self, acts: ActSet) {
+        for key in self.0.iter_mut().filter(|key| key.acts == acts) {
+            key.pressed = false;
+        }
+    }
+
     /// The freshly pressed keys bound to any of these commands, each by all
     /// the commands it is bound to.
     pub fn fresh(&self, acts: ActSet) -> impl Iterator<Item = ActSet> + '_ {
@@ -311,6 +319,27 @@ mod tests {
         let mut cleared = keys.clone();
         cleared.clear();
         assert!(!cleared.sampled().held(Act::StrafeLeft));
+    }
+
+    #[test]
+    fn releasing_lets_go_exactly_the_keys_of_those_commands() {
+        let both = ActSet::of(&[Act::Forward, Act::CameraForward]);
+        let mut keys = Keyboard::new([
+            key(&[Act::Forward], true, false),
+            key(&[Act::Forward, Act::CameraForward], true, false),
+            key(&[Act::Back], true, true),
+        ]);
+        keys.release(ActSet::of(&[Act::Forward]));
+        assert!(keys.held(Act::CameraForward), "the other key is still down");
+        keys.release(both);
+        assert!(!keys.held(Act::Forward) && !keys.held(Act::CameraForward));
+        assert!(keys.held(Act::Back));
+        keys.release(ActSet::of(&[Act::Back]));
+        assert!(!keys.held(Act::Back));
+        assert!(
+            keys.tapped(ActSet::of(&[Act::Back])),
+            "a press since the last frame still counts"
+        );
     }
 
     #[test]

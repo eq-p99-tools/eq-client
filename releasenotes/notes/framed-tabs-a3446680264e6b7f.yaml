@@ -1,0 +1,2 @@
+fixes:
+  - "Adjacent tabs in skinned windows such as **Options** and **Chat** now meet without a gap between their borders."

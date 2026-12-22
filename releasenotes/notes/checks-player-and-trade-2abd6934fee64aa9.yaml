@@ -1,0 +1,2 @@
+other:
+  - "For offline previews, use `--demo-player` to see your character windows and compass in an otherwise empty zone at the starting heading. With `--demo-trade`, choose `loot`, `merchant` or `trade` to open just that window."

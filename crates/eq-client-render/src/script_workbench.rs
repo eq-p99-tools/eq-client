@@ -1,6 +1,7 @@
 //! The in-client scenario workbench. Documents, execution and presentation stay
 //! separate; the command-line runner and this window use the same `Script`.
 
+use crate::controls_base::Interaction;
 mod editor;
 mod help;
 #[cfg(test)]
@@ -178,6 +179,28 @@ impl Workbench {
     }
 }
 
+/// The editor's own keyboard systems and its path box, without the window.
+#[cfg(test)]
+pub(crate) fn path_box(app: &mut App) -> Entity {
+    use bevy::ecs::system::RunSystemOnce;
+    app.init_resource::<Workbench>()
+        .init_resource::<Assets<Font>>()
+        .add_systems(
+            PreUpdate,
+            input::forward
+                .after(bevy::input::InputSystems)
+                .before(bevy::input_focus::InputFocusSystems::Dispatch),
+        )
+        .add_systems(Update, claim_keyboard.before(crate::chat::input));
+    app.world_mut().run_system_once(view::spawn).unwrap();
+    let world = app.world_mut();
+    world
+        .query::<(Entity, &view::Field)>()
+        .iter(world)
+        .find_map(|(entity, field)| matches!(field, view::Field::Path).then_some(entity))
+        .unwrap()
+}
+
 /// Installs the workbench on every launch, independent of CLI script options.
 pub(crate) fn install(app: &mut App) {
     seed(app);
@@ -216,7 +239,7 @@ pub(crate) fn install(app: &mut App) {
                 view::refresh,
                 view::length_label,
                 view::scroll,
-                library::scroll,
+                library::rewind,
             )
                 .chain()
                 .in_set(crate::Stage::Present),

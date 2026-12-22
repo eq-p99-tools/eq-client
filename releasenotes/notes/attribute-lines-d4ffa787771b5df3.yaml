@@ -1,0 +1,3 @@
+fixes:
+  - "On Titanium, **Inventory** now includes gear, food, drink, abilities and buffs in STR, DEX, AGI, WIS, INT and CHA, just as it does for STA. AGI also reflects low health and excess weight."
+  - "Your maximum mana and endurance stay visible when a buff lands. They used to disappear until the buff wore off or you changed zones."

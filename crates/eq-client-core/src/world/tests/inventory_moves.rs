@@ -7,7 +7,6 @@ use crate::outfit::{TextureSlot, WearChange};
 use crate::stamp::{Stamp, Stamped};
 use eq_network_game::inventory::InventoryAnswer;
 use eq_network_game::{stamp::Admitted, zoning::ZoningAnswer};
-use std::num::NonZeroU16;
 
 fn setup() -> ClientWorld {
     let mut world = admitted();
@@ -31,7 +30,6 @@ fn queued_trade_moves_reset_only_after_supported_enqueue() {
     ] {
         let mut world = admitted();
         world.carry_as(crate::GameDialect::Titanium);
-        world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
         let mut item = chest();
         item.slot = InventorySlot(from);
         let mut contents = vec![item.clone()];
@@ -147,262 +145,32 @@ fn result(
     )
 }
 
-fn held_item(slot: InventorySlot, id: u32, model: u16) -> crate::inventory::InventoryItem {
-    let mut item = chest();
-    item.slot = slot;
-    item.rules.item_type = 0; // One-handed slash.
-    item.details.id = id;
-    item.details.slots = 1 << 13;
-    item.details.bonuses = Some(crate::ItemBonuses::default());
-    item.details.base_held_model = NonZeroU16::new(model);
-    item
-}
-
-fn own_primary_wear(world: &mut ClientWorld, material: u32) {
-    game(
-        world,
-        WorldEvent::WearChange(WearChange {
-            spawn_id: 9,
-            slot: TextureSlot::Primary,
-            material,
-            tint: None,
-        }),
-    );
-}
-
-fn held_swap(model: u16) -> ClientWorld {
+/// The session works out what the player's own worn items show and says so;
+/// the inventory alone changes no look.
+#[test]
+fn only_the_sessions_word_changes_what_the_player_shows() {
     let mut world = admitted();
-    own_primary_wear(&mut world, 37);
-    game(
-        &mut world,
-        inventory(vec![
-            held_item(InventorySlot(13), 101, 37),
-            held_item(InventorySlot::CURSOR, 102, model),
-        ]),
-    );
-    world
-}
-
-fn submit_primary_swap(world: &mut ClientWorld) {
-    let request = queue(world, 30, 13);
-    assert!(world.held_model_estimate(TextureSlot::Primary).is_none());
-    let prediction = world
-        .worker_inventory()
-        .plan_move(&request.command, actor())
-        .unwrap();
-    result(world, &request, Some(prediction), None);
-}
-
-#[test]
-fn same_zone_held_swap_keeps_submitted_provenance_through_silence() {
-    use HeldModelEstimate::{ReceivedInventory, Submitted};
-    let mut world = held_swap(38);
-    submit_primary_swap(&mut world);
-    let primary = |world: &ClientWorld| world.held_model_estimate(TextureSlot::Primary);
-    assert_eq!(primary(&world), Some(Submitted(38)));
-    game(&mut world, WorldEvent::Inventory(InventoryUpdate::Settled));
-    assert!(!world.worker_inventory().predicted());
-    assert_eq!(primary(&world), Some(Submitted(38)));
-    game(
-        &mut world,
-        WorldEvent::Inventory(InventoryUpdate::Set(vec![held_item(
-            InventorySlot::CURSOR,
-            101,
-            37,
-        )])),
-    );
-    assert_eq!(primary(&world), Some(Submitted(38)));
-    assert_eq!(
-        world
-            .player()
-            .unwrap()
-            .appearance
-            .material(TextureSlot::Primary),
-        37
-    );
-
-    game(
-        &mut world,
-        WorldEvent::Inventory(InventoryUpdate::Set(vec![held_item(
-            InventorySlot(13),
-            102,
-            38,
-        )])),
-    );
-    assert_eq!(primary(&world), Some(ReceivedInventory(38)));
-    own_primary_wear(&mut world, 93);
-    assert_eq!(primary(&world), None);
-    // A later slot echo cannot replace the received appearance with a base model.
-    game(
-        &mut world,
-        WorldEvent::Inventory(InventoryUpdate::Set(vec![held_item(
-            InventorySlot(13),
-            102,
-            38,
-        )])),
-    );
-    assert_eq!(primary(&world), None);
-    assert_eq!(
-        world
-            .player()
-            .unwrap()
-            .appearance
-            .material(TextureSlot::Primary),
-        93
-    );
-}
-
-#[test]
-fn refused_or_corrected_held_swaps_leave_received_wear_in_charge() {
-    let primary = |world: &ClientWorld| world.held_model_estimate(TextureSlot::Primary);
-    let mut refused = held_swap(38);
-    let request = queue(&mut refused, 30, 13);
-    result(&mut refused, &request, None, Some("Refused locally"));
-    assert_eq!(primary(&refused), None);
-
-    for settled in [false, true] {
-        let mut corrected = held_swap(38);
-        submit_primary_swap(&mut corrected);
-        if settled {
-            game(
-                &mut corrected,
-                WorldEvent::Inventory(InventoryUpdate::Settled),
-            );
-        }
+    let look = |world: &ClientWorld, slot| world.player().unwrap().appearance.material(slot);
+    let wear = |world: &mut ClientWorld, slot, material| {
         game(
-            &mut corrected,
-            WorldEvent::Inventory(InventoryUpdate::Set(vec![held_item(
-                InventorySlot(13),
-                101,
-                37,
-            )])),
+            world,
+            WorldEvent::WearChange(WearChange {
+                spawn_id: 9,
+                slot,
+                material,
+                tint: None,
+            }),
         );
-        assert_eq!(primary(&corrected), None);
-        assert_eq!(
-            corrected.worker_inventory().items()[&InventorySlot(13)]
-                .details
-                .id,
-            101
-        );
-        assert_eq!(
-            corrected
-                .player()
-                .unwrap()
-                .appearance
-                .material(TextureSlot::Primary),
-            37
-        );
-    }
-}
-
-#[test]
-fn a_matching_hand_receipt_without_model_retracts_only_the_visual_estimate() {
-    let mut world = held_swap(38);
-    submit_primary_swap(&mut world);
-    assert_eq!(
-        world.held_model_estimate(TextureSlot::Primary),
-        Some(HeldModelEstimate::Submitted(38))
-    );
-    game(
-        &mut world,
-        WorldEvent::Inventory(InventoryUpdate::Set(vec![held_item(
-            InventorySlot(13),
-            102,
-            0,
-        )])),
-    );
-    assert_eq!(world.held_model_estimate(TextureSlot::Primary), None);
-    assert!(!world.worker_inventory().stale());
-    assert_eq!(
-        world
-            .worker_inventory()
-            .prediction_origins()
-            .map(|(slot, _)| slot)
-            .collect::<Vec<_>>(),
-        [InventorySlot::CURSOR]
-    );
-}
-
-#[test]
-fn secondary_move_can_display_and_clear_a_held_model() {
-    use HeldModelEstimate::{ReceivedInventory, Submitted};
-    let mut world = admitted();
-    let mut shield = held_item(InventorySlot::CURSOR, 103, 205);
-    shield.details.slots = 1 << 14;
-    shield.rules.item_type = 8; // Shield.
-    game(&mut world, inventory(vec![shield]));
-
-    let submit = |world: &mut ClientWorld, from, to| {
-        let request = queue(world, from, to);
-        let prediction = world
-            .worker_inventory()
-            .plan_move(&request.command, actor())
-            .unwrap();
-        result(world, &request, Some(prediction), None);
     };
-    let secondary = |world: &ClientWorld| world.held_model_estimate(TextureSlot::Secondary);
-    submit(&mut world, 30, 14);
-    assert_eq!(secondary(&world), Some(Submitted(205)));
-    assert_eq!(world.held_model_estimate(TextureSlot::Primary), None);
-
-    game(
-        &mut world,
-        WorldEvent::WearChange(WearChange {
-            spawn_id: 9,
-            slot: TextureSlot::Secondary,
-            material: 205,
-            tint: None,
-        }),
-    );
-    assert_eq!(secondary(&world), None);
-    game(&mut world, WorldEvent::Inventory(InventoryUpdate::Settled));
-    submit(&mut world, 14, 30);
-    assert_eq!(secondary(&world), Some(Submitted(0)));
-    game(
-        &mut world,
-        WorldEvent::Inventory(InventoryUpdate::Remove(InventorySlot(14))),
-    );
-    assert_eq!(secondary(&world), Some(ReceivedInventory(0)));
-    assert_eq!(
-        world
-            .player()
-            .unwrap()
-            .appearance
-            .material(TextureSlot::Secondary),
-        205
-    );
-}
-
-#[test]
-fn a_new_admission_or_unknown_base_model_uses_received_appearance() {
-    let mut world = held_swap(38);
-    submit_primary_swap(&mut world);
-    let mut admission = entered(2);
-    let WorldEvent::Entered { player, .. } = &mut admission else {
-        unreachable!();
-    };
-    player.appearance.materials[TextureSlot::Primary.index()] = 44;
-    game(&mut world, admission);
-    connection(&mut world, true, false);
-    assert!(world.held_model_estimate(TextureSlot::Primary).is_none());
-    assert_eq!(
-        world
-            .player()
-            .unwrap()
-            .appearance
-            .material(TextureSlot::Primary),
-        44
-    );
-
-    let mut unknown = held_swap(0);
-    submit_primary_swap(&mut unknown);
-    assert!(unknown.held_model_estimate(TextureSlot::Primary).is_none());
-    assert_eq!(
-        unknown.worker_inventory().items()[&InventorySlot(13)]
-            .details
-            .id,
-        102
-    );
+    wear(&mut world, TextureSlot::Chest, 2);
+    wear(&mut world, TextureSlot::Primary, 37);
+    game(&mut world, inventory(vec![]));
+    assert_eq!(look(&world, TextureSlot::Chest), 2);
+    assert_eq!(look(&world, TextureSlot::Primary), 37);
+    wear(&mut world, TextureSlot::Chest, 0);
+    wear(&mut world, TextureSlot::Primary, 0);
+    assert_eq!(look(&world, TextureSlot::Chest), 0);
+    assert_eq!(look(&world, TextureSlot::Primary), 0);
 }
 
 #[test]
@@ -416,7 +184,6 @@ fn destroy_submission_result_applies_once_and_cannot_remove_a_newer_cursor() {
             &mut world,
             WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![item.clone()])),
         );
-        world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
         let request = world.prepare_cursor_destruction().unwrap();
         if newer {
             item.details.id += 1;
@@ -574,7 +341,7 @@ fn loss_before_or_after_drop_result_preserves_absence_and_requires_received_reco
         if late {
             connection(&mut world, false, false);
         }
-        assert!(!game(&mut world, submitted.clone()).ignored);
+        assert!(!game(&mut world, submitted.clone()).ignored());
         if !late {
             connection(&mut world, false, false);
         }
@@ -590,7 +357,7 @@ fn loss_before_or_after_drop_result_preserves_absence_and_requires_received_reco
         assert!(!world.inventory().projected_cursor_empty());
         connection(&mut world, false, true);
         assert!(world.ended() && !world.inventory().received());
-        assert!(game(&mut world, submitted).ignored);
+        assert!(game(&mut world, submitted).ignored());
         assert!(
             !world
                 .inventory()
@@ -617,9 +384,9 @@ fn successive_moves_project_before_replies_and_results_never_apply_twice() {
         let update = worker.plan_move(&request.command, actor()).unwrap();
         worker.apply(update.clone());
         let changes = result(&mut world, request, Some(update.clone()), None);
-        assert!(!changes.ignored);
+        assert!(!changes.ignored());
         assert_eq!(world.inventory(), &projected);
-        assert!(result(&mut world, request, Some(update), None).ignored);
+        assert!(result(&mut world, request, Some(update), None).ignored());
         assert_eq!(world.inventory(), &projected);
     }
     assert!(!world.inventory_moves_pending());
@@ -696,7 +463,7 @@ fn new_admission_discards_pending_projection_and_ignores_older_results() {
     let old = queue(&mut world, 22, 30);
     game(&mut world, entered(2));
     assert!(!world.inventory_moves_pending());
-    assert!(result(&mut world, &old, None, Some("Old admission")).ignored);
+    assert!(result(&mut world, &old, None, Some("Old admission")).ignored());
     assert!(!world.inventory().received());
 }
 
@@ -720,7 +487,7 @@ fn stale_selection_and_out_of_order_result_cannot_change_the_projection() {
     let second = queue(&mut world, 30, 23);
     let second_update = worker.plan_move(&second.command, actor()).unwrap();
     let projected = world.inventory().clone();
-    assert!(result(&mut world, &second, Some(second_update.clone()), None).ignored);
+    assert!(result(&mut world, &second, Some(second_update.clone()), None).ignored());
     assert_eq!(world.inventory(), &projected);
     result(&mut world, &first, Some(first_update), None);
     result(&mut world, &second, Some(second_update), None);
@@ -764,7 +531,7 @@ fn host_planning_uses_selected_rules_and_never_falls_back_when_policy_is_missing
             &mut world,
             WorldEvent::Inventory(InventoryUpdate::Snapshot(vec![item])),
         );
-        world.plan_inventory_as(rules);
+        change_rules(&mut world, |changed| changed.inventory_moves.value = rules);
         let before = world.inventory().clone();
         let request = request(&world, 30, 0);
         let mut called = false;
@@ -803,10 +570,10 @@ fn same_admission_transfer_reset_reconciles_a_late_success_once_before_recovery(
     assert!(!world.in_world());
     assert!(world.inventory_moves_pending());
     assert!(world.inventory().items().contains_key(&InventorySlot(22)));
-    assert!(!result(&mut world, &first, Some(update.clone()), None).ignored);
+    assert!(!result(&mut world, &first, Some(update.clone()), None).ignored());
     assert_eq!(world.worker_inventory(), &worker);
     assert!(!world.inventory_moves_pending());
-    assert!(result(&mut world, &first, Some(update), None).ignored);
+    assert!(result(&mut world, &first, Some(update), None).ignored());
     assert_eq!(world.accepted_speed_inputs(), None);
     game(
         &mut world,
@@ -853,7 +620,7 @@ fn retained_resets_drain_same_admission_results_but_new_admissions_discard_them(
             );
         }
         assert!(world.inventory_moves_pending());
-        assert!(!result(&mut world, &first, Some(update), None).ignored);
+        assert!(!result(&mut world, &first, Some(update), None).ignored());
         assert_eq!(world.worker_inventory(), &worker);
         assert_eq!(world.accepted_speed_inputs(), None);
     }
@@ -862,7 +629,7 @@ fn retained_resets_drain_same_admission_results_but_new_admissions_discard_them(
     let first = queue(&mut world, 22, 30);
     let update = worker.plan_move(&first.command, actor()).unwrap();
     game(&mut world, entered(2));
-    assert!(result(&mut world, &first, Some(update), None).ignored);
+    assert!(result(&mut world, &first, Some(update), None).ignored());
     assert!(!world.worker_inventory().received());
 }
 
@@ -882,7 +649,7 @@ fn newer_authoritative_state_cannot_be_overwritten_by_a_tracked_old_success() {
     result(&mut world, &first, Some(update.clone()), None);
     assert_eq!(world.worker_inventory(), &authoritative);
     assert!(!world.inventory_moves_pending());
-    assert!(result(&mut world, &first, Some(update), None).ignored);
+    assert!(result(&mut world, &first, Some(update), None).ignored());
     assert_eq!(world.accepted_speed_inputs(), None);
 }
 
@@ -923,7 +690,7 @@ fn ambiguous_or_empty_result_payloads_do_not_fabricate_a_submission() {
     let worker = world.worker_inventory().clone();
     let first = queue(&mut world, 22, 30);
     let update = worker.plan_move(&first.command, actor()).unwrap();
-    assert!(result(&mut world, &first, None, None).ignored);
+    assert!(result(&mut world, &first, None, None).ignored());
     assert!(
         result(
             &mut world,
@@ -931,11 +698,11 @@ fn ambiguous_or_empty_result_payloads_do_not_fabricate_a_submission() {
             Some(update.clone()),
             Some("Both present")
         )
-        .ignored
+        .ignored()
     );
     assert!(world.inventory_moves_pending());
     assert_eq!(world.worker_inventory(), &worker);
-    assert!(!result(&mut world, &first, Some(update), None).ignored);
+    assert!(!result(&mut world, &first, Some(update), None).ignored());
     assert!(!world.inventory_moves_pending());
 }
 
@@ -947,7 +714,7 @@ fn a_terminal_connection_end_discards_even_a_matching_late_success() {
     let update = worker.plan_move(&first.command, actor()).unwrap();
     connection(&mut world, false, true);
     assert!(!world.inventory_moves_pending());
-    assert!(result(&mut world, &first, Some(update), None).ignored);
+    assert!(result(&mut world, &first, Some(update), None).ignored());
     assert!(!world.worker_inventory().received());
     assert_eq!(world.accepted_speed_inputs(), None);
 }
@@ -955,7 +722,6 @@ fn a_terminal_connection_end_discards_even_a_matching_late_success() {
 #[test]
 fn ordinary_pickup_results_allow_two_explicit_destroys_before_settlement() {
     let mut world = setup();
-    world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
     let mut first = world.inventory().items()[&InventorySlot(22)].clone();
     first.bag_slots = 0;
     first.stack_count = None;
@@ -1003,7 +769,6 @@ fn ordinary_pickup_results_allow_two_explicit_destroys_before_settlement() {
 #[test]
 fn a_removed_unknown_mass_cannot_use_the_lighter_visible_fall_fallback() {
     let mut world = setup();
-    world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
     let mut item = world.inventory().items()[&InventorySlot(22)].clone();
     item.slot = InventorySlot::CURSOR;
     item.bag_slots = 0;
@@ -1032,7 +797,6 @@ fn a_removed_unknown_mass_cannot_use_the_lighter_visible_fall_fallback() {
 #[test]
 fn queued_successor_never_makes_an_unresolved_augmented_removal_light_for_falls() {
     let mut world = setup();
-    world.plan_inventory_as(Some(crate::inventory::MoveRules::EqEmu));
     let mut current = world.inventory().items()[&InventorySlot(22)].clone();
     current.slot = InventorySlot::CURSOR;
     current.bag_slots = 0;

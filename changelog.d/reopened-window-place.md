@@ -1,1 +1,0 @@
-- A window that opens automatically clear of the others now does so every time it is opened, not only the first time. In the Velious skin at 800x600 the Actions window no longer reopens on top of the EQ button.

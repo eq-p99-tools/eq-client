@@ -1,5 +1,6 @@
 //! Gliding the script pointer to a control, scrolling it into view and pressing it.
 use super::*;
+use crate::controls_base::Interaction;
 
 /// Where a glide of the script pointer stands after a frame.
 pub(super) enum Glided {
@@ -80,7 +81,6 @@ pub(super) fn scroll_to(
         if script.glide.is_some_and(|glide| glide.target == list) {
             script.glide = None;
         }
-        script.notch = script.notch.filter(|(owner, _)| *owner != list);
         return Ok(true);
     }
     if script.scrolling.is_none() {
@@ -128,8 +128,7 @@ pub(super) fn scroll_to(
     if scrolling.stalled(scrolled) {
         return Err("the target can't be scrolled into view".to_owned());
     }
-    let pixels = crate::windows::pointer::LINE_PIXELS;
-    script.notch = Some((list, if up { pixels } else { -pixels }));
+    script.notch = Some(if up { 1.0 } else { -1.0 });
     Ok(false)
 }
 
@@ -191,6 +190,13 @@ pub(super) fn aim_click(
                 .and_then(|map| map.label_point(heading, name))
                 .and_then(|local| aim.local_point(heading, local))
                 .ok_or("the map label is missing, hidden or ambiguous")?,
+        ),
+        ClickTarget::MapSpot(x, y) => Some(
+            aim.map
+                .as_ref()
+                .and_then(|map| map.spot_point([x, y].map(f32::from)))
+                .and_then(|local| aim.local_point(heading, local))
+                .ok_or("the map does not show that spot")?,
         ),
         ClickTarget::Slider(_, percent) => match buttons.get(heading) {
             Ok((.., (Some(slider), ..))) => {

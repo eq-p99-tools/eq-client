@@ -16,11 +16,14 @@ Classic model rendering includes animation, face/armor textures, robes, helmets
 and held-item attachments where installed data and the model support them.
 Helmet dyes follow the surface drawn, so an exposed face keeps its color.
 Your own helm follows the Show My Helm option, at once. On a server that
-offers that option (stock EQEmu today), every other spawn's helm follows its
+offers that option (EQEmu and Project 1999), the server keeps it with your
+character, and the option takes the server's choice whenever you enter a zone.
+There every other spawn's helm follows its
 own flag, as the original client draws it (read R49-13): players, NPCs and
 corpses alike, from the spawn and each change of it. A change for another
 spawn shows at its next head wear change, as the original's does (inferred),
-not at once. On other servers every helm shows (checklist 6.513).
+not at once. Turning the option on sends both, the second naming the helm that
+was worn all along. On other servers every helm shows (checklist 6.513).
 One-shot animations use the received playback rate when it is positive and
 finite, with the authored rate as the fallback.
 
@@ -32,13 +35,15 @@ Named boat actors retain sequence metadata, while their separate renderer still
 draws the initial image. Skeleton motion and sprite attachments on static objects
 remain incomplete.
 
-For the player and their paperdoll, a submitted Titanium equipment move can
-show the item's base held model while the server's appearance is pending.
-The estimate uses the item definition and can differ from ornamented wear.
-Silence leaves it an estimate. Received wear, inventory corrections and a new
-zone admission take precedence.
-Other players see the server's appearance updates. EQEmu can relay a player's
-wear message to other clients. [EQEmu wear handler](https://github.com/EQEmu/EQEmu/blob/master/zone/client_packet.cpp#L15096-L15112)
+The player and their paperdoll show what is worn as soon as it changes: on
+Titanium servers the network session works it out from the items, and a wear
+change the server sends takes precedence. Other players see the server's
+appearance updates and what the wearer's client tells of, which EQEmu relays
+([EQEmu wear handler](https://github.com/EQEmu/EQEmu/blob/master/zone/client_packet.cpp#L15096-L15112)).
+Like the original client, this one tells of weapons and helms always, and of
+other armor only when your character draws with a Luclin model. With a classic
+model, others on EQEmu keep seeing armor you took off until they meet you
+again; Project 1999's server tells them itself.
 
 Missing models use visible fallbacks; an implemented loader is not a claim of
 complete coverage for every race, armor set, animation or custom UI atlas.
@@ -87,13 +92,15 @@ cargo run -p eq-client --release --locked -- --eq-dir "/path/to/EverQuest" --off
 
 | Option | Preview |
 | --- | --- |
+| `--demo-player` | Only a synthetic player, so the compass, name and player windows show |
+| `--demo-sky SKY,TIME_TYPE,RED,GREEN,BLUE,NEAR,FAR` | Light the `--demo-player` zone by the sky and fog its server would send |
 | `--demo-entities` | Synthetic moving player/creature examples |
 | `--demo-inventory` | Synthetic equipment, bags and cursor interactions |
 | `--demo-bank` | Personal storage; requires `--demo-inventory` |
 | `--demo-spellbook` | Synthetic spellbook with installed names/icons |
 | `--demo-character-select` | Character selection without a connection |
 | `--demo-character-creation [FACE]` | Open the Appearance page of an editable classic human male draft offline. Use Back to edit Identity. Faces are numbered 0 through 7 and default to 0. |
-| `--demo-trade` | Loot, merchant and trade windows |
+| `--demo-trade [KIND]` | Item windows: `loot`, `merchant` or `trade`; with no kind, all three at once |
 | `--demo-weather [KIND]` | Synthetic weather: `light-rain`, `heavy-rain` or `snow` held steady; with no kind, all three then clearing |
 | `--terrain-only` | Hide placed objects to inspect terrain/materials |
 | `--character-model HUM` | Choose the offline character model code |

@@ -1,0 +1,2 @@
+fixes:
+  - "Carrying a light in the newer Lavastorm now uses much less CPU time."

@@ -1,5 +1,6 @@
 //! The editable message on the local player's inspection.
 use super::{OnlineState, Outbox, Shown, WindowId};
+use crate::controls_base::Interaction;
 use crate::keys::Holder;
 use crate::profile_files::{CharacterProfile, Profile, Store, exact_name};
 use bevy::{input_focus::InputFocus, prelude::*, text::EditableText};
@@ -12,7 +13,7 @@ const LIMIT: usize = 255;
 #[require(crate::inventory::cursor::TextCursor)]
 pub(crate) struct Field(pub u64);
 
-pub(super) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &str) {
+pub(crate) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &str) {
     parent.spawn((
         Field(admission),
         crate::skinned::SkinId {
@@ -21,6 +22,7 @@ pub(super) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &s
         },
         Interaction::default(),
         crate::windows::KeepsPress,
+        bevy::ui_widgets::TextInput,
         EditableText {
             max_characters: Some(LIMIT),
             allow_newlines: true,
@@ -80,7 +82,8 @@ impl Notes {
             .store
             .profile
             .as_ref()
-            .and_then(|p| self.store.read(&exact_name("inspect", p)))
+            .map(|profile| exact_name("inspect", profile))
+            .and_then(|name| self.store.load(&name).ok().flatten())
             .or_else(fallback)
             .or_else(|| titanium.then(String::new))
             .map(|text| bounded(&text).to_owned());

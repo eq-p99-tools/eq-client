@@ -27,13 +27,15 @@ const NAMED: [(&str, &str); 5] = [
 ];
 
 /// The crate's modules any toolkit file may use: the windows' registry, the
-/// skin's art and text, input, the outbox, the session's state and the
-/// generation rules table.
-const SHARED: [&str; 16] = [
+/// skin's art, text and list cells, input, the outbox, the session's state and
+/// the generation rules table.
+const SHARED: [&str; 18] = [
     "button_trace",
     "clicks",
+    "controls_base",
     "generations",
     "keys",
+    "list_cells",
     "local_settings",
     "motion",
     "online",

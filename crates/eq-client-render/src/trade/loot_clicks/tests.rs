@@ -1,9 +1,11 @@
-use super::super::{Action, LootWindow, TradeState, input, no_drop};
+use super::super::{Action, TradeState, input, no_drop, taking_loot};
+use crate::controls_base::{Button, Interaction};
 use bevy::prelude::*;
+use eq_client_core::world::{Asked, Request, Stage, Waiting};
 use eq_client_core::{
     ClientCommand, Coins, WorldEvent,
     inventory::{InventorySlot, InventoryUpdate},
-    loot::{LootRequest, LootResponse, LootUpdate},
+    loot::{LootResponse, LootUpdate},
 };
 use eq_client_core::{loot::LootCommand, stamp::Stamp, stamp::Stamped};
 use std::sync::mpsc::{self, Receiver};
@@ -80,15 +82,7 @@ fn fixture(skin: bool, no_drop_item: bool) -> (App, Receiver<ClientCommand>, [En
     let mut app = crate::testing::app();
     app.insert_resource(online)
         .insert_resource(crate::outbox::Outbox::new(Some(tx)))
-        .insert_resource(TradeState {
-            loot: Some(LootWindow {
-                name: "Corpse".into(),
-                opening: None,
-                pending: None,
-                loot_all: false,
-            }),
-            ..default()
-        })
+        .insert_resource(TradeState { ..default() })
         .add_systems(
             Update,
             (crate::online::carry_as, input, no_drop::confirm).chain(),
@@ -115,6 +109,11 @@ fn fixture(skin: bool, no_drop_item: bool) -> (App, Receiver<ClientCommand>, [En
             .unwrap()
     });
     (app, rx, cells)
+}
+
+/// Whether an item on the corpse is on its way.
+fn taking(app: &App) -> bool {
+    taking_loot(app.world().resource::<crate::online::OnlineState>().world())
 }
 
 fn right_press(app: &mut App, cell: Entity) {
@@ -176,23 +175,24 @@ fn request_at(app: &App, rx: &Receiver<ClientCommand>, expected_place: u16, auto
     assert_eq!(&body[12..], &u32::from(auto).to_le_bytes());
     assert_eq!(
         app.world()
-            .resource::<TradeState>()
-            .loot
-            .as_ref()
-            .unwrap()
-            .pending,
-        Some(super::super::PendingLoot::new(
-            crate::outbox::Stamp {
-                session_id,
-                created
-            },
-            LootRequest::Item {
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .requests()
+            .get(Asked::Loot)
+            .copied(),
+        Some(Waiting {
+            request: Request::TakeLoot {
                 corpse_id,
                 own_id,
                 place,
                 auto
             },
-        ))
+            stamp: crate::outbox::Stamp {
+                session_id,
+                created
+            },
+            stage: Stage::Queued,
+        })
     );
     assert!(rx.try_recv().is_err(), "one gesture queues one request");
     let world = app.world().resource::<crate::online::OnlineState>().world();
@@ -465,15 +465,7 @@ fn both_destinations_require_an_empty_cursor_even_after_confirmation() {
                         .count(),
                     1
                 );
-                assert!(
-                    app.world()
-                        .resource::<TradeState>()
-                        .loot
-                        .as_ref()
-                        .unwrap()
-                        .pending
-                        .is_none()
-                );
+                assert!(!taking(&app));
             }
         }
     }
@@ -588,15 +580,7 @@ fn loot_casting_both_take_buttons_share_the_manual_initiation_gate() {
                             .question()
                             .is_none()
                     );
-                    assert!(
-                        app.world()
-                            .resource::<TradeState>()
-                            .loot
-                            .as_ref()
-                            .unwrap()
-                            .pending
-                            .is_none()
-                    );
+                    assert!(!taking(&app));
                     crate::online::testing::casting_options(
                         &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
                         true,
@@ -655,15 +639,7 @@ fn loot_casting_confirmation_keeps_both_destinations_when_a_cast_starts_after_th
                 if yes {
                     request(&app, &rx, right);
                 } else {
-                    assert!(
-                        app.world()
-                            .resource::<TradeState>()
-                            .loot
-                            .as_ref()
-                            .unwrap()
-                            .pending
-                            .is_none()
-                    );
+                    assert!(!taking(&app));
                 }
                 app.update();
                 assert!(
@@ -699,12 +675,7 @@ fn loot_casting_take_all_waits_with_work_intact_even_with_manual_opt_in() {
         }
         loot_casting_begin(&mut app, enabled, false, song);
         if automatic {
-            app.world_mut()
-                .resource_mut::<TradeState>()
-                .loot
-                .as_mut()
-                .unwrap()
-                .loot_all = true;
+            app.world_mut().resource_mut::<TradeState>().loot_all = true;
             app.update();
         } else {
             let all = app
@@ -714,23 +685,8 @@ fn loot_casting_take_all_waits_with_work_intact_even_with_manual_opt_in() {
             crate::clicks::testing::click(&mut app, all);
         }
         assert!(rx.try_recv().is_err());
-        assert!(
-            app.world()
-                .resource::<TradeState>()
-                .loot
-                .as_ref()
-                .unwrap()
-                .loot_all
-        );
-        assert!(
-            app.world()
-                .resource::<TradeState>()
-                .loot
-                .as_ref()
-                .unwrap()
-                .pending
-                .is_none()
-        );
+        assert!(app.world().resource::<TradeState>().loot_all);
+        assert!(!taking(&app));
         testing::spell(
             &mut app.world_mut().resource_mut::<OnlineState>(),
             eq_client_core::SpellUpdate::Interrupted {
@@ -742,6 +698,93 @@ fn loot_casting_take_all_waits_with_work_intact_even_with_manual_opt_in() {
         app.update();
         request(&app, &rx, true);
     }
+}
+
+#[test]
+fn loot_all_says_once_that_an_item_on_the_cursor_holds_it() {
+    use crate::online::{OnlineState, testing};
+    let (mut app, rx, _) = fixture(false, false);
+    let hold = |app: &mut App, held: bool| {
+        let mut item = crate::preview::items().remove(0);
+        item.slot = InventorySlot::CURSOR;
+        testing::inventory(
+            &mut app.world_mut().resource_mut::<OnlineState>(),
+            InventoryUpdate::Snapshot(if held { vec![item] } else { Vec::new() }),
+        );
+    };
+    let said = |app: &App| {
+        app.world()
+            .resource::<crate::chat::ChatState>()
+            .history
+            .lines(eq_client_core::chat::ChatTab::System)
+            .iter()
+            .filter(|(_, line)| line.message.text == super::super::CURSOR_FULL)
+            .count()
+    };
+    let all = app
+        .world_mut()
+        .spawn((Button, Action::TakeAll, Interaction::None))
+        .id();
+    hold(&mut app, true);
+    crate::clicks::testing::click(&mut app, all);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(rx.try_recv().is_err());
+    assert_eq!(said(&app), 1);
+    // The player asks again and is told again.
+    crate::clicks::testing::click(&mut app, all);
+    assert_eq!(said(&app), 2);
+    // It goes on by itself once the cursor is empty, and says nothing more.
+    hold(&mut app, false);
+    app.update();
+    request(&app, &rx, true);
+    assert_eq!(said(&app), 2);
+}
+
+/// The server grants an item before it sends it. With full packs it lands on
+/// the cursor, and asking for the next one meanwhile ends the looting.
+#[test]
+fn loot_all_waits_for_each_item_to_arrive_before_the_next() {
+    use crate::online::{OnlineState, testing};
+    let (mut app, rx, _) = fixture(false, false);
+    let hear = |app: &mut App, event| {
+        testing::news(&mut app.world_mut().resource_mut::<OnlineState>(), [event]);
+        app.update();
+    };
+    let all = app
+        .world_mut()
+        .spawn((Button, Action::TakeAll, Interaction::None))
+        .id();
+    crate::clicks::testing::click(&mut app, all);
+    request(&app, &rx, true);
+    let mut item = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .loot()
+        .unwrap()
+        .items[&0]
+        .clone();
+    hear(
+        &mut app,
+        WorldEvent::Loot(LootUpdate::Taken {
+            place: 0,
+            accepted: true,
+        }),
+    );
+    assert!(rx.try_recv().is_err(), "the item is still on its way");
+    item.slot = InventorySlot::CURSOR;
+    hear(
+        &mut app,
+        WorldEvent::Inventory(InventoryUpdate::Set(vec![item])),
+    );
+    assert!(rx.try_recv().is_err(), "the cursor holds it");
+    hear(
+        &mut app,
+        WorldEvent::Inventory(InventoryUpdate::Remove(InventorySlot::CURSOR)),
+    );
+    request_at(&app, &rx, 1, true);
 }
 
 #[test]
@@ -836,15 +879,7 @@ fn loot_casting_left_hold_and_release_never_replay_a_refused_press() {
                     .question()
                     .is_none()
             );
-            assert!(
-                app.world()
-                    .resource::<TradeState>()
-                    .loot
-                    .as_ref()
-                    .unwrap()
-                    .pending
-                    .is_none()
-            );
+            assert!(!taking(&app));
         }
     }
 }

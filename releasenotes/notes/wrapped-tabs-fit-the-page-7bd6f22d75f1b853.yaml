@@ -1,0 +1,2 @@
+fixes:
+  - "In **Alternate Advancement**, column headings stay visible as you scroll and there’s only one scrollbar. Lists also resize to fit when tabs wrap onto a second row."

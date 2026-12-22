@@ -1,0 +1,3 @@
+fixes:
+  - "Trying to use an item effect while casting a spell no longer adds a chat message. The refusal still appears in `eq-client.log`."
+  - "Chat messages explaining why you can’t use **Lay on Hands** or **Harm Touch** now use the original client’s colors."

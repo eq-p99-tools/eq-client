@@ -1,11 +1,17 @@
 //! Classic WLD boundary regions, independent of server destinations, and
 //! the regions the zone fills with water or lava.
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
 use glam::Vec3;
 use libeq::wld::parser::{FragmentRef, Region, WldDoc, WorldTree, Zone};
 
 use crate::LoadError;
+
+mod volumes;
+pub(crate) use volumes::BoundaryVolume;
 
 #[derive(Clone, Debug)]
 struct Node {
@@ -48,6 +54,18 @@ fn clip_boundary(polygon: &[Vec3], node: &Node, front: bool, inclusive: bool) ->
         before = after;
     }
     clipped
+}
+
+/// Whether a clipped piece kept no area: an edge shared with an inclusive
+/// face, which the space on the other side of that face already has.
+fn flat(polygon: &[Vec3]) -> bool {
+    let Some((&first, rest)) = polygon.split_first() else {
+        return true;
+    };
+    rest.windows(2)
+        .map(|edge| (edge[0] - first).cross(edge[1] - first))
+        .sum::<Vec3>()
+        == Vec3::ZERO
 }
 
 /// The side a polygon lies on without touching the plane: true in front.
@@ -182,79 +200,7 @@ pub struct ZoneRegions {
     liquids: BTreeMap<usize, Liquid>,
     media: BTreeMap<usize, Medium>,
     kinds: BTreeMap<usize, RegionKind>,
-}
-
-/// Six inward planes of an explicit volume, tested in descriptor order, and
-/// what its tag gives the space inside. A volume whose tag gives neither a
-/// liquid nor a route is dry, and still hides the volumes listed after it.
-pub(crate) struct BoundaryVolume {
-    pub(crate) planes: [[f32; 4]; 6],
-    pub(crate) kind: RegionKind,
-    pub(crate) route: Option<ZoneLine>,
-}
-
-impl ZoneRegions {
-    pub(crate) fn from_boundary_volumes(volumes: Vec<BoundaryVolume>) -> Result<Self, LoadError> {
-        if volumes.is_empty() {
-            return Ok(Self::default());
-        }
-        let capacity = volumes
-            .len()
-            .checked_mul(7)
-            .and_then(|count| count.checked_add(1))
-            .ok_or_else(|| invalid("explicit region count overflow"))?;
-        let mut result = Self {
-            nodes: Vec::with_capacity(capacity),
-            boundaries_inclusive: true,
-            ..Self::default()
-        };
-        let count = volumes.len();
-        let leaf = |region| Node {
-            normal: [0.; 3],
-            distance: 0.,
-            region: Some(region),
-            front: None,
-            back: None,
-        };
-        for (region, volume) in volumes.into_iter().enumerate() {
-            let base = result.nodes.len();
-            for (index, plane) in volume.planes.into_iter().enumerate() {
-                if !plane.iter().all(|value| value.is_finite())
-                    || plane[..3].iter().all(|value| *value == 0.0)
-                {
-                    return Err(invalid("unusable explicit region plane"));
-                }
-                result.nodes.push(Node {
-                    normal: [plane[0], plane[1], plane[2]],
-                    distance: plane[3],
-                    region: None,
-                    front: Some(base + index + 1),
-                    back: Some(base + 7),
-                });
-            }
-            result.nodes.push(leaf(region));
-            if let Some(route) = volume.route {
-                result.routes.insert(region, route);
-            }
-            if volume.kind != RegionKind::DRY {
-                result.kinds.insert(region, volume.kind);
-            }
-            // The server's own map of these volumes knows water and lava, as
-            // `liquid_tag` reads it for a classic zone.
-            match volume.kind {
-                RegionKind::WATER => result.liquids.insert(region, Liquid::Water),
-                RegionKind::LAVA => result.liquids.insert(region, Liquid::Lava),
-                _ => None,
-            };
-            let medium = volume.kind.medium();
-            if medium != Medium::Air {
-                result.media.insert(region, medium);
-            }
-        }
-        // An explicit-volume miss is dry; it does not assert a WLD BSP leaf.
-        result.nodes.push(leaf(count));
-        Ok(result)
-    }
+    dead_lines: Vec<String>,
 }
 
 impl ZoneRegions {
@@ -404,6 +350,7 @@ impl ZoneRegions {
             kinds: BTreeMap::from([(1, kind)]),
             routes: BTreeMap::new(),
             boundaries_inclusive: false,
+            dead_lines: Vec::new(),
         }
     }
 
@@ -486,6 +433,7 @@ impl ZoneRegions {
         let mut liquids = BTreeMap::new();
         let mut media = BTreeMap::new();
         let mut kinds = BTreeMap::new();
+        let mut dead_lines = Vec::new();
         for zone in doc.fragment_iter::<Zone>() {
             let name = doc.get_string(zone.name_reference).unwrap_or_default();
             // As the water maps mark them, the last list naming a region
@@ -521,6 +469,9 @@ impl ZoneRegions {
                 &zone.user_data
             };
             let Some(route) = zone_line_tag(tag) else {
+                if marks_zone_line(tag) {
+                    dead_lines.push(tag.to_owned());
+                }
                 continue;
             };
             for region in &zone.regions {
@@ -541,7 +492,20 @@ impl ZoneRegions {
             media,
             kinds,
             boundaries_inclusive: false,
+            dead_lines,
         })
+    }
+
+    /// The tags that mark a zone line but name no zone, so that crossing
+    /// there does nothing.
+    #[must_use]
+    pub fn dead_zone_lines(&self) -> &[String] {
+        &self.dead_lines
+    }
+
+    /// The zone's boundaries, one for each region that has one.
+    pub fn zone_lines(&self) -> impl Iterator<Item = ZoneLine> + '_ {
+        self.routes.values().copied()
     }
 
     /// Finds a boundary at a position in the renderer's frame.
@@ -549,6 +513,15 @@ impl ZoneRegions {
     /// A point on a classic split plane, a broken tree, or a cycle yields no route. Explicit EQG volume faces are inclusive.
     pub fn zone_line_at(&self, position: [f32; 3]) -> Option<ZoneLine> {
         self.routes.get(&self.region_at(position)?).copied()
+    }
+
+    /// The numbers its zone lines look up in the server's table.
+    pub(crate) fn zone_line_numbers(&self) -> BTreeSet<u32> {
+        let number = |line: &ZoneLine| match line {
+            ZoneLine::Reference(number) => Some(*number),
+            ZoneLine::Absolute { .. } => None,
+        };
+        self.routes.values().filter_map(number).collect()
     }
 
     /// Floor points inside matching source boundary regions. Embedded arrival
@@ -593,7 +566,7 @@ impl ZoneRegions {
                     continue;
                 };
                 if let Some(region) = node.region {
-                    if self.routes.get(&region).copied().is_some_and(&keep) {
+                    if !flat(&polygon) && self.routes.get(&region).copied().is_some_and(&keep) {
                         #[allow(clippy::cast_precision_loss)]
                         // A clipped triangle has few vertices.
                         let centre = polygon.iter().copied().sum::<Vec3>() / polygon.len() as f32;
@@ -1210,40 +1183,55 @@ pub(crate) fn titanium_kind(name: &str, user_data: &str) -> RegionKind {
     }
 }
 
-/// The 255 destination marker means the next six digits name a server route.
-pub(crate) fn zone_line_tag(tag: &str) -> Option<ZoneLine> {
-    let tag = tag.to_ascii_uppercase();
-    if !["DRNTP", "WTNTP", "LANTP"]
+/// Whether a tag marks a zone line: `TP` after three letters that say what
+/// fills the region, in capitals, as eqgame.exe 0x435db5 tests it. The tags
+/// that start with an `A` are the EQG's, which have a form of their own.
+fn marks_zone_line(tag: &str) -> bool {
+    !tag.starts_with('A') && tag.as_bytes().get(3..5) == Some(b"TP")
+}
+
+/// The number a field of a tag starts with, as C's `atol` and `atof` read it:
+/// up to the first letter that is not part of one, or zero without any.
+fn leading_number<T: std::str::FromStr + Default>(tag: &str, field: Range<usize>) -> T {
+    // The whole field has to be there, and only ASCII is ever part of a number.
+    let field = tag
+        .as_bytes()
+        .get(field)
+        .unwrap_or_default()
+        .trim_ascii_start();
+    let end = field
         .iter()
-        .any(|prefix| tag.starts_with(prefix))
-    {
+        .position(|letter| !matches!(letter, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E'))
+        .unwrap_or(field.len());
+    (1..=end)
+        .rev()
+        .find_map(|end| str::from_utf8(&field[..end]).ok()?.parse().ok())
+        .unwrap_or_default()
+}
+
+/// The zone line a tag gives, read as eqgame.exe 0x489cc2 reads it: fields of
+/// fixed widths, so that a fraction leaves out leading zeros and one field
+/// runs into the next (`DRNTP00061-01234-145.6-00078999_ZONE`). Zone 255 means
+/// the number in the first field is one of the server's list. Any other zone
+/// has its arrival in the tag, 999999 for a coordinate to keep. None for a tag
+/// that names no zone: the original asks its server for zone 0 there, leaving
+/// it to find the way, and this client can't ask that yet.
+pub(crate) fn zone_line_tag(tag: &str) -> Option<ZoneLine> {
+    if !marks_zone_line(tag) {
         return None;
     }
-    let zone_id: u16 = tag.get(5..10)?.parse().ok()?;
+    let zone_id = u16::try_from(leading_number::<i64>(tag, 5..10)).ok()?;
+    let coordinate = |field| leading_number::<f32>(tag, field);
     if zone_id == 255 {
-        let number = tag.get(10..16)?;
-        return number
-            .bytes()
-            .all(|value| value.is_ascii_digit())
-            .then(|| number.parse().ok().map(ZoneLine::Reference))
-            .flatten();
+        return u32::try_from(leading_number::<i64>(tag, 10..16))
+            .ok()
+            .map(ZoneLine::Reference);
     }
-    if zone_id == 0 {
-        return None;
-    }
-    let decimal = |start, end| -> Option<f32> {
-        let value = tag.get(start..end)?;
-        let digits = value.strip_prefix('-').unwrap_or(value);
-        if !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        value.parse().ok()
-    };
-    let wld = Vec3::new(decimal(10, 16)?, decimal(16, 22)?, decimal(22, 28)?);
-    Some(ZoneLine::Absolute {
+    let wld = Vec3::new(coordinate(10..16), coordinate(16..22), coordinate(22..28));
+    (zone_id != 0 && wld.is_finite()).then(|| ZoneLine::Absolute {
         zone_id,
         position: eq_client_axes::wld_to_world(wld).to_array(),
-        heading: decimal(28, 31)?,
+        heading: coordinate(28..31),
     })
 }
 

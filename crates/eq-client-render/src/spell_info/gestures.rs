@@ -1,4 +1,5 @@
 use super::display;
+use crate::controls_base::Interaction;
 use crate::{
     buffs, hud,
     inventory::right_button::{Action, Press},
@@ -75,7 +76,7 @@ pub(crate) fn input(
     if mouse.just_pressed(MouseButton::Left) || (!left && !left_up) {
         gesture.left = false;
     }
-    if !gesture.handles_book || !world.connected() || !keys.focused() {
+    if !gesture.handles_book || !world.connected() || !keys.has_keyboard() {
         *pointer = Pointer::default();
         gesture.left = false;
         if items.spell.as_ref().is_some_and(|s| s.transient) {

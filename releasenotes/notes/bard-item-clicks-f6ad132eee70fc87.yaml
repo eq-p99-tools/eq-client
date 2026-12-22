@@ -1,0 +1,2 @@
+fixes:
+  - "By default, clicking an item with a spell effect while singing asks you to stop the song first, even between pulses. You can still eat, drink, apply poison, read books, open bags and move items."

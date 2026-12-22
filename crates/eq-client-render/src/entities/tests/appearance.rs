@@ -84,6 +84,25 @@ fn illusion() -> AppearanceChange {
     })
 }
 
+fn header(flag: u32) -> eq_client_core::zones::ZoneDescription {
+    eq_client_core::zones::ZoneDescription {
+        long_name: "Synthetic body fixture".into(),
+        zone_type: 0,
+        gravity: 0.4,
+        safe_point: [0.0; 3],
+        max_z: 100.0,
+        underworld: -1000.0,
+        min_clip: 10.0,
+        max_clip: 1000.0,
+        experience_multiplier: 1.0,
+        weather: [eq_client_core::zones::WeatherOdds::default(); 4],
+        music: None,
+        sky_lock: None,
+        graveyard_minutes: None,
+        classic_model_scale_flag: Some(flag),
+    }
+}
+
 #[test]
 fn already_drawn_remote_changes_form_and_size_without_replacing_the_game_spawn() {
     let (mut ecs, _) = scene();
@@ -130,6 +149,43 @@ fn already_drawn_player_changes_model_without_replacing_or_scaling_the_movement_
     let world = ecs.resource::<OnlineState>().world();
     assert_eq!(world.player().unwrap().race, 1);
     assert_eq!(world.player_form(), Some((2, 0, 3.0)));
+}
+
+/// The player is drawn at admission, before the zone's header names its
+/// scale, so every header must scale them again.
+#[test]
+fn every_zone_header_scales_the_player_even_where_it_repeats_the_last_ones() {
+    let (mut ecs, root) = scene();
+    let scale = |ecs: &World| {
+        let model = ecs.get::<character::AnimatedCharacter>(root).unwrap().model;
+        ecs.get::<Transform>(model).unwrap().scale.x
+    };
+    let unscaled = scale(&ecs);
+    for session in [12, 13, 14] {
+        let mut player = testing::player(7);
+        (player.race, player.gender, player.size) = (1, 0, 6.0);
+        testing::enter(
+            &mut ecs.resource_mut::<OnlineState>(),
+            session,
+            player,
+            None,
+        );
+        ecs.run_system_once(
+            |mut commands: Commands, mut nearby: ResMut<NearbyEntities>| {
+                nearby.forget(&mut commands);
+            },
+        )
+        .unwrap();
+        // The zone's scene draws the player anew, at no zone's scale.
+        let model = ecs.get::<character::AnimatedCharacter>(root).unwrap().model;
+        ecs.get_mut::<Transform>(model).unwrap().scale = Vec3::splat(unscaled);
+        testing::news(
+            &mut ecs.resource_mut::<OnlineState>(),
+            [WorldEvent::ZoneDescription(header(1))],
+        );
+        frame(&mut ecs);
+        assert!(scale(&ecs) < unscaled, "zone {session}");
+    }
 }
 
 #[test]

@@ -1,14 +1,23 @@
 //! Recalculate authoritative movement prerequisites; absence is never a zero load.
 //!
-//! The received instrument modifier is applied after level and cap evaluation.
-//! Titanium's action handler (`eqgame.exe` 0x414913) stores the modifier on
-//! the buff, and its effect cache (0x4102a6) scales the signed magnitude in
-//! tenths for supported modifiers through 45, including snares. See
-//! [`eq_client_core::buffs::scale_instrument_effect`] for the host projection.
-use crate::{online::OnlineState, outbox::Outbox};
+//! How one effect's amount is worked out is [`Carried`]'s, as for every other
+//! total. It applies the received instrument modifier after level and cap
+//! evaluation: Titanium's action handler (`eqgame.exe` 0x414913) stores the
+//! modifier on the buff, and its effect cache (0x4102a6) scales the signed
+//! magnitude in tenths for supported modifiers through 45, including snares. See
+//! [`eq_client_core::buffs::Carried`] for the host projection.
+use crate::{
+    online::OnlineState,
+    outbox::Outbox,
+    resources::attributes::{self, Attribute},
+};
 use bevy::prelude::*;
 use eq_client_assets::spells::Effect;
-use eq_client_core::{ClientCommand, GameDialect, world::ClientWorld};
+use eq_client_core::{
+    ClientCommand, GameDialect,
+    buffs::{Carried, total_with},
+    world::ClientWorld,
+};
 use eq_client_core::{
     EqMacFatigueInputs, SpeedInputState, SpeedInputUnavailable as Missing, SpeedInputs,
 };
@@ -16,6 +25,8 @@ use eq_client_core::{movement::MotionCommand, qol::Fix, stamp::Stamp};
 
 /// The spell effect that roots its target.
 const ROOT: u32 = 99;
+/// Movement speed, a gain or a snare.
+const MOVEMENT: u32 = 3;
 
 /// Whether the movement inputs leave a root out: the player's Ignore Roots
 /// setting ([`Fix::IgnoreRoots`]), where the session offers gameplay
@@ -61,11 +72,7 @@ impl Modifiers {
     /// the cache 0x41002f builds, writer 0x410fdb; `EQMac` 0x4c6b6d, writer
     /// 0x4caaba; program reads 11-03). STR sums and an actual root dominates.
     fn add(&mut self, other: Self) {
-        self.rate = if self.rate < 0 || other.rate < 0 {
-            self.rate.min(other.rate)
-        } else {
-            self.rate.max(other.rate)
-        };
+        self.rate = total_with(MOVEMENT, self.rate, other.rate);
         self.gain = self.gain.max(other.gain);
         self.strength += other.strength;
         self.stamina += other.stamina;
@@ -77,26 +84,50 @@ impl Modifiers {
 /// an effect the client cannot evaluate never hides a root or a snare after
 /// it. A term it cannot evaluate adds nothing here and marks the projection
 /// inexact, as does an effect id it does not know; the caller decides what an
-/// inexact projection proves. Reuse the asset layer's level/cap evaluation
-/// instead of treating a scaling base as its value.
-fn project(effects: &[Effect], level: u16, instrument: u32, dialect: GameDialect) -> Projection {
+/// inexact projection proves. Strength and stamina add up, so they count by
+/// `summed`, and a gain that may replace a buff already counted is left out the
+/// same way, while a loss counts, since it can only slow; speed takes the
+/// strongest gain and snare, which a landing cannot raise wrongly. A root holds
+/// whatever its record's type: the program adds roots up and holds the player
+/// while the sum is below -999, so one a type 4 record turned round would not
+/// hold (0x410551, 0x410fdb; inferred). No drain roots, and the stricter
+/// reading stands.
+fn project(
+    effects: &[Effect],
+    carried: &Carried,
+    summed: &Carried,
+    dialect: GameDialect,
+) -> Projection {
     let mut modifiers = Modifiers::default();
     let mut exact = true;
     for effect in effects {
         match effect.id {
             ROOT => modifiers.rooted = true,
-            3 | 4 | 7 | 159 => {
-                let Some(value) = evaluate(effect, level, instrument, dialect) else {
+            MOVEMENT | 4 | 7 | 159 => {
+                let source = if effect.id == MOVEMENT {
+                    carried
+                } else {
+                    summed
+                };
+                let Some(value) = source.amount(dialect, effect.id, effect.formula, |level| {
+                    effect.base_magnitude(level)
+                }) else {
                     exact = false;
                     continue;
                 };
-                if effect.id == 3 {
+                if effect.id == MOVEMENT {
                     modifiers.add(Modifiers {
                         rate: value,
                         gain: value.max(0),
                         ..Modifiers::default()
                     });
                 } else {
+                    if value != 0 && !source.settled() {
+                        exact = false;
+                        if value > 0 {
+                            continue;
+                        }
+                    }
                     if effect.id != 7 {
                         modifiers.strength += value;
                     }
@@ -121,94 +152,80 @@ struct Projection {
     exact: bool,
 }
 
-/// The exact value of a movement or stat term, where the client can work it
-/// out.
-fn evaluate(effect: &Effect, level: u16, instrument: u32, dialect: GameDialect) -> Option<i64> {
-    if level == 0 || matches!(effect.formula, 60 | 70) {
-        return None;
-    }
-    let value = effect.base_magnitude(level)?;
-    eq_client_core::buffs::scale_instrument_effect(dialect, value, instrument)
+/// The food and drink whose stats count: the first of each in general-slot
+/// order, including each bag's contents.
+pub(super) fn meals(
+    inventory: &eq_client_core::inventory::Inventory,
+) -> impl Iterator<Item = &eq_client_core::inventory::InventoryItem> {
+    let mut found = [false; 2];
+    (22..=29)
+        .flat_map(|root| {
+            let slot = eq_client_core::inventory::InventorySlot(root);
+            std::iter::once(slot).chain((0..10).filter_map(move |index| slot.child(index)))
+        })
+        .filter_map(|slot| inventory.items().get(&slot))
+        .filter(move |item| {
+            matches!(item.rules.item_type, 14 | 15)
+                && !std::mem::replace(&mut found[usize::from(item.rules.item_type - 14)], true)
+        })
 }
 
-/// First food and drink in general-slot order, including each bag's contents.
-/// Pending changes to stat food cannot be mistaken for confirmed removal. The
-/// flag is false where a food's worn effect is unevaluated.
+/// Whether a food or drink with the stat is on the move, or may be: pending
+/// changes to stat food cannot be mistaken for confirmed removal.
+pub(super) fn stat_meal_moving(
+    inventory: &eq_client_core::inventory::Inventory,
+    stat: impl Fn(&eq_client_core::ItemBonuses) -> i32,
+) -> bool {
+    inventory.prediction_origins().any(|(_, item)| {
+        item.is_some_and(|item| {
+            matches!(item.rules.item_type, 14 | 15)
+                && item.details.bonuses.is_none_or(|item| stat(&item) != 0)
+        })
+    })
+}
+
+/// What the food and drink of [`meals`] add to one stat. The flag is false
+/// where a food's worn effect is unevaluated.
 fn food(
     inventory: &eq_client_core::inventory::Inventory,
     level: u16,
-) -> Result<(Modifiers, Option<i64>, bool), Missing> {
+    stat: impl Fn(&eq_client_core::ItemBonuses) -> i32,
+) -> Result<(i64, bool), Missing> {
     let mut exact = true;
-    let mut modifiers = Modifiers::default();
-    let mut meals = [false; 2];
-    let mut fire_resistance = Some(0);
-    for slot in (22..=29).flat_map(|root| {
-        let slot = eq_client_core::inventory::InventorySlot(root);
-        std::iter::once(slot).chain((0..10).filter_map(move |index| slot.child(index)))
-    }) {
-        let Some(item) = inventory.items().get(&slot) else {
-            continue;
-        };
-        if !matches!(item.rules.item_type, 14 | 15) {
-            continue;
-        }
-        let index = usize::from(item.rules.item_type - 14);
-        if meals[index] {
-            continue;
-        }
-        meals[index] = true;
-        let bonus = eq_client_core::resources::eqemu_equipment_by_level(&item.details, level)
+    let mut total = 0;
+    for item in meals(inventory) {
+        let meal = eq_client_core::resources::eqemu_equipment_by_level(&item.details, level)
             .ok_or(Missing::Inventory)?;
-        modifiers.strength += i64::from(bonus.bonuses.strength);
-        modifiers.stamina += i64::from(bonus.bonuses.stamina);
-        fire_resistance = fire_resistance
-            .zip(bonus.bonuses.fire_resistance)
-            .map(|(total, resistance)| total + i64::from(resistance));
-        if bonus.worn.is_some() {
-            exact = false;
-        }
+        total += i64::from(stat(&meal.bonuses));
+        exact &= meal.worn.is_none();
     }
-    if inventory.prediction_origins().any(|(_, item)| {
-        item.is_some_and(|item| {
-            matches!(item.rules.item_type, 14 | 15)
-                && item
-                    .details
-                    .bonuses
-                    .is_none_or(|b| b.strength != 0 || b.stamina != 0)
-        })
-    }) {
+    if stat_meal_moving(inventory, stat) {
         return Err(Missing::Prediction);
     }
-    if inventory.prediction_origins().any(|(_, item)| {
-        item.is_some_and(|item| {
-            matches!(item.rules.item_type, 14 | 15)
-                && item.details.bonuses.and_then(|bonus| bonus.fire_resistance) != Some(0)
-        })
-    }) {
-        fire_resistance = None;
-    }
-    Ok((modifiers, fire_resistance, exact))
+    Ok((total, exact))
 }
 
-/// Stamina and known fire resistance from the same stat food used for movement.
-pub(super) fn food_environment(
+/// One stat from the same food used for movement, where all of it is known.
+pub(super) fn known_food(
     inventory: &eq_client_core::inventory::Inventory,
     level: u16,
-) -> Option<(i64, Option<i64>)> {
-    food(inventory, level)
+    stat: impl Fn(&eq_client_core::ItemBonuses) -> i32,
+) -> Option<i64> {
+    food(inventory, level, stat)
         .ok()
-        .filter(|(_, _, exact)| *exact)
-        .map(|(modifiers, fire, _)| (modifiers.stamina, fire))
+        .filter(|(_, exact)| *exact)
+        .map(|(total, _)| total)
 }
 
 /// Effective inputs from complete inventory, purse and buff membership.
 /// Equipment uses the decoded eligibility/required/recommended-level rules.
 /// The base stat cap is 255 (higher-level/AA increases are deliberately not
-/// granted). Every effect is scanned; one the client cannot evaluate (an
-/// unsupported worn or food worn effect, a missing spell record, an unread
-/// formula or instrument term, an unslotted STR/STA term) is left out and
-/// marks the result inexact, so it never hides a root or a snare. Only state
-/// with nothing provable fails.
+/// granted). Every effect the client can see is scanned; one it cannot
+/// evaluate (an unsupported worn or food worn effect, a missing spell record, an
+/// unread formula or instrument term, an unslotted STR/STA term) is left out and
+/// marks the result inexact, so it never hides a root or a snare. So does a worn
+/// item that can't be read or holds an augment, whose effects aren't known. Only
+/// state with nothing provable fails.
 fn calculate(
     world: &ClientWorld,
     effects: impl Fn(u32) -> Option<Vec<Effect>>,
@@ -232,7 +249,7 @@ fn calculate_with_weight(
             .expect("bounded weight");
     let base = player.base_attributes.ok_or(Missing::Attributes)?;
     let inventory = world.worker_inventory();
-    let equipped = eq_client_core::resources::eqemu_equipped_modifiers(
+    let equipped = eq_client_core::resources::eqemu_worn_equipment(
         inventory,
         player.class.ok_or(Missing::Attributes)?,
         player.race,
@@ -244,31 +261,37 @@ fn calculate_with_weight(
         }
         _ => Missing::Inventory,
     })?;
-    let (mut modifiers, _, fed) = food(inventory, u16::from(player.level))?;
-    exact &= fed;
-    for (_, item) in equipped {
+    let level = u16::from(player.level);
+    let (strength, fed) = food(inventory, level, |item| item.strength)?;
+    let (stamina, _) = food(inventory, level, |item| item.stamina)?;
+    let mut modifiers = Modifiers {
+        strength,
+        stamina,
+        ..Modifiers::default()
+    };
+    exact &= fed && equipped.complete;
+    for (_, item) in equipped.items {
         modifiers.strength += i64::from(item.bonuses.strength);
         modifiers.stamina += i64::from(item.bonuses.stamina);
         if let Some(worn) = item.worn {
-            let level = if worn.level == 0 {
-                Some(u16::from(player.level))
-            } else {
-                u16::try_from(worn.level).ok()
-            };
-            match (worn.effect_type == 2, level, effects(worn.spell_id)) {
-                (true, Some(level), Some(list)) => {
-                    let projected = project(&list, level, 10, dialect);
+            match Carried::worn(&worn, u16::from(player.level))
+                .and_then(|worn| Some((worn, effects(worn.spell())?)))
+            {
+                Some((worn, list)) => {
+                    let projected = project(&list, &worn, &worn, dialect);
                     exact &= projected.exact;
                     modifiers.add(projected.modifiers);
                 }
-                _ => exact = false,
+                None => exact = false,
             }
         }
     }
     let worn = Terms::of(modifiers);
-    let (buffed, proven) = buff_terms(world, &effects)?;
-    modifiers.add(buffed);
-    exact &= proven;
+    // Missing buff membership fails.
+    world.buffs().slots().ok_or(Missing::Effects)?;
+    let buffed = buff_terms(world, &effects);
+    modifiers.add(buffed.modifiers);
+    exact &= buffed.exact;
     let strength = i64::from(base.strength) + modifiers.strength;
     let eqmac_fatigue = if dialect.uses_fatigue_for_carry_capacity() {
         Some(EqMacFatigueInputs {
@@ -303,75 +326,40 @@ fn calculate_with_weight(
         capacity,
         eqmac_fatigue,
     };
-    // Every effect was scanned, so a root is never hidden by one the client
-    // cannot evaluate; anything else unevaluated leaves the inputs unproven.
+    // Every effect the client can see was scanned, so a root is never hidden by
+    // one it cannot evaluate; anything else unevaluated leaves the inputs unproven.
     Ok(Projected {
         inputs,
         exact: exact || modifiers.rooted,
         worn_gain: worn.gain,
-        buff_gain: Terms::of(buffed).gain,
+        buff_gain: Terms::of(buffed.modifiers).gain,
     })
 }
 
-/// What the player's buffs and unslotted effects add, and whether every
-/// term was evaluable. Missing buff membership fails.
-fn buff_terms(
-    world: &ClientWorld,
-    effects: &impl Fn(u32) -> Option<Vec<Effect>>,
-) -> Result<(Modifiers, bool), Missing> {
+/// What the player's buffs and landed effects add, as far as the client knows
+/// them, and whether every term was evaluable. A landing counts beside a slot
+/// that holds the same spell: a refresh may have changed its strength.
+fn buff_terms(world: &ClientWorld, effects: impl Fn(u32) -> Option<Vec<Effect>>) -> Projection {
     let dialect = world.generation();
     let buffs = world.buffs();
-    let mut modifiers = Modifiers::default();
-    let mut exact = true;
-    let mut seen = std::collections::BTreeSet::new();
-    for buff in buffs.slots().ok_or(Missing::Effects)?.values() {
-        let Some(list) = effects(buff.spell_id) else {
-            exact = false;
+    let mut total = Projection {
+        modifiers: Modifiers::default(),
+        exact: true,
+    };
+    let held = buffs.carried().into_iter().flatten();
+    let landed = buffs
+        .landings()
+        .map(|landing| (landing.received, landing.summed()));
+    for (carried, summed) in held.map(|buff| (buff, buff)).chain(landed) {
+        let Some(list) = effects(carried.spell()) else {
+            total.exact = false;
             continue;
         };
-        let mut projected = project(
-            &list,
-            u16::from(buff.caster_level),
-            u32::from(buff.bard_modifier),
-            dialect,
-        );
-        // A spell the server wrote into a second slot (Titanium action 3)
-        // is held twice; how the program totals STR and STA over the two
-        // is unread, so the second's is left out. Speed takes the strongest
-        // gain and snare, which a duplicate cannot change.
-        if !seen.insert(buff.spell_id)
-            && (projected.modifiers.strength != 0 || projected.modifiers.stamina != 0)
-        {
-            projected.modifiers.strength = 0;
-            projected.modifiers.stamina = 0;
-            projected.exact = false;
-        }
-        exact &= projected.exact;
-        modifiers.add(projected.modifiers);
+        let projected = project(&list, &carried, &summed, dialect);
+        total.exact &= projected.exact;
+        total.modifiers.add(projected.modifiers);
     }
-    for effect in buffs.effects().values() {
-        let Some(list) = effects(u32::from(effect.spell_id)) else {
-            exact = false;
-            continue;
-        };
-        let mut projected = project(
-            &list,
-            effect.caster_level,
-            effect.instrument_modifier,
-            dialect,
-        );
-        // An unslotted STR effect could replace an existing contributor, so
-        // its STR/STA is left out. Speed extremum/root selection is safe
-        // across the union; additive STR isn't.
-        if projected.modifiers.strength != 0 || projected.modifiers.stamina != 0 {
-            projected.modifiers.strength = 0;
-            projected.modifiers.stamina = 0;
-            projected.exact = false;
-        }
-        exact &= projected.exact;
-        modifiers.add(projected.modifiers);
-    }
-    Ok((modifiers, exact))
+    total
 }
 
 /// Inputs from every term the client can prove, and whether that was all of
@@ -422,31 +410,7 @@ impl Terms {
 /// either proves the rate is at most its own; neither may be masked by what
 /// the client cannot evaluate.
 fn known_terms(world: &ClientWorld, effects: impl Fn(u32) -> Option<Vec<Effect>>) -> Terms {
-    let dialect = world.generation();
-    let buffs = world.buffs();
-    let slotted = buffs.slots().into_iter().flat_map(|slots| {
-        slots.values().map(|buff| {
-            (
-                buff.spell_id,
-                u16::from(buff.caster_level),
-                u32::from(buff.bard_modifier),
-            )
-        })
-    });
-    let unslotted = buffs.effects().values().map(|effect| {
-        (
-            u32::from(effect.spell_id),
-            effect.caster_level,
-            effect.instrument_modifier,
-        )
-    });
-    let mut known = Modifiers::default();
-    for (spell, level, instrument) in slotted.chain(unslotted) {
-        if let Some(list) = effects(spell) {
-            known.add(project(&list, level, instrument, dialect).modifiers);
-        }
-    }
-    Terms::of(known)
+    Terms::of(buff_terms(world, effects).modifiers)
 }
 
 /// The root or the strongest snare among the effects the client can
@@ -610,7 +574,7 @@ fn readiness_reason(world: &ClientWorld, reason: Missing) -> &'static str {
         // An affecting equipment history with no live prediction left to
         // confirm ends only with a full inventory snapshot or a settlement.
         Missing::Prediction
-            if world.worker_inventory().equipment_stats_uncertain()
+            if world.worker_inventory().equipment_history_uncertain()
                 && !world.worker_inventory().predicted() =>
         {
             "Movement paused: equipment changes need a full inventory refresh."
@@ -649,12 +613,16 @@ pub(crate) fn display_load(
     spells: &crate::spellbook::SpellNames,
 ) -> Option<DisplayLoad> {
     let weight = world.display_weight().ok()?;
-    let projected = calculate_with_weight(world, mechanics(spells, false), weight.tenths);
-    let capacity = if crate::generations::dialect(world.generation()).shows_inexact_capacity {
-        projected
-            .ok()
-            .map(|value| effective_capacity(world, value.inputs))
+    let capacity = if crate::generations::dialect(world.generation()).attribute_text_read {
+        // Titanium's limit is the strength in force, whatever movement can
+        // prove: its own limit leaves some strength out and is never higher.
+        world.player().and_then(|player| {
+            player.base_attributes?;
+            let (strength, _) = attributes::value(world, spells, player, Attribute::Strength);
+            u32::try_from(strength).ok()
+        })
     } else {
+        let projected = calculate_with_weight(world, mechanics(spells, false), weight.tenths);
         let value = projected.ok().filter(|value| value.exact)?;
         Some(effective_capacity(world, value.inputs))
     };

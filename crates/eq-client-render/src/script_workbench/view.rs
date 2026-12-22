@@ -1,9 +1,9 @@
 //! Workbench chrome and views; no file access or script execution lives here.
 
+use crate::controls_base::{Button, Interaction};
 use bevy::{
     prelude::*,
     text::{EditableText, TextCursorStyle, TextEdit},
-    ui::widget::TextScroll,
 };
 
 use super::{Tab, Workbench, help, icons, syntax};
@@ -425,6 +425,7 @@ pub(super) fn spawn(
             Field::Path,
             Interaction::default(),
             windows::KeepsPress,
+            bevy::ui_widgets::TextInput,
             EditableText {
                 max_characters: Some(2048),
                 ..EditableText::new(&state.path)
@@ -669,9 +670,7 @@ fn phase_text(phase: Phase) -> &'static str {
     match phase {
         Phase::Idle => "Ready",
         Phase::Running => "Running",
-        Phase::WaitingForFocus => "Waiting for the client to regain focus",
-        Phase::WaitingForInput => "Waiting for native input to clear",
-        Phase::WaitingForPointer => "Move the real pointer outside the window to continue",
+        Phase::WaitingForInput => "Waiting for your keys, mouse or chat line",
         Phase::Pausing => "Pausing after the current action",
         Phase::Paused => "Paused between actions",
         Phase::Following => "Waiting for appended lines",
@@ -727,7 +726,7 @@ pub(super) fn refresh(
             With<FlowText>,
         )>,
     >,
-    mut fields: Query<(&Field, &mut EditableText, &mut BorderColor, &mut TextScroll)>,
+    mut fields: Query<(&Field, &mut EditableText, &mut BorderColor)>,
     focus: Res<bevy::input_focus::InputFocus>,
     field_ids: Query<(Entity, &Field)>,
     mut buttons: Query<(&Action, &Interaction, &mut BackgroundColor)>,
@@ -838,7 +837,7 @@ pub(super) fn refresh(
         }
     }
     let revision_changed = previous.document_revision != Some(state.revision);
-    for (field, mut editor, mut border, mut scroll) in &mut fields {
+    for (field, mut editor, mut border) in &mut fields {
         if revision_changed {
             // Preserve Bevy's resolved font, width and layout generation. A fresh
             // editor loses those while the unchanged style components are cached.
@@ -848,7 +847,7 @@ pub(super) fn refresh(
                 Field::Source => &state.document.text,
             });
             editor.queue_edit(TextEdit::TextStart(false));
-            scroll.0 = Vec2::ZERO;
+            editor.viewport.offset = Vec2::ZERO;
         }
         let focused = focus.get().is_some_and(|entity| {
             field_ids.get(entity).is_ok_and(|(_, other)| {
@@ -1118,36 +1117,27 @@ pub(super) fn source_line(
     commands.entity(parent).add_child(row);
 }
 
-/// Give the wheel to the editor or help pane without zooming the game camera.
-#[allow(
-    clippy::type_complexity,
-    reason = "the query shares scrolling across two Bevy panes"
-)]
+/// Give the wheel to the source or a text field, which move by their own
+/// rows and text, and show each help page from its top.
 pub(super) fn scroll(
     wheel: Res<Wheel>,
     mut state: ResMut<Workbench>,
     source: Query<Entity, With<SourceLines>>,
     mut page: Local<Option<usize>>,
-    mut panels: Query<
-        (Entity, &ComputedNode, &mut ScrollPosition, Has<HelpScroll>),
-        Or<(With<HelpScroll>, With<FlowPane>)>,
-    >,
+    mut help: Query<&mut ScrollPosition, With<HelpScroll>>,
     mut editors: Query<
         (
             Entity,
             &ComputedNode,
             &bevy::text::TextLayoutInfo,
-            &mut TextScroll,
+            &mut EditableText,
         ),
         With<Field>,
     >,
 ) {
-    for (entity, node, mut scroll, help) in &mut panels {
-        if help && *page != Some(state.help_page) {
+    for mut scroll in &mut help {
+        if *page != Some(state.help_page) {
             scroll.0.y = 0.0;
-        }
-        if wheel.surface == Some(entity) {
-            windows::scroll_by(&mut scroll, node, wheel.pixels);
         }
     }
     *page = Some(state.help_page);
@@ -1165,11 +1155,12 @@ pub(super) fn scroll(
             state.source_scroll = (state.source_scroll + rows).min(10_000);
         }
     }
-    for (entity, node, text, mut scroll) in &mut editors {
+    for (entity, node, text, mut editor) in &mut editors {
         if wheel.surface == Some(entity) {
             let maximum = (text.size.y - node.content_box().height()).max(0.0);
-            scroll.0.y =
-                (scroll.0.y - wheel.pixels / node.inverse_scale_factor()).clamp(0.0, maximum);
+            editor.viewport.offset.y = (editor.viewport.offset.y
+                - wheel.pixels / node.inverse_scale_factor())
+            .clamp(0.0, maximum);
         }
     }
 }

@@ -46,7 +46,11 @@ fn tick(app: &mut App, base: Instant, frame: u64) {
 }
 
 fn mouse(app: &mut App, held: bool) {
-    app.insert_resource(MouseLook { held, left: held });
+    app.insert_resource(MouseLook {
+        held,
+        left: held,
+        ..default()
+    });
 }
 
 fn action(app: &mut App, input: Input, frame: usize) {
@@ -685,7 +689,6 @@ fn release_rollback_preserves_a_fresh_legal_step_submitted_in_the_same_frame() {
 fn release_catchup_requires_owned_ground_input_without_a_lift_or_jump() {
     let base = Instant::now() + Duration::from_secs(60);
     for interruption in [
-        "blur",
         "lift",
         "jump",
         "airborne",
@@ -707,14 +710,6 @@ fn release_catchup_requires_owned_ground_input_without_a_lift_or_jump() {
         )));
         key(&mut app, KeyCode::KeyW, false);
         match interruption {
-            "blur" => {
-                let world = app.world_mut();
-                world
-                    .query::<&mut Window>()
-                    .single_mut(world)
-                    .unwrap()
-                    .focused = false;
-            }
             "lift" => {
                 app.world_mut().resource_mut::<Controls>().carrier.riding = Some((1, base, 3.0));
             }

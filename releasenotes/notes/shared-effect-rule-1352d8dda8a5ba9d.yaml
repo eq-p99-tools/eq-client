@@ -1,0 +1,4 @@
+other:
+  - "Buff calculations and stun checks now use the same effect rules from `eq-network`."
+fixes:
+  - "A strength buff increases your carrying capacity as soon as it lands. You no longer have to change zones to get the benefit."

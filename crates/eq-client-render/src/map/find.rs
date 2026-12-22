@@ -1,4 +1,5 @@
 //! Local route guidance. It has no game command, movement or targeting sender.
+use crate::controls_base::Button;
 use crate::{
     Collision, Player, PlayerBody, ViewerSettings,
     background::Background,
@@ -172,7 +173,8 @@ fn begin(guide: &mut Guide, world: &ClientWorld, chat: &mut ChatState, request: 
     }
 }
 
-fn goal(
+/// Where a character stands: under its model, on the floor there.
+pub(super) fn goal(
     world: &ClientWorld,
     spawn: &Spawn,
     client: InstalledClient,
@@ -350,7 +352,7 @@ fn start(
     if !destination.is_finite() {
         return Err("Find needs a known destination.");
     }
-    let collision = floors.clone();
+    let collision = eq_client_movement::body_model::route_world(client, floors);
     let cancel = Arc::new(AtomicBool::new(false));
     guide.cancel = Some(Arc::clone(&cancel));
     guide.planned = Some(reported);
@@ -367,7 +369,9 @@ fn start(
                 goal_height: Some(MAX_GROUNDED_STEP),
                 height: body_height,
                 doors: Vec::new(),
-                drops: false,
+                pads: std::sync::Arc::default(),
+                lifts: std::sync::Arc::default(),
+                drops: 0.0,
                 scope: Scope::Whole,
             },
             &cancel,

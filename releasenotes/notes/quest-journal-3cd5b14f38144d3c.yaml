@@ -1,0 +1,7 @@
+features:
+  - |-
+    Press **Alt+Q** to open the **Quest Journal** in your current skin. Check quest steps, time left, rewards and completed quests.
+    - **Remove** asks before dropping a task. EQEmu servers accept these requests.
+    - Completed steps, successes and failures appear in chat and over the game view.
+    - Walking away from an NPC declines the offer, just like closing the window.
+    - Scripts can read `task_offer.count`, `task_offer1.id` and `journal1.title` and click rows with `click("task_offer", 1)`, `journal` and `journal_done`.

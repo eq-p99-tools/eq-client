@@ -4,6 +4,7 @@
 //! the chosen one, and Done or closing the window leaves. The session
 //! decides what may be practiced; this module keeps the window with the
 //! world's training.
+use crate::controls_base::{Button, Interaction};
 use crate::{
     Slot,
     online::OnlineState,
@@ -18,14 +19,6 @@ use eq_client_core::{
     training::{PracticePoints, TrainingRequest, TrainingSubject, practice_cost},
     world::ClientWorld,
 };
-
-/// Guildmasters' classes: the warrior's 20 to the berserker's 35.
-const GUILDMASTERS: std::ops::RangeInclusive<u8> = 20..=35;
-
-/// Whether a spawn of this class trains players: a guildmaster.
-pub(crate) fn is_guildmaster(class: Option<u8>) -> bool {
-    class.is_some_and(|class| GUILDMASTERS.contains(&class))
-}
 
 /// The skill chosen in the Training window's list, which Train practices.
 #[derive(Resource, Default)]

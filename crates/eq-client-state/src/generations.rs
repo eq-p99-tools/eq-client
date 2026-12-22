@@ -30,6 +30,10 @@ pub const fn installed(client: InstalledClient) -> &'static Installed {
     }
 }
 
+/// The one dialect whose session asks the host for its spells' sight and stun
+/// effects ([`eq_client_core::vision::SightCatalog`]).
+pub const SIGHT_CATALOG: GameDialect = GameDialect::Titanium;
+
 /// The wire generation an installed client speaks.
 pub const fn speaks(client: InstalledClient) -> GameDialect {
     match client {
@@ -84,8 +88,6 @@ pub struct Dialect {
     pub aa_purchases: bool,
     /// An arrival on a boat sweeps down by the read depth; elsewhere by the old fixed drop.
     pub boat_sweep_depth_read: bool,
-    /// The body walks as the program's sphere; elsewhere as the capsule.
-    pub body_sphere: bool,
     /// Spellbook taps and holds are handled as the program's gestures.
     pub book_gestures: bool,
     /// An open spellbook keeps the seat on the program's cadence.
@@ -143,8 +145,6 @@ pub struct Dialect {
     pub own_corpse_pull: bool,
     /// An item in the inventory can be linked in chat.
     pub owned_item_links: bool,
-    /// A sliding door's opening counts as a passage.
-    pub passage_slides: bool,
     /// `/consider` with no words takes the current target or says the program's line
     /// (0x466a73).
     pub plain_consider: bool,
@@ -158,8 +158,9 @@ pub struct Dialect {
     pub report_commands_read: bool,
     /// Ordinary players and corpses are drawn at the program's rise.
     pub rise_read: bool,
-    /// A route may open an ordinary sliding door.
-    pub routes_through_slides: bool,
+    /// A route may open any door the program slides, raises or sinks out of
+    /// the way.
+    pub routes_through_moved_doors: bool,
     /// An expired Sacrifice consent is said.
     pub says_sacrifice_expired: bool,
     /// This client's own unconfirmed song stop line is shown; the Titanium program says each
@@ -174,13 +175,12 @@ pub struct Dialect {
     pub selector_by_expansion: bool,
     /// `/shield` is the Titanium program's as read R49-22d found it.
     pub shield_read: bool,
-    /// The carrying capacity is shown even when the projection is not exact.
-    pub shows_inexact_capacity: bool,
     /// `/duel`, `/lfg`, `/motd` and `/charinfo` are the Titanium program's as read R49-6
     /// found them.
     pub social_commands_read: bool,
-    /// The stamina label is the program's text; elsewhere the base attribute.
-    pub stamina_text_read: bool,
+    /// The attribute labels are the program's text, and the weight limit is its
+    /// strength; elsewhere the base attribute and the movement's own limit.
+    pub attribute_text_read: bool,
     /// The targeted commands answer as read R49-18 found.
     pub targeted_commands_read: bool,
     /// The session is told each door model's radius.
@@ -197,7 +197,6 @@ const DIALECT_TITANIUM: Dialect = Dialect {
     aa_profile_window: true,
     aa_purchases: true,
     boat_sweep_depth_read: true,
-    body_sphere: true,
     book_gestures: true,
     book_seat_cadence: true,
     book_takes_any_cursor_item: true,
@@ -225,23 +224,21 @@ const DIALECT_TITANIUM: Dialect = Dialect {
     memorize_gauge_counts_down: true,
     own_corpse_pull: true,
     owned_item_links: true,
-    passage_slides: true,
     plain_consider: true,
     raid_find_player: true,
     remote_motion_read: true,
     repeats_gem_wait: true,
     report_commands_read: true,
     rise_read: true,
-    routes_through_slides: true,
+    routes_through_moved_doors: true,
     says_sacrifice_expired: true,
     says_unconfirmed_song_stop: false,
     says_unknown_command: true,
     scribe_press_read: true,
     selector_by_expansion: true,
     shield_read: true,
-    shows_inexact_capacity: true,
     social_commands_read: true,
-    stamina_text_read: true,
+    attribute_text_read: true,
     targeted_commands_read: true,
     tells_door_radii: true,
     update_driven_memorizing: true,
@@ -253,7 +250,6 @@ const DIALECT_EQMAC: Dialect = Dialect {
     aa_profile_window: false,
     aa_purchases: false,
     boat_sweep_depth_read: false,
-    body_sphere: false,
     book_gestures: false,
     book_seat_cadence: false,
     book_takes_any_cursor_item: false,
@@ -281,23 +277,21 @@ const DIALECT_EQMAC: Dialect = Dialect {
     memorize_gauge_counts_down: false,
     own_corpse_pull: false,
     owned_item_links: false,
-    passage_slides: false,
     plain_consider: false,
     raid_find_player: false,
     remote_motion_read: false,
     repeats_gem_wait: false,
     report_commands_read: false,
     rise_read: false,
-    routes_through_slides: false,
+    routes_through_moved_doors: false,
     says_sacrifice_expired: false,
     says_unconfirmed_song_stop: true,
     says_unknown_command: false,
     scribe_press_read: false,
     selector_by_expansion: false,
     shield_read: false,
-    shows_inexact_capacity: false,
     social_commands_read: false,
-    stamina_text_read: false,
+    attribute_text_read: false,
     targeted_commands_read: false,
     tells_door_radii: false,
     update_driven_memorizing: false,
@@ -309,7 +303,6 @@ const DIALECT_ROF2: Dialect = Dialect {
     aa_profile_window: false,
     aa_purchases: false,
     boat_sweep_depth_read: false,
-    body_sphere: false,
     book_gestures: false,
     book_seat_cadence: false,
     book_takes_any_cursor_item: true,
@@ -337,23 +330,21 @@ const DIALECT_ROF2: Dialect = Dialect {
     memorize_gauge_counts_down: false,
     own_corpse_pull: false,
     owned_item_links: false,
-    passage_slides: false,
     plain_consider: false,
     raid_find_player: false,
     remote_motion_read: false,
     repeats_gem_wait: false,
     report_commands_read: false,
     rise_read: false,
-    routes_through_slides: false,
+    routes_through_moved_doors: false,
     says_sacrifice_expired: false,
     says_unconfirmed_song_stop: true,
     says_unknown_command: false,
     scribe_press_read: true,
     selector_by_expansion: false,
     shield_read: false,
-    shows_inexact_capacity: false,
     social_commands_read: false,
-    stamina_text_read: false,
+    attribute_text_read: false,
     targeted_commands_read: false,
     tells_door_radii: true,
     update_driven_memorizing: false,
@@ -396,7 +387,7 @@ pub struct Installed {
     pub hides_unmapped_common: bool,
     /// Movement keys are imported from the installation's key files.
     pub imports_movement_keys: bool,
-    /// Interior lighting applies in a zone with no sky.
+    /// Zones without both a sky and a day are lit by the engine's own sum.
     pub interior_light: bool,
     /// Language zero's name follows the server's selector.
     pub language_zero_selector: bool,
@@ -426,8 +417,6 @@ pub struct Installed {
     pub self_key_cycles_pet: bool,
     /// Sitting is tested as standing is; elsewhere only standing.
     pub tests_sitting: bool,
-    /// Water, swimming and breath follow the program as read.
-    pub water_read: bool,
 }
 
 /// Titanium's column.
@@ -461,7 +450,6 @@ const INSTALLED_TITANIUM: Installed = Installed {
     seeds_wasd: true,
     self_key_cycles_pet: true,
     tests_sitting: true,
-    water_read: true,
 };
 
 /// The Mac-era client's column.
@@ -495,7 +483,6 @@ const INSTALLED_EQMAC: Installed = Installed {
     seeds_wasd: false,
     self_key_cycles_pet: false,
     tests_sitting: false,
-    water_read: false,
 };
 
 /// `RoF2`'s column.
@@ -529,5 +516,4 @@ const INSTALLED_ROF2: Installed = Installed {
     seeds_wasd: false,
     self_key_cycles_pet: false,
     tests_sitting: true,
-    water_read: false,
 };

@@ -163,7 +163,12 @@ impl Scene {
         for entity in self.neighbors {
             let other = self.rect(entity);
             if other.size().min_element() > 0.0 {
-                assert!(!overlaps(actions, other));
+                let id = self.app.world().get::<WindowId>(entity);
+                assert!(
+                    !overlaps(actions, other),
+                    "{:?} Actions {actions:?}, {id:?} {other:?}",
+                    self.screen
+                );
             }
         }
         let button = self
@@ -232,6 +237,7 @@ fn measure(app: &mut App, screen: UVec2, desktop: f32) {
             PostUpdate,
         ))
         .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::RemSize>()
         .init_resource::<bevy::text::TextPipeline>()
         .init_resource::<bevy::text::FontCx>()
         .init_resource::<bevy::text::ScaleCx>()

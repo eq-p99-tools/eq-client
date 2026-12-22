@@ -1,0 +1,3 @@
+fixes:
+  - "Bash stuns and stun saves now account for reversed drain effects and instrument bonuses. Only your strongest stun resistance bonus counts."
+  - "On PvP servers, resistance penalties count 50% more when calculating heat and cold damage in liquids."

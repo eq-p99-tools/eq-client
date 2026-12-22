@@ -1,0 +1,2 @@
+other:
+  - "Set `EQ_FRAME_TRACE` to an empty private directory to save the last 180 frames and their rendering times after a hitch. Set `EQ_FRAME_TRACE_MS` to change the 50 ms threshold, or create `save-1.flag` to save a trace manually."

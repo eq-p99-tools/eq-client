@@ -1,0 +1,5 @@
+fixes:
+  - |-
+    Right-clicking, using the loot or trade key, typing `/loot`, using auto loot and running `interact(...)` now follow the same rules for corpses, merchants, bankers and guildmasters.
+    - The trade key no longer opens the bank if you can’t see the banker.
+    - Auto loot waits if an ability or spell would keep you from opening the corpse yourself.

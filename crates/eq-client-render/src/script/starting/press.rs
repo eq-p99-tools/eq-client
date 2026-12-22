@@ -100,7 +100,7 @@ pub(super) fn started(frame: Frame<'_, '_, '_>, step: &Step) -> bool {
             let preview_key = preview_wheel
                 .then(|| {
                     observed
-                        .15
+                        .14
                         .4
                         .as_deref()
                         .and_then(|preview| preview.input_key(&*online))
@@ -114,15 +114,19 @@ pub(super) fn started(frame: Frame<'_, '_, '_>, step: &Step) -> bool {
                         || online.world().is_unconscious()))
                 || players.single().is_err()
                 || cameras.single().is_err()
-                || detached_camera.iter().any(|free| free)
+                // The free camera looks, but has nothing to zoom.
+                || (!matches!(step, Step::WorldLook { .. })
+                    && detached_camera.iter().any(|free| free))
             {
                 script.stop(
                     &mut *keys,
                     &mut *mouse,
                     if preview_wheel {
                         "preview wheel needs the loaded selected character and attached camera"
+                    } else if matches!(step, Step::WorldLook { .. }) {
+                        "a world look needs an admitted player"
                     } else {
-                        "world gestures need an admitted player and attached camera"
+                        "a world wheel needs an admitted player and attached camera"
                     },
                 );
                 return false;

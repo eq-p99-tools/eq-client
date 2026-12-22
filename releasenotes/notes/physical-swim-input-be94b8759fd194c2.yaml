@@ -1,0 +1,2 @@
+fixes:
+  - "On Apple silicon, turning and strafing while swimming near the bottom now stay in sync with movement replay."

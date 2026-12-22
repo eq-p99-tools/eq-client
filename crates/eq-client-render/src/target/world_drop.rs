@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 const CLICK_LIMIT: Duration = Duration::from_millis(750);
 
 /// Titanium 0x4a91a4 falls through to 0x49812e only for these common-item
-/// types. Containers/books are not excluded by their type byte (read 178).
+/// types, before it asks whether the item may be dropped. Containers/books
+/// are not excluded by their type byte.
 pub(super) fn plain_world(item: &InventoryItem) -> bool {
     item.rules.titanium_item_class == Some(0) && matches!(item.rules.item_type, 0x0c | 0x21 | 0x27)
 }
@@ -26,21 +27,24 @@ pub(super) struct Cursor {
 impl Cursor {
     pub(super) fn current(world: &ClientWorld) -> Option<Self> {
         let inventory = world.inventory();
-        (world.in_world()
-            && inventory.received()
-            && !inventory.stale()
-            && !inventory.predicted()
-            && !world.inventory_moves_pending())
-        .then(|| {
-            Some(Self {
-                session: world.session_id()?,
-                actor: world.player()?.spawn_id,
-                revision: inventory.revision(),
-                item: inventory.items().get(&InventorySlot::CURSOR)?.clone(),
-            })
+        world.in_world().then_some(())?;
+        Some(Self {
+            session: world.session_id()?,
+            actor: world.player()?.spawn_id,
+            revision: inventory.revision(),
+            item: inventory.items().get(&InventorySlot::CURSOR)?.clone(),
         })
-        .flatten()
     }
+}
+
+/// Whether the server's word on the cursor is in: nothing the player did to
+/// the inventory still waits for it.
+pub(super) fn settled(world: &ClientWorld) -> bool {
+    let inventory = world.inventory();
+    inventory.received()
+        && !inventory.stale()
+        && !inventory.predicted()
+        && !world.inventory_moves_pending()
 }
 
 struct Press {

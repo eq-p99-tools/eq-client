@@ -1,5 +1,6 @@
 //! Clickable chat item links and a read-only server-backed details panel.
 use super::{online::OnlineState, outbox::Outbox};
+use crate::controls_base::{Button, Interaction};
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_core::items::ItemCommand;
@@ -334,10 +335,13 @@ pub(super) fn input(
             let composed = button
                 .arrival
                 .ok_or("This item link is not a received chat link")
-                .and_then(|arrival| chat.compose_clicked_link(arrival, &online));
-            match composed {
-                Ok(()) => typing.composing = true,
-                Err(reason) => chat.refuse(reason),
+                .and_then(|arrival| {
+                    chat.write_line(typing, sender.scripted(), |chat| {
+                        chat.compose_clicked_link(arrival, &online)
+                    })
+                });
+            if let Err(reason) = composed {
+                chat.refuse(reason);
             }
         } else if let Err(reason) = state.inspect_link(&button.link, &online, &sender, real.now()) {
             chat.refuse(reason);
@@ -652,7 +656,7 @@ pub(super) fn link_input(
     for (paragraph, transform, node, layout, block, visible, clip) in &paragraphs {
         if !visible.get()
             || node.is_empty()
-            || clip.is_some_and(|c| !c.clip.contains(cursor))
+            || clip.is_some_and(|c| !c.contains_point(cursor))
             || parents
                 .iter_ancestors(paragraph)
                 .find(|ancestor| viewports.contains(*ancestor))
@@ -666,7 +670,7 @@ pub(super) fn link_input(
         // Match Bevy's decoration transform: physical UI coordinates, relative to content origin.
         let point = inverse.transform_point2(cursor) - node.content_box().min;
         for section in hit_sections(&layout.run_geometry, point) {
-            if let Some(span) = block.entities().get(section)
+            if let Some(span) = block.entities().get(section as usize)
                 && let Ok(mut interaction) = links.get_mut(span.entity)
             {
                 *interaction = if mouse.just_pressed(MouseButton::Left) {
@@ -680,44 +684,28 @@ pub(super) fn link_input(
     }
 }
 
-fn hit_sections(runs: &[bevy::text::RunGeometry], point: Vec2) -> impl Iterator<Item = usize> + '_ {
+fn hit_sections(runs: &[bevy::text::RunGeometry], point: Vec2) -> impl Iterator<Item = u32> + '_ {
     runs.iter()
         .filter(move |run| run.bounds.contains(point))
         .map(|run| run.section_index)
 }
 
-/// Scrolls long definitions while keeping the camera still beneath the panel.
-pub(super) fn scroll(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut panels: Query<
-        (
-            Entity,
-            &UiGlobalTransform,
-            &ComputedNode,
-            &mut ScrollPosition,
-        ),
-        With<ItemPanel>,
-    >,
-    wheel: Res<super::windows::pointer::Wheel>,
+/// Whether the pointer is over the panel, which keeps the camera still.
+pub(super) fn hover(
+    pointer: super::windows::pointer::Pointer,
+    panels: Query<(&UiGlobalTransform, &ComputedNode), With<ItemPanel>>,
     mut state: ResMut<ItemState>,
 ) {
     state.hovered = false;
-    let Some(cursor) = windows
-        .single()
-        .ok()
-        .and_then(Window::physical_cursor_position)
-    else {
+    let Some(cursor) = pointer.point().map(|point| point.at) else {
         return;
     };
     if state.selected.is_none() {
         return;
     }
-    for (entity, transform, node, mut position) in &mut panels {
+    for (transform, node) in &panels {
         if super::windows::contains(cursor, transform, node) {
             state.hovered = true;
-        }
-        if wheel.surface == Some(entity) {
-            super::windows::scroll_by(&mut position, node, wheel.pixels);
         }
     }
 }

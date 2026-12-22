@@ -3,11 +3,12 @@ use crate::online::{OnlineState, testing};
 use bevy::prelude::Vec3;
 use eq_client_assets::regions::RegionKind;
 use eq_client_assets::{body::DefinitionRadius, regions::ZoneRegions, ui::InstalledClient};
+use eq_client_core::movement::BodySphere;
 use eq_client_core::{PostureState, WorldEvent, zones::ZoneDescription};
 use eq_client_movement::body_model::{NativeBody, Query};
 use std::path::Path;
 
-fn header(flag: Option<u32>) -> WorldEvent {
+pub(in crate::motion) fn header(flag: Option<u32>) -> WorldEvent {
     WorldEvent::ZoneDescription(ZoneDescription {
         long_name: "Synthetic body fixture".into(),
         zone_type: 0,
@@ -53,7 +54,6 @@ fn selected(state: &OnlineState) -> Selected {
             identity(state.world()).unwrap(),
         )
         .unwrap(),
-        state.world().classic_model_scale_flag(),
     )
 }
 fn query(source: Selected, state: &OnlineState) -> Option<Query> {
@@ -84,6 +84,14 @@ fn entered_profile_posture_is_not_an_observed_zone_posture() {
     assert!(query(source, &state).is_some());
 }
 
+/// One body in the water and out of it, which a wet origin only stops lifting.
+fn assert_same_body(dry: BodySphere, wet: BodySphere) {
+    assert_eq!(dry.radius().to_bits(), wet.radius().to_bits());
+    assert_eq!(dry.origin_height().to_bits(), wet.origin_height().to_bits());
+    assert!(dry.lift() > 0.0);
+    assert_eq!(wet.lift().to_bits(), 0.0_f32.to_bits());
+}
+
 #[test]
 fn selected_model_requires_current_header_region_posture_and_admission() {
     let mut state = state(Some(0));
@@ -95,10 +103,8 @@ fn selected_model_requires_current_header_region_posture_and_admission() {
     state.regions = ZoneRegions::default();
     assert!(query(source, &state).is_none());
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
-    assert!(
-        query(source, &state).is_none(),
-        "swimming keeps its existing controller"
-    );
+    let wet = query(source, &state).unwrap().sphere;
+    assert_same_body(body.sphere, wet);
     state.regions = ZoneRegions::test_region_above(-100.0);
     testing::news(&mut state, [header(None)]);
     assert!(query(source, &state).is_none());
@@ -124,19 +130,18 @@ fn selected_model_requires_current_header_region_posture_and_admission() {
     );
 }
 #[test]
-fn received_scale_change_requires_applied_model_refresh_and_changes_both_dimensions() {
-    let mut state = state(Some(0));
+fn the_zones_scale_resizes_a_body_read_before_or_after_its_header() {
+    let mut state = state(None);
     let source = selected(&state);
-    let before = source.dimensions().unwrap();
+    assert!(source.dimensions(state.world()).is_none());
+    assert!(query(source, &state).is_none());
+    testing::news(&mut state, [header(Some(0))]);
+    assert!(query(source, &state).is_some());
+    let before = source.dimensions(state.world()).unwrap();
     testing::news(&mut state, [header(Some(1))]);
-    assert!(
-        query(source, &state).is_none(),
-        "unapplied scale flag cannot resize collision alone"
-    );
-    let refreshed = source.resized(state.world()).unwrap();
-    let after = refreshed.dimensions().unwrap();
+    let after = source.dimensions(state.world()).unwrap();
     assert!(after.feet_offset < before.feet_offset && after.height < before.height);
-    let normal = query(refreshed, &state).unwrap();
+    let normal = query(source, &state).unwrap();
     testing::news(
         &mut state,
         [WorldEvent::Posture {
@@ -144,7 +149,7 @@ fn received_scale_change_requires_applied_model_refresh_and_changes_both_dimensi
             posture: PostureState::Ducking,
         }],
     );
-    let ducked = query(refreshed, &state).unwrap();
+    let ducked = query(source, &state).unwrap();
     assert!((normal.sphere.radius() - ducked.sphere.radius()).abs() < f32::EPSILON);
     assert!(ducked.sphere.lift().abs() < f32::EPSILON);
 }
@@ -157,7 +162,7 @@ fn missing_metadata_or_unresolved_selected_definition_never_installs_a_default_b
             DefinitionRadius::for_testing(12.0),
             Some("HUM"),
             identity(state.world()).unwrap(),
-            (InstalledClient::Titanium, Some(0))
+            InstalledClient::Titanium
         )
         .is_none()
     );
@@ -184,6 +189,7 @@ fn scheduled_input_uses_selected_body_refusal_then_observed_duck_allows_forward(
         eq_client_core::world_position([0.0, 3.75, 0.0], 0.0),
     );
     let source = selected(&state);
+    let dimensions = source.dimensions(state.world()).unwrap();
     let faces = |y: f32, up: bool| {
         let mut faces = vec![
             [[-20.0, y, -20.0], [-20.0, y, 20.0], [20.0, y, 20.0]],
@@ -209,11 +215,9 @@ fn scheduled_input_uses_selected_body_refusal_then_observed_duck_allows_forward(
             .query_filtered::<Entity, With<Player>>()
             .single(world)
             .unwrap();
-        world.entity_mut(entity).insert((
-            source,
-            source.dimensions().unwrap(),
-            Transform::from_xyz(0.0, 3.75, 0.0),
-        ));
+        world
+            .entity_mut(entity)
+            .insert((source, dimensions, Transform::from_xyz(0.0, 3.75, 0.0)));
         let mut controls = world.resource_mut::<Controls>();
         controls.test.sampling.span = Some(0.05);
         controls.vertical.airborne = Some(AirborneController::default());
@@ -367,7 +371,7 @@ fn frame_uses_only_current_admission_owned_origin_before_region_selection() {
         &mut state,
         eq_client_core::world_position([0.0, 3.75, 0.0], 0.0),
     );
-    state.regions = ZoneRegions::test_kind_surface(0.0, RegionKind::WATER);
+    state.regions = ZoneRegions::test_region_above(0.0);
     let source = selected(&state);
     let mut controls = eq_client_movement::Controls::default();
     let frame =
@@ -381,16 +385,16 @@ fn frame_uses_only_current_admission_owned_origin_before_region_selection() {
     );
     assert!(
         source.frame(online(&state), &controls, current).is_some(),
-        "old admission's wet frame must not replace current dry origin"
+        "old admission's frame must not replace the current known origin"
     );
     controls.ground.start(11, &frame);
     assert!(
         source.frame(online(&state), &controls, current).is_none(),
-        "genuine current owned wet origin declines dry activation"
+        "the current frame's own origin has no known region"
     );
 }
 #[test]
-fn water_and_ship_ownership_decline_dry_body_and_return_reuses_fresh_model() {
+fn a_lift_declines_the_body_and_water_and_a_boat_keep_it() {
     use eq_client_core::{
         GameDialect,
         movement::{Carriers, MovementOptions},
@@ -405,7 +409,8 @@ fn water_and_ship_ownership_decline_dry_body_and_return_reuses_fresh_model() {
     );
     let before = source.frame(online(&state), &controls, current).unwrap();
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
-    assert!(source.frame(online(&state), &controls, current).is_none());
+    let swimming = source.frame(online(&state), &controls, current).unwrap();
+    assert_same_body(before.sphere, swimming.sphere);
     state.regions = ZoneRegions::test_region_above(-100.0);
     controls.carrier.riding = Some((1, controls.now(), 0.0));
     assert!(source.frame(online(&state), &controls, current).is_none());
@@ -424,16 +429,18 @@ fn water_and_ship_ownership_decline_dry_body_and_return_reuses_fresh_model() {
         pose: report.pose(controls.now()),
         position: state.world().player().unwrap().position,
     });
-    assert!(source.frame(online(&state), &controls, current).is_none());
+    // The program's one move takes no notice of the boat link.
+    let aboard = source.frame(online(&state), &controls, current).unwrap();
+    assert_eq!(before.sphere, aboard.sphere);
     controls.carrier.boat = None;
     let after = source.frame(online(&state), &controls, current).unwrap();
     assert_eq!(before.sphere, after.sphere);
 }
 
 #[test]
-fn missing_mount_proxy_and_non_titanium_dialect_never_establish_supported_geometry() {
-    use eq_client_core::{GameDialect, movement::MovementOptions};
-    let mut state = state(Some(0));
+fn missing_mount_proxy_and_non_titanium_client_never_establish_supported_geometry() {
+    use eq_client_core::movement::MovementOptions;
+    let state = state(Some(0));
     let source = selected(&state);
     let controls = eq_client_movement::Controls::default();
     assert_eq!(
@@ -478,23 +485,17 @@ fn missing_mount_proxy_and_non_titanium_dialect_never_establish_supported_geomet
         None,
         "unresolved held spell is not evidence of no mount"
     );
-    for dialect in [GameDialect::EqMac, GameDialect::Rof2] {
-        testing::generation(&mut state, dialect);
+    for client in [InstalledClient::EqMac, InstalledClient::Rof2] {
         assert!(
             source
                 .frame(
                     online(&state),
                     &controls,
-                    (
-                        InstalledClient::Titanium,
-                        Some(MovementOptions::default()),
-                        Some(false)
-                    )
+                    (client, Some(MovementOptions::default()), Some(false))
                 )
                 .is_none()
         );
     }
-    testing::generation(&mut state, GameDialect::Titanium);
     assert!(
         source
             .frame(

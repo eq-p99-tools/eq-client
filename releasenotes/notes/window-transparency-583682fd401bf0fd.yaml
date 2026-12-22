@@ -1,0 +1,2 @@
+fixes:
+  - "**Options → Display → Window Transparency** now applies to all open windows at once, including those away from your pointer. Each window fades relative to its own opacity."

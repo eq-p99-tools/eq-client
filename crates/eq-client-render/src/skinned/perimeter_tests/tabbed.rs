@@ -94,7 +94,11 @@ fn options_tabs_wrap_inside_the_window_and_keep_page_contents_reachable() {
                 tab.min.x >= window.min.x && tab.max.x <= window.max.x + 0.01,
                 "every tab must remain inside the window: {tab:?} in {window:?}"
             );
-            let clip = app.world().get::<CalculatedClip>(*entity).unwrap().clip;
+            let clip = app
+                .world()
+                .get::<CalculatedClip>(*entity)
+                .unwrap()
+                .clip_rect();
             assert!(
                 clip.contains(tab.center()),
                 "the product click target must be unclipped"
@@ -121,8 +125,8 @@ fn options_tabs_wrap_inside_the_window_and_keep_page_contents_reachable() {
         assert!((viewport.max.y - window.max.y).abs() < 0.01);
         let computed = app.world().get::<ComputedNode>(page).unwrap();
         assert!(
-            computed.content_size().y > computed.size().y,
-            "wrapping preserves the authored page height as scrollable content"
+            computed.content_size().y <= computed.size().y,
+            "a page with nothing cut off has nothing to scroll"
         );
         assert!(app.world().get::<ScrolledView>(page).is_some());
 
@@ -189,6 +193,380 @@ fn actions_tabs_keep_their_single_row_and_authored_page_geometry() {
             .map(|(_, page)| page.0.index)
             .collect();
         assert_eq!(visible, [index]);
+    }
+}
+
+/// A page of one list, placed as `list` says, with a heading and the skin's
+/// scrollbar, over an optional button the skin fixes at `button` down.
+fn list_page(
+    index: usize,
+    id: &str,
+    (area, anchors): (Option<Area>, Option<eq_client_assets::sidl::Anchors>),
+    button: Option<f32>,
+) -> eq_client_assets::sidl::Page {
+    use eq_client_assets::sidl::{Column, Element, Listbox, Page, ScrollbarLook};
+    let mut pieces = vec![(
+        "list".into(),
+        Element::Listbox(Listbox {
+            id: Some(id.into()),
+            area,
+            anchors,
+            template: None,
+            columns: vec![Column {
+                heading: "Title".into(),
+                width: 100.0,
+                header: None,
+            }],
+            font: None,
+            scrollbar: Some(ScrollbarLook::default()),
+            header: None,
+        }),
+    )];
+    if let Some(y) = button {
+        let mut fixed = qol::tests::source()
+            .pieces
+            .into_iter()
+            .find(|(_, element)| matches!(element, Element::Button(_)))
+            .unwrap();
+        let Element::Button(look) = &mut fixed.1 else {
+            unreachable!()
+        };
+        look.id = Some("Fixed".into());
+        look.area = Area {
+            x: 0.0,
+            y,
+            width: 80.0,
+            height: 20.0,
+        };
+        look.anchors = None;
+        pieces.push(("Fixed".into(), fixed.1));
+    }
+    Page {
+        name: format!("page{index}"),
+        title: Some(format!("Tab{index}")),
+        area: None,
+        template: None,
+        pieces,
+        icon: [None, None],
+        title_colors: [None, None],
+        tooltip: None,
+    }
+}
+
+/// A page's viewport, and the rows of the list on it.
+fn page_and_rows(app: &mut App, index: usize) -> (Entity, Entity) {
+    let page = app
+        .world_mut()
+        .query::<(Entity, &SkinPage)>()
+        .iter(app.world())
+        .find(|(_, page)| page.0.index == index && page.0.depth == 0)
+        .unwrap()
+        .0;
+    let candidates: Vec<_> = app
+        .world_mut()
+        .query_filtered::<Entity, (With<crate::windows::pointer::TakesWheel>, Without<SkinPage>)>()
+        .iter(app.world())
+        .collect();
+    let rows = candidates
+        .into_iter()
+        .find(|rows| {
+            let mut entity = *rows;
+            while let Some(parent) = app.world().get::<ChildOf>(entity) {
+                entity = parent.parent();
+                if entity == page {
+                    return true;
+                }
+            }
+            false
+        })
+        .unwrap();
+    (page, rows)
+}
+
+/// Whether any page shows its own scrollbar.
+fn page_bar(app: &mut App) -> bool {
+    app.world_mut()
+        .query_filtered::<&Node, With<crate::skinned::scrollbar::PageBar>>()
+        .iter(app.world())
+        .any(|node| node.display == Display::Flex)
+}
+
+/// A second row of tabs takes its height from the list, whichever way the
+/// skin sizes it, so the headings stay and only the rows scroll. The list
+/// gets the height back once the tabs fit one row.
+#[test]
+fn a_wrapped_tab_row_shortens_the_list_and_never_scrolls_the_page() {
+    use eq_client_assets::sidl::{Anchor, Anchors, TabBox};
+    // The tabs' strip takes 20 of the tab box's 180 pixels, and the page
+    // frame a few more of the rest.
+    let frame = qol::tests::page_frame();
+    let insets = frame::insets(&frame);
+    let inner = Vec2::new(
+        386.0 - insets.left - insets.right,
+        160.0 - insets.top - insets.bottom,
+    );
+    let placed = Area {
+        x: 5.0,
+        y: 6.0,
+        width: 200.0,
+        height: inner.y - 10.0,
+    };
+    let stretched = Anchors {
+        left: Anchor::Start(5.0),
+        top: Anchor::Start(6.0),
+        right: Anchor::End(5.0),
+        bottom: Anchor::End(4.0),
+    };
+    for (owner, id) in [
+        (WindowId::AlternateAdvancement, "List1"),
+        (WindowId::Options, "OFP_FilterList"),
+    ] {
+        for (how, below) in [
+            ((None, None), 0.0),
+            ((Some(placed), None), 4.0),
+            ((None, Some(stretched)), 4.0),
+        ] {
+            for scale in [0.75, 1.0, 1.5] {
+                let what = format!("{owner:?} {how:?} at {scale}");
+                let (_, pixels) = fixture();
+                let mut app = app(scale, pixels);
+                crate::clicks::testing::install(&mut app);
+                app.init_resource::<Tabs>()
+                    .add_systems(Update, (tabs, crate::skinned::scrollbar::page_layout));
+                let tab_box = TabBox {
+                    name: "Tabs".into(),
+                    area: None,
+                    pages: (0..9)
+                        .map(|index| list_page(index, id, how, None))
+                        .collect(),
+                    tab_frame: None,
+                    page_frame: Some(frame.clone()),
+                };
+                let (root, controls) =
+                    spawn_tab_box(&mut app, owner, tab_box, Vec2::new(386.0, 180.0));
+                for _ in 0..3 {
+                    app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
+                }
+                let check = |app: &mut App, index: usize| {
+                    let (page, rows) = page_and_rows(app, index);
+                    let view = app.world().get::<ComputedNode>(page).unwrap();
+                    assert!(
+                        view.content_size().y - view.size().y <= 0.5,
+                        "{what}: the page must not scroll: {view:?}"
+                    );
+                    let (page, rows) = (bounds(app.world(), page), bounds(app.world(), rows));
+                    let gap = (page.max.y - rows.max.y) / scale;
+                    // The rows end two pixels above their list's edge.
+                    assert!(
+                        (gap - insets.bottom - below - 2.0).abs() <= 1.0,
+                        "{what}: rows {rows:?} end {gap} above the page's end {page:?}"
+                    );
+                    rows.height()
+                };
+                let tab = |app: &App, index: usize| bounds(app.world(), controls[index].1);
+                assert!(tab(&app, 8).min.y >= tab(&app, 0).max.y, "two rows of tabs");
+                let two_rows = check(&mut app, 0);
+                // A page no one has opened yet is ready as its tab is chosen.
+                crate::clicks::testing::click(&mut app, controls[4].1);
+                app.update();
+                assert_eq!(check(&mut app, 4), two_rows, "{what}");
+
+                app.world_mut().get_mut::<Node>(root).unwrap().width = px(550);
+                for _ in 0..3 {
+                    app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
+                }
+                assert!(tab(&app, 8).min.y < tab(&app, 0).max.y, "one row of tabs");
+                assert!(check(&mut app, 4) >= two_rows + 15.0 * scale, "{what}");
+
+                // Dragged small again, the page is a frame ahead of its list.
+                app.world_mut().get_mut::<Node>(root).unwrap().width = px(386);
+                for _ in 0..3 {
+                    app.update();
+                    assert!(
+                        !page_bar(&mut app),
+                        "{what}: no scrollbar, even for a frame"
+                    );
+                }
+                assert_eq!(check(&mut app, 4), two_rows, "{what}");
+            }
+        }
+    }
+}
+
+/// The Quest Journal as skins shape it: a tab box that follows the window, and
+/// on each page a stack of lists, the words under them on the first, over a
+/// button kept to the page's bottom.
+const JOURNAL: &str = r#"<XML>
+<Listbox item="Held"><ScreenID>TASK_TaskList</ScreenID><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Columns><Width>25</Width></Columns><Columns><Width>200</Width></Columns></Listbox>
+<Screen item="Top"><Size><CX>300</CX><CY>40</CY></Size><Pieces>Held</Pieces></Screen>
+<Listbox item="Steps"><ScreenID>TASK_TaskElementList</ScreenID><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Columns><Width>180</Width></Columns></Listbox>
+<Screen item="Middle"><Size><CX>300</CX><CY>40</CY></Size><Pieces>Steps</Pieces></Screen>
+<STMLbox item="Words"><ScreenID>TASK_Description</ScreenID><Size><CX>300</CX><CY>50</CY></Size></STMLbox>
+<VerticalLayoutBox item="Stack"><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><BottomAnchorOffset>26</BottomAnchorOffset><Spacing>4</Spacing><Pieces>Top</Pieces><Pieces>Middle</Pieces><Pieces>Words</Pieces></VerticalLayoutBox>
+<Button item="Remove"><ScreenID>TASK_AbandonButton</ScreenID><AutoStretch>true</AutoStretch><LeftAnchorOffset>4</LeftAnchorOffset><RightAnchorOffset>84</RightAnchorOffset><TopAnchorToTop>false</TopAnchorToTop><TopAnchorOffset>22</TopAnchorOffset><BottomAnchorToTop>false</BottomAnchorToTop><BottomAnchorOffset>2</BottomAnchorOffset></Button>
+<Page item="Now"><TabText>Now</TabText><Pieces>Stack</Pieces><Pieces>Remove</Pieces></Page>
+<Listbox item="Finished"><ScreenID>QUEST_TaskList</ScreenID><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Columns><Width>25</Width></Columns><Columns><Width>200</Width></Columns></Listbox>
+<Screen item="Old"><Size><CX>300</CX><CY>60</CY></Size><Pieces>Finished</Pieces></Screen>
+<Listbox item="Done"><ScreenID>QUEST_TaskElementList</ScreenID><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Columns><Width>180</Width></Columns></Listbox>
+<Screen item="OldSteps"><Size><CX>300</CX><CY>60</CY></Size><Pieces>Done</Pieces></Screen>
+<VerticalLayoutBox item="OldStack"><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Spacing>4</Spacing><Pieces>Old</Pieces><Pieces>OldSteps</Pieces></VerticalLayoutBox>
+<Page item="Before"><TabText>Before</TabText><Pieces>OldStack</Pieces></Page>
+<TabBox item="Tabs"><AutoStretch>true</AutoStretch><RightAnchorToLeft>false</RightAnchorToLeft><BottomAnchorToTop>false</BottomAnchorToTop><Pages>Now</Pages><Pages>Before</Pages></TabBox>
+<Screen item="TaskWnd"><Style_Sizable>true</Style_Sizable><Size><CX>320</CX><CY>230</CY></Size><Pieces>Tabs</Pieces></Screen>
+</XML>"#;
+
+/// The journal's own report: its frame grew and everything on its pages kept
+/// the size the skin was drawn at.
+#[test]
+fn the_quest_journals_pages_follow_its_window() {
+    use crate::task_journal::{Details, RemoveButton, Rows};
+    let screen = Library::parse("<XML/>", "<XML/>")
+        .unwrap()
+        .screen(JOURNAL, "TaskWnd")
+        .unwrap();
+    let mut app = app(1.0, fixture().1);
+    crate::clicks::testing::install(&mut app);
+    app.init_resource::<Tabs>().add_systems(Update, tabs);
+    let root = spawn_window(&mut app, WindowId::TaskJournal, screen);
+    let controls: BTreeMap<_, _> = app
+        .world_mut()
+        .query::<(&SkinTab, Entity)>()
+        .iter(app.world())
+        .map(|(tab, entity)| (tab.index, entity))
+        .collect();
+    // What the shown page holds, from its top: the lists, the words, Remove.
+    let shown = |app: &mut App| {
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let mut found: Vec<_> = world
+            .query_filtered::<Entity, Or<(With<Rows>, With<Details>, With<RemoveButton>)>>()
+            .iter(world)
+            .collect();
+        for entity in &mut found {
+            // The words are as tall as they are long: their box follows.
+            if world.get::<Details>(*entity).is_some() {
+                *entity = world.get::<ChildOf>(*entity).unwrap().parent();
+            }
+        }
+        let mut found: Vec<_> = found
+            .into_iter()
+            .map(|entity| bounds(world, entity))
+            .filter(|bounds| !bounds.is_empty())
+            .collect();
+        found.sort_by(|left, right| left.min.y.total_cmp(&right.min.y));
+        found
+    };
+    let grow = |app: &mut App, more: Vec2| {
+        let mut node = app.world_mut().get_mut::<Node>(root).unwrap();
+        node.width = px(320.0 + more.x);
+        node.height = px(230.0 + more.y);
+    };
+    let more = Vec2::new(150.0, 20.0);
+
+    let before = shown(&mut app);
+    grow(&mut app, more);
+    let after = shown(&mut app);
+    let [held, steps, words, remove] = before[..] else {
+        panic!("two lists, the words and Remove: {before:?}");
+    };
+    let [held_after, steps_after, words_after, remove_after] = after[..] else {
+        panic!("the same after the resize: {after:?}");
+    };
+    // The last of a stack takes the height, and the rest only the width.
+    for (before, after, more) in [
+        (held, held_after, more.with_y(0.0)),
+        (steps, steps_after, more.with_y(0.0)),
+        (words, words_after, more),
+    ] {
+        assert_eq!(after.min, before.min);
+        assert_eq!(after.size() - before.size(), more);
+    }
+    assert_eq!(remove_after.size(), remove.size());
+    assert_eq!(remove_after.min - remove.min, more.with_x(0.0));
+
+    // The other page follows too, back to where it began.
+    crate::clicks::testing::click(&mut app, controls[&1]);
+    let large = shown(&mut app);
+    grow(&mut app, Vec2::ZERO);
+    let small = shown(&mut app);
+    let ([finished, done], [finished_small, done_small]) = (&large[..], &small[..]) else {
+        panic!("two lists: {large:?} and {small:?}");
+    };
+    assert_eq!(finished.size() - finished_small.size(), more.with_y(0.0));
+    assert_eq!(done.size() - done_small.size(), more);
+}
+
+/// A script that scrolls a window presses that window's arrows, so a page's
+/// scrollbar must name the window it is drawn in.
+#[test]
+fn a_page_scrollbar_belongs_to_its_own_window() {
+    use crate::skinned::scrollbar::ScrollArrow;
+    for owner in [WindowId::AlternateAdvancement, WindowId::Options] {
+        let mut app = app(1.0, fixture().1);
+        spawn_tabs(&mut app, owner, 2);
+        let mut windows: Vec<_> = app
+            .world_mut()
+            .query::<&ScrollArrow>()
+            .iter(app.world())
+            .map(|arrow| arrow.window)
+            .collect();
+        windows.dedup();
+        assert_eq!(windows, [Some(owner)]);
+    }
+}
+
+/// A list with a control of fixed size below it cannot give height up, so
+/// there the page scrolls, as far as the control and no further.
+#[test]
+fn a_page_scrolls_only_as_far_as_its_lowest_fixed_control() {
+    use eq_client_assets::sidl::TabBox;
+    // One row of tabs leaves 160 pixels, and two leave 138.
+    for (button, scrolls) in [(140.0, true), (110.0, false)] {
+        let (_, pixels) = fixture();
+        let mut app = app(1.0, pixels);
+        app.init_resource::<Tabs>().add_systems(Update, tabs);
+        let list = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        let tab_box = TabBox {
+            name: "Tabs".into(),
+            area: None,
+            pages: (0..9)
+                .map(|index| list_page(index, "List1", (Some(list), None), Some(button)))
+                .collect(),
+            tab_frame: None,
+            page_frame: None,
+        };
+        spawn_tab_box(
+            &mut app,
+            WindowId::AlternateAdvancement,
+            tab_box,
+            Vec2::new(386.0, 180.0),
+        );
+        for _ in 0..3 {
+            app.update();
+        }
+        let (page, rows) = page_and_rows(&mut app, 0);
+        let view = app.world().get::<ComputedNode>(page).unwrap();
+        assert_eq!(view.size().y < view.content_size().y, scrolls);
+        assert_eq!(
+            view.content_size().y.max(view.size().y),
+            (button + 20.0).max(view.size().y)
+        );
+        let top = bounds(app.world(), page).min.y;
+        assert!(bounds(app.world(), rows).max.y - top <= 100.0);
     }
 }
 
@@ -291,7 +669,7 @@ fn default_size_wrapped_qol_reaches_speed(wheel_lines: Option<f32>) {
         crate::clicks::testing::install(&mut app);
         app.init_resource::<Tabs>()
             .init_resource::<Wheel>()
-            .add_systems(Update, (tabs, controls::scroll_lists));
+            .add_systems(Update, (tabs, crate::windows::pointer::scroll));
         let (_, controls) = spawn_tab_box(&mut app, WindowId::Options, tab_box, size);
         // Stand in for measured tab text at a width where eight fit in the
         // first row and the generated Filters and QoL tabs wrap.
@@ -341,7 +719,7 @@ fn default_size_wrapped_qol_reaches_speed(wheel_lines: Option<f32>) {
         let assert_visible = |world: &World, entities: &[Entity]| {
             for &entity in entities {
                 let control = bounds(world, entity);
-                let clip = world.get::<CalculatedClip>(entity).unwrap().clip;
+                let clip = world.get::<CalculatedClip>(entity).unwrap().clip_rect();
                 assert!(
                     control.min.cmpge(clip.min).all() && control.max.cmple(clip.max).all(),
                     "{control:?} must be visible inside {clip:?}"
@@ -358,7 +736,11 @@ fn default_size_wrapped_qol_reaches_speed(wheel_lines: Option<f32>) {
                 // The color picker follows Run Speed. Scroll whole wheel lines
                 // until the speed control itself enters the page.
                 let bottom = bounds(app.world(), speed).max.y;
-                let clip = app.world().get::<CalculatedClip>(speed).unwrap().clip;
+                let clip = app
+                    .world()
+                    .get::<CalculatedClip>(speed)
+                    .unwrap()
+                    .clip_rect();
                 ((bottom - clip.max.y).max(0.0) / LINE_PIXELS).ceil() * LINE_PIXELS
             },
             |lines| lines * LINE_PIXELS,
@@ -397,7 +779,7 @@ fn qol_controls_fit_the_width_and_scroll_fully_below_wrapped_tabs() {
             crate::clicks::testing::install(&mut app);
             app.init_resource::<Tabs>()
                 .init_resource::<Wheel>()
-                .add_systems(Update, (tabs, controls::scroll_lists));
+                .add_systems(Update, (tabs, crate::windows::pointer::scroll));
             let pages = (0..8)
                 .map(|index| eq_client_assets::sidl::Page {
                     name: format!("page{index}"),
@@ -505,7 +887,11 @@ fn qol_controls_fit_the_width_and_scroll_fully_below_wrapped_tabs() {
                 app.update();
                 for &control in &controls {
                     let rect = bounds(app.world(), control);
-                    let clip = app.world().get::<CalculatedClip>(control).unwrap().clip;
+                    let clip = app
+                        .world()
+                        .get::<CalculatedClip>(control)
+                        .unwrap()
+                        .clip_rect();
                     assert!(
                         rect.min.cmpge(clip.min).all() && rect.max.cmple(clip.max).all(),
                         "complete control {rect:?} inside {clip:?}"
@@ -533,7 +919,7 @@ fn general_scroll_reveals_the_three_client_markers_beside_their_options() {
     let mut app = app(1.0, pixels);
     app.init_resource::<Tabs>()
         .init_resource::<Wheel>()
-        .add_systems(Update, (tabs, controls::scroll_lists, page_layout));
+        .add_systems(Update, (tabs, crate::windows::pointer::scroll, page_layout));
     spawn_tab_box(
         &mut app,
         WindowId::Options,
@@ -706,7 +1092,7 @@ fn reveal_option(app: &mut App, entity: Entity, names: &OptionsPageNames) {
         .world()
         .get::<CalculatedClip>(entity)
         .expect("real control clip")
-        .clip;
+        .clip_rect();
     let view = bounds(app.world(), page);
     let positive = rect.size().cmpgt(Vec2::ZERO).all();
     let fits = rect.height() <= view.height() + 1.0;
@@ -758,7 +1144,8 @@ fn show_options_page(app: &mut App, page: Entity, names: &OptionsPageNames) {
     }
 }
 
-fn spawn_installed_options(app: &mut App, screen: eq_client_assets::sidl::Screen) -> Entity {
+/// Draws a whole window, each of its tabs as wide as shaped words would be.
+fn spawn_window(app: &mut App, id: WindowId, screen: eq_client_assets::sidl::Screen) -> Entity {
     let size = Vec2::new(screen.area.width, screen.area.height);
     let root = app
         .world_mut()
@@ -774,7 +1161,7 @@ fn spawn_installed_options(app: &mut App, screen: eq_client_assets::sidl::Screen
                         &screen,
                         &mut art,
                         &Context {
-                            id: WindowId::Options,
+                            id,
                             paperdoll: None,
                             depth: 0,
                             tab_frame: None,
@@ -927,9 +1314,9 @@ fn measure_options_scale(
     crate::clicks::testing::install(&mut app);
     app.init_resource::<Tabs>()
         .init_resource::<Wheel>()
-        .add_systems(Update, (tabs, controls::scroll_lists).chain());
+        .add_systems(Update, (tabs, crate::windows::pointer::scroll).chain());
     let root = if let Some(screen) = screen {
-        spawn_installed_options(&mut app, screen.clone())
+        spawn_window(&mut app, WindowId::Options, screen.clone())
     } else {
         spawn_tab_box(&mut app, WindowId::Options, source.clone(), size).0
     };

@@ -1,0 +1,4 @@
+fixes:
+  - |-
+    **Autorun** keeps going on land and in water when you open chat or switch applications. Swimming drift and wading at the shoreline continue too.
+    - The `eq_client_render::motion::physics` debug log records when and why movement modes change.

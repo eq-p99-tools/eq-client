@@ -1,10 +1,18 @@
 //! The spawns drawn near the player: which are drawn, the models read for
 //! them, and a drawn spawn the server reports.
 use bevy::prelude::*;
-use eq_client_assets::characters::{CharacterAsset, DonorArchives};
+use eq_client_assets::characters::CharacterArchives;
 use eq_client_core::player_models::{Generation, LuclinModels};
 use eq_client_core::world::Spawn;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// A model by code and look.
+pub type ModelKey = (&'static str, Generation);
+
+/// How many models are read side by side. The pool they are read on has four
+/// threads on most machines; this leaves one to the zone's scene, and then to
+/// route searches.
+pub const MODELS_AT_ONCE: usize = 3;
 
 /// The spawns drawn near the player and the models read for them.
 #[derive(Resource, Default)]
@@ -19,22 +27,20 @@ pub struct NearbyEntities {
     pub graphics_packs: Vec<String>,
     /// Each model read for this zone, by code and look; None where neither
     /// look could be read.
-    pub models: BTreeMap<(&'static str, Generation), Option<crate::character::PreparedCharacter>>,
-    /// The model being read in the background, by code and look.
-    pub loading: Option<(
-        (&'static str, Generation),
-        eq_client_state::background::Background<Loaded>,
-    )>,
+    pub models: BTreeMap<ModelKey, Option<crate::character::PreparedCharacter>>,
+    /// The models being read in the background, and those waiting to be.
+    pub loading: crate::asset_loads::Loads<ModelKey, Loaded, MODELS_AT_ONCE>,
     /// The Luclin models the viewer chose, as they were when this zone's
     /// first spawn was drawn: a change in the client shows from the next
     /// zone, and the options file is read at each entry into the world. The
-    /// program reads its keys once, at start-up (R49-44 b): a stated
-    /// departure.
+    /// program reads its keys once, at start-up (R49-44 b): labelled
+    /// departure `model-keys-each-zone`.
     pub luclin: Option<LuclinModels>,
     /// The Luclin models found missing this run, each said once.
     pub luclin_missing: BTreeSet<&'static str>,
-    /// The archives this zone's models borrow movements from, each parsed once.
-    pub donors: DonorArchives,
+    /// The archives this zone's models are read from, each parsed once and
+    /// held until every spawn chosen is drawn.
+    pub archives: CharacterArchives,
     /// Seconds since the last spawn was drawn out in the open.
     pub elapsed: f32,
     /// Whether the last pass drew every spawn it chose, so none is still to
@@ -60,6 +66,9 @@ impl NearbyEntities {
     /// models loaded for its zone.
     pub fn forget(&mut self, commands: &mut Commands) {
         self.luclin = None;
+        // The next zone's player is drawn before that zone's header comes, so
+        // the header must scale them again even if it repeats this one's.
+        self.scaled_by = None;
         // The selection belongs to the viewer, the readers to the old zone.
         self.clear_models(commands);
     }
@@ -69,8 +78,8 @@ impl NearbyEntities {
             commands.entity(entity).despawn();
         }
         self.models.clear();
-        self.donors = DonorArchives::default();
-        self.loading = None;
+        self.archives = CharacterArchives::default();
+        self.loading.clear();
         self.revisions.clear();
         self.carrier_roots.clear();
         self.settled = false;
@@ -89,11 +98,13 @@ impl NearbyEntities {
     }
 }
 
-/// A model read in the background, and why its Luclin look could not be
-/// read where that was the one asked for.
+/// A model read and prepared in the background, and why its Luclin look
+/// could not be read where that was the one asked for.
 pub struct Loaded {
     /// The model, where either look could be read.
-    pub asset: Option<CharacterAsset>,
+    pub model: Option<crate::character::PreparedCharacter>,
+    /// The assets it is drawn with, to store before it is drawn.
+    pub staged: crate::staged::Staged,
     /// The Luclin model that could not be read, where one was asked for.
     pub luclin_missing: Option<String>,
 }

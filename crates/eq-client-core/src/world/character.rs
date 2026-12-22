@@ -1,5 +1,5 @@
 //! News about the player character: level, skills, hit points and health.
-use super::{Changes, ClientWorld, ReportedHp, vitals};
+use super::{Changes, ClientWorld, Ignored, ReportedHp, vitals};
 use eq_network_game::world::LANGUAGE_SKILLS;
 
 /// The current value in an existing skill or language slot.
@@ -37,8 +37,12 @@ impl ClientWorld {
         changes: &mut Changes,
     ) {
         let titanium = crate::generations::dialect(self.generation).guards_profile_type;
-        if !titanium || !self.accepts_reply(answer.session_id) {
-            changes.ignored = true;
+        if !titanium {
+            changes.ignore(Ignored::ByDesign);
+            return;
+        }
+        if let Some(why) = self.out_of_reply(answer.session_id) {
+            changes.ignore(why);
             return;
         }
         if let Some(player) = self
@@ -48,7 +52,7 @@ impl ClientWorld {
         {
             player.titanium_profile_type = None;
         } else {
-            changes.ignored = true;
+            changes.ignore(self.about_another());
         }
     }
 
@@ -89,7 +93,7 @@ impl ClientWorld {
                 self.vitals.experience = Some(experience);
                 self.refresh_item_hp();
             }
-            _ => changes.ignored = true,
+            _ => changes.ignore(self.unlinked().unwrap_or(Ignored::NotAdmitted)),
         }
     }
 
@@ -123,7 +127,7 @@ impl ClientWorld {
                     });
                 }
             }
-            _ => changes.ignored = true,
+            _ => changes.ignore(self.unlinked().unwrap_or(Ignored::NotAdmitted)),
         }
     }
 
@@ -132,7 +136,7 @@ impl ClientWorld {
     pub(super) fn disciplines_news(&mut self, list: &[u32], changes: &mut Changes) {
         match self.player.as_mut() {
             Some(player) if self.connected => player.disciplines = Some(list.to_vec()),
-            _ => changes.ignored = true,
+            _ => changes.ignore(self.unlinked().unwrap_or(Ignored::NotAdmitted)),
         }
     }
 
@@ -143,9 +147,9 @@ impl ClientWorld {
         update: &crate::training::TrainingUpdate,
         changes: &mut Changes,
     ) {
-        use crate::training::{PracticeUpdate, TrainingUpdate};
+        use crate::training::TrainingUpdate;
         if !self.connected {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
             return;
         }
         match update {
@@ -218,19 +222,8 @@ impl ClientWorld {
                     }
                 }
             }
-            TrainingUpdate::Practice(update) => {
-                if matches!(
-                    update,
-                    PracticeUpdate::Requested { .. }
-                        | PracticeUpdate::Unanswered { .. }
-                        | PracticeUpdate::OutcomeUnknown { .. }
-                        | PracticeUpdate::PointsUncertain
-                ) {
-                    self.zone.training_points_uncertain = true;
-                }
-                changes
-                    .notices
-                    .push(super::Notice::TrainingPractice(*update));
+            TrainingUpdate::PointsUncertain => {
+                self.zone.training_points_uncertain = true;
             }
             TrainingUpdate::Ended => {
                 if self.zone.training.take().is_some() {
@@ -252,7 +245,15 @@ impl ClientWorld {
             self.show_hp();
             self.bleed_out_news();
         } else {
-            changes.ignored = true;
+            changes.ignore(match self.about_another() {
+                // The percent beside it carries the other spawn's health.
+                Ignored::AboutAnother
+                    if crate::generations::dialect(self.generation).pairs_health_reports =>
+                {
+                    Ignored::ByDesign
+                }
+                why => why,
+            });
         }
     }
 

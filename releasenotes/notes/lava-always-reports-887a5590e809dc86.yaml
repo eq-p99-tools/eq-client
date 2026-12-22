@@ -1,0 +1,3 @@
+fixes:
+  - "Lava and freezing water in Velious can hurt you again if you have Alternate Advancement abilities or an unreadable buff or item. Damage now accounts for AA resistances and the strength of songs played with instruments."
+  - "Your character appears and moves at the correct scale even if the zone information or character model loads late."

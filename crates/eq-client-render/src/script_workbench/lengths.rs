@@ -1,5 +1,6 @@
 //! The same run-length dropdown above the Editor and Execution views.
 
+use crate::controls_base::{Button, Interaction};
 use bevy::{input_focus::InputFocus, prelude::*, ui::FocusPolicy};
 
 use super::{Tab, Workbench, view};
@@ -125,7 +126,6 @@ fn input(
     script: Option<Res<crate::script::Script>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut typing: ResMut<crate::keys::Typing>,
     mut focus: ResMut<InputFocus>,
     mut menus: Query<(Entity, &mut Node), With<Menu>>,
@@ -134,9 +134,7 @@ fn input(
 ) {
     let visible = shown.displayed(WindowId::Scripts);
     let usable = visible && !state.busy() && script.is_none() && !status.phase().active();
-    let escape = open.0.is_some()
-        && keys.just_pressed(KeyCode::Escape)
-        && windows.single().is_ok_and(|window| window.focused);
+    let escape = open.0.is_some() && keys.just_pressed(KeyCode::Escape);
     if escape {
         typing.take_escape();
     }

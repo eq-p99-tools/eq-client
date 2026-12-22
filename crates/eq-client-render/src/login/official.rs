@@ -12,6 +12,7 @@
 //! skin's words are read from the installation; the login server picker
 //! and the status lines are this client's, in its own words.
 use super::{Availability, Field, FrontEnd, Screen as Showing, form, worlds};
+use crate::controls_base::Button;
 use crate::{
     navmesh_prebuild::{self, NavmeshPrebuild},
     online::OnlineState,
@@ -285,8 +286,8 @@ fn prebuild_control(
         navmesh_prebuild::Toggle,
         at(area.x, area.y, area.width, area.height),
         crate::tooltip::Tooltip(
-            "Builds the navigation meshes of the installed zones not built yet, one at a time. \
-             Connecting to a world stops it; the next press carries on."
+            "Builds the navigation meshes of the installed zones not built yet, on all of your \
+             processor but one core. Connecting to a world stops it; the next press carries on."
                 .to_owned(),
         ),
     ));
@@ -849,7 +850,7 @@ fn list(
                     ScrollPosition::default(),
                     Node {
                         flex_direction: FlexDirection::Column,
-                        overflow: Overflow::scroll_y(),
+                        overflow: crate::list_cells::ROWS,
                         ..at(
                             inner.x + 2.0,
                             inner.y + heading + 2.0,

@@ -1,0 +1,2 @@
+fixes:
+  - "Animated textures keep moving on objects when **Rich Lighting** or outdoor shadows are on."

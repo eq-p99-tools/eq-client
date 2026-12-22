@@ -141,12 +141,13 @@ fn changing_pack_order_discards_a_pending_model_and_the_previous_roots() {
     nearby.rendered.insert(7, root);
     nearby.models.insert(("HUM", Generation::Classic), None);
     nearby.luclin = Some(LuclinModels::default());
-    nearby.loading = Some((("HUF", Generation::Classic), default()));
+    let reading = ("HUF", Generation::Classic);
+    nearby.loading.request(reading, || None);
     nearby.settled = true;
     nearby.select_graphics(&mut world.commands(), &packs);
     world.flush();
     assert!(world.get_entity(root).is_ok());
-    assert!(nearby.loading.is_some() && nearby.settled);
+    assert!(nearby.loading.pending(&reading) && nearby.settled);
     assert_eq!(nearby.models.len(), 1);
 
     packs.reverse();
@@ -154,7 +155,7 @@ fn changing_pack_order_discards_a_pending_model_and_the_previous_roots() {
     world.flush();
     assert!(world.get_entity(root).is_err());
     assert!(nearby.models.is_empty() && nearby.rendered.is_empty());
-    assert!(nearby.loading.is_none() && !nearby.settled);
+    assert!(!nearby.loading.pending(&reading) && !nearby.settled);
     assert!(
         nearby.luclin.is_some(),
         "a texture change preserves the model choice"
@@ -177,19 +178,19 @@ fn a_model_is_read_in_the_look_asked_for_and_falls_back_to_classic() {
         || panic!("not asked for"),
         || asset(false),
     );
-    assert!(!loaded.asset.unwrap().luclin() && loaded.luclin_missing.is_none());
+    assert!(!loaded.0.unwrap().luclin() && loaded.1.is_none());
     let loaded = load_model(Generation::Luclin, || asset(true), || panic!("not needed"));
-    assert!(loaded.asset.unwrap().luclin() && loaded.luclin_missing.is_none());
+    assert!(loaded.0.unwrap().luclin() && loaded.1.is_none());
     // A missing Luclin archive draws the classic model, and says why.
     let loaded = load_model(
         Generation::Luclin,
         || Err("no globalhum_chr"),
         || asset(false),
     );
-    assert!(!loaded.asset.unwrap().luclin());
-    assert_eq!(loaded.luclin_missing.as_deref(), Some("no globalhum_chr"));
+    assert!(!loaded.0.unwrap().luclin());
+    assert_eq!(loaded.1.as_deref(), Some("no globalhum_chr"));
     let loaded = load_model(Generation::Luclin, || Err("none"), || Err("none"));
-    assert!(loaded.asset.is_none() && loaded.luclin_missing.is_some());
+    assert!(loaded.0.is_none() && loaded.1.is_some());
 }
 
 #[test]
@@ -275,6 +276,55 @@ fn with_no_installation_no_spawn_is_still_to_come() {
     app.update();
     // So the loading screen lifts as soon as the zone has laid out.
     assert!(app.world().resource::<NearbyEntities>().settled());
+}
+
+#[test]
+fn models_are_read_while_the_scene_loads_and_drawn_once_it_has() {
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 1, testing::player(7));
+    let spawn = |id, race| {
+        let mut spawn = testing::pet(id, 0);
+        (spawn.race, spawn.gender) = (race, 0);
+        spawn
+    };
+    testing::spawns(&mut online, vec![spawn(5, 1), spawn(6, 2), spawn(8, 1)]);
+    online.loading.keep_pending(1);
+    let mut app = App::new();
+    app.insert_resource(online)
+        .insert_resource(crate::ViewerSettings(crate::ViewerConfig {
+            eq_directory: Some("no-such-installation".into()),
+            ..Default::default()
+        }))
+        .init_resource::<crate::options::OptionsState>()
+        .init_resource::<Time>()
+        .init_resource::<NearbyEntities>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<Assets<Mesh>>()
+        .init_resource::<Assets<StandardMaterial>>()
+        .init_resource::<Assets<bevy::mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .insert_resource(crate::loading::Loading::covering_for_tests())
+        .add_systems(Update, reconcile);
+    let wanted = [1, 2].map(|race| (races::model(race, 0).unwrap(), Generation::Classic));
+    app.update();
+    let nearby = app.world().resource::<NearbyEntities>();
+    assert!(wanted.iter().all(|key| nearby.loading.pending(key)));
+    // The zone's header is left for the player the scene brings.
+    assert!(nearby.scaled_by.is_none());
+    let until = |app: &mut App, done: fn(&NearbyEntities) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done(app.world().resource::<NearbyEntities>()) {
+            assert!(std::time::Instant::now() < deadline);
+            app.update();
+        }
+    };
+    until(&mut app, |nearby| nearby.models.len() == 2);
+    let nearby = app.world().resource::<NearbyEntities>();
+    assert!(nearby.rendered.is_empty() && !nearby.settled());
+
+    app.world_mut().resource_mut::<OnlineState>().loading = default();
+    until(&mut app, NearbyEntities::settled);
+    let nearby = app.world().resource::<NearbyEntities>();
+    assert!(nearby.rendered.keys().eq(&[5, 6, 8]));
 }
 
 #[test]

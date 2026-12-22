@@ -13,6 +13,60 @@ fn probe_point(name: &str) -> Vec3 {
     Vec3::new(values[0], values[1], values[2])
 }
 
+/// The zone as a Titanium walk's route sees it, so that a probe refuses the
+/// legs a walk refuses and no others.
+fn probe_route_world(
+    world: &eq_client_core::movement::CollisionWorld,
+) -> eq_client_core::movement::CollisionWorld {
+    eq_client_movement::body_model::route_world(
+        eq_client_assets::ui::InstalledClient::Titanium,
+        world,
+    )
+}
+
+/// The zone's own pads, as a walk finds them, from the private snapshot of
+/// its same-zone points `EQ_PROBE_PADS` names: a JSON list of
+/// `{"number", "zone", "target": [x, y, z]}` in server axes. None without it.
+fn probe_pads(
+    zone: &eq_client_assets::ZoneAsset,
+    floors: &[[[f32; 3]; 3]],
+    world: &eq_client_core::movement::CollisionWorld,
+    height: f32,
+) -> std::sync::Arc<[eq_client_core::movement::PadLink]> {
+    let Ok(path) = std::env::var("EQ_PROBE_PADS") else {
+        return std::sync::Arc::default();
+    };
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut table = u32::try_from(rows.len()).unwrap().to_le_bytes().to_vec();
+    let mut own = 0_u16;
+    for row in &rows {
+        let number: u32 = serde_json::from_value(row["number"].clone()).unwrap();
+        let [x, y, z]: [f32; 3] = serde_json::from_value(row["target"].clone()).unwrap();
+        own = serde_json::from_value(row["zone"].clone()).unwrap();
+        table.extend(number.to_le_bytes());
+        // The table's rows hold y before x; 999 keeps the player's heading.
+        for field in [y, x, z, 999.0] {
+            table.extend(field.to_le_bytes());
+        }
+        table.extend(own.to_le_bytes());
+        table.extend(0_u16.to_le_bytes());
+    }
+    let lines = eq_network_game::zoning::ZonePoints::decode(&table)
+        .unwrap()
+        .pads((own, 0));
+    let pads = crate::script::zone_pads(
+        &zone.regions,
+        &lines,
+        floors,
+        world,
+        height * 0.5,
+        &std::sync::atomic::AtomicBool::new(false),
+    );
+    println!("pad_points={} pad_entrances={}", rows.len(), pads.len());
+    pads
+}
+
 /// Optional private snapshot of closed door placements for offline routing.
 /// Configuration rows and received definitions must be labeled separately by
 /// the caller; this neither opens a connection nor supplies native evidence.
@@ -652,6 +706,16 @@ fn print_triangles_near(zone: &ZoneAsset, start: Vec3) {
     println!("triangles={count}");
 }
 
+/// How far down a probed route may step off a ledge: not at all, or with
+/// `EQ_PROBE_DROPS=1` as far as any route does.
+fn probe_drops() -> f32 {
+    if std::env::var("EQ_PROBE_DROPS").is_ok_and(|drops| drops == "1") {
+        eq_client_core::movement::HARMLESS_DROP
+    } else {
+        0.0
+    }
+}
+
 /// Walks a route offline exactly as a script's walk step does online: the route
 /// searched from `EQ_PROBE_FEET` to `EQ_PROBE_GOAL` (renderer feet points),
 /// followed with the online stepper in 150 ms samples of 3.1 units, printing
@@ -673,7 +737,7 @@ fn inspect_walk() {
     .height();
     let world = build_collision(&zone).unwrap();
     let (mut feet, goal) = (probe_point("EQ_PROBE_FEET"), probe_point("EQ_PROBE_GOAL"));
-    let drops = std::env::var("EQ_PROBE_DROPS").is_ok_and(|drops| drops == "1");
+    let drops = probe_drops();
     let mut route = Route::new(feet, goal, 10.0, height).with_drops(drops);
     let mut airborne = AirborneController::default();
     for sample in 0..400_u64 {
@@ -1669,7 +1733,7 @@ fn inspect_clip_soles() {
              10:0,10:1,11:0,11:1,12:0,12:1,128:0,128:1,183:0,183:1"
             .into()
     });
-    let donors = eq_client_assets::characters::DonorArchives::default();
+    let donors = eq_client_assets::characters::CharacterArchives::default();
     for pair in races.split(',') {
         let (race, gender) = pair.trim().split_once(':').unwrap();
         let (race, gender): (u32, u32) = (race.parse().unwrap(), gender.parse().unwrap());
@@ -1742,7 +1806,7 @@ fn inspect_model_heights() {
          147:0,158:0,175:0,187:0,190:0,216:0"
             .into()
     });
-    let donors = eq_client_assets::characters::DonorArchives::default();
+    let donors = eq_client_assets::characters::CharacterArchives::default();
     for pair in races.split(',') {
         let (race, gender) = pair.trim().split_once(':').unwrap();
         let (race, gender): (u32, u32) = (race.parse().unwrap(), gender.parse().unwrap());
@@ -1810,6 +1874,7 @@ fn inspect_model_heights() {
 /// finding them in the zone's own world, the next line the zone's liquid
 /// regions and the cache file's bytes, then the three with the longest falls, each as EQ X,Y,Z
 /// from its top to its landing and as a route ready for `EQ_PROBE_ROUTES`.
+/// `EQ_PROBE_PADS` ([`probe_pads`]) lets the mesh route over the zone's pads.
 #[test]
 #[ignore = "requires EQ_PROBE_INSTALL and EQ_PROBE_ZONE"]
 #[allow(clippy::too_many_lines)]
@@ -1837,7 +1902,7 @@ fn inspect_mesh_routes() {
             .map(|d| d.trim().parse().unwrap())
             .collect()
     });
-    let drops = std::env::var("EQ_PROBE_DROPS").is_ok_and(|drops| drops == "1");
+    let drops = probe_drops();
     let building = Instant::now();
     // EQ_PROBE_DROP_WORLD=triangles finds the drops in a world built from
     // the triangles alone, with no water, as before the zone's own world
@@ -1996,6 +2061,8 @@ fn inspect_mesh_routes() {
             },
         );
     let mesh = Arc::new(mesh);
+    let route_view = probe_route_world(&world);
+    let pads = probe_pads(&zone, &triangles, &world, height);
     let navigators: [(&str, Box<dyn Navigator>); 2] = [
         ("grid", Box::new(GridNavigator)),
         ("mesh", Box::new(MeshNavigator::new(Arc::clone(&mesh)))),
@@ -2018,12 +2085,14 @@ fn inspect_mesh_routes() {
                 reach: 10.0,
                 height,
                 doors: doors.clone(),
+                pads: Arc::clone(&pads),
+                lifts: std::sync::Arc::default(),
                 drops,
                 scope: Scope::Whole,
                 goal_height: None,
             });
             let progress = loop {
-                match search.advance(&world, 5000) {
+                match search.advance(&route_view, 5000) {
                     PathProgress::Searching => (),
                     done => break done,
                 }
@@ -2070,6 +2139,7 @@ fn inspect_mesh_routes() {
                     clear,
                     drops,
                     repaired,
+                    again,
                     fallback,
                     refused,
                     longest_check,
@@ -2080,7 +2150,7 @@ fn inspect_mesh_routes() {
                         .collect();
                     format!(
                         " legs={legs} cut={cut} pieces={pieces} loose_pieces={loose} clear={clear} walk_only={} \
-                         drops={drops} repaired={} repaired_eq=[{}] fallback={fallback:?} \
+                         drops={drops} repaired={} repaired_eq=[{}] again={again} fallback={fallback:?} \
                          refused_walk={} refused_height={} refused_door={} longest_check_ms={:.2}",
                         pieces.saturating_sub(clear + drops + repaired.len()),
                         repaired.len(),
@@ -2262,9 +2332,12 @@ fn look_under(
 /// and whether a walk with drops reaches `b` from `a`.
 fn islands(mesh: &eq_client_core::movement::navmesh::NavMesh, a: Vec3, b: Vec3) -> String {
     let (at_a, at_b) = (mesh.locate(a), mesh.locate(b));
-    let joined = at_a
-        .zip(at_b)
-        .map(|((a, _), (b, _))| (mesh.connected(a, b), mesh.reaches(a, b, true)));
+    let joined = at_a.zip(at_b).map(|((a, _), (b, _))| {
+        (
+            mesh.connected(a, b),
+            mesh.reaches(a, b, eq_client_core::movement::HARMLESS_DROP),
+        )
+    });
     format!(
         "a_eq={} a_island={:?} b_eq={} b_island={:?} joined={:?} reached_with_drops={:?}",
         eq_point(a),
@@ -2384,6 +2457,8 @@ fn inspect_mesh_sizes() {
     };
     let (tagged, tagged_seconds) = build("tagged", &Settings::sized(sizes));
     let meshes = tagged.split(sizes);
+    let tagged = meshes.for_height(sizes[0]).unwrap();
+    let route_view = probe_route_world(&world);
     let route = |mesh: &Arc<NavMesh>, start: Vec3, goal: Vec3, height: f32| {
         let searching = Instant::now();
         let navigator = MeshNavigator::new(Arc::clone(mesh));
@@ -2393,12 +2468,14 @@ fn inspect_mesh_sizes() {
             reach: 10.0,
             height,
             doors: Vec::new(),
-            drops: false,
+            pads: std::sync::Arc::default(),
+            lifts: std::sync::Arc::default(),
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: None,
         });
         let progress = loop {
-            match search.advance(&world, 5000) {
+            match search.advance(&route_view, 5000) {
                 PathProgress::Searching => (),
                 done => break done,
             }
@@ -2548,6 +2625,7 @@ fn inspect_mesh_leg() {
         );
         mesh
     };
+    let route_view = probe_route_world(&world);
     let route = |mesh: &Arc<NavMesh>, height: f32| {
         let navigator = MeshNavigator::new(Arc::clone(mesh));
         let mut search = navigator.search(SearchRequest {
@@ -2556,12 +2634,14 @@ fn inspect_mesh_leg() {
             reach: 10.0,
             height,
             doors: Vec::new(),
-            drops: false,
+            pads: std::sync::Arc::default(),
+            lifts: std::sync::Arc::default(),
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: None,
         });
         let progress = loop {
-            match search.advance(&world, 5000) {
+            match search.advance(&route_view, 5000) {
                 PathProgress::Searching => (),
                 done => break done,
             }
@@ -2645,11 +2725,12 @@ fn inspect_mesh_leg() {
     };
     let tagged = build("tagged", &Settings::sized(sizes));
     let meshes = tagged.split(sizes);
+    let tagged = meshes.for_height(sizes[0]).unwrap();
     for (size, &height) in sizes.iter().enumerate().take(2) {
         look(
             &format!("tagged{size}"),
             &meshes.for_height(height).unwrap(),
-            Some(&tagged),
+            Some(&*tagged),
             height,
         );
         let plain = Arc::new(build(&format!("plain{size}"), &Settings::walker(height)));

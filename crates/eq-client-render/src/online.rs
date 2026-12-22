@@ -153,7 +153,6 @@ pub(super) struct Panels<'w> {
     motion: ResMut<'w, super::motion::Controls>,
     movement_sync: Option<ResMut<'w, super::options::MovementSync>>,
     inventory: ResMut<'w, super::inventory::InventoryState>,
-    combat: ResMut<'w, super::combat::CombatState>,
     trade: ResMut<'w, super::trade::TradeState>,
     items: ResMut<'w, super::items::ItemState>,
     book: Option<ResMut<'w, super::spellbook::BookSelection>>,
@@ -178,7 +177,13 @@ type Wording<'a> = (
 );
 
 impl Panels<'_> {
-    fn visual_effects(&mut self, changes: &Changes, world: &ClientWorld, now: std::time::Instant) {
+    fn visual_effects(
+        &mut self,
+        changes: &Changes,
+        world: &ClientWorld,
+        messages: Option<&hud::messages::Messages>,
+        now: std::time::Instant,
+    ) {
         use eq_client_core::effects::Effect;
         if let Some((shake, (duration, intensity))) = self.shake.as_mut().zip(changes.camera_shake)
         {
@@ -190,6 +195,20 @@ impl Panels<'_> {
         }
         if let Some((banners, marquee)) = self.marquee.as_mut().zip(changes.marquee.as_ref()) {
             banners.receive(marquee, now);
+        }
+        // The program also shows a task's step or end over the scene.
+        if let Some(banners) = self.marquee.as_mut() {
+            for notice in &changes.notices {
+                if let eq_client_core::world::Notice::TaskEnded {
+                    title,
+                    outcome,
+                    stage,
+                } = notice
+                {
+                    let said = super::notices::task_ended(title, *outcome, *stage, messages);
+                    banners.receive(&super::marquee::brief(said), now);
+                }
+            }
         }
         match changes.spawn_effect.as_ref() {
             Some(effect @ Effect::Nimbus { .. }) => {
@@ -209,9 +228,9 @@ impl Panels<'_> {
     }
 
     /// Reconcile merchant intent only with admitted worker updates.
-    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes, world: &ClientWorld) {
-        if !changes.ignored
-            && let Some(notice) = self.trade.merchant_news(update, world)
+    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes) {
+        if !changes.ignored()
+            && let Some(notice) = self.trade.merchant_news(update, changes.merchant_trade)
         {
             changes.notices.push(notice);
         }
@@ -230,13 +249,10 @@ impl Panels<'_> {
     ) {
         // Capture received facts here; action/draw systems apply the current
         // character's options after its profile has loaded for this frame.
-        self.visual_effects(changes, state.world(), now);
+        self.visual_effects(changes, state.world(), wording.0, now);
         self.trade.killed(state.world(), &changes.kills, now);
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
-        }
-        if changes.attack_ended {
-            self.combat.end_quietly();
         }
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
@@ -301,21 +317,21 @@ impl Panels<'_> {
                     *present_error,
                     state.world.inventory(),
                 ),
-                Reply::LootRequest {
-                    session_id,
-                    created,
-                    request,
-                    status,
-                } => {
-                    if let Some(reason) =
-                        self.trade
-                            .loot_result(state, *session_id, *created, *request, status)
-                    {
-                        chat.refuse(reason);
+                Reply::LootRefused { request, reason } => {
+                    if matches!(request, eq_client_core::loot::LootRequest::Item { .. }) {
+                        self.trade.stop_looting_all();
+                    }
+                    // The wait it was refused for already shows.
+                    if reason != eq_client_core::abilities::PENDING_ASK_REASON {
+                        chat.refuse(reason.clone());
                     }
                 }
-                Reply::LootTaken { place, accepted } => self.trade.taken(*place, *accepted),
-                Reply::LootReceived { place } => self.trade.received(*place),
+                Reply::LootTaken { accepted, .. } => {
+                    if !accepted {
+                        self.trade.stop_looting_all();
+                    }
+                }
+                Reply::LootReceived { .. } => self.trade.stop_looting_all(),
                 // A crossing without a transfer releases the movement hold.
                 Reply::ZoneLineRefused => self.motion.crossing_resolved(),
                 Reply::UnderworldRefused => self.motion.underworld_refused(),
@@ -438,9 +454,7 @@ impl Panels<'_> {
         ) {
             state.deletion.ended();
             // Requests and choices made in the old admission are void.
-            self.combat.reset();
             *self.items = super::items::ItemState::default();
-            self.trade.reset_opening_shop();
             if let Some(book) = self.book.as_mut() {
                 **book = super::spellbook::BookSelection::default();
             }
@@ -517,10 +531,10 @@ fn vanished(front: Option<&super::login::FrontEnd>) -> bool {
     !front.is_some_and(super::login::FrontEnd::session_closed)
 }
 
-/// Tells the world which generation's program carries spawns on between
-/// reports: the installed client's.
+/// Tells the world which generation's program is played while no server has
+/// said its own: the installed client's.
 pub(super) fn carry_as(settings: Res<ViewerSettings>, mut state: ResMut<OnlineState>) {
-    if settings.is_changed() || state.is_added() {
+    if (settings.is_changed() || state.is_added()) && state.world.rules().is_none() {
         state
             .world
             .carry_as(crate::generations::speaks(settings.0.installed_client));
@@ -536,12 +550,14 @@ type Definitions<'w> = (
     Option<Res<'w, super::options::OptionsState>>,
 );
 
-/// Session input and the viewer-local ordinal used to trace its application.
+/// Session input, the viewer-local ordinal used to trace its application and
+/// the interface recording that notes when it came.
 type ReceiveContext<'w, 's> = (
     Res<'w, Updates>,
     Option<Res<'w, super::login::FrontEnd>>,
     Option<ResMut<'w, super::outbox::Outbox>>,
     Local<'s, u64>,
+    Option<ResMut<'w, super::ui_replay::Tape>>,
 );
 
 /// Applies the session's news to the world and shows what it changed. The
@@ -553,7 +569,7 @@ type ReceiveContext<'w, 's> = (
 )]
 pub(super) fn receive(
     mut commands: Commands,
-    (updates, front, outbox, mut damage_trace_ordinal): ReceiveContext<'_, '_>,
+    (updates, front, outbox, mut damage_trace_ordinal, mut tape): ReceiveContext<'_, '_>,
     definitions: Definitions<'_>,
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
@@ -591,7 +607,12 @@ pub(super) fn receive(
             }
         })
         .take(BATCH)
-        .inspect(|_| taken += 1)
+        .inspect(|update| {
+            taken += 1;
+            if let Some(tape) = tape.as_deref_mut() {
+                tape.news(update);
+            }
+        })
         // Provider facts precede the admission/loading gate. The producer binding
         // is retained verbatim, including for old queued Connecting notifications.
         .filter(|update| {
@@ -671,7 +692,7 @@ pub(super) fn receive(
                 .sounds
                 .combat_news(&state.world, &update, &changes, death_voice, now);
             panels.sounds.door_news(&state.world, &update, now);
-            panels.merchant_news(&update, &mut changes, &state.world);
+            panels.merchant_news(&update, &mut changes);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();
                 chat.socials = super::socials::Inbox::default();
@@ -721,11 +742,12 @@ pub(super) fn receive(
                 // The session is this zone's even if its assets fail to load, so
                 // nothing of the previous zone stays on screen either.
                 scene.leave(&mut commands, &mut state.regions);
-                let luclin_models = own_luclin_models(state.world(), options.as_deref());
+                let own = own_options(state.world(), options.as_deref());
                 start_entry(
                     &mut state,
-                    (&settings.0, luclin_models),
+                    (&settings.0, own),
                     directory,
+                    (scene.stage(), scene.archives()),
                     &mut chat,
                 );
             }
@@ -779,6 +801,14 @@ pub(super) fn receive(
                     None,
                 );
             }
+            if let WorldUpdate::Game(WorldEvent::ZoningAnswer(answer)) = &update
+                && let eq_client_core::ZoningAnswer::LineZones { zones, .. } = &answer.event
+                && state.world.session_id() == Some(answer.session_id)
+                && let Some(lines) = state.zone_lines.take()
+            {
+                // A load that needed no numbers has dropped the other end.
+                let _ = lines.send(zones.keys().copied().collect());
+            }
             if let WorldUpdate::Chat(line) = update {
                 chat.receive(line, &state);
             }
@@ -797,12 +827,8 @@ pub(super) fn receive(
                 if let Some(player) = state.world.player() {
                     entry.place(player.position);
                 }
-                scene.enter(
-                    &mut commands,
-                    entry,
-                    settings.0.terrain_only,
-                    &mut state.regions,
-                );
+                settings.0.zone_layout.set(entry.layout);
+                scene.enter(&mut commands, entry, &mut state.regions);
             }
             Err(text) => {
                 error!("{text}");
@@ -841,12 +867,12 @@ fn apply(
     let event_before = event_log::before(world, update);
     let changes = world.apply(update, now, spells);
     event_log::applied(world, update, &changes, &event_before);
-    // News the world does not show yet still counts in the session's gaps.
-    if let Some(kind) = changes.unshown {
-        eq_client_core::gaps::unshown(kind);
+    // News the world dropped or does not show yet counts in the session's gaps.
+    if let Some((name, kind)) = world.left(update, &changes) {
+        eq_client_core::gaps::client(name, kind);
     }
     if let Some(outbox) = outbox
-        && !changes.ignored
+        && !changes.ignored()
     {
         match changes.reset {
             Some(Reset::Entered | Reset::Camped | Reset::Lost { ended: true, .. }) => {
@@ -910,34 +936,44 @@ fn log_grant(grant: eq_client_core::world::MotionGrant) {
     }
 }
 
-/// The Luclin models the character just admitted chose: from their own
-/// options, which load only later in the frame ([`super::options::persist`]).
+/// The options of the character just admitted: their own, which load only
+/// later in the frame ([`super::options::persist`]).
+fn own_options(
+    world: &eq_client_core::world::ClientWorld,
+    options: Option<&super::options::OptionsState>,
+) -> eq_client_core::options::Options {
+    options.map_or_else(Default::default, |options| {
+        options.of(super::profile_files::playing(world).as_ref())
+    })
+}
+
+/// The Luclin models that character chose.
 pub(super) fn own_luclin_models(
     world: &eq_client_core::world::ClientWorld,
     options: Option<&super::options::OptionsState>,
 ) -> eq_client_core::player_models::LuclinModels {
-    options.map_or_else(Default::default, |options| {
-        options
-            .of(super::profile_files::playing(world).as_ref())
-            .luclin_models
-    })
+    own_options(world, options).luclin_models
 }
 
-/// Logs what diagnosing a session needs from its news.
+/// How long a zone's load waits for the server's zone lines, which the
+/// session gives right after the admission, before it takes the classic zone.
+const ZONE_LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Starts loading the zone the world just admitted the player to, off the
 /// frame thread, or says why there is nothing to load.
 fn start_entry(
     state: &mut OnlineState,
-    (settings, luclin_models): (
-        &crate::ViewerConfig,
-        eq_client_core::player_models::LuclinModels,
-    ),
+    (settings, own): (&crate::ViewerConfig, eq_client_core::options::Options),
     directory: &std::path::Path,
+    (staged, archives): (
+        eq_client_world::staged::Staged,
+        eq_client_assets::characters::CharacterArchives,
+    ),
     chat: &mut super::chat::ChatState,
 ) {
     if let (Some(id), Some(player)) = (state.world.session_id(), state.world.player().cloned()) {
         let zone = state.world.zone().to_owned();
-        let (directory, navmesh) = (directory.to_path_buf(), settings.navmesh);
+        let directory = directory.to_path_buf();
         let drawn_by = (
             settings.installed_client,
             state.world.classic_model_scale_flag(),
@@ -950,21 +986,46 @@ fn start_entry(
                 player.gender,
                 eq_client_core::SpawnKind::Player,
             ),
-            luclin_models,
+            own.luclin_models,
             eq_client_core::player_models::offered(state.world.expansions()),
         );
-        let titanium_swimming = crate::generations::installed(drawn_by.0).water_read
-            && state.world.can(eq_client_core::Capability::Swimming);
+        let preparing = super::zone::Preparing {
+            navmesh: settings.navmesh,
+            titanium_swimming: eq_client_movement::water_read(drawn_by.0)
+                && state.world.can(eq_client_core::Capability::Swimming),
+            terrain_only: settings.terrain_only,
+        };
         let packs = settings.graphics_packs.clone();
+        let asked = super::zone::layout(&own.qol);
+        // The server's zone lines follow the admission in the session's news.
+        let (lines, told) = std::sync::mpsc::channel();
+        state.zone_lines = Some(lines);
         state.loading.start(id, move || {
             let loading = std::time::Instant::now();
+            let choice = eq_client_assets::layout_on_server(&directory, &zone, asked, || {
+                told.recv_timeout(ZONE_LINES_WAIT).ok()
+            });
+            let layout = choice.layout;
+            if let Some(lines) = choice.compared {
+                info!(
+                    zone,
+                    listed = ?lines.listed,
+                    classic = ?lines.classic,
+                    revamped = ?lines.revamped,
+                    ?asked,
+                    ?layout,
+                    "Chose the zone's version by the zone lines the server lists"
+                );
+            }
             let source = eq_client_world::zone::SceneSource {
                 directory: &directory,
                 packs: &packs,
+                layout,
+                archives: &archives,
             };
             let entry =
                 super::zone::Entry::admission(&zone, &player, drawn_by, source, generation, id)
-                    .map(|entry| entry.prepare(navmesh, titanium_swimming));
+                    .map(|entry| entry.prepare(preparing, staged));
             if entry.is_ok() {
                 // Read and prepared off the frame thread, behind the
                 // loading screen.
@@ -1012,12 +1073,12 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
             effect @ (eq_client_core::effects::Effect::Nimbus { .. }
             | eq_client_core::effects::Effect::Particles { .. }),
         ) => {
-            debug!(target: "eq_spawn_effect", phase = "reduced", ?effect, dialect = ?world.generation(), admission = ?world.session_id(), connected = world.connected(), accepted = changes.spawn_effect.is_some(), ignored = changes.ignored);
+            debug!(target: "eq_spawn_effect", phase = "reduced", ?effect, dialect = ?world.generation(), admission = ?world.session_id(), connected = world.connected(), accepted = changes.spawn_effect.is_some(), ignored = changes.ignored());
         }
         WorldEvent::AdvancementAnswer(Admitted {
             session_id,
             event: AdvancementAnswer::Updated { updates },
-        }) if !changes.ignored => {
+        }) if !changes.ignored() => {
             debug!(
                 session_id,
                 count = updates.len(),
@@ -1030,7 +1091,7 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
         WorldEvent::TargetAnswer(Admitted {
             event: TargetAnswer::Sent { state, .. },
             ..
-        }) if !changes.ignored => {
+        }) if !changes.ignored() => {
             debug!("Target packet sent: {:?}", state.spawn_id);
         }
         WorldEvent::HealthPercent { spawn_id, percent }
@@ -1058,13 +1119,13 @@ fn trace(update: &WorldUpdate, changes: &eq_client_core::world::Changes, world: 
         {
             debug!(message_id, "Own cast interrupted");
         }
-        WorldEvent::Buff(update) if !changes.ignored => debug!(
+        WorldEvent::Buff(update) if !changes.ignored() => debug!(
             spell_id = update.spell_id,
             slot = update.slot,
             removed = update.buff.is_none(),
             "Own buff slot update"
         ),
-        WorldEvent::SpellEffect(effect) if !changes.ignored => trace_spell_effect(effect),
+        WorldEvent::SpellEffect(effect) if !changes.ignored() => trace_spell_effect(effect),
         // Hunger and thirst, and each bite the session takes for them.
         WorldEvent::Nourishment(nourishment) => debug!(
             food = nourishment.food,

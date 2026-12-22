@@ -181,7 +181,7 @@ fn docked_carrier(native: bool, installed: bool) -> CarrierFixture {
             directory,
             "qeynos",
             "HUM",
-            &eq_client_assets::characters::DonorArchives::default(),
+            &eq_client_assets::characters::CharacterArchives::default(),
         )
         .unwrap();
         height = human.height();
@@ -1955,7 +1955,7 @@ fn observe_script_speed(
     let intent = controls.intent(
         &keyboard,
         crate::keys::movement::commands(keys.scripted()),
-        keys.focused(),
+        keys.has_keyboard(),
         (0., 0.),
         None,
     );
@@ -2033,16 +2033,6 @@ fn script_speed_scene() -> Scene {
         .single(world)
         .unwrap();
     assert!(world.get::<Window>(window).unwrap().focused);
-    // The attended driver requires the backend report as well as the flag;
-    // it records this event even before an executor is installed.
-    assert!(
-        world
-            .write_message(bevy::window::WindowFocused {
-                window,
-                focused: true,
-            })
-            .is_some()
-    );
     scene.speed_trace = Some(Vec::new());
     scene
 }
@@ -2136,11 +2126,11 @@ fn speed_leg_result(scene: &Scene, origin: SpeedOrigin, walking: bool, last: Row
             (origin, walking, expected)
         );
         assert!(row.rate.is_finite() && row.rate > 0.);
-        if origin == SpeedOrigin::AuthoredMove || walking {
+        if walking {
             assert_eq!(
                 row.owner,
                 SpeedOwner::Ordinary,
-                "authored acts and explicit Walk retain their ordinary owner"
+                "explicit Walk retains its ordinary owner"
             );
         }
     }
@@ -2172,11 +2162,11 @@ fn speed_leg_result(scene: &Scene, origin: SpeedOrigin, walking: bool, last: Row
         last.accepted,
         last.shown,
     );
-    if origin == SpeedOrigin::PhysicalForward && !walking {
+    if !walking {
         assert!(
             rows.iter()
                 .any(|row| row.owner == SpeedOwner::CompletedFrame),
-            "physical Forward must exercise the completed-frame owner"
+            "Forward must exercise the completed-frame owner, whoever holds it"
         );
         assert!(ground_samples > 0);
     }
@@ -2300,10 +2290,16 @@ fn paired_script_speed_leg(pair: &mut [Scene; 2], walking: bool, crossing: bool)
         pair[1].app.world().resource::<SpeedInputs>().0.len()
     );
     let [authored, physical] = last.unwrap();
-    [
+    let travelled = [
         speed_leg_result(&pair[0], SpeedOrigin::AuthoredMove, walking, authored),
         speed_leg_result(&pair[1], SpeedOrigin::PhysicalForward, walking, physical),
-    ]
+    ];
+    assert_eq!(
+        travelled[0].to_bits(),
+        travelled[1].to_bits(),
+        "a script's move goes exactly as far as the held key: {travelled:?}"
+    );
+    travelled
 }
 
 #[test]
@@ -2457,8 +2453,11 @@ fn native_ground_a_grant_hands_ordinary_motion_only_the_unspent_accepted_interva
     assert_eq!(handoff.sampled, sampled);
     assert_eq!(handoff.accepted_at, handoff.stamp.created);
     assert_eq!(handoff.mode, MovementMode::Forward);
-    assert!((handoff.ordinary_span.unwrap() - interval).abs() < 0.000_001);
-    assert!(speed_distance(accepted, handoff.accepted) <= SPEED_BEFORE.0 * interval + 0.01);
+    // The ordinary path goes on from the place shown, so the sample holds what
+    // the frames before it showed and its own steps, and none of it twice.
+    let gone = speed_distance(accepted, handoff.accepted);
+    assert!(gone <= SPEED_BEFORE.0 * interval + 0.01);
+    assert!(gone >= SPEED_BEFORE.0 * (interval - 1. / 60.), "{gone}");
     for _ in 0..20 {
         script_speed_frame(&mut scene, true);
     }
@@ -2470,6 +2469,41 @@ fn native_ground_a_grant_hands_ordinary_motion_only_the_unspent_accepted_interva
         script_speed_frame(&mut scene, false);
     }
     assert_eq!(scene.refusals, 0);
+}
+
+/// A held key ends with the window. What the player set going does not.
+#[test]
+fn losing_the_window_ends_a_held_walk_but_not_autorun() {
+    let apart = |a: eq_client_core::WorldPosition, b: eq_client_core::WorldPosition| {
+        (a.x - b.x).hypot(a.y - b.y)
+    };
+    for autorun in [false, true] {
+        let mut scene = Scene::new(0, true);
+        for _ in 0..60 {
+            scene.step(true);
+        }
+        assert!(apart(scene.origin, scene.owner.position()) > 1.);
+        if autorun {
+            scene
+                .app
+                .world_mut()
+                .resource_mut::<Controls>()
+                .choices
+                .autorun = true;
+        }
+        crate::keys::testing::lose_window(&mut scene.app);
+        // The last steps before the stop reaches the server.
+        for _ in 0..30 {
+            scene.step(false);
+        }
+        let from = scene.owner.position();
+        for _ in 0..60 {
+            scene.step(false);
+        }
+        let moved = apart(from, scene.owner.position());
+        assert_eq!(moved > 1., autorun, "moved {moved}");
+        assert!(autorun || moved < 0.001, "moved {moved}");
+    }
 }
 
 #[test]
@@ -2675,16 +2709,21 @@ fn native_ground_paused_translation_keeps_the_independent_mouse_heading_preview(
         scene.step(true);
     }
     let before = latency_tests::shown(&mut scene.app).0;
+    scene
+        .app
+        .world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .qol
+        .run_speed_multiplier = eq_client_core::movement::RunSpeedMultiplier::MAX;
     {
         let mut controls = scene.app.world_mut().resource_mut::<Controls>();
-        controls.choices.walking = true;
-        controls.granted.walk_speed = Some(3.);
         controls.turn.mouse_heading = Some(37.125);
     }
     let row = scene.step(true);
     assert_eq!(
         row.shown, before,
-        "unsupported Walk advanced native translation"
+        "another run speed advanced native translation"
     );
     assert!(
         scene

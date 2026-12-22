@@ -46,19 +46,10 @@ pub struct Projection {
 }
 
 impl Mechanics {
-    /// Whether every effect is known to leave mana/endurance capacity unchanged.
-    /// This is independent of duration, caster level and instrument scaling. It
-    /// does not establish stacking: callers must also check possibly replaced buffs.
-    #[must_use]
-    pub fn preserves_mana_and_endurance_capacity(&self) -> bool {
-        self.effects
-            .iter()
-            .all(|effect| matches!(effect.id, 0..=3 | 10..=15 | 69 | 79 | 254))
-    }
-
     /// Projects direct resource effects without turning unsupported mechanics into zero.
-    /// Stacking, instrument scaling, focus and server-specific adjustments remain external.
-    pub fn resource_projection(&self, caster_level: u16) -> Projection {
+    /// `amount` works out one effect; stacking, focus and server-specific adjustments
+    /// remain external.
+    pub fn resource_projection(&self, amount: impl Fn(&Effect) -> Option<i64>) -> Projection {
         let mut result = Projection::default();
         for (slot, &effect) in self.effects.iter().enumerate() {
             match effect.id {
@@ -73,7 +64,7 @@ impl Mechanics {
                     continue;
                 }
             }
-            let Some(value) = effect.base_magnitude(caster_level) else {
+            let Some(value) = amount(&effect) else {
                 result.unresolved.push(UnresolvedEffect { slot, effect });
                 continue;
             };
@@ -124,16 +115,6 @@ mod tests {
     }
 
     #[test]
-    fn capacity_independence_excludes_resource_stats_and_unknowns() {
-        for id in [0, 1, 2, 3, 10, 11, 12, 13, 14, 15, 69, 79, 254] {
-            assert!(spell(&[(id, 99, 999)]).preserves_mana_and_endurance_capacity());
-        }
-        for id in [4, 5, 6, 7, 8, 9, 97, 159, 190, 9999] {
-            assert!(!spell(&[(id, 0, 100)]).preserves_mana_and_endurance_capacity());
-        }
-    }
-
-    #[test]
     fn distinct_attributes_and_capacity_fields_keep_penalties() {
         let projection = spell(&[
             (4, 1, 100),
@@ -148,7 +129,7 @@ mod tests {
             (190, 10, 100),
             (159, 20, 100),
         ])
-        .resource_projection(1);
+        .resource_projection(|effect| effect.base_magnitude(1));
         assert_eq!(projection.unresolved, []);
         assert_eq!(
             projection.modifiers,
@@ -177,7 +158,7 @@ mod tests {
             (9999, 0, 100),
             (9, 10, 102),
         ])
-        .resource_projection(3);
+        .resource_projection(|effect| effect.base_magnitude(3));
         assert_eq!(
             projection.modifiers,
             Modifiers {
@@ -200,7 +181,8 @@ mod tests {
     #[test]
     fn maximum_hp_and_one_time_heal_are_not_double_counted() {
         // Synthetic values for the documented buff pattern: AC, max HP, immediate HP.
-        let projection = spell(&[(1, 3, 100), (69, 7, 100), (79, 7, 100)]).resource_projection(2);
+        let projection = spell(&[(1, 3, 100), (69, 7, 100), (79, 7, 100)])
+            .resource_projection(|effect| effect.base_magnitude(2));
         assert_eq!(projection.unresolved, []);
         assert_eq!(
             projection.modifiers,

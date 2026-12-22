@@ -1,0 +1,2 @@
+fixes:
+  - "The client rejects damaged archives and limits textures to 16,384 pixels per side and 512 MiB each. If a pack exceeds that limit or can’t be read, you’ll see the installed textures instead."

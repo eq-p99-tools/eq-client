@@ -1,6 +1,7 @@
 //! Buff display and explicit right-click cancellation of a beneficial buff
 //! in a received or modelled slot.
 use super::{online::OnlineState, spell_icons, spellbook::SpellNames, windows};
+use crate::controls_base::{Button, Interaction};
 use crate::{
     skinned::Shows,
     theme::{self, Size},
@@ -838,7 +839,7 @@ fn resource_hint(
     let Some((mechanics, level)) = mechanics.zip(level.filter(|level| *level != 0)) else {
         return "\nBonuses unavailable".into();
     };
-    let projection = mechanics.resource_projection(level);
+    let projection = mechanics.resource_projection(|effect| effect.base_magnitude(level));
     let stats = projection.modifiers;
     let mut lines = Vec::new();
     let attributes = [
@@ -910,12 +911,7 @@ impl Plugin for BuffsPlugin {
         );
         // The normal art follows skin construction and button states. It must
         // not join the earlier buff group, which precedes spell icon updates.
-        app.add_systems(
-            Update,
-            (frames, skinned_labels)
-                .in_set(crate::Slot::Fill)
-                .in_set(crate::Stage::Present),
-        );
+        app.add_systems(Update, (frames, skinned_labels).in_set(crate::Slot::Fill));
     }
 }
 

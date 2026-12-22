@@ -2,7 +2,7 @@
 //! them, its doors and ground objects, and the corpse or merchant the player
 //! is dealing with. All of it is the zone's, so leaving the zone forgets it
 //! in one step.
-use super::{Notice, Spawn, trade::Trade};
+use super::{Ignored, Notice, Spawn, trade::Trade};
 use crate::{
     PostureState, SpawnKind, SpawnState, WorldPosition,
     combat::ConColor,
@@ -13,10 +13,11 @@ use crate::{
 };
 use std::{collections::BTreeMap, time::Instant};
 
-/// One admission's received exit mapping and its publication state.
+/// One admission's received exit mapping and pads, and their publication state.
 #[derive(Default)]
 pub(super) struct LineZones {
     pub(super) destinations: BTreeMap<u32, u16>,
+    pub(super) pads: crate::PadLines,
     pub(super) revision: u64,
 }
 
@@ -135,7 +136,7 @@ pub(super) struct Zone {
     pub(super) native_practice_skills: std::collections::BTreeSet<u32>,
     /// The world container the player asked to open, until the server
     /// answers.
-    pub(super) asked_container: Option<u32>,
+    pub(super) asked_container: Option<super::waits::AskedContainer>,
     /// Generic object requests and their alternate container grant.
     pub(super) object_clicks: ObjectClicks,
     /// The world container open for the player, such as a forge.
@@ -182,6 +183,7 @@ impl Zone {
                     revision: *revision,
                     incarnation: *revision,
                     reported: now,
+                    helm: spawn.appearance.show_helm,
                 },
             );
         }
@@ -326,6 +328,12 @@ impl Zone {
     pub(super) fn wear(&mut self, change: &WearChange) {
         if let Some(spawn) = self.spawns.get_mut(&change.spawn_id) {
             spawn.state.appearance.apply(change);
+            // Every head wear change counts, one that names the helm the
+            // spawn already wears too: that is how a player who turns Show
+            // My Helm on is told of.
+            if change.slot == crate::outfit::TextureSlot::Head {
+                spawn.build_head();
+            }
         }
     }
 
@@ -396,6 +404,7 @@ impl Zone {
             spawn.state.kind = kind;
             spawn.state.pet_owner = None;
             still_if_corpse(&mut spawn.state);
+            spawn.build_head();
             spawn.revision = *revision;
         }
     }
@@ -458,10 +467,10 @@ impl super::ClientWorld {
                 if let Some(notice) = self.bystander_damage(damage, player.spawn_id, now) {
                     changes.notices.push(notice);
                 } else {
-                    changes.ignored = true;
+                    changes.ignore(Ignored::ByDesign);
                 }
             }
-            _ => changes.ignored = true,
+            _ => changes.ignore(Ignored::ByDesign),
         }
     }
 
@@ -529,8 +538,8 @@ impl super::ClientWorld {
     /// someone else, as the Titanium program's 0x4a56e3 prints it (read
     /// R49-3b): an environmental record has source 0, and `EQEmu` sends
     /// the player's own non-fall record back to them. A drowning record
-    /// also counts toward [`Self::drowning_records`]. Departure, labelled
-    /// (recording checklist 6.491f): the program also takes the amount off
+    /// also counts toward [`Self::drowning_records`]. Labelled departure
+    /// `environment-hp-once` (recording checklist 6.491f): the program also takes the amount off
     /// its local HP a second time; this client keeps HP the server's, so it
     /// does not. A record whose source is the player keeps the combat line,
     /// where the program prints the type line too: inferred unreached, as
@@ -567,7 +576,7 @@ impl super::ClientWorld {
         changes: &mut super::Changes,
     ) {
         if !prints_hazard_lines(self.generation) {
-            changes.ignored = true;
+            changes.ignore(Ignored::ByDesign);
             return;
         }
         // The native reporter sends first and subtracts locally afterward
@@ -608,10 +617,12 @@ impl super::ClientWorld {
         server_selected: bool,
         changes: &mut super::Changes,
     ) {
-        if !self.target.accepts_updates
-            || self.is_dead()
-            || self.transfers.pending()
-            || request_id > self.target_sequence
+        if !self.target.accepts_updates || self.is_dead() || self.transfers.pending() {
+            changes.ignore(self.out_of_phase().unwrap_or(Ignored::NotAdmitted));
+            return;
+        }
+        // Overtaken by a newer choice or a newer word.
+        if request_id > self.target_sequence
             || request_id < self.target.reported_request
             || self.target.authority.is_some_and(|old| {
                 state.revision < old.revision
@@ -619,7 +630,7 @@ impl super::ClientWorld {
                         && request_id == self.target.reported_request)
             })
         {
-            changes.ignored = true;
+            changes.ignore(Ignored::ByDesign);
             return;
         }
         let stale_local_choice = !server_selected
@@ -671,14 +682,16 @@ impl super::ClientWorld {
         reason: &str,
         changes: &mut super::Changes,
     ) {
-        if !self.connected
-            || self.is_dead()
-            || self.transfers.pending()
-            || self.target.request_id != request_id
+        if !self.connected || self.is_dead() || self.transfers.pending() {
+            changes.ignore(self.out_of_phase().unwrap_or(Ignored::NotConnected));
+            return;
+        }
+        // A newer choice took this one's place.
+        if self.target.request_id != request_id
             || self.target.selected != spawn_id
             || self.target.sent
         {
-            changes.ignored = true;
+            changes.ignore(Ignored::ByDesign);
             return;
         }
         if let Some(state) = state {
@@ -694,7 +707,7 @@ impl super::ClientWorld {
                 ..super::Target::default()
             };
         }
-        if !changes.ignored {
+        if !changes.ignored() {
             changes
                 .notices
                 .push(Notice::TargetRefused(reason.to_owned()));
@@ -755,6 +768,9 @@ impl super::ClientWorld {
             if keep_gender {
                 spawn.state.gender = gender;
             }
+            if matches!(change, AppearanceChange::Illusion(_)) {
+                spawn.build_head();
+            }
         }
         let Some(player) = self.player.as_mut().filter(|p| p.spawn_id == id) else {
             return;
@@ -790,7 +806,6 @@ impl super::ClientWorld {
             .filter(|player| player.spawn_id == change.spawn_id)
         {
             player.appearance.apply(change);
-            self.held_models.clear_hand(change.slot);
         }
     }
 
@@ -808,7 +823,7 @@ impl super::ClientWorld {
                 string_id,
             });
         } else {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
         }
     }
 
@@ -834,7 +849,7 @@ impl super::ClientWorld {
             .session_id
             .zip(self.player.as_ref())
             .zip(self.zone.objects.entries().get(&id))
-            .filter(|_| self.zone.asked_container.is_none() && self.zone.container.is_none())
+            .filter(|_| self.pending_container_open().is_none() && self.zone.container.is_none())
             .map(|((admission, player), object)| ObjectClick {
                 admission,
                 actor: player.spawn_id,
@@ -855,7 +870,7 @@ impl super::ClientWorld {
             return false;
         };
         let accepted = !self.zone.object_clicks.exhausted
-            && self.zone.asked_container.is_none()
+            && self.pending_container_open().is_none()
             && self.zone.container.is_none()
             && matches!(view.object_type, 15 | 17 | 19 | 21 | 22)
             && self.session_id == Some(click.admission)
@@ -963,9 +978,7 @@ impl super::ClientWorld {
             {
                 grant.closing = true;
             }
-            if self.zone.asked_container == Some(*drop_id) {
-                self.zone.asked_container = None;
-            }
+            self.container_refused(*drop_id);
             if self
                 .zone
                 .container
@@ -985,7 +998,7 @@ impl super::ClientWorld {
         }
         if let crate::ground::ObjectUpdate::Container(view) = update
             && own.is_some_and(|own| u32::from(own) == view.player_id)
-            && (self.zone.asked_container == Some(view.drop_id) || self.solicited_object_view(view))
+            && (self.asked_container(view.drop_id) || self.solicited_object_view(view))
         {
             self.zone.asked_container = None;
             if view.open {
@@ -1009,12 +1022,10 @@ impl super::ClientWorld {
                 if let Some(click) = self.zone.object_clicks.pending.get_mut(&drop_id) {
                     *click = None;
                 }
-                if self.zone.asked_container == Some(drop_id) {
-                    self.zone.asked_container = None;
-                }
+                self.container_refused(drop_id);
                 changes.notices.push(Notice::GroundRefused(error.clone()));
             }
-            _ => changes.ignored = true,
+            _ => changes.ignore(self.unlinked().unwrap_or(Ignored::ByDesign)),
         }
     }
 }

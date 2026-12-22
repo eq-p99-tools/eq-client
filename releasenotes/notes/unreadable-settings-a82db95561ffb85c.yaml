@@ -1,0 +1,3 @@
+fixes:
+  - "The client leaves locked, damaged or unreadable newer settings files alone and names them in chat. Your settings, including the login server list, load when the files become readable again."
+  - "Saving your options, key bindings, window layout or open windows preserves entries written by newer clients."

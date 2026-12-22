@@ -1,6 +1,16 @@
 //! A walk in progress: its route, doors, stalls and arrival.
 use crate::script::*;
 
+/// How long a walk may wait for the zone's floors and mesh, on top of its own
+/// time.
+const HOLD: Duration = Duration::from_mins(5);
+
+/// Notes that the walk waits for what it is planned on, and whether it has for
+/// too long.
+fn held(script: &mut Script, now: Duration) -> bool {
+    now.saturating_sub(*script.walk_held.get_or_insert(now)) >= HOLD
+}
+
 /// Whether the step is done this frame; false also when it stopped the run.
 #[allow(clippy::too_many_lines)]
 pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) -> bool {
@@ -34,12 +44,32 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 Step::WalkPlace { range, .. } => Some(*range),
                 _ => None,
             };
+            // A walk to a zone line is done once that takes the player on.
+            let exit = walking::exit_of(step);
+            match exit.map(|exit| walking::taken(script, &*online, exit)) {
+                Some(walking::Taken::On) => {
+                    script.walked_out = true;
+                    return true;
+                }
+                Some(walking::Taken::Leaving) => {
+                    script.release_step(&mut *keys, &mut *mouse);
+                    if elapsed >= *duration {
+                        script.walk_failed(
+                            &mut *keys,
+                            &mut *mouse,
+                            "walk ran out of time between zones",
+                        );
+                    }
+                    return false;
+                }
+                Some(walking::Taken::No) | None => (),
+            }
             // Validate admission even while detached. Geometry may wait,
             // but the detached interval is not route steering time.
             let ready = match walking::scene_ready(script, &*online) {
                 Ok(ready) => ready,
                 Err(reason) => {
-                    script.stop(&mut *keys, &mut *mouse, &reason);
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
                     return false;
                 }
             };
@@ -65,12 +95,13 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.following = None;
                 script.search_frames = None;
                 script.door_wait = None;
+                script.lift_wait = None;
             }
             let elapsed = elapsed.saturating_sub(paused.unwrap_or(Duration::ZERO));
             if !ready {
                 script.release_step(&mut *keys, &mut *mouse);
-                if elapsed >= *duration {
-                    script.stop(
+                if held(script, now) {
+                    script.walk_failed(
                         &mut *keys,
                         &mut *mouse,
                         "walk ran out of time waiting for current-zone geometry",
@@ -83,9 +114,13 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .as_ref()
                 .and_then(|collision| collision.0.as_ref());
             let (Some(world), Some(body)) = (world, body) else {
-                script.stop(&mut *keys, &mut *mouse, "walk lost its goal or collision");
+                script.walk_failed(&mut *keys, &mut *mouse, "walk lost its goal or collision");
                 return false;
             };
+            // The route is planned and followed in its own view; what the
+            // body itself does on a leg is asked of the zone's.
+            let solid = world;
+            let world = &eq_client_movement::body_model::route_world(client, solid);
             let range = match step {
                 Step::Walk(range, _)
                 | Step::WalkObject { range, .. }
@@ -99,15 +134,23 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 client,
                 body,
                 world,
-                observed.7.as_deref(),
-                observed.4.vertical.airborne.is_some(),
+                observed.6.as_deref(),
+                observed.14.7.as_deref(),
+                observed.3.vertical.airborne.is_some(),
                 range,
             ) {
-                Ok(true) => (),
+                Ok(true) => {
+                    // The wait took none of the time the walk was given.
+                    if let Some(since) = script.walk_held.take()
+                        && let Some((_, began)) = &mut script.current
+                    {
+                        *began += now.saturating_sub(since);
+                    }
+                }
                 Ok(false) => {
                     script.release_step(&mut *keys, &mut *mouse);
-                    if elapsed >= *duration {
-                        script.stop(
+                    if held(script, now) {
+                        script.walk_failed(
                             &mut *keys,
                             &mut *mouse,
                             "walk ran out of time waiting for its destination or current-zone mesh",
@@ -116,7 +159,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     return false;
                 }
                 Err(reason) => {
-                    script.stop(&mut *keys, &mut *mouse, &reason);
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
                     return false;
                 }
             }
@@ -129,7 +172,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 Some(world),
                 None,
             ) else {
-                script.stop(
+                script.walk_failed(
                     &mut *keys,
                     &mut *mouse,
                     "walk lost its current-zone destination",
@@ -141,14 +184,14 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .player()
                 .and_then(|player| online.world().posture(player.spawn_id));
             let height = crate::posture::movement_height(client, online.world(), &body, posture);
-            let headroom_refused = observed.4.vertical.headroom_refused
+            let headroom_refused = observed.3.vertical.headroom_refused
                 && observed
-                    .4
+                    .3
                     .sample
                     .last_sent
                     .is_some_and(|sent| real.now().saturating_duration_since(sent) <= elapsed);
-            if headroom_refused && !observed.4.vertical.headroom_retry {
-                script.stop(&mut *keys, &mut *mouse, HEADROOM_REFUSED);
+            if headroom_refused && !observed.3.vertical.headroom_retry {
+                script.walk_failed(&mut *keys, &mut *mouse, HEADROOM_REFUSED);
                 return false;
             }
             if headroom_refused && posture != Some(eq_client_core::PostureState::Ducking) {
@@ -158,7 +201,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 // Keep the ordinary timeout while waiting for the same
                 // admission's automatic Duck. Input owns that request.
                 if elapsed >= *duration {
-                    script.stop(
+                    script.walk_failed(
                         &mut *keys,
                         &mut *mouse,
                         "walk ran out of time waiting for automatic duck",
@@ -188,28 +231,32 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.search_frames = None;
                 (0.0, 0.0)
             };
+            let in_exit = exit.is_some_and(|exit| walking::watch_exit(script, &*online, exit, now));
             let Some(route) = script.route.as_mut() else {
-                script.stop(&mut *keys, &mut *mouse, "walk lost its route");
+                script.walk_failed(&mut *keys, &mut *mouse, "walk lost its route");
                 return false;
             };
             if script.door_wait.is_none() {
                 route.refresh_passages(world, feet, goal, |id| route_door(&*online, id));
             }
+            route.lifts_leaving(leaving_lifts(&*online));
             let searching = route.is_searching();
             route.movement_height(height, feet, goal);
             let call = std::time::Instant::now();
             // Off the ground, the fall brings the walker to its waypoint.
             let falling = observed
-                .4
+                .3
                 .vertical
                 .airborne
                 .as_ref()
                 .is_some_and(|airborne| airborne.peak().is_some());
             // A fresh player position can reach the destination while an older path is still in flight.
-            let step = if !falling
-                && place_range
-                    .is_some_and(|range| walking::end(feet, goal, range, false, false) == Ok(true))
-            {
+            let step = if in_exit
+                || !falling
+                    && exit.is_none()
+                    && place_range.is_some_and(|range| {
+                        walking::end(feet, goal, range, false, false) == Ok(true)
+                    }) {
                 RouteStep::Arrived
             } else {
                 route.next_with(world, (feet, falling), goal, SEARCH_BUDGET, now)
@@ -219,7 +266,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 if !falling
                     && script.following.is_none_or(|last| last.toward != toward)
                     && let Err(reason) = drops::leg(
-                        &world.clone().with_collision_height(height),
+                        &solid.clone().with_collision_height(height),
                         online.world(),
                         client,
                         body,
@@ -228,7 +275,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         script.allow_drops,
                     )
                 {
-                    script.stop(&mut *keys, &mut *mouse, reason);
+                    script.walk_failed(&mut *keys, &mut *mouse, reason);
                     return false;
                 }
                 let traced = script.following.and_then(|following| following.traced);
@@ -245,9 +292,9 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         feet = ?eq_point(feet),
                         toward = ?eq_point(toward),
                         goal = ?eq_point(goal),
-                        mesh_generation = ?observed.7.as_deref().map(crate::zone_navmesh::ZoneNavMesh::generation),
-                        profile = ?observed.7.as_deref().map(|meshes| meshes.walker_size(body, client)),
-                        polygons = ?observed.7.as_deref().and_then(|meshes| {
+                        mesh_generation = ?observed.6.as_deref().map(crate::zone_navmesh::ZoneNavMesh::generation),
+                        profile = ?observed.6.as_deref().map(|meshes| meshes.walker_size(body, client)),
+                        polygons = ?observed.6.as_deref().and_then(|meshes| {
                             meshes.for_zone_walker(online.world().zone(), meshes.walker_size(body, client)).ok()
                         }).map(|mesh| (mesh.locate(feet), mesh.locate(toward), mesh.locate(goal))),
                         index = following.index,
@@ -257,7 +304,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     );
                 }
                 script.following = Some(following);
-                log_quiet(&mut script.quiet, &observed.4, real.now());
+                log_quiet(&mut script.quiet, &observed.3, real.now());
             } else {
                 script.quiet = None;
             }
@@ -291,7 +338,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             } else if searching && !route.is_searching() {
                 let (waypoints, partial) = (route.remaining(), route.partial());
                 let (expanded, open) = route.searched().unwrap_or_default();
-                let (height, drops) = (route.height(), observed.4.vertical.airborne.is_some());
+                let (height, drops) = (route.height(), observed.3.vertical.airborne.is_some());
                 let reach = route.reach();
                 let timing = route.search_timing().unwrap_or_default();
                 let planned = Planned::of(route.planned());
@@ -339,7 +386,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     true,
                     (feet, height),
                     script.following,
-                    &observed.4,
+                    &observed.3,
                     world,
                     real.now(),
                 );
@@ -363,16 +410,16 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
             let (arrived, out_of_time) = match step {
                 RouteStep::Unreachable => {
                     log_end(&*online);
-                    script.stop(&mut *keys, &mut *mouse, "no walkable path from here");
+                    script.walk_failed(&mut *keys, &mut *mouse, "no walkable path from here");
                     return false;
                 }
                 RouteStep::Stalled => {
-                    let refused = observed.4.sample.refused.as_deref();
+                    let refused = observed.3.sample.refused.as_deref();
                     log_stall(
                         false,
                         (feet, height),
                         script.following,
-                        &observed.4,
+                        &observed.3,
                         world,
                         real.now(),
                     );
@@ -381,7 +428,29 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         |refused| format!("walk made no progress; last step refused: {refused}"),
                     );
                     log_end(&*online);
-                    script.stop(&mut *keys, &mut *mouse, &reason);
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
+                    return false;
+                }
+                RouteStep::Arrived if in_exit => {
+                    script.release_step(&mut *keys, &mut *mouse);
+                    if script
+                        .exit_since
+                        .is_some_and(|since| now.saturating_sub(since) >= walking::EXIT_WAIT)
+                    {
+                        script.walk_failed(
+                            &mut *keys,
+                            &mut *mouse,
+                            "the walk stands in the zone line, but the server did not take the player on",
+                        );
+                    }
+                    return false;
+                }
+                RouteStep::Arrived if exit.is_some() => {
+                    script.walk_failed(
+                        &mut *keys,
+                        &mut *mouse,
+                        "the way ends beside the zone line, not in it",
+                    );
                     return false;
                 }
                 RouteStep::Arrived => (true, false),
@@ -402,7 +471,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                         .unwrap_or(DoorWait::new(id));
                     let open = door.and_then(eq_client_core::doors::Door::active_endpoint);
                     let hinge = observed
-                        .6
+                        .5
                         .as_ref()
                         .and_then(|hinges| hinges.0.get(&id).copied());
                     match wait.act(open, hinge, within_use, now) {
@@ -439,12 +508,25 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     }
                     (false, elapsed >= *duration)
                 }
+                RouteStep::Lift(end) => {
+                    // Beside the lift until it comes, or on it until it arrives.
+                    script.release_step(&mut *keys, &mut *mouse);
+                    let clocks = (now, real.now());
+                    if let Err(reason) = await_lift(script, &*online, &observed.1, end, clocks) {
+                        info!(id = end.id, reason, "Script walk does without a lift");
+                        if let Some(route) = script.route.as_mut() {
+                            route.refused_lift(end.id, feet, goal);
+                        }
+                    }
+                    (false, elapsed >= *duration)
+                }
                 RouteStep::Searching => {
                     // Stand still while a stalled route searches again.
                     script.release_step(&mut *keys, &mut *mouse);
                     (false, elapsed >= *duration)
                 }
                 RouteStep::Toward(next) => {
+                    script.lift_wait = None;
                     if let Some(DoorWait {
                         id,
                         asked: Some(asked),
@@ -462,7 +544,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                                 &crate::scene_collision::player_view(
                                     world,
                                     bare_terrain.as_deref(),
-                                    observed.9.as_deref(),
+                                    observed.8.as_deref(),
                                     &*online,
                                 ),
                                 feet,
@@ -478,7 +560,14 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     (false, elapsed >= *duration)
                 }
             };
-            let ended = if let Some(range) = place_range {
+            let ended = if exit.is_some() {
+                // Near the line is not in it, however near the walk may end.
+                Some(if out_of_time {
+                    Err("walk ran out of time before the zone line took the player on".into())
+                } else {
+                    Ok(false)
+                })
+            } else if let Some(range) = place_range {
                 Some(walking::end(feet, goal, range, arrived, out_of_time))
             } else {
                 object_range.map(|range| object_walk_end(distance, range, arrived, out_of_time))
@@ -493,7 +582,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 }
                 Some(Err(reason)) => {
                     log_end(&*online);
-                    script.stop(&mut *keys, &mut *mouse, &reason);
+                    script.walk_failed(&mut *keys, &mut *mouse, &reason);
                     false
                 }
             }

@@ -1,6 +1,10 @@
 //! Pointer navigation stays inside the map and never moves the character/camera.
 use super::{MapCanvas, MapView, Projection, ZOOM_STEPS, entities::Marker};
-use crate::windows::{Shown, WindowId, pointer::Wheel};
+use crate::controls_base::Interaction;
+use crate::windows::{
+    Shown, WindowId,
+    pointer::{Point, Pointer, Wheel},
+};
 use bevy::{
     input::ButtonState,
     prelude::*,
@@ -35,11 +39,6 @@ impl Gesture {
                 {
                     pressed = self.cursor;
                 }
-                WindowEvent::WindowFocused(event) if event.window == window && !event.focused => {
-                    self.cursor = None;
-                    self.drag = None;
-                    pressed = None;
-                }
                 _ => (),
             }
         }
@@ -55,9 +54,12 @@ struct Drag {
     /// Whether the press began on the canvas itself, not a marker: a click
     /// there selects the label under it, or none.
     bare: bool,
+    /// Which pointer holds it.
+    scripted: bool,
 }
 
-type Surfaces<'w, 's> = Query<
+/// What a press on the map may land on: the canvas, or a marker on it.
+pub(super) type Surfaces<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static Interaction),
@@ -69,7 +71,11 @@ type Surfaces<'w, 's> = Query<
 >;
 
 /// Converts physical screen coordinates into this canvas's logical coordinates.
-fn local(cursor: Vec2, transform: &UiGlobalTransform, node: &ComputedNode) -> Option<Vec2> {
+pub(super) fn local(
+    cursor: Vec2,
+    transform: &UiGlobalTransform,
+    node: &ComputedNode,
+) -> Option<Vec2> {
     Some(
         (transform.try_inverse()?.transform_point2(cursor) + node.size() / 2.0)
             * node.inverse_scale_factor(),
@@ -109,8 +115,7 @@ pub(crate) fn input(
     mut gesture: Local<Gesture>,
     mut events: MessageReader<WindowEvent>,
     ui: crate::windows::pointer::PointerUi,
-    authored: Option<Res<crate::script::AuthoredInput>>,
-    pointer: Option<Res<crate::script::ScriptPointer>>,
+    pointer: Pointer,
 ) {
     let Ok((window_id, window)) = windows.single() else {
         events.clear();
@@ -118,21 +123,14 @@ pub(crate) fn input(
     };
     let pressed = gesture.press(events.read(), window_id, window.scale_factor());
     let canvas = canvases.single().ok();
-    let scripted = authored
-        .as_deref()
-        .zip(pointer.as_deref())
-        .and_then(|(input, pointer)| input.left_at(canvas?.0, *pointer))
-        .map(|at| at * window.scale_factor());
-    let context = scripted
-        .or_else(|| {
-            window
-                .focused
-                .then(|| window.physical_cursor_position())
-                .flatten()
-        })
-        .zip(canvas);
-    let Some((cursor, (canvas, node, transform))) =
-        context.filter(|_| shown.displayed(WindowId::Map))
+    let context = pointer.point().zip(canvas);
+    let Some((
+        Point {
+            at: cursor,
+            scripted,
+        },
+        (canvas, node, transform),
+    )) = context.filter(|_| shown.displayed(WindowId::Map))
     else {
         *gesture = Gesture::default();
         return;
@@ -142,7 +140,7 @@ pub(crate) fn input(
     };
     let size = node.size() * node.inverse_scale_factor();
     if mouse.just_pressed(MouseButton::Left) {
-        let origin = scripted.or(pressed).unwrap_or(cursor);
+        let origin = pressed.filter(|_| !scripted).unwrap_or(cursor);
         gesture.drag = ui
             .top_at(origin)
             .filter(|surface| surfaces.contains(*surface))
@@ -154,10 +152,11 @@ pub(crate) fn input(
                 pan: view.pan,
                 scale: projection.scale,
                 bare: surface == canvas,
+                scripted,
             });
     }
     if let Some(drag) = &gesture.drag {
-        if drag.canvas != canvas {
+        if drag.canvas != canvas || drag.scripted != scripted {
             gesture.drag = None;
         } else if at.distance(drag.start) > 3.0 {
             // Release tracking precedes this system; claim both the pending and
@@ -170,6 +169,7 @@ pub(crate) fn input(
         // Labels are selected only while the toolbar is open, as the
         // program selects them (0x5332f1).
         if let Some(drag) = gesture.drag.take()
+            && mouse.just_released(MouseButton::Left)
             && drag.bare
             && shown.displayed(WindowId::MapToolbar)
             && drag.canvas == canvas

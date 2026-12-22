@@ -1,0 +1,2 @@
+fixes:
+  - "Changing zones with **Rich Lighting** on now frees the old zone’s textures. The client used to keep about 110 MB of graphics memory allocated after each zone change."

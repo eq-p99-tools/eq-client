@@ -26,7 +26,23 @@
         -55.0625
       ],
       "heading": 0,
-      "camera_distance": 120
+      "camera_distance": 120,
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 1,
+        "time_type": 2,
+        "fog": [
+          200,
+          200,
+          220
+        ],
+        "fog_range": [
+          10,
+          800
+        ]
+      }
     },
     {
       "name": "zone-freporte",
@@ -41,12 +57,28 @@
       "camera_distance": 350,
       "masks": [
         [
-          250,
+          240,
           280,
-          90,
+          100,
           110
         ]
-      ]
+      ],
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 1,
+        "time_type": 2,
+        "fog": [
+          230,
+          200,
+          200
+        ],
+        "fog_range": [
+          10,
+          1200
+        ]
+      }
     },
     {
       "name": "zone-qeynos",
@@ -72,7 +104,23 @@
           185,
           106
         ]
-      ]
+      ],
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 1,
+        "time_type": 2,
+        "fog": [
+          200,
+          200,
+          210
+        ],
+        "fog_range": [
+          100,
+          1200
+        ]
+      }
     },
     {
       "name": "zone-erudnint",
@@ -101,6 +149,22 @@
       ],
       "tolerance": {
         "tile_fraction": 0.25
+      },
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 0,
+        "time_type": 4,
+        "fog": [
+          0,
+          0,
+          0
+        ],
+        "fog_range": [
+          0,
+          1000
+        ]
       }
     },
     {
@@ -113,7 +177,23 @@
         -3.84375
       ],
       "heading": 0,
-      "camera_distance": 150
+      "camera_distance": 150,
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 0,
+        "time_type": 2,
+        "fog": [
+          230,
+          255,
+          200
+        ],
+        "fog_range": [
+          10,
+          1600
+        ]
+      }
     },
     {
       "name": "zone-befallen",
@@ -127,7 +207,23 @@
       "heading": 0,
       "camera_distance": 120,
       "tolerance": {
-        "tile_fraction": 0.25
+        "tile_fraction": 0.35
+      },
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 0,
+        "time_type": 0,
+        "fog": [
+          0,
+          0,
+          30
+        ],
+        "fog_range": [
+          10,
+          800
+        ]
       }
     },
     {
@@ -143,6 +239,22 @@
       "camera_distance": 120,
       "tolerance": {
         "tile_fraction": 0.08
+      },
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 1,
+        "time_type": 1,
+        "fog": [
+          255,
+          50,
+          10
+        ],
+        "fog_range": [
+          10,
+          800
+        ]
       }
     },
     {
@@ -155,7 +267,23 @@
         -13.9
       ],
       "heading": 0,
-      "camera_distance": 300
+      "camera_distance": 300,
+      "demo": [
+        "player"
+      ],
+      "sky": {
+        "kind": 0,
+        "time_type": 1,
+        "fog": [
+          200,
+          230,
+          255
+        ],
+        "fog_range": [
+          10,
+          1200
+        ]
+      }
     },
     {
       "name": "ui-inventory",
@@ -183,8 +311,24 @@
       ]
     },
     {
+      "name": "ui-loot",
+      "guards": "Loot window with its items.",
+      "zone": "ecommons",
+      "demo": [
+        "loot"
+      ]
+    },
+    {
+      "name": "ui-merchant",
+      "guards": "Merchant window with its goods and prices.",
+      "zone": "ecommons",
+      "demo": [
+        "merchant"
+      ]
+    },
+    {
       "name": "ui-trade",
-      "guards": "Loot, merchant and trade windows with their items and coins.",
+      "guards": "Trade window with both sides, the offered items and coins.",
       "zone": "ecommons",
       "demo": [
         "trade"

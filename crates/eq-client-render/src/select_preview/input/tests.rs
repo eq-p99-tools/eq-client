@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls_base::Button;
 use crate::{Player, PlayerBody, chat, inventory, items, online};
 use bevy::{
     input::mouse::{MouseScrollUnit, MouseWheel},
@@ -79,6 +80,15 @@ fn drag(app: &mut App, delta: Vec2) {
 fn angles(app: &App, camera: Entity) -> (f32, f32) {
     let c = app.world().get::<OrbitCamera>(camera).unwrap();
     (c.yaw, c.pitch)
+}
+
+/// Another window comes to the front.
+fn leave(app: &mut App, window: Entity) {
+    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+    app.world_mut().write_message(bevy::window::WindowFocused {
+        window,
+        focused: false,
+    });
 }
 
 fn press(app: &mut App, down: bool) {
@@ -174,10 +184,7 @@ fn preview_focus_cancel_and_selection_changes_require_a_fresh_press() {
         press(&mut app, true);
         match boundary {
             0 => {
-                app.world_mut().write_message(WindowFocused {
-                    window,
-                    focused: false,
-                });
+                leave(&mut app, window);
             }
             1 => {
                 app.world_mut()
@@ -265,8 +272,8 @@ fn preview_wheel_zooms_like_play_and_stops_auto_turn_without_moving_the_characte
 }
 
 #[test]
-fn preview_wheel_respects_ui_scroll_ownership_focus_option_and_preview_lifetime() {
-    for boundary in 0..8 {
+fn preview_wheel_respects_ui_scroll_ownership_option_and_preview_lifetime() {
+    for boundary in 0..6 {
         let (mut app, camera, _, window) = app();
         app.update();
         match boundary {
@@ -293,25 +300,18 @@ fn preview_wheel_respects_ui_scroll_ownership_focus_option_and_preview_lifetime(
                     InheritedVisibility::VISIBLE,
                 ));
             }
-            2 => app.world_mut().get_mut::<Window>(window).unwrap().focused = false,
-            3 => {
+            2 => {
                 app.world_mut()
                     .resource_mut::<options::OptionsState>()
                     .options
                     .wheel_zoom = false;
             }
-            4 => app.world_mut().resource_mut::<Preview>().shown = None,
-            5 => app
+            3 => app.world_mut().resource_mut::<Preview>().shown = None,
+            4 => app
                 .world_mut()
                 .get_mut::<Window>(window)
                 .unwrap()
                 .set_physical_cursor_position(None),
-            6 => {
-                app.world_mut().write_message(WindowFocused {
-                    window,
-                    focused: false,
-                });
-            }
             _ => app
                 .world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()

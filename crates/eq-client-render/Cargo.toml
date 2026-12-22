@@ -13,7 +13,7 @@ anyhow.workspace = true
 serde_json.workspace = true
 bevy.workspace = true
 texpresso.workspace = true
-bevy_egui = { version = "0.42", default-features = false, features = ["render", "default_fonts", "manage_clipboard"] }
+bevy_egui = { version = "0.43.2", default-features = false, features = ["render", "default_fonts", "manage_clipboard"] }
 eq-client-assets.workspace = true
 eq-client-core.workspace = true
 eq-client-crash.workspace = true
@@ -28,6 +28,10 @@ zeroize.workspace = true
 linkify = "0.11.0"
 webbrowser = { version = "1.2.6", features = ["hardened"] }
 url = "2.5.8"
+
+[target.'cfg(windows)'.dependencies]
+# A safe call to stop the taskbar button's flashing after a tell.
+winsafe.workspace = true
 
 [dev-dependencies]
 eq-client-assets = { workspace = true, features = ["testing"] }

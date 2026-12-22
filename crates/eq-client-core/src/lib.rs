@@ -3,6 +3,8 @@
 pub use eq_client_axes as axes;
 
 pub mod alternate_advancement;
+pub mod atlas;
+pub mod atomic_file;
 pub mod breath;
 pub mod buffs;
 pub mod camp;
@@ -39,6 +41,7 @@ pub mod races;
 pub mod reading;
 pub mod resources;
 pub mod select_spots;
+pub mod services;
 pub mod skills;
 pub mod spell_tables;
 pub mod targeting;
@@ -72,6 +75,7 @@ pub use eq_network_game::movement::RootRules;
 pub use eq_network_game::played;
 pub use eq_network_game::rules;
 pub use eq_network_game::vision;
+pub use generations::stand_in as stand_in_server;
 pub mod character_creation;
 pub use eq_network_game::effects;
 pub use eq_network_game::exchange;
@@ -99,6 +103,7 @@ pub use eq_network_game::raid;
 pub use eq_network_game::reach;
 pub use eq_network_game::reports;
 pub use eq_network_game::resurrection;
+pub use eq_network_game::server_rules;
 pub use eq_network_game::servers;
 pub use eq_network_game::settings;
 pub use eq_network_game::socials;
@@ -128,8 +133,8 @@ pub use eq_network_game::zoning::ZoneOffer;
 pub use eq_network_game::zoning::ZoneRejection;
 pub use eq_network_game::zoning::ZoningAnswer;
 pub use eq_network_game::zoning::{
-    LeaveCommand, LocalPadCompletion, LocalPadCrossing, PadArrivalStep, SameZoneRelocation,
-    ZoneLineDestination, ZoningCommand,
+    LeaveCommand, LocalPadCompletion, LocalPadCrossing, PadArrivalStep, PadLines,
+    SameZoneRelocation, ZoneLineDestination, ZoningCommand,
 };
 pub use eq_network_game::{inspection, popups};
 

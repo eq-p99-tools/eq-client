@@ -1,0 +1,4 @@
+other:
+  - "**Breaking change for scripts** — Scripts already run without window focus on every server. This removes the wait-for-focus mode and `script::InputMode`, `Script::input_mode`, `ViewerConfig::script_input_mode`, `Phase::WaitingForFocus` and `Phase::WaitingForPointer`."
+fixes:
+  - "A script dragging a window keeps the mouse button down when you switch applications."

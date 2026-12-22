@@ -2,17 +2,21 @@
 //! connection, the admission, the player, their belongings and the zone
 //! around them.
 //!
-//! Updates from the session are its only writer, applied by
-//! [`ClientWorld::apply`], and each reset has one reason, which decides what
-//! is forgotten. Nothing here draws, so any front end can host the world and
-//! its rules are tested without one.
+//! News from the session writes it, applied by [`ClientWorld::apply`], and so
+//! do the player's own acts: what they asked for that still waits
+//! ([`Requests`]), their auto attack ([`AutoAttack`]) and the windows they
+//! close. Each reset has one reason, which decides what is forgotten. Nothing
+//! here draws, so any front end can host the world and its rules are tested
+//! without one.
 
 mod abilities;
 mod admission;
 mod answers;
 mod assist;
+mod attack;
 mod bazaar;
 mod belongings;
+mod buying;
 mod camping;
 mod cast_begin;
 mod casting;
@@ -23,10 +27,9 @@ mod consents;
 mod control;
 mod corpse_consent;
 mod dying;
-mod gem_timing;
+mod gems;
 mod group;
 mod guild;
-mod held_models;
 mod inventory_moves;
 mod items;
 mod landings;
@@ -34,15 +37,17 @@ mod link;
 mod local_notices;
 mod login;
 mod melody;
+mod merchant_limits;
 mod motions;
 mod moving;
 mod notice;
-mod p99_gems;
 mod pet_buffs;
+mod phase;
 mod place;
 mod popup;
 mod raid;
 mod read;
+mod requests;
 mod ruleset;
 mod spell_impact;
 mod spellbook;
@@ -52,29 +57,35 @@ mod tracking;
 mod trade;
 mod transfers;
 mod vitals;
+mod waits;
 mod who;
 mod zone;
 
+pub use attack::AutoAttack;
 pub use bazaar::{BazaarRequest, BazaarSearch, BazaarStatus};
+pub use buying::{Purchase, PurchaseEnd};
 pub use cast_begin::{BeginSpell, OtherCastBegin};
-pub use casting::{CastNews, Casting, Cooldowns, NoSpells, SpellCatalog, SpellTiming};
-pub use changes::{Changes, Moved, Reply, Reset};
+pub use casting::{CastNews, Casting, NoSpells, SpellCatalog, SpellTiming};
+pub use changes::{Changes, Ignored, Moved, Reply, Reset};
 pub use group::{Group, GroupNotice};
 pub use guild::GuildInvitation;
-pub use held_models::HeldModelEstimate;
 pub use items::ItemCache;
 pub use landings::Landing;
 pub use link::Link;
-pub use melody::{Melody, melody_gems};
+pub use melody::{Melody, MelodyStep, PressedGem, SongBreakItem, melody_gems};
+pub use merchant_limits::{TradeRefused, holds_items};
 pub use motions::{CastDone, Motion};
 pub use notice::{
     ChannelLine, DuelNotice, InterruptPrint, ListingNotice, Notice, OtherCaster, Party, YellBearing,
 };
 pub use raid::{Raid, RaidNotice, RaidRank};
+pub use requests::{Asked, Request, Requests, Stage, TradeNews, Waiting};
 pub use spell_impact::{SpellImpact, SpellImpactFilter, SpellImpactLine};
 pub use target::Target;
 pub use tracking::{TrackWindow, track_color};
-pub use trade::{Asker, Exchange, Loot, LootContinuation, Merchant, uses_titanium_trade_rules};
+pub use trade::{
+    Asker, Exchange, Goods, Loot, LootContinuation, Merchant, uses_titanium_trade_rules,
+};
 pub use vitals::{HpGauge, ReportedHp, Vitals};
 pub use who::{GuildStatus, ZonePlayer};
 
@@ -167,9 +178,19 @@ pub struct Spawn {
     /// When the server last said where the spawn is, from which the client
     /// carries it on.
     pub reported: Instant,
+    /// Whether its head was last built with its helm shown. A flag that
+    /// changes on its own (appearance kind 43) doesn't rebuild the head in
+    /// the Titanium program (read R49-13 a); the next head wear change does
+    /// (inferred), and so do a new model and becoming a corpse.
+    pub helm: bool,
 }
 
 impl Spawn {
+    /// Builds the spawn's head anew, with its helm as its flag now says.
+    const fn build_head(&mut self) {
+        self.helm = self.state.appearance.show_helm;
+    }
+
     /// Where the client generation has the spawn at `now`: carried on from
     /// its latest report as its program carries it
     /// ([`crate::entities::carried`]), from when that report came, however
@@ -233,13 +254,6 @@ struct LiquidHazardInputs {
     own_model_changed: bool,
 }
 
-#[derive(Default)]
-enum NpcConsider {
-    #[default]
-    Reported,
-    ClassicLevel,
-}
-
 /// What the server has told the client, kept by one writer. Its fields go
 /// in order of how long they last: the connection's, the admission's, the
 /// character's, and the zone's, which leaving the zone forgets in one step.
@@ -248,8 +262,9 @@ pub struct ClientWorld {
     /// What the player turned on of what a session may leave to them, as
     /// their options say; it outlasts every connection.
     chosen: Vec<crate::Capability>,
-    /// The installed client's generation, whose program carries spawns on
-    /// between reports; it outlasts every connection.
+    /// The generation of the client program played: the installed client's
+    /// offline, and the server's own once the player is in its world. It
+    /// outlasts every connection.
     generation: crate::GameDialect,
     /// How many times the player's reported posture has changed, wrapping;
     /// it outlasts every zone, so a reader sees each change even when
@@ -264,8 +279,9 @@ pub struct ClientWorld {
     connected: bool,
     ended: bool,
     world_name: Option<String>,
-    /// Presentation policy selected by the current connection's worker.
-    npc_consider: NpcConsider,
+    /// The rules of the server the player's character is on, from its first
+    /// admission until the connection ends.
+    server_rules: Option<&'static crate::server_rules::ServerRules>,
     /// The time in Norrath the server last gave, and when it came.
     time: Option<(crate::clock::GameTime, Instant)>,
     /// The world's guilds, and the player's own guild's members and
@@ -312,9 +328,8 @@ pub struct ClientWorld {
     choices: Vec<crate::Capability>,
     /// The admission's zone, and what its header said.
     place: place::Place,
-    /// The spell action flag that says a spell landed on its target, as the
-    /// admission says for its server type; None records no landings.
-    spell_landing_flag: Option<u8>,
+    /// What the player asked for that waits for its answer.
+    requests: requests::Requests,
     /// The player's own death, the HP at which the server takes them as
     /// dead, and a bleed-out not yet reported.
     dying: dying::Dying,
@@ -333,8 +348,12 @@ pub struct ClientWorld {
     reading: Option<crate::books::BookText>,
     /// The tasks an NPC offers, until the player answers.
     task_offer: Option<crate::tasks::TaskOffer>,
+    /// The tasks and quests the player holds and has finished.
+    task_journal: crate::tasks::TaskJournal,
     /// The tradeskill container whose combine waits for the server.
     combining: Option<crate::inventory::InventorySlot>,
+    /// How the requests stand that the session waits for an answer to.
+    waits: waits::Waits,
     /// The player's group, its invitation and a join on the way.
     groups: group::Groups,
     /// The target the server's answer to an assist names, until the player
@@ -342,6 +361,8 @@ pub struct ClientWorld {
     /// auto attack on an answer (`AttackOnAssist`, read R49-8 d) sees each
     /// once.
     assist: assist::Assist,
+    /// The player's auto attack, as this client asked for it.
+    attack: AutoAttack,
     /// The player's raid, its invitation and the raid news on the way.
     raids: raid::Raids,
     /// Item definitions the server sent for inspection.
@@ -363,7 +384,6 @@ pub struct ClientWorld {
     vitals: Vitals,
     inventory: Inventory,
     inventory_moves: inventory_moves::Moves,
-    held_models: held_models::HeldModels,
     /// Where the player's coins are, as the session keeps and tells them.
     wallet: crate::money::Wallet,
     /// Cursor receipt is independent of the bank balance, which is not carried.
@@ -403,7 +423,7 @@ impl ClientWorld {
         now: Instant,
         spells: &dyn SpellCatalog,
     ) -> Changes {
-        match update {
+        let mut changes = match update {
             WorldUpdate::Connection(link) => {
                 let mut changes = self.connection(link.connected(), link.ended());
                 changes.notices.push(Notice::Connection {
@@ -441,7 +461,14 @@ impl ClientWorld {
             | WorldUpdate::CheckingFiles(_)
             | WorldUpdate::MovementPacketSnapshot(_)
             | WorldUpdate::PingTimes(_) => Changes::default(),
+        };
+        if !changes.ignored() {
+            changes.merchant_trade = self.follow_trade(update);
         }
+        self.void_requests();
+        self.settle_looted_item(now);
+        self.attack.news(changes.reset, changes.attack_ended);
+        changes
     }
 
     /// Runs the world's clocks: doors the server leaves open swing shut,
@@ -452,15 +479,9 @@ impl ClientWorld {
         self.zone.doors.close_due(now);
         self.zone.pet_buffs.expire_early(now);
         self.bazaar.tick(now);
-        self.casting.cooldowns.resolve(spells, now);
-        if let Some(clocks) = &mut self.casting.gem_clocks {
-            clocks.resolve(spells);
-        }
-        self.casting.p99_gems.resolve(
-            spells,
-            crate::generations::dialect(self.generation).resolves_gem_lockouts,
-        );
+        self.casting.gems.resolve(spells);
         self.expire_casts(now);
+        self.settle_looted_item(now);
     }
 
     /// The player's choice, from their options, of what a session may leave
@@ -469,27 +490,32 @@ impl ClientWorld {
         self.chosen = chosen;
     }
 
-    /// The installed client's generation, whose program carries spawns on
-    /// between reports.
+    /// The generation of the program played before any server says its own.
     pub const fn carry_as(&mut self, generation: crate::GameDialect) {
         self.generation = generation;
     }
 
-    /// The generation whose program carries spawns on, as
-    /// [`ClientWorld::carry_as`] set it.
+    /// The generation of the client program played.
     #[must_use]
     pub const fn generation(&self) -> crate::GameDialect {
         self.generation
     }
 
-    /// Selects the classic level scale for NPC consider presentation for
-    /// this connection. The received assessment remains available separately.
-    pub const fn consider_npcs_by_level(&mut self, enabled: bool) {
-        self.npc_consider = if enabled {
-            NpcConsider::ClassicLevel
-        } else {
-            NpcConsider::Reported
-        };
+    /// The rules of the server the player's character is on. None before a
+    /// character enters the world, where nothing depends on them.
+    #[must_use]
+    pub const fn rules(&self) -> Option<&'static crate::server_rules::ServerRules> {
+        self.server_rules
+    }
+
+    /// Plays by a server's rules from here on. Inventory moves planned under
+    /// others are forgotten, and their results still drain.
+    pub fn play_by(&mut self, rules: &'static crate::server_rules::ServerRules) {
+        if self.server_rules != Some(rules) {
+            self.inventory_moves.interrupt();
+            self.server_rules = Some(rules);
+        }
+        self.generation = rules.server.dialect();
     }
 
     /// The player asked to play on a world of the login server's list, by
@@ -511,6 +537,7 @@ impl ClientWorld {
             skills_revision: self.skills_revision.wrapping_add(1),
             training_revision: self.training_revision.wrapping_add(1),
             merchant_revision: self.merchant_revision.wrapping_add(1),
+            attack: std::mem::take(&mut self.attack),
             ..Self::default()
         };
     }
@@ -572,8 +599,17 @@ impl ClientWorld {
 
     /// The player opened a corpse; the server's word on it arrives as news.
     pub fn open_loot(&mut self, corpse_id: u16) {
+        // Opening even the same corpse again starts over: what was asked of
+        // it before is void.
+        self.requests.end(Asked::Corpse);
+        self.requests.end(Asked::Loot);
+        let name = self
+            .spawn(corpse_id)
+            .map(|spawn| crate::entities::display_name(&spawn.state.name))
+            .unwrap_or_default();
         self.zone.trade.loot = Some(Loot {
             corpse_id,
+            name,
             granted: false,
             items: BTreeMap::new(),
             listed: false,
@@ -583,6 +619,7 @@ impl ClientWorld {
     /// The player is done looting.
     pub fn close_loot(&mut self) {
         self.zone.trade.loot = None;
+        self.void_requests();
     }
 
     /// The target the server's answer to the player's assist names, taken
@@ -684,7 +721,7 @@ impl ClientWorld {
             return;
         }
         self.zone.object_clicks.supersede();
-        self.zone.asked_container = Some(drop_id);
+        self.zone.asked_container = Some(waits::AskedContainer::new(drop_id));
     }
 
     /// The player closed the world container open for them; the server puts
@@ -702,6 +739,7 @@ impl ClientWorld {
         if self.zone.trade.merchant.take().is_some() {
             self.merchant_revision = self.merchant_revision.wrapping_add(1);
         }
+        self.void_requests();
     }
 
     /// The player asked a character to trade, holding something to hand
@@ -788,7 +826,7 @@ impl ClientWorld {
                     self.zone.weather = Some(*weather);
                     self.zone.weather_revision=self.zone.weather_revision.wrapping_add(1);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::ZoneDescription(description) => self.described(description),
@@ -816,11 +854,12 @@ impl ClientWorld {
                 zone_id,
                 player,
                 far_clip,
-                spell_landing_flag,
+                server,
             } => {
+                self.play_by(server.rules());
                 return self.entered(
                     (capabilities, choices, *session_id),
-                    (zone, *zone_id, *far_clip, *spell_landing_flag),
+                    (zone, *zone_id, *far_clip),
                     player,
                     now,
                 );
@@ -831,7 +870,7 @@ impl ClientWorld {
                     && self.session_id == Some(accepted.session_id)
                     && self.moving.speed_inputs_accepted(*accepted))
                 {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(accepted.session_id).unwrap_or(Ignored::ByDesign));
                 }
             }
             WorldEvent::ControlAnswer(answer) => self.control_answer(answer, news),
@@ -862,7 +901,7 @@ impl ClientWorld {
                 } else if self.in_world() {
                     news.camera_shake = Some((*duration, *intensity));
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
 
@@ -871,14 +910,14 @@ impl ClientWorld {
                 if self.in_world() {
                     news.marquee = Some(marquee.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::PopupOpened(offer) => {
                 if self.in_world() && self.accepts_reply(offer.session_id) && self.popup.is_new(offer) {
                     self.popup.offer(offer);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(offer.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::PopupAnswer(answer) => self.popup_answer(answer, news),
@@ -895,7 +934,7 @@ impl ClientWorld {
                 if self.in_world() && self.accepts_reply(view.session_id) && self.is_player(view.report.recipient_id) && target_matches {
                     self.player_inspection = Some(view.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(view.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
 
@@ -904,7 +943,7 @@ impl ClientWorld {
                 if self.in_world() {
                     news.projectile = Some(flight.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
 
@@ -914,7 +953,7 @@ impl ClientWorld {
                 } else if self.session_id.is_some() && self.accepts_zone_entry_news() && !self.transfers.pending() {
                     news.spawn_effect = Some(effect.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
 
@@ -1013,7 +1052,8 @@ impl ClientWorld {
             }
             // The zone and what is in it.
             WorldEvent::BoatControl(packet) => {
-                if self.in_world() { self.zone.boat_notice = Some(*packet); }
+                if let Some(why) = self.out_of_phase() { news.ignore(why); }
+                else { self.zone.boat_notice = Some(*packet); }
             }
             WorldEvent::BoatAnswer(answer) => self.boat_answer(answer, news),
             WorldEvent::Carriers(updates) => { for update in updates { self.zone.carriers.apply(*update); } },
@@ -1044,7 +1084,7 @@ impl ClientWorld {
                     color: self.consider_color(id),
                 });
             }
-            WorldEvent::LootAnswer(answer) => self.loot_answer(answer, news),
+            WorldEvent::LootAnswer(answer) => self.loot_answer(answer, now, news),
             WorldEvent::TaskAnswer(answer) => self.task_answer(answer, news),
             WorldEvent::CombatAnswer(answer) => self.combat_answer(answer, news),
             WorldEvent::Damage(damage) => self.damage(damage, now, spells, news),
@@ -1107,7 +1147,7 @@ impl ClientWorld {
                 if self.connected && self.session_id.is_some() && !self.transfers.pending() {
                     self.guild.apply(update, self.player.as_ref());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::LastName { name, last_name } => self.last_name(name, last_name),
@@ -1123,7 +1163,7 @@ impl ClientWorld {
                         last_name: last_name.clone(),
                     });
                 }
-                _ => news.ignored = true,
+                _ => news.ignore(self.out_of_phase().unwrap_or(Ignored::NotAdmitted)),
             },
             // The titles the player may choose: kept, the latest replacing
             // the one before, only where the session offers them, until the
@@ -1132,7 +1172,7 @@ impl ClientWorld {
                 if self.in_world() && self.can(crate::Capability::Titling) {
                     self.zone.titles = Some(titles.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unsupported));
                 }
             }
             WorldEvent::Posture { spawn_id, posture } => {
@@ -1259,7 +1299,7 @@ impl ClientWorld {
                 self.wallet.bank = Some(banker.bank);
                 news.trade = true;
             }
-            WorldEvent::Loot(update) => self.loot_news(update, news),
+            WorldEvent::Loot(update) => self.loot_news(update, now, news),
             WorldEvent::Bazaar(event) => self.bazaar_event(event, now, news),
             WorldEvent::BazaarAnswer(answer) => self.bazaar_answer(answer, news),
             WorldEvent::Merchant(update) => self.merchant_news(update, news),
@@ -1285,7 +1325,7 @@ impl ClientWorld {
                 if self.accepts_reply(geometry.session_id) {
                     news.find_geometry = Some(geometry.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_reply(geometry.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::RaidRefused(refused) => self.raid_refused(refused, news),
@@ -1335,7 +1375,7 @@ impl ClientWorld {
                 self.reconcile_pet_buffs();
             }
             WorldEvent::PetAnswer(answer) => self.pet_answer(answer, news),
-            WorldEvent::PetBuffs(buffs) => self.receive_pet_buffs(buffs, now),
+            WorldEvent::PetBuffs(buffs) => self.receive_pet_buffs(buffs, now, news),
             WorldEvent::FoodAnswer(answer) => self.food_answer(answer, news),
             WorldEvent::PoisoningAnswer(answer) => self.poisoning_answer(answer, news),
             // The server's own inventory record takes the poison out.
@@ -1345,7 +1385,7 @@ impl ClientWorld {
                         applied: answer.applied,
                     });
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
                 }
             }
             // A book or note to read, and a request the session would not send.
@@ -1353,7 +1393,7 @@ impl ClientWorld {
                 if self.in_world() && text.window(self.generation).is_some() {
                     self.reading = Some(text.clone());
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_phase().unwrap_or(Ignored::Unsupported));
                 }
             }
             WorldEvent::ReadAnswer(answer) => self.read_answer(answer, news),
@@ -1365,6 +1405,13 @@ impl ClientWorld {
                 };
             }
             WorldEvent::CombineAnswer(answer) => self.combine_answer(answer, news),
+            WorldEvent::RequestWait(wait) => {
+                if self.session_id == Some(wait.session_id) {
+                    self.wait_news(wait.event);
+                } else {
+                    news.ignore(Ignored::Earlier);
+                }
+            }
             // News of groups, and a group request the session would not send.
             WorldEvent::Group(update) => {
                 let notice = self.groups.apply(update, self.player.as_ref());
@@ -1376,19 +1423,20 @@ impl ClientWorld {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
                     self.consents.offer_resurrection(offer);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(offer.id.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::TranslocateOffer(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id) {
                     self.consents.offer_translocate(offer);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(offer.id.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
-            // Raw decoder observations never authorize a prompt (including
+            // Nothing is lost: the session's own question follows where it
+            // asks one. Raw decoder observations never authorize a prompt (including
             // protocols whose session policy holds Sacrifice).
-            WorldEvent::SacrificeOffer(_) => news.ignored = true,
+            WorldEvent::SacrificeOffer(_) => news.ignore(Ignored::ByDesign),
             WorldEvent::SacrificeQuestion(offer) => {
                 if self.in_world() && self.session_id == Some(offer.id.session_id)
                     && offer.id.kind == ConsentKind::Sacrifice
@@ -1396,14 +1444,14 @@ impl ClientWorld {
                     let caster = self.spawn(offer.offer.caster_id).map(|spawn| spawn.state.name.clone());
                     self.consents.offer_sacrifice(offer, caster);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(offer.id.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::DuelOffer(question) => {
                 if self.in_world() && self.session_id == Some(question.id.session_id) {
                     self.consents.challenge(*question);
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(question.id.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             WorldEvent::OfferAnswer(answer) => {
@@ -1420,7 +1468,7 @@ impl ClientWorld {
                         let bearing = self.yell_bearing(*spawn_id);
                         news.notices.push(Notice::YellForHelp { name, bearing });
                     }
-                    _ => news.ignored = true,
+                    _ => news.ignore(self.out_of_phase().unwrap_or(Ignored::ByDesign)),
                 }
             }
             // The program adds the player's own rise to the base stat with
@@ -1434,7 +1482,7 @@ impl ClientWorld {
                     });
                 }
                 Ok(id) if self.in_world() && self.is_player(id) => {}
-                _ => news.ignored = true,
+                _ => news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected)),
             },
             // The Titanium program says each coin with the giver's name and
             // always plays sound 0x8d (read R49-6g); elsewhere only the coins
@@ -1458,14 +1506,18 @@ impl ClientWorld {
             }
             WorldEvent::Reward(reward) => {
                 let coins = reward.coins;
-                if self.in_world() && coins != crate::Coins::default() {
+                if let Some(why) = self.out_of_phase() {
+                    news.ignore(why);
+                } else if coins != crate::Coins::default() {
                     news.notices.push(Notice::Reward(coins));
                 }
             }
             // `EQEmu`'s fixed sound record is a quest reward of nothing to the
             // Titanium program, which plays its sound (read R49-6g).
             WorldEvent::Ding => {
-                if self.in_world() && prints_r49_6_lines(self.generation) {
+                if let Some(why) = self.out_of_phase() {
+                    news.ignore(why);
+                } else if prints_r49_6_lines(self.generation) {
                     news.sounds.push(crate::effects::Cue::Number(QUEST_REWARD_SOUND));
                 }
             }
@@ -1482,7 +1534,7 @@ impl ClientWorld {
                         news.notices.push(Notice::ConsentExpired(id.kind));
                     }
                 } else {
-                    news.ignored = true;
+                    news.ignore(self.out_of_admission(id.session_id).unwrap_or(Ignored::Unexpected));
                 }
             }
             // Training at a guildmaster, and the practice points it spends.
@@ -1493,6 +1545,8 @@ impl ClientWorld {
                     player.practice_points = Some(*points);
                     self.zone.training_points_uncertain = false;
                     news.trade = true;
+                } else {
+                    news.ignore(Ignored::NotAdmitted);
                 }
             }
 
@@ -1516,7 +1570,7 @@ impl ClientWorld {
                 if self.accepts_reply(update.session_id) && !self.dying.dead() {
                     self.buffs.cancellation_news(update.clone());
                     news.notices.push(Notice::BuffCancellation(update.clone()));
-                } else { news.ignored = true; }
+                } else { news.ignore(self.out_of_admission(update.session_id).unwrap_or(Ignored::Unexpected)); }
             }
             WorldEvent::SpellEffect(effect) => self.spell_effect(effect, (now, spells), news),
             WorldEvent::SpellBook(book) => self.spellbook.received(book),
@@ -1604,7 +1658,7 @@ impl ClientWorld {
     fn duel_news(&mut self, update: crate::socials::DuelUpdate, news: &mut Changes) {
         use crate::socials::DuelUpdate;
         if !self.in_world() {
-            news.ignored = true;
+            news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
             return;
         }
         let name = |world: &Self, id: u16| match world.party(u32::from(id)) {
@@ -1636,7 +1690,7 @@ impl ClientWorld {
                 } else if own(self, accepter) && !own(self, challenger) {
                     DuelNotice::Begun(name(self, challenger))
                 } else {
-                    news.ignored = true;
+                    news.ignore(Ignored::ByDesign);
                     return;
                 }
             }
@@ -1653,7 +1707,7 @@ impl ClientWorld {
     fn duel_told(&self, told: crate::socials::DuelNews, news: &mut Changes) {
         use crate::socials::DuelNews;
         if !self.in_world() {
-            news.ignored = true;
+            news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
             return;
         }
         let name = |id: u16| match self.party(u32::from(id)) {
@@ -1764,7 +1818,6 @@ impl ClientWorld {
         self.zone.boat_notice = None;
         self.zone.arrival = None;
         self.zone.pet_buffs.suspend();
-        self.held_models = held_models::HeldModels::default();
         if matches!(
             reason,
             Reset::Entered | Reset::Camped | Reset::Lost { ended: true, .. }
@@ -1793,6 +1846,7 @@ impl ClientWorld {
         self.target = Target::default();
         self.reading = None;
         self.task_offer = None;
+        self.task_journal = crate::tasks::TaskJournal::default();
         self.consents.withdraw();
         self.popup.withdraw();
         self.player_inspection = None;
@@ -1913,6 +1967,7 @@ impl ClientWorld {
         self.reading = None;
         self.popup.forget_serial();
         self.combining = None;
+        self.waits.forget();
         self.groups.forget();
         self.guild.forget();
         self.auto_split = None;

@@ -1,0 +1,5 @@
+fixes:
+  - "`popup(...)` and `answer_sacrifice(...)` now click the actual dialog button. The dialog must be open and the button unobstructed."
+  - "`train_aa(...)` buys ranks through **Alternate Advancement** and waits for the reply. If you can’t train a rank, chat explains why and the client sends no request."
+other:
+  - "The script log now tells you when a spell or song prevents item use."

@@ -1,0 +1,4 @@
+features:
+  - "You can drop a bag on the ground even when it’s full. If the bag or anything inside it is **NO DROP**, the bag stays on your cursor and chat tells you which item prevented the drop."
+fixes:
+  - "You can click a door with a **NO DROP** key or lockpick on your cursor."

@@ -13,7 +13,7 @@ use crate::{
 use bevy::{
     asset::embedded_asset,
     camera::{RenderTarget, visibility::RenderLayers},
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::tonemapping::{DebandDither, Tonemapping},
     image::ImageSampler,
     picking::Pickable,
     prelude::*,
@@ -33,10 +33,12 @@ mod distant;
 pub(crate) use distant::Distant;
 
 #[cfg(test)]
+mod drawn_tests;
+#[cfg(test)]
 mod preview;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
-struct EdgeMaterial {
+pub(crate) struct EdgeMaterial {
     #[texture(0)]
     #[sampler(1)]
     mask: Handle<Image>,
@@ -46,7 +48,7 @@ struct EdgeMaterial {
 
 impl UiMaterial for EdgeMaterial {
     fn fragment_shader() -> ShaderRef {
-        "embedded://eq_client_render/entities/tracked_outline.wgsl".into()
+        "embedded://eq_client_render/entities/tracked_outline.wesl".into()
     }
 }
 
@@ -83,7 +85,7 @@ pub(crate) fn register(app: &mut App) {
 }
 
 fn install_shader(app: &mut App) {
-    embedded_asset!(app, "tracked_outline.wgsl");
+    embedded_asset!(app, "tracked_outline.wesl");
     app.add_plugins(UiMaterialPlugin::<EdgeMaterial>::default())
         .init_resource::<Mask>();
 }
@@ -337,6 +339,7 @@ fn composite(
         RenderTarget::Image(image.into()),
         RenderLayers::layer(MASK_LAYER),
         Tonemapping::None,
+        DebandDither::Disabled,
         Msaa::Off,
         *pose,
         projection,

@@ -1,5 +1,6 @@
 //! Received rows for all skins, with local status on the fallback frame.
 use super::{Action, Field, Filter, Form};
+use crate::controls_base::{Button, Interaction};
 use crate::{
     online::OnlineState,
     skinned::{Greyed, SkinId, at},
@@ -8,7 +9,6 @@ use crate::{
 };
 use bevy::prelude::*;
 use eq_client_core::{
-    Capability,
     bazaar::BazaarListing,
     world::{BazaarStatus, ClientWorld},
 };
@@ -88,14 +88,8 @@ fn status(world: &ClientWorld, form: &Form) -> String {
     if let Some(error) = &form.feedback {
         return error.clone();
     }
-    if !world.in_world() {
-        return "Read-only search is unavailable outside an admitted zone.".into();
-    }
-    if !world.bazaar_ui_supported() || !world.can(Capability::BazaarSearching) {
-        return "Read-only search is not offered by this session.".into();
-    }
-    if world.zone() != "bazaar" {
-        return "Search requests are available only in the Bazaar.".into();
+    if let Some(why) = world.bazaar_unavailable() {
+        return why.into();
     }
     let search = world.bazaar();
     match search.status() {
@@ -120,9 +114,6 @@ fn status(world: &ClientWorld, form: &Form) -> String {
                     if limited { " (limited)" } else { "" }
                 )
             }
-        }
-        BazaarStatus::Idle if world.bazaar_traders().is_empty() => {
-            "No known received trader signs; Query is unavailable.".into()
         }
         BazaarStatus::Idle => form.criteria().err().map_or_else(
             || "Choose a criterion, then Query. Opening sends nothing.".into(),
@@ -298,16 +289,7 @@ fn fallback_list(window: &mut ChildSpawnerCommands, height: f32) {
 }
 
 fn cell(parent: &mut ChildSpawnerCommands, words: &str, width: f32) {
-    parent.spawn((
-        theme::text(words, Size::Small, theme::INK_BRIGHT),
-        TextLayout::new(Justify::Left, LineBreak::NoWrap),
-        Node {
-            width: px(width),
-            flex_shrink: 0.0,
-            overflow: Overflow::clip(),
-            ..default()
-        },
-    ));
+    parent.spawn(crate::list_cells::cell(words, theme::INK_BRIGHT, width, ()));
 }
 
 #[allow(clippy::type_complexity)]

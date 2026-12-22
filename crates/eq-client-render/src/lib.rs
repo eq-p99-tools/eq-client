@@ -14,7 +14,6 @@ pub(crate) use eq_client_world::gpu_assets;
 #[cfg(test)]
 mod object_material_tests;
 mod scene_collision;
-pub(crate) use eq_client_world::static_batch;
 mod systems;
 
 use camera::{
@@ -27,11 +26,13 @@ pub use eq_client_world::scene_collision::{
     SpotVerdict, check_select_spot, propose_select_spot, select_spot_main_island, select_spot_mesh,
     zone_collision,
 };
-use gpu_assets::{create_material, create_render_primitives, create_texture_images};
+#[cfg(test)]
+use gpu_assets::create_texture_images;
+use gpu_assets::{create_material, create_render_primitives};
 use motion::PlayerBody;
-use scene_collision::{
-    Collision, TerrainSurface, collision_triangles, collision_world, object_transform,
-};
+#[cfg(test)]
+use scene_collision::object_transform;
+use scene_collision::{Collision, TerrainSurface, collision_triangles, collision_world};
 pub(crate) use systems::{Slot, Stage};
 use systems::{features, init_presentation, install_overlays, scene, schedule};
 
@@ -50,6 +51,8 @@ mod arrival;
 pub(crate) use eq_client_world::asset_loads;
 mod attention;
 pub(crate) use eq_client_state::background;
+#[cfg(test)]
+mod assembly_tests;
 mod bazaar;
 pub mod bench;
 mod book_delete;
@@ -62,6 +65,8 @@ mod character_select;
 mod chat;
 mod chat_channels;
 mod clicks;
+#[cfg(test)]
+mod closing_frame_tests;
 mod coins;
 mod combat;
 mod combat_abilities;
@@ -70,6 +75,7 @@ mod commands;
 mod compass;
 mod confirm;
 mod contacts;
+mod controls_base;
 mod corpses;
 mod counters;
 mod creation_preview;
@@ -131,6 +137,7 @@ mod output_file;
 mod player_notes;
 mod purchases;
 pub(crate) use eq_client_state::real_clock;
+pub(crate) use eq_client_state::told;
 mod tips;
 pub use eq_client_state::options::initial_player_trade;
 mod button_trace;
@@ -160,6 +167,8 @@ mod screenshot_key;
 pub mod script;
 mod script_workbench;
 mod select_preview;
+#[cfg(test)]
+mod shader_tests;
 mod sharing;
 mod sheets;
 mod shield;
@@ -174,10 +183,12 @@ mod spell_effects;
 mod spell_icons;
 mod spell_info;
 mod spellbook;
+mod sprites;
 mod story;
 mod surname;
 mod target;
 mod targeted;
+mod task_journal;
 mod task_offer;
 mod task_words;
 mod theme;
@@ -187,6 +198,7 @@ mod trade;
 mod tradeskills;
 mod training;
 mod translocate;
+mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
@@ -200,19 +212,20 @@ mod window_title;
 mod windows;
 mod zone;
 mod zone_audio;
+mod zone_ways;
 pub(crate) use eq_client_world::zone_navmesh;
 
-use bevy::asset::RenderAssetUsages;
+use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Captured, Screenshot, save_to_disk};
+use eq_client_assets::ZoneAsset;
 use eq_client_assets::characters::CharacterAsset;
-use eq_client_assets::{MaterialMode, ZoneAsset};
 use eq_client_core::{render_position, world_position};
 
 use eq_client_state::ViewerSettings;
 pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
-pub use preview::{Preview, SelectionCapture, SelectionPreview, WeatherPreview};
+pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
 /// Where the viewer's world comes from.
 pub enum Source {
@@ -358,16 +371,40 @@ fn seed_official_options(
 }
 
 /// Opens a window and renders a loaded zone until the user closes it.
+pub fn run(
+    zone: ZoneAsset,
+    character: Option<CharacterAsset>,
+    config: ViewerConfig,
+    source: Source,
+) -> i32 {
+    profile_files::save_in_background();
+    match assemble(zone, character, config, source, |platform| platform) {
+        Ok((mut app, final_status)) => exit_status(&app.run(), final_status),
+        Err(error) => {
+            error!(%error, "Cannot create script control directory; use a new directory");
+            2
+        }
+    }
+}
+
+/// Builds the whole viewer without running it. `platform` may replace what
+/// needs a screen or a graphics card; everything else is what the player's
+/// run has. Beside the app is the receiver that says a controlled
+/// script's last status was written.
+///
+/// # Errors
+/// Says why the script control directory could not be made.
 #[allow(
     clippy::too_many_lines,
     reason = "keep startup resource, plugin and system installation order visible"
 )]
-pub fn run(
+fn assemble(
     zone: ZoneAsset,
     character: Option<CharacterAsset>,
     mut config: ViewerConfig,
     source: Source,
-) -> i32 {
+    platform: impl FnOnce(PluginGroupBuilder) -> PluginGroupBuilder,
+) -> std::io::Result<(App, Option<std::sync::mpsc::Receiver<()>>)> {
     config.no_sound = holds_no_sound(config.eq_directory.as_deref());
     if config.no_sound {
         info!("Sound is off: the installation holds nosound.txt");
@@ -375,11 +412,11 @@ pub fn run(
     let screenshot = config.screenshot.clone();
     let steps = config.script.clone();
     let follow = config.script_follow.clone();
-    let script_input_mode = config.script_input_mode;
     let installed_client = config.installed_client;
     let navmesh = config.navmesh;
     let mut option_defaults = config.option_defaults;
     let forced_qol = config.forced_qol.clone();
+    let settings_directory = config.settings_directory.clone();
     seed_official_options(&config, &mut option_defaults);
     if let Some(cap) = config.max_fps {
         option_defaults.max_fps = cap;
@@ -392,11 +429,7 @@ pub fn run(
         screenshot.is_none(),
         config.window_position,
         window_size,
-        if config.script_start_unfocused || config.bench.is_some() {
-            script::InputMode::Background
-        } else {
-            script::InputMode::Attended
-        },
+        !(config.script_start_unfocused || config.bench.is_some()),
     );
     let mut app = App::new();
     if online || config.window_title.is_some() {
@@ -409,19 +442,13 @@ pub fn run(
         Source::Online { logins, .. } => logins.installed_spell_definitions(),
         Source::Offline(_) => None,
     };
-    let (spell_binding, inventory_move_rules, classic_npc_consider, chat_link_expansion) =
-        match &source {
-            Source::Online {
-                session: Some(session),
-                ..
-            } => (
-                Some(session.spell_provider),
-                session.inventory_move_rules,
-                session.classic_npc_consider,
-                session.chat_link_expansion,
-            ),
-            _ => (None, None, false, None),
-        };
+    let spell_binding = match &source {
+        Source::Online {
+            session: Some(session),
+            ..
+        } => Some(session.spell_provider),
+        _ => None,
+    };
     let (front, updates, commands) = match source {
         Source::Online { logins, session } => login::FrontEnd::launched(logins, session),
         Source::Offline(preview) => (
@@ -440,10 +467,7 @@ pub fn run(
         spells.bind(binding);
     }
     let outbox = outbox::Outbox::new(commands);
-    let mut online_state = online::OnlineState::new(online);
-    online_state.consider_npcs_by_level(classic_npc_consider);
-    online_state.chat_link_expansion = chat_link_expansion;
-    online_state.plan_inventory_as(inventory_move_rules);
+    let online_state = online::OnlineState::new(online);
     outbox.set_spell_ready(spells.ready());
     app.insert_resource(spells);
     app.insert_resource(purchases::Titles::load(
@@ -463,8 +487,12 @@ pub fn run(
     .insert_resource(online::Updates(std::sync::Mutex::new(updates)))
     .insert_resource(outbox);
     init_presentation(&mut app);
-    app.insert_resource(options::OptionsState::new(&option_defaults).forcing(&forced_qol));
-    app.add_plugins(
+    app.insert_resource(
+        options::OptionsState::new(&option_defaults)
+            .kept_in(settings_directory.as_deref())
+            .forcing(&forced_qol),
+    );
+    app.add_plugins(platform(
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(window),
@@ -477,7 +505,7 @@ pub fn run(
                 custom_layer: |app| Some(exit_log::log_layers(app)),
                 ..default()
             }),
-    );
+    ));
     // The zones' music plays through a synthesizer on the player's SoundFont.
     {
         use bevy::audio::AddAudioSource as _;
@@ -507,6 +535,7 @@ pub fn run(
     zone_navmesh::install(&mut app, navmesh);
     counters::install(&mut app);
     frame_trace::install(&mut app);
+    ui_replay::install(&mut app);
     frame_limit::install(&mut app);
     display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
@@ -517,15 +546,9 @@ pub fn run(
     loading::install(&mut app);
     device_pixels::install(&mut app);
     install_overlays(&mut app);
-    install_script(&mut app, (steps, follow), online, script_input_mode);
+    install_script(&mut app, (steps, follow), online);
     script::pointer::install(&mut app);
-    let final_status = match script::control::install(&mut app) {
-        Ok(status) => status,
-        Err(error) => {
-            error!(%error, "Cannot create script control directory; use a new directory");
-            return 2;
-        }
-    };
+    let final_status = script::control::install(&mut app)?;
     script_workbench::install(&mut app);
     if let Some(path) = screenshot {
         app.insert_resource(CaptureRequest {
@@ -533,7 +556,7 @@ pub fn run(
             settle_timer: Timer::from_seconds(screenshot_after, TimerMode::Once),
         });
     }
-    exit_status(&app.run(), final_status)
+    Ok((app, final_status))
 }
 
 /// What the tests of the windows start from.
@@ -615,20 +638,17 @@ mod script_window_tests {
     fn only_explicit_background_creation_requests_an_inactive_window() {
         for online in [false, true] {
             for visible in [false, true] {
-                for mode in [script::InputMode::Attended, script::InputMode::Background] {
+                for focused in [false, true] {
                     let window =
-                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), mode);
-                    assert_eq!(window.focused, mode == script::InputMode::Attended);
+                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), focused);
+                    assert_eq!(window.focused, focused);
                     assert_eq!(window.visible, visible);
                     assert_eq!(window.position, WindowPosition::At(IVec2::new(20, 30)));
                     assert_eq!(window.resolution.physical_width(), 800);
                 }
             }
         }
-        assert_eq!(
-            ViewerConfig::default().script_input_mode,
-            script::InputMode::Attended
-        );
+        assert!(!ViewerConfig::default().script_start_unfocused);
     }
 }
 
@@ -706,17 +726,14 @@ fn exit_status(exit: &AppExit, final_status: Option<std::sync::mpsc::Receiver<()
     }
 }
 
-/// Drives a script after UI focus, optionally following its file; it is
-/// attended unless background mode, a local session or an offline preview
-/// explicitly permits unfocused input.
+/// Drives a script after UI focus, optionally following its file.
 /// The pointer art is shared by scripts and the unfocused game window.
 fn install_script(
     app: &mut App,
     (program, follow): (Option<script::Program>, Option<(PathBuf, usize)>),
     online: bool,
-    input_mode: script::InputMode,
 ) {
-    script::install_input(app, input_mode);
+    script::install_input(app);
     if let Some(program) = program {
         let mut script = script::Script::for_viewer(
             program,
@@ -749,14 +766,8 @@ fn install_script(
                 .before(Stage::Scene),
             script::observe.in_set(Stage::Receive),
             script::pointer::draw,
-            // A scripted notch of the wheel replaces the real wheel's
-            // turn, read just before, and reaches the lists as one does.
-            script::pointer::turn
-                .after(windows::pointer::wheel)
-                .after(skinned::scrollbar::scroll)
-                .in_set(Stage::Typing),
             script::world_input
-                .after(script::pointer::turn)
+                .before(windows::pointer::wheel)
                 .in_set(Stage::Typing),
         ),
     );
@@ -770,7 +781,7 @@ fn primary_window(
     visible: bool,
     position: Option<(i32, i32)>,
     size: Option<(u32, u32)>,
-    input_mode: script::InputMode,
+    focused: bool,
 ) -> Window {
     Window {
         title: if online {
@@ -782,7 +793,7 @@ fn primary_window(
         visible,
         // Winit uses this initial value for WindowAttributes::with_active.
         // It is a creation request, never a mutation of a running window.
-        focused: input_mode != script::InputMode::Background,
+        focused,
         position: position.map_or(WindowPosition::Automatic, |(x, y)| {
             WindowPosition::At(IVec2::new(x, y))
         }),
@@ -847,6 +858,7 @@ fn setup_scene(
     // found again with `--start-x`, `--start-y` and `--start-z`.
     let feet = world_position([start_x, start_y, start_z], heading);
     info!(x = feet.x, y = feet.y, z = feet.z, heading, "Offline start");
+    let staged = scene.stage();
     scene.enter(
         &mut commands,
         zone::Entry {
@@ -861,271 +873,18 @@ fn setup_scene(
             scale: 1.0,
             zone_scale: eq_client_assets::scale::ZoneScale::default(),
         }
-        .prepare(settings.0.navmesh, false),
-        settings.0.terrain_only,
+        .prepare(
+            zone::Preparing {
+                navmesh: settings.0.navmesh,
+                titanium_swimming: false,
+                terrain_only: settings.0.terrain_only,
+            },
+            staged,
+        ),
         &mut online.regions,
     );
     spawn_lighting(&mut commands, &mut ambient_light);
     spawn_camera(&mut commands, placed, radius, settings.0.projection);
-}
-
-#[allow(clippy::too_many_lines)] // Keep the terrain and object material registration together.
-fn spawn_static_zone(
-    commands: &mut Commands,
-    mut zone: ZoneAsset,
-    terrain_only: bool,
-    images: &mut Assets<Image>,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-) {
-    let (mut bindings, texture_images) = gpu_assets::ZoneTextures::upload(&mut zone, images);
-    // Which drawn terrain is the top of water or lava, for Better Water.
-    let solid = water::solid_centroids(&zone.collision);
-    let liquids = water::surface_liquids(&zone.primitives, &zone.regions, &solid);
-    // A water or lava surface merges only with surfaces of its own liquid,
-    // which Better Water dresses alike.
-    let mut kinds = vec![0_u8; zone.primitives.len()];
-    let surfaces: Vec<_> = zone
-        .primitives
-        .iter()
-        .enumerate()
-        .filter(|(_, primitive)| gpu_assets::drawn(primitive))
-        .map(|(index, primitive)| {
-            liquids[index].map(|liquid| {
-                kinds[index] = water::merge_kind(liquid);
-                let (frames, frame_millis) = gpu_assets::opaque_frames(
-                    primitive.texture,
-                    zone.terrain_materials.get(index),
-                    &texture_images,
-                );
-                water::WaterSurface::new(liquid, frames, frame_millis)
-            })
-        })
-        .collect();
-    let mut lights = lighting::SceneLights::new(
-        zone.short_name,
-        zone.point_lights,
-        zone.day_ambient.as_ref(),
-    );
-    // Each drawn terrain primitive's vertices and baked light, in the order
-    // the draws come back.
-    let lit_terrain: Vec<_> = zone
-        .primitives
-        .iter()
-        .filter(|primitive| gpu_assets::drawn(primitive))
-        .map(|primitive| {
-            let count = primitive.positions.len();
-            let light = if primitive.light.len() == count {
-                primitive.light.clone()
-            } else {
-                vec![static_batch::NO_LIGHT; count]
-            };
-            (
-                light,
-                primitive.positions.clone(),
-                primitive.normals.clone(),
-                primitive.material_mode,
-            )
-        })
-        .collect();
-    let terrain = gpu_assets::create_merged_terrain(
-        zone.primitives,
-        &zone.terrain_materials,
-        (&kinds, Some(gpu_assets::TERRAIN_CELL)),
-        &texture_images,
-        (meshes, materials),
-    );
-    for ((draw, (light, positions, normals, mode)), surface) in
-        terrain.into_iter().zip(lit_terrain).zip(surfaces)
-    {
-        let placed_at = (normals.len() == positions.len()).then_some((positions, normals));
-        // Each surface keeps its own light, written into its part of a
-        // merged mesh.
-        lights.meshes.push(lighting::LitMesh {
-            mesh: draw.mesh.clone(),
-            offset: draw.offset,
-            light,
-            placed_at,
-            additive: mode == MaterialMode::Additive,
-        });
-        if !draw.spawn {
-            continue;
-        }
-        bindings.terrain(&draw, mode);
-        let mut entity = commands.spawn((
-            SceneEntity,
-            Mesh3d(draw.mesh),
-            MeshMaterial3d(draw.material),
-        ));
-        if let Some(animation) = draw.animation {
-            entity.insert(animation);
-        }
-        if let Some(surface) = surface {
-            entity.insert(surface);
-        }
-    }
-
-    if terrain_only {
-        commands.spawn((SceneEntity, bindings));
-        commands.insert_resource(lights);
-        commands.insert_resource(doors::Models::default());
-        return;
-    }
-
-    let mut door_models = doors::Models::default();
-    let mut drawn_models = Vec::with_capacity(zone.models.len());
-    let mut object_animations = Vec::new();
-    let models: Vec<_> = zone
-        .models
-        .into_iter()
-        .map(|model| {
-            let drawn: Vec<_> = model
-                .primitives
-                .iter()
-                .filter(|primitive| gpu_assets::drawn(primitive))
-                .cloned()
-                .collect();
-            let pick = doors::PickMesh::from_model(&model);
-            let object_render = gpu_assets::create_zone_object_primitives(
-                model.primitives,
-                &model.materials,
-                &texture_images,
-                meshes,
-                materials,
-            );
-            let primitives = object_render.primitives;
-            object_animations.extend(object_render.animations);
-            // A model's meshes are shared by its doors and the placements
-            // drawn apart without a light of their own: the base pass alone.
-            for ((mesh, material), source) in primitives.iter().zip(&drawn) {
-                bindings.object(material, source.material_mode);
-                lights.meshes.push(lighting::LitMesh {
-                    offset: 0,
-                    mesh: mesh.clone(),
-                    light: if source.light.len() == source.positions.len() {
-                        source.light.clone()
-                    } else {
-                        vec![static_batch::NO_LIGHT; source.positions.len()]
-                    },
-                    placed_at: None,
-                    additive: source.material_mode == MaterialMode::Additive,
-                });
-            }
-            door_models.0.insert(doors::model_key(&model.name), {
-                let collision = doors::collision(model.collision, model.no_hit_collision);
-                doors::Model {
-                    radius: doors::model_radius(model.radius, &collision),
-                    primitives: primitives.clone(),
-                    collision,
-                    pick,
-                }
-            });
-            drawn_models.push(drawn);
-            primitives
-        })
-        .collect();
-    commands.insert_resource(door_models);
-    let batched = static_batch::batch(&drawn_models, &zone.objects, static_batch::CELL);
-    commands.spawn_batch(
-        batched
-            .batches
-            .into_iter()
-            .map(|batch| {
-                let material = models[batch.model][batch.primitive].1.clone();
-                let lit = (
-                    batch.geometry.light.clone(),
-                    batch.geometry.positions.clone(),
-                    batch.geometry.normals.clone(),
-                );
-                let mesh = meshes.add(gpu_assets::create_mesh(
-                    batch.geometry,
-                    RenderAssetUsages::default(),
-                ));
-                let (light, positions, normals) = lit;
-                let placed_at = (normals.len() == positions.len()
-                    && light.len() == positions.len())
-                .then_some((positions, normals));
-                if placed_at.is_some() {
-                    lights.meshes.push(lighting::LitMesh {
-                        offset: 0,
-                        mesh: mesh.clone(),
-                        light,
-                        placed_at,
-                        additive: false,
-                    });
-                } else {
-                    lights.plain.push(mesh.id());
-                }
-                (SceneEntity, Mesh3d(mesh), MeshMaterial3d(material))
-            })
-            .collect::<Vec<_>>(),
-    );
-    let mut mirrored_materials = std::collections::HashMap::new();
-    commands.spawn_batch(
-        batched
-            .apart
-            .into_iter()
-            .map(|(object, primitive)| {
-                let object = &zone.objects[object];
-                let (mut mesh, material) = models[object.model][primitive].clone();
-                let transform = object_transform(object);
-                // A placement with a light of its own gets its own mesh, so
-                // its colours are its own.
-                let source = &drawn_models[object.model][primitive];
-                if object
-                    .light
-                    .as_ref()
-                    .is_some_and(|light| light.len() == source.positions.len())
-                {
-                    let matrix = transform.to_matrix();
-                    let positions = source
-                        .positions
-                        .iter()
-                        .map(|point| matrix.transform_point3(Vec3::from_array(*point)).to_array())
-                        .collect();
-                    let normals = source
-                        .normals
-                        .iter()
-                        .map(|normal| {
-                            (transform.rotation * Vec3::from_array(*normal))
-                                .normalize_or_zero()
-                                .to_array()
-                        })
-                        .collect::<Vec<_>>();
-                    mesh = meshes.add(gpu_assets::create_mesh(
-                        source.clone(),
-                        RenderAssetUsages::default(),
-                    ));
-                    lights.meshes.push(lighting::LitMesh {
-                        offset: 0,
-                        mesh: mesh.clone(),
-                        light: static_batch::placement_light(object, source),
-                        placed_at: (normals.len() == source.positions.len())
-                            .then_some((positions, normals)),
-                        additive: source.material_mode == MaterialMode::Additive,
-                    });
-                }
-                let material = if transform.to_matrix().determinant() < 0.0 {
-                    gpu_assets::mirrored_material(&material, materials, &mut mirrored_materials)
-                } else {
-                    material
-                };
-                (
-                    SceneEntity,
-                    transform,
-                    Mesh3d(mesh),
-                    MeshMaterial3d(material),
-                )
-            })
-            .collect::<Vec<_>>(),
-    );
-    bindings.mirrored(&mirrored_materials);
-    commands.spawn((SceneEntity, bindings));
-    for mut animation in object_animations {
-        animation.include_mirrored(&mirrored_materials);
-        commands.spawn((SceneEntity, animation));
-    }
-    commands.insert_resource(lights);
 }
 
 fn spawn_player_and_hud(
@@ -1305,7 +1064,7 @@ fn move_player(
     let Ok((mut camera, free)) = cameras.single_mut() else {
         return;
     };
-    let accepts_input = keys.focused() && !free;
+    let accepts_input = keys.has_keyboard() && !free;
     let (horizontal, vertical) = if accepts_input {
         (
             keys.map

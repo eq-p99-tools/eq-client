@@ -1,0 +1,4 @@
+other:
+  - "Script reports now show whether a transaction window is open or a request is pending (`busy`) and which requests are waiting for replies (`requests`)."
+fixes:
+  - "The merchant window shows the right name when the server opens a second shop without closing the first."

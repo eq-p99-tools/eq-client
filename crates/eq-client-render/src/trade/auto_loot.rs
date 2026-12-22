@@ -1,11 +1,10 @@
 //! Opt-in corpse opening; transfers keep the ordinary reply-driven Loot All path.
-use super::{LootWindow, PendingLoot, TradeState};
+use super::TradeState;
 use crate::{
     online::OnlineState,
     outbox::{Outbox, Stamp},
 };
-use eq_client_core::loot::LootCommand;
-use eq_client_core::{ClientCommand, SpawnKind, world::ClientWorld};
+use eq_client_core::{SpawnKind, world::ClientWorld};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -57,10 +56,8 @@ impl TradeState {
     pub(super) fn follow_automatic(&mut self, world: &ClientWorld, enabled: bool, now: Instant) {
         if !enabled || !world.in_world() || world.is_dead() {
             self.automatic.candidates.clear();
-            if self.automatic.active.take().is_some()
-                && let Some(window) = self.loot.as_mut()
-            {
-                window.loot_all = false;
+            if self.automatic.active.take().is_some() {
+                self.loot_all = false;
             }
             return;
         }
@@ -84,24 +81,21 @@ impl TradeState {
         online: &mut OnlineState,
         outbox: &Outbox,
         stamp: Stamp,
+        chat: &mut crate::chat::ChatState,
     ) {
         let world = online.world();
-        if self.loot.is_some()
-            || world.loot().is_some()
+        if world.loot().is_some()
             || world.merchant().is_some()
             || world.exchange().is_some()
             || world.is_stunned()
             || world.is_dead()
             || crate::spellbook::action_pending(world)
+            || super::holds_corpses_shut(world)
             || world.inventory().predicted()
             || world.inventory().stale()
             || !world.inventory().received()
             || !world.can(eq_client_core::Capability::Looting)
             || !world.loot_continuation().automatic()
-            || world
-                .inventory()
-                .items()
-                .contains_key(&eq_client_core::inventory::InventorySlot::CURSOR)
         {
             return;
         }
@@ -120,6 +114,11 @@ impl TradeState {
         }) else {
             return;
         };
+        if !super::loot_clicks::cursor_empty(world) {
+            let corpse_id = self.automatic.candidates[index].corpse_id;
+            self.wait_for_cursor((stamp.session_id, corpse_id), chat);
+            return;
+        }
         // One attempt per death. A local/server refusal never starts a retry loop.
         let candidate = self
             .automatic
@@ -127,29 +126,10 @@ impl TradeState {
             .remove(index)
             .expect("selected candidate");
         let corpse_id = candidate.corpse_id;
-        let name = world
-            .spawn(corpse_id)
-            .map(|spawn| eq_client_core::entities::display_name(&spawn.state.name))
-            .unwrap_or_default();
-        if outbox
-            .send(
-                world,
-                ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id })),
-            )
-            .is_err()
-        {
+        if self.open_loot(online, outbox, stamp, corpse_id).is_err() {
             return;
         }
-        online.open_loot(corpse_id);
-        self.loot = Some(LootWindow {
-            name,
-            opening: Some(PendingLoot::new(
-                stamp,
-                eq_client_core::loot::LootRequest::Open { corpse_id },
-            )),
-            pending: None,
-            loot_all: true,
-        });
+        self.loot_all = true;
         self.automatic.active = Some((stamp.session_id, corpse_id));
         self.changed();
     }
@@ -158,8 +138,10 @@ impl TradeState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::online::testing;
+    use crate::{chat::ChatState, online::testing};
+    use eq_client_core::ClientCommand;
     use eq_client_core::WorldEvent;
+    use eq_client_core::loot::LootCommand;
     use eq_client_core::stamp::Stamped;
 
     fn fixture() -> (
@@ -202,7 +184,7 @@ mod tests {
     fn opening_is_once_and_disabling_stops_automatic_items() {
         let (mut online, mut state, outbox, rx, stamp) = fixture();
         state.follow_automatic(online.world(), true, Instant::now());
-        state.open_automatic(&mut online, &outbox, stamp);
+        state.open_automatic(&mut online, &outbox, stamp, &mut ChatState::default());
         assert!(matches!(
             rx.try_recv().unwrap(),
             ClientCommand::Looting(Stamped {
@@ -210,13 +192,43 @@ mod tests {
                 ..
             })
         ));
-        assert!(state.loot.as_ref().unwrap().loot_all);
+        assert!(state.loot_all);
         assert!(online.world().loot().is_some());
         state.follow_automatic(online.world(), false, Instant::now());
-        assert!(!state.loot.as_ref().unwrap().loot_all);
+        assert!(!state.loot_all);
         assert!(online.world().loot().is_some());
-        state.open_automatic(&mut online, &outbox, stamp);
+        state.open_automatic(&mut online, &outbox, stamp, &mut ChatState::default());
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_item_on_the_cursor_is_said_once_and_the_corpse_opens_after_it() {
+        use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+        let (mut online, mut state, outbox, rx, stamp) = fixture();
+        let mut chat = ChatState::default();
+        let mut held = crate::preview::items().remove(0);
+        held.slot = InventorySlot::CURSOR;
+        testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![held]));
+        for _ in 0..3 {
+            state.open_automatic(&mut online, &outbox, stamp, &mut chat);
+        }
+        assert!(rx.try_recv().is_err());
+        let said: Vec<_> = chat
+            .history
+            .lines(eq_client_core::chat::ChatTab::System)
+            .iter()
+            .map(|(_, line)| line.message.text.clone())
+            .collect();
+        assert_eq!(said, [super::super::CURSOR_FULL]);
+        testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+        state.open_automatic(&mut online, &outbox, stamp, &mut chat);
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ClientCommand::Looting(Stamped {
+                command: LootCommand::Open { corpse_id: 9 },
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -250,7 +262,7 @@ mod tests {
                 _ => testing::admit(&mut online, 5, testing::player(7)),
             }
             state.follow_automatic(online.world(), true, Instant::now());
-            state.open_automatic(&mut online, &outbox, stamp);
+            state.open_automatic(&mut online, &outbox, stamp, &mut ChatState::default());
             assert!(rx.try_recv().is_err(), "case {case}");
         }
     }
@@ -269,7 +281,7 @@ mod tests {
                 },
             );
             state.follow_automatic(online.world(), true, Instant::now());
-            state.open_automatic(&mut online, &outbox, stamp);
+            state.open_automatic(&mut online, &outbox, stamp, &mut ChatState::default());
             assert!(rx.try_recv().is_err());
             assert_eq!(state.automatic.candidates.len(), 1);
             assert!(state.automatic.active.is_none());
@@ -281,7 +293,7 @@ mod tests {
                     caster_name: None,
                 },
             );
-            state.open_automatic(&mut online, &outbox, stamp);
+            state.open_automatic(&mut online, &outbox, stamp, &mut ChatState::default());
             assert!(matches!(
                 rx.try_recv().unwrap(),
                 ClientCommand::Looting(Stamped {

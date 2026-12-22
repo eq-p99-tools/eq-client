@@ -12,7 +12,13 @@ const MAX_HOLD: Duration = Duration::from_secs(10);
 /// Longest wait, also the longest a scripted click waits for the pointer to leave.
 pub const MAX_WAIT: Duration = Duration::from_mins(2);
 const MAX_TRACE: Duration = Duration::from_secs(10);
-const MAX_WALK: Duration = Duration::from_mins(1);
+/// Longest move with a held key, which looks out for nothing.
+const MAX_MOVE: Duration = Duration::from_mins(1);
+/// Longest walk: across the largest zones on foot. One that gets no nearer
+/// ends long before.
+const MAX_WALK: Duration = Duration::from_mins(30);
+/// The longest a journey through several zones may take.
+const MAX_JOURNEY: Duration = Duration::from_hours(3);
 
 /// A continuing observation of values available to the player.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,14 +59,30 @@ pub enum AaRequest {
     Split(u8),
 }
 
-/// A script's answer to the tasks an NPC offers (checklist 6.560): the same
-/// request the window's button makes, for the offer held as the step runs.
+/// A script's request about tasks (checklist 6.560, 6.567): what the task
+/// windows' buttons send, for the offer or the journal as the step runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskRequest {
     /// `accept_task(TASK_ID)`: take this task from the current offer.
     Accept(u32),
     /// `decline_tasks()`: decline the current offer.
     Decline,
+    /// `remove_task(TASK_ID)`: remove this task from the journal, without
+    /// the window's question.
+    Remove(u32),
+    /// `task_history(TASK_ID)`: ask for the steps of this finished task.
+    History(u32),
+}
+
+/// Which of the task windows' lists a row is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskList {
+    /// The tasks an NPC offers.
+    Offered,
+    /// The tasks and quests the journal holds.
+    Held,
+    /// The quests finished.
+    Finished,
 }
 
 /// A spellbook ordering or deletion button: move the chosen spell one slot
@@ -114,9 +136,19 @@ pub enum Step {
     CrossZone {
         /// Destination short name.
         zone: String,
-        /// Optional authored source exit reference and approach range.
-        exit: Option<(u32, f32)>,
+        /// The zone line to walk to first, if any, and the approach range.
+        exit: Option<(PlaceDestination, f32)>,
         /// Time budget for walking and zoning together.
+        timeout: Duration,
+    },
+    /// Walk through as many zones as it takes to the named one, and to a place
+    /// there if one is given.
+    Travel {
+        /// Destination short name.
+        zone: String,
+        /// Where to end there, and within what range.
+        place: Option<([f32; 3], f32)>,
+        /// Time budget for all of it.
         timeout: Duration,
     },
     /// Arm a guard for subsequent statements and held input.
@@ -141,7 +173,7 @@ pub enum Step {
     /// Asks the session for one AA request, in this client's own script words
     /// (checklist 6.569): no official slash form is read yet (R49-40b).
     AlternateAdvancement(AaRequest),
-    /// Answers the tasks an NPC offers, as the window does.
+    /// Asks something of the player's tasks, as the task windows do.
     Task(TaskRequest),
     /// Edit or run a social via the ordinary chat controls in a local session.
     Social(String),
@@ -271,24 +303,6 @@ pub enum Step {
         spawn: u16,
         /// Current selected spawn revision.
         revision: u64,
-    },
-    /// Responds to an explicitly observed server dialog.
-    RespondToPopup {
-        /// Admission from the dialog report.
-        admission: u64,
-        /// Receipt serial from the dialog report.
-        serial: u64,
-        /// The displayed button to choose.
-        action: eq_client_core::popups::PopupAction,
-    },
-    /// Answers the exact Sacrifice identity observed in a report, once.
-    AnswerSacrifice {
-        /// Admission of the observed question.
-        admission: u64,
-        /// Sequence of that question (including identical replacements).
-        sequence: u64,
-        /// Deliberate Yes or No, never inferred from omission.
-        accept: bool,
     },
     /// Requests an inspection for a confirmed selection.
     InspectPlayer {
@@ -508,6 +522,8 @@ pub enum ClickTarget {
     TrackRow(usize),
     /// A row of the skills picker's list, from zero.
     SkillRow(usize),
+    /// A task's row in one of the task windows' lists, from zero.
+    TaskRow(TaskList, usize),
     /// The track window's Track button, the skin's or the client's own.
     Track,
     /// A Raid window button that acts for the member chosen, or for the
@@ -524,6 +540,25 @@ pub enum ClickTarget {
     Buff(bool, u32),
     /// The confirmation dialog's Yes (true) or No.
     Answer(bool),
+    /// A button of the server dialog a report showed.
+    Dialog {
+        /// Admission from the dialog report.
+        admission: u64,
+        /// Receipt serial from the dialog report.
+        serial: u64,
+        /// The displayed button to choose.
+        action: eq_client_core::popups::PopupAction,
+    },
+    /// The confirmation dialog's Yes or No, for the exact Sacrifice question a
+    /// report showed.
+    Sacrifice {
+        /// Admission of the observed question.
+        admission: u64,
+        /// Sequence of that question (including identical replacements).
+        sequence: u64,
+        /// Deliberate Yes or No, never inferred from omission.
+        accept: bool,
+    },
     /// The book window's arrow: forward (true) or back.
     Page(bool),
     /// Combine on the window of the tradeskill container in this pack slot.
@@ -536,6 +571,12 @@ pub enum ClickTarget {
     MapVisibility(u8, bool),
     /// A named point on the map canvas, selected with the toolbar open.
     MapLabel(&'static str),
+    /// The place on the map canvas that shows these world coordinates, x and
+    /// y in whole units.
+    MapSpot(i16, i16),
+    /// The map's button that walks to the pinned character, or to the
+    /// selected landmark when true.
+    MapWalk(bool),
     /// One of the map's search, watch, inspector, landmark or presentation
     /// controls (checklist 6.589).
     MapControl(MapControl),
@@ -837,6 +878,7 @@ pub const COMMANDS: &[&str] = &[
     "wait_online",
     "wait_zone",
     "cross_zone",
+    "travel_to",
     "abort_if",
     "runbook_mark",
     "wait_relocation",
@@ -850,6 +892,8 @@ pub const COMMANDS: &[&str] = &[
     "aa_split",
     "accept_task",
     "decline_tasks",
+    "remove_task",
+    "task_history",
     "social",
     "gm",
     "chat",
@@ -945,6 +989,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("create_refused", arguments) => Step::CreateRefused(parse_create(arguments)?),
         ("wait_online", []) => Step::WaitOnline,
         ("cross_zone", [zone, args @ ..]) => parse_crossing(zone, args)?,
+        ("travel_to", [zone, args @ ..]) => parse_travel(zone, args)?,
         ("abort_if", args) => Step::AbortIf(match args {
             ["hp_below", percent] => AbortGuard::HpBelow(
                 percent
@@ -980,12 +1025,9 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("boat", [intent @ ("acquire" | "release")]) => Step::Slash(format!("/boat {intent}")),
         ("train_aa", [id]) => Step::AlternateAdvancement(AaRequest::Train(rank_id(id)?)),
         ("activate_aa", [id]) => Step::AlternateAdvancement(AaRequest::Activate(rank_id(id)?)),
-        ("accept_task", [id]) => Step::Task(TaskRequest::Accept(
-            id.parse::<u32>()
-                .ok()
-                .filter(|id| *id != 0)
-                .ok_or("expected a task id from 1")?,
-        )),
+        ("accept_task", [id]) => Step::Task(TaskRequest::Accept(task_id(id)?)),
+        ("remove_task", [id]) => Step::Task(TaskRequest::Remove(task_id(id)?)),
+        ("task_history", [id]) => Step::Task(TaskRequest::History(task_id(id)?)),
         ("decline_tasks", []) => Step::Task(TaskRequest::Decline),
         ("aa_split", [percent]) => Step::AlternateAdvancement(AaRequest::Split(
             percent
@@ -1033,7 +1075,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
         ("face", [heading]) => Step::FaceHeading(number(heading, 0.0, 512.0)?),
         ("move", [command, duration]) => Step::Move(
             MoveCommand::named(command).ok_or("expected a movement command")?,
-            millis(duration, MAX_WALK)?,
+            millis(duration, MAX_MOVE)?,
         ),
         ("approach", ["object", kind, range, duration]) => Step::ApproachObject {
             kind: station(kind)?,
@@ -1099,7 +1141,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             spawn: spawn.parse().map_err(|_| "expected a spawn ID")?,
             revision: revision.parse().map_err(|_| "expected a spawn revision")?,
         },
-        ("popup", [admission, serial, button]) => Step::RespondToPopup {
+        ("popup", [admission, serial, button]) => Step::Click(ClickTarget::Dialog {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
             serial: serial.parse().map_err(|_| "expected a dialog serial")?,
             action: match *button {
@@ -1108,24 +1150,26 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
                 "close" => eq_client_core::popups::PopupAction::Dismiss,
                 _ => return Err("popup button must be ok, yes, no or close".into()),
             },
-        },
-        ("answer_sacrifice", [admission, sequence, choice]) => Step::AnswerSacrifice {
-            admission: admission
-                .parse::<u64>()
-                .ok()
-                .filter(|id| *id != 0)
-                .ok_or("expected a nonzero admission ID")?,
-            sequence: sequence
-                .parse::<u64>()
-                .ok()
-                .filter(|id| *id != 0)
-                .ok_or("expected a nonzero question sequence")?,
-            accept: match *choice {
-                "True" | "true" => true,
-                "False" | "false" => false,
-                _ => return Err("answer_sacrifice needs an explicit True or False".into()),
-            },
-        },
+        }),
+        ("answer_sacrifice", [admission, sequence, choice]) => {
+            Step::Click(ClickTarget::Sacrifice {
+                admission: admission
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|id| *id != 0)
+                    .ok_or("expected a nonzero admission ID")?,
+                sequence: sequence
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|id| *id != 0)
+                    .ok_or("expected a nonzero question sequence")?,
+                accept: match *choice {
+                    "True" | "true" => true,
+                    "False" | "false" => false,
+                    _ => return Err("answer_sacrifice needs an explicit True or False".into()),
+                },
+            })
+        }
         ("inspect_player", [admission, spawn, revision]) => Step::InspectPlayer {
             admission: admission.parse().map_err(|_| "expected an admission ID")?,
             spawn: spawn.parse().map_err(|_| "expected a spawn ID")?,
@@ -1164,6 +1208,7 @@ pub(crate) fn parse_words(command: &str, rest: &[&str]) -> Result<Step, String> 
             Step::Click(ClickTarget::MapLabel(shown_name(words)?))
         }
         ("click", target) => Step::Click(parse_click(target)?),
+        ("right_click", ["map_spot", x, y]) => Step::RightClick(map_spot(x, y)?),
         ("right_click", target) => Step::RightClick(right_clicked(parse_click(target)?)?),
         ("click_with", [keys, target @ ..]) => Step::ClickWith {
             keys: modifiers(keys)?,
@@ -1286,6 +1331,14 @@ fn slash_click(window: &str, words: &[&str]) -> Result<ClickTarget, String> {
 }
 
 /// A numeric click argument, with the existing target-specific parse error.
+/// A task's id, which is never 0.
+fn task_id(text: &str) -> Result<u32, &'static str> {
+    text.parse()
+        .ok()
+        .filter(|id| *id != 0)
+        .ok_or("expected a task id from 1")
+}
+
 fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("expected {what}"))
 }
@@ -1418,14 +1471,14 @@ fn parse_click(words: &[&str]) -> Result<ClickTarget, String> {
                 .ok_or("expected an option, by its name in a file")?,
         ),
         ["attack"] => ClickTarget::Attack,
-        ["tracking", row] => ClickTarget::TrackRow(ordinal(row, "a row")?),
-        ["skill_select", row] => ClickTarget::SkillRow(ordinal(row, "a row")?),
+        [list, row] if LISTS.contains(list) => list_row(list, ordinal(row, "a row")?),
         ["track"] => ClickTarget::Track,
         ["answer", answer @ ("yes" | "no")] => ClickTarget::Answer(*answer == "yes"),
         ["page", way @ ("next" | "back")] => ClickTarget::Page(*way == "next"),
         ["combine", slot] => ClickTarget::Combine(number(slot, "a pack slot number")?),
         ["map", "end_find"] => ClickTarget::MapEndFind,
         ["map", action] => ClickTarget::Map(map_button(action)?),
+        ["map_walk", to @ ("selected" | "landmark")] => ClickTarget::MapWalk(*to == "landmark"),
         [kind, ..] if kind.starts_with("map_") => ClickTarget::MapControl(map_control(words)?),
         ["slider", name, percent] => ClickTarget::Slider(
             slider(name)?,
@@ -1593,6 +1646,26 @@ fn chat_tab(label: &str) -> Result<ClickTarget, String> {
         .ok_or_else(|| String::from("expected a chat tab by its label"))
 }
 
+/// The lists [`list_row`] reads a row of, by their click words.
+const LISTS: [&str; 5] = [
+    "tracking",
+    "skill_select",
+    "task_offer",
+    "journal",
+    "journal_done",
+];
+
+/// A row of a window's list, by the list's click word, one of [`LISTS`].
+fn list_row(list: &str, row: usize) -> ClickTarget {
+    match list {
+        "tracking" => ClickTarget::TrackRow(row),
+        "skill_select" => ClickTarget::SkillRow(row),
+        "task_offer" => ClickTarget::TaskRow(TaskList::Offered, row),
+        "journal" => ClickTarget::TaskRow(TaskList::Held, row),
+        _ => ClickTarget::TaskRow(TaskList::Finished, row),
+    }
+}
+
 /// A character's button of the skin's character list, from 1 to 8.
 fn character(number: &str) -> Result<ClickTarget, String> {
     number
@@ -1659,6 +1732,12 @@ fn coin_place(word: &str) -> Result<eq_client_core::money::CoinPlace, String> {
         "give" => CoinPlace::Trade,
         _ => return Err("expected purse, bank or give".into()),
     })
+}
+
+/// The place on the map that shows these world coordinates.
+fn map_spot(x: &str, y: &str) -> Result<ClickTarget, String> {
+    let at = |word| number(word, "map_spot X Y in whole units");
+    Ok(ClickTarget::MapSpot(at(x)?, at(y)?))
 }
 
 /// A place counted from one, as a script names it, from zero.
@@ -1763,7 +1842,7 @@ pub fn gm_command(words: &[&str]) -> Result<String, String> {
 
 /// The windows a script may name, by the keys the client's window registry
 /// gives them and in its order. The client holds the two lists equal.
-pub const WINDOW_KEYS: [&str; 65] = [
+pub const WINDOW_KEYS: [&str; 66] = [
     "status",
     "target",
     "player",
@@ -1806,6 +1885,7 @@ pub const WINDOW_KEYS: [&str; 65] = [
     "server-dialog",
     "player-inspection",
     "task-offer",
+    "quest-journal",
     "note",
     "bug-report",
     "feedback",
@@ -1884,6 +1964,7 @@ fn map_control(words: &[&str]) -> Result<MapControl, String> {
         _ => return Err(concat!(
             "expected map_search names|landmark, map_watch clear|track|track_selected|list|remove NAME, ",
             "map_pack ID, map_marker ADMISSION ID REVISION, map_inspector clear, map_target, ",
+            "map_walk selected|landmark, ",
             "map_landmarks toggle|save|remove|locate NAME, or map_style less|more|style|lock|outlines"
         ).into()),
     })
@@ -2254,13 +2335,40 @@ fn bounded_number(value: &str, low: f32, high: f32) -> Result<f32, String> {
         .ok_or_else(|| format!("expected a number from {low} to {high}"))
 }
 
-fn parse_crossing(zone: &str, args: &[&str]) -> Result<Step, String> {
+fn zone_name(zone: &str) -> Result<String, String> {
     if zone.is_empty()
         || zone.len() > 128
         || !zone.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     {
         return Err("expected a destination zone short name".into());
     }
+    Ok(zone.to_ascii_lowercase())
+}
+
+fn parse_travel(zone: &str, args: &[&str]) -> Result<Step, String> {
+    let zone = zone_name(zone)?;
+    let (place, time) = match args {
+        [time] => (None, *time),
+        [x, y, z, range, time] => {
+            let at = |text: &str| bounded_number(text, -1_000_000.0, 1_000_000.0);
+            let place = ([at(x)?, at(y)?, at(z)?], bounded_number(range, 1.0, 200.0)?);
+            (Some(place), *time)
+        }
+        _ => {
+            return Err(
+                "expected a destination zone and timeout, optionally with x, y, z and range".into(),
+            );
+        }
+    };
+    Ok(Step::Travel {
+        zone,
+        place,
+        timeout: millis(time, MAX_JOURNEY)?,
+    })
+}
+
+fn parse_crossing(zone: &str, args: &[&str]) -> Result<Step, String> {
+    let zone = zone_name(zone)?;
     let (exit, time) =
         match args {
             [time] => (None, *time),
@@ -2268,17 +2376,19 @@ fn parse_crossing(zone: &str, args: &[&str]) -> Result<Step, String> {
                 let reference = reference
                     .parse()
                     .map_err(|_| "expected a source zone-line reference")?;
-                (Some((reference, bounded_number(range, 1.0, 200.0)?)), *time)
+                let exit = PlaceDestination::ExitReference(reference);
+                (Some((exit, bounded_number(range, 1.0, 200.0)?)), *time)
             }
             _ => return Err(
                 "expected a destination and timeout, optionally with source reference and range"
                     .into(),
             ),
         };
+    let longest = if exit.is_some() { MAX_WALK } else { MAX_WAIT };
     Ok(Step::CrossZone {
-        zone: zone.to_ascii_lowercase(),
+        zone,
         exit,
-        timeout: millis(time, MAX_WAIT)?,
+        timeout: millis(time, longest)?,
     })
 }
 

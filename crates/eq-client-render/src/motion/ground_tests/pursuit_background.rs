@@ -70,7 +70,7 @@ fn pursuit_6716_focus_loss_releases_native_holds_and_reclaim_needs_a_new_press()
         .world_mut()
         .resource_mut::<crate::camera::MouseLook>() = crate::camera::MouseLook {
         held: true,
-        left: false,
+        ..default()
     };
     focus(&mut scene, false);
     scene.step(false);
@@ -162,7 +162,7 @@ fn pursuit_6716_background_typing_question_cast_stun_and_script_gates_remain() {
             }
             1 => {
                 let mut asked = crate::confirm::Asked::default();
-                assert!(asked.ask(crate::confirm::Question::BugReport));
+                asked.put(crate::confirm::Question::BugReport);
                 scene.app.insert_resource(asked);
             }
             2 => crate::online::testing::news(

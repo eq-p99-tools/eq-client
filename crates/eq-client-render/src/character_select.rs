@@ -2,6 +2,7 @@
 //! Occupied slots select a character; available empty slots start creation
 //! in the installed skin's list or the client's fallback list.
 use super::{online::OnlineState, outbox::Outbox, windows::WindowId};
+use crate::controls_base::{Button, Interaction};
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 pub(crate) use eq_client_state::character_select::*;
@@ -58,12 +59,9 @@ pub(super) fn update(
         Res<crate::hud::messages::Messages>,
         crate::real_clock::RealClock,
     ),
-    (mut options, settings): (
-        ResMut<crate::options::OptionsState>,
-        Res<crate::ViewerSettings>,
-    ),
+    mut options: ResMut<crate::options::OptionsState>,
 ) {
-    let focused = keys.focused();
+    let focused = keys.has_keyboard();
     let keys = navigation.sample(&keys.input);
     // The world's characters, or the preview's, until a character is in.
     let visible = front.screen(&online) == crate::login::Screen::Characters && !editor.active();
@@ -84,13 +82,13 @@ pub(super) fn update(
                 .map(crate::character_delete::question)
                 != Some(question))
     {
-        asked.withdraw();
+        asked.withdraw(question);
     }
     if let Some(request) = online.deletion.prompt().cloned() {
         if !visible {
             online.deletion.cancel(&request);
-        } else if let Some(yes) = asked.answer(crate::character_delete::question(&request)) {
-            if yes {
+        } else if let Some(answer) = asked.answer(crate::character_delete::question(&request)) {
+            if answer == crate::confirm::Answer::Yes {
                 if let Err(error) =
                     online.submit_character_deletion(&request, request.name(), &outbox)
                 {
@@ -128,7 +126,7 @@ pub(super) fn update(
             world: world_name.to_owned(),
             character: name.to_owned(),
         };
-        let saved = options.saved_options(settings.0.settings_directory.as_ref(), Some(&profile));
+        let saved = options.of(Some(&profile));
         (
             Some(saved.chat_filters.for_session(world.generation())),
             saved.player_trade,
@@ -197,8 +195,12 @@ pub(super) fn update(
     if ask_delete && !editor.active() {
         match online.prepare_character_deletion() {
             Ok(request) => {
-                if !asked.ask(crate::character_delete::question(&request)) {
+                let question = crate::character_delete::question(&request);
+                if let Err(busy) = asked.ask(question, online.world(), clock.now()) {
                     online.deletion.cancel(&request);
+                    if let Some(selection) = online.selection.as_mut() {
+                        selection.message = busy.to_string();
+                    }
                 }
             }
             Err(error) => {

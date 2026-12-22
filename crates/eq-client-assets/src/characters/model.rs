@@ -1,17 +1,15 @@
 //! Pose and skinning for the classic rigid-per-vertex character format.
 
+use crate::Archive;
 use std::{
     collections::HashMap,
-    fs::File,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use glam::{Mat4, Quat, Vec3};
-use libeq::{
-    pfs::PfsReader,
-    wld::parser::{DmSprite, DmSpriteDef2, HierarchicalSpriteDef, Track, WldDoc},
-};
+use libeq::wld::Wld;
+use libeq::wld::parser::{DmSprite, DmSpriteDef2, HierarchicalSpriteDef, Track, WldDoc};
 
 use super::{invalid, resolve};
 use crate::skeleton::{LocalTransform, Rest, Skeleton, Skin, compose_hierarchy};
@@ -567,11 +565,7 @@ impl CharacterAsset {
         // previous pixels may belong to a pack that is no longer selected.
         next.graphics = None;
         if !next.textures.is_empty() {
-            let file = File::open(&next.source).map_err(|source| LoadError::OpenArchive {
-                path: next.source.clone(),
-                source,
-            })?;
-            let mut archive = PfsReader::open(file)?;
+            let mut archive = Archive::open(&next.source)?;
             for texture in &mut next.textures {
                 let bytes = archive.get(&texture.name)?.ok_or_else(|| {
                     invalid(&format!("missing character texture {}", texture.name))
@@ -642,11 +636,7 @@ impl CharacterAsset {
         let Some((Some(texture), mode)) = self.catalog.get(&material.to_ascii_uppercase()) else {
             return Ok(None);
         };
-        let file = File::open(&self.source).map_err(|source| LoadError::OpenArchive {
-            path: self.source.clone(),
-            source,
-        })?;
-        let mut archive = PfsReader::open(file)?;
+        let mut archive = Archive::open(&self.source)?;
         let mut textures = Vec::new();
         let loaded = load_texture(
             &mut archive,
@@ -1030,13 +1020,13 @@ impl CharacterAsset {
 /// Rejects missing models, unsupported legacy skins/tracks, invalid hierarchies,
 /// or skin groups that do not cover the mesh. It never fabricates missing bones.
 pub fn load_character(path: &Path, model: &str) -> Result<CharacterAsset, LoadError> {
-    load_with_donors(path, model, &[], &super::DonorArchives::default())
+    load_with_donors(path, model, &[], &super::CharacterArchives::default())
 }
 
 /// Loads a model as [`load_character`] does, reading its donor's animation
 /// tracks from the first of `donor_archives` that has them when the model's
-/// own archive has none. Each of those archives is parsed once per `parsed`
-/// handle; archives that cannot be read are skipped.
+/// own archive has none. Every archive is parsed once per `parsed` handle;
+/// donor archives that cannot be read are skipped.
 ///
 /// # Errors
 /// As [`load_character`], for the model's own archive only.
@@ -1044,7 +1034,7 @@ pub(super) fn load_with_donors(
     path: &Path,
     model: &str,
     donor_archives: &[PathBuf],
-    parsed: &super::DonorArchives,
+    parsed: &super::CharacterArchives,
 ) -> Result<CharacterAsset, LoadError> {
     load_with_source(
         path,
@@ -1062,15 +1052,11 @@ pub(super) fn load_with_source(
     path: &Path,
     model: &str,
     donor_archives: &[PathBuf],
-    parsed: &super::DonorArchives,
+    parsed: &super::CharacterArchives,
     source: Option<&str>,
 ) -> Result<CharacterAsset, LoadError> {
-    let (mut archive, bytes) = open_world(path)?;
-    // One parse: the model view holds the document it reads.
-    let world = libeq::wld::Wld::from(
-        WldDoc::parse(&bytes)
-            .map_err(|errors| invalid(&format!("WLD ({} parse errors)", errors.len())))?,
-    );
+    let world = parsed.read(path)?;
+    let mut archive = Archive::open(path)?;
     let doc = world.doc();
     let name = model.to_ascii_uppercase();
     let identifier = format!("{name}_HS_DEF");
@@ -1103,10 +1089,11 @@ pub(super) fn load_with_source(
         && borrowed == 0
     {
         for other in donor_archives {
-            let lent = parsed.with(other, |doc| {
-                gather_clips(doc, &name, &bone_names, Some(source), false, &mut clips)
-            });
-            if lent.is_some_and(|tracks| tracks > 0) {
+            let Ok(lender) = parsed.read(other) else {
+                continue;
+            };
+            let doc = lender.doc();
+            if gather_clips(doc, &name, &bone_names, Some(source), false, &mut clips) > 0 {
                 break;
             }
         }
@@ -1241,13 +1228,9 @@ fn has_root_bone<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
     names.into_iter().any(|name| name == "ROOT_BONE")
 }
 
-/// Opens an archive and reads its WLD, named after the archive.
-fn open_world(path: &Path) -> Result<(PfsReader<File>, Vec<u8>), LoadError> {
-    let file = File::open(path).map_err(|source| LoadError::OpenArchive {
-        path: path.to_owned(),
-        source,
-    })?;
-    let mut archive = PfsReader::open(file)?;
+/// Reads and parses an archive's WLD, named after the archive.
+pub(super) fn read_world(path: &Path) -> Result<Wld, LoadError> {
+    let mut archive = Archive::open(path)?;
     let stem = path
         .file_stem()
         .and_then(|name| name.to_str())
@@ -1256,13 +1239,10 @@ fn open_world(path: &Path) -> Result<(PfsReader<File>, Vec<u8>), LoadError> {
     let bytes = archive
         .get(&world_name)?
         .ok_or(LoadError::MissingWorld(world_name))?;
-    Ok((archive, bytes))
-}
-
-/// Parses another archive's WLD, for its animation tracks only.
-pub(super) fn read_world(path: &Path) -> Result<WldDoc, LoadError> {
-    let (_, bytes) = open_world(path)?;
-    WldDoc::parse(&bytes).map_err(|errors| invalid(&format!("WLD ({} parse errors)", errors.len())))
+    // One parse: the model view holds the document it reads.
+    WldDoc::parse(&bytes)
+        .map(Wld::from)
+        .map_err(|errors| invalid(&format!("WLD ({} parse errors)", errors.len())))
 }
 
 /// Adds a WLD's animation tracks for the bones of model `name`: the model's

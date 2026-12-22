@@ -12,11 +12,13 @@ Use these targets after `click`, `right_click` or `hover`. Each word of a target
 - `pack number`: a carried pack slot from 1 to 8, in the inventory window's order; `pack 1` is `slot 22`.
 - `bag pack cell`: cell 1 to 10 of the bag in pack slot 1 to 8; `bag 1 5` is `slot 255`. A cell takes a click only while its bag's window is open, as it does for a person: right-click the pack to open it. `click_with("ctrl", "bag", 1, 5)` takes one item off a stack there, and `click("bag", 2, 1)` puts the cursor's item in bag 2's first cell.
 - `store`: auto-store the item on the cursor.
-- `drop`: select the eligible whole cursor item or stack for ground dropping
-  on P99 and local-only Titanium EQEmu. The saved drop preference applies. The default
-  asks for a separate answer, Fast submits without a question, and Never refuses.
-  If `report()` shows `cursor_queued` above zero, the click silently does
-  nothing. Check the cursor item again after clearing the queue.
+- `drop`: select the eligible whole cursor item, stack or bag for ground dropping
+  with the plain Inventory's **Drop cursor item** button. An installed skin's
+  Inventory has no such button, as in the original, so there
+  `click("world", admission, x, y)` on open ground drops it. The saved drop
+  preference applies. The default asks for a separate answer, Fast submits without a question, and Never refuses.
+  If `report()` shows `cursor_queued` above zero, the click drops nothing
+  and says so in chat. Check the cursor item again after clearing the queue.
 - `destroy` opens Inventory's confirmation to destroy the entire cursor item
   or stack where the session offers destruction. Answer separately.
 - `scribe`: scribe the cursor scroll.
@@ -56,7 +58,8 @@ sending a search. The ordinary Bazaar window key toggles it. Use
   `BZR_RaceSlotCombobox`, `BZR_StatSlotCombobox`, `BZR_ItemSlotCombobox`:
   open the ordinary dropdown, then `click("choice", number)` (counted from 1).
 - `BZR_QueryButton` and `BZR_WelcomeButton`: explicitly submit Search or
-  request received counts. Disabled Query cannot send through a script.
+  request received counts. A greyed Query sends nothing
+  through a script either, and says why in the chat.
 - `BZR_Default` resets only local inputs; `BZR_UpdatePlayerButton` refreshes
   local choices from received trader signs. Neither sends a request or clears
   request pacing. Missing custom-skin controls remain missing.
@@ -64,15 +67,16 @@ sending a search. The ordinary Bazaar window key toggles it. Use
 The form defaults to no upper price limit and maximum level 70. No upper limit
 differs from Titanium's stock Reset value. Empty/zero prices mean no bound;
 explicit prices use whole platinum and must fit the SDK's safe copper range.
-Result prices preserve copper. Query requires a criterion and known received
-trader signs, as well as the session's zone, availability and pacing checks.
+Result prices preserve copper. Query requires a criterion, as well as the
+session's zone, availability and pacing checks. It needs no trader in the zone:
+a search that finds nothing ends with no rows.
 Normal repeats need a received search end and at least three seconds. An
 incomplete ten-second wait discards partial rows and permits an explicit retry;
 it does not report success or retry automatically.
 
-This supports no browse, item request, Find Trader or transaction. Existing
-local-only EQEmu staging is opt-in; opening the window does not activate a
-feature the session does not offer. No P99 activation is implied.
+This supports no browse, item request, Find Trader or transaction. Opening
+the window does not activate a feature the session does not offer. Stock EQEmu
+servers offer the search; P99 does not.
 
 ## Loot, merchants and tradeskills
 
@@ -190,6 +194,16 @@ Save and Apply are independent.
   `close_box skill-select` or Escape closes it with no change. The
   `Script ability report` line names each button's choice and, while the
   picker is open, its rows.
+- `task_offer row`: a row of the task window an NPC's offer opens, counted from 1.
+  Its key is `task-offer`: `button task-offer AcceptButton` takes the chosen
+  task, and `button task-offer DeclineButton` or `close_box task-offer` declines
+  them all. The `task_offer` [fields](language.md#current-client-observations)
+  read the rows.
+- `journal row` or `journal_done row`: a row of the Quest Journal's held or
+  finished list, counted from 1 without the blank row between tasks and quests.
+  Its key is `quest-journal`: `button quest-journal TASK_AbandonButton` asks
+  before it removes the chosen entry, which `answer yes` or `answer no` settles,
+  and `tab number` turns its pages.
 - `training row`: a training row counted from 1; ordinary skills and languages
   share the installed trainer list.
 - `training_skill id` or `training_skill "name"`: the currently offered ordinary
@@ -272,6 +286,9 @@ The script pointer glides to the thing's middle on screen, and the click acts on
 - `map_marker admission id revision`: a spawn's marker, which pins it in the inspector. The report's surroundings line lists the tuple for the 64 nearest spawns as `map_markers` (with how many there are), and the map shows every known spawn. A stale admission or revision is refused, as for a click in the world. A marker that isn't drawn can't be clicked.
 - `map_inspector clear`: the inspector's Clear.
 - `map_target`: the inspector's Target button. It uses the ordinary target capability and range checks, and its refusal is the chat line a person gets.
+- `right_click("map_spot", x, y)` walks to the place on the map that shows these EQ coordinates, in whole units, as your own right-click there does. The map must show the place, with no marker or window over it. `right_click("map_marker", admission, id, revision)` walks to that spawn, `click("map_walk", "selected")` to the pinned one and `click("map_walk", "landmark")` to the selected landmark. **Walk From the Map** must be on: with it off, a right-click does nothing and the Walk buttons don't show, as for you.
+
+  The walk becomes the script's own next step. The next statement runs once the script arrives, and a walk that fails stops the script, as `walk_to` does. If the walk can't begin, such as while you sit, chat says why and the script goes on. **Stop Walking** ends the script. Known limit: a script can't click **Stop Walking** itself, because it does nothing else while it walks.
 - `map_landmarks toggle`, `map_landmarks save` or `map_landmarks remove`, and `map_landmarks locate NAME`: the landmark controls and a landmark's row.
 - `map_style less`, `map_style more`, `map_style style`, `map_style lock` or `map_style outlines`: the presentation controls.
 

@@ -1,88 +1,10 @@
 use super::*;
+use crate::controls_base::Interaction;
 use eq_client_core::doors::DoorCommand;
 use eq_client_core::inventory::InventoryCommand;
 use eq_client_core::{SpawnState, WorldPosition};
 use eq_client_core::{exchange::TradeCommand, stamp::Stamp, stamp::Stamped};
 use eq_client_core::{stamp::Admitted, targets::TargetAnswer};
-
-fn named_list(entries: &[(u16, &str, f32, f32)]) -> OnlineState {
-    use crate::online::testing;
-    let mut online = OnlineState::new(false);
-    testing::enter(&mut online, 1, testing::player(1), Some(325.0));
-    for &(id, name, x, z) in entries {
-        let mut spawn = testing::pet(id, 0);
-        spawn.name = name.into();
-        spawn.position = WorldPosition {
-            x,
-            z,
-            ..WorldPosition::default()
-        };
-        testing::spawn_entry(&mut online, id, spawn);
-    }
-    online
-}
-
-#[test]
-fn titanium_full_name_in_another_case_precedes_a_nearer_prefix() {
-    let online = named_list(&[(2, "Pixie001", 3.0, 0.0), (3, "Pixie", 18.0, 0.0)]);
-    for query in ["Pixie", "pixie", "PIXIE"] {
-        assert_eq!(nearest_named(&[2, 3], &online, query), Some(3));
-    }
-    assert_eq!(nearest_named(&[2], &online, "pixie"), Some(2));
-}
-
-#[test]
-fn titanium_prefix_keeps_the_article_and_chooses_the_nearest_in_three_dimensions() {
-    let online = named_list(&[
-        (2, "a_pixie001", 2.0, 12.0),
-        (3, "#a_pixie002", 5.0, 0.0),
-        (4, "a_pixie003", -5.0, 0.0),
-    ]);
-    let query = crate::chat::target_request("/target A_piX")
-        .unwrap()
-        .unwrap();
-    assert_eq!(nearest_named(&[2, 3, 4], &online, &query), Some(3));
-    assert_eq!(nearest_named(&[2, 4, 3], &online, "a pixie"), Some(4));
-    assert_eq!(nearest_named(&[2, 3, 4], &online, "a pixie001"), Some(2));
-    assert_eq!(nearest_named(&[2, 3, 4], &online, "pixie"), None);
-    assert_eq!(nearest_named(&[2, 3, 4], &online, "unicorn"), None);
-}
-
-#[test]
-fn named_corpses_accept_either_possessive_spelling() {
-    use crate::online::testing;
-    let mut online = OnlineState::new(false);
-    testing::enter(&mut online, 1, testing::player(1), Some(325.0));
-    for (id, kind, spelling) in [
-        (2, SpawnKind::NpcCorpse, "Example`s_corpse00"),
-        (3, SpawnKind::PlayerCorpse, "Other's_corpse01"),
-    ] {
-        let mut corpse = testing::pet(id, 0);
-        corpse.kind = kind;
-        corpse.name = spelling.into();
-        testing::spawn_entry(&mut online, id, corpse);
-    }
-    for (query, id) in [
-        ("Example's corpse", 2),
-        ("Example`s corpse", 2),
-        ("Other's corpse01", 3),
-        ("Other`s corpse01", 3),
-    ] {
-        assert_eq!(nearest_named(&[2, 3], &online, query), Some(id));
-        assert_eq!(nearest_named(&[], &online, query), None);
-    }
-    let mut far = testing::pet(4, 0);
-    far.kind = SpawnKind::NpcCorpse;
-    far.name = "Distant's_corpse00".into();
-    far.position.x = 397.0;
-    testing::spawn_entry(&mut online, 4, far);
-    let eligible = targetable([2, 3, 4].into_iter(), &online);
-    assert_eq!(
-        nearest_named(&eligible, &online, "Example's corpse"),
-        Some(2)
-    );
-    assert_eq!(nearest_named(&eligible, &online, "Distant's corpse"), None);
-}
 
 /// Submit a name as the chat line and script slash step do, then run the target
 /// system so the test observes the command actually sent and the local choice.
@@ -102,6 +24,43 @@ fn type_target(app: &mut App, query: &str) {
     )
     .unwrap();
     app.update();
+}
+
+#[test]
+fn a_typed_name_follows_the_installed_clients_rule() {
+    use crate::online::testing;
+
+    // One near with a longer name, and one past the zone's range whose name
+    // is the shortest once its digits are dropped.
+    for (client, expected) in [(InstalledClient::Titanium, 8), (InstalledClient::EqMac, 9)] {
+        let (mut app, commands, ..) = target_app();
+        let mut settings = crate::ViewerSettings::default();
+        settings.0.installed_client = client;
+        app.insert_resource(settings);
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            testing::enter(&mut online, 1, testing::player(7), Some(2400.));
+            let mut near = testing::pet(8, 0);
+            near.name = "a_bat_wing001".into();
+            near.position.x = 5.;
+            let mut far = testing::pet(9, 0);
+            far.name = "a_bat002".into();
+            far.position.x = 3000.;
+            testing::spawns(&mut online, vec![near, far]);
+        }
+        type_target(&mut app, "a bat");
+        assert!(
+            matches!(
+                commands.try_recv(),
+                Ok(ClientCommand::Target(Stamped {
+                    command: TargetCommand::Select { spawn_id, .. },
+                    ..
+                })) if spawn_id == Some(expected)
+            ),
+            "{client:?}"
+        );
+        assert!(commands.try_recv().is_err());
+    }
 }
 
 #[test]
@@ -160,227 +119,6 @@ fn corpse_name_selection_observes_the_zone_range_before_matching_either_spelling
             0
         );
     }
-}
-
-#[test]
-fn named_targets_accept_the_shown_or_full_server_name() {
-    let mut online = OnlineState::new(false);
-    for (id, name) in [(2, "a_whiskered_bat002"), (3, "a_whiskered_bat005")] {
-        crate::online::testing::spawn_entry(
-            &mut online,
-            id,
-            SpawnState {
-                body_type: None,
-                class: None,
-                spawn_id: id,
-                name: name.into(),
-                kind: SpawnKind::Npc,
-                race: 1,
-                gender: 0,
-                position: WorldPosition::default(),
-                velocity: [0.0; 3],
-                forward: 0.0,
-                walk_speed: 0.0,
-                run_speed: 0.0,
-                size: 0.0,
-                invisible: false,
-                appearance: eq_client_core::outfit::Appearance::default(),
-                level: 0,
-                listing: eq_client_core::listing::Listing::default(),
-                name_parts: eq_client_core::names::NameParts::default(),
-                pet_owner: None,
-                hp_percent: None,
-                posture: None,
-            },
-        );
-    }
-    assert!(named(TargetByName::Nearest, &[2, 3], &online, "a whiskered bat").is_some());
-    // `/target a_whiskered_bat005` arrives with its underscores read as spaces.
-    assert_eq!(
-        named(
-            TargetByName::Nearest,
-            &[2, 3],
-            &online,
-            "a whiskered bat005"
-        ),
-        Some(3)
-    );
-    assert_eq!(
-        named(
-            TargetByName::Nearest,
-            &[2, 3],
-            &online,
-            "a whiskered bat009"
-        ),
-        None
-    );
-}
-
-#[test]
-fn takp_targets_the_shortest_cleaned_name_at_any_range() {
-    let mut online = OnlineState::new(false);
-    for (id, name, invisible) in [
-        (2, "a_bat_wing001", false),
-        (3, "a_bat002", false),
-        (4, "a_bat003", false),
-        (5, "a_ba#004", true),
-    ] {
-        crate::online::testing::spawn_entry(
-            &mut online,
-            id,
-            SpawnState {
-                body_type: None,
-                class: None,
-                spawn_id: id,
-                name: name.into(),
-                kind: SpawnKind::Npc,
-                race: 1,
-                gender: 0,
-                position: WorldPosition {
-                    x: f32::from(id) * 1000.0,
-                    ..WorldPosition::default()
-                },
-                velocity: [0.0; 3],
-                forward: 0.0,
-                walk_speed: 0.0,
-                run_speed: 0.0,
-                size: 0.0,
-                invisible,
-                appearance: eq_client_core::outfit::Appearance::default(),
-                level: 0,
-                listing: eq_client_core::listing::Listing::default(),
-                name_parts: eq_client_core::names::NameParts::default(),
-                pet_owner: None,
-                hp_percent: None,
-                posture: None,
-            },
-        );
-    }
-    // None of them is drawn; the rule looks at every known spawn.
-    let pick = |query| named(TargetByName::Shortest, &[], &online, query);
-    // Two names tie at the shortest; the lower spawn ID wins, and the
-    // invisible, shorter one is passed over.
-    assert_eq!(pick("A BA"), Some(3));
-    assert_eq!(pick("a bat wing"), Some(2));
-    // Digits in the text are dropped as they are from the names.
-    assert_eq!(pick("a bat003"), Some(3));
-    assert_eq!(pick("a cat"), None);
-    // Titanium's rule picks only among the spawns it is given.
-    assert_eq!(named(TargetByName::Nearest, &[], &online, "a bat"), None);
-    // An exact full name is picked first; otherwise the nearest of the
-    // prefix matches, the first of equals (read R49-33 b).
-    assert_eq!(
-        named(TargetByName::Nearest, &[2, 3, 4], &online, "a bat003"),
-        Some(4)
-    );
-    assert_eq!(
-        named(TargetByName::Nearest, &[2, 3, 4], &online, "a bat"),
-        Some(2)
-    );
-    assert_eq!(
-        named(TargetByName::Nearest, &[3, 4], &online, "A BAT"),
-        Some(3)
-    );
-    // Full server names also match in another case.
-    assert_eq!(
-        named(TargetByName::Nearest, &[3, 4], &online, "A BAT003"),
-        Some(4)
-    );
-}
-
-#[test]
-fn spawns_past_the_zones_far_clip_cannot_be_targeted() {
-    let zone = |far_clip| {
-        let mut online = OnlineState::new(true);
-        crate::online::testing::enter(&mut online, 1, crate::online::testing::player(1), far_clip);
-        for (id, x) in [(2, 90.0), (3, 110.0)] {
-            crate::online::testing::spawn_entry(
-                &mut online,
-                id,
-                SpawnState {
-                    body_type: None,
-                    class: None,
-                    spawn_id: id,
-                    name: "a_bat".into(),
-                    kind: SpawnKind::Npc,
-                    race: 1,
-                    gender: 0,
-                    position: WorldPosition {
-                        x,
-                        ..WorldPosition::default()
-                    },
-                    velocity: [0.0; 3],
-                    forward: 0.0,
-                    walk_speed: 0.0,
-                    run_speed: 0.0,
-                    size: 0.0,
-                    invisible: false,
-                    appearance: eq_client_core::outfit::Appearance::default(),
-                    level: 0,
-                    listing: eq_client_core::listing::Listing::default(),
-                    name_parts: eq_client_core::names::NameParts::default(),
-                    pet_owner: None,
-                    hp_percent: None,
-                    posture: None,
-                },
-            );
-        }
-        online
-    };
-    assert_eq!(targetable([2, 3].into_iter(), &zone(None)), [2, 3]);
-    assert_eq!(targetable([2, 3].into_iter(), &zone(Some(100.0))), [2]);
-}
-
-/// A zone of the given generation holding NPCs 2 to 8 with no body
-/// type, then body types 1, 11, 60, 65, 67 and 64.
-fn body_type_zone(generation: eq_client_core::GameDialect) -> OnlineState {
-    use crate::online::testing as session;
-    let mut online = OnlineState::new(true);
-    session::generation(&mut online, generation);
-    session::enter(&mut online, 1, session::player(1), None);
-    for (id, body_type) in [
-        (2, None),
-        (3, Some(1)),
-        (4, Some(11)),
-        (5, Some(60)),
-        (6, Some(65)),
-        (7, Some(67)),
-        (8, Some(64)),
-    ] {
-        let mut spawn = session::pet(id, 99);
-        spawn.pet_owner = None;
-        spawn.body_type = body_type;
-        session::spawn_entry(&mut online, id, spawn);
-    }
-    online
-}
-
-#[test]
-fn titanium_refuses_the_body_types_its_target_setter_does_and_a_click_still_meets_them() {
-    let online = body_type_zone(eq_client_core::GameDialect::Titanium);
-    assert_eq!(targetable(2..=8, &online), [2, 3, 8]);
-    assert_eq!(clickable(2..=8, &online), [2, 3, 4, 5, 6, 7, 8]);
-    for id in 4..=7 {
-        assert_eq!(unavailable(&online, id), Some(REFUSED_BY_BODY), "{id}");
-        assert!(refused_by_body(&online, id), "{id}");
-    }
-    assert!(!refused_by_body(&online, 2) && !refused_by_body(&online, 8));
-    // Interaction 0x4a7356 passes over 11, 65 and 67 only.
-    assert_eq!(
-        (2..=8)
-            .filter(|id| !interacts(&online, *id))
-            .collect::<Vec<_>>(),
-        [4, 6, 7]
-    );
-}
-
-#[test]
-fn eqmac_and_an_unknown_body_type_target_as_before() {
-    let online = body_type_zone(eq_client_core::GameDialect::EqMac);
-    assert_eq!(targetable(2..=8, &online), [2, 3, 4, 5, 6, 7, 8]);
-    assert!((2..=8).all(|id| interacts(&online, id) && !refused_by_body(&online, id)));
-    let titanium = body_type_zone(eq_client_core::GameDialect::Titanium);
-    assert_eq!(unavailable(&titanium, 2), None);
 }
 
 #[test]
@@ -601,14 +339,6 @@ fn keyboard_cycles_only_rendered_entities_and_keeps_targets_until_they_are_gone(
     app.world_mut()
         .resource_mut::<crate::keys::Typing>()
         .release_escape();
-    let window = app
-        .world_mut()
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(app.world())
-        .unwrap();
-    app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
-    assert_eq!(press(&mut app, KeyCode::Tab, false), Some(2));
-    app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
     assert_eq!(press(&mut app, KeyCode::Tab, false), Some(3));
     assert_eq!(press(&mut app, KeyCode::Tab, false), Some(2));
     assert_eq!(press(&mut app, KeyCode::Tab, true), Some(3));
@@ -1083,7 +813,7 @@ fn target_app() -> (
 fn scene_camera(app: &mut App) {
     let mut camera = Camera::default();
     camera.computed.clip_from_view =
-        Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, 4.0 / 3.0, 0.1);
+        bevy::math::proj::perspective_infinite_reverse(std::f32::consts::FRAC_PI_4, 4.0 / 3.0, 0.1);
     camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
         physical_size: UVec2::new(800, 600),
         scale_factor: 1.0,
@@ -1224,8 +954,10 @@ fn loot_casting_real_right_click_and_loot_key_share_the_applied_gate() {
             );
             assert_eq!(
                 app.world()
-                    .resource::<crate::trade::TradeState>()
-                    .has_loot_window(),
+                    .resource::<crate::online::OnlineState>()
+                    .world()
+                    .loot()
+                    .is_some(),
                 allowed
             );
             app.world_mut()
@@ -1571,6 +1303,94 @@ fn world_release_with_inventory_closed_uses_default_fast_and_never_modes() {
         scripted_frame(&mut app, Thing::World(400, 300), point, false);
         assert!(commands.try_recv().is_err());
     }
+}
+
+#[test]
+fn a_world_click_on_an_unsettled_or_queued_cursor_says_why_it_drops_nothing() {
+    use crate::online::testing as session;
+    use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
+    let point = Some(Vec2::new(400.0, 300.0));
+    for (destroyed, said) in [
+        (
+            true,
+            "Wait for current received inventory before dropping an item",
+        ),
+        (false, "Another item waits behind the cursor item"),
+    ] {
+        let (mut app, commands) = drop_scene(eq_client_core::options::NoSafeDrop::Ask);
+        app.add_systems(
+            Update,
+            crate::inventory::say_refusals.after(crate::inventory::ground_drop::input),
+        );
+        let update = |app: &mut App, update| {
+            session::inventory(&mut app.world_mut().resource_mut::<OnlineState>(), update);
+        };
+        let click = |app: &mut App| {
+            scripted_frame(app, Thing::World(400, 300), point, true);
+            scripted_frame(app, Thing::World(400, 300), point, false);
+            app.update();
+        };
+        let mut next = app
+            .world()
+            .resource::<OnlineState>()
+            .world()
+            .inventory()
+            .items()[&InventorySlot::CURSOR]
+            .clone();
+        next.rules.ground_drop_serial = std::num::NonZeroU32::new(18);
+        if destroyed {
+            update(&mut app, InventoryUpdate::DestroyCursor);
+        }
+        update(&mut app, InventoryUpdate::Cursor(vec![next]));
+        click(&mut app);
+        assert!(
+            app.world()
+                .resource::<crate::confirm::Asked>()
+                .question()
+                .is_none()
+        );
+        assert_eq!(
+            app.world().resource::<crate::chat::ChatState>().newest(),
+            said
+        );
+        // Once the destroy settles the same click asks as usual.
+        if destroyed {
+            update(&mut app, InventoryUpdate::Settled);
+            click(&mut app);
+            assert!(
+                app.world()
+                    .resource::<crate::confirm::Asked>()
+                    .question()
+                    .is_some()
+            );
+        }
+        assert!(commands.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_spawn_takes_no_click_from_an_unsettled_cursor() {
+    use crate::online::testing as session;
+    use eq_client_core::inventory::InventoryUpdate;
+    let point = Some(Vec2::new(400.0, 300.0));
+    let (mut app, commands) = drop_scene(eq_client_core::options::NoSafeDrop::Ask);
+    let item = app
+        .world()
+        .resource::<OnlineState>()
+        .world()
+        .inventory()
+        .items()[&eq_client_core::inventory::InventorySlot::CURSOR]
+        .clone();
+    for update in [
+        InventoryUpdate::DestroyCursor,
+        InventoryUpdate::Cursor(vec![item]),
+    ] {
+        session::inventory(&mut app.world_mut().resource_mut::<OnlineState>(), update);
+    }
+    body_at_origin(&mut app, 42, SpawnKind::Npc);
+    scripted_frame(&mut app, Thing::World(400, 300), point, true);
+    scripted_frame(&mut app, Thing::World(400, 300), point, false);
+    assert!(commands.try_recv().is_err());
 }
 
 #[test]
@@ -1991,17 +1811,8 @@ fn excluded_cursor_door_history(destroy_first: bool, snapshot_after_arrival: boo
         assert!(inventory.received() && !inventory.stale() && !inventory.predicted());
         assert_eq!(inventory.items()[&InventorySlot::CURSOR], next);
         assert!(inventory.queued().next().is_none());
-        let refusal = online
-            .world()
-            .prepare_cursor_drop()
-            .err()
-            .map(|error| error.to_string());
-        assert_eq!(
-            refusal.as_deref(),
-            (destroy_first && !snapshot_after_arrival)
-                .then_some("Wait for the server to identify the current cursor item")
-        );
-        println!("Drop eligibility before ordinary excluded-door input: {refusal:?}");
+        // A drop would go, so the door click doesn't rest on a refusal.
+        online.world().prepare_cursor_drop().unwrap();
     }
     door_scene(&mut app);
     for down in [true, false, true, false] {
@@ -2050,10 +1861,10 @@ fn excluded_cursor_door_history(destroy_first: bool, snapshot_after_arrival: boo
 }
 
 #[test]
-fn excluded_world_input_preserves_unknown_instance_and_nonexcluded_submission_gates() {
+fn a_key_clicks_the_door_whether_it_can_be_dropped_and_other_items_do_not() {
     use crate::online::testing;
     use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
-    for unknown_instance in [false, true] {
+    for no_drop_key in [false, true] {
         let (mut app, commands) = drop_scene(eq_client_core::options::NoSafeDrop::Fast);
         let mut next = app
             .world()
@@ -2062,19 +1873,13 @@ fn excluded_world_input_preserves_unknown_instance_and_nonexcluded_submission_ga
             .inventory()
             .items()[&InventorySlot::CURSOR]
             .clone();
-        next.rules.item_type = if unknown_instance { 0x21 } else { 0 };
-        next.rules.ground_drop_serial =
-            (!unknown_instance).then_some(std::num::NonZeroU32::new(18).unwrap());
+        next.rules.item_type = if no_drop_key { 0x21 } else { 0 };
+        next.rules.no_drop = no_drop_key;
+        next.rules.ground_drop_serial = None;
         {
             let mut online = app.world_mut().resource_mut::<OnlineState>();
-            testing::inventory(&mut online, InventoryUpdate::DestroyCursor);
-            testing::inventory(&mut online, InventoryUpdate::Settled);
-            testing::inventory(&mut online, InventoryUpdate::Cursor(vec![next.clone()]));
+            testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![next.clone()]));
             assert!(online.world().prepare_cursor_drop().is_err());
-            assert_eq!(
-                online.world().prepare_cursor_drop_input().is_err(),
-                unknown_instance
-            );
         }
         door_scene(&mut app);
         for down in [true, false, true, false] {
@@ -2085,7 +1890,22 @@ fn excluded_world_input_preserves_unknown_instance_and_nonexcluded_submission_ga
                 down,
             );
         }
-        assert!(commands.try_recv().is_err());
+        let sent: Vec<_> = commands.try_iter().collect();
+        assert_eq!(sent.len(), usize::from(no_drop_key));
+        assert!(sent.iter().all(|command| matches!(
+            command,
+            ClientCommand::Door(Stamped {
+                command: DoorCommand::Click { .. },
+                ..
+            })
+        )));
+        assert!(
+            app.world()
+                .resource::<crate::chat::ChatState>()
+                .history
+                .lines(eq_client_core::chat::ChatTab::System)
+                .is_empty()
+        );
         assert!(
             app.world()
                 .resource::<crate::confirm::Asked>()
@@ -3500,10 +3320,10 @@ fn common_escape_held_and_release_do_not_clear_a_reselected_target() {
 }
 
 #[test]
-fn common_escape_text_claim_and_lost_focus_preserve_window_and_target() {
+fn common_escape_text_claim_preserves_window_and_target() {
     use crate::windows::WindowId;
     for id in [WindowId::Inventory, WindowId::Bag(22)] {
-        for owner in 0..3 {
+        for owner in 0..2 {
             let (mut app, received) = common_escape_app(Some(id));
             match owner {
                 0 => {
@@ -3511,15 +3331,10 @@ fn common_escape_text_claim_and_lost_focus_preserve_window_and_target() {
                         .resource_mut::<crate::keys::Typing>()
                         .composing = true;
                 }
-                1 => app
+                _ => app
                     .world_mut()
                     .resource_mut::<crate::keys::Typing>()
                     .take_escape(),
-                _ => {
-                    let world = app.world_mut();
-                    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
-                    windows.single_mut(world).unwrap().focused = false;
-                }
             }
             common_escape_key(&mut app, KeyCode::Escape, true);
             assert!(common_escape_visible(&mut app, id), "{id:?}, owner {owner}");
@@ -3536,10 +3351,10 @@ fn common_escape_confirmation_and_pending_answer_keep_the_target() {
         let (mut app, received) = common_escape_app(None);
         {
             let mut asked = app.world_mut().resource_mut::<Asked>();
-            assert!(asked.ask(Question::DeleteSpell {
+            asked.put(Question::DeleteSpell {
                 slot: 0,
-                spell: 202
-            }));
+                spell: 202,
+            });
             if answered {
                 asked.give(false);
             }
@@ -3548,7 +3363,7 @@ fn common_escape_confirmation_and_pending_answer_keep_the_target() {
         assert_eq!(common_escape_target(&app), Some(2));
         assert!(received.try_recv().is_err());
         let asked = app.world().resource::<Asked>();
-        assert_eq!(asked.has_pending_answer(), answered);
+        assert_eq!(asked.answered(), answered);
         assert_eq!(asked.question().is_some(), !answered);
     }
 }
@@ -3888,8 +3703,10 @@ fn expect_cast_loot_gate(
     }
     assert_eq!(
         app.world()
-            .resource::<crate::trade::TradeState>()
-            .has_loot_window(),
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .loot()
+            .is_some(),
         allowed
     );
     app.update();
@@ -5018,7 +4835,7 @@ mod producer_pending {
             receive_cast_answer(
                 &mut app,
                 submitted.stamp.session_id,
-                CastAnswer::Superseded { spell_id: u32::MAX },
+                CastAnswer::Cleared { spell_id: u32::MAX },
             );
             expect_cast_loot_gate(&mut app, &rx, false);
             pending(&mut app, producer, &submitted);

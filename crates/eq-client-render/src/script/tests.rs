@@ -1,3 +1,4 @@
+use crate::controls_base::Button;
 use eq_client_core::confirmations::DuelCommand;
 use eq_client_core::exchange::TradeCommand;
 use eq_client_core::inventory::InventoryCommand;
@@ -26,15 +27,12 @@ fn an_aa_step_posts_one_command_for_this_admission() {
     let mut online = crate::online::OnlineState::new(true);
     let (tx, rx) = std::sync::mpsc::sync_channel(4);
     let outbox = crate::outbox::Outbox::new(Some(tx));
+    let now = std::time::Instant::now();
     // Before admission nothing leaves.
-    assert!(aa_request(AaRequest::Train(42), None, &outbox, &online).is_err());
+    assert!(aa_request(AaRequest::Activate(42), None, &outbox, &mut online, now).is_err());
     assert!(rx.try_recv().is_err());
     crate::online::testing::admit(&mut online, 3, crate::online::testing::player(7));
     for (request, expected) in [
-        (
-            AaRequest::Train(42),
-            AdvancementCommand::Train { rank_id: 42 },
-        ),
         (
             AaRequest::Activate(42),
             AdvancementCommand::Activate {
@@ -47,7 +45,10 @@ fn an_aa_step_posts_one_command_for_this_admission() {
             AdvancementCommand::SetSplit { percentage: 0 },
         ),
     ] {
-        assert_eq!(aa_request(request, Some(3), &outbox, &online), Ok(()));
+        assert_eq!(
+            aa_request(request, Some(3), &outbox, &mut online, now),
+            Ok(None)
+        );
         // A stamp's time is the moment of the step, so the admission and
         // what was asked are compared.
         let ClientCommand::Advancement(Stamped { stamp, command }) = rx.try_recv().unwrap() else {
@@ -58,7 +59,7 @@ fn an_aa_step_posts_one_command_for_this_admission() {
         assert!(rx.try_recv().is_err());
     }
     // A step written for an admission that has ended sends nothing.
-    assert!(aa_request(AaRequest::Train(42), Some(2), &outbox, &online).is_err());
+    assert!(aa_request(AaRequest::Activate(42), Some(2), &outbox, &mut online, now).is_err());
     assert!(rx.try_recv().is_err());
 }
 
@@ -78,7 +79,7 @@ fn a_read_only_aa_window_never_grants_script_train_activate_or_split() {
                 zone: "fixture".into(),
                 player: Box::new(own),
                 far_clip: None,
-                spell_landing_flag: None,
+                server: eq_client_core::server_rules::Server::EqEmu,
                 zone_id: 0,
             }],
         );
@@ -92,7 +93,8 @@ fn a_read_only_aa_window_never_grants_script_train_activate_or_split() {
             parse::AaRequest::Activate(11),
             parse::AaRequest::Split(25),
         ] {
-            assert!(aa_request(request, Some(9), &outbox, &online).is_err());
+            let now = std::time::Instant::now();
+            assert!(aa_request(request, Some(9), &outbox, &mut online, now).is_err());
             assert!(receiver.try_recv().is_err());
         }
     }
@@ -116,7 +118,7 @@ fn station_steps_require_the_station_offer_even_when_carried_combines_are_offere
             zone: "qeytoqrg".into(),
             player: Box::new(player),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -215,13 +217,10 @@ fn drop_permission_changes_in_the_driver_and_resets_on_stop_and_replacement() {
         saw_true && saw_false,
         "the explicit permission command never ran"
     );
-    app.insert_resource(
-        Script::new(vec![
-            Step::WithDrops(true),
-            Step::Walk(1.0, Duration::from_secs(1)),
-        ])
-        .input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::new(vec![
+        Step::WithDrops(true),
+        Step::Walk(1.0, Duration::from_secs(1)),
+    ]));
     let old_identity = std::sync::Arc::clone(&app.world().resource::<Script>().progress.identity);
     let mut failed = false;
     for ms in (200..500).step_by(10) {
@@ -244,9 +243,7 @@ fn drop_permission_changes_in_the_driver_and_resets_on_stop_and_replacement() {
         std::time::Instant::now(),
         "old run drop refusal",
     ));
-    app.insert_resource(
-        Script::new(vec![Step::Wait(Duration::from_secs(1))]).input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::new(vec![Step::Wait(Duration::from_secs(1))]));
     for ms in (500..600).step_by(10) {
         frame_at(&mut app, ms);
         let script = app.world().resource::<Script>();
@@ -538,6 +535,60 @@ fn a_chase_aims_where_its_target_is_drawn_and_ends_only_on_death_leaving_or_time
 }
 
 #[test]
+fn a_walk_sends_for_a_lift_only_when_it_stands_at_its_other_end() {
+    use super::doors::{LiftAction, LiftSeen, LiftWait};
+    use eq_client_core::movement::LiftEnd;
+    let at = Duration::from_secs;
+    let seen = |open, returns, movers: &[u8]| LiftSeen {
+        open,
+        returns,
+        travel: at(8),
+        movers: movers.to_vec(),
+    };
+    let wait = || LiftWait::new(LiftEnd { id: 9, open: true });
+
+    // Each way to move it is tried in turn, with time to answer.
+    let mut tried = wait();
+    let away = seen(Some(false), false, &[9, 4]);
+    assert_eq!(tried.act(&away, at(0)), LiftAction::Use(9));
+    assert_eq!(tried.act(&away, at(1)), LiftAction::Wait);
+    assert_eq!(tried.act(&away, at(20)), LiftAction::Use(4));
+    // On its way it is left alone, until it should long have been there.
+    let coming = seen(Some(true), false, &[9, 4]);
+    assert_eq!(tried.act(&coming, at(21)), LiftAction::Wait);
+    assert_eq!(tried.act(&coming, at(28)), LiftAction::Wait);
+    assert!(matches!(
+        tried.act(&coming, at(60)),
+        LiftAction::Refuse("it came but can't be walked on")
+    ));
+
+    let mut dead = wait();
+    for (n, door) in [9, 4, 9, 4].into_iter().enumerate() {
+        assert_eq!(dead.act(&away, at(n as u64 * 20)), LiftAction::Use(door));
+    }
+    assert_eq!(
+        dead.act(&away, at(100)),
+        LiftAction::Refuse("it did not come")
+    );
+
+    // One that comes back by itself is waited for, whatever is in reach.
+    for movers in [&[][..], &[9]] {
+        assert_eq!(
+            wait().act(&seen(Some(false), true, movers), at(0)),
+            LiftAction::Wait
+        );
+    }
+    assert_eq!(
+        wait().act(&seen(Some(false), false, &[]), at(0)),
+        LiftAction::Refuse("nothing that moves it is in reach")
+    );
+    assert_eq!(
+        wait().act(&seen(None, false, &[9]), at(0)),
+        LiftAction::Refuse("where it stands is unknown")
+    );
+}
+
+#[test]
 fn a_walk_clicks_a_shut_door_once_then_waits_for_it_to_swing_open() {
     let at = Duration::from_secs;
     let mut wait = DoorWait::new(4);
@@ -591,19 +642,20 @@ fn a_door_that_does_not_open_or_still_blocks_is_given_up() {
     );
     // Still across the way after that: the door is a wall.
     assert_eq!(
-        stuck.act(Some(true), Some(1.0), true, at(1_900)),
+        stuck.act(Some(true), Some(1.0), true, at(2_400)),
         DoorAction::Refuse("it opened but still blocks the way")
     );
     let mut slow = DoorWait::new(4);
     slow.act(Some(false), Some(0.0), true, at(0));
     slow.act(Some(true), Some(0.0), true, at(100));
     assert_eq!(
-        slow.act(Some(true), Some(0.9), true, at(1_899)),
-        DoorAction::Wait
+        slow.act(Some(true), Some(0.9), true, at(5_000)),
+        DoorAction::Wait,
+        "a tall gate still on its way up"
     );
     assert_eq!(
-        slow.act(Some(true), Some(0.9), true, at(1_900)),
-        DoorAction::Refuse("it never finished swinging")
+        slow.act(Some(true), Some(0.9), true, at(6_800)),
+        DoorAction::Refuse("it never finished opening")
     );
     assert_eq!(
         DoorWait::new(4).act(Some(false), Some(0.0), false, at(0)),
@@ -788,9 +840,7 @@ fn headroom_bank_route_waits_for_auto_duck_then_follows_with_ducked_height() {
         );
         online.select_target(Some(9));
     }
-    let mut script = Script::new(Vec::new())
-        .offline_preview(true)
-        .input_mode(InputMode::Background);
+    let mut script = Script::new(Vec::new()).offline_preview(true);
     script.current = Some((Step::Walk(1.0, Duration::from_secs(30)), Duration::ZERO));
     script.route = Some(Route::new(from, goal, 1.0, body.height));
     script.acts = vec![FORWARD];
@@ -938,8 +988,8 @@ fn a_scripted_escape_closes_the_chat_line_as_a_real_one_does() {
 }
 
 #[test]
-fn mixed_enter_events_attribute_submission_to_the_actual_submitting_key() {
-    for scripted_first in [false, true] {
+fn a_scripts_enter_never_submits_a_social_command_and_the_players_does() {
+    for scripted in [false, true] {
         let mut app = scripted_keyboard();
         let command = [
             KeyCode::Slash,
@@ -971,47 +1021,24 @@ fn mixed_enter_events_attribute_submission_to_the_actual_submitting_key() {
             "/social cancel"
         );
         assert!(!app.world().resource::<crate::keys::Typing>().composing);
-        app.init_resource::<AuthoredInput>().add_systems(
-            Update,
-            (move |mut keyboard: Keyboard, mut ran: Local<bool>| {
-                if std::mem::replace(&mut *ran, true) {
-                    return;
-                }
-                for scripted in [scripted_first, !scripted_first] {
-                    if scripted {
-                        keyboard.press(KeyCode::Enter);
-                        keyboard.release(KeyCode::Enter);
-                    } else {
-                        for state in [
-                            bevy::input::ButtonState::Pressed,
-                            bevy::input::ButtonState::Released,
-                        ] {
-                            keyboard.typed.write(bevy::input::keyboard::KeyboardInput {
-                                key_code: KeyCode::Enter,
-                                logical_key: bevy::input::keyboard::Key::Enter,
-                                state,
-                                text: None,
-                                repeat: false,
-                                window: Entity::PLACEHOLDER,
-                            });
-                        }
-                    }
-                }
-            })
-            .before(crate::chat::input),
-        );
-        app.update();
+        app.world_mut()
+            .resource_mut::<crate::outbox::Outbox>()
+            .issue_for(if scripted {
+                Issuer::Script(Some(1))
+            } else {
+                Issuer::Player
+            });
+        // Enter opens the line again, and Enter submits it.
+        for _ in 0..2 {
+            run_keys(&mut app, &[(KeyCode::Enter, true), (KeyCode::Enter, false)]);
+        }
         let chat = app.world().resource::<crate::chat::ChatState>();
-        let native_cancel = chat
+        let cancelled = chat
             .socials
             .request
             .as_ref()
             .is_some_and(|queued| matches!(queued.request, crate::socials::Request::Cancel));
-        assert_eq!(native_cancel, scripted_first);
-        assert_eq!(
-            app.world().resource::<crate::keys::Typing>().composing,
-            !scripted_first
-        );
+        assert_eq!(cancelled, !scripted);
     }
 }
 
@@ -1912,8 +1939,7 @@ fn scripted_drop_world_release_asks_only_for_a_verified_cursor_stack() {
 
 fn cursor_script(world_gesture: bool, answer: &str, expected: DropAnswer, cursor: CursorItem) {
     use crate::{
-        confirm::{Asked, Question},
-        inventory::ground_drop::input,
+        confirm::Question,
         online::{OnlineState, testing},
     };
     use eq_client_core::inventory::{InventorySlot, InventoryUpdate};
@@ -1931,7 +1957,7 @@ fn cursor_script(world_gesture: bool, answer: &str, expected: DropAnswer, cursor
     let source = format!("{start}\nwait({wait})\n{answer}\n");
     let program = Program::parse(&source, Path::new(".")).unwrap();
     let (mut app, _) = background(Vec::new());
-    app.insert_resource(Script::from_program(program).input_mode(InputMode::Background));
+    app.insert_resource(Script::from_program(program));
     let mut online = OnlineState::new(true);
     testing::admit(&mut online, 7, testing::player(9));
     testing::empty_carried_coins(&mut online);
@@ -1966,14 +1992,7 @@ fn cursor_script(world_gesture: bool, answer: &str, expected: DropAnswer, cursor
     }
     let (sender, receiver) = std::sync::mpsc::sync_channel(4);
     app.insert_resource(online)
-        .insert_resource(crate::outbox::Outbox::new(Some(sender)))
-        .init_resource::<Asked>()
-        .add_systems(
-            Update,
-            (crate::confirm::buttons, input, crate::confirm::window)
-                .chain()
-                .after(guard_scope),
-        );
+        .insert_resource(crate::outbox::Outbox::new(Some(sender)));
     drop_input(&mut app, world_gesture);
     let prompt = Question::DropItem {
         request_id: 1,
@@ -2019,6 +2038,17 @@ fn drop_input(app: &mut App, world_gesture: bool) {
         windows::{Shown, WindowId},
     };
 
+    app.init_resource::<crate::confirm::Asked>().add_systems(
+        Update,
+        (
+            crate::confirm::settle,
+            crate::confirm::buttons,
+            input,
+            crate::confirm::window,
+        )
+            .chain()
+            .after(guard_scope),
+    );
     if world_gesture {
         app.init_resource::<crate::entities::NearbyEntities>()
             .add_systems(
@@ -2028,8 +2058,11 @@ fn drop_input(app: &mut App, world_gesture: bool) {
                     .before(input),
             );
         let mut camera = Camera::default();
-        camera.computed.clip_from_view =
-            Mat4::perspective_infinite_reverse_rh(std::f32::consts::FRAC_PI_4, 4.0 / 3.0, 0.1);
+        camera.computed.clip_from_view = bevy::math::proj::perspective_infinite_reverse(
+            std::f32::consts::FRAC_PI_4,
+            4.0 / 3.0,
+            0.1,
+        );
         camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
             physical_size: UVec2::new(800, 600),
             scale_factor: 1.0,
@@ -2154,10 +2187,12 @@ fn run_drop_answer(
     );
     assert_eq!(checked_piece, expected == DropAnswer::WrongName);
     assert!(!app.world().contains_resource::<Script>());
+    // Only the question no step answered still waits, for the player.
+    let waits = expected == DropAnswer::WrongName;
     let owner = app.world().resource::<Asked>();
-    assert!(owner.question().is_none());
-    assert!(!owner.has_pending_answer());
-    assert!(!showing(app));
+    assert_eq!(owner.question(), waits.then_some(prompt));
+    assert!(!owner.answered());
+    assert_eq!(showing(app), waits);
 }
 
 fn check_drop_outcome(
@@ -2203,7 +2238,7 @@ fn check_drop_outcome(
 }
 
 /// On the XML-name attempt, check the actual lookup immediately before the driver
-/// runs and the ordinary focus cleanup in the same frame.
+/// runs.
 fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -> bool {
     use crate::{
         confirm::Asked,
@@ -2233,23 +2268,21 @@ fn drop_answer_frame(app: &mut App, at: u64, prompt: crate::confirm::Question) -
         );
     let (buttons, layout, keys, windows) = state.get_mut(app.world_mut()).unwrap();
     assert!(!windows.single().unwrap().focused);
-    assert!(keys.window_focused());
+    assert!(keys.has_keyboard());
     let no = find(ClickTarget::Answer(false), &buttons, &layout).unwrap();
     let named = ClickTarget::Button("confirmation", "No_Button");
     assert_eq!(find(named, &buttons, &layout), Some(no));
     assert_eq!(find(piece, &buttons, &layout), None);
 
     frame_at(app, at);
-    // The failed background script relinquishes input before the ground-drop
-    // owner runs. The unfocused window then loses the unanswered question.
+    // The failed background script relinquishes input. The question it left
+    // unanswered stays, though the window is behind others.
     let script = app.world().resource::<Script>();
     assert_eq!(script.status().phase(), Phase::Failed);
-    assert!(!script.unattended());
-    let (_, _, keys, _) = state.get_mut(app.world_mut()).unwrap();
-    assert!(!keys.window_focused());
-    assert!(app.world().resource::<Asked>().question().is_none());
+    assert!(!script.owns_input);
+    assert_eq!(app.world().resource::<Asked>().question(), Some(prompt));
     assert!(
-        !app.world()
+        app.world()
             .resource::<Shown>()
             .is_open(WindowId::Confirmation)
     );
@@ -2276,7 +2309,7 @@ fn press_dialog(
     app.insert_resource(online)
         .init_resource::<Asked>()
         .add_systems(Update, crate::confirm::buttons.after(guard_scope));
-    assert!(app.world_mut().resource_mut::<Asked>().ask(question));
+    app.world_mut().resource_mut::<Asked>().put(question);
     app.world_mut()
         .resource_mut::<crate::windows::Shown>()
         .open(crate::windows::WindowId::Confirmation);
@@ -2352,7 +2385,7 @@ fn answer_receipts(status: &RunStatus) -> Vec<&str> {
 
 #[test]
 fn scripted_answer_delivery_requires_a_real_click_and_a_separate_owner_result() {
-    use crate::confirm::{Asked, Question};
+    use crate::confirm::{Answer, Asked, Question};
     for yes in [false, true] {
         let (mut app, entity) = pressed_answer(yes);
         frame_at(&mut app, 270);
@@ -2365,7 +2398,7 @@ fn scripted_answer_delivery_requires_a_real_click_and_a_separate_owner_result() 
             app.world_mut()
                 .resource_mut::<Asked>()
                 .answer(Question::BugReport),
-            Some(yes)
+            Some(if yes { Answer::Yes } else { Answer::No })
         );
         for ms in [280, 300, 500] {
             frame_at(&mut app, ms);
@@ -2374,7 +2407,7 @@ fn scripted_answer_delivery_requires_a_real_click_and_a_separate_owner_result() 
                     .resource::<crate::clicks::LeftButton>()
                     .clicked(entity)
             );
-            assert!(!app.world().resource::<Asked>().has_pending_answer());
+            assert!(!app.world().resource::<Asked>().answered());
         }
         let status = app.world().resource::<RunStatus>();
         assert_eq!(status.phase(), Phase::Completed);
@@ -2398,7 +2431,7 @@ fn missed_answer(app: &mut App, entity: Entity, question: crate::confirm::Questi
         );
         let asked = app.world().resource::<Asked>();
         assert_eq!(asked.question(), Some(question));
-        assert!(!asked.has_pending_answer());
+        assert!(!asked.answered());
     }
     let status = app.world().resource::<RunStatus>();
     assert_eq!(status.phase(), Phase::Failed);
@@ -2442,8 +2475,8 @@ fn scripted_answer_delivery_rechecks_the_question_after_receive_before_answering
         Update,
         (|mut asked: ResMut<Asked>| {
             if asked.question() == Some(Question::BugReport) {
-                asked.withdraw();
-                assert!(asked.ask(Question::GuildDisband));
+                asked.withdraw(Question::BugReport);
+                asked.put(Question::GuildDisband);
             }
         })
         .before(guard_scope),
@@ -2471,38 +2504,16 @@ fn scripted_answer_delivery_does_not_treat_an_untracked_no_as_refusal() {
     );
 }
 
-/// A duel question shown, its Yes laid out as the skin draws it (with
-/// its skin id), and a script running one step at it: the script
-/// accepts as the player's click does, once, and the question closes.
-fn a_script_step_accepts_a_duel(step: Step) {
+/// The confirmation dialog, its Yes or its No laid out as the skin draws it
+/// (with its skin id).
+fn confirmation(app: &mut App, yes: bool) {
     use crate::{
         confirm::{AnswerButton, Asked, QuestionText},
-        online::{OnlineState, testing},
         skinned::SkinId,
         windows::{Shown, WindowId},
     };
-    use eq_client_core::{
-        WorldEvent,
-        confirmations::{ConsentId, ConsentKind},
-        socials::DuelQuestion,
-    };
 
-    let (mut app, _) = background(vec![step]);
-    let mut online = OnlineState::new(true);
-    testing::admit(&mut online, 7, testing::player(9));
-    let id = ConsentId {
-        session_id: 7,
-        kind: ConsentKind::Duel,
-        sequence: 1,
-    };
-    testing::news(
-        &mut online,
-        [WorldEvent::DuelOffer(DuelQuestion { id, challenger: 5 })],
-    );
-    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
-    app.insert_resource(online)
-        .insert_resource(crate::outbox::Outbox::new(Some(sender)))
-        .init_resource::<Asked>()
+    app.init_resource::<Asked>()
         .init_resource::<crate::chat::ChatState>()
         .init_resource::<crate::spellbook::SpellNames>()
         .add_systems(
@@ -2523,14 +2534,43 @@ fn a_script_step_accepts_a_duel(step: Step) {
         .spawn((QuestionText, Text::default(), ChildOf(dialog)));
     app.world_mut().spawn((
         Button,
-        AnswerButton(true),
+        AnswerButton(yes),
         SkinId {
             window: WindowId::Confirmation,
-            id: "Yes_Button".into(),
+            id: if yes { "Yes_Button" } else { "No_Button" }.into(),
         },
         ChildOf(dialog),
         laid_out(Vec2::new(600.0, 360.0), 40.0, 2),
     ));
+}
+
+/// A duel question shown, its Yes laid out as the skin draws it (with
+/// its skin id), and a script running one step at it: the script
+/// accepts as the player's click does, once, and the question closes.
+fn a_script_step_accepts_a_duel(step: Step) {
+    use crate::online::{OnlineState, testing};
+    use eq_client_core::{
+        WorldEvent,
+        confirmations::{ConsentId, ConsentKind},
+        socials::DuelQuestion,
+    };
+
+    let (mut app, _) = background(vec![step]);
+    let mut online = OnlineState::new(true);
+    testing::admit(&mut online, 7, testing::player(9));
+    let id = ConsentId {
+        session_id: 7,
+        kind: ConsentKind::Duel,
+        sequence: 1,
+    };
+    testing::news(
+        &mut online,
+        [WorldEvent::DuelOffer(DuelQuestion { id, challenger: 5 })],
+    );
+    let (sender, receiver) = std::sync::mpsc::sync_channel(4);
+    app.insert_resource(online)
+        .insert_resource(crate::outbox::Outbox::new(Some(sender)));
+    confirmation(&mut app, true);
     for ms in (0..=1_000).step_by(10) {
         frame_at(&mut app, ms);
     }
@@ -2603,7 +2643,7 @@ fn scripted_drop_click_cannot_open_confirmation_when_capability_is_withheld() {
             zone: "fixture".into(),
             player: Box::new(testing::player(9)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -2687,8 +2727,8 @@ pub(super) fn background(steps: Vec<Step>) -> (App, Entity) {
             .after(bevy::input::InputSystems)
             .before(drive),
     );
-    crate::install_script(&mut app, (None, None), true, InputMode::Background);
-    app.insert_resource(Script::new(steps).input_mode(InputMode::Background));
+    crate::install_script(&mut app, (None, None), true);
+    app.insert_resource(Script::new(steps));
     let window = app
         .world_mut()
         .query_filtered::<Entity, With<PrimaryWindow>>()
@@ -2708,7 +2748,7 @@ fn collect_keys(
     seen.0.extend(events.read().cloned());
 }
 
-fn native_key(app: &mut App, window: Entity, key_code: KeyCode, pressed: bool) {
+pub(super) fn native_key(app: &mut App, window: Entity, key_code: KeyCode, pressed: bool) {
     use bevy::input::{ButtonState, keyboard::KeyboardInput};
     let state = if pressed {
         ButtonState::Pressed
@@ -2759,13 +2799,13 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
     )]);
     set_focus(&mut app, window, true);
     frame_at(&mut app, 0);
-    assert!(app.world().resource::<Script>().unattended());
+    assert!(app.world().resource::<Script>().owns_input);
     assert!(!app.world().resource::<Script>().local);
     assert!(!app.world().resource::<Script>().offline);
-    assert!(app.world().resource::<Script>().pointer_owned());
+    assert!(app.world().resource::<Script>().background_owns_input());
     assert!(
         app.world_mut()
-            .run_system_once(|keys: crate::keys::Keys| keys.focused())
+            .run_system_once(|keys: crate::keys::Keys| keys.has_keyboard())
             .unwrap()
     );
     app.world_mut()
@@ -2811,7 +2851,6 @@ fn background_runs_use_public_permissions_and_do_not_repeat_held_input() {
             .count(),
         1
     );
-    assert_eq!(*app.world().resource::<InputMode>(), InputMode::Background);
 }
 
 #[test]
@@ -2820,24 +2859,28 @@ fn a_run_that_fails_stops_autorun_once_and_a_relatched_autorun_stays_on() {
     // while the finished run stays loaded; the stop acts only when the
     // run first reads Failed.
     let autorun = |app: &App| app.world().resource::<crate::motion::Controls>().autorun();
-    let (mut app, window) = background(Vec::new());
+    let (mut app, _) = background(Vec::new());
     app.init_resource::<crate::motion::Controls>().add_systems(
         Update,
         crate::motion::stop_autorun_after_failed_script.after(observe),
     );
-    app.insert_resource(Script::new(vec![Step::Hold(
-        vec![KeyCode::KeyW],
-        Duration::from_secs(1),
-    )]));
+    // Nothing to hover: the run fails there.
+    app.insert_resource(Script::new(vec![
+        Step::Wait(Duration::from_millis(15)),
+        Step::Hover(ClickTarget::Give),
+    ]));
     app.world_mut()
         .resource_mut::<crate::motion::Controls>()
         .set_autorun(true);
-    set_focus(&mut app, window, true);
     frame_at(&mut app, 0);
     frame_at(&mut app, 10);
     assert!(autorun(&app), "the run is under way");
-    set_focus(&mut app, window, false);
-    frame_at(&mut app, 20);
+    for ms in 20..30 {
+        frame_at(&mut app, ms);
+        if app.world().resource::<RunStatus>().phase() == Phase::Failed {
+            break;
+        }
+    }
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
     assert!(
         app.world().get_resource::<Script>().is_some(),
@@ -2853,7 +2896,6 @@ fn a_run_that_fails_stops_autorun_once_and_a_relatched_autorun_stays_on() {
     assert!(autorun(&app), "the player's latch after the run stays on");
     // A run that completes leaves the latch.
     app.insert_resource(Script::new(vec![Step::Wait(Duration::from_millis(10))]));
-    set_focus(&mut app, window, true);
     for ms in (210..=400).step_by(10) {
         frame_at(&mut app, ms);
     }
@@ -2865,32 +2907,26 @@ fn a_run_that_fails_stops_autorun_once_and_a_relatched_autorun_stays_on() {
 }
 
 #[test]
-fn default_public_runs_still_wait_for_focus_and_cancel_on_focus_loss() {
-    let (mut app, window) = background(Vec::new());
-    app.insert_resource(Script::new(vec![Step::Hold(
+fn a_public_run_holds_its_keys_through_a_loss_of_focus() {
+    let (mut app, window) = background(vec![Step::Hold(
         vec![KeyCode::KeyW],
         Duration::from_secs(1),
-    )]));
-    frame_at(&mut app, 0);
-    assert_eq!(
-        app.world().resource::<RunStatus>().phase(),
-        Phase::WaitingForFocus
-    );
-    set_focus(&mut app, window, true);
-    frame_at(&mut app, 10);
-    assert!(
-        app.world()
-            .resource::<ButtonInput<KeyCode>>()
-            .pressed(KeyCode::KeyW)
-    );
-    set_focus(&mut app, window, false);
-    frame_at(&mut app, 20);
-    assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Failed);
-    assert!(
-        !app.world()
-            .resource::<ButtonInput<KeyCode>>()
-            .pressed(KeyCode::KeyW)
-    );
+    )]);
+    for (ms, focused) in [(0, false), (10, true), (20, false), (30, false)] {
+        set_focus(&mut app, window, focused);
+        frame_at(&mut app, ms);
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Running,
+            "{ms}"
+        );
+        assert!(
+            app.world()
+                .resource::<ButtonInput<KeyCode>>()
+                .pressed(KeyCode::KeyW),
+            "{ms}"
+        );
+    }
 }
 
 #[test]
@@ -2907,7 +2943,7 @@ fn background_waits_for_native_ownership_and_rechecks_before_the_first_action() 
         app.world().resource::<RunStatus>().phase(),
         Phase::WaitingForInput
     );
-    assert!(!app.world().resource::<Script>().pointer_owned());
+    assert!(!app.world().resource::<Script>().background_owns_input());
     frame_at(&mut app, 10);
     assert_eq!(
         app.world().resource::<RunStatus>().phase(),
@@ -2971,7 +3007,7 @@ fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
     frame_at(&mut app, 2499);
     let run = app.world().resource::<Script>();
     assert!(matches!(run.current, Some((Step::Wait(_), Duration::ZERO))));
-    assert!(!run.pointer_owned());
+    assert!(!run.background_owns_input());
     assert!(
         run.social_dispatch(
             &run.progress.identity,
@@ -2997,7 +3033,7 @@ fn background_held_native_key_allows_wait_report_and_target_push_in_order() {
         let run = app.world().resource::<Script>();
         assert_eq!(run.progress.phase, Phase::WaitingForInput);
         assert_eq!(run.steps.len(), 2);
-        assert!(!run.pointer_owned());
+        assert!(!run.background_owns_input());
         assert!(
             app.world()
                 .resource::<ButtonInput<KeyCode>>()
@@ -3051,7 +3087,7 @@ fn background_native_activity_allows_new_observations_but_queues_aliases() {
         let run = app.world().resource::<Script>();
         assert_eq!(run.progress.phase, Phase::WaitingForInput);
         assert_eq!(run.steps.len(), 2);
-        assert!(!run.pointer_owned());
+        assert!(!run.background_owns_input());
     }
 }
 
@@ -3060,7 +3096,7 @@ fn background_single_step_executes_a_deferred_language_action_once() {
     let source = "press(\"A\")\nif True:\n    report(\"later\")\n";
     let program = Program::parse(source, std::path::Path::new(".")).unwrap();
     let (mut app, window) = background(Vec::new());
-    let mut run = Script::from_program(program).input_mode(InputMode::Background);
+    let mut run = Script::from_program(program);
     assert!(run.language.is_some());
     run.mode = RunMode::OneStep;
     app.insert_resource(run);
@@ -3101,7 +3137,7 @@ fn passive_background_observation_keeps_wait_select_and_reports_running() {
         for ms in [0, 10] {
             frame_at(&mut app, ms);
             let script = app.world().resource::<Script>();
-            assert!(script.pointer_owned());
+            assert!(script.background_owns_input());
             assert!(matches!(script.current, Some((Step::WaitSelect, _))));
             assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Running);
         }
@@ -3142,7 +3178,7 @@ fn a_paused_background_run_yields_its_pointer_until_explicitly_resumed() {
     frame_at(&mut app, 10);
     frame_at(&mut app, 20);
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Paused);
-    assert!(!app.world().resource::<Script>().pointer_owned());
+    assert!(!app.world().resource::<Script>().background_owns_input());
     set_focus(&mut app, window, true);
     frame_at(&mut app, 30);
     assert_eq!(app.world().resource::<RunStatus>().phase(), Phase::Paused);
@@ -3346,23 +3382,16 @@ fn background_clicks_keep_real_geometry_and_coverage_checks() {
 }
 
 #[test]
-fn viewer_factory_preserves_mode_and_separates_local_offline_permissions() {
-    for mode in [InputMode::Attended, InputMode::Background] {
-        for online in [false, true] {
-            let config = crate::ViewerConfig {
-                script_input_mode: mode,
-                ..default()
-            };
-            let run = Script::for_viewer(
-                Program::parse("wait(10)", Path::new(".")).unwrap(),
-                &config,
-                online,
-            );
-            assert_eq!(run.input_mode, mode);
-            assert!(!run.local);
-            assert_eq!(run.offline, !online);
-            assert!(!run.owns_input);
-        }
+fn viewer_factory_separates_local_and_offline_permissions() {
+    for online in [false, true] {
+        let run = Script::for_viewer(
+            Program::parse("wait(10)", Path::new(".")).unwrap(),
+            &crate::ViewerConfig::default(),
+            online,
+        );
+        assert!(!run.local);
+        assert_eq!(run.offline, !online);
+        assert!(!run.owns_input);
     }
 }
 
@@ -3372,44 +3401,6 @@ pub(super) fn frame_at(app: &mut App, ms: u64) {
     let startup = time.startup();
     time.update_with_instant(startup + Duration::from_millis(ms));
     app.update();
-}
-
-#[test]
-fn regaining_focus_during_a_wait_preserves_a_requested_boundary_pause() {
-    use bevy::window::WindowFocused;
-
-    let steps = vec![
-        Step::Wait(Duration::from_secs(1)),
-        Step::Press(vec![KeyCode::KeyA]),
-    ];
-    let mut app = pointing(Vec::new());
-    app.insert_resource(Script::new(steps))
-        .init_resource::<RunControl>();
-    let window = app
-        .world_mut()
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(app.world())
-        .unwrap();
-    for (ms, focused, expected) in [
-        (0, true, Phase::Running),
-        (10, false, Phase::WaitingForFocus),
-        (20, true, Phase::Pausing),
-    ] {
-        if expected == Phase::Pausing {
-            app.world_mut()
-                .resource_mut::<RunControl>()
-                .request(Request::Pause);
-        }
-        app.world_mut()
-            .write_message(WindowFocused { window, focused });
-        frame_at(&mut app, ms);
-        assert_eq!(app.world().resource::<Script>().status().phase(), expected);
-    }
-    frame_at(&mut app, 1_000);
-    assert_eq!(
-        app.world().resource::<Script>().status().phase(),
-        Phase::Paused
-    );
 }
 
 #[test]
@@ -3796,7 +3787,7 @@ fn scripted_give_queues_one_offer_and_advances_before_the_server_answers() {
 
 /// A node laid out square around `middle`, `side` across and `stack`
 /// high in the stack.
-fn laid_out(middle: Vec2, side: f32, stack: u32) -> impl Bundle {
+pub(super) fn laid_out(middle: Vec2, side: f32, stack: u32) -> impl Bundle {
     (
         InheritedVisibility::VISIBLE,
         ComputedNode {
@@ -4066,7 +4057,7 @@ fn a_script_stops_before_pressing_an_unavailable_run_speed_slider() {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -4219,7 +4210,7 @@ fn scale_script(line: &str, start: u16) -> (Vec<u16>, Phase) {
             zone: "qeytoqrg".into(),
             player: Box::new(crate::online::testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -4245,6 +4236,91 @@ fn scale_script(line: &str, start: u16) -> (Vec<u16>, Phase) {
         app.world().resource::<Changes>().0.clone(),
         app.world().resource::<RunStatus>().phase(),
     )
+}
+
+#[test]
+fn a_scripts_click_reaches_both_ends_of_a_slider() {
+    use crate::{
+        inventory::InventoryState,
+        online::{OnlineState, testing},
+        options::OptionsState,
+        skinned::{Sets, SkinSlider, slide},
+    };
+    use bevy::ui::RelativeCursorPosition;
+    use eq_client_core::{WorldEvent, inventory::InventoryUpdate, options::Level};
+
+    let quantity = |app: &App| {
+        app.world()
+            .resource::<InventoryState>()
+            .picked()
+            .map_or(0, |(amount, _)| u16::try_from(amount).unwrap())
+    };
+    for (name, sets, low, high) in [
+        ("ui_scale", Sets::Level(Level::UiScale), 50, 200),
+        ("run_boost", Sets::Level(Level::RunSpeed), 100, 140),
+        ("quantity", Sets::Quantity, 1, 20),
+    ] {
+        let value = |app: &App| match sets {
+            Sets::Level(level) => app.world().resource::<OptionsState>().options.level(level),
+            _ => quantity(app),
+        };
+        for (percent, expected) in [(0, low), (100, high)] {
+            let mut online = OnlineState::new(true);
+            testing::news(
+                &mut online,
+                [WorldEvent::Entered {
+                    capabilities: Level::RunSpeed.needs().into_iter().collect(),
+                    choices: Vec::new(),
+                    session_id: 9,
+                    zone: "qeytoqrg".into(),
+                    player: Box::new(testing::player(7)),
+                    far_clip: None,
+                    server: eq_client_core::stand_in_server(eq_client_core::GameDialect::default()),
+                    zone_id: 0,
+                }],
+            );
+            testing::connect(&mut online, true);
+            let mut stack = crate::preview::items().remove(0);
+            stack.stack_count = Some(20);
+            let slot = stack.slot;
+            testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![stack]));
+            let (mut app, _) = background(Vec::new());
+            let line = format!("click(\"slider\", \"{name}\", {percent})");
+            app.insert_resource(Script::from_program(
+                Program::parse(&line, Path::new(".")).unwrap(),
+            ))
+            .add_systems(Update, slide);
+            let world = app.world_mut();
+            world
+                .resource_mut::<InventoryState>()
+                .select_split(slot, online.world().inventory());
+            // Neither end is where the slider starts.
+            world.resource_mut::<InventoryState>().slide_amount(0.5);
+            if let Sets::Level(level) = sets {
+                world
+                    .resource_mut::<OptionsState>()
+                    .options
+                    .set_level(level, level.at(0.5));
+            }
+            app.insert_resource(online);
+            app.world_mut().spawn((
+                Button,
+                SkinSlider::test(sets),
+                RelativeCursorPosition::default(),
+                laid_out(Vec2::new(240.0, 360.0), 80.0, 1),
+            ));
+            assert!(value(&app) != low && value(&app) != high, "{name}");
+            for ms in (0..=600).step_by(10) {
+                frame_at(&mut app, ms);
+            }
+            assert_eq!(
+                app.world().resource::<RunStatus>().phase(),
+                Phase::Completed,
+                "{line}"
+            );
+            assert_eq!(value(&app), expected, "{line}");
+        }
+    }
 }
 
 #[test]
@@ -4776,6 +4852,96 @@ fn a_spawn_replaced_mid_glide_stops_the_click_and_nothing_is_pressed() {
     assert!(seen.iter().all(|(_, down, _)| !down), "{seen:?}");
 }
 
+/// Whether a frame the stand-in scene saw is one of a kind.
+type Sight = fn(&(Vec2, bool, bool)) -> bool;
+
+/// The server's word that the object is gone ends a click that has not
+/// pressed yet, and is what a click that has pressed asked for.
+#[test]
+fn an_object_that_leaves_the_ground_ends_only_a_click_that_has_not_pressed() {
+    use eq_client_core::ground::{GroundObject, ObjectUpdate};
+    let frames = |app: &App, is: Sight| {
+        app.world()
+            .resource::<SceneSeen>()
+            .0
+            .iter()
+            .filter(|seen| is(seen))
+            .count()
+    };
+    // When it leaves: as the pointer glides, or after the press or release.
+    let moments: [(&str, Sight); 3] = [
+        ("glide", |_| true),
+        ("press", |(_, down, _)| *down),
+        ("release", |(_, _, up)| *up),
+    ];
+    for (moment, seen) in moments {
+        let mut app = scene_app(|admission, _| {
+            vec![
+                Step::Click(ClickTarget::Object {
+                    admission,
+                    drop_id: 72,
+                }),
+                Step::Wait(Duration::from_secs(1)),
+            ]
+        });
+        app.init_resource::<RunStatus>()
+            .add_systems(Update, observe.after(drive));
+        let tell = |app: &mut App, update: ObjectUpdate| {
+            let mut online = app.world_mut().resource_mut::<crate::online::OnlineState>();
+            crate::online::testing::objects(&mut online, &update);
+        };
+        tell(
+            &mut app,
+            ObjectUpdate::Spawn(GroundObject {
+                drop_id: 72,
+                model: "IT36_ACTORDEF".into(),
+                object_type: 13,
+                position: default(),
+            }),
+        );
+        let mut ms = 0;
+        while frames(&app, seen) == 0 {
+            assert!(ms < 1000, "{moment}");
+            frame_at(&mut app, ms);
+            ms += 16;
+        }
+        tell(
+            &mut app,
+            ObjectUpdate::Remove {
+                drop_id: 72,
+                taken_by: Some(7),
+            },
+        );
+        for _ in 0..4 {
+            frame_at(&mut app, ms);
+            ms += 16;
+        }
+        let pressed = moment != "glide";
+        assert_eq!(
+            stop_reason(&app).as_deref(),
+            (!pressed).then_some("that object is not in this zone's list"),
+            "{moment}"
+        );
+        assert_eq!(
+            frames(&app, |(_, down, _)| *down),
+            usize::from(pressed),
+            "{moment}"
+        );
+        if pressed {
+            assert_eq!(frames(&app, |(_, _, up)| *up), 1, "{moment}");
+            assert!(matches!(
+                app.world().resource::<Script>().current,
+                Some((Step::Wait(_), _))
+            ));
+        }
+        assert!(
+            !app.world()
+                .resource::<ButtonInput<MouseButton>>()
+                .pressed(MouseButton::Left)
+        );
+    }
+}
+
 #[test]
 fn a_run_stopped_mid_glide_hands_the_scene_its_real_pointer() {
     let mut app = scene_app(|admission, revision| {
@@ -5024,13 +5190,14 @@ fn merchant_list(steps: Vec<Step>, rows: u32, content: u32) -> (App, Entity, Vec
         }
     }
     let mut app = pointing(steps);
+    world_input_resources(&mut app);
     app.add_message::<bevy::input::mouse::MouseWheel>()
         .add_systems(
             Update,
             (
+                world_input,
                 crate::windows::pointer::wheel,
-                pointer::turn,
-                super::super::skinned::scroll_lists,
+                crate::windows::pointer::scroll,
                 lay_out,
             )
                 .chain()
@@ -5236,77 +5403,6 @@ fn a_row_the_list_cannot_scroll_to_stops_the_script() {
     // It stopped at the list's edge, never gliding to the row.
     assert_eq!(script_pointer(&app), Some(Vec2::new(640.0, 476.0)));
     assert!(app.world().resource::<Script>().scrolling.is_none());
-}
-
-#[test]
-fn attended_scripts_wait_for_a_reported_focus() {
-    assert!(!may_run(false, None, true));
-    assert!(!may_run(false, Some(false), false));
-    assert!(may_run(false, Some(true), true));
-    assert!(may_run(true, None, true) && may_run(true, Some(false), false));
-}
-
-#[test]
-fn workbench_runs_keep_focus_observed_before_the_script_existed() {
-    use bevy::window::WindowFocused;
-
-    let mut app = pointing(Vec::new());
-    app.world_mut().remove_resource::<Script>();
-    let window = app
-        .world_mut()
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(app.world())
-        .unwrap();
-    app.world_mut().write_message(WindowFocused {
-        window,
-        focused: true,
-    });
-    // Let the startup event expire before Run creates its first script.
-    for ms in [0, 10, 20] {
-        frame_at(&mut app, ms);
-    }
-    for ms in [30, 40] {
-        app.insert_resource(Script::new(vec![Step::Wait(Duration::from_secs(1))]));
-        frame_at(&mut app, ms);
-        assert_eq!(
-            app.world().resource::<Script>().status().phase,
-            Phase::Running
-        );
-    }
-
-    app.world_mut().remove_resource::<Script>();
-    app.world_mut().write_message(WindowFocused {
-        window,
-        focused: false,
-    });
-    frame_at(&mut app, 50);
-    app.insert_resource(Script::new(vec![Step::Wait(Duration::from_secs(1))]));
-    frame_at(&mut app, 60);
-    assert_eq!(
-        app.world().resource::<Script>().status().phase,
-        Phase::WaitingForFocus
-    );
-
-    // A different window cannot satisfy the attended-run requirement.
-    let other = app.world_mut().spawn_empty().id();
-    app.world_mut().write_message(WindowFocused {
-        window: other,
-        focused: true,
-    });
-    frame_at(&mut app, 70);
-    assert_eq!(
-        app.world().resource::<Script>().status().phase,
-        Phase::WaitingForFocus
-    );
-    app.world_mut().write_message(WindowFocused {
-        window,
-        focused: true,
-    });
-    frame_at(&mut app, 80);
-    assert_eq!(
-        app.world().resource::<Script>().status().phase,
-        Phase::Running
-    );
 }
 
 #[test]
@@ -5956,52 +6052,82 @@ fn a_window_the_menu_does_not_list_ends_the_script_without_opening_the_menu() {
     );
 }
 
-#[test]
-fn sacrifice_script_dispatch_uses_observed_identity_and_explicit_choice() {
-    for accept in [false, true] {
-        let source = format!("answer_sacrifice(1, 1, {accept})");
-        let steps = eq_client_script::parse::parse(&source, std::path::Path::new(".")).unwrap();
-        let (mut app, _) = background(steps);
-        let (tx, rx) = std::sync::mpsc::sync_channel(8);
-        app.insert_resource(crate::outbox::Outbox::new(Some(tx)));
-        let mut online = crate::online::OnlineState::new(true);
-        crate::online::testing::enter_with(
-            &mut online,
-            1,
-            crate::online::testing::player(7),
-            None,
-            vec![eq_client_core::Capability::Sacrifice],
-        );
-        let body = [581u32, 7, 0]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect::<Vec<_>>();
-        crate::online::testing::news(
-            &mut online,
-            [eq_client_core::WorldEvent::SacrificeQuestion(
-                eq_client_core::confirmations::ConsentOffer {
-                    id: eq_client_core::confirmations::ConsentId {
-                        session_id: 1,
-                        kind: eq_client_core::confirmations::ConsentKind::Sacrifice,
-                        sequence: 1,
-                    },
-                    offer: eq_client_core::confirmations::sacrifice(&body).unwrap(),
-                    expires_at: std::time::Instant::now() + Duration::from_secs(3600),
+/// A world with this Sacrifice question asked.
+fn sacrifice_asked(app: &mut App, sequence: u64) {
+    use eq_client_core::confirmations::{ConsentId, ConsentKind, ConsentOffer, sacrifice};
+    let body = [581u32, 7, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    crate::online::testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        [eq_client_core::WorldEvent::SacrificeQuestion(
+            ConsentOffer {
+                id: ConsentId {
+                    session_id: 1,
+                    kind: ConsentKind::Sacrifice,
+                    sequence,
                 },
-            )],
-        );
-        app.insert_resource(online);
-        app.world_mut()
-            .resource_mut::<crate::ViewerSettings>()
-            .0
-            .installed_client = InstalledClient::Titanium;
-        for ms in [0, 10, 20, 30] {
+                offer: sacrifice(&body).unwrap(),
+                expires_at: std::time::Instant::now() + Duration::from_secs(3600),
+            },
+        )],
+    );
+}
+
+/// An app whose script answers the first Sacrifice question it was asked.
+fn answering_sacrifice(
+    accept: bool,
+) -> (
+    App,
+    std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
+) {
+    let source = format!(
+        "answer_sacrifice(1, 1, {})",
+        if accept { "True" } else { "False" }
+    );
+    let steps = eq_client_script::parse::parse(&source, std::path::Path::new(".")).unwrap();
+    let (mut app, _) = background(steps);
+    let (tx, rx) = std::sync::mpsc::sync_channel(8);
+    let mut online = crate::online::OnlineState::new(true);
+    crate::online::testing::enter_with(
+        &mut online,
+        1,
+        crate::online::testing::player(7),
+        None,
+        vec![eq_client_core::Capability::Sacrifice],
+    );
+    app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+        .insert_resource(online);
+    app.world_mut()
+        .resource_mut::<crate::ViewerSettings>()
+        .0
+        .installed_client = InstalledClient::Titanium;
+    confirmation(&mut app, accept);
+    sacrifice_asked(&mut app, 1);
+    (app, rx)
+}
+
+#[test]
+fn a_script_answers_the_sacrifice_question_it_names_with_the_dialogs_button() {
+    use eq_client_core::confirmations::ConsentCommand;
+    for accept in [false, true] {
+        let (mut app, rx) = answering_sacrifice(accept);
+        for ms in (0..=1_000).step_by(10) {
             frame_at(&mut app, ms);
         }
+        check_answer_receipt(app.world().resource::<RunStatus>(), accept);
+        let sent: Vec<_> = rx.try_iter().collect();
         assert!(
-            matches!(rx.try_recv(),Ok(eq_client_core::ClientCommand::Consent(Stamped{command:eq_client_core::confirmations::ConsentCommand::Sacrifice{offer_id,accept:chosen},..})) if offer_id.sequence==1 && chosen==accept)
+            matches!(
+                sent.as_slice(),
+                [eq_client_core::ClientCommand::Consent(Stamped {
+                    command: ConsentCommand::Sacrifice { offer_id, accept: chosen },
+                    ..
+                })] if offer_id.sequence == 1 && *chosen == accept
+            ),
+            "{sent:?}"
         );
-        assert!(rx.try_recv().is_err());
         assert!(
             app.world()
                 .resource::<crate::online::OnlineState>()
@@ -6009,6 +6135,104 @@ fn sacrifice_script_dispatch_uses_observed_identity_and_explicit_choice() {
                 .sacrifice()
                 .is_none()
         );
+    }
+}
+
+/// A question that takes its place, even from the same caster, doesn't get
+/// the answer: neither before the script starts nor while its pointer is on
+/// the way.
+#[test]
+fn a_script_never_answers_a_sacrifice_question_it_does_not_name() {
+    for replaced_at in [0, 100] {
+        let (mut app, rx) = answering_sacrifice(true);
+        for ms in (0..=1_000).step_by(10) {
+            if ms == replaced_at {
+                sacrifice_asked(&mut app, 2);
+            }
+            frame_at(&mut app, ms);
+        }
+        assert_eq!(
+            stop_reason(&app).as_deref(),
+            Some("The Sacrifice question is no longer current")
+        );
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+/// `popup` presses the button of the dialog it names.
+#[test]
+fn a_script_presses_the_button_of_the_server_dialog_it_names() {
+    use crate::{dialogs, online::testing};
+    use eq_client_core::{
+        ClientCommand, WorldEvent,
+        confirmations::AnswerCommand,
+        popups::{Popup, PopupAction, PopupOffer},
+    };
+    for (named, sends) in [(9, true), (8, false)] {
+        let source = format!("popup(5, {named}, \"no\")");
+        let steps = eq_client_script::parse::parse(&source, std::path::Path::new(".")).unwrap();
+        let (mut app, _) = background(steps);
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let mut online = crate::online::OnlineState::new(true);
+        testing::admit(&mut online, 5, testing::player(7));
+        testing::news(
+            &mut online,
+            [WorldEvent::PopupOpened(PopupOffer {
+                session_id: 5,
+                serial: 9,
+                expires_at: None,
+                popup: Popup {
+                    title: "Question".into(),
+                    text: "Yes or no?".into(),
+                    buttons: 1,
+                    duration: None,
+                    popup_id: 10,
+                    negative_id: 11,
+                    timeout_id: 0,
+                },
+            })],
+        );
+        app.insert_resource(crate::outbox::Outbox::new(Some(tx)))
+            .insert_resource(online)
+            .init_resource::<crate::chat::ChatState>()
+            .add_systems(Update, dialogs::buttons.after(guard_scope));
+        app.world_mut()
+            .resource_mut::<crate::windows::Shown>()
+            .open(crate::windows::WindowId::ServerDialog);
+        for (action, x) in [
+            (PopupAction::Positive, 500.0),
+            (PopupAction::Negative, 600.0),
+        ] {
+            let button = dialogs::answers(5, 9, action);
+            app.world_mut()
+                .spawn((Button, button, laid_out(Vec2::new(x, 360.0), 40.0, 2)));
+        }
+        for ms in (0..=1_000).step_by(10) {
+            frame_at(&mut app, ms);
+        }
+        let sent: Vec<_> = rx.try_iter().collect();
+        if sends {
+            assert_eq!(stop_reason(&app), None);
+            assert!(
+                matches!(
+                    sent.as_slice(),
+                    [ClientCommand::Answer(Stamped {
+                        command: AnswerCommand::Popup {
+                            serial: 9,
+                            action: PopupAction::Negative
+                        },
+                        ..
+                    })]
+                ),
+                "{sent:?}"
+            );
+        } else {
+            assert_eq!(sent, []);
+            assert_eq!(
+                stop_reason(&app).as_deref(),
+                Some("that server dialog or its button is not showing")
+            );
+        }
     }
 }
 
@@ -6204,8 +6428,10 @@ fn scripted_gem_loot_setup(
     );
     assert!(
         app.world()
-            .resource::<crate::trade::TradeState>()
-            .has_loot_window()
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .loot()
+            .is_some()
     );
     assert!(rx.try_recv().is_err());
     scripted_loot_listing(&mut app, 0, false);
@@ -6267,8 +6493,10 @@ fn gem_take_observation(app: &App, ms: u64, button: MouseButton) -> (String, usi
         script.clicked,
         mouse.pressed(button),
         world
-            .resource::<crate::trade::TradeState>()
-            .has_loot_window(),
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .loot()
+            .is_some(),
         online.ability_reply_pending(),
         online
             .inventory()
@@ -6557,8 +6785,10 @@ fn item_then_loot(gap: &str) {
     let draft = app.world().resource::<crate::chat::ChatState>().draft();
     let loot = app
         .world()
-        .resource::<crate::trade::TradeState>()
-        .has_loot_window();
+        .resource::<crate::online::OnlineState>()
+        .world()
+        .loot()
+        .is_some();
     let trace = format!(
         "presses={presses:?} releases={releases:?} chords={chords:?} composing={composing} draft={draft:?} loot={loot} sent={sent:?}"
     );

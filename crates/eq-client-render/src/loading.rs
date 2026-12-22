@@ -40,6 +40,7 @@
 //! once Enter World is asked for, so the two read as one (inferred, 6.222).
 //! Without the picture, the cover is this client's own: a dark screen with
 //! one word on it.
+use crate::controls_base::Button;
 use crate::theme::{self, Size};
 use bevy::prelude::*;
 use eq_client_assets::ui::InstalledClient;
@@ -546,9 +547,9 @@ fn refresh_cover(
             .iter()
             .chain(&screen.alternatives[..index])
             .find_map(|file| {
-                image::open(file)
+                eq_client_assets::ui::read_picture_file(file.clone())
                     .ok()
-                    .and_then(|pixels| picture(pixels.to_rgba8(), &mut images))
+                    .and_then(|pixels| picture(pixels, &mut images))
             });
         screen.revision = screen.revision.wrapping_add(1);
     }

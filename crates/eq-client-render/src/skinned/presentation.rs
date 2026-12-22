@@ -1,25 +1,28 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
 use super::{Shows, Step, gem_name};
-use crate::theme;
+use crate::{
+    resources::attributes::{self, Attribute},
+    theme,
+};
 use bevy::prelude::*;
-
-mod stamina;
 
 #[cfg(test)]
 mod level_tests;
 #[cfg(test)]
 mod load_tests;
+#[cfg(test)]
+#[path = "tests/presentation_stamina.rs"]
+mod stamina_tests;
 
 /// Whether a piece that shows only at times shows now; None for one that
 /// always shows.
 pub(super) fn shown_now(
     shows: Shows,
     world: &eq_client_core::world::ClientWorld,
-    combat: &crate::combat::CombatState,
     trade: &crate::trade::TradeState,
 ) -> Option<bool> {
     Some(match shows {
-        Shows::Attacking => combat.auto_attack,
+        Shows::Attacking => world.attack().on(),
         Shows::WhilePetSits(sits) => {
             let pet_sits = world
                 .pet()
@@ -35,7 +38,10 @@ pub(super) fn shown_now(
             sits == seated
         }
         Shows::WhileSelling(selling) => {
-            matches!(trade.chosen(), Some(crate::trade::Chosen::Carried(_))) == selling
+            matches!(
+                trade.chosen(),
+                Some(eq_client_core::world::Goods::Carried(_))
+            ) == selling
         }
         Shows::PetBuff(slot) => world
             .pet_buffs()
@@ -100,8 +106,7 @@ pub(crate) fn show(
     online: Res<crate::online::OnlineState>,
     labels: LabelResources<'_>,
     (breath, real): (Res<crate::breath::State>, crate::real_clock::RealClock),
-    (combat, trade, book, requests): (
-        Res<crate::combat::CombatState>,
+    (trade, book, requests): (
         Res<crate::trade::TradeState>,
         Res<crate::spellbook::BookView>,
         Res<crate::hud::action_bar::ActionRequests>,
@@ -118,7 +123,7 @@ pub(crate) fn show(
             .unwrap_or(tint.1);
     }
     let estimate = labels.0.resource_estimate;
-    show_boxes(&mut boxes, world, &combat, &trade);
+    show_boxes(&mut boxes, world, &trade);
     fill_gauges(&mut fills, world, (estimate, &requests), &breath, now);
     for (tint, mut image) in &mut lines {
         let ratio = lines_source(world, (estimate, &requests), tint.0, now);
@@ -154,6 +159,14 @@ fn show_labels(
                     .map_or_else(String::new, |spell| names.label(spell)),
                 None,
             ),
+            // A maximum with an input unknown is marked as an attribute is.
+            Shows::Label(kind @ (125 | 127)) if hud.resource_estimate_marked => (
+                format!(
+                    "~{}",
+                    label_text(world, hud.resource_estimate, load, kind, names)
+                ),
+                None,
+            ),
             Shows::Label(kind) => (
                 label_text(world, hud.resource_estimate, load, kind, names),
                 None,
@@ -166,7 +179,7 @@ fn show_labels(
                     .map_or_else(String::new, |coins| coins.of(coin).to_string()),
                 None,
             ),
-            Shows::Banker => (inventory.banker().to_owned(), None),
+            Shows::Banker => (inventory.banker(world), None),
             Shows::PracticePoints => (crate::training::practice_points(world), None),
             Shows::Corpse | Shows::Merchant | Shows::ChosenName | Shows::ChosenPrice => (
                 trading_text(
@@ -309,11 +322,10 @@ fn lines_fraction(fraction: f32) -> f32 {
 fn show_boxes(
     boxes: &mut Query<(&Shows, &mut Visibility)>,
     world: &eq_client_core::world::ClientWorld,
-    combat: &crate::combat::CombatState,
     trade: &crate::trade::TradeState,
 ) {
     for (shows, mut visibility) in boxes {
-        let Some(shown) = shown_now(*shows, world, combat, trade) else {
+        let Some(shown) = shown_now(*shows, world, trade) else {
             continue;
         };
         visibility.set_if_neq(if shown {
@@ -357,21 +369,26 @@ pub(super) fn trading_text(
         })
     };
     match shows {
-        Shows::Corpse => trade.corpse().unwrap_or_default().to_owned(),
-        Shows::Merchant => trade.merchant().unwrap_or_default().to_owned(),
+        Shows::Corpse => world
+            .loot()
+            .map(|loot| loot.name.clone())
+            .unwrap_or_default(),
+        Shows::Merchant => crate::trade::shop_name(world).to_owned(),
         Shows::ChosenName => chosen().map_or_else(String::new, |(item, _)| {
             quantity.map_or_else(
                 || item.details.name.clone(),
                 |count| format!("{} x{count}", item.details.name),
             )
         }),
-        Shows::ChosenPrice if trade.merchant_status().is_some() => {
-            trade.merchant_status().unwrap_or_default().into()
+        Shows::ChosenPrice if crate::trade::merchant_status(world).is_some() => {
+            crate::trade::merchant_status(world)
+                .unwrap_or_default()
+                .into()
         }
         Shows::ChosenPrice => match (trade.prices(), trade.chosen(), chosen()) {
             (Some(prices), Some(kind), Some((_, Some(price)))) => price_text(
                 prices,
-                matches!(kind, crate::trade::Chosen::Ware(_)),
+                matches!(kind, eq_client_core::world::Goods::Ware(_)),
                 price,
                 messages,
             ),
@@ -591,12 +608,18 @@ pub(super) fn label_text(
     };
     let player = world.player();
     let number = |value: Option<u32>| value.map_or_else(String::new, |value| value.to_string());
-    let attribute = |pick: fn(&eq_client_core::BaseAttributes) -> i32| {
-        player
-            .and_then(|player| player.base_attributes.as_ref())
-            .map_or_else(String::new, |attributes| pick(attributes).to_string())
-    };
     let vitals = world.vitals();
+    let in_force = crate::generations::dialect(world.generation()).attribute_text_read;
+    if let Some(of) = Attribute::labelled(kind) {
+        // The base attribute, for a program whose label is unread.
+        return if in_force {
+            attributes::text(world, names, of)
+        } else {
+            player
+                .and_then(|player| player.base_attributes.as_ref())
+                .map_or_else(String::new, |base| of.base(base).to_string())
+        };
+    }
     match kind {
         1 => player.map_or_else(String::new, |player| player.name.clone()),
         2 => number(world.displayed_level().map(u32::from)),
@@ -610,24 +633,10 @@ pub(super) fn label_text(
             .and_then(eq_client_core::classes::deity_name)
             .unwrap_or_default()
             .to_owned(),
-        // The profile's base attributes; what items and spells add is not
-        // reported to the client.
-        5 => attribute(|attributes| attributes.strength),
-        6 => {
-            if crate::generations::dialect(world.generation()).stamina_text_read {
-                stamina::text(world, names)
-            } else {
-                attribute(|attributes| attributes.stamina)
-            }
-        }
-        7 => attribute(|attributes| attributes.dexterity),
-        8 => attribute(|attributes| attributes.agility),
-        9 => attribute(|attributes| attributes.wisdom),
-        10 => attribute(|attributes| attributes.intelligence),
-        11 => attribute(|attributes| attributes.charisma),
         // Titanium reads carried weight and strength for these labels.
         // An unavailable movement rate need not hide either number.
         24 => number(load.map(|load| u32::from(load.weight))),
+        25 if in_force => attributes::text(world, names, Attribute::Strength),
         25 => number(load.and_then(|load| load.capacity)),
         // Titanium EQType 17 prints the signed HP getter, up to the maximum
         // (0x55a592 -> 0x417e07).

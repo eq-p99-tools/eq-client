@@ -1,0 +1,2 @@
+fixes:
+  - "Switching applications releases held keys and mouse buttons but keeps your confirmation prompts, text and caret position. Items continue moving into inventory, and a hotbar button you’re dragging stays on your pointer."

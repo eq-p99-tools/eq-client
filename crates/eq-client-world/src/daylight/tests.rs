@@ -95,6 +95,49 @@ fn no_sky_background_matches_fog_without_replacing_the_sky() {
     }
 }
 
+/// The engine would cool a plain view at night with its glow on, and not with
+/// it off, so the two would differ.
+#[test]
+fn only_a_view_with_a_tone_curve_takes_the_nights_blue_cast() {
+    let mut app = App::new();
+    app.insert_resource(crate::online::OnlineState::new(true))
+        .init_resource::<eq_client_state::options::OptionsState>()
+        .insert_resource(launch_ambient())
+        .insert_resource(eq_client_state::ViewerSettings(
+            eq_client_state::ViewerConfig::default(),
+        ))
+        .add_systems(Update, update);
+    let [plain, curved] = [Tonemapping::Linear, Tonemapping::TonyMcMapface].map(|tone| {
+        let camera = OrbitCamera {
+            focus: Vec3::ZERO,
+            radius: 120.0,
+            yaw: 0.0,
+            pitch: -0.5,
+            pulled: None,
+            view: default(),
+            look: 0.0,
+        };
+        app.world_mut().spawn((camera, tone)).id()
+    });
+    eq_client_state::online::testing::news(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        [
+            eq_client_core::WorldEvent::Sky(zone(1, [120, 140, 160])),
+            eq_client_core::WorldEvent::TimeOfDay(at(0)),
+        ],
+    );
+    // Once as the view gets its grading, once as it keeps it.
+    for _ in 0..2 {
+        app.update();
+        let [plain, curved] =
+            [plain, curved].map(|view| &app.world().get::<ColorGrading>(view).unwrap().global);
+        assert!(plain.temperature.abs() < f32::EPSILON);
+        assert!(curved.temperature < 0.0);
+        assert!(plain.exposure < 0.0, "the night still darkens it");
+        assert!((plain.exposure - curved.exposure).abs() < f32::EPSILON);
+    }
+}
+
 #[test]
 fn leaving_the_world_puts_back_the_launch_lighting() {
     let mut app = App::new();
@@ -292,7 +335,10 @@ fn noon_is_bright_midnight_dark_and_dungeons_keep_their_light() {
     );
     // No time yet counts as noon; below ground, every hour is the same.
     assert_eq!(lighting(&outside, None, &PROVISIONAL_DAY_NIGHT), noon);
-    let below = zone(0, [0, 0, 0]);
+    let below = ZoneSky {
+        time_type: 0,
+        ..zone(0, [0, 0, 0])
+    };
     assert_eq!(
         lighting(&below, shown(0), &PROVISIONAL_DAY_NIGHT),
         lighting(&below, shown(12), &PROVISIONAL_DAY_NIGHT)
@@ -308,4 +354,37 @@ fn noon_is_bright_midnight_dark_and_dungeons_keep_their_light() {
         lighting(&clear, shown(12), &PROVISIONAL_DAY_NIGHT).fog,
         None
     );
+}
+
+#[test]
+fn only_a_sky_with_a_day_takes_the_outdoor_look() {
+    // Everfrost as EQEmu sends it: open snow, a day cycle and no sky.
+    let snow = zone(0, [200, 230, 255]);
+    assert!(follows_day(&snow) && !outdoors(&snow));
+    // Its vertices darken with the sun, so the picture isn't graded too, and
+    // the fog keeps the header's colour.
+    assert_eq!(
+        lighting(&snow, shown(0), &PROVISIONAL_DAY_NIGHT),
+        lighting(&snow, shown(12), &PROVISIONAL_DAY_NIGHT)
+    );
+    // A sky over a zone the day doesn't light brings no sun and no night.
+    let palace = ZoneSky {
+        time_type: 4,
+        ..zone(1, [120, 140, 160])
+    };
+    assert!(!follows_day(&palace) && !outdoors(&palace));
+    assert_eq!(
+        lighting(&palace, shown(0), &PROVISIONAL_DAY_NIGHT),
+        lighting(&palace, shown(12), &PROVISIONAL_DAY_NIGHT)
+    );
+}
+
+#[test]
+fn a_sky_s_fog_ends_at_the_clip_and_keeps_the_header_s_depth() {
+    // Nearer than 30 counts as 30: 1,970 deep.
+    assert_eq!(sky_fog_range((10.0, 2000.0), 2500.0), (530.0, 2500.0));
+    assert_eq!(sky_fog_range((10.0, 2000.0), 900.0), (0.0, 900.0));
+    // A header without fog still has one, 75 deep at the clip.
+    assert_eq!(sky_fog_range((0.0, 0.0), 600.0), (525.0, 600.0));
+    assert_eq!(sky_fog_range((400.0, 200.0), 600.0), (550.0, 600.0));
 }

@@ -4,6 +4,7 @@
 //! on the grid instead.
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, block_on, poll_once};
+use eq_client_assets::ZoneLayout;
 use eq_client_core::movement::CollisionWorld;
 use eq_client_core::movement::navmesh::{self, Settings, SizedMeshes, cache};
 use std::path::PathBuf;
@@ -69,6 +70,8 @@ struct Summary {
 #[derive(Clone)]
 struct Source {
     zone: String,
+    /// The name its mesh is kept under.
+    kept_as: String,
     triangles: Arc<Vec<[[f32; 3]; 3]>>,
     world: Option<CollisionWorld>,
     directory: Option<PathBuf>,
@@ -187,7 +190,13 @@ impl ZoneNavMesh {
     /// Never: the build it holds was just started.
     #[cfg(any(test, feature = "testing"))]
     pub fn hold_for_test(&mut self, zone: &str, triangles: Vec<[[f32; 3]; 3]>) {
-        self.start(zone, triangles, None, None, Settings::sized(walker_sizes()));
+        self.start(
+            (zone, ZoneLayout::default()),
+            triangles,
+            None,
+            None,
+            Settings::sized(walker_sizes()),
+        );
         let making = self.making.as_mut().unwrap();
         making.cancel.store(true, Ordering::Relaxed);
         making.cancel = Arc::new(AtomicBool::new(false));
@@ -241,7 +250,7 @@ impl ZoneNavMesh {
     /// walker sizes.
     pub fn start(
         &mut self,
-        zone: &str,
+        (zone, layout): (&str, ZoneLayout),
         triangles: Vec<[[f32; 3]; 3]>,
         world: Option<CollisionWorld>,
         settings_directory: Option<PathBuf>,
@@ -253,6 +262,7 @@ impl ZoneNavMesh {
         }
         self.source = Some(Source {
             zone: zone.to_owned(),
+            kept_as: layout.map_name(zone),
             triangles: Arc::new(triangles),
             world,
             directory: settings_directory,
@@ -285,7 +295,7 @@ impl ZoneNavMesh {
                 let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     cache::load_or_build(
                         source.directory.as_deref(),
-                        &source.zone,
+                        &source.kept_as,
                         &source.triangles,
                         source.world.as_ref(),
                         &source.settings,
@@ -481,7 +491,13 @@ pub fn settings(
     client: eq_client_assets::ui::InstalledClient,
     zone: eq_client_assets::scale::ZoneScale,
 ) -> Settings {
-    let sized = Settings::sized(walker_sizes());
+    let sized = Settings {
+        steps_over: client
+            .falls()
+            .and_then(|falls| falls.edge_lift)
+            .map_or(0.0, |lift| lift.floor),
+        ..Settings::sized(walker_sizes())
+    };
     match client.headroom() {
         Some(rule) => {
             let guard = sized.cell_height;
@@ -555,7 +571,7 @@ pub fn report(
         cache::Source::Cache => ("cache", None, &[][..], None),
         cache::Source::Built(report) => (
             "built",
-            Some(report.tiles),
+            Some((report.tiles, report.measured)),
             &report.refused[..],
             Some(format!("{:.2}", report.drop_elapsed.as_secs_f32())),
         ),
@@ -566,7 +582,8 @@ pub fn report(
         source,
         seconds = %format!("{:.2}", started.elapsed().as_secs_f32()),
         threads,
-        tiles,
+        tiles = tiles.map(|(tiles, _)| tiles),
+        measured_squares = tiles.map(|(_, measured)| measured),
         polygons = loaded.mesh.polygon_count(),
         islands = loaded.mesh.island_count(),
         failed_tiles = tiles.map(|_| refused.len()),
@@ -658,7 +675,13 @@ mod tests {
             )
         );
         assert_eq!(titanium.sizes, walker_sizes());
-        assert_eq!(eqmac, titanium);
+        // Only Titanium's program raises a walking body over what is low.
+        assert!((titanium.steps_over - 1.9).abs() < 1e-6 && eqmac.steps_over == 0.0);
+        let alike = Settings {
+            steps_over: titanium.steps_over,
+            ..eqmac
+        };
+        assert_eq!(alike, titanium);
         for (index, size) in walker_sizes().into_iter().enumerate() {
             let room =
                 2.0 * eq_client_core::drawn_feet_offset(size * 0.2) + 0.5 + titanium.cell_height;
@@ -705,7 +728,7 @@ mod tests {
                 .0
                 .installed_client = client;
             app.world_mut().resource_mut::<ZoneNavMesh>().start(
-                "zone",
+                ("zone", ZoneLayout::default()),
                 floor(),
                 None,
                 None,
@@ -748,7 +771,7 @@ mod tests {
     fn the_mesh_is_taken_once_ready_and_dropped_on_leaving() {
         let mut app = app();
         app.world_mut().resource_mut::<ZoneNavMesh>().start(
-            "zone",
+            ("zone", ZoneLayout::default()),
             floor(),
             None,
             None,
@@ -786,7 +809,13 @@ mod tests {
     fn leaving_stops_the_build() {
         let mut app = app();
         let mut navmesh = app.world_mut().resource_mut::<ZoneNavMesh>();
-        navmesh.start("zone", floor(), None, None, Settings::sized(walker_sizes()));
+        navmesh.start(
+            ("zone", ZoneLayout::default()),
+            floor(),
+            None,
+            None,
+            Settings::sized(walker_sizes()),
+        );
         let cancel = Arc::clone(&navmesh.making.as_ref().unwrap().cancel);
         navmesh.leave();
         assert!(cancel.load(Ordering::Relaxed));
@@ -814,7 +843,7 @@ mod tests {
             Some(GridReason::Missing)
         );
         app.world_mut().resource_mut::<ZoneNavMesh>().start(
-            "floor",
+            ("floor", ZoneLayout::default()),
             floor(),
             None,
             None,

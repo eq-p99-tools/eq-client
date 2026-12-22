@@ -1,0 +1,2 @@
+fixes:
+  - "Long entries in lists now stop at the edge of their column. You can read the next column without text overlapping it."

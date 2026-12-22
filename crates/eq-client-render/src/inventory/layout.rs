@@ -1,5 +1,6 @@
 //! Compact slots and bag-content grids.
 use super::{SlotButton, Tab, View, visible_slots};
+use crate::controls_base::Button;
 use crate::sheets::Art;
 use crate::theme::{self, Size};
 use bevy::prelude::*;
@@ -413,6 +414,7 @@ fn square(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls_base::Interaction;
     use crate::{inventory::InventoryState, online::OnlineState};
     use eq_client_core::inventory::InventoryUpdate;
 
@@ -540,7 +542,7 @@ mod tests {
         bank_stack.stack_count = Some(12);
         let mut online = OnlineState::new(false);
         crate::online::testing::inventory(&mut online, InventoryUpdate::Snapshot(items));
-        state.bank_open = true;
+        state.preview(true);
         state.tab = Tab::Bank;
         state.select_split(InventorySlot(2000), online.world().inventory());
         let mut app = App::new();

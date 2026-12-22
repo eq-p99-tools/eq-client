@@ -1,13 +1,13 @@
 //! Doors on a walk: waiting on one that swings and planning around the ones that open.
 use super::*;
+use eq_client_core::movement::LiftEnd;
 
 /// How long a clicked door may take to start opening before the walk treats
 /// it as locked: longer than any server's answer to a click.
 pub(super) const DOOR_WAIT: Duration = Duration::from_secs(3);
-/// How long an opened passage may take to finish its drawn motion, and may still
-/// block the way after the walk has searched around it once: the swing, a
-/// quarter turn in 0.8 s at the program's rate (read R49-28b), and a second
-/// to spare.
+/// How long an opening passage may stand still short of its open pose, and may
+/// block the way once it stands there, with the walk's one search around it in
+/// that time.
 pub(super) const DOOR_SWING: Duration = Duration::from_millis(1800);
 /// Clicks one door may take in one walk: the first, and one more if it shut
 /// again before the walker got through.
@@ -19,9 +19,10 @@ pub(super) struct DoorWait {
     pub(super) id: u8,
     /// When the walk first clicked it.
     pub(super) asked: Option<Duration>,
-    /// When the walk last clicked it, and when it was then seen opening.
+    /// When the walk last clicked it, and when it was then last seen moving,
+    /// with how far open it was drawn.
     pub(super) clicked: Option<Duration>,
-    pub(super) opened: Option<Duration>,
+    pub(super) opened: Option<(Duration, Option<f32>)>,
     pub(super) clicks: u8,
     /// Whether the walk has searched again around the door as it stands open.
     pub(super) rerouted: bool,
@@ -53,9 +54,9 @@ impl DoorWait {
 
     /// `open` is the door's state as drawn (None when unknown); a click is sent
     /// only to a door shown shut, since a click toggles it. `hinge` is how far
-    /// its leaf is drawn swung open, 0 to 1 (None when it is not drawn): the
-    /// walk searches round an open door only once the leaf it walks against
-    /// stands fully open, however slowly the frames swing it.
+    /// open it is drawn, 0 to 1 (None when it is not drawn): the walk searches
+    /// round an open door only once what it walks against stands fully open,
+    /// however slowly the frames move it.
     pub(super) fn act(
         &mut self,
         open: Option<bool>,
@@ -66,7 +67,13 @@ impl DoorWait {
         match open {
             None => DoorAction::Refuse("its state is unknown"),
             Some(true) => {
-                let since = now.saturating_sub(*self.opened.get_or_insert(now));
+                // However far its own kind goes, it is waited for as it moves.
+                let (moved, _) = *self.opened.insert(
+                    self.opened
+                        .filter(|(_, at)| *at == hinge)
+                        .unwrap_or((now, hinge)),
+                );
+                let since = now.saturating_sub(moved);
                 let swung = hinge.is_none_or(|hinge| hinge >= 1.0);
                 if swung && !self.rerouted {
                     self.rerouted = true;
@@ -76,7 +83,7 @@ impl DoorWait {
                 } else if self.rerouted {
                     DoorAction::Refuse("it opened but still blocks the way")
                 } else {
-                    DoorAction::Refuse("it never finished swinging")
+                    DoorAction::Refuse("it never finished opening")
                 }
             }
             Some(false) => match (self.clicked, self.opened) {
@@ -98,6 +105,168 @@ impl DoorWait {
             },
         }
     }
+}
+
+/// Uses one lift may take for one end: enough to try each lever about it, and
+/// the likeliest again.
+pub(super) const LIFT_USES: u8 = 4;
+
+/// A walk waiting for a lift to stand at one end of its travel, beside it or
+/// riding on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LiftWait {
+    pub(super) end: LiftEnd,
+    /// Since when it has been on its way there, or standing there.
+    coming: Option<Duration>,
+    used: Option<Duration>,
+    uses: u8,
+}
+
+/// What the walk does about a lift this frame.
+#[derive(Debug, PartialEq)]
+pub(super) enum LiftAction {
+    /// Use this door, the lift itself or a lever.
+    Use(u8),
+    Wait,
+    /// The lift is no way for this route, for this reason.
+    Refuse(&'static str),
+}
+
+/// A lift as the walk sees it this frame.
+pub(super) struct LiftSeen {
+    /// Whether it stands at, or heads for, its open end; None when unknown.
+    pub(super) open: Option<bool>,
+    /// Whether it goes back to its other end by itself: always so long as it
+    /// stands away from its rest, whose return is timed from its last use.
+    pub(super) returns: bool,
+    /// How long it takes from end to end.
+    pub(super) travel: Duration,
+    /// What may move it and is within use reach, nearest first.
+    pub(super) movers: Vec<u8>,
+}
+
+impl LiftSeen {
+    fn of(online: &crate::online::OnlineState, id: u8, real: std::time::Instant) -> Option<Self> {
+        let (world, doors) = (online.world(), online.world().doors());
+        let motion = doors.lifts().motion(id)?;
+        let at = world.player()?.position;
+        let mut movers: Vec<_> = doors
+            .lift_movers(id)
+            .filter_map(|door| Some((doors.use_distance(door.id, at, real)?, door.id)))
+            .collect();
+        movers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Some(Self {
+            open: crate::doors::endpoint(doors.entries().get(&id)?, world.generation()),
+            returns: doors.lifts().returns_at(id).is_some(),
+            travel: Duration::try_from_secs_f32(
+                motion.travel.abs() / motion.open_speed.min(motion.close_speed),
+            )
+            .ok()?,
+            movers: movers.into_iter().map(|(_, id)| id).collect(),
+        })
+    }
+}
+
+impl LiftWait {
+    pub(super) const fn new(end: LiftEnd) -> Self {
+        Self {
+            end,
+            coming: None,
+            used: None,
+            uses: 0,
+        }
+    }
+
+    /// A lift on its way is waited for, as is one that comes by itself: a
+    /// use turns round the one, and can start the other's wait again. `EQEmu`
+    /// forgets a lift was called 5 s after, and takes the next use for
+    /// another call to where it stands. Only one at rest at its other end is
+    /// sent for, by whatever is in reach, a different one each time it doesn't
+    /// answer.
+    pub(super) fn act(&mut self, seen: &LiftSeen, now: Duration) -> LiftAction {
+        let since = |at: Duration| now.saturating_sub(at);
+        match seen.open {
+            None => LiftAction::Refuse("where it stands is unknown"),
+            Some(open) if open == self.end.open => {
+                if since(*self.coming.get_or_insert(now)) < seen.travel + DOOR_WAIT {
+                    LiftAction::Wait
+                } else {
+                    LiftAction::Refuse("it came but can't be walked on")
+                }
+            }
+            Some(_) if seen.returns => {
+                self.coming = None;
+                LiftAction::Wait
+            }
+            Some(_) => {
+                self.coming = None;
+                if self.used.is_some_and(|used| since(used) < DOOR_WAIT) {
+                    return LiftAction::Wait;
+                }
+                let next = usize::from(self.uses).checked_rem(seen.movers.len());
+                match next.filter(|_| self.uses < LIFT_USES) {
+                    Some(next) => {
+                        self.uses += 1;
+                        self.used = Some(now);
+                        LiftAction::Use(seen.movers[next])
+                    }
+                    None if self.uses > 0 => LiftAction::Refuse("it did not come"),
+                    None => LiftAction::Refuse("nothing that moves it is in reach"),
+                }
+            }
+        }
+    }
+}
+
+/// The lifts that stand away from their rest and go back by themselves, each
+/// with that rest.
+pub(super) fn leaving_lifts(online: &crate::online::OnlineState) -> Vec<LiftEnd> {
+    let doors = online.world().doors();
+    doors
+        .entries()
+        .values()
+        .filter(|door| doors.is_rideable_lift(door.id))
+        .filter(|door| doors.lifts().returns_at(door.id).is_some())
+        .filter_map(|door| {
+            let open = crate::doors::endpoint(door, online.world().generation())?;
+            Some(LiftEnd {
+                id: door.id,
+                open: !open,
+            })
+        })
+        .collect()
+}
+
+/// Waits for a lift to stand at `end`, using what moves it as needed; the
+/// reason, once the route has to do without it.
+pub(super) fn await_lift(
+    script: &mut Script,
+    online: &crate::online::OnlineState,
+    outbox: &crate::outbox::Outbox,
+    end: LiftEnd,
+    (now, real): (Duration, std::time::Instant),
+) -> Result<(), &'static str> {
+    let mut wait = script
+        .lift_wait
+        .take()
+        .filter(|wait| wait.end == end)
+        .unwrap_or(LiftWait::new(end));
+    let seen = LiftSeen::of(online, end.id, real).ok_or("it is gone")?;
+    match wait.act(&seen, now) {
+        LiftAction::Use(door) => {
+            info!(
+                id = end.id,
+                open = end.open,
+                door,
+                "Script walk calling lift"
+            );
+            crate::doors::open(door, online, outbox);
+        }
+        LiftAction::Wait => (),
+        LiftAction::Refuse(reason) => return Err(reason),
+    }
+    script.lift_wait = Some(wait);
+    Ok(())
 }
 
 /// What planned a route, as the route trace line names it.
@@ -163,8 +332,7 @@ pub(super) fn openable_doors(online: &crate::online::OnlineState) -> Vec<u8> {
 pub(super) fn route_door(online: &crate::online::OnlineState, id: u8) -> bool {
     let doors = online.world().doors();
     doors.supports_use(id)
-        && doors
-            .entries()
-            .get(&id)
-            .is_some_and(|door| crate::doors::route_usable(door, online.world().generation()))
+        && doors.entries().get(&id).is_some_and(|door| {
+            crate::doors::route_usable(door, doors.solidity(id), online.world().generation())
+        })
 }

@@ -1,0 +1,2 @@
+features:
+  - "Bards can turn on **Options → QoL → Use Items While Singing** to stop the song, use an item and restart the same song with one click. `/melody` continues from there. This is off by default."

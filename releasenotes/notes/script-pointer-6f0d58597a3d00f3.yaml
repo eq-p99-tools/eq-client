@@ -1,0 +1,3 @@
+fixes:
+  - "Scripted right-clicks no longer open a menu under your pointer or close your menu or color picker. Clicking while a script drags a window no longer pulls it to your pointer."
+  - "A scripted click no longer opens or closes your chat line or follows a **Help** link under your pointer. Your own clicks take effect at your pointer immediately, even while the script holds a button."

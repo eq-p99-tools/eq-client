@@ -3,11 +3,12 @@
 //! The route owns the search and the waypoints still ahead; callers only report
 //! the character's feet and the goal each tick and steer toward what comes back.
 
+use super::lift::ABOARD;
 use super::{
-    CollisionWorld, GridNavigator, MAX_GROUNDED_STEP, Navigator, PathProgress, Planned,
-    RouteSearch, Scope, SearchRequest, path,
+    CollisionWorld, GridNavigator, LiftEnd, Lifts, MAX_GROUNDED_STEP, Navigator, PadLink, Passage,
+    PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
 };
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
     collections::VecDeque,
     sync::{
@@ -73,6 +74,9 @@ pub enum RouteStep {
     Stalled,
     /// The next leg passes through this closed door: open it, then ask again.
     OpenDoor(u8),
+    /// The way on needs this lift at this end of its travel: stand still
+    /// until it is there, calling it if it isn't on its way.
+    Lift(LiftEnd),
 }
 
 /// The one fresh search a route may make, after a stall or a refused door.
@@ -101,9 +105,9 @@ pub struct SearchTiming {
 
 /// A finished search, straightened from where it began.
 struct Finished {
-    /// The waypoints to follow, each with the closed door the leg to it
-    /// passes; None when the search gives the route nothing to follow.
-    legs: Option<Vec<(Vec3, Option<u8>)>>,
+    /// The waypoints to follow, each with what the way to it passes through;
+    /// None when the search gives the route nothing to follow.
+    legs: Option<Vec<(Vec3, Option<Passage>)>>,
     /// Whether the search reached its goal.
     found: bool,
     /// Expansions, and whether positions remained.
@@ -130,13 +134,7 @@ impl Finished {
             _ if partial => search.closest(),
             _ => None,
         };
-        let legs = path.map(|path| {
-            let doors = search.doors_along();
-            path::straightened(world, feet, &path, height)
-                .into_iter()
-                .map(|index| (path[index], doors.get(index).copied().flatten()))
-                .collect()
-        });
+        let legs = path.map(|path| straightened(world, (feet, height), &path, &search.passages()));
         Self {
             legs,
             found,
@@ -145,6 +143,35 @@ impl Finished {
             timing: None,
         }
     }
+}
+
+/// The waypoints of `path` a walk from `feet` needs, each with what the way
+/// to it passes through. A pad's step, and each one by a lift, stays whole:
+/// the stretches before and after it are straightened apart, so no corner is
+/// cut past it.
+fn straightened(
+    world: &CollisionWorld,
+    (mut feet, height): (Vec3, f32),
+    path: &[Vec3],
+    passages: &[Option<Passage>],
+) -> Vec<(Vec3, Option<Passage>)> {
+    let passage = |index: usize| passages.get(index).copied().flatten();
+    let mut legs = Vec::new();
+    let mut from = 0;
+    while from < path.len() {
+        let whole = (from..path.len()).find(|&index| passage(index).is_some_and(Passage::whole));
+        let to = whole.unwrap_or(path.len());
+        legs.extend(
+            path::straightened(world, feet, &path[from..to], height)
+                .into_iter()
+                .map(|index| (path[from + index], passage(from + index))),
+        );
+        let Some(whole) = whole else { break };
+        legs.push((path[whole], passage(whole)));
+        feet = path[whole];
+        from = whole + 1;
+    }
+    legs
 }
 
 /// A search started off the caller's thread, and the slot it reports into.
@@ -329,12 +356,18 @@ pub struct Route {
     /// Where the route's searches come from.
     navigator: Box<dyn Navigator>,
     waypoints: VecDeque<Vec3>,
-    /// For each waypoint, the closed door the leg to it passes through.
-    crossings: VecDeque<Option<u8>>,
+    /// For each waypoint, what the leg to it passes through.
+    crossings: VecDeque<Option<Passage>>,
     /// Waypoints reached since the last search finished.
     reached: usize,
     /// Closed doors the route may pass by opening them.
     doors: Vec<u8>,
+    /// Teleporter pads the route may take.
+    pads: Arc<[PadLink]>,
+    /// Rides on lifts the route may take.
+    lifts: Arc<Lifts>,
+    /// The one of them the walker waits for, because it stands in the way.
+    in_way: Option<LiftEnd>,
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// A refused door remains a wall during the route's one recovery.
@@ -348,6 +381,9 @@ pub struct Route {
     detoured: Option<bool>,
     reach: f32,
     goal_height: Option<f32>,
+    /// How near the goal the route is done; None when it leads on to the goal
+    /// itself, for its caller to stop.
+    done_within: Option<f32>,
     height: f32,
     partial: bool,
     /// Steering time so far, counted only while heading somewhere.
@@ -359,8 +395,9 @@ pub struct Route {
     /// Whether the one fresh search a route may make has been spent, and
     /// whether a refused door came after that.
     replan: Replan,
-    /// Whether the route may step off ledges; see [`SearchRequest::drops`].
-    drops: bool,
+    /// How far down the route may step off a ledge; see
+    /// [`SearchRequest::drops`].
+    drops: f32,
     /// The last finished search's expansions, and whether positions remained.
     searched: Option<(usize, bool)>,
     /// What planned the last finished search.
@@ -386,7 +423,9 @@ impl Route {
                     reach,
                     height,
                     doors: Vec::new(),
-                    drops: false,
+                    pads: Arc::default(),
+                    lifts: Arc::default(),
+                    drops: 0.0,
                     scope: Scope::Whole,
                     goal_height: None,
                 },
@@ -394,10 +433,13 @@ impl Route {
             )),
             leaf_exit: None,
             navigator: Box::new(GridNavigator),
-            drops: false,
+            drops: 0.0,
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
+            pads: Arc::default(),
+            lifts: Arc::default(),
+            in_way: None,
             door_geometry: [0; 4],
             refused_door: None,
             background: None,
@@ -406,6 +448,7 @@ impl Route {
             reach,
             height,
             goal_height: None,
+            done_within: Some(reach),
             partial: false,
             steering: Duration::ZERO,
             last_call: None,
@@ -419,9 +462,10 @@ impl Route {
         }
     }
 
-    /// Lets the route step off ledges, for sessions that simulate falls.
+    /// Lets the route step off ledges as deep as `drops`, for sessions that
+    /// simulate falls.
     #[must_use]
-    pub fn with_drops(mut self, drops: bool) -> Self {
+    pub fn with_drops(mut self, drops: f32) -> Self {
         self.drops = drops;
         self.restart(|request| request.drops = drops);
         self
@@ -436,6 +480,25 @@ impl Route {
         self
     }
 
+    /// Lets the route take these teleporter pads. The route leads the walker
+    /// onto a pad and holds there; the one it moves starts a new route from
+    /// where they really arrive.
+    #[must_use]
+    pub fn with_pads(mut self, pads: Arc<[PadLink]>) -> Self {
+        self.restart(|request| request.pads = Arc::clone(&pads));
+        self.pads = pads;
+        self
+    }
+
+    /// Lets the route ride these lifts, for a follower that calls one as
+    /// [`RouteStep::Lift`] asks.
+    #[must_use]
+    pub fn with_lifts(mut self, lifts: Arc<Lifts>) -> Self {
+        self.restart(|request| request.lifts = Arc::clone(&lifts));
+        self.lifts = lifts;
+        self
+    }
+
     /// A coordinate or authored exit must reach its floor, rather than using
     /// the legacy tolerance for a spawn's approximate reported height.
     #[must_use]
@@ -443,6 +506,15 @@ impl Route {
         let height = Some(self.reach.clamp(0.0, MAX_GROUNDED_STEP));
         self.restart(|request| request.goal_height = height);
         self.goal_height = height;
+        self
+    }
+
+    /// Leads the walker on to the goal itself, whatever the route's reach, for
+    /// a caller that stops them where they need not go farther. The route then
+    /// ends only short of its goal: at the end of a partial one, or stalled.
+    #[must_use]
+    pub const fn with_walk_to_goal(mut self) -> Self {
+        self.done_within = None;
         self
     }
 
@@ -471,6 +543,17 @@ impl Route {
         }) = &mut self.search
         {
             change(request);
+        }
+    }
+
+    /// Says which lifts leave where they stand by themselves now, each with
+    /// the end it goes to. The route is planned as if they had gone, and the
+    /// walker waits for one that stands in the way.
+    pub fn lifts_leaving(&mut self, leaving: Vec<LiftEnd>) {
+        if self.lifts.leaving() != leaving {
+            Arc::make_mut(&mut self.lifts).set_leaving(leaving);
+            let lifts = Arc::clone(&self.lifts);
+            self.restart(|request| request.lifts = lifts);
         }
     }
 
@@ -546,7 +629,12 @@ impl Route {
         mut from: Vec3,
         goal: Vec3,
     ) -> bool {
-        for to in self.waypoints.iter().copied().chain([goal]) {
+        let legs = self.waypoints.iter().copied().zip(self.crossings.iter());
+        for (to, passage) in legs.chain([(goal, &None)]) {
+            if passage.is_some_and(Passage::whole) {
+                from = to;
+                continue;
+            }
             let low = from.min(to);
             let high = from.max(to) + Vec3::Y * self.height;
             if world.door_between(doors, low, high, DOOR_MARGIN).is_some() {
@@ -563,6 +651,17 @@ impl Route {
     pub fn refused(&mut self, door: u8, feet: Vec3, goal: Vec3) {
         self.refused_door = Some(door);
         self.doors.retain(|open| *open != door);
+        if self.spend_replan() {
+            self.replan(feet, goal);
+        } else {
+            self.replan = Replan::Stalled;
+        }
+    }
+
+    /// A lift the follower could not bring: the route takes it no more, and
+    /// searches again as for a [refused](Self::refused) door.
+    pub fn refused_lift(&mut self, id: u8, feet: Vec3, goal: Vec3) {
+        Arc::make_mut(&mut self.lifts).refuse(id);
         if self.spend_replan() {
             self.replan(feet, goal);
         } else {
@@ -610,7 +709,11 @@ impl Route {
             .waypoints
             .iter()
             .position(|waypoint| flat(*waypoint - feet) >= DETOUR_REJOIN)
-            .unwrap_or(last);
+            .unwrap_or(last)
+            .min(
+                self.next_whole()
+                    .map_or(last, |next| next.saturating_sub(1)),
+            );
         let request = SearchRequest {
             start: feet,
             goal: self.waypoints[rejoin],
@@ -622,6 +725,8 @@ impl Route {
                 .copied()
                 .filter(|id| *id != opened)
                 .collect(),
+            pads: Arc::default(),
+            lifts: Arc::default(),
             drops: self.drops,
             scope: Scope::Local,
             goal_height: None,
@@ -638,6 +743,8 @@ impl Route {
             reach: self.reach,
             height: self.height,
             doors: self.doors.clone(),
+            pads: Arc::clone(&self.pads),
+            lifts: Arc::clone(&self.lifts),
             drops: self.drops,
             scope: Scope::Whole,
             goal_height: self.goal_height,
@@ -715,6 +822,12 @@ impl Route {
         self.waypoints.len()
     }
 
+    /// The waypoints still ahead, the next one first: empty while the first
+    /// search runs.
+    pub fn points_ahead(&self) -> impl DoubleEndedIterator<Item = Vec3> + '_ {
+        self.waypoints.iter().copied()
+    }
+
     /// Waypoints reached since the last search finished, so the one a
     /// follower heads for is this index in that search's waypoints.
     #[must_use]
@@ -783,6 +896,17 @@ impl Route {
         let RouteStep::Toward(toward) = step else {
             return step;
         };
+        if !falling && self.in_way.is_none() {
+            self.in_way = self.lift_underfoot(world, feet, toward);
+        }
+        if self.in_way.is_some() {
+            self.in_way = self.lift_in_way(world, feet, toward);
+            if let Some(end) = self.in_way {
+                return RouteStep::Lift(end);
+            }
+            // The wait was no lack of progress.
+            self.best = None;
+        }
         self.steering += tick;
         let left = self.left(feet, goal);
         match self.best {
@@ -791,6 +915,9 @@ impl Route {
                     step
                 } else if !falling && let Some(door) = self.stalled_passage(world, feet, toward) {
                     RouteStep::OpenDoor(door)
+                } else if !falling && let Some(end) = self.lift_in_way(world, feet, toward) {
+                    self.in_way = Some(end);
+                    RouteStep::Lift(end)
                 } else if self.spend_replan() {
                     self.replan(feet, goal);
                     RouteStep::Searching
@@ -805,12 +932,26 @@ impl Route {
         }
     }
 
+    /// Which waypoint ahead is the next one a pad or a lift leads to, if the
+    /// route takes one.
+    fn next_whole(&self) -> Option<usize> {
+        self.crossings
+            .iter()
+            .position(|passage| passage.is_some_and(Passage::whole))
+    }
+
     /// Flat distance still to cover along the waypoints, then on to the goal
-    /// unless the route ends short of it.
+    /// unless the route ends short of it. A pad's own step is no distance,
+    /// nor is a ride; and the place on a lift to step off from is passed by
+    /// wherever the way off holds sooner.
     fn left(&self, feet: Vec3, goal: Vec3) -> f32 {
         let (mut total, mut at) = (0.0, feet);
-        for waypoint in &self.waypoints {
-            total += flat(*waypoint - at);
+        let skipped = usize::from(self.stepping_off().is_some());
+        let ahead = self.waypoints.iter().zip(&self.crossings).skip(skipped);
+        for (waypoint, passage) in ahead {
+            if !passage.is_some_and(Passage::carries) {
+                total += flat(*waypoint - at);
+            }
             at = *waypoint;
         }
         if self.partial {
@@ -820,6 +961,14 @@ impl Route {
         }
     }
 
+    /// Whether a walker at `feet` is where the route was to bring them.
+    fn done(&self, feet: Vec3, goal: Vec3) -> bool {
+        let height = (feet.y - goal.y).abs();
+        self.done_within
+            .is_some_and(|reach| super::path::within_reach(feet, goal, reach))
+            && self.goal_height.is_none_or(|most| height <= most)
+    }
+
     fn steer(
         &mut self,
         world: &CollisionWorld,
@@ -827,17 +976,17 @@ impl Route {
         goal: Vec3,
         budget: usize,
     ) -> RouteStep {
-        if super::path::within_reach(feet, goal, self.reach)
-            && self
-                .goal_height
-                .is_none_or(|height| (feet.y - goal.y).abs() <= height)
-        {
+        if self.done(feet, goal) {
             return RouteStep::Arrived;
         }
         if let Some(search) = self.search.take() {
             let planners = (&*self.navigator, self.background.as_deref());
+            // All but one that holds the walker, which the search takes them
+            // off first.
+            let under = world.ground_door(feet, ABOARD, ABOARD);
+            let gone = self.lifts.gone(world, under);
             let (finished, replaces) = match search.poll(
-                world,
+                gone.as_ref().unwrap_or(world),
                 &mut self.door_geometry,
                 (feet, self.height),
                 budget,
@@ -869,9 +1018,9 @@ impl Route {
                     if let Some(legs) = legs {
                         self.waypoints.drain(..spliced.min(self.waypoints.len()));
                         self.crossings.drain(..spliced.min(self.crossings.len()));
-                        for (waypoint, door) in legs.into_iter().rev() {
+                        for (waypoint, passage) in legs.into_iter().rev() {
                             self.waypoints.push_front(waypoint);
-                            self.crossings.push_front(door);
+                            self.crossings.push_front(passage);
                         }
                         self.reached = 0;
                     }
@@ -881,14 +1030,35 @@ impl Route {
         if self.unreachable {
             return RouteStep::Unreachable;
         }
-        self.advance_waypoints(feet, falling);
+        self.advance_waypoints(world, feet, falling);
+        if let Some(beside) = self.way_off(world, feet, falling) {
+            return RouteStep::Toward(beside);
+        }
         let toward = match (self.waypoints.front(), self.crossings.front()) {
             // A door still shut across the next leg is opened before going on.
-            (Some(next), Some(Some(door)))
+            (Some(next), Some(Some(Passage::Door(door))))
                 if path::walk(world, feet, Vec2::new(next.x, next.z), self.height)
                     .is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
             {
                 return RouteStep::OpenDoor(*door);
+            }
+            // The rest of a ride, until its floor is level with the end.
+            (Some(next), Some(Some(Passage::Ride(end))))
+                if (next.y - feet.y).abs() > MAX_GROUNDED_STEP =>
+            {
+                return RouteStep::Lift(*end);
+            }
+            // A step onto a lift that doesn't stand there yet, whose floor can
+            // lie near enough the ground's that a walk passes without it, or
+            // off one that isn't level with where it is left.
+            (Some(next), Some(Some(passage @ (Passage::Board(end) | Passage::Alight(end)))))
+                if !falling
+                    && (matches!(passage, Passage::Board(_))
+                        && world.ground_door(*next, ABOARD, ABOARD) != Some(end.id)
+                        || path::walk(world, feet, Vec2::new(next.x, next.z), self.height)
+                            .is_none_or(|at| (at.y - next.y).abs() > MAX_GROUNDED_STEP)) =>
+            {
+                return RouteStep::Lift(*end);
             }
             (Some(next), _) => *next,
             // A target may move after the route ends, or the final sample
@@ -915,7 +1085,20 @@ impl Route {
         }
     }
 
-    fn advance_waypoints(&mut self, feet: Vec3, falling: bool) {
+    /// The place beside the lift, once the way there holds from where the
+    /// walker stands: a stride can carry them past any one place on it.
+    fn way_off(&self, world: &CollisionWorld, feet: Vec3, falling: bool) -> Option<Vec3> {
+        let beside = self.stepping_off()?;
+        let holds = if falling {
+            world.ground_door(feet, ABOARD, MAX_GROUNDED_STEP).is_none()
+        } else {
+            path::walk(world, feet, beside.xz(), self.height)
+                .is_some_and(|at| (at.y - beside.y).abs() <= MAX_GROUNDED_STEP)
+        };
+        holds.then_some(beside)
+    }
+
+    fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
         // The last sample's path: from where the walker stood before its
         // last move to where it stands now.
         self.path = match self.path {
@@ -924,7 +1107,22 @@ impl Route {
             None => Some((feet, feet)),
         };
         let (from, _) = self.path.unwrap_or((feet, feet));
-        while let Some(&waypoint) = self.waypoints.front() {
+        while let Some(&front) = self.waypoints.front() {
+            let waypoint = self.stepping_off().unwrap_or(front);
+            // The next step is the pad's: hold on it until it moves the
+            // walker. A pad that never does stalls the route like a wall.
+            if self.crossings.get(1) == Some(&Some(Passage::Pad)) {
+                break;
+            }
+            let passage = self.crossings.front().copied().flatten();
+            // A lift that sets off before they reach the place meant carries
+            // them from where they stand on it.
+            let aboard = matches!(
+                (passage, self.crossings.get(1)),
+                (Some(Passage::Board(end)), Some(Some(Passage::Ride(_))))
+                    if (waypoint.y - feet.y).abs() > MAX_GROUNDED_STEP
+                        && world.ground_door(feet, ABOARD, ABOARD) == Some(end.id)
+            );
             let near = |reach: f32| {
                 flat(waypoint - feet) <= reach && (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             };
@@ -942,10 +1140,19 @@ impl Route {
             // sample is longer than the half-sample reach is wide, so it
             // could step over that circle and turn back; one heading straight
             // at the waypoint always lands within a sample's reach of it.
-            let passed = if falling {
-                flat(waypoint - feet) <= WAYPOINT_REACH && waypoint.y - feet.y <= MAX_GROUNDED_STEP
+            let passed = if aboard {
+                true
+            } else if matches!(passage, Some(Passage::Ride(_))) {
+                // They have arrived wherever on it they stand.
+                (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             } else {
-                near(FINAL_REACH) || crossed()
+                let at = if falling {
+                    flat(waypoint - feet) <= WAYPOINT_REACH
+                        && waypoint.y - feet.y <= MAX_GROUNDED_STEP
+                } else {
+                    near(FINAL_REACH) || crossed()
+                };
+                at && self.boarded(world, feet)
             };
             if !passed {
                 break;
@@ -953,6 +1160,30 @@ impl Route {
             self.waypoints.pop_front();
             self.crossings.pop_front();
             self.reached += 1;
+        }
+    }
+
+    /// Whether the feet stand on the lift, where the next waypoint is the
+    /// place on it to ride from. Past the deck's edge or short of it they
+    /// don't: a stride that ends there has to be taken back.
+    fn boarded(&self, world: &CollisionWorld, feet: Vec3) -> bool {
+        match (self.crossings.front(), self.crossings.get(1)) {
+            (Some(Some(Passage::Board(end))), Some(Some(Passage::Ride(_)))) => {
+                world.ground_door(feet, ABOARD, ABOARD) == Some(end.id)
+            }
+            _ => true,
+        }
+    }
+
+    /// The place beside the lift the next two waypoints step off to, if that
+    /// is what they do: the one on the lift is only a place that way holds
+    /// from.
+    fn stepping_off(&self) -> Option<Vec3> {
+        match (self.crossings.front(), self.crossings.get(1)) {
+            (Some(Some(Passage::Alight(_))), Some(Some(Passage::Alight(_)))) => {
+                self.waypoints.get(1).copied()
+            }
+            _ => None,
         }
     }
 
@@ -1011,6 +1242,40 @@ impl Route {
         world.door_between(&self.doors, feet, ahead, DOOR_MARGIN)
     }
 
+    /// The lift that alone bars the next few units of the way, if it leaves by
+    /// itself.
+    fn lift_in_way(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<LiftEnd> {
+        let (leaving, ahead) = (self.lifts.leaving(), ahead(feet, toward));
+        let clear =
+            |world: &CollisionWorld| path::walk(world, feet, ahead.xz(), self.height).is_some();
+        if leaving.is_empty() {
+            return None;
+        }
+        self.lift_underfoot(world, feet, toward).or_else(|| {
+            (!clear(world))
+                .then(|| leaving.iter().copied())?
+                .find(|end| clear(&world.without_doors(&[end.id])))
+        })
+    }
+
+    /// The lift whose floor the next few units would take the walker onto
+    /// where the way itself goes on down or up from there, if it leaves by
+    /// itself. The way was found as if it had, and doesn't go over it.
+    fn lift_underfoot(&self, world: &CollisionWorld, feet: Vec3, toward: Vec3) -> Option<LiftEnd> {
+        let leaving = self.lifts.leaving();
+        let passage = self.crossings.front().copied().flatten();
+        if leaving.is_empty() || passage.is_some_and(Passage::whole) {
+            return None;
+        }
+        let ahead = ahead(feet, toward).xz();
+        let under = |at: Vec3| world.ground_door(at, ABOARD, ABOARD);
+        let onto = path::walk(world, feet, ahead, self.height)?;
+        let end = *leaving.iter().find(|end| under(onto) == Some(end.id))?;
+        let level = path::walk(&world.without_doors(&[end.id]), feet, ahead, self.height)
+            .is_some_and(|way| (way.y - onto.y).abs() <= MAX_GROUNDED_STEP);
+        (!level && under(feet) != Some(end.id)).then_some(end)
+    }
+
     // Forward may be held for a closed panel beyond a short approach leg.
     // Only on a grounded stall, check the unused part of the stride along the
     // continuation before spending a replan on the same approach waypoint.
@@ -1041,6 +1306,11 @@ impl Route {
         let opened = world.without_doors(&[door]);
         path::walk(&opened, reached, to, self.height).map(|_| door)
     }
+}
+
+/// The next few units of the way from `feet`.
+fn ahead(feet: Vec3, toward: Vec3) -> Vec3 {
+    feet + (toward - feet).with_y(0.0).clamp_length_max(STRIDE_PROBE)
 }
 
 /// Distance ignoring height.

@@ -1,0 +1,2 @@
+fixes:
+  - "A late refusal from a merchant no longer cancels the next trade’s pending reply. You still see what you sold."

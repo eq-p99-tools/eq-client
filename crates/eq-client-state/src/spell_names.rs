@@ -22,10 +22,6 @@ impl eq_client_core::world::SpellCatalog for SpellNames {
         })
     }
 
-    fn p99_gem_start(&self) -> bool {
-        self.0.p99_gem_start()
-    }
-
     fn cast_duration(&self, spell: u32) -> Option<std::time::Duration> {
         self.spell(spell)?
             .cast_ms
@@ -401,34 +397,5 @@ impl SpellNames {
                 .range
                 .map_or_else(|| "--".into(), |value| format!("{value:.0}"))
         )
-    }
-}
-
-/// Supplies complete spell modifiers to the engine-independent estimator.
-impl eq_client_core::resources::ResourceSpells for SpellNames {
-    fn preserves_capacities(&self, spell: u32) -> bool {
-        self.mechanics(spell)
-            .is_some_and(eq_client_assets::spells::Mechanics::preserves_mana_and_endurance_capacity)
-    }
-    fn resource_bonuses(
-        &self,
-        spell: u32,
-        level: u16,
-    ) -> Option<eq_client_core::resources::ResourceBonuses> {
-        let projection = self.mechanics(spell)?.resource_projection(level);
-        if !projection.unresolved.is_empty() {
-            return None;
-        }
-        let b = projection.modifiers;
-        Some(eq_client_core::resources::ResourceBonuses {
-            strength: b.strength,
-            stamina: b.stamina,
-            dexterity: b.dexterity,
-            agility: b.agility,
-            intelligence: b.intelligence,
-            wisdom: b.wisdom,
-            mana: b.mana,
-            endurance: b.endurance,
-        })
     }
 }

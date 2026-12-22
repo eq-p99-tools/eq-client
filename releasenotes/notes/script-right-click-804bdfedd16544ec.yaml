@@ -1,0 +1,2 @@
+fixes:
+  - "Scripted right-clicks work like yours, and slider clicks land at the chosen position on the track. Scripts leave your mouse, keyboard and window focus alone."

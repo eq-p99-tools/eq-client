@@ -1,0 +1,5 @@
+other:
+  - |-
+    **Breaking change for client integrations** — `ClientWorld::rules()` now supplies the rules for the server you entered on Project 1999, EQEmu, TAKP and Quarm. Gameplay is unchanged.
+    - This replaces `Session::classic_npc_consider`, `chat_link_expansion`, `inventory_move_rules`, `ClientWorld::consider_npcs_by_level`, `plan_inventory_as` and `SpellCatalog::p99_gem_start`.
+    - Use `Casting::early_gem_press` in place of `Casting::p99_gem_start`.

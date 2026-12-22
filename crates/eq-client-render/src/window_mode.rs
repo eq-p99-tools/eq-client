@@ -91,7 +91,7 @@ type DesktopInput<'w, 's> = ParamSet<
     'w,
     's,
     (
-        Keys<'static, 'static>,
+        Keys<'static>,
         Query<'static, 'static, (Entity, &'static mut Window), With<PrimaryWindow>>,
         ResMut<'static, ButtonInput<KeyCode>>,
     ),
@@ -143,6 +143,8 @@ impl Plugin for WindowModePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls_base::Button;
+    use crate::controls_base::Interaction;
     use crate::keys::{Holder, Typing};
     use bevy::{
         input::{ButtonState, keyboard::Key},
@@ -327,15 +329,8 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_respects_focus_and_binding_capture_and_works_while_composing() {
+    fn fullscreen_respects_binding_capture_and_works_while_composing() {
         let (mut app, window) = app();
-        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
-        press(&mut app, false);
-        assert_eq!(
-            app.world().get::<Window>(window).unwrap().mode,
-            WindowMode::Windowed
-        );
-        app.world_mut().get_mut::<Window>(window).unwrap().focused = true;
         app.world_mut()
             .resource_mut::<Typing>()
             .set(Holder::Rebinding, true);

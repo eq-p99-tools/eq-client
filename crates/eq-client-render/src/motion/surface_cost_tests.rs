@@ -14,6 +14,7 @@ fn cost_stroke(pitch: f32, ms: u64, height: f32, heading: f32) -> SurfaceStroke 
         },
         seconds: Duration::from_millis(ms).as_secs_f32(),
         height,
+        look: None,
     }
 }
 fn old_wet(world: &CollisionWorld, feet: Vec3, stroke: SurfaceStroke) -> Vec3 {
@@ -81,7 +82,7 @@ fn installed_surface_owner_query_cost() {
         Path::new(&directory),
         &zone_name,
         "HUM",
-        &eq_client_assets::characters::DonorArchives::default(),
+        &eq_client_assets::characters::CharacterArchives::default(),
     )
     .unwrap();
     let height = character.height();

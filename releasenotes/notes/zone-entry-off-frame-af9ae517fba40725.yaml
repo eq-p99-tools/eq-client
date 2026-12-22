@@ -1,0 +1,2 @@
+fixes:
+  - "The game window stays responsive while you zone. Terrain, textures, objects and nearby character models now load in the background."

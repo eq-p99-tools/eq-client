@@ -1,0 +1,2 @@
+fixes:
+  - "Everfrost, Halas and the Great Divide now get sunlight and moonlight even when the server sends no sky. Lighting follows the zone’s time settings."

@@ -44,7 +44,6 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<buffs::BuffPress>()
         .init_resource::<crate::spell_info::Gesture>()
         .init_resource::<hud::action_bar::ActionRequests>()
-        .init_resource::<combat::CombatState>()
         .init_resource::<combat_text::CombatText>()
         .init_resource::<weather::Field>()
         .init_resource::<weather::Cover>()
@@ -58,6 +57,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<hud::hotbar::Files>()
         .init_resource::<hud::hotbar::scripts::Runs>()
         .init_resource::<crate::script::RunControl>()
+        .init_resource::<crate::script::RunStatus>()
         .init_resource::<abilities::Choices>()
         .init_resource::<abilities::choices::Files>()
         .init_resource::<abilities::picker::Picker>()
@@ -119,7 +119,7 @@ pub(super) fn init_presentation(app: &mut App) {
 
 /// The state of every feature that registers itself as a plugin. The tests
 /// of the windows start from this state without the features' systems.
-const FEATURE_STATE: [fn(&mut App); 11] = [
+const FEATURE_STATE: [fn(&mut App); 12] = [
     contacts::state,
     crate::corpses::state,
     guild::state,
@@ -129,6 +129,7 @@ const FEATURE_STATE: [fn(&mut App); 11] = [
     reading::state,
     crate::report_windows::state,
     surname::state,
+    crate::task_journal::state,
     crate::task_offer::state,
     training::state,
 ];
@@ -173,10 +174,13 @@ pub(super) fn features(app: &mut App) {
         reading::ReadingPlugin,
         crate::report_windows::ReportWindowsPlugin,
         skills::SkillsPlugin,
-        crate::task_offer::TaskOfferPlugin,
         tracking::TrackingPlugin,
         tradeskills::TradeskillsPlugin,
         training::TrainingPlugin,
+    ));
+    app.add_plugins((
+        crate::task_journal::TaskJournalPlugin,
+        crate::task_offer::TaskOfferPlugin,
     ));
     crate::alarm::install(app);
     crate::bazaar::install(app);
@@ -184,6 +188,7 @@ pub(super) fn features(app: &mut App) {
     crate::help::install(app);
     crate::tips::install(app);
     crate::player_notes::install(app);
+    crate::zone_ways::install(app);
     crate::file_window::install(app);
     crate::face_pick::install(app);
     crate::music_player::install(app);
@@ -354,7 +359,11 @@ pub(super) fn schedule(app: &mut App) {
                 .chain(),
             // Consume the drop answer in the click's frame, including the
             // last input of an unfocused script.
-            (confirm::buttons, inventory::ground_drop::input)
+            (
+                confirm::settle,
+                confirm::buttons,
+                inventory::ground_drop::input,
+            )
                 .chain()
                 .in_set(Slot::Buttons),
             (
@@ -370,7 +379,10 @@ pub(super) fn schedule(app: &mut App) {
                 skinned::slash,
             ),
             hud::actions,
-            hud::melody::melody.after(hud::actions),
+            // A song broken off for an item is sung again as a melody's step.
+            (inventory::song_break, hud::melody::melody)
+                .chain()
+                .after(hud::actions),
             (
                 hud::hotbar::update,
                 hud::hotbar::scripts::input,
@@ -429,17 +441,20 @@ pub(super) fn schedule(app: &mut App) {
             (
                 inventory::update,
                 inventory::feedback,
-                inventory::scroll,
+                inventory::hover,
                 (skinned::cursor_look, inventory::cursor::update).chain(),
                 (chat::follow_options, chat::look).chain(),
                 items::update,
-                items::scroll,
+                items::hover,
                 target::update,
                 combat::target_color,
                 trade::present,
-                trade::scroll,
-                (login::login_screen, login::worlds_screen, login::scroll).chain(),
-                skinned::scroll_lists,
+                (
+                    login::login_screen,
+                    login::worlds_screen,
+                    login::follow_highlight,
+                )
+                    .chain(),
                 motion::interpolate,
                 (crate::camera::fly_camera, crate::camera::look_keys).chain(),
                 (select_preview::orbit_input, orbit_camera).chain(),
@@ -475,6 +490,7 @@ pub(super) fn schedule(app: &mut App) {
                     )
                         .chain(),
                     (options::tell_session, options::corpse_auto_consent).chain(),
+                    outfit::tell_model,
                 ),
                 (outbox::show, inventory::say_refusals),
                 (hud::action_bar::cast_window, hud::action_bar::update),
@@ -558,48 +574,70 @@ pub(super) fn schedule(app: &mut App) {
             .chain()
             .in_set(Stage::Present),
     );
-    app.add_systems(Last, finish_profiles.after(bevy::window::ExitSystems));
+    app.add_systems(
+        Last,
+        (
+            report_unread,
+            finish_profiles.after(bevy::window::ExitSystems),
+        ),
+    );
+}
+
+/// Tells the player which settings files could not be read.
+fn report_unread(world: &mut World) {
+    let mut notices = Vec::new();
+    each_store(world, &mut |store| notices.extend(store.take_notice()));
+    if let Some(mut chat) = world.get_resource_mut::<chat::ChatState>() {
+        for notice in notices {
+            chat.history
+                .push(chat::system_line(chat::Said::own(notice)));
+        }
+    }
 }
 
 /// Make one final attempt after ordinary saves and the window exit decision.
-/// Visit this app's installed owners only. Each queue includes inactive profiles
-/// and keeps its own destination policy and retry state if publication fails.
+/// Each queue includes inactive profiles and keeps its own destination policy
+/// and retry state if publication fails.
 fn finish_profiles(world: &mut World, mut attempted: Local<bool>) {
-    fn finish<T>(world: &mut World)
-    where
-        T: Resource<Mutability = bevy::ecs::component::Mutable> + AsMut<profile_files::Store>,
-    {
-        if let Some(owner) = world.get_resource_mut::<T>() {
-            owner.into_inner().as_mut().attempt_pending_on_exit();
-        }
-    }
-
     if *attempted || world.resource::<Messages<bevy::app::AppExit>>().is_empty() {
         return;
     }
     *attempted = true;
-    finish::<abilities::choices::Files>(world);
-    finish::<contacts::Files>(world);
-    finish::<crate::dialogs::note::Notes>(world);
-    finish::<guild::notes::State>(world);
-    finish::<hud::hotbar::Files>(world);
-    finish::<keys::bindings::Bindings>(world);
-    finish::<map::Landmarks>(world);
-    finish::<map::Presentation>(world);
-    finish::<map::WatchState>(world);
-    finish::<options::OptionsState>(world);
-    finish::<crate::player_notes::Notes>(world);
-    finish::<skin::Loaded>(world);
-    finish::<crate::socials::State>(world);
-    finish::<spellbook::sets::Sets>(world);
-    finish::<crate::story::Stories>(world);
-    finish::<crate::viewport::State>(world);
-    finish::<windows::ShownFiles>(world);
-    finish::<windows::LayoutFiles>(world);
-    if let Some(mut history) = world.get_resource_mut::<select_preview::History>() {
-        for store in history.stores() {
-            store.attempt_pending_on_exit();
+    each_store(world, &mut |store| store.attempt_pending_on_exit());
+}
+
+/// Visits every settings file owner this app installed.
+fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store)) {
+    fn owner<T>(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store))
+    where
+        T: Resource<Mutability = bevy::ecs::component::Mutable> + AsMut<profile_files::Store>,
+    {
+        if let Some(mut owner) = world.get_resource_mut::<T>() {
+            visit(owner.bypass_change_detection().as_mut());
         }
+    }
+
+    owner::<abilities::choices::Files>(world, visit);
+    owner::<contacts::Files>(world, visit);
+    owner::<crate::dialogs::note::Notes>(world, visit);
+    owner::<guild::notes::State>(world, visit);
+    owner::<hud::hotbar::Files>(world, visit);
+    owner::<keys::bindings::Bindings>(world, visit);
+    owner::<map::Landmarks>(world, visit);
+    owner::<map::Presentation>(world, visit);
+    owner::<map::WatchState>(world, visit);
+    owner::<options::OptionsState>(world, visit);
+    owner::<crate::player_notes::Notes>(world, visit);
+    owner::<skin::Loaded>(world, visit);
+    owner::<crate::socials::State>(world, visit);
+    owner::<spellbook::sets::Sets>(world, visit);
+    owner::<crate::story::Stories>(world, visit);
+    owner::<crate::viewport::State>(world, visit);
+    owner::<windows::ShownFiles>(world, visit);
+    owner::<windows::LayoutFiles>(world, visit);
+    owner::<crate::zone_ways::ZoneWays>(world, visit);
+    if let Some(mut history) = world.get_resource_mut::<select_preview::History>() {
+        history.bypass_change_detection().stores().for_each(visit);
     }
 }
 
@@ -671,6 +709,7 @@ pub(super) fn liquid_and_movement()
 /// Registers the startup work of the overlays and the windows' shared systems.
 pub(super) fn install_overlays(app: &mut App) {
     crate::socials::editor::install(app);
+    app.add_observer(keys::boxes_keep_escape);
     app.init_resource::<chat::TabDrag>().add_systems(
         Update,
         (crate::socials::page::present, chat::paint_drag).in_set(Stage::Present),
@@ -684,7 +723,7 @@ pub(super) fn install_overlays(app: &mut App) {
             .chain()
             .after(bevy::ui::UiSystems::Focus),
     );
-    app.add_systems(
+    app.init_resource::<crate::mouse::Handedness>().add_systems(
         PreUpdate,
         crate::mouse::handedness.before(bevy::input::InputSystems),
     );
@@ -711,6 +750,7 @@ pub(super) fn install_overlays(app: &mut App) {
     entities::outline::register(app);
     crate::rich_light::register(app);
     crate::water::register(app);
+    eq_client_world::blended_ground::register(app);
     app.add_systems(
         Update,
         (profile_files::follow, map::follow_landmarks)
@@ -730,6 +770,7 @@ pub(super) fn install_overlays(app: &mut App) {
             .after(profile_files::follow)
             .before(Stage::Scene),
     );
+    windows::pointer::register(app);
     app.add_systems(
         Update,
         crate::dialogs::note::focus
@@ -858,6 +899,11 @@ mod tests {
     }
 
     #[test]
+    fn profile_exit_saves_zone_ways() {
+        pending_profile::<crate::zone_ways::ZoneWays>();
+    }
+
+    #[test]
     fn profile_exit_saves_skin() {
         pending_profile::<skin::Loaded>();
     }
@@ -943,7 +989,7 @@ mod tests {
         let state = app.world_mut().resource_mut::<options::OptionsState>();
         let store: &mut profile_files::Store = state.into_inner().as_mut();
         assert_eq!(store.pending_retry("prefs"), Some(due));
-        assert_eq!(store.read("prefs").as_deref(), Some("latest"));
+        assert_eq!(store.text("prefs").as_deref(), Some("latest"));
         assert!(!directory.exists());
     }
 

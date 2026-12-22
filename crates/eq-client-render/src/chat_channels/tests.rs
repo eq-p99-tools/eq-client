@@ -14,7 +14,7 @@ fn admitted(capabilities: Vec<Capability>) -> OnlineState {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );
@@ -183,8 +183,8 @@ fn a_command_goes_only_where_the_session_offers_channels() {
         .push(Asked::Send(";1 hello".into()));
     app.update();
     assert!(received.try_recv().is_err());
-    // The program says nothing here; this line is the labelled,
-    // always-on departure (reviewer Q3).
+    // The program says nothing here; this line is
+    // labelled departure `chat-link-down-said`.
     assert_eq!(
         app.world().resource::<ChatState>().newest(),
         "You are not connected to the chat server."
@@ -273,7 +273,7 @@ fn a_login_taken_while_entering_the_world_joins_once_the_character_is_in() {
             zone: "qeytoqrg".into(),
             player: Box::new(testing::player(7)),
             far_clip: None,
-            spell_landing_flag: None,
+            server: eq_client_core::server_rules::Server::EqEmu,
             zone_id: 0,
         }],
     );

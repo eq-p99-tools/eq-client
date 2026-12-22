@@ -1,0 +1,2 @@
+other:
+  - "Use `EQ_UI_RECORD` to record which frame each press, release and server update happened in, without names, chat or typed text. See `docs/ui-replay.md` to replay a recording offline."

@@ -1,0 +1,2 @@
+fixes:
+  - "Water and lava now work in zones that use the newer file format. These zones also load when the zone file has a different name inside the archive."

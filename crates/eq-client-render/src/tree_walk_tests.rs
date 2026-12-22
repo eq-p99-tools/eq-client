@@ -195,13 +195,17 @@ fn a_zone_that_marks_no_liquid_still_moves_its_body_sphere() {
         primitives: Vec::new(),
         terrain_materials: Vec::new(),
         point_lights: Vec::new(),
-        day_ambient: None,
+        day_light: None,
+        sky_light: None,
         textures: Vec::new(),
         models: Vec::new(),
         objects: Vec::new(),
         objects_unplaced: 0,
         object_skins_skipped: 0,
         object_lights_skipped: 0,
+        pictureless: Vec::new(),
+        layout: eq_client_assets::ZoneLayout::default(),
+        surface_light: eq_client_assets::SurfaceLight::default(),
         collision: floor(0.0).to_vec(),
     };
     for swim_origin in [None, Some(3.0)] {

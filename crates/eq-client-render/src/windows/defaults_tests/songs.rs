@@ -89,6 +89,7 @@ fn app(directory: &std::path::Path, skin: &str, screen: UVec2) -> (App, [Entity;
             PostUpdate,
         ))
         .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::RemSize>()
         .init_resource::<bevy::text::TextPipeline>()
         .init_resource::<bevy::text::FontCx>()
         .init_resource::<bevy::text::ScaleCx>()
@@ -289,6 +290,7 @@ fn measured_songs_leave_an_active_drag_and_an_invisible_song_alone() {
         inverse_scale: 1.0,
         inverse: bevy::math::Affine2::IDENTITY,
         cursor_physical: Vec2::ZERO,
+        scripted: false,
         basis: Mat2::IDENTITY,
         size,
         edges: None,

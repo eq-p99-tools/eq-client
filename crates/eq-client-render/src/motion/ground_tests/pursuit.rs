@@ -20,7 +20,6 @@ fn pursuit_with_speed(known: bool, bridge: bool, speed: f32) -> Scene {
             PreUpdate,
             crate::keys::release_on_focus_loss.after(bevy::input::InputSystems),
         )
-        .init_resource::<crate::combat::CombatState>()
         .init_resource::<crate::hud::hotbar::Bindings>()
         .add_systems(Update, crate::combat::input.before(input));
     crate::keys::testing::bind(
@@ -29,12 +28,6 @@ fn pursuit_with_speed(known: bool, bridge: bool, speed: f32) -> Scene {
         crate::keys::Chord::key(KeyCode::F10),
     );
     if bridge {
-        scene
-            .app
-            .world_mut()
-            .resource_mut::<crate::ViewerSettings>()
-            .0
-            .script_input_mode = crate::script::InputMode::Background;
         crate::script::control::Bridge::install_idle_test_receiver(&mut scene.app);
     }
     {
@@ -86,7 +79,9 @@ fn pursuit_with_speed(known: bool, bridge: bool, speed: f32) -> Scene {
         scene
             .app
             .world()
-            .resource::<crate::combat::CombatState>()
+            .resource::<crate::online::OnlineState>()
+            .world()
+            .attack()
             .requested_in(Some(11))
     );
     scene
@@ -186,7 +181,7 @@ fn pursuit_6716_real_script_and_manual_look_yield_then_release() {
             } else {
                 scene.app.insert_resource(crate::camera::MouseLook {
                     held: true,
-                    left: false,
+                    ..default()
                 });
             }
             let (decisions, proposals, _) = observe(&mut scene, 60);

@@ -1,5 +1,6 @@
 //! Native Raid details: requests remain separate from received server state.
 use super::{RaidAction, RaidChoice};
+use crate::controls_base::Interaction;
 use crate::keys::Holder;
 use crate::{
     online::OnlineState,
@@ -145,6 +146,7 @@ pub(crate) fn field(parent: &mut ChildSpawnerCommands, field: EditAction, area: 
         },
         Interaction::default(),
         crate::windows::KeepsPress,
+        bevy::ui_widgets::TextInput,
         EditableText {
             max_characters: Some(limit(field)),
             allow_newlines: field == EditAction::Motd,
@@ -196,26 +198,18 @@ fn follow(
         identity.received = value.map(str::to_owned);
     }
 }
-type EditorInput<'w> = (
-    Res<'w, ButtonInput<MouseButton>>,
-    Res<'w, ButtonInput<KeyCode>>,
-    Option<Res<'w, crate::script::Script>>,
-);
-
-fn focus(
+pub(crate) fn focus(
     mut typing: ResMut<crate::keys::Typing>,
     mut focus: ResMut<InputFocus>,
     fields: Query<(Entity, &Field, &Identity, &Interaction)>,
     (online, choice, shown): (Res<OnlineState>, Res<RaidChoice>, Res<Shown>),
-    (mouse, keys, script): EditorInput,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
     frames: Query<(&WindowId, &crate::windows::Frame)>,
 ) {
     let world = online.world();
-    let allowed = crate::keys::window_owns_input(&windows, script.as_deref())
-        && frames
-            .iter()
-            .any(|(id, f)| *id == WindowId::Raid && !f.minimized())
+    let allowed = frames
+        .iter()
+        .any(|(id, f)| *id == WindowId::Raid && !f.minimized())
         && !typing.has(Holder::Rebinding)
         && !typing.has(Holder::Login)
         && !typing.has(Holder::CharacterCreate)
@@ -243,10 +237,6 @@ fn focus(
         } else if ours {
             focus.clear();
         }
-    }
-    if keys.just_pressed(KeyCode::Escape) && focus.get().is_some_and(|e| fields.contains(e)) {
-        focus.clear();
-        typing.take_escape();
     }
     typing.set(
         Holder::Raid,
@@ -441,6 +431,7 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls_base::Button;
     use crate::online::testing;
     use bevy::ecs::system::RunSystemOnce;
     use eq_client_core::{

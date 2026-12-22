@@ -1,0 +1,2 @@
+other:
+  - "The session gap file now explains why the client discarded an update, for example when a reply arrived after you left the zone. It still lists updates the client can’t display."

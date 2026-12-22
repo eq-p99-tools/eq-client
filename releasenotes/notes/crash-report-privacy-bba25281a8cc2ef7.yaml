@@ -1,0 +1,2 @@
+other:
+  - "**Filing a crash report?** Share `report.md` and keep `details-local.txt` private. The local file holds panic messages that may reveal names or paths, along with local and build directories. The command in `bead-command.txt` now quotes its arguments."

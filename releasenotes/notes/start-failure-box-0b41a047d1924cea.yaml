@@ -1,0 +1,2 @@
+fixes:
+  - "If you double-click the Windows client and it can’t start, a message box explains why, for example if it can’t find EverQuest. Terminal, redirected and scripted launches skip the message box."

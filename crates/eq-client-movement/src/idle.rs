@@ -22,8 +22,8 @@ pub(crate) struct Moving {
     pub raised: bool,
     /// The walk's physics for this sample.
     pub physics: VerticalPhysics,
-    /// A jump or fall is under way, or starts where no ground is under
-    /// the player.
+    /// A jump or fall is under way, or the body's own step brings it down
+    /// onto its floor.
     pub airborne: bool,
 }
 
@@ -39,7 +39,11 @@ pub(crate) fn idle(
     swum: &Swum,
 ) -> Option<Moving> {
     let Entered { flying, .. } = *before.entered;
-    let Ready { swimming, .. } = *before.settled;
+    let Ready {
+        swimming,
+        water_enabled,
+        ..
+    } = *before.settled;
     let Placed {
         placement_blocked,
         carry: Carry { feet, ride, .. },
@@ -74,9 +78,15 @@ pub(crate) fn idle(
             sinking: ride.sinking,
         },
         controls.vertical.airborne.as_ref(),
-        world,
-        feet,
-        physics.ground_tolerance,
+        |body| {
+            body.at_rest(
+                world,
+                feet,
+                physics,
+                before.placed.body.height,
+                water_enabled,
+            )
+        },
     );
     // So does a heading sent that still turns toward the facing.
     // A wet body drifts and sinks with no input (0x4bfe0f, gravity in
@@ -88,6 +98,11 @@ pub(crate) fn idle(
                 || world.support(feet).is_none())
     });
     if idles(controls, before, led, swum, airborne, drifting) {
+        if controls.stride.is_some() {
+            super::stride::rest(controls, before.settled.now);
+            controls.sample.held = Some(Held::NoSpeed);
+            return None;
+        }
         headroom(reads, writes, before)?;
         floor(reads, writes, before)?;
         lift(reads, writes, before)?;
@@ -236,13 +251,7 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
     let Placed {
         body,
         placement_blocked,
-        carry:
-            Carry {
-                linked,
-                origin,
-                feet,
-                ..
-            },
+        carry: Carry { origin, feet, .. },
         ..
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
@@ -274,13 +283,12 @@ fn headroom(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Op
                     client,
                     online.world(),
                     body,
-                    linked.is_none()
-                        && raised_walk(
-                            world,
-                            feet,
-                            body.height,
-                            Some(eq_client_core::PostureState::Standing),
-                        ),
+                    raised_walk(
+                        world,
+                        feet,
+                        body.height,
+                        Some(eq_client_core::PostureState::Standing),
+                    ),
                 ),
             }),
         ) {
@@ -345,7 +353,8 @@ fn floor(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Optio
                 }
                 .on(StepCommand::Move(
                     MovementRequest::new(MovementMode::Forward, position)
-                        .supported_by(Support::Spawn(sample)),
+                        .supported_by(Support::Spawn(sample))
+                        .unasked(),
                 )),
             )
         });
@@ -415,7 +424,8 @@ fn lift(reads: &InputReads, writes: &mut InputWrites, before: &Before) -> Option
             ClientCommand::Step(
                 stamp.on(StepCommand::Move(
                     MovementRequest::new(MovementMode::Forward, position)
-                        .supported_by(Support::Door(door)),
+                        .supported_by(Support::Door(door))
+                        .unasked(),
                 )),
             )
         });

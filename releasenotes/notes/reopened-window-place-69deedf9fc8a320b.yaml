@@ -1,0 +1,2 @@
+fixes:
+  - "Automatically placed windows keep their spacing when reopened. With the Velious skin at 800×600, **Actions** no longer reopens over the **EQ** button and **Effects** starts clear of chat."

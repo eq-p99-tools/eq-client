@@ -1,10 +1,14 @@
 //! A zone's entry, prepared off the frame thread: its assets, the player's
-//! model and body, and the collision, terrain and cover built from them.
+//! model and body, the scene drawn from them, and their collision, terrain
+//! and cover.
+use crate::character::PreparedCharacter;
 use crate::scene_collision::{
     BareTerrain, Collision, TerrainSurface, collision_triangles, collision_world,
 };
+use crate::staged::Staged;
+use crate::static_scene::StaticScene;
 use bevy::prelude::*;
-use eq_client_assets::{ZoneAsset, characters::CharacterAsset};
+use eq_client_assets::{ZoneAsset, characters::CharacterAsset, regions::ZoneRegions};
 use eq_client_core::render_position;
 use eq_client_movement::PlayerBody;
 
@@ -29,10 +33,45 @@ pub struct Entry {
     pub zone_scale: eq_client_assets::scale::ZoneScale,
 }
 
+/// What an entry builds besides its scene.
+#[derive(Clone, Copy, Default)]
+pub struct Preparing {
+    /// The triangles of the zone's navigation mesh.
+    pub navmesh: bool,
+    /// Water as the Titanium program swims in it.
+    pub titanium_swimming: bool,
+    /// The bare terrain, without the zone's objects and doors.
+    pub terrain_only: bool,
+}
+
 /// CPU-heavy scene data prepared before returning to the render thread.
 pub struct PreparedEntry {
-    /// The zone and the player standing in it.
-    pub entry: Entry,
+    /// The zone's short name.
+    pub zone_name: String,
+    /// Which of the zone's versions was read.
+    pub layout: eq_client_assets::ZoneLayout,
+    /// The zone's regions.
+    pub regions: ZoneRegions,
+    /// The corners of the box around the zone's terrain.
+    pub bounds: Option<([f32; 3], [f32; 3])>,
+    /// The zone's drawn scene.
+    pub scene: StaticScene,
+    /// The player's model, or None for a placeholder.
+    pub character: Option<PreparedCharacter>,
+    /// The assets the scene and the player's model are drawn with.
+    pub staged: Staged,
+    /// Where the player stands, as [`Entry::placed`].
+    pub placed: Transform,
+    /// The body the player moves and collides by.
+    pub body: PlayerBody,
+    /// As [`Entry::native_head`].
+    pub native_head: Option<crate::breath::head::Basis>,
+    /// As [`Entry::native_body`].
+    pub native_body: Option<crate::body_model::Selected>,
+    /// How many times its authored size the player's model is drawn.
+    pub scale: f32,
+    /// As [`Entry::zone_scale`].
+    pub zone_scale: eq_client_assets::scale::ZoneScale,
     /// The zone's collision.
     pub collision: Collision,
     /// The terrain alone, where the solid mesh also holds object faces.
@@ -49,26 +88,24 @@ pub struct PreparedEntry {
 impl PreparedEntry {
     /// Uses the latest placement, including corrections received while loading.
     pub fn place(&mut self, position: eq_client_core::WorldPosition) {
-        self.entry.placed = placement(position);
+        self.placed = placement(position);
     }
 
     /// Remembered feet must still fit the installed zone after
     /// an installation update. Keep its actual height, including water/air;
     /// never snap it to a different floor of a multi-level zone.
     pub fn preview_place(&mut self, feet: eq_client_core::WorldPosition) -> bool {
-        let Some(placed) =
-            selection_placement(feet, self.entry.zone.bounds(), self.entry.body.feet_offset)
-        else {
+        let Some(placed) = selection_placement(feet, self.bounds, self.body.feet_offset) else {
             return false;
         };
-        self.entry.placed = placed;
+        self.placed = placed;
         true
     }
 
     /// The renderer yaw the placed character faces.
     #[must_use]
     pub fn facing(&self) -> f32 {
-        self.entry.placed.rotation.to_euler(EulerRot::YXZ).0
+        self.placed.rotation.to_euler(EulerRot::YXZ).0
     }
 
     /// Stands the character on the floor at a character select spot: the
@@ -78,9 +115,7 @@ impl PreparedEntry {
     /// centre of the zone's bounds, as the offline viewer starts.
     pub fn stand(&mut self, spot: Option<&eq_client_core::select_spots::Spot>) {
         let (min, max) = self
-            .entry
-            .zone
-            .bounds()
+            .bounds
             .map_or((Vec3::splat(-100.0), Vec3::splat(100.0)), |(min, max)| {
                 (Vec3::from_array(min), Vec3::from_array(max))
             });
@@ -94,11 +129,10 @@ impl PreparedEntry {
                 .unwrap_or(centre.y);
             (Vec3::new(centre.x, floor, centre.z), 0.0)
         });
-        self.entry.placed =
-            Transform::from_translation(feet + Vec3::Y * self.entry.body.feet_offset)
-                .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
-                    heading,
-                )));
+        self.placed = Transform::from_translation(feet + Vec3::Y * self.body.feet_offset)
+            .with_rotation(Quat::from_rotation_y(eq_client_core::render_heading(
+                heading,
+            )));
     }
 }
 
@@ -111,6 +145,16 @@ pub(crate) fn read_textures<T>(
     })
 }
 
+/// The layout a player's choices ask of the zones they enter.
+#[must_use]
+pub fn layout(choices: &eq_client_core::qol::Settings) -> eq_client_assets::ZoneLayout {
+    if choices.on(eq_client_core::qol::Fix::RevampedZones) {
+        eq_client_assets::ZoneLayout::Revamped
+    } else {
+        eq_client_assets::ZoneLayout::Classic
+    }
+}
+
 /// The installation and ordered texture packs used by one background read.
 #[derive(Clone, Copy)]
 pub struct SceneSource<'a> {
@@ -118,12 +162,17 @@ pub struct SceneSource<'a> {
     pub directory: &'a std::path::Path,
     /// Read-only overrides in increasing priority.
     pub packs: &'a [String],
+    /// Which archive the zone itself is read from.
+    pub layout: eq_client_assets::ZoneLayout,
+    /// The character archives models are read through, shared with the other
+    /// models read for the same zone.
+    pub archives: &'a eq_client_assets::characters::CharacterArchives,
 }
 
 impl SceneSource<'_> {
     fn zone(self, name: &str) -> Result<ZoneAsset, String> {
         read_textures(self.packs, |ids| {
-            eq_client_assets::load_zone_with_graphics(self.directory, name, ids)
+            eq_client_assets::load_zone_with_graphics(self.directory, name, self.layout, ids)
         })
         .map_err(|error| format!("Zone {name} could not be loaded: {error}"))
     }
@@ -136,14 +185,13 @@ impl SceneSource<'_> {
         self,
         zone: &str,
         model: &str,
-        donors: &eq_client_assets::characters::DonorArchives,
     ) -> Result<CharacterAsset, eq_client_assets::LoadError> {
         read_textures(self.packs, |ids| {
             eq_client_assets::characters::load_installed_character_with_graphics(
                 self.directory,
                 Some(zone),
                 model,
-                donors,
+                self.archives,
                 ids,
             )
         })
@@ -174,27 +222,18 @@ impl Entry {
         let zone = source.zone(zone_name)?;
         let directory = source.directory;
         let model = eq_client_core::races::model(player.race, player.gender);
-        let character = model.and_then(|model| {
-            // The player's own model is a single load, so its donor
-            // archives need not outlive it.
-            match source.character(
-                zone_name,
-                model,
-                &eq_client_assets::characters::DonorArchives::default(),
-            ) {
-                Ok(asset) => Some(asset),
-                Err(error) => {
-                    warn!("Character model: {error}");
-                    None
-                }
+        let character = model.and_then(|model| match source.character(zone_name, model) {
+            Ok(asset) => Some(asset),
+            Err(error) => {
+                warn!("Character model: {error}");
+                None
             }
         });
-        let native_head =
-            if eq_client_state::generations::installed(client).water_read && character.is_some() {
-                crate::breath::head::Basis::load(directory, player, model)
-            } else {
-                None
-            };
+        let native_head = if eq_client_movement::water_read(client) && character.is_some() {
+            crate::breath::head::Basis::load(directory, player, model)
+        } else {
+            None
+        };
         let luclin = match generation {
             eq_client_core::player_models::Generation::Classic => None,
             eq_client_core::player_models::Generation::Luclin => model.and_then(|model| {
@@ -202,7 +241,7 @@ impl Entry {
                     directory,
                     model,
                     (player.race, player.gender),
-                    &eq_client_assets::characters::DonorArchives::default(),
+                    source.archives,
                 )
                 .inspect_err(|error| {
                     if first_miss(model) {
@@ -223,7 +262,7 @@ impl Entry {
                     class: player.class?,
                     form: (player.race, player.gender, player.size),
                 },
-                (client, flag),
+                client,
             )
         });
         // Only the complete dry movement query consumes these new model
@@ -270,11 +309,7 @@ impl Entry {
             .ok_or_else(|| format!("No model for race {race}"))
             .and_then(|model| {
                 source
-                    .character(
-                        zone_name,
-                        model,
-                        &eq_client_assets::characters::DonorArchives::default(),
-                    )
+                    .character(zone_name, model)
                     .map_err(|error| format!("Character model: {error}"))
             })?;
         let height = character.height();
@@ -296,10 +331,16 @@ impl Entry {
         })
     }
 
-    /// Builds collision and terrain indices alongside archive decoding, and
-    /// with `navmesh`, gathers the triangles the zone's mesh is built over.
+    /// Builds the drawn scene and the collision and terrain indices alongside
+    /// archive decoding. The scene's assets go into `staged`, which the frame
+    /// thread installs as it shows the entry.
     #[must_use]
-    pub fn prepare(self, navmesh: bool, titanium_swimming: bool) -> PreparedEntry {
+    pub fn prepare(self, preparing: Preparing, mut staged: Staged) -> PreparedEntry {
+        let Preparing {
+            navmesh,
+            titanium_swimming,
+            terrain_only,
+        } = preparing;
         let triangles = collision_triangles(&self.zone);
         let bare = if triangles.len() > self.zone.collision.len() {
             eq_client_core::movement::ZoneTerrain::new(&self.zone.collision)
@@ -314,14 +355,70 @@ impl Entry {
         let collision = Collision(collision_world(&self.zone, triangles, swim_origin));
         let terrain = TerrainSurface::from_primitives(&self.zone.primitives);
         let cover = crate::weather::Cover::of(&self.zone);
+        let bounds = self.zone.bounds();
+        log_left_out(&self.zone);
+        let zone_name = self.zone.short_name.clone();
+        let layout = self.zone.layout;
+        let regions = self.zone.regions.clone();
+        let scene = StaticScene::build(
+            self.zone,
+            terrain_only,
+            &mut staged.images,
+            &mut staged.meshes,
+            &mut staged.materials,
+        );
+        let character = self
+            .character
+            .and_then(|asset| crate::character::prepare(asset, &mut staged));
         PreparedEntry {
-            entry: self,
+            zone_name,
+            layout,
+            regions,
+            bounds,
+            scene,
+            character,
+            staged,
+            placed: self.placed,
+            body: self.body,
+            native_head: self.native_head,
+            native_body: self.native_body,
+            scale: self.scale,
+            zone_scale: self.zone_scale,
             collision,
             bare,
             terrain,
             cover,
             navmesh,
         }
+    }
+}
+
+/// Logs what a zone's files hold that its scene leaves out or draws plain,
+/// and the zone lines that lead nowhere.
+fn log_left_out(zone: &eq_client_assets::ZoneAsset) {
+    if zone.objects_unplaced > 0 || zone.object_skins_skipped > 0 {
+        info!(
+            "Zone {}: {} object placements name no model its object archive draws; {} object skins left out",
+            zone.short_name, zone.objects_unplaced, zone.object_skins_skipped
+        );
+    }
+    if zone.object_lights_skipped > 0 {
+        info!(
+            "Zone {}: {} object placement colour tracks left out: not one colour per vertex of a one-mesh model",
+            zone.short_name, zone.object_lights_skipped
+        );
+    }
+    for tag in zone.regions.dead_zone_lines() {
+        warn!(
+            "Zone {}: the zone line {tag:?} names no zone, so crossing it does nothing",
+            zone.short_name
+        );
+    }
+    for material in &zone.pictureless {
+        warn!(
+            "Zone {}: no picture for material {material}",
+            zone.short_name
+        );
     }
 }
 

@@ -3,6 +3,7 @@
 //! swatches, the filter buttons and the few that act at once.
 use super::controls::{RUN_SPEED_SLIDER, RUN_SPEED_VALUE, UI_SCALE_SLIDER, UI_SCALE_VALUE};
 use super::{Bound, SkinButton, SkinWindow, bindings::option_checkbox, color_picker, option_lists};
+use crate::controls_base::Button;
 use crate::windows::WindowId;
 use bevy::prelude::*;
 use eq_client_core::corpses::ConsentAudience;
@@ -97,6 +98,7 @@ const LEVEL_SLIDERS: [(&str, &str, Level); 17] = [
 pub(crate) struct Skin;
 
 impl SkinWindow for Skin {
+    // Titanium's has one fixed size: labelled departure `options-resizes`.
     fn resizing(&self) -> Option<super::Resizing> {
         Some(super::Resizing::Declared)
     }
@@ -120,7 +122,6 @@ impl SkinWindow for Skin {
     fn tabs(&self) -> Option<super::TabRules> {
         Some(super::TabRules {
             wraps: true,
-            grows: true,
             ..Default::default()
         })
     }

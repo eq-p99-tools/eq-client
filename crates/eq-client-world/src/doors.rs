@@ -1,9 +1,13 @@
 //! Local-model presentation of server-defined doors. Door actions remain separate from placement.
 use bevy::prelude::*;
-use eq_client_core::doors::DoorCommand;
-use eq_client_core::doors::{DoorRadius, titanium::rider_reach};
-use eq_client_core::movement::CollisionMesh;
-use eq_client_core::{ClientCommand, GameDialect, doors::Door};
+use eq_client_core::doors::{
+    DoorCommand, DoorRadius, Slide, Solidity, Vertical, titanium::rider_reach,
+};
+use eq_client_core::movement::{CollisionMesh, Lift};
+use eq_client_core::{
+    ClientCommand, GameDialect,
+    doors::{Door, DoorTable},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -205,18 +209,36 @@ pub fn hit_point(
         .map(|distance| (distance, ray.origin + *ray.direction * distance))
 }
 
-/// Rebuilds only this small obstacle when its rendered pose changes.
-fn collider(model: &Model, transform: &Transform) -> Option<Arc<CollisionMesh>> {
-    if model.collision.is_empty() {
-        return None;
-    }
-    match CollisionMesh::new(model.collision.iter().map(|triangle| {
+/// The model's solid triangles where `transform` stands it.
+fn placed(model: &Model, transform: &Transform) -> impl Iterator<Item = [[f32; 3]; 3]> {
+    model.collision.iter().map(|triangle| {
         triangle.map(|point| {
             transform
                 .transform_point(Vec3::from_array(point))
                 .to_array()
         })
-    })) {
+    })
+}
+
+/// Lift `id` as a route may ride it, wherever it stands now and however far
+/// away; None for any other door, or one with no solid model.
+pub fn lift(models: &Models, doors: &DoorTable, id: u8) -> Option<Lift> {
+    let motion = doors.lifts().motion(id)?;
+    let door = doors.entries().get(&id)?;
+    let model = models.0.get(&model_key(&door.model))?;
+    let base = posed(door, 0.0, Vec3::ZERO);
+    let triangles = placed(model, &base).collect();
+    doors
+        .is_rideable_lift(id)
+        .then(|| Lift::new(id, base.translation, triangles, motion.travel))?
+}
+
+/// Rebuilds only this small obstacle when its rendered pose changes.
+fn collider(model: &Model, transform: &Transform) -> Option<Arc<CollisionMesh>> {
+    if model.collision.is_empty() {
+        return None;
+    }
+    match CollisionMesh::new(placed(model, transform)) {
         Ok(mesh) => Some(Arc::new(mesh)),
         Err(error) => {
             warn!("Door collision unavailable: {error}");
@@ -415,7 +437,7 @@ pub fn tell_radii(
 }
 
 /// Drawn completion of a supported passage door, from 0 shut to 1 open.
-/// Hinges and ordinary Titanium slides share the pose their collider takes.
+/// Every such door shares the pose its collider takes.
 #[derive(Resource, Default)]
 pub struct Hinges(pub BTreeMap<u8, f32>);
 
@@ -426,7 +448,7 @@ pub const QUARTER_TURN: f32 = eq_client_core::FULL_TURN / 4.0;
 /// Titanium's mover ([`eq_client_core::doors::titanium::endpoint`]: a door
 /// spawned in state 1 or 2 opens from its base, read R49-28b), inferred for
 /// `RoF2` (6.489); `EQMac`'s server state as received.
-fn endpoint(door: &Door, generation: GameDialect) -> Option<bool> {
+pub fn endpoint(door: &Door, generation: GameDialect) -> Option<bool> {
     if eq_client_state::generations::dialect(generation).endpoint_from_mover {
         eq_client_core::doors::titanium::endpoint(door)
     } else {
@@ -465,29 +487,40 @@ pub fn swings(door: &Door, generation: GameDialect) -> bool {
     hinge_target(door, generation).is_some()
 }
 
-/// Only mechanisms already modeled as ordinary passages may be opened by a
-/// route. Vertical/combined lifts and unknown mechanisms remain obstacles.
-pub fn route_usable(door: &Door, generation: GameDialect) -> bool {
+/// Whether a route may open this door: any whose motion out of the way is
+/// drawn, whether it swings, slides, rises or sinks. Lifts, which carry the
+/// player instead, and mechanisms whose motion isn't known remain obstacles.
+pub fn route_usable(door: &Door, solidity: Solidity, generation: GameDialect) -> bool {
     if swings(door, generation) {
         return true;
     }
-    eq_client_state::generations::dialect(generation).routes_through_slides
-        && (door.open_type == 15
-            && endpoint(door, generation).is_some()
-            && eq_client_core::doors::Slide::of(door).is_some())
+    eq_client_state::generations::dialect(generation).routes_through_moved_doors
+        && !solidity.floor
+        && endpoint(door, generation).is_some()
+        && (Slide::of(door).is_some() || Vertical::of(door).is_some())
 }
 
-fn passage_fraction(door: &Door, generation: GameDialect, swing: f32, slide: f32) -> Option<f32> {
+/// How far a passage door is drawn from its placed pose toward its open one,
+/// 0 to 1, by the motion of its own that is least far along; None for a door
+/// with none. `slide` and `rise` are how far it has slid and risen.
+fn passage_fraction(
+    door: &Door,
+    generation: GameDialect,
+    swing: f32,
+    (slide, rise): (f32, Option<f32>),
+) -> Option<f32> {
     if let Some(open) = open_swing(door) {
         return Some(hinge_fraction(swing, open));
     }
-    let sliding =
-        eq_client_state::generations::dialect(generation).passage_slides && (door.open_type == 15);
-    if !sliding {
+    if !eq_client_state::generations::dialect(generation).routes_through_moved_doors {
         return None;
     }
-    let full = eq_client_core::doors::Slide::of(door)?.distance;
-    (full > 0.0).then(|| (slide / full).clamp(0.0, 1.0))
+    let part = |moved: f32, full: f32| (full != 0.0).then(|| (moved / full).clamp(0.0, 1.0));
+    let slid = Slide::of(door).and_then(|full| part(slide, full.distance));
+    let risen = Vertical::of(door)
+        .zip(rise)
+        .and_then(|(full, rise)| part(rise, full.travel));
+    slid.into_iter().chain(risen).reduce(f32::min)
 }
 
 /// Titanium's slides (type 15, and 78-81, which also rise or sink) move along
@@ -715,7 +748,8 @@ pub fn reconcile(
             let hinge = state.world().doors().hinge_fraction(door.id);
             let lift = doors.lift_offset(door.id, now);
             let next = door.update_pose(definition, generation, (hinge, lift), time.delta_secs());
-            if let Some(fraction) = passage_fraction(definition, generation, door.swing, door.slide)
+            if let Some(fraction) =
+                passage_fraction(definition, generation, door.swing, (door.slide, lift))
             {
                 hinges.0.insert(door.id, fraction);
             }
@@ -764,7 +798,9 @@ pub fn reconcile(
             .and_then(|fraction| open_swing(door).map(|open| open * fraction))
             .unwrap_or_else(|| hinge_target(door, generation).unwrap_or(0.0));
         let (slide, offset) = slide_pose(door, generation, None, 0.0);
-        if let Some(fraction) = passage_fraction(door, generation, swing, slide) {
+        if let Some(fraction) =
+            passage_fraction(door, generation, swing, (slide, doors.lift_offset(id, now)))
+        {
             hinges.0.insert(id, fraction);
         }
         let transform = posed(door, swing, offset + rise(doors.lift_offset(id, now)));

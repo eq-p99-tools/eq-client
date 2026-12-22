@@ -4,6 +4,7 @@
 //! click with coins on the cursor puts them down in the box clicked, the
 //! give window's among them, changing kind as servers do. The session keeps
 //! the coins and says where they went; a window shows what it is told.
+use crate::controls_base::{Button, Interaction};
 use crate::{inventory::InventoryState, online::OnlineState, outbox::Outbox};
 use bevy::prelude::*;
 use eq_client_core::{
@@ -151,7 +152,12 @@ pub(crate) fn input(
     let all = keys
         .input
         .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    match click(*target, online.world(), inventory.bank_open(), all) {
+    match click(
+        *target,
+        online.world(),
+        inventory.bank_open(online.world()),
+        all,
+    ) {
         Some(Click::Move(transfer)) => send(transfer, &mut online, &outbox),
         Some(Click::Pick(available)) => {
             inventory.select_coins(target.place, target.coin, available);

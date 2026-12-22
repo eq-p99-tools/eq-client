@@ -5,11 +5,13 @@ mod bench;
 pub mod boats;
 pub mod body;
 pub mod body_model;
+pub mod choice;
 pub mod drawn;
 pub mod drops;
 pub use drawn::Drawn;
 pub mod enter;
 mod generations;
+pub use generations::water_read;
 pub mod launch;
 pub mod lead;
 pub mod ready;
@@ -35,7 +37,10 @@ pub mod send;
 pub mod shoreline;
 pub mod stance;
 pub mod steer;
+pub mod stride;
 pub mod surface;
+#[cfg(test)]
+mod tests;
 pub mod translation;
 pub mod wet;
 
@@ -58,7 +63,7 @@ pub struct WaterEntryRollback {
 
 pub use body::PlayerBody;
 use eq_client_assets::{
-    falls::{FallCost, FallLanding},
+    falls::{ClientFalls, FallCost, FallLanding},
     regions::ZoneLine,
     ui::InstalledClient,
 };
@@ -356,6 +361,9 @@ pub struct SampleControls {
     /// The latest sample's request stamp, and when the session last answered
     /// one; both outlast a reset, so a walk that stops can say how long ago.
     pub last_sent: Option<Instant>,
+    /// The request stamp of the latest sample that went out. Unlike
+    /// `last_sent`, a step that is not told yet does not move it.
+    pub told: Option<Instant>,
     /// When a sample was last answered, accepted or refused.
     pub last_answer: Option<Instant>,
     /// Why the latest frame sent no sample; None when it sent one.
@@ -377,6 +385,7 @@ impl Default for SampleControls {
             script_drop_refused: None,
             recent: RecentMotion::default(),
             last_sent: None,
+            told: None,
             last_answer: None,
             held: None,
         }
@@ -471,6 +480,11 @@ pub struct Controls {
     pub melee: melee::Assist,
     /// The completed ground frames' ledger.
     pub ground: ground::Control,
+    /// The ordinary path a frame at a time, while it moves a player the
+    /// ground frame had on the move.
+    pub stride: Option<stride::Stride>,
+    /// What moves the player, and why nothing nearer the program does.
+    pub physics: choice::Choices,
     /// Switches and clocks that only tests set.
     #[cfg(any(test, feature = "testing"))]
     pub test: TestControls,
@@ -624,17 +638,23 @@ impl BoundaryTracker {
         if !entered {
             return None;
         }
-        Some(match next? {
-            ZoneLine::Reference(number) => eq_client_core::ZoneLineDestination::Reference(number),
-            ZoneLine::Absolute {
-                zone_id,
-                position: [x, y, z],
-                heading,
-            } => eq_client_core::ZoneLineDestination::Absolute {
-                zone_id,
-                position: eq_client_core::WorldPosition { x, y, z, heading },
-            },
-        })
+        next.map(line_destination)
+    }
+}
+
+/// An installed zone's line as the session is asked to cross it.
+#[must_use]
+pub const fn line_destination(line: ZoneLine) -> eq_client_core::ZoneLineDestination {
+    match line {
+        ZoneLine::Reference(number) => eq_client_core::ZoneLineDestination::Reference(number),
+        ZoneLine::Absolute {
+            zone_id,
+            position: [x, y, z],
+            heading,
+        } => eq_client_core::ZoneLineDestination::Absolute {
+            zone_id,
+            position: eq_client_core::WorldPosition { x, y, z, heading },
+        },
     }
 }
 impl Controls {
@@ -1260,7 +1280,7 @@ impl Controls {
     pub fn reset(&mut self, speed: Option<f32>) {
         self.water.shoreline.reset();
         let mut ground = std::mem::take(&mut self.ground);
-        let native = ground.active();
+        let native = ground.active() || self.stride.is_some();
         ground.retire();
         let restore_preview =
             self.display.restore_preview || self.display.preview.is_some() || native;
@@ -1281,6 +1301,7 @@ impl Controls {
             },
             sample: SampleControls {
                 last_sent: self.sample.last_sent,
+                told: self.sample.told,
                 last_answer: self.sample.last_answer,
                 placement: self.sample.placement,
                 // A grant or correction resets prediction, but the same
@@ -1388,10 +1409,7 @@ impl Controls {
         }
         if changed && revision.is_some() {
             self.sample.moving = false;
-            self.display.restore_preview |= self.ground.active();
-            self.display.restore_translation |=
-                self.has_translation_playhead() || self.ground.active();
-            self.ground.retire();
+            self.stop_leading();
             self.display.restore_preview |= self.display.preview.take().is_some();
         }
         self.choices.stunned
@@ -1404,9 +1422,7 @@ impl Controls {
             return;
         }
         self.turn.restore_key_facing |= self.turn.key_facing.take().is_some();
-        self.display.restore_preview |= self.ground.active();
-        self.display.restore_translation |= self.has_translation_playhead() || self.ground.active();
-        self.ground.retire();
+        self.stop_leading();
         self.display.restore_preview |= self.display.preview.take().is_some();
         self.water.shoreline.reset();
         if previous.fly != options.fly {
@@ -1449,9 +1465,7 @@ impl Controls {
         self.turn.restore_key_facing |= self.turn.key_facing.take().is_some();
         self.restore_surface_trial();
         self.water.surface.pause();
-        self.display.restore_preview |= self.ground.active();
-        self.display.restore_translation |= self.has_translation_playhead() || self.ground.active();
-        self.ground.retire();
+        self.stop_leading();
         self.display.restore_preview |= self.display.preview.take().is_some();
         self.water.shoreline.reset();
         self.sample.moving = false;
@@ -1522,11 +1536,6 @@ impl Controls {
         grant: eq_client_core::world::MotionGrant,
         root: eq_client_core::RootRules,
     ) {
-        if self.ground.active() {
-            self.display.restore_translation = true;
-            self.display.restore_preview = true;
-            self.ground.retire();
-        }
         // Rooted is granted too, at no speed: the program zeroes the speed
         // once and blocks nothing else, so input goes on and the player
         // turns (reads R18, R22).
@@ -1882,14 +1891,21 @@ impl Controls {
             self.turn.mouse_heading = None;
         }
         if let Some(restore) = self.ground.restore.take() {
-            self.display.restored_translation =
-                Some(Vec3::from_array(eq_client_core::render_position(restore)));
-            self.display.visual = Some(VisualMotion::at(restore));
-            self.display.preview = None;
-            self.clear_poses();
-            self.sample.moving = false;
+            self.stride = None;
+            self.stand_at(restore);
         }
         true
+    }
+
+    /// Draws the player at `position`, where the session has them, and
+    /// drops the motion that was shown ahead of it.
+    pub(crate) fn stand_at(&mut self, position: eq_client_core::WorldPosition) {
+        self.display.restored_translation =
+            Some(Vec3::from_array(eq_client_core::render_position(position)));
+        self.display.visual = Some(VisualMotion::at(position));
+        self.display.preview = None;
+        self.clear_poses();
+        self.sample.moving = false;
     }
 
     /// Takes the worker's local result for the player's move: whichever of
@@ -1925,7 +1941,7 @@ impl Controls {
             }
             return;
         }
-        let previewed = self.reconcile_preview(
+        let mut previewed = self.reconcile_preview(
             admission_id,
             moved.created,
             moved.position,
@@ -1942,6 +1958,7 @@ impl Controls {
             self.resolve_carrier(moved.created, moved.refused.is_some());
             self.resolve_water_entry(moved.refused.is_some());
             self.sample.refused.clone_from(&moved.refused);
+            previewed |= self.stride_answered(moved.position, moved.refused.is_some());
         }
         if !previewed && let Some(drawn) = drawn {
             self.display_carrier_sample(drawn, moved.position, carriers);
@@ -2138,6 +2155,10 @@ impl Controls {
             self.resolve_swim(session_id, created, true);
             self.refuse_key_facing();
             self.water.surface.refuse(session_id, created);
+            if self.stride.is_some() {
+                self.stop_leading();
+                self.sample.moving = false;
+            }
             self.display.restore_preview |= self.display.preview.take().is_some();
             self.resolve_carrier(created, true);
             self.finish();
@@ -2198,6 +2219,7 @@ impl Controls {
         if matches!(kind, PendingKind::Move) {
             self.water.swim_owner.invalidate_reset("submitted_motion");
             self.water.floor_swim.invalidate_reset();
+            self.sample.told = Some(created);
         }
         self.sample.pending = session_id.map(|session_id| Pending {
             session_id,
@@ -2211,6 +2233,7 @@ impl Controls {
         self.sample.pending.is_some()
             || self.water.floor_swim.pending()
             || self.ground.active() && !self.ground.settled()
+            || self.stride.is_some()
     }
 
     /// What the local liquid checks have to go on for this session.
@@ -2287,15 +2310,15 @@ pub struct MeleeObservations {
     pub proposals: u64,
 }
 
-/// Longest span one proposal may cover; the session admits up to 0.25 s per sample.
-pub const MAX_CYCLE_DURATION: Duration = Duration::from_millis(250);
+/// Longest span one proposal may cover: the most the session admits.
+pub const MAX_CYCLE_DURATION: Duration = eq_client_core::movement::MAX_SAMPLE_INTERVAL;
 /// [`MAX_CYCLE_DURATION`] in seconds.
 pub const MAX_CYCLE: f32 = MAX_CYCLE_DURATION.as_secs_f32();
 /// The shortest time between an accepted sample and the next one sent.
 pub const START_CYCLE_DURATION: Duration = Duration::from_millis(100);
 /// The shortest time between an accepted sample and one that launches a
 /// jump: the session's least sample interval, one program step.
-pub const JUMP_CYCLE_DURATION: Duration = Duration::from_millis(50);
+pub const JUMP_CYCLE_DURATION: Duration = eq_client_core::movement::MIN_SAMPLE_INTERVAL;
 
 /// The lower of each speed of two grants, as the sample that straddles a
 /// change made in place may ask (`Controls::grant`). A mode either grant
@@ -2448,33 +2471,8 @@ const WATER_JUMP: Duration = Duration::from_millis(500);
 /// 1500 ms on, read R33b 3).
 const SURFACE_HOP_INTERVAL: Duration = Duration::from_millis(1500);
 
-/// The hop's rise: actor +0xc0, the jump strength, times 3.0 ([0x640e24],
-/// read R33b 3), in units a tick. That +0xc0 is the 1.65 the jump scales
-/// by 1.35 (`eq_client_assets::falls`) is inferred (checklist 6.483c).
-const SURFACE_HOP_RISE: f32 = 1.65 * 3.0;
-
-/// The hop's push along the heading, in units a tick (0x489c83(0.5), read
-/// R33b 3).
-const SURFACE_HOP_PUSH: f32 = 0.5;
-
 /// Seconds in one program tick: velocities a tick to units a second.
 const PROGRAM_TICK_SECONDS: f32 = 0.05;
-
-/// Whether the point the program's hop test samples is dry: ahead of the
-/// origin along the heading by the origin's height above the soles, one
-/// unit below the origin (0x48a026, read R33b 3). Dry is no mapped water
-/// or lava there.
-fn surface_hop_ground(
-    world: &eq_client_core::movement::CollisionWorld,
-    feet: Vec3,
-    feet_offset: f32,
-    facing: Vec3,
-) -> bool {
-    let origin = feet + Vec3::Y * feet_offset;
-    world
-        .liquid_at(origin + facing * feet_offset - Vec3::Y)
-        .is_none()
-}
 
 /// A swim stroke along `direction`, pitched by the character's look pitch,
 /// and whether it is a forward stroke looking up (the shoreline boost's
@@ -2635,8 +2633,6 @@ pub struct KeyFacts {
     pub pressed: ActSet,
     /// Whether the game has the keyboard.
     pub focused: bool,
-    /// Whether automatic positioning may move: no text entry owns the input.
-    pub automatic: bool,
     /// Whether a script's routed walk may move while a text field owns the
     /// keys.
     pub script_walk: bool,
@@ -2661,11 +2657,6 @@ impl KeyFacts {
     /// Whether the game has the keyboard.
     pub(crate) const fn focused(&self) -> bool {
         self.focused
-    }
-
-    /// Text entry still owns input when automatic positioning runs unfocused.
-    pub(crate) const fn automatic_input_available(&self) -> bool {
-        self.automatic
     }
 
     /// A routed walk keeps its own acts while a text field owns native keys.
@@ -2883,46 +2874,53 @@ fn phases(reads: &InputReads, writes: &mut InputWrites) {
     let Some(settled) = ready::ready(reads, writes, &entered) else {
         return;
     };
-    if place::underworld(reads, writes, &entered, &settled) {
+    travel(reads, writes, &entered, &settled);
+    stride::report(reads, writes, &entered, &settled);
+}
+
+/// The phases that move the player.
+fn travel(
+    reads: &InputReads,
+    writes: &mut InputWrites,
+    entered: &enter::Entered,
+    settled: &ready::Ready,
+) {
+    if place::underworld(reads, writes, entered, settled) {
         return;
     }
-    let steered = steer::steer(reads, writes, &entered, &settled);
-    let Some(surface_input) = frames::frames(reads, writes, &entered, &settled, &steered) else {
+    let steered = steer::steer(reads, writes, entered, settled);
+    let Some(passed) = frames::frames(reads, writes, entered, settled, &steered) else {
         return;
     };
-    let Some(elapsed) = gate::gate(reads, writes, &entered, &settled) else {
+    let Some(elapsed) = gate::gate(reads, writes, entered, settled) else {
         return;
     };
-    let Some(placed) = place::place(reads, writes, &entered, &settled) else {
+    let Some(placed) = place::place(reads, writes, entered, settled) else {
         return;
     };
-    let aimed = aim::aim(reads, writes, &settled, &steered, &placed, elapsed);
+    let aimed = aim::aim(reads, writes, settled, &steered, &placed, elapsed);
     let before = Before {
-        entered: &entered,
-        settled: &settled,
+        entered,
+        settled,
         steered: &steered,
         placed: &placed,
         aimed: &aimed,
     };
-    let led = lead::lead(reads, writes, &entered, &settled, &steered, &placed, &aimed);
-    let mut swum = wet::wet(reads, writes, &before, &led, surface_input);
+    let led = lead::lead(reads, writes, entered, settled, &steered, &placed, &aimed);
+    let mut swum = wet::wet(reads, writes, &before, &led, passed.surface_input);
     let Some(moving) = idle::idle(reads, writes, &before, &led, &swum) else {
+        let choice = land::choice(writes.controls, settled, &passed, &swum, None);
+        writes.controls.physics.observe(choice, settled.now);
         return;
     };
     let Some(mut launched) = launch::launch(reads, writes, &before, &swum, moving) else {
         return;
     };
-    let Some(landed) = land::land(
-        reads,
-        writes,
-        &before,
-        &led,
-        &mut swum,
-        moving,
-        &mut launched,
-    ) else {
+    let Some(landed) = land::land(reads, writes, &before, &led, &mut swum, &mut launched) else {
         return;
     };
+    let choice = land::choice(writes.controls, settled, &passed, &swum, Some(&landed));
+    writes.controls.physics.observe(choice, settled.now);
     let Some(proposed) = propose::propose(reads, writes, &before, &led, &swum, &launched, landed)
     else {
         return;
@@ -3413,15 +3411,6 @@ pub fn jump_endurance(maximum: u32) -> u32 {
     (maximum / 10).min(50)
 }
 
-/// Whether a jump at `now` comes within the client's spacing after the
-/// last one.
-pub fn jump_too_soon(client: InstalledClient, last: Option<Instant>, now: Instant) -> bool {
-    client
-        .jump_spacing()
-        .zip(last)
-        .is_some_and(|(spacing, last)| now.saturating_duration_since(last) <= spacing)
-}
-
 /// Use the same landing hooks for ordinary steps and the pad's first step.
 #[allow(
     clippy::too_many_arguments,
@@ -3475,38 +3464,56 @@ pub fn landing_cost(
     if collision.in_liquid(feet) {
         return Some(FallCost::default());
     }
+    if let Some(falls) = client.falls() {
+        return speed_cost(&falls, landing.impact_speed, world);
+    }
     let skill = safe_fall(world);
-    Some(match client.falls() {
-        Some(falls) => {
-            let zone = eq_client_core::zones::number(world.zone()).unwrap_or(0);
-            let Some(carried_weight) = world.fall_weight() else {
-                return falls.landing_cost_without_weight(landing.impact_speed, zone);
-            };
-            let landing = FallLanding {
-                impact_speed: landing.impact_speed,
-                carried_weight,
-                safe_fall: skill,
-                safe_fall_ranks: 0,
-                zone,
-            };
-            let mut cost = falls.landing_cost(landing);
-            if cost.safe_fall && world.worker_inventory().ground_drop_projected() {
-                // Extra mass can make an otherwise harmless landing eligible
-                // for Safe Fall. Award the notice only when even zero weight
-                // would have used the skill and the upper bound still uses it.
-                cost.safe_fall = falls
-                    .landing_cost(FallLanding {
-                        carried_weight: 0.0,
-                        ..landing
-                    })
-                    .safe_fall;
-            }
-            cost
-        }
-        None => FallCost {
-            damage: collision.landing_damage(feet, landing, skill),
-            safe_fall: skill > 0 && collision.landing_damage(feet, landing, 0) > 0,
-        },
+    Some(FallCost {
+        damage: collision.landing_damage(feet, landing, skill),
+        safe_fall: skill > 0 && collision.landing_damage(feet, landing, 0) > 0,
+    })
+}
+
+/// What a landing at `impact_speed` costs the player by the installed client's
+/// own rule; None where that depends on a carried weight nobody knows.
+fn speed_cost(falls: &ClientFalls, impact_speed: f32, world: &ClientWorld) -> Option<FallCost> {
+    let zone = eq_client_core::zones::number(world.zone()).unwrap_or(0);
+    let Some(carried_weight) = world.fall_weight() else {
+        return falls.landing_cost_without_weight(impact_speed, zone);
+    };
+    let landing = FallLanding {
+        impact_speed,
+        carried_weight,
+        safe_fall: safe_fall(world),
+        safe_fall_ranks: 0,
+        zone,
+    };
+    let mut cost = falls.landing_cost(landing);
+    if cost.safe_fall && world.worker_inventory().ground_drop_projected() {
+        // Extra mass can make an otherwise harmless landing eligible
+        // for Safe Fall. Award the notice only when even zero weight
+        // would have used the skill and the upper bound still uses it.
+        cost.safe_fall = falls
+            .landing_cost(FallLanding {
+                carried_weight: 0.0,
+                ..landing
+            })
+            .safe_fall;
+    }
+    Some(cost)
+}
+
+/// How far the player may step down off a ledge and take no harm, at most
+/// [`HARMLESS_DROP`](eq_client_core::movement::HARMLESS_DROP): by the installed
+/// client's own rule, which a heavy load makes hurt sooner. Where the load is
+/// unknown, only as far as hurts nobody.
+#[must_use]
+pub fn harmless_drop(client: InstalledClient, world: &ClientWorld) -> f32 {
+    let most = eq_client_core::movement::HARMLESS_DROP;
+    client.falls().map_or(most, |falls| {
+        physics(client, world.zone_gravity()).harmless_fall(most, |speed| {
+            speed_cost(&falls, speed, world).is_some_and(|cost| cost.damage == 0)
+        })
     })
 }
 
@@ -3794,7 +3801,7 @@ impl VisualMotion {
                     .extend_from_slice(path.rises(self.from.translation, self.to.translation));
             }
         }
-        let fraction = (self.elapsed / self.duration.max(0.01)).clamp(0.0, 1.0);
+        let fraction = (self.elapsed / self.duration.max(f32::EPSILON)).clamp(0.0, 1.0);
         transform.translation = self
             .pose
             .as_ref()

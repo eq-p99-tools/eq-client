@@ -51,6 +51,29 @@ pub struct VerticalPhysics {
 }
 
 impl VerticalPhysics {
+    /// How far a body that steps off a ledge may fall, up to `most`, and still
+    /// land no faster than `harmless` allows, a speed down in world units a
+    /// second. By whole steps, so a fall that ends within one is no faster.
+    #[must_use]
+    pub fn harmless_fall(self, most: f32, harmless: impl Fn(f32) -> bool) -> f32 {
+        // Ten seconds, past any harmless fall there is; a zone without gravity
+        // drops nobody.
+        const STEPS: usize = 200;
+        let (mut velocity, mut fallen) = (0.0_f32, 0.0_f32);
+        for _ in 0..STEPS {
+            let (speed, travel) = frames(velocity, self, false);
+            velocity = speed.max(-self.terminal_speed);
+            if !harmless(-velocity) {
+                return fallen;
+            }
+            fallen -= travel * STEP;
+            if fallen >= most {
+                return most;
+            }
+        }
+        fallen
+    }
+
     /// The most one step on the ground lifts the feet: the walk's climb onto
     /// an edge, or the floor sweep's where that is higher or no edge climb is
     /// set. The session's guard counts a grounded climb by this.
@@ -63,15 +86,20 @@ impl VerticalPhysics {
 
 /// One step's frames in the air from `velocity`, in units a second: each
 /// frame adds its share of the step's gravity and keeps the air's share of
-/// the speed (R49-24 b). Gives the speed at the step's end and the mean
-/// speed it moved at, which the step's move goes by.
-fn frames(velocity: f32, physics: VerticalPhysics) -> (f32, f32) {
+/// the speed (R49-24 b). A body still `swimming` out of the water loses a
+/// small rise each frame ([`super::water::surface_rise`]). Gives the speed at
+/// the step's end and the mean speed it moved at, which the step's move goes
+/// by.
+fn frames(velocity: f32, physics: VerticalPhysics, swimming: bool) -> (f32, f32) {
     let count = physics.frames_per_step.max(1);
     #[allow(clippy::cast_precision_loss)] // A handful of frames.
     let share = 1.0 / count as f32;
     let (mut speed, mut moved) = (velocity, 0.0);
     for _ in 0..count {
         speed = (speed - physics.gravity * STEP * share) * physics.air_factor;
+        if swimming {
+            speed = super::water::surface_rise(speed * STEP) / STEP;
+        }
         moved += speed * share;
     }
     (speed, moved)
@@ -97,6 +125,16 @@ pub const PROVISIONAL_PHYSICS: VerticalPhysics = VerticalPhysics {
 /// The length of the programs' movement step, in seconds: a fall's speed
 /// changes, and the feet move by it, once a step (R-s).
 const STEP: f32 = super::PROGRAM_STEP_SECONDS;
+
+/// Whether the program puts back a move that asked for `delta` and went
+/// from `from` to `to`: one that went nowhere (eqgame.exe 0x48b1fe-0x48b235,
+/// 0x48b3cd; [0x6485d8]), which stops the body's rise. A move that slides
+/// along what it met keeps it, so a wall or the underside of a rim never ends
+/// a hop or a jump by its touch alone.
+pub(super) fn put_back(from: Vec3, to: Vec3, delta: Vec3) -> bool {
+    const NOWHERE: f32 = 1e-6;
+    delta.length_squared() >= NOWHERE && to.distance_squared(from) < NOWHERE
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BodyFloor {
@@ -195,6 +233,10 @@ pub struct AirborneController {
     /// A grounded launch not yet consumed by the host. A ceiling may remove
     /// its upward velocity in the same step without undoing this event.
     jump_started: bool,
+    /// Whether the body left the water swimming and its soles are still in
+    /// it: the program keeps the swim pose there (0x450022), which its dry
+    /// frame reads ([`super::water::surface_rise`]).
+    swimming: bool,
     /// The horizontal speed carried in the air, in world units a second:
     /// the walk's at take-off, less the air's share each step.
     drift: Vec3,
@@ -251,9 +293,10 @@ impl AirborneController {
         self.body_refusal
     }
 
-    /// Whether the next valid step can launch a jump from its starting floor,
-    /// including the ordinary raised-floor refresh. This queries the same
-    /// start as [`Self::step`], without changing momentum or emitting an event.
+    /// Whether the next valid step can launch a jump: from its starting
+    /// floor, including the ordinary raised-floor refresh, or from a little
+    /// over one. This queries the same start as
+    /// [`Self::step`], without changing momentum or emitting an event.
     /// Invalid body or physics inputs return false.
     #[must_use]
     pub fn can_launch(
@@ -269,18 +312,114 @@ impl AirborneController {
             seconds: STEP,
             height,
         };
-        valid_step(feet, physics, &input)
-            && self.velocity <= 0.0
-            && self
-                .starting_floor(world, feet, physics.climb, height)
-                .1
-                .is_some()
+        if !valid_step(feet, physics, &input) || self.velocity > 0.0 {
+            return false;
+        }
+        let (feet, floor) = self.starting_floor(world, feet, physics.climb, height);
+        floor.is_some() || self.near_floor(world, feet, physics).is_some()
+    }
+
+    /// The floor a body off it is near enough to for a jump. The programs
+    /// ask at the launch what they ask of a walk (0x4ac9f3-0x4acb3d,
+    /// 0x48a2f4): that the feet, moved by the speed they fall at, come to
+    /// within the ground tolerance. They ask it on every frame, after that
+    /// frame's gravity (0x4c0391). A step here falls once for several frames,
+    /// and a run downhill is over its floor by all the ground fell away since
+    /// the last one, so this asks it of the feet and the speed the step ends
+    /// with. A floor lower than a walk keeps to never counts, so a long fall
+    /// ends on its floor (our limit; the programs have none).
+    fn near_floor(
+        &self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        physics: VerticalPhysics,
+    ) -> Option<f32> {
+        if self.velocity > 0.0 {
+            return None;
+        }
+        let (speed, travel) = frames(self.velocity, physics, false);
+        let reach =
+            (physics.ground_tolerance - (travel + speed) * STEP).min(super::MAX_GROUNDED_STEP);
+        let floor = if world.body.coupled().is_some() {
+            self.body_floor_at(world, feet).ok().flatten()
+        } else {
+            world.support_height(feet, 0.01, reach)
+        };
+        floor.filter(|floor| feet.y - floor <= reach)
+    }
+
+    /// Starts a jump off the floor the body stands on, or off one near
+    /// enough under it. A fall under way ends on that floor first, so a jump
+    /// never saves the player its harm.
+    fn launch(
+        &mut self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        stood: Option<f32>,
+        physics: VerticalPhysics,
+    ) -> bool {
+        let Some(floor) = stood.or_else(|| self.near_floor(world, feet, physics)) else {
+            return false;
+        };
+        if self.velocity < 0.0 {
+            // The speed this step would have landed at: the coupled body
+            // takes the step's gravity first, the other lands without it.
+            let speed = if world.body.coupled().is_some() {
+                frames(self.velocity, physics, false).0
+            } else {
+                self.velocity
+            };
+            self.finish_landing(floor, (-speed).min(physics.terminal_speed));
+        }
+        self.velocity = physics.jump_speed;
+        self.jump_started = true;
+        true
     }
 
     /// Takes the latest unconsumed grounded jump launch. A clipped arc still
     /// launched; this reports local simulation, never a server acknowledgment.
     pub fn take_jump(&mut self) -> bool {
         std::mem::take(&mut self.jump_started)
+    }
+
+    /// Whether the body's own next whole step, with nothing asked of it,
+    /// would leave it where it is, within the reach that step itself takes
+    /// for standing: it stands on the floor the step finds, or it has no
+    /// room or no way to go. The program runs that step on every dry tick
+    /// at rest: gravity always applies, and only the clamp onto the floor
+    /// stands the feet (eqgame.exe 0x4c0391, 0x48b6c5). Its on-ground test,
+    /// up to 0.501 over a floor, chooses the coefficients and holds nothing
+    /// up (0x48a2f4). That the Mac-era program (0x50ba07) does the same is
+    /// inferred. The floor is asked of the world as it is now: the one the
+    /// last step kept may have gone since, as an opened door's or a ship's
+    /// deck does. `water` is for a session that can go on into water, as
+    /// [`Self::step_into_water`] is.
+    #[must_use]
+    pub fn at_rest(
+        &self,
+        world: &CollisionWorld,
+        feet: Vec3,
+        physics: VerticalPhysics,
+        height: f32,
+        water: bool,
+    ) -> bool {
+        if self.velocity != 0.0 {
+            return false;
+        }
+        let still = MotionStep {
+            horizontal: Vec3::ZERO,
+            jump: false,
+            seconds: STEP,
+            height,
+        };
+        let mut trial = self.clone();
+        trial.body_floor = None;
+        let next = if water {
+            trial.step_into_water(world, feet, physics, still)
+        } else {
+            trial.step(world, feet, physics, still)
+        };
+        trial.velocity == 0.0 && next.distance(feet) <= super::SUPPORT_DOWN
     }
 
     fn starting_floor(
@@ -360,6 +499,7 @@ impl AirborneController {
             self.peak = Some(feet_height);
             self.landing = None;
             self.jump_started = false;
+            self.swimming = true;
         }
     }
 
@@ -455,6 +595,7 @@ impl AirborneController {
         if !valid_step(feet, physics, &input) {
             return feet;
         }
+        self.swimming &= !input.jump && world.in_liquid(feet);
         if world.body.coupled().is_some() {
             return self.body_step(world, feet, physics, input, liquids);
         }
@@ -475,9 +616,10 @@ impl AirborneController {
         let grounded = self.velocity <= 0.0 && floor.is_some();
         if grounded {
             self.finish_landing(floor.unwrap_or(feet.y), -self.velocity);
-            self.velocity = if input.jump { physics.jump_speed } else { 0.0 };
-            self.jump_started |= input.jump;
+            self.velocity = 0.0;
         }
+        let stood = floor.filter(|_| grounded);
+        let launches = input.jump && self.launch(world, feet, stood, physics);
         // A body in the air whose feet this step's speed would carry to
         // within the tolerance of a floor counts as on the ground: it takes
         // no gravity, and the walk moves it.
@@ -487,7 +629,7 @@ impl AirborneController {
             && world
                 .support_height(feet, 0.01, fall + physics.ground_tolerance)
                 .is_some_and(|floor| feet.y - fall <= floor + physics.ground_tolerance);
-        let on_ground = grounded || alighting;
+        let on_ground = grounded || alighting || launches;
         let steps = (self.clock + dt + 1e-6) / STEP;
         let stepped = steps >= 1.0;
         self.clock = if stepped {
@@ -553,7 +695,7 @@ impl AirborneController {
             physics,
             &input,
             liquids,
-            (on_ground, alighting),
+            (on_ground && !launches, alighting),
         );
         self.rise = Some(end.y - position.y);
         end
@@ -570,14 +712,15 @@ impl AirborneController {
             .body_floor
             .filter(|cache| cache.at == feet && cache.dimensions == dimensions)
         {
-            return Ok(cache.value);
+            return Ok(world.body_support(feet, cache.value));
         }
         // eqgame.exe 0x478512-0x478553: cold actor initialization at unlifted P.
         // [I] Other placement offsets/cache-counter optimizations stay separate.
-        world.body_floor_result(
+        let solid = world.body_floor_result(
             feet + Vec3::Y * (body.origin_height() + self.placed.unwrap_or(0.0)),
             body.origin_height(),
-        )
+        )?;
+        Ok(world.body_support(feet, solid))
     }
 
     // Keep the existing clock/velocity owner. Physics consumes its previous
@@ -600,17 +743,15 @@ impl AirborneController {
         // eqgame.exe 0x4c0462-0x4c04ba classifies the near-floor state;
         // 0x4c0993-0x4c09b4 still integrates descent before 0x48b78f-0x48b7a0
         // clears it at the floor clamp. Classification alone is not landing.
-        if grounded && input.jump {
-            self.velocity = physics.jump_speed;
-            self.jump_started = true;
-        }
+        let stood = floor.filter(|_| grounded);
+        let launches = input.jump && self.launch(world, feet, stood, physics);
         // eqgame.exe 0x48a2f4-0x48a323. Existing installed tolerance/units.
         let alighting = !grounded
             && self.velocity <= 0.0
             && floor.is_some_and(|floor| {
                 feet.y + self.velocity * STEP <= floor + physics.ground_tolerance
             });
-        let on_ground = grounded || alighting;
+        let on_ground = grounded || alighting || launches;
         let stepped = (self.clock + dt + 1e-6) / STEP >= 1.0;
         self.clock = if stepped {
             (self.clock + dt - STEP).max(0.0)
@@ -637,7 +778,7 @@ impl AirborneController {
             // the near-floor classification at 0x4c0464. Keep this host's
             // support/steering predicates, but do not let them cancel gravity
             // before the cached-floor clamp actually owns a landing.
-            let (velocity, travel) = frames(self.velocity, physics);
+            let (velocity, travel) = frames(self.velocity, physics, self.swimming);
             self.velocity = velocity.max(-physics.terminal_speed);
             vertical = travel.max(-physics.terminal_speed) * STEP;
         }
@@ -699,7 +840,9 @@ impl AirborneController {
                 value: moved.floor,
             });
         }
-        if moved.ceiling_blocked && self.velocity > 0.0 {
+        // A part of a step carries no rise yet, so standing still against a
+        // wall says nothing about it.
+        if stepped && self.velocity > 0.0 && put_back(feet, position, proposal - feet) {
             self.velocity = 0.0;
         }
         if let Some(floor) = landing.filter(|_| rising.is_none()) {
@@ -723,8 +866,8 @@ impl AirborneController {
         (on_ground, alighting): (bool, bool),
     ) -> Vec3 {
         let mut moved = self.velocity;
-        if !on_ground || input.jump {
-            let (velocity, travel) = frames(self.velocity, physics);
+        if !on_ground {
+            let (velocity, travel) = frames(self.velocity, physics, self.swimming);
             self.velocity = velocity.max(-physics.terminal_speed);
             moved = travel.max(-physics.terminal_speed);
         }
