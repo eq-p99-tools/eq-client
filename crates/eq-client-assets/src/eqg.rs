@@ -116,6 +116,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
         objects_unplaced: 0,
         object_skins_skipped: 0,
         object_lights_skipped: 0,
+        pictureless: Vec::new(),
         collision: Vec::new(),
     };
     // Each of the descriptor's models, as a model of the asset's when it is
@@ -139,6 +140,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
                 Failure::Load(error) => error,
                 Failure::Mesh(error) => unreadable(short_name, &error),
             })?;
+        asset.report(&staged.pictureless);
         match mesh.kind {
             MeshKind::Terrain => {
                 asset
@@ -367,6 +369,8 @@ enum MeshUse {
 struct Staged {
     primitives: Vec<ZonePrimitive>,
     collision: Vec<[[f32; 3]; 3]>,
+    /// The drawn materials no picture was found for.
+    pictureless: Vec<String>,
 }
 
 impl Staged {
@@ -476,6 +480,7 @@ impl Staged {
             }
         }
         let mut primitives = Vec::new();
+        let mut pictureless = Vec::new();
         for (material, primitive) in mesh.materials.iter().zip(by_material) {
             let Some(mut primitive) = primitive else {
                 continue;
@@ -484,13 +489,69 @@ impl Staged {
                 primitive.texture =
                     load_texture_as_stored(archive, &name, textures, texture_indices)?;
             }
+            if primitive.texture.is_none() && matches!(usage, MeshUse::Zone) {
+                primitive.texture = Some(plain(textures));
+                pictureless.push(named(mesh, material)?);
+            }
             primitives.push(primitive);
         }
         Ok(Self {
             primitives,
             collision,
+            pictureless,
         })
     }
+}
+
+impl ZoneAsset {
+    /// Keeps each pictureless material once: many meshes share one.
+    fn report(&mut self, materials: &[String]) {
+        for material in materials {
+            if !self.pictureless.contains(material) {
+                self.pictureless.push(material.clone());
+            }
+        }
+    }
+}
+
+/// What a zone's surface shows where its picture is missing: a plain grey,
+/// which no one takes for the material's own look.
+const PLAIN: [u8; 4] = [96, 96, 96, 255];
+
+/// The plain texture, added once.
+fn plain(textures: &mut Vec<ZoneTexture>) -> usize {
+    let found = textures.iter().position(|texture| texture.name.is_empty());
+    found.unwrap_or_else(|| {
+        textures.push(ZoneTexture {
+            name: String::new(),
+            width: 1,
+            height: 1,
+            rgba8: PLAIN.to_vec(),
+            color_key: None,
+            compressed: None,
+        });
+        textures.len() - 1
+    })
+}
+
+/// A material for the log: its name, its shader and the pictures it names.
+fn named(mesh: &Mesh<'_>, material: &mesh::Material) -> Result<String, mesh::ParseError> {
+    let text = |offset| -> Result<String, mesh::ParseError> {
+        Ok(String::from_utf8_lossy(mesh.string(offset)?).into_owned())
+    };
+    let mut pictures = Vec::new();
+    for property in &material.properties {
+        if property.kind == STRING_PROPERTY {
+            pictures.push(text(property.value)?);
+        }
+    }
+    let shader = material.shader_offset.map(text).transpose()?;
+    Ok(format!(
+        "{} ({}): {}",
+        text(material.name_offset)?,
+        shader.as_deref().unwrap_or("no shader"),
+        pictures.join(", ")
+    ))
 }
 
 /// The file a material's diffuse texture property names, if it has one.
@@ -982,9 +1043,13 @@ mod tests {
         assert_eq!(zone.triangle_count(), 3);
         assert_eq!(zone.collision.len(), 2);
         assert_eq!(zone.primitives[0].texture, Some(0));
-        assert_eq!(zone.primitives[1].texture, None);
-        assert_eq!(zone.textures.len(), 1);
         assert_eq!(zone.textures[0].name, "wall.dds");
+        // A material with no picture to be found is drawn plain, not white,
+        // and named once however many meshes use it.
+        assert_eq!(zone.primitives[1].texture, Some(1));
+        assert_eq!(zone.textures[1].rgba8, PLAIN);
+        assert_eq!(zone.textures.len(), 2);
+        assert_eq!(zone.pictureless, ["Floor (no shader): "]);
         // Every position went through the one conversion.
         assert_eq!(zone.collision[0][0], render([0.0, 0.0, 0.0]),);
         assert!(

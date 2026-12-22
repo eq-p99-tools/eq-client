@@ -233,6 +233,9 @@ pub struct ZoneAsset {
     /// Placement colour tracks left out because they don't hold one colour
     /// per vertex of a one-mesh model.
     pub object_lights_skipped: usize,
+    /// The EQG materials drawn plain because no picture of theirs was found,
+    /// each once, with the shader and the pictures it names.
+    pub pictureless: Vec<String>,
     /// Solid terrain triangles independent of material visibility.
     pub collision: Vec<[[f32; 3]; 3]>,
 }
@@ -581,6 +584,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         objects_unplaced: report.unplaced,
         object_skins_skipped: report.skins_skipped,
         object_lights_skipped: report.lights_skipped,
+        pictureless: Vec::new(),
         collision,
     })
 }

@@ -154,6 +154,12 @@ impl Scene<'_, '_> {
                 zone.short_name, zone.object_lights_skipped
             );
         }
+        for material in &zone.pictureless {
+            warn!(
+                "Zone {}: no picture for material {material}",
+                zone.short_name
+            );
+        }
         if let (Some(triangles), Some(mesh)) = (navmesh, self.navmesh.as_mut()) {
             let directory = self
                 .settings

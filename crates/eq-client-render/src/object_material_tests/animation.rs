@@ -66,6 +66,7 @@ fn zone() -> ZoneAsset {
         objects_unplaced: 0,
         object_skins_skipped: 0,
         object_lights_skipped: 0,
+        pictureless: Vec::new(),
         collision: Vec::new(),
     };
     for (index, x) in [0.0, 20.0, 600.0, 640.0].into_iter().enumerate() {

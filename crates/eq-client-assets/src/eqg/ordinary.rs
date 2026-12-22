@@ -150,6 +150,7 @@ impl<'a> Read<'a> {
             objects_unplaced: 0,
             object_skins_skipped: 0,
             object_lights_skipped: 0,
+            pictureless: Vec::new(),
             collision: Vec::new(),
         };
         Ok(Self {
@@ -184,6 +185,7 @@ impl<'a> Read<'a> {
             Failure::Load(error) => error,
             Failure::Mesh(error) => unreadable(self.name, &error),
         })?;
+        self.asset.report(&staged.pictureless);
         let definition = match mesh.kind {
             MeshKind::Terrain => {
                 if !has_extension(file, "ter") {
