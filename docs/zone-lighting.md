@@ -296,7 +296,8 @@ high dynamic range with a soft glow.
 **In a zone drawn by the engine's sum** the base is that sum's ambient, sun and
 baked light, plus:
 
-- 12% of the zone ambient on every vertex, as a fill;
+- 12% of the zone ambient that a vertex's alpha holds back, as a fill: ground
+  in the open already takes all of it, and more would wash out snow at noon;
 - the wash: each placed light within 2 R of a vertex tints it by its own
   colour, fading smoothly with distance, overlapping lights giving their
   mean, at 60%. The original's walls take nothing from the lamps.

@@ -9,22 +9,18 @@ use eq_client_core::{
 use eq_client_state::online::testing as session;
 
 #[test]
-fn the_base_lifts_every_vertex_by_a_little_of_the_zone_ambient() {
+fn the_base_gives_back_a_little_of_the_ambient_a_vertex_goes_without() {
     let inputs =
         lighting::interior_inputs(4, None, lighting::Vision::Ordinary, None, (0.1, [0.0; 3]));
-    // A palace vertex: its own light, no ambient weight.
-    let engine = zone_light::base_light([200, 100, 0, 0], inputs, None);
     let tuning = Tuning::default();
-    let fill = tuning.fill;
-    let rich = base(
-        (Effect::Region, [200, 100, 0, 0]),
-        inputs,
-        None,
-        &[],
-        &tuning,
-    );
-    for channel in 0..3 {
-        assert!((rich[channel] - engine[channel] - fill * 0.5).abs() < 1e-5);
+    // A palace vertex with its own light and no ambient, and one in the open.
+    for (alpha, fill) in [(0, tuning.fill), (255, 0.0)] {
+        let baked = [200, 100, 0, alpha];
+        let engine = zone_light::base_light(baked, inputs, None);
+        let rich = base((Effect::Region, baked), inputs, None, &[], &tuning);
+        for channel in 0..3 {
+            assert!((rich[channel] - engine[channel] - fill * 0.5).abs() < 1e-5);
+        }
     }
 }
 

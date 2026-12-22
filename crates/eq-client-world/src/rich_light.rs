@@ -59,9 +59,9 @@ use std::{
 /// the capture probe overrides them to compare.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Tuning {
-    /// How much of the zone's ambient every vertex takes on top of the
-    /// engine's base, whatever its alpha: a fill, so corners the lamps miss
-    /// keep a little of the room's colour.
+    /// How much of the zone ambient that its alpha holds back a vertex takes
+    /// all the same: a fill, so corners the lamps miss keep a little of the
+    /// room's colour. One that takes the whole ambient has no need of it.
     pub fill: f32,
     /// How strongly the placed lights near a vertex tint it ([`base`]).
     pub wash: f32,
@@ -495,6 +495,7 @@ pub fn base(
     tuning: &Tuning,
 ) -> [f32; 3] {
     let base = effect.base_light(baked, inputs, at.map(|(_, normal)| normal));
+    let fill = tuning.fill * (1.0 - f32::from(baked[3]) / 255.0);
     // The lights' colours, each by its fade, averaged where they overlap
     // (a weight over 1) so a room of many lamps takes their mean hue
     // rather than white.
@@ -515,7 +516,7 @@ pub fn base(
     }
     let wash = wash.map(|channel| channel / weight.max(1.0));
     std::array::from_fn(|channel| {
-        base[channel] + tuning.fill * inputs.ambient[channel] + tuning.wash * wash[channel]
+        base[channel] + fill * inputs.ambient[channel] + tuning.wash * wash[channel]
     })
 }
 
