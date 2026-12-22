@@ -193,7 +193,8 @@ pub struct BaseLightBindings {
 /// material asks for, but this half has none to count. Bevy asks each half
 /// on its own when it lays out the pair, so left to itself this half stayed
 /// bindless alone, the bindings no longer fitted their layout, and the
-/// client closed as it drew its first zone.
+/// client closed as it drew its first zone. Once Bevy asks for the pair
+/// (bevyengine/bevy pull request 26321), [`BaseLight`] can derive this again.
 impl AsBindGroup for BaseLight {
     type Data = ();
     type Param = <BaseLightBindings as AsBindGroup>::Param;
