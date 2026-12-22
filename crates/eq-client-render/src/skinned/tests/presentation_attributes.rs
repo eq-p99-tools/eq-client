@@ -90,7 +90,7 @@ fn the_inventory_previews_character_has_every_number_known() {
     let world = online.world();
     let load = crate::speed::display_load(world, &names);
     let rest = [17, 18, 24, 25]
-        .map(|kind| crate::skinned::presentation::label_text(world, None, load, kind, &names));
+        .map(|kind| crate::skinned::presentation::read_label(world, None, load, kind, &names));
     assert_eq!(rest, ["214", "268", "7", "98"]);
     // The resists, 25 and 15 before a Warrior's magic and the sword's 5, then
     // the armor class and the attack.
@@ -298,11 +298,17 @@ fn a_number_is_green_above_what_the_player_has_of_their_own_and_red_below() {
     assert_eq!(ink(&online, &raising(2, 30), 23), green);
     assert_eq!(ink(&online, &raising(1, 30), 22), green);
     assert_eq!(
-        crate::resources::hit_point_ink(online.world(), &raising(69, 30), 1000),
+        crate::resources::hit_point_ink(
+            1000,
+            crate::resources::lent_hit_points(online.world(), &raising(69, 30))
+        ),
         green
     );
     assert_eq!(
-        crate::resources::hit_point_ink(online.world(), &none, 1000),
+        crate::resources::hit_point_ink(
+            1000,
+            crate::resources::lent_hit_points(online.world(), &none)
+        ),
         grey
     );
 }

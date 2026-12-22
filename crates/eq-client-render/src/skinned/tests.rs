@@ -7,7 +7,7 @@ fn label_text(
     load: Option<(u16, Option<u32>)>,
     kind: u32,
 ) -> String {
-    super::presentation::label_text(
+    super::presentation::read_label(
         world,
         estimate,
         load.map(|(weight, capacity)| crate::speed::DisplayLoad {

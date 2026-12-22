@@ -1,7 +1,11 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
 use super::{Shows, Step, gem_name};
 use crate::{
-    resources::{self, attributes::Attribute},
+    resources::{
+        self,
+        attributes::Attribute,
+        sheet::{Numbers, Revision, Sheet},
+    },
     theme,
 };
 use bevy::prelude::*;
@@ -104,7 +108,7 @@ type GaugeContentQueries<'w, 's> = (
 /// Shows the world in the skinned windows' gauges and labels.
 pub(crate) fn show(
     online: Res<crate::online::OnlineState>,
-    labels: LabelResources<'_>,
+    (labels, mut sheet): (LabelResources<'_>, Local<Sheet>),
     (breath, real): (Res<crate::breath::State>, crate::real_clock::RealClock),
     (trade, book, requests): (
         Res<crate::trade::TradeState>,
@@ -136,17 +140,23 @@ pub(crate) fn show(
             image.color = color;
         }
     }
-    show_labels(&mut texts, world, &labels, &trade, &book);
+    let mut numbers = Numbers {
+        sheet: &mut sheet,
+        world,
+        names: &labels.2,
+        revision: Revision::of(world, &labels.2),
+    };
+    show_labels(&mut texts, &mut numbers, &labels, &trade, &book);
 }
 
 fn show_labels(
     texts: &mut Query<(&Shows, &mut Text, &mut TextColor)>,
-    world: &eq_client_core::world::ClientWorld,
+    numbers: &mut Numbers<'_>,
     (hud, inventory, names, messages): &LabelResources<'_>,
     trade: &crate::trade::TradeState,
     book: &crate::spellbook::BookView,
 ) {
-    let load = crate::speed::display_load(world, names);
+    let world = numbers.world;
     for (shows, mut text, mut color) in texts {
         let (wanted, tint) = match *shows {
             Shows::GaugeText(kind) => gauge_text(world, kind),
@@ -159,7 +169,7 @@ fn show_labels(
                     .map_or_else(String::new, |spell| names.label(spell)),
                 None,
             ),
-            Shows::Label(kind) => label(world, hud, load, kind, names),
+            Shows::Label(kind) => label(numbers, hud, kind),
             Shows::GemName(gem) => (gem_name(world, names, gem), None),
             Shows::Coins(place, coin) => (crate::coins::shown(world, place, coin), None),
             Shows::Offered(coin) => (
@@ -242,23 +252,30 @@ fn show_labels(
 
 /// A label's text, and the colour the program gives it whatever the skin says.
 fn label(
-    world: &eq_client_core::world::ClientWorld,
+    numbers: &mut Numbers<'_>,
     hud: &crate::hud::HudState,
-    load: Option<crate::speed::DisplayLoad>,
     kind: u32,
-    names: &crate::spellbook::SpellNames,
 ) -> (String, Option<Color>) {
-    if let Some(number) = resources::number(world, names, kind) {
-        return (number.text(), Some(number.ink()));
-    }
+    let number = numbers.number(numbered(kind));
+    let load = matches!(kind, 24 | 25).then(|| numbers.load()).flatten();
     // A maximum with an input unknown is marked as an attribute is.
     let mark = if matches!(kind, 125 | 127) && hud.resource_estimate_marked {
         "~"
     } else {
         ""
     };
-    let text = label_text(world, hud.resource_estimate, load, kind, names);
-    (format!("{mark}{text}"), label_ink(world, load, kind, names))
+    let text = label_text(numbers.world, hud.resource_estimate, load, number, kind);
+    let ink = match number {
+        Some(number) if kind != 25 => Some(number.ink()),
+        _ => label_ink(numbers, load, kind),
+    };
+    (format!("{mark}{text}"), ink)
+}
+
+/// The label whose number this one prints: its own, but for the weight limit,
+/// which is Titanium's strength in force.
+const fn numbered(kind: u32) -> u32 {
+    if kind == 25 { 5 } else { kind }
 }
 
 fn fill_gauges(
@@ -603,13 +620,14 @@ pub(crate) fn target_name(world: &eq_client_core::world::ClientWorld) -> String 
 
 /// A label's text, by the official client's numbering: percentages of the
 /// player's hit points, mana and stamina, the target's name and hit points,
-/// each group member's, and the members' names.
+/// each group member's, and the members' names. `of_sums` is
+/// [`resources::number`]'s for [`numbered`].
 pub(super) fn label_text(
     world: &eq_client_core::world::ClientWorld,
     estimate: Option<(u32, u32)>,
     load: Option<crate::speed::DisplayLoad>,
+    of_sums: Option<resources::Number>,
     kind: u32,
-    names: &crate::spellbook::SpellNames,
 ) -> String {
     let percent = |fraction: Option<f32>| {
         fraction.map_or_else(String::new, |fraction| {
@@ -620,10 +638,10 @@ pub(super) fn label_text(
     let number = |value: Option<u32>| value.map_or_else(String::new, |value| value.to_string());
     let vitals = world.vitals();
     let in_force = crate::generations::dialect(world.generation()).attribute_text_read;
-    if let Some(number) = resources::number(world, names, kind) {
-        return number.text();
+    if let Some(of_sums) = of_sums {
+        return of_sums.text();
     }
-    if in_force && Attribute::labelled(kind).is_some() {
+    if in_force && Attribute::labelled(numbered(kind)).is_some() {
         return String::new();
     }
     if let Some(of) = Attribute::labelled(kind) {
@@ -648,9 +666,6 @@ pub(super) fn label_text(
         // Titanium reads carried weight and strength for these labels.
         // An unavailable movement rate need not hide either number.
         24 => number(load.map(|load| u32::from(load.weight))),
-        25 if in_force => {
-            resources::number(world, names, 5).map_or_else(String::new, resources::Number::text)
-        }
         25 => number(load.and_then(|load| load.capacity)),
         // Titanium EQType 17 prints the signed HP getter, up to the maximum
         // (0x55a592 -> 0x417e07).
@@ -697,23 +712,36 @@ pub(super) fn label_text(
     }
 }
 
+/// [`label_text`] with its number worked out here, for one label on its own.
+#[cfg(test)]
+pub(super) fn read_label(
+    world: &eq_client_core::world::ClientWorld,
+    estimate: Option<(u32, u32)>,
+    load: Option<crate::speed::DisplayLoad>,
+    kind: u32,
+    names: &crate::spellbook::SpellNames,
+) -> String {
+    let of_sums = resources::number(world, names, numbered(kind));
+    label_text(world, estimate, load, of_sums, kind)
+}
+
 /// The colour the program gives a label whose text isn't one of
 /// [`resources::number`]'s, None for one the skin colours: a load over
 /// the player's strength is red. That any other load has a plain number's
 /// light grey is inferred.
 fn label_ink(
-    world: &eq_client_core::world::ClientWorld,
+    numbers: &mut Numbers<'_>,
     load: Option<crate::speed::DisplayLoad>,
     kind: u32,
-    names: &crate::spellbook::SpellNames,
 ) -> Option<Color> {
+    let world = numbers.world;
     if !crate::generations::dialect(world.generation()).attribute_text_read {
         return None;
     }
     match kind {
         18 => world
             .hit_points()
-            .map(|(_, maximum)| resources::hit_point_ink(world, names, maximum)),
+            .map(|(_, maximum)| numbers.hit_point_ink(maximum)),
         24 => load.map(|load| {
             let over = load
                 .capacity

@@ -306,6 +306,8 @@ pub struct ClientWorld {
     rules: ruleset::Ruleset,
     /// The last revision given to a spawn, which never repeats.
     revision: u64,
+    /// How many updates may have changed a fact, which never goes back.
+    facts: u64,
     /// The last count given to a spawn's motion, which never repeats.
     motion_count: u64,
     /// Revisions of independently projected lists, retained across restarts.
@@ -418,6 +420,14 @@ impl ClientWorld {
         &self.point_purchases
     }
 
+    /// What tells one state of the player's facts from the next: it differs
+    /// after every update but a movement, so a sum over gear, buffs, skills and
+    /// the like holds while it stays the same.
+    #[must_use]
+    pub const fn facts_revision(&self) -> (u64, u64) {
+        (self.facts, self.buffs.revision())
+    }
+
     /// Applies one update from the session and says what a front end must redo.
     /// The installed client's spell data tells lasting effects from instant ones.
     pub fn apply(
@@ -427,6 +437,9 @@ impl ClientWorld {
         spells: &dyn SpellCatalog,
     ) -> Changes {
         let before = self.shown_pools();
+        if !matches!(update, WorldUpdate::Game(WorldEvent::Position { .. })) {
+            self.facts = self.facts.wrapping_add(1);
+        }
         let changes = self.take_update(update, now, spells);
         self.log_update(before, update);
         changes
@@ -547,6 +560,7 @@ impl ClientWorld {
             chosen: std::mem::take(&mut self.chosen),
             generation: self.generation,
             revision: self.revision,
+            facts: self.facts.wrapping_add(1),
             motion_count: self.motion_count,
             spellbook: self.spellbook.restarted(),
             skills_revision: self.skills_revision.wrapping_add(1),

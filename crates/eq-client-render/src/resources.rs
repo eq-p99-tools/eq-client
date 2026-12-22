@@ -11,6 +11,7 @@ use eq_client_core::{
 pub(crate) mod attributes;
 mod combat;
 mod log;
+pub(crate) mod sheet;
 
 /// One of the inventory's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,11 +72,22 @@ pub(crate) fn number(world: &ClientWorld, names: &SpellNames, kind: u32) -> Opti
     }
 }
 
-/// The maximum hit points a label prints, by the server's word, coloured by
-/// what spells and worn effects lend (effects 69 and 0).
-pub(crate) fn hit_point_ink(world: &ClientWorld, names: &SpellNames, maximum: u32) -> Color {
+/// The colour of the maximum hit points, by the server's word and what
+/// [`lent_hit_points`] finds.
+pub(crate) fn hit_point_ink(maximum: u32, lent: i64) -> Color {
     let value = i64::from(maximum);
-    let lent = world.player().map_or(0, |player| {
+    Number {
+        value,
+        known: true,
+        plain: value - lent,
+    }
+    .ink()
+}
+
+/// What spells and worn effects lend to the maximum hit points (effects 69
+/// and 0).
+pub(crate) fn lent_hit_points(world: &ClientWorld, names: &SpellNames) -> i64 {
+    world.player().map_or(0, |player| {
         [69, 0]
             .map(|id| {
                 attributes::parts(world, names, player, Attribute::Effect(id))
@@ -84,13 +96,7 @@ pub(crate) fn hit_point_ink(world: &ClientWorld, names: &SpellNames, maximum: u3
             })
             .iter()
             .sum()
-    });
-    Number {
-        value,
-        known: true,
-        plain: value - lent,
-    }
-    .ink()
+    })
 }
 
 /// Recomputes from current admission data; never carries a maximum across a disconnect.
@@ -100,22 +106,27 @@ pub(super) fn update(
     names: Res<SpellNames>,
     mut hud: ResMut<HudState>,
     mut logged: Local<Option<log::Inputs>>,
+    mut worked_out: Local<sheet::Held<Option<Maxima>>>,
 ) {
     let world = online.world();
-    log::inputs(&mut logged, world, &names);
-    let maxima = (settings.0.estimate_titanium_resources
-        && world.connected()
-        && !world.is_dead()
-        && world.session_id().is_some())
-    .then(|| maxima(world, &names))
-    .flatten();
+    let revision = sheet::Revision::of(world, &names);
+    let maxima = worked_out.get(revision, || {
+        log::inputs(&mut logged, world, &names);
+        maxima(world, &names)
+    });
+    let maxima = maxima.filter(|_| {
+        settings.0.estimate_titanium_resources
+            && world.connected()
+            && !world.is_dead()
+            && world.session_id().is_some()
+    });
     hud.resource_estimate = maxima.map(|maxima| (maxima.mana, maxima.endurance));
     hud.resource_estimate_marked = maxima.is_some_and(|maxima| !maxima.known);
 }
 
 /// The maxima, and whether everything they are worked out from is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Maxima {
+pub(crate) struct Maxima {
     mana: u32,
     endurance: u32,
     known: bool,

@@ -1282,6 +1282,27 @@ fn the_server_placing_the_player_says_where() {
 }
 
 #[test]
+fn every_update_but_a_movement_gives_the_facts_a_new_revision() {
+    let mut world = admitted();
+    let before = world.facts_revision();
+    let moved = WorldEvent::Position {
+        spawn_id: 5,
+        position: WorldPosition::default(),
+        velocity: [0.0; 3],
+        forward: 0.0,
+        turn: 0.0,
+    };
+    game(&mut world, moved);
+    assert_eq!(world.facts_revision(), before);
+    game(&mut world, WorldEvent::Mana(3));
+    let after = world.facts_revision();
+    assert_ne!(after, before);
+    // A new session never comes back to a revision already given.
+    world.restart();
+    assert!(world.facts_revision().0 > after.0);
+}
+
+#[test]
 fn a_spawn_sent_again_starts_over_with_a_new_revision() {
     let mut world = admitted();
     game(
