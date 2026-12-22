@@ -14,5 +14,13 @@
   seconds on a slower search each time.
 - A walk also waits for a lift that stands in its way and will leave by itself,
   such as the Kelethin lift it just rode down.
-- Walks step off a lift they overshot the edge of, instead of standing on it
-  until it leaves again.
+- Walks get off a lift from wherever on it the player stands, instead of
+  standing on it until it leaves again, and step down from a part of it that
+  leads nowhere, such as the wheel it hangs from.
+- Walks open every kind of door that moves out of the way. Gates that rise, such
+  as those of the guild halls in Neriak Commons, used to count as walls.
+- `walk_exit` goes on into the zone line and is done when the server takes the
+  player on. It used to end up to its range short of the line, without crossing.
+  It finds the way sooner, and says why when there is none.
+- A walk that begins in the air over the floor, as on entering some zones, is
+  planned from the floor below.

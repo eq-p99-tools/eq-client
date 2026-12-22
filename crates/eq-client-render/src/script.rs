@@ -210,6 +210,7 @@ pub struct Script {
     door_wait: Option<DoorWait>,
     /// The lift the walk is waiting for, or riding, if any.
     lift_wait: Option<LiftWait>,
+    exit_walk: Option<walking::ExitWalk>,
     /// Where the walk last headed, for the stall line and the follower trace.
     following: Option<Following>,
     /// Since when a following walk has seen no movement sample sent, and
@@ -372,6 +373,7 @@ impl Script {
             place_lookup: None,
             door_wait: None,
             lift_wait: None,
+            exit_walk: None,
             following: None,
             quiet: None,
             search_frames: None,
@@ -965,6 +967,7 @@ impl Script {
         self.following = None;
         self.door_wait = None;
         self.lift_wait = None;
+        self.exit_walk = None;
         self.quiet = None;
         self.search_frames = None;
         self.chase_seen = None;

@@ -8,6 +8,7 @@ use super::route::{
     Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
 };
 use crate::movement::BODY_REACH;
+use crate::movement::lift::WayOff;
 use crate::movement::navigator::LOCAL_EXPANSIONS;
 use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
@@ -111,9 +112,9 @@ struct MeshSearch {
     stage: Stage,
     /// The legs that stood so far.
     walked: Walked,
-    /// The ride a walker who starts on a lift gets off by, first of all,
-    /// and where they stand on it.
-    off: Option<(LiftLink, Vec3)>,
+    /// How a walker who starts on a lift gets off it, first of all, and where
+    /// they stand on it.
+    off: Option<(WayOff, Vec3)>,
     /// The zone they go on through from there, if a lift will have left it.
     beyond: Option<Arc<CollisionWorld>>,
     /// The polygons the corridor passes through.
@@ -418,10 +419,17 @@ impl MeshSearch {
     /// starts on.
     fn unwalked(&self) -> Walked {
         let mut walked = Walked::default();
-        if let Some((ride, _)) = self.off {
-            let end = Some(Passage::Alight(ride.to()));
-            walked.push(ride.edge, end);
-            walked.push(ride.leave, end);
+        match self.off {
+            Some((WayOff::Ride(ride), _)) => {
+                let end = Some(Passage::Alight(ride.to()));
+                walked.push(ride.edge, end);
+                walked.push(ride.leave, end);
+            }
+            Some((WayOff::Down(rim, landing), _)) => {
+                walked.push(rim, None);
+                walked.push(landing, None);
+            }
+            None => (),
         }
         walked
     }
@@ -429,7 +437,7 @@ impl MeshSearch {
     /// The way is found. One that gets off a lift only to board it again
     /// stays aboard, if the lift stands where they can walk over it.
     fn stay_aboard(&mut self, world: &CollisionWorld) {
-        if let Some((ride, feet)) = self.off {
+        if let Some((WayOff::Ride(ride), feet)) = self.off {
             let Walked { path, passages } = &mut self.walked;
             let next = (2..path.len()).find(|&at| passages[at].is_some());
             if let Some(board) = next
@@ -478,9 +486,11 @@ impl MeshSearch {
 
     fn start(&mut self, world: &CollisionWorld) -> Stage {
         let SearchRequest { start, height, .. } = self.request;
-        if let Some(ride) = self.request.lifts.off(world, start, height) {
-            self.off = Some((*ride, start));
-            self.request.start = ride.leave;
+        let off = self.request.lifts.off(world, start, height);
+        let allowed = |off: &WayOff| self.request.drops || !matches!(off, WayOff::Down(..));
+        if let Some(off) = off.filter(allowed) {
+            self.off = Some((off, start));
+            self.request.start = off.end();
             self.walked = self.unwalked();
             self.beyond = self.request.lifts.gone(world, None).map(Arc::new);
         }

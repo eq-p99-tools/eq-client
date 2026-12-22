@@ -5,6 +5,7 @@ use crate::movement::{
     Route, RouteStep, Scope, SearchRequest, path,
 };
 use glam::Vec3Swizzles;
+use std::f32::consts::PI;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ const LIP: f32 = 1.0;
 /// Its deck, across: out on an arm from the place the zone gives it, which
 /// is the solid column it hangs on.
 const DECK: [f32; 2] = [40.0, 60.0];
+/// The top of the column, which no way leads to the deck from.
+const COLUMN: f32 = LIP + 15.0;
 
 /// A ground floor, and a platform over it beside where the deck stops.
 fn zone_triangles() -> Vec<[[f32; 3]; 3]> {
@@ -42,7 +45,7 @@ fn slab(x: [f32; 2], y: f32, z: [f32; 2]) -> [[[f32; 3]; 3]; 2] {
 fn lift_triangles(sides: [f32; 2], rise: f32) -> Vec<[[f32; 3]; 3]> {
     let deck = block([sides[0], LIP - 0.5, -10.0], [sides[1], LIP, 10.0]);
     let arm = block([4.0, LIP - 0.5, -1.0], [sides[0], LIP, 1.0]);
-    let column = block([-4.0, LIP - 0.5, -4.0], [4.0, LIP + 20.0, 4.0]);
+    let column = block([-4.0, LIP - 0.5, -4.0], [4.0, COLUMN, 4.0]);
     deck.into_iter()
         .chain(arm)
         .chain(column)
@@ -223,6 +226,8 @@ fn a_search_rides_a_lift_to_a_platform_no_walk_reaches() {
 
 /// How far a walker goes from one look at the way to the next.
 const STRIDE: f32 = 3.8;
+/// How far they turn meanwhile, in radians.
+const TURN: f32 = 0.4;
 /// How near the goal ends the walk: a stride has to fall within it.
 const REACH: f32 = 2.0;
 
@@ -248,6 +253,7 @@ fn ride_resting(
     const TICK: Duration = Duration::from_millis(150);
     let mut asked: Vec<LiftEnd> = Vec::new();
     let mut wanted = None;
+    let mut yaw = 0.0_f32;
     let mut rise = lift(0, None);
     for tick in 1..1200_u32 {
         let deck = scene.at(rise);
@@ -270,10 +276,22 @@ fn ride_resting(
                 }
             }
             RouteStep::Toward(next) => {
-                // A whole stride, which can end past the place they head for.
-                let to = (next - feet).with_y(0.0).normalize_or_zero() * STRIDE;
-                for _ in 0..4 {
-                    feet = world.step(feet, to / 4.0, HEIGHT);
+                // They turn as fast as play lets them, and then take a whole
+                // stride, which can end past the place they head for.
+                let to = next - feet;
+                let turn = (to.x.atan2(to.z) - yaw + PI).rem_euclid(2.0 * PI) - PI;
+                yaw += turn.clamp(-TURN, TURN);
+                if route.can_advance_facing(&world, feet, next, yaw) {
+                    let uneven = f32::from(u8::try_from(tick % 5).unwrap()) * 0.2;
+                    let way = Vec3::new(yaw.sin(), 0.0, yaw.cos()) * (STRIDE + uneven);
+                    let from = feet;
+                    for _ in 0..4 {
+                        feet = world.step(feet, way / 4.0, HEIGHT);
+                    }
+                    // A grounded step stops at a ledge that play falls off.
+                    if feet.distance(from) < 1.0 && next.y < feet.y - 2.0 {
+                        feet = path::drop(&world, feet, (feet + way).xz(), HEIGHT).unwrap_or(feet);
+                    }
                 }
             }
             end => return (end, feet, asked),
@@ -567,32 +585,40 @@ fn a_way_off_a_lift_that_leaves_goes_on_where_it_stood() {
 }
 
 #[test]
-fn a_walker_who_strides_past_a_place_on_a_lift_goes_back_to_it() {
-    // The platform reaches along the deck only to short of its middle, so
-    // the way off is round a corner with no floor in it.
-    let mut triangles = floor(0.0, -100.0, 100.0);
-    triangles.extend(slab([60.0, 101.0], TRAVEL, [3.5, 40.0]));
-    let mut scene = Scene::new();
-    scene.world = CollisionWorld::new(triangles.clone()).unwrap();
-    scene.mesh = Arc::new(build(&triangles).0);
-    scene.deck[1] = 59.5;
-    scene.lift = Lift::new(ID, Vec3::ZERO, lift_triangles(scene.deck, 0.0), TRAVEL).unwrap();
-    let goal = Vec3::new(90.0, TRAVEL, 20.0);
-    let lifts = scene.lifts();
-    let up = lifts.rides().find(|ride| !ride.from.open).unwrap();
-    let past = up.edge + (up.edge - up.arrive).with_y(0.0).normalize() * 2.2;
-    let top = scene.at(TRAVEL);
-    let way_off = |from| path::walk(&top, from, up.leave.xz(), HEIGHT);
-    assert!(way_off(up.edge).is_some() && way_off(past).is_none());
-    // However their strides fall, on to the place they ride at and off from
-    // the one they leave at.
-    for x in 0..12_u8 {
-        for z in [-6.0, -4.0, -2.0, 0.0, 2.0] {
-            let start = Vec3::new(42.0 + f32::from(x) * 0.5, LIP, z);
-            let mut route = scene.route(start, goal);
-            let (step, feet, asked) = ride(&scene, &mut route, (start, goal), answering(0.0));
-            assert_eq!(step, RouteStep::Arrived, "{feet:?} from {start}");
-            assert_eq!(asked, [up.to()], "from {start}");
+fn no_stride_on_a_lift_misses_the_way_off_it() {
+    // The platform reaches along the deck only from its middle, or from past
+    // it, so the way off can be round a corner with no floor in it.
+    for corner in [3.5, 6.0, 8.0] {
+        let mut triangles = floor(0.0, -100.0, 100.0);
+        triangles.extend(slab([60.0, 101.0], TRAVEL, [corner, 40.0]));
+        let mut scene = Scene::new();
+        scene.world = CollisionWorld::new(triangles.clone()).unwrap();
+        scene.mesh = Arc::new(build(&triangles).0);
+        scene.deck[1] = 59.5;
+        scene.lift = Lift::new(ID, Vec3::ZERO, lift_triangles(scene.deck, 0.0), TRAVEL).unwrap();
+        let goal = Vec3::new(90.0, TRAVEL, 25.0);
+        let end = |open| LiftEnd { id: ID, open };
+        // However their strides fall, from anywhere on the deck.
+        for x in 0..8_u8 {
+            for z in [-6.0, -3.0, 0.0, 3.0, 6.0] {
+                let start = Vec3::new(42.0 + f32::from(x) * 2.1, LIP, z);
+                let mut route = scene.route(start, goal);
+                let (step, feet, asked) = ride(&scene, &mut route, (start, goal), answering(0.0));
+                assert_eq!(step, RouteStep::Arrived, "{feet:?} from {start}, {corner}");
+                assert_eq!(asked, [end(true)], "from {start}, {corner}");
+            }
         }
+    }
+}
+
+#[test]
+fn a_walker_on_a_part_of_a_lift_away_from_its_deck_steps_down() {
+    let scene = Scene::new();
+    let start = Vec3::new(1.0, COLUMN, 0.5);
+    for goal in [GROUND, PLATFORM] {
+        let mut route = scene.route(start, goal).with_drops(true);
+        let (step, feet, _) = ride(&scene, &mut route, (start, goal), answering(0.0));
+        assert_eq!(step, RouteStep::Arrived, "{feet:?} to {goal}");
+        assert!(feet.distance(goal) <= REACH + 0.5, "{feet:?}");
     }
 }

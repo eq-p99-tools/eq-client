@@ -918,10 +918,13 @@ impl Route {
 
     /// Flat distance still to cover along the waypoints, then on to the goal
     /// unless the route ends short of it. A pad's own step is no distance,
-    /// nor is a ride.
+    /// nor is a ride; and the place on a lift to step off from is passed by
+    /// wherever the way off holds sooner.
     fn left(&self, feet: Vec3, goal: Vec3) -> f32 {
         let (mut total, mut at) = (0.0, feet);
-        for (waypoint, passage) in self.waypoints.iter().zip(&self.crossings) {
+        let skipped = usize::from(self.stepping_off().is_some());
+        let ahead = self.waypoints.iter().zip(&self.crossings).skip(skipped);
+        for (waypoint, passage) in ahead {
             if !passage.is_some_and(Passage::carries) {
                 total += flat(*waypoint - at);
             }
@@ -1000,6 +1003,9 @@ impl Route {
             return RouteStep::Unreachable;
         }
         self.advance_waypoints(world, feet, falling);
+        if let Some(beside) = self.way_off(world, feet, falling) {
+            return RouteStep::Toward(beside);
+        }
         let toward = match (self.waypoints.front(), self.crossings.front()) {
             // A door still shut across the next leg is opened before going on.
             (Some(next), Some(Some(Passage::Door(door))))
@@ -1051,6 +1057,19 @@ impl Route {
         }
     }
 
+    /// The place beside the lift, once the way there holds from where the
+    /// walker stands: a stride can carry them past any one place on it.
+    fn way_off(&self, world: &CollisionWorld, feet: Vec3, falling: bool) -> Option<Vec3> {
+        let beside = self.stepping_off()?;
+        let holds = if falling {
+            world.ground_door(feet, ABOARD, MAX_GROUNDED_STEP).is_none()
+        } else {
+            path::walk(world, feet, beside.xz(), self.height)
+                .is_some_and(|at| (at.y - beside.y).abs() <= MAX_GROUNDED_STEP)
+        };
+        holds.then_some(beside)
+    }
+
     fn advance_waypoints(&mut self, world: &CollisionWorld, feet: Vec3, falling: bool) {
         // The last sample's path: from where the walker stood before its
         // last move to where it stands now.
@@ -1060,7 +1079,8 @@ impl Route {
             None => Some((feet, feet)),
         };
         let (from, _) = self.path.unwrap_or((feet, feet));
-        while let Some(&waypoint) = self.waypoints.front() {
+        while let Some(&front) = self.waypoints.front() {
+            let waypoint = self.stepping_off().unwrap_or(front);
             // The next step is the pad's: hold on it until it moves the
             // walker. A pad that never does stalls the route like a wall.
             if self.crossings.get(1) == Some(&Some(Passage::Pad)) {
@@ -1095,7 +1115,8 @@ impl Route {
             let passed = if aboard {
                 true
             } else if matches!(passage, Some(Passage::Ride(_))) {
-                near(FINAL_REACH)
+                // They have arrived wherever on it they stand.
+                (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             } else {
                 let at = if falling {
                     flat(waypoint - feet) <= WAYPOINT_REACH
@@ -1103,7 +1124,7 @@ impl Route {
                 } else {
                     near(FINAL_REACH) || crossed()
                 };
-                at && self.on_from(world, feet)
+                at && self.boarded(world, feet)
             };
             if !passed {
                 break;
@@ -1114,21 +1135,27 @@ impl Route {
         }
     }
 
-    /// Whether the way on from the next waypoint goes on from `feet` too. Off a
-    /// lift's floor or past its edge it doesn't: a stride that ends there has
-    /// to be taken back.
-    fn on_from(&self, world: &CollisionWorld, feet: Vec3) -> bool {
+    /// Whether the feet stand on the lift, where the next waypoint is the
+    /// place on it to ride from. Past the deck's edge or short of it they
+    /// don't: a stride that ends there has to be taken back.
+    fn boarded(&self, world: &CollisionWorld, feet: Vec3) -> bool {
         match (self.crossings.front(), self.crossings.get(1)) {
             (Some(Some(Passage::Board(end))), Some(Some(Passage::Ride(_)))) => {
                 world.ground_door(feet, ABOARD, ABOARD) == Some(end.id)
             }
-            (Some(Some(Passage::Alight(_))), Some(Some(Passage::Alight(_)))) => {
-                self.waypoints.get(1).is_some_and(|next| {
-                    path::walk(world, feet, next.xz(), self.height)
-                        .is_some_and(|end| (end.y - next.y).abs() <= MAX_GROUNDED_STEP)
-                })
-            }
             _ => true,
+        }
+    }
+
+    /// The place beside the lift the next two waypoints step off to, if that
+    /// is what they do: the one on the lift is only a place that way holds
+    /// from.
+    fn stepping_off(&self) -> Option<Vec3> {
+        match (self.crossings.front(), self.crossings.get(1)) {
+            (Some(Some(Passage::Alight(_))), Some(Some(Passage::Alight(_)))) => {
+                self.waypoints.get(1).copied()
+            }
+            _ => None,
         }
     }
 

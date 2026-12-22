@@ -649,6 +649,111 @@ fn a_zone_exit_uses_local_authored_floor_then_replans_on_map_invalidation() {
     finish_lookup(&mut app, true);
 }
 
+/// Puts the player of an exit walk's app at `x` on the floor.
+fn stand_at(app: &mut App, x: f32) {
+    let world = app.world_mut();
+    testing::place(
+        &mut world.resource_mut::<OnlineState>(),
+        eq_client_core::world_position([x, 3.75, 0.0], 256.0),
+    );
+    world
+        .query_filtered::<&mut Transform, With<crate::Player>>()
+        .single_mut(world)
+        .unwrap()
+        .translation
+        .x = x;
+}
+
+/// An exit walk with a range of 5 whose player walked on from 7 to 8.5, just in
+/// the zone line, and the time in milliseconds.
+fn walk_into_the_line() -> (App, u64) {
+    let mut app = exit_app(PlaceDestination::ExitReference(3), true);
+    if let Step::WalkPlace {
+        range, duration, ..
+    } = &mut app.world_mut().resource_mut::<Script>().steps[0].step
+    {
+        *range = 5.0;
+        *duration = Duration::from_secs(600);
+    }
+    finish_lookup(&mut app, false);
+    let mut ms = u64::try_from(app.world().resource::<Time<Real>>().elapsed().as_millis()).unwrap();
+    // Within its range of the place it heads for, but not in the line.
+    stand_at(&mut app, 7.0);
+    let began = Instant::now();
+    while app.world().resource::<Script>().following.is_none() {
+        ms += 1;
+        frame_at(&mut app, ms);
+        std::thread::yield_now();
+        let script = app.world().resource::<Script>();
+        assert_eq!(script.status().phase(), Phase::Running);
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
+    stand_at(&mut app, 8.5);
+    for _ in 0..10 {
+        ms += 100;
+        frame_at(&mut app, ms);
+        let script = app.world().resource::<Script>();
+        assert_eq!(script.status().phase(), Phase::Running);
+        assert!(!script.acts.contains(&FORWARD));
+        assert!(matches!(script.current, Some((Step::WalkPlace { .. }, _))));
+    }
+    (app, ms)
+}
+
+#[test]
+fn an_exit_walk_goes_on_into_the_zone_line_and_waits_there_for_the_server() {
+    let (mut app, ms) = walk_into_the_line();
+    for i in 1..=200 {
+        frame_at(&mut app, ms + i * 100);
+        if app.world().resource::<Script>().status().phase() != Phase::Running {
+            break;
+        }
+    }
+    let script = app.world().resource::<Script>();
+    assert_eq!(script.status().phase(), Phase::Failed);
+    let end = script.status().events().back().unwrap();
+    assert!(
+        end.message.contains("did not take the player on"),
+        "{end:?}"
+    );
+}
+
+#[test]
+fn an_exit_walk_into_a_pad_is_done_when_the_player_is_moved() {
+    let (mut app, ms) = walk_into_the_line();
+    let landing = eq_client_core::world_position([-10.0, 3.75, 0.0], 256.0);
+    testing::news(
+        &mut app.world_mut().resource_mut::<OnlineState>(),
+        [eq_client_core::WorldEvent::SameZoneRelocated(
+            eq_client_core::SameZoneRelocation {
+                session_id: 1,
+                spawn_id: 7,
+                position: landing,
+            },
+        )],
+    );
+    stand_at(&mut app, -10.0);
+    frame_at(&mut app, ms + 100);
+    frame_at(&mut app, ms + 200);
+    let walks = app
+        .world()
+        .get_resource::<Script>()
+        .is_some_and(|script| script.current.is_some());
+    assert!(!walks, "it would walk back to the pad");
+}
+
+#[test]
+fn a_walk_that_begins_in_the_air_starts_from_the_floor_below() {
+    let world = CollisionWorld::new(floor()).unwrap();
+    let ways = Ways::default();
+    let hung = Vec3::new(2.0, 31.0, 3.0);
+    let feet = landing(&world, &ways, hung, 6.0);
+    assert!(feet.abs_diff_eq(Vec3::new(2.0, 0.0, 3.0), 0.01), "{feet}");
+    assert_eq!(landing(&world, &ways, feet, 6.0), feet);
+    let nowhere = Vec3::new(500.0, 31.0, 0.0);
+    assert_eq!(landing(&world, &ways, nowhere, 6.0), nowhere);
+}
+
 #[test]
 fn a_missing_exit_zone_map_does_not_move_but_explicit_reference_still_works() {
     finish_lookup(&mut exit_app(PlaceDestination::ExitZone(54), false), true);

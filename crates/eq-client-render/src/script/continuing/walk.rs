@@ -34,6 +34,11 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 Step::WalkPlace { range, .. } => Some(*range),
                 _ => None,
             };
+            // A walk to a zone line is done once that takes the player on.
+            let exit = walking::exit_of(step);
+            if exit.is_some_and(|exit| walking::crossed(script, &*online, exit)) {
+                return true;
+            }
             // Validate admission even while detached. Geometry may wait,
             // but the detached interval is not route steering time.
             let ready = match walking::scene_ready(script, &*online) {
@@ -194,6 +199,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 script.search_frames = None;
                 (0.0, 0.0)
             };
+            let in_exit = exit.is_some_and(|exit| walking::watch_exit(script, &*online, exit, now));
             let Some(route) = script.route.as_mut() else {
                 script.stop(&mut *keys, &mut *mouse, "walk lost its route");
                 return false;
@@ -213,10 +219,12 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 .as_ref()
                 .is_some_and(|airborne| airborne.peak().is_some());
             // A fresh player position can reach the destination while an older path is still in flight.
-            let step = if !falling
-                && place_range
-                    .is_some_and(|range| walking::end(feet, goal, range, false, false) == Ok(true))
-            {
+            let step = if in_exit
+                || !falling
+                    && exit.is_none()
+                    && place_range.is_some_and(|range| {
+                        walking::end(feet, goal, range, false, false) == Ok(true)
+                    }) {
                 RouteStep::Arrived
             } else {
                 route.next_with(world, (feet, falling), goal, SEARCH_BUDGET, now)
@@ -389,6 +397,29 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     );
                     log_end(&*online);
                     script.stop(&mut *keys, &mut *mouse, &reason);
+                    return false;
+                }
+                RouteStep::Arrived if in_exit => {
+                    script.release_step(&mut *keys, &mut *mouse);
+                    if script
+                        .exit_walk
+                        .and_then(|walk| walk.standing)
+                        .is_some_and(|since| now.saturating_sub(since) >= walking::EXIT_WAIT)
+                    {
+                        script.stop(
+                            &mut *keys,
+                            &mut *mouse,
+                            "the walk stands in the zone line, but the server did not take the player on",
+                        );
+                    }
+                    return false;
+                }
+                RouteStep::Arrived if exit.is_some() => {
+                    script.stop(
+                        &mut *keys,
+                        &mut *mouse,
+                        "the way ends beside the zone line, not in it",
+                    );
                     return false;
                 }
                 RouteStep::Arrived => (true, false),
