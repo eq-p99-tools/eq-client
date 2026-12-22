@@ -512,22 +512,22 @@ fn at(zone: &ZoneAsset, point: Vec3) {
 /// The nearest spots with lava at least four units deep over a floor and
 /// nothing solid just above, so a character can drop in.
 fn lava(zone: &ZoneAsset, near: Vec3) {
-    const CELL: f32 = 20.0;
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "zones span thousands of units"
-    )]
-    let cell = |value: f32| (value / CELL).floor() as i64;
-    #[expect(clippy::cast_precision_loss, reason = "zones span thousands of units")]
-    let middle = |cell: i64| (cell as f32 + 0.5) * CELL;
-    let mut columns: BTreeMap<(i64, i64), Vec<[Vec3; 3]>> = BTreeMap::new();
+    // The middles of a grid of columns over the largest zone's reach.
+    let middles: Vec<f32> = (0..1000_u16)
+        .map(|step| f32::from(step) * 20.0 - 9_990.0)
+        .collect();
+    let within = |a: f32, b: f32, c: f32| {
+        let start = middles.partition_point(|middle| *middle < a.min(b).min(c));
+        start..middles.partition_point(|middle| *middle <= a.max(b).max(c))
+    };
+    let mut columns: BTreeMap<(usize, usize), Vec<(f32, f32)>> = BTreeMap::new();
     for face in &zone.collision {
-        let face = face.map(Vec3::from_array);
-        let low = face[0].min(face[1]).min(face[2]);
-        let high = face[0].max(face[1]).max(face[2]);
-        for x in cell(low.x)..=cell(high.x) {
-            for z in cell(low.z)..=cell(high.z) {
-                columns.entry((x, z)).or_default().push(face);
+        let [a, b, c] = face.map(Vec3::from_array);
+        for x in within(a.x, b.x, c.x) {
+            for z in within(a.z, b.z, c.z) {
+                if let Some(met) = height([a, b, c], Vec3::new(middles[x], 0.0, middles[z])) {
+                    columns.entry((x, z)).or_default().push(met);
+                }
             }
         }
     }
@@ -535,12 +535,8 @@ fn lava(zone: &ZoneAsset, near: Vec3) {
         zone.regions.liquid_at([x, height, z]) == Some(eq_client_assets::regions::Liquid::Lava)
     };
     let mut spots = Vec::new();
-    for (&(x, z), faces) in &columns {
-        let (x, z) = (middle(x), middle(z));
-        let mut met: Vec<(f32, f32)> = faces
-            .iter()
-            .filter_map(|face| height(*face, Vec3::new(x, 0.0, z)))
-            .collect();
+    for ((x, z), mut met) in columns {
+        let (x, z) = (middles[x], middles[z]);
         met.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (index, &(floor, up)) in met.iter().enumerate() {
             let mut surface = floor + 0.5;

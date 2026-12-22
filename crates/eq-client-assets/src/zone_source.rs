@@ -166,8 +166,9 @@ pub struct ComparedLines {
 /// classic zone lists 1, 2, 25 and so on. In the other version the player would
 /// arrive under the floor or in lava, so the one with more of its lines listed
 /// loads, whatever the player asked. The player's choice settles a tie, and a
-/// zone one of whose versions has no numbered lines to compare. A server that
-/// lists none of the EQG's, or nothing at all, gets the classic zone.
+/// zone whose EQG has no numbered lines. A server that lists none of the EQG's,
+/// or nothing at all, gets the classic zone. A classic zone may have none of
+/// its own, as Nektulos has, and then one listed line of the EQG's is enough.
 ///
 /// Only a zone installed both ways asks for the list.
 pub fn layout_on_server(
@@ -199,7 +200,6 @@ pub fn layout_on_server(
     };
     let layout = match count(&revamped).cmp(&count(&classic)) {
         _ if count(&revamped) == 0 => ZoneLayout::Classic,
-        _ if classic.is_empty() => asked,
         Ordering::Greater => ZoneLayout::Revamped,
         Ordering::Equal => asked,
         Ordering::Less => ZoneLayout::Classic,

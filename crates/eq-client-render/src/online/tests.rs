@@ -974,29 +974,32 @@ fn both_versions() -> std::path::PathBuf {
     for value in [0.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0] {
         descriptor.extend(value.to_le_bytes());
     }
-    for (file, member, bytes) in [
-        ("synthetic.eqg", "synthetic.zon", descriptor.as_slice()),
-        ("synthetic.s3d", "other.txt", b"nothing".as_slice()),
-    ] {
-        let mut writer = libeq::pfs::PfsWriter::create(std::io::Cursor::new(Vec::new())).unwrap();
-        writer.insert(member, bytes).unwrap();
-        let archive = writer.finish().unwrap().into_inner();
-        std::fs::write(directory.join(file), archive).unwrap();
-    }
+    let mut writer = libeq::pfs::PfsWriter::create(std::io::Cursor::new(Vec::new())).unwrap();
+    writer.insert("synthetic.zon", &*descriptor).unwrap();
+    let archive = writer.finish().unwrap().into_inner();
+    std::fs::write(directory.join("synthetic.eqg"), archive).unwrap();
+    eq_client_assets::testing::write_zone_lines(&directory, "synthetic", &[1]);
     directory
 }
 
-/// The complaint of the load for a player who asks for the revamped zones or
-/// not, once the server has listed `lines` for the session just admitted, and
-/// other lines for the one before.
-fn load_told(installation: &std::path::Path, asks: bool, lines: u32) -> String {
+/// What the load ends in for a player who asks for the revamped zones or not,
+/// once the server has listed `lines` for the session just admitted, and other
+/// lines for the one before: the classic zone, or the revamped one's complaint.
+fn load_told(
+    installation: &std::path::Path,
+    asks: bool,
+    lines: u32,
+) -> Result<eq_client_assets::ZoneLayout, String> {
     let (mut app, sender) = held_rules_receiver();
     app.insert_resource(crate::loading::Loading::waiting_for_gesture(false));
     let mut own = eq_client_core::options::Options::default();
     own.qol.set(eq_client_core::qol::Fix::RevampedZones, asks);
     app.insert_resource(super::super::options::OptionsState::new(&own));
+    let layout = eq_client_assets::LayoutInForce::default();
+    layout.set(eq_client_assets::ZoneLayout::Revamped);
     app.insert_resource(ViewerSettings(super::super::ViewerConfig {
         eq_directory: Some(installation.to_owned()),
+        zone_layout: layout.clone(),
         ..default()
     }));
     let listed = |session_id, number| {
@@ -1013,12 +1016,15 @@ fn load_told(installation: &std::path::Path, asks: bool, lines: u32) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
     loop {
         app.update();
+        if layout.get() == eq_client_assets::ZoneLayout::Classic {
+            return Ok(layout.get());
+        }
         let chat = app.world().resource::<super::super::chat::ChatState>();
         let system = chat.history.lines(eq_client_core::chat::ChatTab::System);
         // The arrival is said before the load ends.
         let mut said = system.iter().map(|(_, line)| &line.message.text);
         if let Some(text) = said.find(|text| !text.starts_with("Arrived")) {
-            return text.clone();
+            return Err(text.clone());
         }
         assert!(std::time::Instant::now() < deadline, "the load never ended");
     }
@@ -1031,8 +1037,9 @@ fn the_load_takes_the_version_whose_zone_lines_the_server_lists() {
     let revamped = load_told(&installation, false, 10);
     let classic = load_told(&installation, true, 1);
     std::fs::remove_dir_all(&installation).unwrap();
-    assert!(classic.contains("synthetic.wld"), "{classic}");
-    assert!(!revamped.contains("synthetic.wld"), "{revamped}");
+    assert_eq!(classic, Ok(eq_client_assets::ZoneLayout::Classic));
+    let complaint = revamped.unwrap_err();
+    assert!(complaint.contains("could not be loaded"), "{complaint}");
 }
 
 #[test]

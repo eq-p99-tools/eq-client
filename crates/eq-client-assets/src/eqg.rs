@@ -1104,21 +1104,6 @@ mod tests {
         bytes
     }
 
-    /// Installs a classic archive beside the EQG whose world has these
-    /// numbered zone lines, a region each.
-    fn install_classic(dir: &tempfile_dir::Dir, lines: &[u32]) {
-        let bytes = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let mut world = crate::test_world::WorldFile::new(crate::test_world::OLD_FORMAT);
-        world.fragment(0x21, bytes(&[0, 1, 0, 0, 0, 0, 1, 0, 0]));
-        for (region, line) in (0..).zip(lines) {
-            let name = world.name(&format!("DRNTP00255{line:06}_ZONE"));
-            world.fragment(0x22, bytes(&[0; 12]));
-            world.fragment(0x29, bytes(&[name.cast_unsigned(), 0, 1, region, 0]));
-        }
-        let files = [("example.wld", world.bytes())];
-        crate::test_world::write_archive(dir.path(), "example.s3d", &files);
-    }
-
     #[test]
     fn the_version_with_more_of_its_zone_lines_on_the_servers_list_loads() {
         use crate::ZoneLayout::{Classic, Revamped};
@@ -1128,7 +1113,7 @@ mod tests {
         };
         let lines = descriptor_with_lines(&["ATP_01_Exit", "ATP_02_Exit"]);
         let dir = install(&[("example.zon", &lines)]);
-        install_classic(&dir, &[1, 2, 20]);
+        crate::testing::write_zone_lines(dir.path(), "example", &[1, 2, 20]);
         for asked in [Classic, Revamped] {
             assert_eq!(choice(&dir, asked, Some(&[10, 20, 77])), Revamped);
             assert_eq!(choice(&dir, asked, Some(&[1, 2, 20, 77])), Classic);
@@ -1138,6 +1123,12 @@ mod tests {
             assert_eq!(choice(&dir, asked, None), Classic);
             // One line of each: the list fits both.
             assert_eq!(choice(&dir, asked, Some(&[20])), asked);
+        }
+        // A classic zone without numbered lines, as Nektulos.
+        crate::testing::write_zone_lines(dir.path(), "example", &[]);
+        for asked in [Classic, Revamped] {
+            assert_eq!(choice(&dir, asked, Some(&[10, 77])), Revamped);
+            assert_eq!(choice(&dir, asked, Some(&[1, 77])), Classic);
         }
     }
 
@@ -1153,20 +1144,12 @@ mod tests {
         let numbered = descriptor_with_lines(&["ATP_01_Exit"]);
         // One version installed.
         let alone = install(&[("example.zon", &numbered)]);
-        // An EQG without numbered zone lines, then a classic zone without.
+        // An EQG without numbered zone lines.
         let unnumbered = install(&[("example.zon", &descriptor_with_lines(&["AWT_01"]))]);
-        install_classic(&unnumbered, &[1]);
-        let bare = install(&[("example.zon", &numbered)]);
-        install_classic(&bare, &[]);
+        crate::testing::write_zone_lines(unnumbered.path(), "example", &[1]);
         for asked in [Classic, Revamped] {
             assert_eq!(chosen(&alone, asked), asked);
             assert_eq!(chosen(&unnumbered, asked), asked);
-            let listed = |listed| {
-                let listed = || Some(vec![listed]);
-                crate::layout_on_server(bare.path(), "example", asked, listed).layout
-            };
-            assert_eq!(listed(10), asked);
-            assert_eq!(listed(1), Classic);
         }
     }
 

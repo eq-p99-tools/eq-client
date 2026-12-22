@@ -38,7 +38,7 @@ pub mod strings;
 mod terrain_material_tests;
 #[cfg(any(test, feature = "testing"))]
 mod test_world;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod ui;
 pub mod xmi;
