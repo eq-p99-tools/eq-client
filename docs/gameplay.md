@@ -476,9 +476,11 @@ presentation only, not item data sent to the server.
   waits between requests and stops on manual intervention or an error.
 - On a local EQEmu server, an NPC's task offer opens the skin's task window.
   Choose a task to read about it, then accept it or decline them all; closing
-  the window or walking away from the NPC declines too. The Quest Journal (Alt+Q) lists the tasks and
-  quests you hold and those you have finished. Remove asks before it drops
-  one, and its progress is lost.
+  the window or walking away from the NPC declines too. The Quest Journal
+  (Alt+Q) lists the tasks and quests you hold and those you have finished.
+  Remove asks before it drops one, and its progress is lost. Every finished
+  one is marked Q, as in the Titanium program: the server's list of them does
+  not say which were tasks.
 - Right-click a note or book to request its text where reading is offered;
   the reading window opens when the server replies. A right-button tap on a
   worn or top-level carried item uses its click effect where available, on the
