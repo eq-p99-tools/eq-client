@@ -830,3 +830,33 @@ fn a_jump_or_a_turn_out_of_a_run_and_a_strafe_is_never_refused() {
         }
     }
 }
+
+/// The session counts a jump's rise until a sample long enough after it. A
+/// jump that lands at once on a stair leaves none, and the run after it has
+/// to start on the older path.
+#[test]
+fn a_run_after_a_jump_cut_short_by_a_stair_is_taken() {
+    let mut short = 0;
+    for (frame, delay) in [(16, 0), (16, 50), (33, 0), (33, 50)] {
+        for at in 26..38_u8 {
+            let note = format!("{frame} ms frames, answers {delay} ms late, jump {at}");
+            let mut ground = floor(0.0).to_vec();
+            ground.extend(stretch(40.0, 200.0, 1.5));
+            let mut play = Play::new(over_water(ground), 3.0, frame, delay);
+            play.run_up();
+            while play.shown.last().unwrap().at.with_y(0.0).length() < 30.0 + f32::from(at) * 0.25 {
+                play.frames(1);
+            }
+            play.hold(&[Act::Forward, Act::Jump]).frames(1);
+            play.hold(&[]).lasting(100);
+            short += usize::from((play.shown.last().unwrap().at.y - 4.5).abs() < 0.01);
+            play.lasting(400);
+            let from = play.session.position();
+            play.hold(&[Act::Forward]).lasting(500);
+            let to = play.session.position();
+            assert!((to.x - from.x).hypot(to.y - from.y) > 5.0, "{note}");
+            play.settled(&note);
+        }
+    }
+    assert!(short > 10, "{short}");
+}

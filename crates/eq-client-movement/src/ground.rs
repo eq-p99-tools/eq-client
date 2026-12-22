@@ -648,6 +648,9 @@ pub(crate) fn input(
         if controls.sample.moving || controls.sample.pending.is_some() {
             return Err(Why::Declined("the last sample has not ended"));
         }
+        if controls.counts_jump(physics) {
+            return Err(Why::Declined("the session still counts a jump"));
+        }
         if controls
             .display
             .visual

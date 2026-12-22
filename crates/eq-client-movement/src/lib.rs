@@ -361,6 +361,9 @@ pub struct SampleControls {
     /// The latest sample's request stamp, and when the session last answered
     /// one; both outlast a reset, so a walk that stops can say how long ago.
     pub last_sent: Option<Instant>,
+    /// The request stamp of the latest sample that went out. Unlike
+    /// `last_sent`, a step that is not told yet does not move it.
+    pub told: Option<Instant>,
     /// When a sample was last answered, accepted or refused.
     pub last_answer: Option<Instant>,
     /// Why the latest frame sent no sample; None when it sent one.
@@ -382,6 +385,7 @@ impl Default for SampleControls {
             script_drop_refused: None,
             recent: RecentMotion::default(),
             last_sent: None,
+            told: None,
             last_answer: None,
             held: None,
         }
@@ -1297,6 +1301,7 @@ impl Controls {
             },
             sample: SampleControls {
                 last_sent: self.sample.last_sent,
+                told: self.sample.told,
                 last_answer: self.sample.last_answer,
                 placement: self.sample.placement,
                 // A grant or correction resets prediction, but the same
@@ -2214,6 +2219,7 @@ impl Controls {
         if matches!(kind, PendingKind::Move) {
             self.water.swim_owner.invalidate_reset("submitted_motion");
             self.water.floor_swim.invalidate_reset();
+            self.sample.told = Some(created);
         }
         self.sample.pending = session_id.map(|session_id| Pending {
             session_id,

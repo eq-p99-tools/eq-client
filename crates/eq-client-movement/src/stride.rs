@@ -453,18 +453,16 @@ impl Controls {
     }
 
     /// Whether the session still counts the last jump's rise, going by the
-    /// last sample it was told, and so takes no combined diagonal.
+    /// last sample it was told, and so takes no combined diagonal and no
+    /// ground frame. A player who rests tells it nothing, so it can still
+    /// count long after the jump.
     pub(crate) fn counts_jump(&self, physics: VerticalPhysics) -> bool {
         // It counts by the whole speed, whatever weighs on the jump.
         let rises =
             physics.jump_speed / (physics.gravity * self.granted.jump_factor).max(f32::EPSILON);
-        let told = self
-            .stride
-            .as_ref()
-            .map_or(self.sample.last_sent, Stride::told);
         self.vertical
             .last_jump
-            .zip(told)
+            .zip(self.sample.told)
             .is_some_and(|(jump, told)| told.saturating_duration_since(jump).as_secs_f32() < rises)
     }
 
