@@ -14,8 +14,9 @@
 //!
 //! The routine always reports by the total it has, and so does this: a
 //! contributor that can't be read here is left out, never the report. The
-//! program knows every contributor, so [`Total::left_out`] is a departure in
-//! the amount, which the caller counts (checklist 6.632).
+//! program knows every contributor, so [`Total::left_out`] is
+//! labelled departure `unread-resist-left-out` in the amount, which the
+//! caller counts (checklist 6.632).
 use super::{Unavailable, modifiers::race};
 use crate::spellbook::SpellNames;
 use eq_client_core::{
