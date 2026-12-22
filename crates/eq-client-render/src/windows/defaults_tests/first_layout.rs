@@ -68,6 +68,7 @@ fn covered_at(directory: &std::path::Path, skin: &str, screen: UVec2) -> Vec<Str
 fn covered(directory: &std::path::Path, skin: &str) -> Vec<String> {
     [
         (800, 600),
+        (1000, 900),
         (1024, 768),
         (1280, 720),
         (1280, 960),
@@ -93,28 +94,18 @@ const PLACED: [(&str, &str, [i32; 2]); 9] = [
     ("EQUI_GroupWindow.xml", "GroupWindow", [516, 78]),
     ("EQUI_ActionsWindow.xml", "ActionsWindow", [516, 292]),
     ("EQUI_HotButtonWnd.xml", "HotButtonWnd", [0, 230]),
-    ("EQUI_CastSpellWnd.xml", "CastSpellWnd", [0, 27]),
-    ("EQUI_ChatWindow.xml", "ChatWindow", [98, 282]),
-    ("EQUI_CompassWnd.xml", "CompassWindow", [0, 25]),
-    ("EQUI_BuffWindow.xml", "BuffWindow", [430, 2]),
+    ("EQUI_CastSpellWnd.xml", "CastSpellWnd", [0, 25]),
+    ("EQUI_ChatWindow.xml", "ChatWindow", [95, 280]),
+    ("EQUI_CompassWnd.xml", "CompassWindow", [0, 24]),
+    ("EQUI_BuffWindow.xml", "BuffWindow", [415, 0]),
 ];
 
-/// The sizes of three skins' windows, in the order of [`PLACED`].
-const SIZES: [(&str, [[i32; 2]; 9]); 3] = [
-    (
-        "small-group",
-        [
-            [130, 88],
-            [144, 50],
-            [144, 150],
-            [124, 187],
-            [96, 260],
-            [45, 285],
-            [418, 198],
-            [98, 23],
-            [133, 391],
-        ],
-    ),
+/// Two numbers for each of [`PLACED`]: a size or a place.
+type Each = [[i32; 2]; 9];
+
+/// The sizes of three skins' windows as drawn, and where the last opens, which
+/// is not the same in all of them.
+const SIZES: [(&str, Each, [i32; 2]); 3] = [
     (
         "tall-group",
         [
@@ -123,11 +114,27 @@ const SIZES: [(&str, [[i32; 2]; 9]); 3] = [
             [147, 204],
             [124, 187],
             [96, 260],
-            [45, 285],
-            [418, 198],
-            [98, 23],
-            [133, 391],
+            [48, 290],
+            [421, 200],
+            [98, 24],
+            [133, 395],
         ],
+        [415, 0],
+    ),
+    (
+        "small-group",
+        [
+            [130, 88],
+            [144, 50],
+            [144, 150],
+            [124, 187],
+            [96, 260],
+            [54, 267],
+            [421, 200],
+            [106, 32],
+            [145, 395],
+        ],
+        [415, 0],
     ),
     (
         "wide-windows",
@@ -137,75 +144,161 @@ const SIZES: [(&str, [[i32; 2]; 9]); 3] = [
             [256, 215],
             [144, 175],
             [215, 215],
-            [45, 285],
-            [418, 198],
-            [98, 23],
-            [133, 391],
+            [130, 215],
+            [421, 200],
+            [106, 32],
+            [200, 375],
         ],
+        [415, 395],
     ),
 ];
 
 /// A screen's size, and places on it.
-type OnScreen = ((u32, u32), [[i32; 2]; 5]);
+type OnScreen = ((u32, u32), Each);
 
-/// First-run places some installations give the first five of [`PLACED`] for
-/// one screen: the group window in the corner, over the player window.
+/// First-run places of some installations. On most of these screens they put
+/// the group window in the corner, over the player or target window.
 const CORNER: [OnScreen; 4] = [
     (
         (800, 600),
-        [[676, 0], [674, 382], [672, 432], [549, 411], [0, 310]],
+        [
+            [676, 0],
+            [674, 382],
+            [672, 432],
+            [549, 411],
+            [0, 310],
+            [0, 35],
+            [88, 363],
+            [-2, 2],
+            [673, 145],
+        ],
     ),
     (
         (1024, 768),
-        [[898, 527], [898, 476], [899, 602], [897, 289], [0, 478]],
+        [
+            [898, 527],
+            [898, 476],
+            [899, 602],
+            [897, 289],
+            [0, 478],
+            [2, 203],
+            [91, 521],
+            [443, 2],
+            [771, 560],
+        ],
     ),
     (
         (1280, 720),
-        [[1154, 479], [1155, 429], [1155, 554], [94, 525], [0, 430]],
+        [
+            [1154, 479],
+            [1155, 429],
+            [1155, 554],
+            [94, 525],
+            [0, 430],
+            [3, 2],
+            [363, 494],
+            [571, 2],
+            [1155, 260],
+        ],
     ),
     (
         (1600, 900),
-        [[1474, 659], [1475, 609], [1475, 734], [-1, 461], [0, 610]],
+        [
+            [1474, 659],
+            [1475, 609],
+            [1475, 734],
+            [-1, 461],
+            [0, 610],
+            [3, 2],
+            [500, 652],
+            [731, 2],
+            [1476, 393],
+        ],
     ),
 ];
 
-/// Every first-run section, with or without places for one screen.
-fn defaults(corner: bool) -> String {
+/// A skin of these sizes, and first-run places for some screens.
+fn install(name: &str, sizes: Each, effects: [i32; 2], places: &[OnScreen]) -> Install {
     let section = |(index, (_, name, _)): (usize, (&str, &str, [i32; 2]))| {
         let name = if name == "ChatWindow" {
             "MainChat"
         } else {
             name
         };
-        let places = CORNER.into_iter().filter(|_| corner);
-        let places = places.filter_map(|((width, height), places)| {
-            let [x, y] = places.get(index)?;
-            Some(format!(
-                "XPos{width}x{height}={x}\nYPos{width}x{height}={y}\n"
-            ))
+        let places = places.iter().map(|&((width, height), places)| {
+            let [x, y] = places[index];
+            format!("XPos{width}x{height}={x}\nYPos{width}x{height}={y}\n")
         });
         // A place for a screen no test uses still makes a section.
         format!("[{name}]\nXPos2560x1600=0\n{}", places.collect::<String>())
     };
-    PLACED.into_iter().enumerate().map(section).collect()
+    let defaults: String = PLACED.into_iter().enumerate().map(section).collect();
+    let install = Install::new(name, &defaults);
+    for ((file, screen, place), [width, height]) in PLACED.into_iter().zip(sizes) {
+        let [x, y] = if screen == "BuffWindow" {
+            effects
+        } else {
+            place
+        };
+        std::fs::write(install.0.join("uifiles/default").join(file), format!(
+            "<XML><Screen item=\"{screen}\"><Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>{width}</CX><CY>{height}</CY></Size></Screen></XML>"
+        )).unwrap();
+    }
+    install
 }
 
 #[test]
 fn no_window_of_a_first_login_covers_another() {
     let mut found = Vec::new();
-    for (name, sizes) in SIZES {
-        for corner in [false, true] {
-            let install = Install::new(&format!("{name}-{corner}"), &defaults(corner));
-            for ((file, screen, [x, y]), [width, height]) in PLACED.into_iter().zip(sizes) {
-                std::fs::write(install.0.join("uifiles/default").join(file), format!(
-                    "<XML><Screen item=\"{screen}\"><Location><X>{x}</X><Y>{y}</Y></Location><Size><CX>{width}</CX><CY>{height}</CY></Size></Screen></XML>"
-                )).unwrap();
-            }
+    for (name, sizes, effects) in SIZES {
+        for places in [&[][..], &CORNER] {
+            let install = install(&format!("{name}-{}", places.len()), sizes, effects, places);
             found.extend(
                 covered(&install.0, "default")
                     .into_iter()
-                    .map(|pair| format!("{name}, corner places {corner}, {pair}")),
+                    .map(|pair| format!("{name}, {} screens placed, {pair}", places.len())),
             );
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// No pair is left out: each window opens over each other one and over the EQ
+/// button, with room around them.
+#[test]
+fn every_two_windows_of_a_first_login_leave_each_other() {
+    const SCREEN: (u32, u32) = (1920, 1080);
+    const APART: Each = [
+        [100, 0],
+        [500, 0],
+        [900, 0],
+        [1300, 0],
+        [0, 500],
+        [300, 500],
+        [500, 600],
+        [1000, 500],
+        [1200, 500],
+    ];
+    // The player window and the first hotbar never move.
+    let fixed = |index| matches!(index, 0 | 4);
+    let button = (APART.len(), [1870, 1030]);
+    let mut found = Vec::new();
+    for (name, sizes, effects) in SIZES {
+        for (under, place) in APART.into_iter().enumerate().chain([button]) {
+            for over in 0..APART.len().min(under) {
+                if fixed(over) && (fixed(under) || under == button.0) {
+                    continue;
+                }
+                let mut places = APART;
+                places[over] = place;
+                let install = install(
+                    &format!("{name}-{over}-{under}"),
+                    sizes,
+                    effects,
+                    &[(SCREEN, places)],
+                );
+                found.extend(covered_at(&install.0, "default", SCREEN.into()));
+            }
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
