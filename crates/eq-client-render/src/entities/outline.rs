@@ -33,6 +33,8 @@ mod distant;
 pub(crate) use distant::Distant;
 
 #[cfg(test)]
+mod drawn_tests;
+#[cfg(test)]
 mod preview;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
