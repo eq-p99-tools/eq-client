@@ -1426,15 +1426,19 @@ impl Keyboard<'_, '_> {
             .as_ref()
             .is_some_and(|state| state.buttons.contains(&button))
     }
+}
 
-    /// A backend focus-loss reset must not retrigger held actions or type text.
-    fn restore(&mut self, held: &[KeyCode]) {
-        for &key in held {
-            if !self.state.pressed(key) {
-                self.state.press(key);
-                self.state.clear_just_pressed(key);
-                self.state.clear_just_released(key);
-            }
+/// Holds again what the script holds after [`crate::keys::release_on_focus_loss`]
+/// let go of it, with no new press: that would repeat actions and type text.
+fn restore<'a, T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
+    input: &mut ButtonInput<T>,
+    held: impl IntoIterator<Item = &'a T>,
+) {
+    for &held in held {
+        if !input.pressed(held) {
+            input.press(held);
+            input.clear_just_pressed(held);
+            input.clear_just_released(held);
         }
     }
 }
@@ -1935,8 +1939,8 @@ fn run<'w, 's>(
         observed.1.issue_for(script.chat_admission());
     }
     if script.owns_input {
-        keys.restore(&script.held);
-        keys.restore(&script.latched);
+        restore(&mut keys.state, script.held.iter().chain(&script.latched));
+        restore(&mut mouse, &script.clicked);
     } else {
         if script.holding() {
             script.cancel_press(&mut buttons, &mut commands);

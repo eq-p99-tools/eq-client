@@ -754,17 +754,11 @@ fn scripted_resize_goes_on_without_focus_and_stops_on_a_changed_layout_or_lock()
         let mut interrupted = false;
         for ms in (0..=960).step_by(16) {
             resize_tick(&mut app, ms);
-            let world = app.world_mut();
-            if !interrupted && world.resource::<DragState>().active.is_some() {
+            if !interrupted && app.world().resource::<DragState>().active.is_some() {
+                let world = app.world_mut();
                 interrupted = true;
                 match case {
-                    "focus" => {
-                        world
-                            .query::<&mut Window>()
-                            .single_mut(world)
-                            .unwrap()
-                            .focused = false;
-                    }
+                    "focus" => crate::keys::testing::lose_window(&mut app),
                     "layout" => world.get_mut::<Frame>(frame).unwrap().layout_revision += 1,
                     _ => {
                         world.entity_mut(frame).insert(PositionLocked);

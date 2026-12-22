@@ -1504,3 +1504,41 @@ fn a_scripts_right_click_leaves_the_window_menu_under_the_players_pointer_alone(
     }
     assert!(clicks(&app) >= 2);
 }
+
+#[test]
+fn a_script_holds_its_mouse_button_while_another_window_comes_to_the_front() {
+    let (mut app, window, give, _) = fixture(vec![Step::HoldClick(
+        ClickTarget::Give,
+        Duration::from_millis(300),
+    )]);
+    set_focus(&mut app, window, true);
+    let held = |app: &App| {
+        app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .pressed(MouseButton::Left)
+    };
+    let mut ms = 0;
+    while !held(&app) {
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    crate::keys::testing::lose_window(&mut app);
+    assert!(!held(&app));
+    frame_at(&mut app, ms);
+    assert!(held(&app));
+    assert_eq!(interaction(&app, give), Interaction::Pressed);
+    for ms in (ms..2_000).step_by(10) {
+        frame_at(&mut app, ms);
+    }
+    assert!(!held(&app));
+    assert_eq!(
+        app.world().resource::<RunStatus>().phase(),
+        Phase::Completed
+    );
+    let seen = app.world().resource::<Recorded>();
+    assert_eq!(
+        (&seen.presses, &seen.left_clicks),
+        (&vec![give], &vec![give])
+    );
+}

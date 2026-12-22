@@ -362,6 +362,31 @@ fn native_motion_reclaims_only_a_focused_client_world_gesture() {
 }
 
 #[test]
+fn a_scripts_look_turns_as_far_when_another_window_comes_to_the_front() {
+    let turned = [false, true].map(|leave| {
+        let (mut app, window, camera) = fixture(vec![look(200)]);
+        set_focus(&mut app, window, true);
+        let mut looking = 0;
+        for ms in (0..=800).step_by(10) {
+            frame(&mut app, ms);
+            looking += u8::from(app.world().resource::<MouseLook>().held);
+            if leave && looking == 5 {
+                crate::keys::testing::lose_window(&mut app);
+            }
+        }
+        assert_eq!(
+            app.world().resource::<RunStatus>().phase(),
+            Phase::Completed
+        );
+        released(&app);
+        let camera = app.world().get::<crate::OrbitCamera>(camera).unwrap();
+        (camera.yaw, camera.pitch, looking)
+    });
+    assert!(turned[0].0 != 0.0 && turned[0].2 > 5, "{turned:?}");
+    assert_eq!(turned[0], turned[1]);
+}
+
+#[test]
 fn native_right_press_survives_script_look_cancellation() {
     let (mut app, window, _) = fixture(vec![look(1000)]);
     frame(&mut app, 0);
