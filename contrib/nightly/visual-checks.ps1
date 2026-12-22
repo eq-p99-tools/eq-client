@@ -50,13 +50,22 @@ function Test-Visual([string]$exe) {
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
     $all = Join-Path $folder 'all'
     $first = Compare-Scenes $tool $exe $settings @() $all $minutes
-    if ($first -is [string]) { Add-Visual "Screenshots: not checked, $first."; return }
+    if ($first -is [string]) {
+        Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        Add-Visual "Screenshots: not checked, $first."
+        return
+    }
 
     $differ = @($first.Keys | Where-Object { $first[$_].status -eq 'fail' -or $first[$_].status -eq 'missing' })
     $second = $null
     if ($differ.Count) {
-        $second = Compare-Scenes $tool $exe $settings $differ (Join-Path $folder 'changed') $minutes
-        if ($second -is [string]) { Add-Visual "Screenshots: the second look failed, $second; what follows is from the first."; $second = $null }
+        $again = Join-Path $folder 'changed'
+        $second = Compare-Scenes $tool $exe $settings $differ $again $minutes
+        if ($second -is [string]) {
+            Remove-Item -LiteralPath $again -Recurse -Force -ErrorAction SilentlyContinue
+            Add-Visual "Screenshots: the second look failed, $second; what follows is from the first."
+            $second = $null
+        }
     }
     $script:Results.visual = @(foreach ($name in $first.Keys) {
         $scene = if ($second -and $differ -ccontains $name -and $second.Contains($name)) { $second[$name] } else { $first[$name] }
