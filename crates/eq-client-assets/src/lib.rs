@@ -44,7 +44,10 @@ pub mod ui;
 pub mod xmi;
 pub mod zone_sounds;
 mod zone_source;
-pub use zone_source::{LayoutInForce, ZoneLayout, ZoneSource, layout_on_server, zone_source};
+pub use zone_source::{
+    ComparedLines, LayoutChoice, LayoutInForce, ZoneLayout, ZoneSource, layout_on_server,
+    zone_source,
+};
 
 use graphics_packs::{GraphicsPacks, TextureIndex};
 use std::collections::HashMap;

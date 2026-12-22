@@ -28,9 +28,11 @@ number theirs apart: Lavastorm's EQG has 10 to 60, and a server running the
 classic zone lists 1, 2, 25 and so on. `layout_on_server` loads the version with
 more of its own numbers on the list, whatever the option says. More, not all,
 since a server may list lines a file lacks. The option settles only what the
-list cannot: a tie, and an EQG without numbered zone lines. A server that lists
+list cannot: a tie, and a zone one of whose versions has no numbered zone
+lines. A server that lists
 none of the EQG's numbers gets the classic zone. The load waits for the list for
-ten seconds at most and then takes the classic zone.
+ten seconds at most and then takes the classic zone. The log names the three
+lists and the choice each time.
 
 The option belongs to the character and is read as a zone starts loading. The
 scene, its collision and regions, the walking map built over them and the

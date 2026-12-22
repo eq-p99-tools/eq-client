@@ -53,9 +53,8 @@ pub(crate) fn eqg_name(stem: &str) -> String {
 /// names: a chosen file may still be refused by its reader, and is never
 /// swapped for the other one then.
 ///
-/// The original program (`eqgame.exe` 0x444116) tries the EQG first. No
-/// server says which layout it runs, so the player does, and the classic one
-/// is the default (Adam's choice, 12-22).
+/// The original program (`eqgame.exe` 0x444116) tries the EQG first. Online,
+/// [`crate::layout_on_server`] chooses the layout.
 ///
 /// # Errors
 /// The error of opening an EQG that is there but cannot be opened, when the

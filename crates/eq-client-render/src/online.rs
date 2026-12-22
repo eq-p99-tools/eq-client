@@ -972,16 +972,19 @@ fn start_entry(
         state.zone_lines = Some(lines);
         state.loading.start(id, move || {
             let loading = std::time::Instant::now();
-            let layout = eq_client_assets::layout_on_server(&directory, &zone, asked, || {
-                let listed = told.recv_timeout(ZONE_LINES_WAIT).ok();
-                info!(zone, ?listed, "The zone lines the server lists");
-                listed
+            let choice = eq_client_assets::layout_on_server(&directory, &zone, asked, || {
+                told.recv_timeout(ZONE_LINES_WAIT).ok()
             });
-            if layout != asked {
+            let layout = choice.layout;
+            if let Some(lines) = choice.compared {
                 info!(
                     zone,
+                    listed = ?lines.listed,
+                    classic = ?lines.classic,
+                    revamped = ?lines.revamped,
+                    ?asked,
                     ?layout,
-                    "The server's zone lines choose this version of the zone"
+                    "Chose the zone's version by the zone lines the server lists"
                 );
             }
             let source = eq_client_world::zone::SceneSource {

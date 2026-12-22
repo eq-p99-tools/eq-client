@@ -137,6 +137,26 @@ pub fn zone_source(
     })
 }
 
+/// What [`layout_on_server`] chose, and from which numbers.
+#[derive(Debug)]
+pub struct LayoutChoice {
+    /// The layout to load.
+    pub layout: ZoneLayout,
+    /// The numbers it compared, for a zone whose version they can tell.
+    pub compared: Option<ComparedLines>,
+}
+
+/// The zone lines' numbers of a zone's two versions and of the server.
+#[derive(Debug)]
+pub struct ComparedLines {
+    /// The server's list, or none when it never came.
+    pub listed: Option<Vec<u32>>,
+    /// The classic zone's own; empty too when that archive can't be read.
+    pub classic: BTreeSet<u32>,
+    /// The EQG's own.
+    pub revamped: BTreeSet<u32>,
+}
+
 /// The layout to load a zone in on a server whose numbered zone lines `listed`
 /// gives (none when it never says). `asked` is the player's own choice.
 ///
@@ -146,8 +166,8 @@ pub fn zone_source(
 /// classic zone lists 1, 2, 25 and so on. In the other version the player would
 /// arrive under the floor or in lava, so the one with more of its lines listed
 /// loads, whatever the player asked. The player's choice settles a tie, and a
-/// zone whose EQG has no numbered lines. A server that lists none of the EQG's,
-/// or nothing at all, gets the classic zone.
+/// zone one of whose versions has no numbered lines to compare. A server that
+/// lists none of the EQG's, or nothing at all, gets the classic zone.
 ///
 /// Only a zone installed both ways asks for the list.
 pub fn layout_on_server(
@@ -155,7 +175,7 @@ pub fn layout_on_server(
     name: &str,
     asked: ZoneLayout,
     listed: impl FnOnce() -> Option<Vec<u32>>,
-) -> ZoneLayout {
+) -> LayoutChoice {
     // A file that can't be read keeps the choice, so its load says why.
     let revamped = zone_source(directory, name, ZoneLayout::Revamped)
         .ok()
@@ -163,19 +183,33 @@ pub fn layout_on_server(
         .and_then(|source| crate::eqg::zone_line_numbers(source.path(), name).ok())
         .filter(|numbers| !numbers.is_empty());
     let Some(revamped) = revamped else {
-        return asked;
+        return LayoutChoice {
+            layout: asked,
+            compared: None,
+        };
     };
-    let listed = listed().unwrap_or_default();
-    let count = |numbers: BTreeSet<u32>| numbers.iter().filter(|n| listed.contains(n)).count();
-    let revamped = count(revamped);
-    if revamped == 0 {
-        return ZoneLayout::Classic;
-    }
+    let listed = listed();
+    // Unreadable here, the classic zone says why if it is the one to load.
     let classic = crate::load_zone_regions(directory, name, ZoneLayout::Classic)
-        .map_or(0, |regions| count(regions.zone_line_numbers()));
-    match revamped.cmp(&classic) {
+        .map(|regions| regions.zone_line_numbers())
+        .unwrap_or_default();
+    let count = |numbers: &BTreeSet<u32>| {
+        let listed = listed.as_deref().unwrap_or_default();
+        numbers.iter().filter(|n| listed.contains(n)).count()
+    };
+    let layout = match count(&revamped).cmp(&count(&classic)) {
+        _ if count(&revamped) == 0 => ZoneLayout::Classic,
+        _ if classic.is_empty() => asked,
         Ordering::Greater => ZoneLayout::Revamped,
         Ordering::Equal => asked,
         Ordering::Less => ZoneLayout::Classic,
+    };
+    LayoutChoice {
+        layout,
+        compared: Some(ComparedLines {
+            listed,
+            classic,
+            revamped,
+        }),
     }
 }

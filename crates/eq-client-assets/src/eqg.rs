@@ -1123,7 +1123,8 @@ mod tests {
     fn the_version_with_more_of_its_zone_lines_on_the_servers_list_loads() {
         use crate::ZoneLayout::{Classic, Revamped};
         let choice = |dir: &tempfile_dir::Dir, asked, listed: Option<&[u32]>| {
-            crate::layout_on_server(dir.path(), "example", asked, || listed.map(<[u32]>::to_vec))
+            let listed = || listed.map(<[u32]>::to_vec);
+            crate::layout_on_server(dir.path(), "example", asked, listed).layout
         };
         let lines = descriptor_with_lines(&["ATP_01_Exit", "ATP_02_Exit"]);
         let dir = install(&[("example.zon", &lines)]);
@@ -1143,23 +1144,29 @@ mod tests {
     #[test]
     fn the_players_choice_stands_without_two_versions_to_tell_apart() {
         use crate::ZoneLayout::{Classic, Revamped};
-        let unasked = || panic!("the server's list is not needed");
+        let chosen = |dir: &tempfile_dir::Dir, asked| {
+            let unasked = || panic!("the server's list is not needed");
+            let choice = crate::layout_on_server(dir.path(), "example", asked, unasked);
+            assert!(choice.compared.is_none());
+            choice.layout
+        };
+        let numbered = descriptor_with_lines(&["ATP_01_Exit"]);
         // One version installed.
-        let alone = install(&[("example.zon", &descriptor_with_lines(&["ATP_01_Exit"]))]);
-        // An EQG without numbered zone lines.
+        let alone = install(&[("example.zon", &numbered)]);
+        // An EQG without numbered zone lines, then a classic zone without.
         let unnumbered = install(&[("example.zon", &descriptor_with_lines(&["AWT_01"]))]);
         install_classic(&unnumbered, &[1]);
+        let bare = install(&[("example.zon", &numbered)]);
+        install_classic(&bare, &[]);
         for asked in [Classic, Revamped] {
-            assert_eq!(
-                crate::layout_on_server(unnumbered.path(), "example", asked, unasked),
-                asked
-            );
-            let layout = crate::layout_on_server(alone.path(), "example", asked, unasked);
-            assert!(
-                crate::zone_source(alone.path(), "example", layout)
-                    .unwrap()
-                    .is_eqg()
-            );
+            assert_eq!(chosen(&alone, asked), asked);
+            assert_eq!(chosen(&unnumbered, asked), asked);
+            let listed = |listed| {
+                let listed = || Some(vec![listed]);
+                crate::layout_on_server(bare.path(), "example", asked, listed).layout
+            };
+            assert_eq!(listed(10), asked);
+            assert_eq!(listed(1), Classic);
         }
     }
 

@@ -1015,8 +1015,10 @@ fn load_told(installation: &std::path::Path, asks: bool, lines: u32) -> String {
         app.update();
         let chat = app.world().resource::<super::super::chat::ChatState>();
         let system = chat.history.lines(eq_client_core::chat::ChatTab::System);
-        if let Some((_, line)) = system.last() {
-            return line.message.text.clone();
+        // The arrival is said before the load ends.
+        let mut said = system.iter().map(|(_, line)| &line.message.text);
+        if let Some(text) = said.find(|text| !text.starts_with("Arrived")) {
+            return text.clone();
         }
         assert!(std::time::Instant::now() < deadline, "the load never ended");
     }

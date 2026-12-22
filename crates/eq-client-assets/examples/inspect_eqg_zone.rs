@@ -4,8 +4,9 @@
 //! `inspect_eqg_zone <install directory> <zone> [x y z]` reads the EQG even
 //! where a classic archive is installed beside it: the archive and any
 //! descriptor beside it are copied into a temporary directory for the read. With a point, in
-//! world coordinates, it also reports the region there and the floors under
-//! and over it.
+//! world coordinates, it also reports the region there, the floors under and
+//! over it, every terrain face in that column (walked through or not), and the
+//! nearest spots to stand in lava.
 use eq_client_assets::ZoneAsset;
 use glam::{Mat4, Quat, Vec3};
 use libeq::pfs::PfsReader;
@@ -61,6 +62,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     meshes(&mut archive, &files)?;
     materials(&mut archive, &files)?;
+    if let Some(point) = point {
+        column(&mut archive, &files, Vec3::from_array(point))?;
+    }
     ordinary(&path, loose.as_deref(), &name, point)
 }
 
@@ -289,6 +293,42 @@ fn meshes(archive: &mut PfsReader<File>, files: &[String]) -> Result<(), Box<dyn
     Ok(())
 }
 
+/// Every terrain face the vertical line through a world point meets, with its
+/// flags and material, those the zone's solids leave out included.
+fn column(
+    archive: &mut PfsReader<File>,
+    files: &[String],
+    point: Vec3,
+) -> Result<(), Box<dyn Error>> {
+    let at = eq_client_axes::from_world(point);
+    let mut met = Vec::new();
+    for file in files.iter().filter(|file| is(file, "ter")) {
+        let bytes = archive.get(file)?.ok_or("missing mesh")?;
+        let mesh = mesh::parse(&bytes)?;
+        for triangle in &mesh.triangles {
+            let corners = triangle.vertex_indices.map(|index| {
+                eq_client_axes::from_wld(Vec3::from_array(mesh.vertices[index as usize].position))
+            });
+            let Some((height, up)) = height(corners, at) else {
+                continue;
+            };
+            let material = match mesh.materials.get(triangle.material_index as usize) {
+                Some(material) => {
+                    String::from_utf8_lossy(mesh.string(material.name_offset)?).into_owned()
+                }
+                None => "(none)".to_owned(),
+            };
+            met.push((height, up, triangle.flags, material));
+        }
+    }
+    met.sort_by(|a, b| a.0.total_cmp(&b.0));
+    println!("Terrain faces in the column of {point}: height, upward share, flags, material:");
+    for (height, up, flags, material) in met {
+        println!("  {height:.3} {up:.2} {flags:#x} {material:?}");
+    }
+    Ok(())
+}
+
 /// The first material of each shader, with every property it carries.
 fn materials(archive: &mut PfsReader<File>, files: &[String]) -> Result<(), Box<dyn Error>> {
     let mut seen = std::collections::BTreeSet::new();
@@ -423,7 +463,9 @@ fn ordinary(
                 zone.regions.liquid_region_count()
             );
             if let Some(point) = point {
-                at(&zone, eq_client_axes::from_world(Vec3::from_array(point)));
+                let point = eq_client_axes::from_world(Vec3::from_array(point));
+                at(&zone, point);
+                lava(&zone, point);
             }
         }
         Err(error) => println!("Ordinary solids refused: {error}"),
@@ -464,6 +506,64 @@ fn at(zone: &ZoneAsset, point: Vec3) {
     );
     for (height, up) in heights {
         println!("  {height:.3} {up:.2}");
+    }
+}
+
+/// The nearest spots with lava at least four units deep over a floor and
+/// nothing solid just above, so a character can drop in.
+fn lava(zone: &ZoneAsset, near: Vec3) {
+    const CELL: f32 = 20.0;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "zones span thousands of units"
+    )]
+    let cell = |value: f32| (value / CELL).floor() as i64;
+    #[expect(clippy::cast_precision_loss, reason = "zones span thousands of units")]
+    let middle = |cell: i64| (cell as f32 + 0.5) * CELL;
+    let mut columns: BTreeMap<(i64, i64), Vec<[Vec3; 3]>> = BTreeMap::new();
+    for face in &zone.collision {
+        let face = face.map(Vec3::from_array);
+        let low = face[0].min(face[1]).min(face[2]);
+        let high = face[0].max(face[1]).max(face[2]);
+        for x in cell(low.x)..=cell(high.x) {
+            for z in cell(low.z)..=cell(high.z) {
+                columns.entry((x, z)).or_default().push(face);
+            }
+        }
+    }
+    let filled = |x: f32, height: f32, z: f32| {
+        zone.regions.liquid_at([x, height, z]) == Some(eq_client_assets::regions::Liquid::Lava)
+    };
+    let mut spots = Vec::new();
+    for (&(x, z), faces) in &columns {
+        let (x, z) = (middle(x), middle(z));
+        let mut met: Vec<(f32, f32)> = faces
+            .iter()
+            .filter_map(|face| height(*face, Vec3::new(x, 0.0, z)))
+            .collect();
+        met.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (index, &(floor, up)) in met.iter().enumerate() {
+            let mut surface = floor + 0.5;
+            while filled(x, surface, z) && surface < floor + 200.0 {
+                surface += 0.5;
+            }
+            let above = met.get(index + 1).map_or(f32::INFINITY, |next| next.0);
+            if up.abs() > 0.5 && surface > floor + 4.0 && above > surface + 15.0 {
+                spots.push((Vec3::new(x, floor, z), surface));
+            }
+        }
+    }
+    println!("Open floors under lava: {}; the nearest:", spots.len());
+    spots.sort_by(|a, b| {
+        a.0.distance_squared(near)
+            .total_cmp(&b.0.distance_squared(near))
+    });
+    for (floor, surface) in spots.iter().take(12) {
+        let world = eq_client_axes::to_world(*floor);
+        println!(
+            "  {:.1} {:.1}: floor {:.2}, lava to {surface:.2}",
+            world.x, world.y, world.z
+        );
     }
 }
 
