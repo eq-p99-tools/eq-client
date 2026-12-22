@@ -44,10 +44,14 @@ function New-State {
 function ConvertTo-Ordered($object) {
     if ($object -is [Management.Automation.PSCustomObject]) {
         $table = [ordered]@{}
-        foreach ($property in $object.PSObject.Properties) { $table[$property.Name] = ConvertTo-Ordered $property.Value }
+        foreach ($property in $object.PSObject.Properties) {
+            # An array is built here and not returned from a call: PowerShell 5.1 wraps a returned one, and
+            # writes it as { value, Count } the next time.
+            $table[$property.Name] = if ($property.Value -is [array]) { $null } else { ConvertTo-Ordered $property.Value }
+            if ($property.Value -is [array]) { $table[$property.Name] = @(foreach ($item in $property.Value) { ConvertTo-Ordered $item }) }
+        }
         return $table
     }
-    if ($object -is [array]) { return , @($object | ForEach-Object { ConvertTo-Ordered $_ }) }
     $object
 }
 
@@ -113,13 +117,13 @@ function Get-LogPath([string]$sha, [string]$what) { Join-Path $RunDir ('{0}-{1}.
 function Test-ByScript([string]$sha, [int]$run) {
     $env:EQ_BISECT_REVISION = $sha
     $shell = (Get-Process -Id $PID).Path
-    $code = Invoke-Timed (Get-LogPath $sha "script-$run") $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $State.reproducer.script)
+    $code = Invoke-Timed (Get-LogPath $sha "script-$run") $shell @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Here 'bisect-script.ps1'), $State.reproducer.script)
     if ($null -eq $code) { return New-Answer 'skip' "ran over $($State.reproducer.timeout_minutes) minutes" }
     switch ($code) {
         0 { New-Answer 'good' 'exit 0' }
         1 { New-Answer 'bad' 'exit 1' }
         77 { New-Answer 'missing' 'the script says something it needs is not there (exit 77)' }
-        125 { New-Answer 'skip' 'the script cannot judge this revision (exit 125)' }
+        125 { New-Answer 'skip' 'the script stopped, or cannot judge this revision (exit 125)' }
         default { New-Answer 'skip' "the script's setup failed (exit $code)" }
     }
 }
@@ -181,7 +185,7 @@ function Measure-Revision([string]$sha, [int]$pairs) {
         $failed = Build-Client $one
         if ($failed) { return New-Answer 'skip' $(if ($one -eq $sha) { $failed } else { "the good end $failed" }) }
     }
-    $runs = Measure-SideBySide (Get-BuiltExe $State.good) (Get-BuiltExe $sha) (Get-BenchScene) $pairs
+    $runs = Measure-SideBySide (Get-BuiltExe $State.good) (Get-BuiltExe $sha) (Get-BenchScene) $pairs $sha.Substring(0, 8)
     if ($runs.reason) {
         if ($runs.reason -match 'figures') { return New-Answer 'skip' $runs.reason }
         return New-Answer 'noisy' $runs.reason
@@ -254,7 +258,7 @@ function Test-Ends {
     if ($figures.Contains('verdict')) { return New-Answer $figures.verdict "the ends could not be measured: $($figures.why)" }
     $limits = Get-Limits
     $metric = $State.reproducer.metric
-    if (-not $limits.Contains($metric)) { return New-Answer 'skip' "no such figure: $metric" }
+    if ($figures.control -le 0) { return New-Answer 'skip' "the good end has no $metric to measure a slowdown against" }
     $grown = $figures.mine - $figures.control
     if ($grown -lt $limits[$metric].least -or $grown -lt $figures.control * $limits[$metric].share) {
         return New-Answer 'good' "$metric is $($figures.mine) at the bad end and $($figures.control) at the good one: no slowdown to look for"

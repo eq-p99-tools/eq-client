@@ -6,7 +6,7 @@
 #      movement crate alone. Times each step.
 #   3. Build the release client and measure fixed offline scenes with --bench: frame times (mean, p95,
 #      p99, worst, hitches) and the process's peak memory, `repeats` runs each (nightly-config.json), median and slowest run kept.
-#   4. Compare with budgets.json, with the previous night and with the last good build
+#   4. Compare with budgets.json, with the previous night and with a kept good build
 #      (perf-history.ps1): a scene that looks slower is measured again side by side with that build,
 #      and only a confirmed slowdown is reported, with the commits it can have come from.
 #   5. A smoke login on a local EQEmu test server (config smoke_login, off by default): log in with the

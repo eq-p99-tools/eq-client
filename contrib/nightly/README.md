@@ -2,7 +2,9 @@
 
 An unattended nightly check of `main` on a Windows development PC: CI's
 Windows checks, a frame-time and memory bench of fixed offline scenes against
-budgets, and one short report. Nothing here connects to a server.
+budgets and against a kept good build, and one short report. The only server it
+ever connects to is the local test server of the smoke login, off by default.
+`bisect.ps1` finds the commit behind a defect or a slowdown.
 
 1. Copy this folder to `<workspace>\.local\nightly`, where `<workspace>\repos\eq-client`
    is a clone of this repository.
@@ -25,7 +27,7 @@ Each run:
   process's peak memory, sampled from outside;
 - compares the figures with `budgets.json`. A scene without a budget gets one
   from that night's figures times `budget_margins`; edit the file to tighten it;
-- checks every scene for a slowdown against the last good build (below);
+- checks every scene for a slowdown against the build that set its level (below);
 - with `smoke_login.enabled`, logs in to a local EQEmu test server with the
   release client: in the background, with its own settings folder holding one
   login server, straight to `server` and `character`. Once in the world, a
@@ -60,19 +62,21 @@ files), the load before the runs, every run's mean and their spread, the frame-t
 tails, hitches, startup and peak memory.
 
 A night is held to the scene's level, the best that three good nights in a row had
-under the same setup, so a creep is measured from where it began. A night with other
+under the same setup. The build that set the level is kept under `exes\`, so a creep
+is measured from where it began and not from last night. A night with other
 work running, a loaded processor (`idle_load_limit`, 15 percent) or a failed run is
 kept but not judged.
 
-A scene over its limits is not reported yet. The last good build, kept under `exes\`,
-and tonight's are measured in turns, `recheck_pairs` (4) times each, and then:
+A scene over its limits is not reported yet. The build that set the level and
+tonight's are measured in turns, `recheck_pairs` (4) times each, and then:
 
 - tonight's is slower in at least three pairs of four: a problem in the report, with
-  the figures and the commits since the last good build, and the eq-network range if
+  the figures and the commits since that build, and the eq-network range if
   the pin moved. It is repeated each night, without a new recheck, until it is fixed
   or accepted;
 - both are alike and slow: the machine changed, not the client. The report says so,
-  and the scene gets a new level;
+  and the scene gets a new level. The first night under a new setup, such as a new
+  graphics driver, is always measured this way;
 - neither is slow any more, or the runs disagree: said in the report, judged as nothing.
 
 `nightly.ps1 -Accept SCENE` takes a slowdown worth its price as the new level.
@@ -91,7 +95,7 @@ worktree, with a script, a focused test or a bench scene as its question:
 
 It asks both ends several times first and goes no further unless they differ and hold
 still. A revision that does not build, lacks the test or gives noisy answers is
-skipped, never counted as the defect, and missing assets stop the search. It names one
+skipped, as is one whose script throws, never counted as the defect, and missing assets stop the search. It names one
 commit only when the commits on both sides of the change answered, and answered the same
 again; otherwise it gives the range left. `bisect\<name>\report.md` has every answer
 with its evidence. `-Until 16:50` stops it in time and `-Resume` goes on. See the top of

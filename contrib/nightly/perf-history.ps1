@@ -2,12 +2,12 @@
 #
 # history.jsonl beside this script holds one line per scene and run: the revision, the SDK pin, the
 # setup it was measured under, the load, every run's figures and the verdict. From it each night's
-# figures are judged against the last comparable good ones. A slowdown is never reported from one
-# night's figures alone: the last good build, kept under exes\, is measured again in turns with
-# tonight's, on the same machine within the same minutes.
+# figures are judged against the scene's level under the same setup. A slowdown is never reported from
+# one night's figures alone: the build that set the level, kept under exes\, is measured again in turns
+# with tonight's, on the same machine within the same minutes.
 #
-# Verdicts: good       no slower than the scene's level; a candidate for "last good"
-#           slower     slower than the last good build, confirmed side by side
+# Verdicts: good       no slower than the scene's level; can set the level
+#           slower     slower than the build that set the level, confirmed side by side
 #           busy       something else ran, or the machine was loaded: not judged
 #           failed     some of its runs gave no figures: not judged
 #           noisy      looked slower, and did not when measured again: not judged
@@ -92,15 +92,18 @@ function Get-SceneSetup($scene, $machine) {
     $setup.scene = ($scene | ConvertTo-Json -Compress -Depth 5)
     # The zone's own archives by count and size, so a changed installation is seen.
     $files = @(Get-ChildItem -Path (Join-Path $Config.eq_dir ($scene.zone + '*')) -File -ErrorAction SilentlyContinue)
-    $setup.zone_files = '{0} files, {1} bytes' -f $files.Count, [long](($files | Measure-Object Length -Sum).Sum)
+    $bytes = 0L
+    foreach ($file in $files) { $bytes += $file.Length }
+    $setup.zone_files = '{0} files, {1} bytes' -f $files.Count, $bytes
     $setup
 }
 
 # The names of the setup fields that differ, with both values.
 function Compare-Setup($now, $before) {
-    foreach ($name in $now.Keys) {
-        $old = Get-Value $before $name
-        if ([string]$old -cne [string]$now[$name]) { '{0} was "{1}", now "{2}"' -f $name, $old, $now[$name] }
+    $names = if ($now -is [Collections.IDictionary]) { @($now.Keys) } else { @($now.PSObject.Properties | ForEach-Object { $_.Name }) }
+    foreach ($name in $names) {
+        $old = Get-Value $before $name; $new = Get-Value $now $name
+        if ([string]$old -cne [string]$new) { '{0} was "{1}", now "{2}"' -f $name, $old, $new }
     }
 }
 
@@ -143,42 +146,57 @@ function Select-Current($history) {
     $current
 }
 
-# main's last record with one of these verdicts whose figures can be compared with: not one whose own
-# bench looked worse than it was.
-function Get-Last($current, [string[]]$verdicts) {
+# main's last record that was good or a slowdown confirmed side by side. The later nights of an open
+# slowdown are left out: they were only compared with it, and could creep on past it.
+function Get-LastJudged($current, [string[]]$verdicts) {
     $current | Where-Object {
-        (Get-Field $_ 'ref') -eq 'main' -and $verdicts -contains (Get-Field $_ 'verdict') -and -not (Get-Field $_ 'unrepeated' $false)
+        (Get-Field $_ 'ref') -eq 'main' -and $verdicts -contains (Get-Field $_ 'verdict') -and
+            ((Get-Field $_ 'verdict') -eq 'good' -or (Get-Field $_ 'confirmed' $false))
     } | Select-Object -Last 1
 }
 
-# main's good records under tonight's setup. A record that starts a new level (the machine changed
-# under both builds alike) leaves the ones before it behind.
-function Select-Comparable($history, $setup) {
-    $good = @()
-    foreach ($record in @(Select-Current $history)) {
-        if ((Get-Field $record 'verdict') -ne 'good' -or (Get-Field $record 'ref') -ne 'main') { continue }
-        if (@(Compare-Setup $setup (Get-Field $record 'setup')).Count) { continue }
-        if (Get-Field $record 'new_level' $false) { $good = @() }
-        $good += $record
-    }
-    $good
-}
-
-# The level to hold a scene to: figure by figure, the lowest median of three good nights in a row.
-# One lucky night does not lower it, a real gain does, and a slow creep is measured from where it
-# began instead of from last night.
-function Get-Level($good) {
-    $good = @($good)
-    if (-not $good.Count) { return $null }
-    $level = [ordered]@{}
-    foreach ($name in (Get-Limits).Keys) {
-        $values = @($good | ForEach-Object { Get-Field $_ $name } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
-        if (-not $values.Count) { continue }
-        $level[$name] = if ($values.Count -lt 3) { Get-Median $values } else {
-            (@(for ($i = 0; $i -le $values.Count - 3; $i++) { Get-Median $values[$i..($i + 2)] }) | Measure-Object -Minimum).Minimum
+# What main's builds did under this setup, oldest first: one mark for every good night, and a firm one
+# for a kept build measured side by side when the setup, or the machine under it, had changed. Such a
+# change leaves the marks before it behind.
+function Get-Marks($current, $setup) {
+    $marks = @()
+    foreach ($record in @($current)) {
+        $verdict = Get-Field $record 'verdict'
+        if ((Get-Field $record 'ref') -ne 'main' -or @(Compare-Setup $setup (Get-Field $record 'setup')).Count) { continue }
+        if ($verdict -ne 'good' -and -not (Get-Field $record 'confirmed' $false)) { continue }
+        if (Get-Field $record 'new_level' $false) { $marks = @() }
+        $recheck = Get-Field $record 'recheck'
+        if ($recheck -and -not $marks.Count) {
+            $marks += [pscustomobject]@{ firm = $true; head = $record.against; network_pin = Get-Field $record 'against_pin'; figures = $recheck.good }
+        }
+        if ($verdict -eq 'good') {
+            $marks += [pscustomobject]@{ firm = $false; head = $record.head; network_pin = Get-Field $record 'network_pin'; figures = $record }
         }
     }
+    $marks
+}
+
+# The level to hold a scene to, figure by figure: { value; mark }, the mark being the build that set it.
+# It is the lowest of the firm marks and of the medians of three marks in a row, so one lucky night does
+# not lower it and a real gain does. Until there is either, the first mark is the level. A slow creep is
+# so compared with, and measured beside, the build it began from and not last night's.
+function Get-Level($marks) {
+    $level = [ordered]@{}
+    foreach ($name in (Get-Limits).Keys) {
+        $known = @($marks | Where-Object { $null -ne (Get-Value $_.figures $name) } |
+            ForEach-Object { [pscustomobject]@{ value = [double](Get-Value $_.figures $name); mark = $_ } })
+        if (-not $known.Count) { continue }
+        $levels = @($known | Where-Object { $_.mark.firm })
+        for ($i = 0; $i -le $known.Count - 3; $i++) { $levels += @($known[$i..($i + 2)] | Sort-Object value)[1] }
+        $level[$name] = if ($levels.Count) { $levels | Sort-Object value | Select-Object -First 1 } else { $known[0] }
+    }
     $level
+}
+
+function Get-LevelFigures($level) {
+    $figures = [ordered]@{}
+    foreach ($name in $level.Keys) { $figures[$name] = $level[$name].value }
+    $figures
 }
 
 # The commits after $good up to $bad on main's own line, newest first, and the SDK's between their pins.
@@ -203,7 +221,7 @@ function Format-Suspects($suspects, [int]$show = 12) {
 
 function Get-KeptExe([string]$head) { Join-Path $Here "exes\$head\eq-client.exe" }
 
-# Keeps tonight's client for later side by side runs, and only the builds history still points at.
+# Keeps tonight's client for later side by side runs, and of the older ones only those still needed.
 function Save-Exe([string]$exe, [string]$head) {
     $kept = Get-KeptExe $head
     if (-not (Test-Path -LiteralPath $kept)) {
@@ -213,7 +231,15 @@ function Save-Exe([string]$exe, [string]$head) {
     $needed = @($head)
     foreach ($scene in $Config.scenes) {
         $current = @(Select-Current (Read-History $scene.name))
-        foreach ($verdict in 'good', 'slower') { $needed += Get-Field (Get-Last $current $verdict) 'head' }
+        $needed += Get-Field (Get-LastJudged $current 'slower') 'head'
+        # Under tonight's setup and the last good night's: what set the level, and the last three, whose
+        # middle one the next night can make the level.
+        foreach ($record in @((Get-LastJudged $current 'good'), ($current | Select-Object -Last 1) | Where-Object { $_ })) {
+            $marks = @(Get-Marks $current (Get-Field $record 'setup'))
+            $needed += @($marks | Select-Object -Last 3 | ForEach-Object { $_.head })
+            $level = Get-Level $marks
+            $needed += @($level.Keys | ForEach-Object { $level[$_].mark.head })
+        }
     }
     Get-ChildItem -LiteralPath (Join-Path $Here 'exes') -Directory | Where-Object { $needed -notcontains $_.Name } |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
@@ -249,7 +275,7 @@ function Resolve-SideBySide($goodRuns, $nowRuns) {
 
 # Measures two builds of one scene in turns (good, now, now, good, ...), so whatever drifts on the
 # machine meanwhile falls on both. $null runs, and a reason, when it could not.
-function Measure-SideBySide([string]$goodExe, [string]$nowExe, $scene, [int]$pairs) {
+function Measure-SideBySide([string]$goodExe, [string]$nowExe, $scene, [int]$pairs, [string]$tag = 'recheck') {
     $sides = @{ good = @(); now = @() }
     for ($i = 1; $i -le $pairs; $i++) {
         $order = if ($i % 2) { 'good', 'now' } else { 'now', 'good' }
@@ -257,7 +283,7 @@ function Measure-SideBySide([string]$goodExe, [string]$nowExe, $scene, [int]$pai
             $busy = Wait-Quiet
             if ($busy) { return [pscustomobject]@{ reason = "$busy kept running" } }
             $exe = if ($side -eq 'good') { $goodExe } else { $nowExe }
-            $one = Measure-Scene $exe $scene $i "recheck-$side-"
+            $one = Measure-Scene $exe $scene $i "$tag-$side-"
             if (-not $one.ok) { return [pscustomobject]@{ reason = "a run of the $side build gave no figures (exit $($one.exit))" } }
             $busy = Get-Busy
             if ($busy) { return [pscustomobject]@{ reason = "$busy started during a run" } }
@@ -286,34 +312,40 @@ function Get-SceneVerdict($figures, $history, $setup, [string]$exe, [scriptblock
     }
 
     $current = @(Select-Current $history)
-    $lastGood = Get-Last $current 'good'
+    $lastGood = Get-LastJudged $current 'good'
     if (-not $lastGood) { $record.verdict = 'good'; $record.why = 'the first result to compare with'; $record.new_level = $true; return $record }
-    $comparable = @(Select-Comparable $history $setup)
-    $changed = @()
+    $level = Get-Level @(Get-Marks $current $setup)
     $slower = @()
-    $level = Get-Level $comparable
-    if ($comparable.Count) {
-        $slower = @(Compare-Figures $record $level)
+    $changed = @()
+    if ($level.Count) {
+        $slower = @(Compare-Figures $record (Get-LevelFigures $level))
         if (-not $slower.Count) { $record.verdict = 'good'; return $record }
+        $against = $level[$slower[0].name].mark
     } else {
-        $changed = @(Compare-Setup $setup (Get-Field $lastGood 'setup'))
+        # Nothing was measured under this setup yet: measure beside the build that set the last one's level.
+        $changed = @(Compare-Setup $setup $lastGood.setup)
+        $last = Get-Level @(Get-Marks $current $lastGood.setup)
+        $against = $last[0].mark
     }
 
     # An open slowdown already has its suspects: say it is still there, unless it got worse again.
-    $against = $lastGood
+    $previous = Get-LastJudged $current 'good', 'slower'
+    $isOpen = (Get-Field $previous 'verdict') -eq 'slower'
     $worse = $false
-    $previous = Get-Last $current 'good', 'slower'
-    if ((Get-Field $previous 'verdict') -eq 'slower' -and -not @(Compare-Setup $setup (Get-Field $previous 'setup')).Count) {
-        if (-not @(Compare-Figures $record $previous).Count) {
-            $record.verdict = 'slower'; $record.since = Get-Field $previous 'since' $previous.head
-            $record.slower = $slower; $record.suspects = Get-Field $previous 'suspects'; $record.open = $true
-            return $record
+    if ($isOpen) {
+        $open = [ordered]@{ since = $previous.since; suspects = $previous.suspects; open = $true }
+        if (-not @(Compare-Setup $setup $previous.setup).Count) {
+            if (-not @(Compare-Figures $record $previous.recheck.now).Count) {
+                $record.verdict = 'slower'; $record.slower = $slower
+                foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
+                return $record
+            }
+            $against = $previous
+            $worse = $true
         }
-        $against = $previous
-        $worse = $true
     }
 
-    $record.against = $against.head
+    $record.against = $against.head; $record.against_pin = Get-Field $against 'network_pin'
     $goodExe = Get-KeptExe $against.head
     if (-not (Test-Path -LiteralPath $goodExe)) {
         $record.verdict = 'unsettled'; $record.slower = $slower
@@ -329,26 +361,25 @@ function Get-SceneVerdict($figures, $history, $setup, [string]$exe, [scriptblock
     if ($result.verdict -eq 'unsettled') {
         $record.verdict = 'unsettled'; $record.slower = $slower; $record.why = 'the side by side runs disagree'
     } elseif ($result.verdict -eq 'slower') {
-        $record.verdict = 'slower'; $record.since = $record.head; $record.slower = $result.slower
-        $record.suspects = Get-Suspects $against $record
-        if (-not $worse -and (Get-Field $previous 'verdict') -eq 'slower') {
+        $record.verdict = 'slower'; $record.confirmed = $true; $record.slower = $result.slower
+        if ($isOpen -and -not $worse) {
             # The same open slowdown, only measured again because the setup changed under it.
-            $record.since = Get-Field $previous 'since' $previous.head
-            $record.suspects = Get-Field $previous 'suspects'; $record.open = $true
+            foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
+        } else {
+            $record.since = $record.head; $record.suspects = Get-Suspects $against $record
         }
     } elseif ($worse) {
         # No worse than the build of the open slowdown after all: that one stands.
-        $record.verdict = 'slower'; $record.since = Get-Field $previous 'since' $previous.head
-        $record.slower = $slower; $record.suspects = Get-Field $previous 'suspects'; $record.open = $true
-        $record.unrepeated = $true
-    } elseif ($level -and -not @(Compare-Figures $result.now $level).Count) {
+        $record.verdict = 'slower'; $record.slower = $slower
+        foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
+    } elseif ($level.Count -and -not @(Compare-Figures $result.now (Get-LevelFigures $level)).Count) {
         $record.verdict = 'noisy'; $record.slower = $slower
         $record.why = "looked slower ($(Format-Slower $slower)) and did not when measured again"
-    } elseif ($level -and @($runs.good | Where-Object { @(Compare-Figures $_ $level).Count }).Count -lt [math]::Ceiling($result.pairs * 0.75)) {
+    } elseif ($level.Count -and @($runs.good | Where-Object { @(Compare-Figures $_ (Get-LevelFigures $level)).Count }).Count -lt [math]::Ceiling($result.pairs * 0.75)) {
         $record.verdict = 'unsettled'; $record.slower = $slower
         $record.why = "the build of $($against.head) was slow in some side by side runs and not in others"
     } else {
-        # The last good build runs like tonight's now, so our code is not what changed.
+        # The build that set the level runs like tonight's now, so our code is not what changed.
         $record.verdict = 'good'; $record.new_level = $true
         $record.why = if ($changed.Count) { 'a new setup, and both builds run alike: ' + ($changed -join '; ') }
             else { "the machine changed, not the client: the build of $($against.head) now runs alike ($(Format-Slower $slower))" }
@@ -366,7 +397,10 @@ function Test-Regressions([string]$exe) {
     $records = @(foreach ($figures in $Results.bench) {
         $scene = $Config.scenes | Where-Object { $_.name -ceq $figures.scene } | Select-Object -First 1
         $measure = { param($goodExe, $nowExe) Measure-SideBySide $goodExe $nowExe $scene $pairs }
-        Get-SceneVerdict $figures @(Read-History $figures.scene) (Get-SceneSetup $scene $machine) $exe $measure
+        # One scene that cannot be judged costs that scene, not the others' records.
+        try { Get-SceneVerdict $figures @(Read-History $figures.scene) (Get-SceneSetup $scene $machine) $exe $measure } catch {
+            Add-Problem ('the regression check of {0} stopped: {1} {2}' -f $figures.scene, $_.Exception.Message, $_.InvocationInfo.PositionMessage)
+        }
     })
     foreach ($record in $records) {
         Add-History $record
@@ -378,12 +412,15 @@ function Test-Regressions([string]$exe) {
                 $still = if ($record.Contains('open')) { "still slower since $($record.since)" } else { 'slower, confirmed side by side' }
                 Add-Problem ('{0} is {1}: {2}; {3}' -f $record.scene, $still, (Format-Slower $record.slower), (Format-Suspects $record.suspects))
             }
-            'unsettled' { $lines += "$($record.scene) looked slower ($(Format-Slower $record.slower)) and was not settled$why" }
+            'unsettled' {
+                $looked = if (@($record.slower).Count) { "looked slower ($(Format-Slower $record.slower))" } else { 'has a new setup' }
+                $lines += "$($record.scene) $looked and was not settled$why"
+            }
             default { $lines += "$($record.scene) not judged$why" }
         }
     }
     $Results.regressions = $records
     Save-Exe $exe $Results.head
     $slowerCount = @($records | Where-Object { $_.verdict -eq 'slower' }).Count
-    $Results.regression_lines = @(('Regression check: {0} of {1} scenes judged, {2} slower than the last good build.' -f $judged, $records.Count, $slowerCount)) + $lines
+    $Results.regression_lines = @(('Regression check: {0} of {1} scenes judged, {2} slower than its good build.' -f $judged, $records.Count, $slowerCount)) + $lines
 }

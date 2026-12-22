@@ -7,8 +7,8 @@
 # along main's own line (--first-parent), so the answer is one merged change.
 #
 # A reproducer, one of:
-#   -Script FILE     a .ps1 run in the worktree at each revision. Exit 0: fine. 1: the defect. 125: this
-#                    revision cannot be judged. 77: something the test needs is missing, such as an
+#   -Script FILE     a .ps1 run in the worktree at each revision. Exit 0: fine. 1: the defect. 125, or a
+#                    script that throws: this revision cannot be judged. 77: something the test needs is missing, such as an
 #                    EverQuest installation, which stops the search. Any other exit is a broken setup and
 #                    skips the revision.
 #   -Test NAME       a focused test: `cargo test -p PACKAGE NAME -- --exact`. A revision that does not
@@ -77,6 +77,7 @@ if ($Resume) {
     if (Test-Path -LiteralPath $StateFile) { throw "bisect\$Name exists. Go on with -Resume, or choose another -Name." }
     $kinds = @($Script, $Test, $Scene | Where-Object { $_ })
     if ($kinds.Count -ne 1) { throw 'Give one reproducer: -Script, -Test or -Scene.' }
+    if ($Scene -and -not (Get-Limits).Contains($Metric)) { throw "-Metric is one of: $(@((Get-Limits).Keys) -join ', ')." }
     if (-not $Good -or -not $Bad) { throw 'Give both ends: -Good and -Bad.' }
     New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
     if (-not $NoFetch) { Invoke-Git $Main 'fetch', '--quiet', 'origin' | Out-Null }
@@ -98,7 +99,13 @@ if ($State.reproducer.script -and (Get-Content -LiteralPath $State.reproducer.sc
 $Deadline = Get-Deadline $Until
 $script:QuietDeadline = if ($Deadline) { $Deadline } else { (Get-Date).AddHours(12) }
 
-# No login, no one's settings, CI's build environment.
+# No login, no one's settings, CI's build environment; all put back at the end, for whoever runs this
+# from a shell of their own.
+$before = @{}
+foreach ($variable in 'EQ_ACCOUNT', 'EQ_PASSWORD', 'EQ_CLIENT_SETTINGS_DIR', 'EQ_BISECT_REVISION', 'CARGO_PROFILE_DEV_DEBUG',
+    'CARGO_PROFILE_TEST_DEBUG', 'CARGO_TERM_COLOR', 'CARGO_TARGET_DIR') {
+    $before[$variable] = [Environment]::GetEnvironmentVariable($variable)
+}
 foreach ($variable in 'EQ_ACCOUNT', 'EQ_PASSWORD') {
     [Environment]::SetEnvironmentVariable($variable, $null)
 }
@@ -116,11 +123,12 @@ try {
     $State.outcome = 'stopped'
     $State.why = '{0} {1}' -f $_.Exception.Message, $_.InvocationInfo.PositionMessage
 } finally {
+    foreach ($variable in $before.Keys) { [Environment]::SetEnvironmentVariable($variable, $before[$variable]) }
+    # A stopped search keeps its worktree, whose build the next start can use.
+    if (-not $KeepWorktree -and $State.outcome -ne 'stopped') { Remove-OwnWorktree }
     Save-State
     $report = Format-BisectReport
     Set-Content -LiteralPath (Join-Path $RunDir 'report.md') -Value $report -Encoding UTF8
-    # A stopped search keeps its worktree, whose build the next start can use.
-    if (-not $KeepWorktree -and $State.outcome -ne 'stopped') { Remove-OwnWorktree }
 }
 $report
 exit $code

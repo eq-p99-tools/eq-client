@@ -96,6 +96,8 @@ function Wait-Quiet {
 function Measure-Scene([string]$exe, $scene, [int]$index, [string]$tag = '') {
     $name = '{0}{1}-{2}' -f $tag, $scene.name, $index
     $json = Join-Path $RunDir "bench-$name.json"
+    # An earlier run's figures must never pass for this one's.
+    Remove-Item -LiteralPath $json -Force -ErrorAction SilentlyContinue
     $settings = Join-Path $env:TEMP "eq-nightly-settings-$name"
     Remove-Item -LiteralPath $settings -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $settings | Out-Null
