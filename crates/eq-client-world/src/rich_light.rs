@@ -321,9 +321,9 @@ pub struct RichState {
     active: bool,
     /// The zone isn't outdoors: the base holds all its light.
     interior: bool,
-    /// No daylight reaches the zone at any hour, so its brightest places are
-    /// its lamps' pools and the camera takes the tone curve.
-    lamplit: bool,
+    /// The camera's tone curve, where no daylight reaches the zone at any
+    /// hour, so that its brightest places are its lamps' pools.
+    curve: Option<Tonemapping>,
     /// The zone the materials below belong to.
     zone: String,
     lit: HashSet<AssetId<Mesh>>,
@@ -602,10 +602,10 @@ pub fn gather(
         && qol.on(eq_client_core::qol::Fix::RichLighting)
         && lighting::in_scene(scene.as_deref(), world);
     state.interior = state.active && lighting::by_vertex(scene.as_deref(), world);
-    state.lamplit = state.interior
-        && !world
-            .sky()
-            .is_some_and(|sky| crate::daylight::follows_day(&sky));
+    let daylit = world
+        .sky()
+        .is_some_and(|sky| crate::daylight::follows_day(&sky));
+    state.curve = (state.interior && !daylit).then_some(tuning.tone);
     let presentation = options.options.presentation;
     let shadows_only = !state.active
         && presentation.shadows
@@ -1055,11 +1055,7 @@ pub fn grade(
     }
     // The tone curve only where no day comes: it would grey one, and noon on
     // Everfrost's snow lost its shape to it.
-    let curve = if state.active && state.lamplit {
-        tuning.tone
-    } else {
-        Tonemapping::Linear
-    };
+    let curve = state.curve.unwrap_or(Tonemapping::Linear);
     // The glow, and with it the camera's high dynamic range target, follows
     // the options alone, not whether a zone is in: taken away at each zone
     // change and given back after, the camera's target format changed
