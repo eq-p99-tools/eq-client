@@ -17,7 +17,11 @@ use std::path::{Path, PathBuf};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use eq_client_assets::{ZoneAsset, ui::InstalledClient};
 use eq_client_core::{
-    WorldPosition, character_creation::Draft, creation::Rules, machine::DisplaySnapshot,
+    WorldPosition,
+    character_creation::Draft,
+    clock::{Fog, ZoneSky},
+    creation::Rules,
+    machine::DisplaySnapshot,
 };
 use eq_client_render::{
     Preview, ProjectionStyle, Source, TradePreview, ValidationAction, ViewerConfig, WeatherPreview,
@@ -122,6 +126,15 @@ struct Arguments {
     /// player's windows show.
     #[arg(long, conflicts_with = "online")]
     demo_player: bool,
+    /// Light the `--demo-player` zone by the sky, time type and fog its server
+    /// would send, so a zone below ground isn't lit like noon outdoors.
+    #[arg(
+        long,
+        value_name = "SKY,TIME_TYPE,RED,GREEN,BLUE,NEAR,FAR",
+        requires = "demo_player",
+        value_parser = zone_sky
+    )]
+    demo_sky: Option<ZoneSky>,
     /// Show synthetic moving entities offline, without connecting to a server.
     #[arg(long, conflicts_with = "online")]
     demo_entities: bool,
@@ -687,6 +700,40 @@ fn texture_warning(error: &std::io::Error) {
     eprintln!("warning: could not read graphics pack, using installed textures: {error}");
 }
 
+/// The zone the window opens on and the layout it was read in, which the
+/// session and the viewer then share. A zone that can't be read ends the run.
+fn first_zone(
+    eq_directory: &Path,
+    arguments: &Arguments,
+) -> (ZoneAsset, eq_client_assets::LayoutInForce) {
+    let layout = eq_client_assets::LayoutInForce::default();
+    if arguments
+        .force_qol
+        .contains(&eq_client_core::qol::Fix::RevampedZones)
+    {
+        layout.set(eq_client_assets::ZoneLayout::Revamped);
+    }
+    let read = eq_client_assets::graphics_packs::read_textures(
+        &arguments.graphics_pack,
+        |ids| {
+            eq_client_assets::load_zone_with_graphics(
+                eq_directory,
+                &arguments.zone,
+                layout.get(),
+                ids,
+            )
+        },
+        texture_warning,
+    );
+    match read {
+        Ok(zone) => (zone, layout),
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn preview_character(
     eq_directory: &Path,
     arguments: &Arguments,
@@ -781,18 +828,7 @@ fn main() {
         eprintln!("error: cannot select graphics packs: {error}");
         std::process::exit(2);
     });
-    let zone = match eq_client_assets::graphics_packs::read_textures(
-        &arguments.graphics_pack,
-        |ids| eq_client_assets::load_zone_with_graphics(&eq_directory, &arguments.zone, ids),
-        texture_warning,
-    ) {
-        Ok(zone) => zone,
-        Err(error) => {
-            eprintln!("error: {error}");
-            std::process::exit(1);
-        }
-    };
-
+    let (zone, zone_layout) = first_zone(&eq_directory, &arguments);
     print_summary(&zone);
     if arguments.inspect_only {
         return;
@@ -815,6 +851,7 @@ fn main() {
             session_options(
                 &arguments,
                 (&eq_directory, settings.as_deref()),
+                &zone_layout,
                 local,
                 display.clone(),
             ),
@@ -824,7 +861,7 @@ fn main() {
     let config = viewer_config(
         arguments,
         client,
-        (eq_directory, settings),
+        (eq_directory, zone_layout, settings),
         (script, script_follow),
         (local, display),
     );
@@ -877,10 +914,39 @@ fn creation_draft(face: &str) -> Result<Draft, &'static str> {
     Ok(draft)
 }
 
+/// Reads a zone's sky, time type, fog colour and fog distances.
+fn zone_sky(text: &str) -> Result<ZoneSky, String> {
+    let parts: Vec<_> = text.split(',').map(str::trim).collect();
+    let [sky, time_type, red, green, blue, near, far] = parts[..] else {
+        return Err("expected SKY,TIME_TYPE,RED,GREEN,BLUE,NEAR,FAR".to_owned());
+    };
+    let byte = |text: &str| {
+        text.parse::<u8>()
+            .map_err(|_| format!("{text:?}: expected a number from 0 to 255"))
+    };
+    let distance = |text: &str| {
+        text.parse::<f32>()
+            .ok()
+            .filter(|distance| distance.is_finite() && *distance >= 0.0)
+            .ok_or_else(|| format!("{text:?}: expected a distance"))
+    };
+    let fog = Fog {
+        color: [byte(red)?, byte(green)?, byte(blue)?],
+        near: distance(near)?,
+        far: distance(far)?,
+    };
+    Ok(ZoneSky {
+        sky: byte(sky)?,
+        time_type: byte(time_type)?,
+        fog: [fog; 4],
+    })
+}
+
 /// Configures the synthetic content of an offline run.
 fn offline_source(arguments: &Arguments) -> Source {
     Source::Offline(Preview {
         player: arguments.demo_player,
+        sky: arguments.demo_sky,
         entities: arguments.demo_entities,
         inventory: arguments.demo_inventory,
         bank: arguments.demo_bank,
@@ -923,11 +989,13 @@ fn online_source(
 fn session_options(
     arguments: &Arguments,
     (install, settings): (&Path, Option<&Path>),
+    zone_layout: &eq_client_assets::LayoutInForce,
     local_only: bool,
     display: DisplaySnapshot,
 ) -> session::SessionOptions {
     session::SessionOptions {
         install: install.to_path_buf(),
+        zone_layout: zone_layout.clone(),
         settings: settings.map(Path::to_path_buf),
         display,
         seconds: arguments.session_seconds,
@@ -1010,7 +1078,11 @@ fn launch_session(launcher: &logins::Launcher, preset: usize) -> eq_client_rende
 fn viewer_config(
     arguments: Arguments,
     client: Option<InstalledClient>,
-    (eq_directory, settings_directory): (PathBuf, Option<PathBuf>),
+    (eq_directory, zone_layout, settings_directory): (
+        PathBuf,
+        eq_client_assets::LayoutInForce,
+        Option<PathBuf>,
+    ),
     (script, script_follow): ScriptInput,
     (local, display): (bool, DisplaySnapshot),
 ) -> ViewerConfig {
@@ -1037,6 +1109,7 @@ fn viewer_config(
         camera_distance: arguments.camera_distance,
         terrain_only: arguments.terrain_only,
         eq_directory: Some(eq_directory),
+        zone_layout,
         installed_client: client.unwrap_or_default(),
         entity_distance: arguments.entity_distance,
         forced_qol: arguments.force_qol.clone(),
