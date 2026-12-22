@@ -699,7 +699,7 @@ impl super::ClientWorld {
                 ..super::Target::default()
             };
         }
-        if !changes.ignored {
+        if !changes.ignored() {
             changes
                 .notices
                 .push(Notice::TargetRefused(reason.to_owned()));
