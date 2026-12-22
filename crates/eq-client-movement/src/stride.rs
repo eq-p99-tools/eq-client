@@ -26,6 +26,7 @@ use super::{
 };
 use eq_client_core::movement::{CarrierSample, MAX_GROUNDED_STEP, climb_reach, program_steps};
 use eq_client_core::{ClientCommand, HeadingUpdate, WorldPosition, render_position};
+use std::cmp::Ordering;
 
 /// How much of the session's own rounding a sample may lean on.
 const ROUNDING: f32 = 0.005;
@@ -198,11 +199,10 @@ impl Stride {
 
     /// Whether every place the session may have the player at has this
     /// heading, which it takes a combined diagonal by.
-    #[allow(clippy::float_cmp, reason = "the session compares the headings so")]
     pub(crate) fn heads(&self, heading: f32) -> bool {
         self.bases
             .iter()
-            .all(|basis| basis.place.heading == heading)
+            .all(|basis| basis.place.heading.partial_cmp(&heading) == Some(Ordering::Equal))
     }
 
     /// Whether a jump waits for the session's next word. It counts a jump's
