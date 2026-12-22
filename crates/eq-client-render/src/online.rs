@@ -153,7 +153,6 @@ pub(super) struct Panels<'w> {
     motion: ResMut<'w, super::motion::Controls>,
     movement_sync: Option<ResMut<'w, super::options::MovementSync>>,
     inventory: ResMut<'w, super::inventory::InventoryState>,
-    combat: ResMut<'w, super::combat::CombatState>,
     trade: ResMut<'w, super::trade::TradeState>,
     items: ResMut<'w, super::items::ItemState>,
     book: Option<ResMut<'w, super::spellbook::BookSelection>>,
@@ -229,9 +228,9 @@ impl Panels<'_> {
     }
 
     /// Reconcile merchant intent only with admitted worker updates.
-    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes, world: &ClientWorld) {
+    fn merchant_news(&mut self, update: &WorldUpdate, changes: &mut Changes) {
         if !changes.ignored()
-            && let Some(notice) = self.trade.merchant_news(update, world)
+            && let Some(notice) = self.trade.merchant_news(update, changes.merchant_trade)
         {
             changes.notices.push(notice);
         }
@@ -254,9 +253,6 @@ impl Panels<'_> {
         self.trade.killed(state.world(), &changes.kills, now);
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
-        }
-        if changes.attack_ended {
-            self.combat.end_quietly();
         }
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
@@ -321,21 +317,21 @@ impl Panels<'_> {
                     *present_error,
                     state.world.inventory(),
                 ),
-                Reply::LootRequest {
-                    session_id,
-                    created,
-                    request,
-                    status,
-                } => {
-                    if let Some(reason) =
-                        self.trade
-                            .loot_result(state, *session_id, *created, *request, status)
-                    {
-                        chat.refuse(reason);
+                Reply::LootRefused { request, reason } => {
+                    if matches!(request, eq_client_core::loot::LootRequest::Item { .. }) {
+                        self.trade.stop_looting_all();
+                    }
+                    // The wait it was refused for already shows.
+                    if reason != eq_client_core::abilities::PENDING_ASK_REASON {
+                        chat.refuse(reason.clone());
                     }
                 }
-                Reply::LootTaken { place, accepted } => self.trade.taken(*place, *accepted),
-                Reply::LootReceived { place } => self.trade.received(*place),
+                Reply::LootTaken { accepted, .. } => {
+                    if !accepted {
+                        self.trade.stop_looting_all();
+                    }
+                }
+                Reply::LootReceived { .. } => self.trade.stop_looting_all(),
                 // A crossing without a transfer releases the movement hold.
                 Reply::ZoneLineRefused => self.motion.crossing_resolved(),
                 Reply::UnderworldRefused => self.motion.underworld_refused(),
@@ -458,9 +454,7 @@ impl Panels<'_> {
         ) {
             state.deletion.ended();
             // Requests and choices made in the old admission are void.
-            self.combat.reset();
             *self.items = super::items::ItemState::default();
-            self.trade.reset_opening_shop();
             if let Some(book) = self.book.as_mut() {
                 **book = super::spellbook::BookSelection::default();
             }
@@ -556,12 +550,14 @@ type Definitions<'w> = (
     Option<Res<'w, super::options::OptionsState>>,
 );
 
-/// Session input and the viewer-local ordinal used to trace its application.
+/// Session input, the viewer-local ordinal used to trace its application and
+/// the interface recording that notes when it came.
 type ReceiveContext<'w, 's> = (
     Res<'w, Updates>,
     Option<Res<'w, super::login::FrontEnd>>,
     Option<ResMut<'w, super::outbox::Outbox>>,
     Local<'s, u64>,
+    Option<ResMut<'w, super::ui_replay::Tape>>,
 );
 
 /// Applies the session's news to the world and shows what it changed. The
@@ -573,7 +569,7 @@ type ReceiveContext<'w, 's> = (
 )]
 pub(super) fn receive(
     mut commands: Commands,
-    (updates, front, outbox, mut damage_trace_ordinal): ReceiveContext<'_, '_>,
+    (updates, front, outbox, mut damage_trace_ordinal, mut tape): ReceiveContext<'_, '_>,
     definitions: Definitions<'_>,
     mut state: ResMut<OnlineState>,
     mut panels: Panels,
@@ -611,7 +607,12 @@ pub(super) fn receive(
             }
         })
         .take(BATCH)
-        .inspect(|_| taken += 1)
+        .inspect(|update| {
+            taken += 1;
+            if let Some(tape) = tape.as_deref_mut() {
+                tape.news(update);
+            }
+        })
         // Provider facts precede the admission/loading gate. The producer binding
         // is retained verbatim, including for old queued Connecting notifications.
         .filter(|update| {
@@ -691,7 +692,7 @@ pub(super) fn receive(
                 .sounds
                 .combat_news(&state.world, &update, &changes, death_voice, now);
             panels.sounds.door_news(&state.world, &update, now);
-            panels.merchant_news(&update, &mut changes, &state.world);
+            panels.merchant_news(&update, &mut changes);
             if let Some(reason) = changes.reset {
                 state.movement_reports.reset();
                 chat.socials = super::socials::Inbox::default();

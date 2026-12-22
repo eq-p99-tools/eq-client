@@ -23,6 +23,7 @@
 | [Consider presentation](consider-presentation.md) | Which color and phrase a consider shows, and the unpatched Titanium path |
 | [Terrain materials](terrain-materials.md) | Material sidedness and animated textures |
 | [Settings](settings.md) | Per-character files, display options and quality-of-life choices |
+| [Departures](departures.md) | Known differences from the original client that have no setting |
 | [Titanium Options audit](titanium-options-audit.md) | Native tabs, working controls, missing bindings and placement differences |
 | [Zone lighting](zone-lighting.md) | How zones without a sky are lit, as the original's engine lights them |
 | [Zone file formats](zone-formats.md) | Which of a zone's installed archives the client reads |
@@ -31,6 +32,7 @@
 | [Script workbench](scripts/README.md) | In-game editing, examples, language, UI targets and execution controls |
 | [Support and validation](../SUPPORT.md) | What this client adds to the server feature table, its limits and evidence requirements |
 | [Architecture](../ARCHITECTURE.md) | Module ownership, command flow, async work and extension contracts |
+| [Interface timing replays](ui-replay.md) | Recording which frame input and updates fell in, and replaying it offline in a test |
 | [Crash and hang reports](crash-reports.md) | What the client writes on this PC when it panics, hangs or ends without a word, and how to file a report |
 | [Development](development.md) | Builds, checks, dependency updates and documentation maintenance |
 | [Releasing](releasing.md) | How a version is built, checked and published |

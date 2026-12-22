@@ -752,6 +752,9 @@ fn prepare_size(
         effective.area.height.max(query_minimum.unwrap_or(0.0)),
     );
     state.sizing(sizing, authored, reflow::floor(id, authored));
+    if sizing.is_some() {
+        state.formerly_scoped(reflow::former_scope(skin, screen));
+    }
     let free = matches!(id.skin().resizing(), Some(Resizing::Free(_)));
     if let Some(size) = state.preferred_size().filter(|_| !free) {
         effective.area.width = size.x;
@@ -1746,8 +1749,7 @@ pub(crate) fn buttons(
         Res<super::options::OptionsState>,
         Res<super::online::OnlineState>,
     ),
-    (combat, reports, controls): (
-        Res<super::combat::CombatState>,
+    (reports, controls): (
         Res<crate::report_windows::ReportWindows>,
         Option<Res<crate::motion::Controls>>,
     ),
@@ -1860,7 +1862,7 @@ pub(crate) fn buttons(
             (None, None, Some(crate::character_select::Action::Choose(slot))) => {
                 chosen == Some(*slot)
             }
-            (None, None, _) => latched || stealth || (attack && combat.auto_attack),
+            (None, None, _) => latched || stealth || (attack && online.world().attack().on()),
         };
         let greyed = greyed
             || selector.is_some_and(|button| !button.offered(online.world()))
