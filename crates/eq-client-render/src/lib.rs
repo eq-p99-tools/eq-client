@@ -51,6 +51,8 @@ mod arrival;
 pub(crate) use eq_client_world::asset_loads;
 mod attention;
 pub(crate) use eq_client_state::background;
+#[cfg(test)]
+mod assembly_tests;
 mod bazaar;
 pub mod bench;
 mod book_delete;
@@ -212,6 +214,7 @@ mod zone;
 mod zone_audio;
 pub(crate) use eq_client_world::zone_navmesh;
 
+use bevy::app::PluginGroupBuilder;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Captured, Screenshot, save_to_disk};
 use eq_client_assets::ZoneAsset;
@@ -367,17 +370,40 @@ fn seed_official_options(
 }
 
 /// Opens a window and renders a loaded zone until the user closes it.
+pub fn run(
+    zone: ZoneAsset,
+    character: Option<CharacterAsset>,
+    config: ViewerConfig,
+    source: Source,
+) -> i32 {
+    profile_files::save_in_background();
+    match assemble(zone, character, config, source, |platform| platform) {
+        Ok((mut app, final_status)) => exit_status(&app.run(), final_status),
+        Err(error) => {
+            error!(%error, "Cannot create script control directory; use a new directory");
+            2
+        }
+    }
+}
+
+/// Builds the whole viewer without running it. `platform` may replace what
+/// needs a screen or a graphics card; everything else is what the player's
+/// run has. Beside the app is the receiver that says a controlled
+/// script's last status was written.
+///
+/// # Errors
+/// Says why the script control directory could not be made.
 #[allow(
     clippy::too_many_lines,
     reason = "keep startup resource, plugin and system installation order visible"
 )]
-pub fn run(
+fn assemble(
     zone: ZoneAsset,
     character: Option<CharacterAsset>,
     mut config: ViewerConfig,
     source: Source,
-) -> i32 {
-    profile_files::save_in_background();
+    platform: impl FnOnce(PluginGroupBuilder) -> PluginGroupBuilder,
+) -> std::io::Result<(App, Option<std::sync::mpsc::Receiver<()>>)> {
     config.no_sound = holds_no_sound(config.eq_directory.as_deref());
     if config.no_sound {
         info!("Sound is off: the installation holds nosound.txt");
@@ -460,7 +486,7 @@ pub fn run(
     .insert_resource(outbox);
     init_presentation(&mut app);
     app.insert_resource(options::OptionsState::new(&option_defaults).forcing(&forced_qol));
-    app.add_plugins(
+    app.add_plugins(platform(
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(window),
@@ -473,7 +499,7 @@ pub fn run(
                 custom_layer: |app| Some(exit_log::log_layers(app)),
                 ..default()
             }),
-    );
+    ));
     // The zones' music plays through a synthesizer on the player's SoundFont.
     {
         use bevy::audio::AddAudioSource as _;
@@ -516,13 +542,7 @@ pub fn run(
     install_overlays(&mut app);
     install_script(&mut app, (steps, follow), online);
     script::pointer::install(&mut app);
-    let final_status = match script::control::install(&mut app) {
-        Ok(status) => status,
-        Err(error) => {
-            error!(%error, "Cannot create script control directory; use a new directory");
-            return 2;
-        }
-    };
+    let final_status = script::control::install(&mut app)?;
     script_workbench::install(&mut app);
     if let Some(path) = screenshot {
         app.insert_resource(CaptureRequest {
@@ -530,7 +550,7 @@ pub fn run(
             settle_timer: Timer::from_seconds(screenshot_after, TimerMode::Once),
         });
     }
-    exit_status(&app.run(), final_status)
+    Ok((app, final_status))
 }
 
 /// What the tests of the windows start from.
