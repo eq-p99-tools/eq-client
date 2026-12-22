@@ -60,8 +60,8 @@ Bazaar/trader browsing, bandolier/belt actions, task journal, titles, AA purchas
 and Sacrifice remain excluded on P99. Spellbook deletion is not offered there
 either, since P99 refused one. Moving entries remains available. Bind Wound can target
 yourself or a nearby player. The bandages still come from your inventory.
-`/pet` knows the Hold, Feign, NoCast and Focus orders, but P99 is offered none of
-them. EQEmu is offered all four, and Quarm and TAKP Hold and Feign. These limits do not establish server refusals.
+`/pet` knows the Hold, Feign, NoCast and Focus orders, but P99 offers none of
+them. EQEmu offers all four; Quarm and TAKP offer Hold and Feign. These limits do not establish server refusals.
 
 Quarm and TAKP share the EQMac path. Much of what they offer comes from reading each
 server's own source and is tested with synthetic fixtures; the feature table marks
