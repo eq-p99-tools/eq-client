@@ -10,12 +10,13 @@ use super::place::{Carry, Placed};
 use super::ready::Ready;
 use super::{
     Act, Before, Capability, Controls, Fix, InputReads, InputWrites, Instant, MotionInput,
-    MovementMode, PROGRAM_TICK_SECONDS, SURFACE_HOP_INTERVAL, SURFACE_HOP_PUSH, SURFACE_HOP_RISE,
-    SurfaceRollback, Vec2, Vec3, WATER_JUMP, debug, owned_swim, stroke_pitch, surface_hop_ground,
-    swim_speed, swim_stroke, wet_stroke_rate,
+    MovementMode, PROGRAM_TICK_SECONDS, SURFACE_HOP_INTERVAL, SurfaceRollback, Vec2, Vec3,
+    WATER_JUMP, debug, owned_swim, stroke_pitch, swim_speed, swim_stroke, wet_stroke_rate,
 };
 use eq_client_core::movement::physics::{Physics, State, States};
-use eq_client_core::movement::water::{WetCoefficients, WetInput};
+use eq_client_core::movement::water::{
+    SURFACE_HOP_PUSH, SURFACE_HOP_RISE, WetCoefficients, WetInput,
+};
 use eq_client_core::movement::{SurfaceDecline, SurfacePlan, SwimCalibration};
 
 /// What the water made of a sample.
@@ -236,20 +237,13 @@ fn plan(
             .surface_hop
             .is_none_or(|ready| before.settled.now >= ready);
         let looks = swimming && rested && pitch > 0.;
-        if looks && surface_hop_ground(world, feet, body.feet_offset, ahead) {
+        if looks && world.hop_ground(feet, body.feet_offset, ahead) {
             // The hop is the ordinary path's.
             controls
                 .water
                 .surface
                 .declined(eq_client_core::movement::SurfaceDecline::Contact);
         } else {
-            if looks {
-                // A look that finds no dry ground waits out the interval too
-                // (0x48a026), whichever path takes the stroke.
-                let next = Some(before.settled.now + SURFACE_HOP_INTERVAL);
-                controls.water.surface_hop = next;
-                rollback.hop = next;
-            }
             let rate = wet_stroke_rate(
                 swim,
                 mode,
@@ -281,9 +275,18 @@ fn plan(
                         },
                         seconds: span,
                         height: body.height,
+                        look: (rested && !looks && pitch > 0.).then_some(ahead),
                     },
                 )
             };
+            // A look that finds no dry ground waits out the interval too
+            // (0x48a793), whichever path takes the stroke.
+            let nothing = Some(eq_client_core::movement::HopLook::Nothing);
+            if looks || trial.as_ref().is_ok_and(|plan| plan.hop == nothing) {
+                let next = Some(before.settled.now + SURFACE_HOP_INTERVAL);
+                controls.water.surface_hop = next;
+                rollback.hop = next;
+            }
             surface_plan = settle(controls, before, rollback, set, trial);
         }
     } else {
@@ -534,7 +537,7 @@ fn hop(controls: &mut Controls, before: &Before, vertical: f32) {
         controls.water.surface_hop = Some(now + SURFACE_HOP_INTERVAL);
         let heading = eq_client_core::render_heading(current_heading);
         let facing = Vec3::new(heading.sin(), 0.0, heading.cos());
-        if surface_hop_ground(world, feet, body.feet_offset, facing) {
+        if world.hop_ground(feet, body.feet_offset, facing) {
             controls.water.surface_hop_applied = Some(now);
             let ([x, z], y) = controls.water.wet.units_per_second();
             let push = facing * SURFACE_HOP_PUSH / PROGRAM_TICK_SECONDS;

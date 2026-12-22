@@ -379,6 +379,7 @@ fn surface_wet_handback_copies_partial_phase_and_the_next_wet_call_exactly() {
         input,
         seconds,
         height: 6.,
+        look: None,
     };
     let mut one_call = seed;
     let (across, up) = one_call.advance(swim.set, input, 0.001);
@@ -446,6 +447,7 @@ fn surface_wet_partition_noise_over_ten_seconds_stays_inside_the_actual_clock_bo
                 input,
                 seconds: 0.1,
                 height: 6.,
+                look: None,
             },
         )
         .unwrap();
@@ -644,6 +646,7 @@ fn surface_handbacks_match_the_ordinary_controller_seeded_from_the_same_carried_
                     },
                     seconds: 0.1,
                     height: 6.,
+                    look: None,
                 },
             )
             .unwrap();

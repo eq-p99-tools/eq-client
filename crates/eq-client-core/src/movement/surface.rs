@@ -39,6 +39,19 @@ pub struct SurfaceStroke {
     pub seconds: f32,
     /// Original standing collision body height.
     pub height: f32,
+    /// The way a swimmer faces who looks up and is due another look for dry
+    /// ground to hop at; none for anyone else.
+    pub look: Option<Vec3>,
+}
+
+/// What a look for dry ground to hop at found during a plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HopLook {
+    /// Dry ground: the plan stops where it looked, in the water, and the hop
+    /// starts the next sample from there.
+    Ground,
+    /// None, and the wait for the next look starts.
+    Nothing,
 }
 
 /// A committed clock and its immutable collision context.
@@ -84,6 +97,8 @@ pub struct SurfacePlan {
     /// Actual ordinary partial-frame time before a new wet boundary.
     /// Zero for an existing epoch or an already-known boundary.
     pub boundary_delay: f32,
+    /// What the plan's look for dry ground found, where it took one.
+    pub hop: Option<HopLook>,
 }
 
 impl SurfaceClock {
@@ -264,6 +279,7 @@ impl SurfaceClock {
         let (mut left, mut pieces, mut tails, mut wet) = (stroke.seconds, 0_u32, 0_u32, false);
         let mut path = 0_f64;
         let mut led = Vec3::ZERO;
+        let (mut look, mut hop) = (stroke.look, None);
         // 250ms has at most sixteen physical portions plus a numeric tail.
         for _ in 0..17 {
             if left <= 0. {
@@ -281,6 +297,25 @@ impl SurfaceClock {
                 break;
             }
             let phase = clock.velocity.frame_phase().ok_or(SurfaceDecline::Phase)?;
+            // The program looks for ground to hop at on every frame that
+            // starts with the origin wet (0x4a2a7e-0x4a2ac4). A swimmer at
+            // the surface is dry on most frames, so a look only at the start
+            // of each sample could miss the wet ones for seconds.
+            if clock.crossed
+                && phase.at_boundary
+                && clock.medium != SurfaceRegion::Air
+                && let Some(ahead) = look.take()
+            {
+                if world.hop_ground(clock.feet, world.swim_probe(stroke.height).y, ahead) {
+                    if pieces == 0 {
+                        return Err(SurfaceDecline::Contact);
+                    }
+                    hop = Some(HopLook::Ground);
+                    left = 0.;
+                    break;
+                }
+                hop = Some(HopLook::Nothing);
+            }
             let medium = api_medium(clock.medium, clock.water, clock.clear, stroke.set)?;
             let mut trial = clock.velocity;
             let raw = trial
@@ -395,6 +430,7 @@ impl SurfaceClock {
             path,
             led,
             boundary_delay,
+            hop,
             clock,
         })
     }
@@ -574,6 +610,16 @@ fn api_medium(
 }
 
 impl CollisionWorld {
+    /// Whether the point the program's hop test samples is dry: ahead of the
+    /// origin along the heading by `origin`, its height above the soles, and
+    /// one unit below it (0x48a026, read R33b 3). Dry is no mapped water or
+    /// lava there.
+    #[must_use]
+    pub fn hop_ground(&self, feet: Vec3, origin: f32, ahead: Vec3) -> bool {
+        self.liquid_at(feet + ahead * origin + Vec3::Y * (origin - 1.0))
+            .is_none()
+    }
+
     fn same_surface_context(&self, other: &Self) -> bool {
         self.surface_context_change(other).is_none()
     }

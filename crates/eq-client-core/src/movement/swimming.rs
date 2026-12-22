@@ -262,21 +262,8 @@ impl CollisionWorld {
     /// parts end where the origin leaves the water, as the program's wet set
     /// does, and the one that takes it out keeps its whole travel. A swimmer
     /// without the program's body takes the sample whole.
-    ///
-    /// `back` points behind the heading and is as long as the session's
-    /// movement guard lets a frame's push go there: one frame's horizontal
-    /// travel. The program's push is as long as the frame's whole move, its
-    /// rise included, so a steep stroke or a hop could ask for more; that
-    /// push stops where the guard does.
     #[must_use]
-    pub fn wet_sample(
-        &self,
-        feet: Vec3,
-        delta: Vec3,
-        seconds: f32,
-        height: f32,
-        back: Vec3,
-    ) -> Vec3 {
+    pub fn wet_sample(&self, feet: Vec3, delta: Vec3, seconds: f32, height: f32) -> Vec3 {
         let frames = seconds / super::water::WET_FRAME_SECONDS;
         if self.body.coupled().is_none() || !frames.is_finite() || frames <= 0.0 {
             return self.wet_step(feet, delta, height);
@@ -285,14 +272,7 @@ impl CollisionWorld {
         let mut left = frames;
         while left > 1e-3 && self.in_swimmable_water(at, height) {
             let part = left.min(1.0);
-            let step = self.stroke(at, delta * (part / frames), height, Exit::Frame) - at;
-            let behind = step.dot(back.normalize_or_zero());
-            // A frame's move is one straight line, so a shorter one is clear.
-            at += if behind > back.length() {
-                step * (back.length() / behind)
-            } else {
-                step
-            };
+            at = self.stroke(at, delta * (part / frames), height, Exit::Frame);
             left -= part;
         }
         at

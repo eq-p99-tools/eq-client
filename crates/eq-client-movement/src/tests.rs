@@ -3542,7 +3542,9 @@ fn a_swimmer_with_the_programs_body_climbs_a_bank_it_meets_at_an_angle() {
     // Rivervale's bank (local look, 12-22): a rim about 2.2 over the water.
     // The hop is over in half a second, so the body has to be its own width
     // off the bank as it leaves the water, and sliding along the bank must
-    // not end its rise. The session bounds each push off the bank.
+    // not end its rise. The session bounds each push off the bank. The body
+    // is dry on most frames of a slide, so the hop has to be tried on every
+    // wet one: tried once a sample, some of these starts slid by for seconds.
     let radius = 1.78;
     let world = rim_pool(2.2)
         .with_body_sphere(eq_client_core::movement::BodySphere::new(radius, 3.75, 1.9))
@@ -3560,9 +3562,9 @@ fn a_swimmer_with_the_programs_body_climbs_a_bank_it_meets_at_an_angle() {
             0.5,
         )
         .with_body_regions(1.9, false);
-    for heading in [0.0, 30.0, 60.0, 452.0, 482.0] {
-        for pitch in [0.1, 0.5] {
-            for off in [2.0, 3.0, 5.0, 8.0] {
+    for heading in [0.0, 30.0, 60.0, 75.0, 85.0, 452.0, 482.0] {
+        for pitch in [0.1, 0.5, 1.0] {
+            for off in [2.0, 3.0, 3.89, 4.97, 5.0, 6.86, 7.67, 8.0] {
                 let seen = swim_from(
                     world.clone(),
                     Vec3::new(-off, -3.9, 0.0),

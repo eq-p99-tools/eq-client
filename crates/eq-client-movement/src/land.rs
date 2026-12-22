@@ -21,7 +21,6 @@ use super::{
 };
 use eq_client_core::movement::SurfacePlan;
 use eq_client_core::movement::physics::Physics;
-use eq_client_core::movement::water::WET_FRAME_SECONDS;
 
 /// Where a sample's step lands.
 pub(crate) struct Landed {
@@ -293,13 +292,7 @@ fn choose(
     } else if let Some(plan) = &shore {
         (plan.feet, MovementMode::Shoreline(plan.trace), false)
     } else if swimming && wet_travel.is_some() {
-        let heading = eq_client_core::render_heading(before.aimed.current_heading);
-        let most = controls
-            .granted
-            .swim
-            .map_or(0.0, |swim| swim.caps().horizontal * WET_FRAME_SECONDS);
-        let back = Vec3::new(heading.sin(), 0.0, heading.cos()) * -most;
-        let moved = world.wet_sample(feet, delta, wet_seconds, body.height, back);
+        let moved = world.wet_sample(feet, delta, wet_seconds, body.height);
         // A body that couldn't sink keeps its velocity but a fast fall
         // (0x48acef; read R41 c).
         if delta.y < 0.0 {

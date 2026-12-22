@@ -89,6 +89,7 @@ fn stroke(pitch: f32, ms: u64) -> SurfaceStroke {
         },
         seconds: std::time::Duration::from_millis(ms).as_secs_f32(),
         height: 6.677_319_5,
+        look: None,
     }
 }
 fn reference(pitch: f32, millis: u64) -> (f64, f64) {
@@ -399,7 +400,7 @@ fn a_sample_that_starts_on_a_wall_is_pushed_off_by_no_more_than_a_frame() {
         let ahead = Vec3::new(cos, 0., sin);
         let delta = ahead * 1.4;
         let behind = |to: Vec3| -(to - feet).dot(ahead);
-        let end = world.wet_sample(feet, delta, 0.1, height, ahead * -0.3);
+        let end = world.wet_sample(feet, delta, 0.1, height);
         assert!(
             behind(end) <= delta.length() / 6. + 0.001,
             "{degrees}: {end}"
@@ -412,7 +413,7 @@ fn a_sample_that_starts_on_a_wall_is_pushed_off_by_no_more_than_a_frame() {
 }
 
 #[test]
-fn a_hops_frame_keeps_its_rise_and_is_pushed_back_no_further_than_the_guard_allows() {
+fn a_hops_frame_keeps_its_whole_rise() {
     let height = 6.677_319_5;
     let frame = crate::movement::water::WET_FRAME_SECONDS;
     let hop = Vec3::new(0.38, 0.71, 0.);
@@ -420,18 +421,8 @@ fn a_hops_frame_keeps_its_rise_and_is_pushed_back_no_further_than_the_guard_allo
     // at the water's edge.
     let world = walled(50.);
     let feet = world.swim_probe(height) * -1. - Vec3::Y * 0.02;
-    let end = world.wet_sample(feet, hop, frame, height, Vec3::NEG_X * 0.28);
+    let end = world.wet_sample(feet, hop, frame, height);
     assert!((end - feet).distance(hop) < 0.002, "{end}");
-    // A solid can turn the frame; the share of it along `back` is held to
-    // the length of `back`, and the frame is shortened as a whole.
-    let world = walled(5.);
-    let feet = feet.with_x(5. - 1.78 - 0.000_5);
-    let along = Vec3::new(0.19, 0.71, 0.33);
-    let free = world.wet_sample(feet, along, frame, height, Vec3::Z * 9.) - feet;
-    let held = world.wet_sample(feet, along, frame, height, Vec3::Z * 0.1) - feet;
-    assert!(free.z > 0.3 && free.y > 0.7, "{free}");
-    assert!((held.z - 0.1).abs() < 0.001, "{held}");
-    assert!(held.distance(free * (held.z / free.z)) < 0.001, "{held}");
 }
 
 #[test]
