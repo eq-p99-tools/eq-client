@@ -1,5 +1,6 @@
 //! The editable message on the local player's inspection.
 use super::{OnlineState, Outbox, Shown, WindowId};
+use crate::controls_base::Interaction;
 use crate::keys::Holder;
 use crate::profile_files::{CharacterProfile, Profile, Store, exact_name};
 use bevy::{input_focus::InputFocus, prelude::*, text::EditableText};
@@ -21,6 +22,7 @@ pub(super) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &s
         },
         Interaction::default(),
         crate::windows::KeepsPress,
+        bevy::ui_widgets::TextInput,
         EditableText {
             max_characters: Some(LIMIT),
             allow_newlines: true,

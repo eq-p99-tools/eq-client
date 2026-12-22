@@ -1,5 +1,6 @@
 //! Native Raid details: requests remain separate from received server state.
 use super::{RaidAction, RaidChoice};
+use crate::controls_base::Interaction;
 use crate::keys::Holder;
 use crate::{
     online::OnlineState,
@@ -145,6 +146,7 @@ pub(crate) fn field(parent: &mut ChildSpawnerCommands, field: EditAction, area: 
         },
         Interaction::default(),
         crate::windows::KeepsPress,
+        bevy::ui_widgets::TextInput,
         EditableText {
             max_characters: Some(limit(field)),
             allow_newlines: field == EditAction::Motd,
@@ -438,6 +440,7 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls_base::Button;
     use crate::online::testing;
     use bevy::ecs::system::RunSystemOnce;
     use eq_client_core::{

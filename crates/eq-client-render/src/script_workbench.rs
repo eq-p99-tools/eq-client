@@ -1,6 +1,7 @@
 //! The in-client scenario workbench. Documents, execution and presentation stay
 //! separate; the command-line runner and this window use the same `Script`.
 
+use crate::controls_base::Interaction;
 mod editor;
 mod help;
 #[cfg(test)]

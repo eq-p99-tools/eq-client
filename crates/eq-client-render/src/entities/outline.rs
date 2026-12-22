@@ -46,7 +46,7 @@ pub(crate) struct EdgeMaterial {
 
 impl UiMaterial for EdgeMaterial {
     fn fragment_shader() -> ShaderRef {
-        "embedded://eq_client_render/entities/tracked_outline.wgsl".into()
+        "embedded://eq_client_render/entities/tracked_outline.wesl".into()
     }
 }
 
@@ -83,7 +83,7 @@ pub(crate) fn register(app: &mut App) {
 }
 
 fn install_shader(app: &mut App) {
-    embedded_asset!(app, "tracked_outline.wgsl");
+    embedded_asset!(app, "tracked_outline.wesl");
     app.add_plugins(UiMaterialPlugin::<EdgeMaterial>::default())
         .init_resource::<Mask>();
 }
