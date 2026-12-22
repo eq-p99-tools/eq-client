@@ -30,16 +30,23 @@ use crate::{
     lighting::{self, SceneLights},
     online::OnlineState,
     scene::Player,
-    zone_light::{self, BaseInputs, PassLight},
+    zone_light::{BaseInputs, Effect, PassLight},
 };
 use bevy::{
     asset::embedded_asset,
     camera::{Exposure, Hdr},
     core_pipeline::tonemapping::Tonemapping,
+    ecs::system::SystemParamItem,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
     post_process::bloom::Bloom,
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::{
+        render_resource::{
+            AsBindGroup, AsBindGroupError, BindGroupLayout, BindGroupLayoutEntry,
+            BindlessDescriptor, BindlessSlabResourceLimit, ShaderType, UnpreparedBindGroup,
+        },
+        renderer::RenderDevice,
+    },
     shader::ShaderRef,
 };
 use eq_client_movement::PlayerBody;
@@ -147,20 +154,8 @@ const DARK: f32 = 0.01;
 /// A zone surface lit per pixel (`rich_light.wgsl`).
 pub type RichMaterial = ExtendedMaterial<StandardMaterial, BaseLight>;
 
-/// The rich material's own values. Bindless where the GPU allows, as
-/// Bevy's standard material is, so the zone's thousands of surfaces draw
-/// in batches rather than one by one (each surface keeps its own material).
-///
-/// The index table also covers the standard material's bindings (0 to 49),
-/// although only the last entry is this type's own. Bevy 0.19 frees a
-/// material's textures by searching the tables in the wrong direction, which
-/// finds only what the last table covers. With a table of 50 alone, no
-/// texture of a rich material ever left the GPU, so each zone's stayed.
-/// Once `MaterialBindlessSlab::get_bindless_index_table` compares the right
-/// way round, the table can go back to 50 alone, with the shader's padding.
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-#[data(50, BaseLightUniform, binding_array(101))]
-#[bindless(index_table(range(0..51), binding(100)))]
+/// The rich material's own values.
+#[derive(Asset, Reflect, Debug, Clone)]
 pub struct BaseLight {
     /// The base light's tint.
     pub tint: LinearRgba,
@@ -174,7 +169,83 @@ pub struct BaseLight {
     pub limits: Vec4,
 }
 
+/// [`BaseLight`]'s bindings. Bindless where the GPU allows, as Bevy's
+/// standard material is, so the zone's thousands of surfaces draw in batches
+/// rather than one by one (each surface keeps its own material).
+///
+/// The index table also covers the standard material's bindings (0 to 49),
+/// although only the last entry is this type's own. Bevy 0.19 frees a
+/// material's textures by searching the tables in the wrong direction, which
+/// finds only what the last table covers. With a table of 50 alone, no
+/// texture of a rich material ever left the GPU, so each zone's stayed.
+/// Once `MaterialBindlessSlab::get_bindless_index_table` compares the right
+/// way round, the table can go back to 50 alone, with the shader's padding.
+#[derive(AsBindGroup)]
+#[data(50, BaseLightUniform, binding_array(101))]
+#[bindless(index_table(range(0..51), binding(100)))]
+pub struct BaseLightBindings {
+    light: BaseLight,
+}
+
+/// Follows the standard material on whether the GPU can hold it bindless.
+///
+/// Direct3D 12 allows fewer samplers in a binding array than the standard
+/// material asks for, but this half has none to count. Bevy asks each half
+/// on its own when it lays out the pair, so left to itself this half stayed
+/// bindless alone, the bindings no longer fitted their layout, and the
+/// client closed as it drew its first zone. Once Bevy asks for the pair
+/// (bevyengine/bevy pull request 26321), [`BaseLight`] can derive this again.
+impl AsBindGroup for BaseLight {
+    type Data = ();
+    type Param = <BaseLightBindings as AsBindGroup>::Param;
+
+    fn bindless_slot_count() -> Option<BindlessSlabResourceLimit> {
+        BaseLightBindings::bindless_slot_count()
+    }
+
+    fn bindless_supported(device: &RenderDevice) -> bool {
+        StandardMaterial::bindless_supported(device)
+            && BaseLightBindings::bindless_supported(device)
+    }
+
+    fn label() -> &'static str {
+        "BaseLight"
+    }
+
+    fn bind_group_data(&self) {}
+
+    fn unprepared_bind_group(
+        &self,
+        layout: &BindGroupLayout,
+        device: &RenderDevice,
+        param: &mut SystemParamItem<'_, '_, Self::Param>,
+        force_no_bindless: bool,
+    ) -> Result<UnpreparedBindGroup, AsBindGroupError> {
+        let plain = force_no_bindless || !Self::bindless_supported(device);
+        self.bindings()
+            .unprepared_bind_group(layout, device, param, plain)
+    }
+
+    fn bind_group_layout_entries(
+        device: &RenderDevice,
+        force_no_bindless: bool,
+    ) -> Vec<BindGroupLayoutEntry> {
+        let plain = force_no_bindless || !Self::bindless_supported(device);
+        BaseLightBindings::bind_group_layout_entries(device, plain)
+    }
+
+    fn bindless_descriptor() -> Option<BindlessDescriptor> {
+        BaseLightBindings::bindless_descriptor()
+    }
+}
+
 impl BaseLight {
+    fn bindings(&self) -> BaseLightBindings {
+        BaseLightBindings {
+            light: self.clone(),
+        }
+    }
+
     /// The base light as it is, with these limits.
     pub(crate) const fn plain(limits: Vec4) -> Self {
         Self {
@@ -200,6 +271,12 @@ pub(crate) fn lit_base(plain: &StandardMaterial, tuning: &Tuning) -> StandardMat
 pub struct BaseLightUniform {
     tint: Vec4,
     limits: Vec4,
+}
+
+impl From<&BaseLightBindings> for BaseLightUniform {
+    fn from(bindings: &BaseLightBindings) -> Self {
+        Self::from(&bindings.light)
+    }
 }
 
 impl From<&BaseLight> for BaseLightUniform {
@@ -420,13 +497,13 @@ fn cluster_on_cpu(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSet
 /// blues and greens), which the engine gets from each mesh's third light
 /// at full strength, without that light's hard edge where meshes meet.
 pub fn base(
-    baked: [u8; 4],
+    (effect, baked): (Effect, [u8; 4]),
     inputs: BaseInputs,
     at: Option<([f32; 3], [f32; 3])>,
     near: &[PassLight],
     tuning: &Tuning,
 ) -> [f32; 3] {
-    let base = zone_light::base_light(baked, inputs, at.map(|(_, normal)| normal));
+    let base = effect.base_light(baked, inputs, at.map(|(_, normal)| normal));
     // The lights' colours, each by its fade, averaged where they overlap
     // (a weight over 1) so a room of many lamps takes their mean hue
     // rather than white.
@@ -527,18 +604,14 @@ pub fn gather(
     state.active = !clearly
         && qol.on(eq_client_core::qol::Fix::RichLighting)
         && lighting::in_scene(scene.as_deref(), world);
-    state.interior = state.active
-        && world
-            .sky()
-            .is_some_and(|sky| !crate::daylight::outdoors(&sky));
+    state.interior = state.active && lighting::by_vertex(scene.as_deref(), world);
     let presentation = options.options.presentation;
     let shadows_only = !state.active
         && presentation.shadows
         && presentation.shadow_clip > 0
         && lighting::in_scene(scene.as_deref(), world)
-        && world
-            .sky()
-            .is_some_and(|sky| crate::daylight::outdoors(&sky));
+        && world.sky().is_some()
+        && !lighting::by_vertex(scene.as_deref(), world);
     state.torch_shadows = qol.on(eq_client_core::qol::Fix::TorchShadows);
     let outdoors = if state.interior { 0.0 } else { 1.0 };
     state.limits = Vec4::new(
