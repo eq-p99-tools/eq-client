@@ -11,6 +11,8 @@ enum Exit {
     None,
     Level,
     Any,
+    /// Any stroke, of one program frame at most.
+    Frame,
 }
 
 /// The local collision body's relationship to known water.
@@ -258,18 +260,39 @@ impl CollisionWorld {
     /// ([`Self::body_segment`]): a whole sample taken as one move pushes a
     /// swimmer several frames' travel back from a bank it swims at. The
     /// parts end where the origin leaves the water, as the program's wet set
-    /// does. A swimmer without the program's body takes the sample whole.
+    /// does, and the one that takes it out keeps its whole travel. A swimmer
+    /// without the program's body takes the sample whole.
+    ///
+    /// `back` points behind the heading and is as long as the session's
+    /// movement guard lets a frame's push go there: one frame's horizontal
+    /// travel. The program's push is as long as the frame's whole move, its
+    /// rise included, so a steep stroke or a hop could ask for more; that
+    /// push stops where the guard does.
     #[must_use]
-    pub fn wet_sample(&self, feet: Vec3, delta: Vec3, seconds: f32, height: f32) -> Vec3 {
+    pub fn wet_sample(
+        &self,
+        feet: Vec3,
+        delta: Vec3,
+        seconds: f32,
+        height: f32,
+        back: Vec3,
+    ) -> Vec3 {
         let frames = seconds / super::water::WET_FRAME_SECONDS;
-        if self.body.coupled().is_none() || !frames.is_finite() || frames <= 1.0 {
+        if self.body.coupled().is_none() || !frames.is_finite() || frames <= 0.0 {
             return self.wet_step(feet, delta, height);
         }
         let mut at = feet;
         let mut left = frames;
         while left > 1e-3 && self.in_swimmable_water(at, height) {
             let part = left.min(1.0);
-            at = self.wet_step(at, delta * (part / frames), height);
+            let step = self.stroke(at, delta * (part / frames), height, Exit::Frame) - at;
+            let behind = step.dot(back.normalize_or_zero());
+            // A frame's move is one straight line, so a shorter one is clear.
+            at += if behind > back.length() {
+                step * (back.length() / behind)
+            } else {
+                step
+            };
             left -= part;
         }
         at
@@ -443,7 +466,7 @@ impl CollisionWorld {
         let exits = match level {
             Exit::None => false,
             Exit::Level => to.y - from.y == 0.0,
-            Exit::Any => true,
+            Exit::Any | Exit::Frame => true,
         };
         let surfaces = |at: Vec3| {
             liquids.water_surface_exit(from + probe, at + probe)
@@ -461,7 +484,8 @@ impl CollisionWorld {
         // next step finds the origin dry and falls (0x4bfe0f; reads R33 and
         // R41). A sample spans several frames, so the stroke goes no further
         // than the program's first dry frame starts from, and the caller's
-        // fall carries the velocity on.
+        // fall carries the velocity on. A stroke of one frame is that frame,
+        // and a hop's rises 0.7 units, so it goes the whole way.
         let crossing = gap.as_ref().and_then(|gap| {
             let length = f64::from(from.distance(to));
             (matches!(level, Exit::Any) && to.y > from.y && length > 0.0 && !gap.is_empty())

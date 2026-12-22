@@ -3582,6 +3582,25 @@ fn a_swimmer_with_the_programs_body_climbs_a_bank_it_meets_at_an_angle() {
 }
 
 #[test]
+fn the_first_hop_clears_a_rim_four_units_over_the_water() {
+    // The hop's first frame rises 0.7 and carries the soles clear in time to
+    // keep the rest of the rise. Held at the surface it stops at about 3.3.
+    let seen = swim_from(
+        rim_pool(4.0),
+        Vec3::new(-4.0, -3.9, 0.0),
+        0.0,
+        (Some(WET_SWIMMER), 0.1),
+        24,
+    )
+    .unwrap();
+    assert!(
+        seen.iter()
+            .any(|(_, at, _)| at.x > 0.0 && (at.y - 4.0).abs() < 0.01),
+        "{seen:?}"
+    );
+}
+
+#[test]
 fn a_swimmer_looking_up_away_from_dry_ground_does_not_hop() {
     // Open water ahead (the rim behind): no hop, so the origin rises
     // only by the stroke, a little above the surface.

@@ -29,6 +29,9 @@ pub(crate) struct Swum {
     pub surface_against: Option<Why>,
     /// The travel the wet step gives, before collision.
     pub wet_travel: Option<Vec3>,
+    /// The seconds that travel takes: the sample's, or fewer where the
+    /// origin leaves the water on the way.
+    pub wet_seconds: f32,
     /// The swim owner's view of the stroke.
     pub swim_capture: Option<owned_swim::Capture>,
     /// The input the wet step ran on.
@@ -74,6 +77,7 @@ pub(crate) fn wet(
         surface(reads, controls, before, led, surface_input);
     let Stroked {
         wet_travel,
+        wet_seconds,
         swim_capture,
         native_wet_input,
         moved,
@@ -98,6 +102,7 @@ pub(crate) fn wet(
         surface_plan,
         surface_against,
         wet_travel,
+        wet_seconds,
         swim_capture,
         native_wet_input,
         moved: MotionInput { speed, ..moved },
@@ -124,14 +129,21 @@ fn surface(
     let against = against
         .map(Why::State)
         .or((!rates).then_some(Why::Declined("no swim rates are granted")));
-    let rollback = SurfaceRollback {
+    let mut rollback = SurfaceRollback {
         wet: surface_before_wet,
         airborne: surface_before_airborne,
         hop: surface_before_hop,
         hop_applied: surface_before_hop_applied,
         water_jump: surface_before_water_jump,
     };
-    let surface_plan = plan(reads, controls, before, led, against.is_none(), &rollback);
+    let surface_plan = plan(
+        reads,
+        controls,
+        before,
+        led,
+        against.is_none(),
+        &mut rollback,
+    );
     (rollback, surface_plan, against)
 }
 
@@ -183,7 +195,7 @@ fn plan(
     before: &Before,
     led: &Led,
     surface_eligible: bool,
-    rollback: &SurfaceRollback,
+    rollback: &mut SurfaceRollback,
 ) -> Option<SurfacePlan> {
     let MotionInput {
         mode,
@@ -223,17 +235,21 @@ fn plan(
             .water
             .surface_hop
             .is_none_or(|ready| before.settled.now >= ready);
-        if swimming
-            && rested
-            && pitch > 0.
-            && surface_hop_ground(world, feet, body.feet_offset, ahead)
-        {
+        let looks = swimming && rested && pitch > 0.;
+        if looks && surface_hop_ground(world, feet, body.feet_offset, ahead) {
             // The hop is the ordinary path's.
             controls
                 .water
                 .surface
                 .declined(eq_client_core::movement::SurfaceDecline::Contact);
         } else {
+            if looks {
+                // A look that finds no dry ground waits out the interval too
+                // (0x48a026), whichever path takes the stroke.
+                let ready = Some(before.settled.now + SURFACE_HOP_INTERVAL);
+                controls.water.surface_hop = ready;
+                rollback.hop = ready;
+            }
             let rate = wet_stroke_rate(
                 swim,
                 mode,
@@ -333,6 +349,7 @@ fn settle(
 /// What the wet step left of the sample.
 struct Stroked {
     wet_travel: Option<Vec3>,
+    wet_seconds: f32,
     swim_capture: Option<owned_swim::Capture>,
     native_wet_input: Option<WetInput>,
     moved: MotionInput,
@@ -343,6 +360,7 @@ impl Stroked {
     fn dry(moved: MotionInput) -> Self {
         Self {
             wet_travel: None,
+            wet_seconds: 0.0,
             swim_capture: None,
             native_wet_input: None,
             moved,
@@ -466,7 +484,7 @@ fn native(
             .then(|| owned_swim::observed(mode, horizontal, shown))
             .flatten(),
     );
-    let mut travel = advance(controls, before, swim, input, &mut swim_capture);
+    let (mut travel, wet_seconds) = advance(controls, before, swim, input, &mut swim_capture);
     if let Some(step) = follow_step {
         // Stop within one frame of reach, as on land.
         let reach = step.beyond + caps.horizontal / 60.0;
@@ -480,6 +498,7 @@ fn native(
     let wet_travel = Some(travel);
     Stroked {
         wet_travel,
+        wet_seconds,
         swim_capture,
         native_wet_input,
         moved: MotionInput {
@@ -529,14 +548,15 @@ fn hop(controls: &mut Controls, before: &Before, vertical: f32) {
     }
 }
 
-/// Steps the wet velocity through the sample, and gives its travel.
+/// Steps the wet velocity through the sample, and gives its travel and the
+/// seconds it took.
 fn advance(
     controls: &mut Controls,
     before: &Before,
     swim: SwimCalibration,
     input: WetInput,
     swim_capture: &mut Option<owned_swim::Capture>,
-) -> Vec3 {
+) -> (Vec3, f32) {
     let Placed {
         body,
         carry: Carry { feet, .. },
@@ -572,7 +592,7 @@ fn advance(
             break;
         }
     }
-    travel
+    (travel, span - left.max(0.0))
 }
 
 /// The ordinary stroke of a swimmer whose grant reads no water.
