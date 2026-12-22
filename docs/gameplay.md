@@ -84,6 +84,13 @@ units, under every standing body's climb; a small body ducking, or with its
 origin in water, climbs less than that, so a route may lead it to an edge
 its walk refuses until it stands or leaves the water.
 
+A route also strides up edges higher than that step where no floor leads up: as
+high as this player's own walk climbs, less half a unit, so 4 for a human of
+size 6. Nothing is pressed but forward. The mesh keeps such edges up to 7.5
+high where the body has room to pass over them. An edge that does stop the
+player is left out of the way found next. Another player being followed or
+attacked is not chased up one.
+
 Scripted walks can connect mesh islands beside a modeled usable door. Each
 connection must pass the ordinary collision walk with only that door removed;
 static walls, missing ground and other closed doors still block it. Following
@@ -1153,8 +1160,8 @@ Titanium See Invisible can reveal an ordinary invisible player or NPC when
 the worker knows the effect and the spawn's appearance. Unclassified
 invisibility values remain hidden. Titanium zones without a sky are lit as the
 original lights them: by each vertex's baked light, the zone's ambient, the sun
-where the zone follows the time of day, and up to three nearby placed or
-carried lights (see [Zone lighting](zone-lighting.md)).
+where the zone follows the time of day, and nearby carried lights.
+Characters there take the zone's lamps too (see [Zone lighting](zone-lighting.md)).
 Known race and buff effects can change low-light vision. **See the World Clearly** and **Show Invisible Entities** are local
 presentation settings.
 
@@ -1169,13 +1176,16 @@ character settings when available. Note import reads profiles up to 256 KiB.
 
 Considering, hailing, auto-attack and class abilities use the target and session
 rules. Loot lists received corpse contents; Loot all takes items sequentially.
+The original has no such button, so this client adds it to the skin's loot
+window, above **Done** where the items scroll and below it elsewhere.
 On Titanium servers a click on a NO DROP item asks before looting it, as the
 original does, unless the corpse is your own. `/lootnodrop always` always asks
 (the default when the installed `eqclient.ini` keeps no `LootNoDrop`),
 `/lootnodrop sometimes` asks only about items your class or race can't use,
 and `/lootnodrop never` never asks. The installed client's own words for
 these choices work too. A question left unanswered for 20 seconds loots
-nothing. Loot all leaves an item that would ask for its own click.
+nothing. Loot all leaves an item that would ask for its own click, and says so
+in chat.
 Merchants support selection and buy/sell requests. Giving to NPCs and trading
 with players have separate interaction state; a trade is not complete merely
 because its window opened. Ground pickups and doors use reach checks. World

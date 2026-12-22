@@ -113,7 +113,7 @@ pub struct Dialect {
     pub damage_lines_read: bool,
     /// Door sounds play by the program's rules.
     pub door_sounds: bool,
-    /// Sliding doors are drawn moving.
+    /// Doors that slide or tip are drawn moving, and hinges placed tipped too.
     pub draws_slides: bool,
     /// `/duel` takes the current target (read R49-6h, TAKP read 11g).
     pub duel_target_read: bool,
@@ -378,8 +378,9 @@ pub struct Installed {
     pub ducks_from_standing: bool,
     /// Find Path data is loaded from the installation.
     pub find_path: bool,
-    /// Without a sky the view clears to the fog colour (EQGraphicsDX9.dll 0x1007f0d6).
-    pub fog_clear_read: bool,
+    /// The fog ends at the far clip (eqgame.exe 0x44104c), and without a sky the view
+    /// clears to its colour (EQGraphicsDX9.dll 0x1007f0d6).
+    pub fog_read: bool,
     /// `/guildstatus` answers as the installed program does (R49-6k; Mac read 6.575m,
     /// 0x4f4bb1).
     pub guild_status_read: bool,
@@ -431,7 +432,7 @@ const INSTALLED_TITANIUM: Installed = Installed {
     delays_button_tips: true,
     ducks_from_standing: true,
     find_path: true,
-    fog_clear_read: true,
+    fog_read: true,
     guild_status_read: true,
     hides_unmapped_common: false,
     imports_movement_keys: true,
@@ -464,7 +465,7 @@ const INSTALLED_EQMAC: Installed = Installed {
     delays_button_tips: false,
     ducks_from_standing: false,
     find_path: false,
-    fog_clear_read: false,
+    fog_read: false,
     guild_status_read: true,
     hides_unmapped_common: true,
     imports_movement_keys: false,
@@ -497,7 +498,7 @@ const INSTALLED_ROF2: Installed = Installed {
     delays_button_tips: false,
     ducks_from_standing: true,
     find_path: false,
-    fog_clear_read: false,
+    fog_read: false,
     guild_status_read: false,
     hides_unmapped_common: false,
     imports_movement_keys: false,

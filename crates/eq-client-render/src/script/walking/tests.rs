@@ -196,16 +196,20 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
         );
         std::thread::yield_now();
     }
-    assert!(matches!(
-        receiver.try_recv().unwrap(),
-        eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
-            stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
-            command: eq_client_core::doors::DoorCommand::Click {
+    let eq_client_core::ClientCommand::Door(eq_client_core::stamp::Stamped {
+        stamp: eq_client_core::stamp::Stamp { session_id: 1, .. },
+        command:
+            eq_client_core::doors::DoorCommand::Click {
                 door_id: 26,
-                point: None
-            }
-        })
-    ));
+                point: Some(point),
+            },
+    }) = receiver.try_recv().unwrap()
+    else {
+        panic!("the walk clicks the door's leaf");
+    };
+    // On the leaf itself, which lies along x -3.
+    let clicked = eq_client_core::render_position(point);
+    assert!((clicked[0] + 3.0).abs() < 1e-3, "{clicked:?}");
     assert!(receiver.try_recv().is_err());
 }
 
@@ -225,7 +229,7 @@ pub(in crate::script) fn pending_walk() -> App {
     place_walk(true)
 }
 
-fn place_walk(mesh_pending: bool) -> App {
+pub(super) fn place_walk(mesh_pending: bool) -> App {
     let (mut app, _) = background(Vec::new());
     let body = PlayerBody {
         feet_offset: 3.75,
@@ -261,7 +265,7 @@ fn place_walk(mesh_pending: bool) -> App {
     app
 }
 
-fn authored_camera(app: &mut App) -> Entity {
+pub(super) fn authored_camera(app: &mut App) -> Entity {
     app.world_mut()
         .run_system_once(|mut commands: Commands| {
             crate::camera::spawn_camera(
@@ -477,11 +481,12 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
         &world,
         None,
         Vec3::ZERO,
-        6.0,
+        (6.0, None),
         1.0,
         &[],
         &Arc::default(),
-        0.0,
+        Ledges::default(),
+        None,
         &stop,
     )
     .unwrap();
@@ -493,11 +498,12 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
             &world,
             None,
             Vec3::ZERO,
-            6.0,
+            (6.0, None),
             1.0,
             &[],
             &Arc::default(),
-            0.0,
+            Ledges::default(),
+            None,
             &stop
         )
         .is_err()
@@ -955,10 +961,6 @@ fn a_script_refuses_a_body_without_a_fitting_mesh_profile_before_any_movement() 
             ..ordinary
         },
         PlayerBody {
-            height: 12.0,
-            ..ordinary
-        },
-        PlayerBody {
             feet_offset: 6.0,
             ..ordinary
         },
@@ -1049,7 +1051,14 @@ fn same_floor_follows_a_connected_slope_uphill_and_downhill() {
     assert!(!mesh.connected(mesh.locate(lower).unwrap().0, mesh.locate(upper).unwrap().0));
     for x in [-15.0, 15.0] {
         let from = Vec3::new(-x, -x * 0.4, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0), &Ways::default()).unwrap();
+        let goal = same_floor(
+            &mesh,
+            from,
+            Vec3::new(x, from.y, 0.0),
+            &Ways::default(),
+            None,
+        )
+        .unwrap();
         assert!((goal.y - x * 0.4).abs() < 2.0);
     }
 }
@@ -1072,9 +1081,16 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
     .0;
     for y in [0.0, 24.0] {
         let from = Vec3::new(-8.0, y, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0), &Ways::default()).unwrap();
+        let goal = same_floor(
+            &mesh,
+            from,
+            Vec3::new(8.0, 0.0, 0.0),
+            &Ways::default(),
+            None,
+        )
+        .unwrap();
         assert!((goal.y - y).abs() < 2.0);
-        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &Ways::default()).is_err());
+        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &Ways::default(), None).is_err());
     }
 }
 

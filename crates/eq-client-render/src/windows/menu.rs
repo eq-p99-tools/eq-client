@@ -1,6 +1,7 @@
 //! A persistent corner launcher; its entries use the same window toggles as keys.
 //! Artwork comes from the installed EQ main button, never bundled textures.
 
+use crate::changes::Show;
 use crate::controls_base::{Button, Interaction};
 use bevy::prelude::*;
 use eq_client_assets::sidl::Element;
@@ -36,7 +37,10 @@ pub(crate) fn install(app: &mut App) {
                 .after(super::stack::toggle)
                 .in_set(crate::Stage::Route),
         )
-        .add_systems(Update, (present, artwork).in_set(crate::Stage::Present));
+        .add_systems(
+            Update,
+            (present, artwork).chain().in_set(crate::Slot::Ahead),
+        );
 }
 
 /// Build a corner button and a menu whose outside-click shield prevents fallthrough.
@@ -223,29 +227,21 @@ fn present(
     mut launchers: Query<&mut GlobalZIndex, With<Launcher>>,
 ) {
     for mut node in &mut panels {
-        node.display = if menu.open {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        node.show(menu.open);
     }
     let in_world = front.screen(&online) == crate::login::Screen::World;
     for mut layer in &mut launchers {
-        layer.0 = launcher_layer(in_world);
+        layer.set_if_neq(GlobalZIndex(launcher_layer(in_world)));
     }
     for (Entry(id), mut node) in &mut entries {
-        node.display = if available(*id, in_world, &shown) {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        node.show(available(*id, in_world, &shown));
     }
     for (Mark(id), mut color) in &mut marks {
-        color.0 = if shown.displayed(*id) {
+        color.set_if_neq(BackgroundColor(if shown.displayed(*id) {
             theme::FOCUS
         } else {
             Color::NONE
-        };
+        }));
     }
 }
 

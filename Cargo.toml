@@ -61,8 +61,8 @@ eq-client-script = { path = "crates/eq-client-script" }
 eq-client-state = { path = "crates/eq-client-state" }
 eq-client-world = { path = "crates/eq-client-world" }
 anyhow = "1"
-eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "469dc53c7498058e6adb807f73fe3f99498284a1" }
-eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "469dc53c7498058e6adb807f73fe3f99498284a1" }
+eq-network = { git = "https://github.com/eq-p99-tools/eq-network", rev = "1280dcac34ec9e409dfda1ce6c7c17067e074ae8" }
+eq-network-game = { git = "https://github.com/eq-p99-tools/eq-network", rev = "1280dcac34ec9e409dfda1ce6c7c17067e074ae8" }
 glam = "0.33"
 texpresso = "2.0.2"
 parry3d = "0.30.2"
@@ -73,7 +73,7 @@ libeq = { git = "https://github.com/eq-p99-tools/libeq", rev = "631c566cbf8a7711
 libeq_eqg = { git = "https://github.com/djhenry/libeq", rev = "686b74a1a82e8f4f207958ebbe8c06579046ce04" }
 roxmltree = "0.21.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
-rodio = { version = "0.22", default-features = false, features = ["hound"] }
+rodio = { version = "0.22", default-features = false, features = ["hound", "playback"] }
 rustysynth = "=1.3.8"
 stdio-override = "0.2"
 thiserror = "2"

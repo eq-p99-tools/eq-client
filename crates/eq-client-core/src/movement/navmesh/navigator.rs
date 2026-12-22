@@ -7,11 +7,12 @@ use super::NavMesh;
 use super::route::{
     Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
 };
+use super::water::{STROKE_TOLL, Shores, Water};
 use crate::movement::BODY_REACH;
 use crate::movement::lift::{Onto, WayOff};
 use crate::movement::navigator::LOCAL_EXPANSIONS;
 use crate::movement::path::{
-    CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
+    CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, climb, drop, walk,
 };
 use crate::movement::{
     CollisionWorld, Fallback, GridNavigator, LiftLink, MAX_GROUNDED_STEP, Navigator, Passage,
@@ -29,6 +30,11 @@ use std::time::{Duration, Instant};
 /// search would go through a tolled door rather than a slightly longer way
 /// round.
 const MESH_WEIGHT: f32 = 1.0;
+/// The same with water on the way, where a stroke costs more than its length.
+/// An estimate that leaves that out, or only just makes up for it, sends the
+/// search over a whole sea, a column at a time, for the sake of an island in
+/// the way. This may take a way up to a quarter dearer than the best.
+const SWIM_WEIGHT: f32 = 1.25 * STROKE_TOLL;
 
 /// How much longer than a way through doors the search's estimate of a
 /// way round them may be before it gives up on one: the estimate runs
@@ -137,6 +143,7 @@ struct MeshSearch {
     clear: usize,
     /// Drops off ledges taken.
     drops: usize,
+    climbs: usize,
     /// Each repaired leg's ends, as the mesh gave them.
     repaired: Vec<(Vec3, Vec3)>,
     /// The way's moves from polygon to polygon, and where each is made.
@@ -146,6 +153,11 @@ struct MeshSearch {
     shut: HashSet<(u32, u32)>,
     failed: Option<Fallback>,
     fallback: Option<Fallback>,
+    /// The mesh's shores, once no dry way was found for a walker who swims.
+    shores: Option<Arc<Shores>>,
+    /// The water as the searches so far know it, with the doors they may open
+    /// out of it and with every door shut.
+    waters: [Option<Box<Water>>; 2],
     refused: Refusals,
     longest_check: Duration,
     /// Polygons, leg checks and repairs, in grid expansions' worth.
@@ -194,6 +206,9 @@ enum Checked {
     /// Refused for an end the floor isn't at, with the funnel's own legs
     /// still to try.
     Misplaced,
+    /// Refused, and no search near it would find another way: a stride up a
+    /// ledge, which leads where no floor does.
+    Barred,
 }
 
 /// The legs through `corridor` from `start` to `goal`: each stretch between
@@ -238,7 +253,11 @@ fn legs(
                 start,
                 end,
             } => {
-                legs.extend(stretch(from, start, &portals));
+                // Nothing lies between two strokes that meet.
+                let swum = passage == Some(Passage::Swim);
+                if !(swum && portals.is_empty() && from == start) {
+                    legs.extend(stretch(from, start, &portals));
+                }
                 legs.push(Leg {
                     to: end,
                     drop: false,
@@ -249,21 +268,27 @@ fn legs(
                 portals.clear();
                 from = end;
             }
-            Crossing::Drop { top, landing } => {
-                legs.extend(stretch(from, top, &portals));
+            // Made into legs of the kind above before this.
+            Crossing::Swim { .. } => (),
+            Crossing::Ledge { start, end } => {
+                legs.extend(stretch(from, start, &portals));
+                let up = end.y - start.y > MAX_GROUNDED_STEP;
                 legs.push(Leg {
-                    to: landing,
-                    drop: true,
-                    passage: None,
+                    to: end,
+                    drop: !up,
+                    passage: up.then_some(Passage::Climb),
                     piece: false,
                     mid: false,
                 });
                 portals.clear();
-                from = landing;
+                from = end;
             }
         }
     }
-    legs.extend(stretch(from, goal, &portals));
+    let there = |leg: &Leg| leg.passage == Some(Passage::Swim) && leg.to == goal;
+    if !legs.last().is_some_and(there) {
+        legs.extend(stretch(from, goal, &portals));
+    }
     legs
 }
 
@@ -445,11 +470,14 @@ impl MeshSearch {
             loose: 0,
             clear: 0,
             drops: 0,
+            climbs: 0,
             repaired: Vec::new(),
             moves: Vec::new(),
             shut: HashSet::new(),
             failed: None,
             fallback: None,
+            shores: None,
+            waters: [None, None],
             refused: Refusals::default(),
             longest_check: Duration::ZERO,
             expanded: 0,
@@ -487,7 +515,7 @@ impl MeshSearch {
                     world,
                     feet,
                     Vec2::new(path[board].x, path[board].z),
-                    self.request.height,
+                    self.request.low_height(),
                 )
                 .is_some_and(|end| (end.y - path[board].y).abs() <= MAX_GROUNDED_STEP)
             {
@@ -513,7 +541,7 @@ impl MeshSearch {
                     &onto.world,
                     path[at],
                     Vec2::new(goal.x, goal.z),
-                    self.request.height,
+                    self.request.low_height(),
                 )
                 .is_some_and(|end| (end.y - goal.y).abs() <= MAX_GROUNDED_STEP)
             });
@@ -532,6 +560,23 @@ impl MeshSearch {
         Stage::Grid(GridNavigator.search(self.request.clone()))
     }
 
+    /// The stage once no dry way is left, for the reason `why`: the same search
+    /// through the zone's water, for a walker who may swim, then the grid.
+    fn dry_failed(&mut self, world: &CollisionWorld, why: Fallback) -> Stage {
+        if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
+            self.shores = Some(self.mesh.shores(world, self.request.height));
+            self.shut.clear();
+            let doors = self.request.doors.clone();
+            if let Ok(search) = self.polygons(world, &doors) {
+                self.failed = Some(why);
+                self.walked = self.unwalked();
+                self.repaired.clear();
+                return Stage::Polygons(Box::new(search), None);
+            }
+        }
+        self.fall_back(why)
+    }
+
     /// The doors' boxes: a listed door's widened by the walker's reach and
     /// costing a toll to pass, one that can't be opened closed. A lift the way
     /// may ride has none: its box takes in all the floor its arms reach over,
@@ -542,6 +587,10 @@ impl MeshSearch {
             toll: DOOR_TOLL,
             below: MAX_GROUNDED_STEP,
             refused: self.shut.clone(),
+            low: self
+                .request
+                .ducks
+                .map(|ducked| (world.without_doors(doors), ducked.room)),
             ..Areas::default()
         };
         for (door, low, high) in world.door_bounds() {
@@ -559,7 +608,7 @@ impl MeshSearch {
         let SearchRequest { start, height, .. } = self.request;
         let off = self.request.lifts.off(world, start, height);
         let allowed = |off: &WayOff| match off {
-            WayOff::Down(rim, landing) => rim.y - landing.y <= self.request.drops,
+            WayOff::Down(rim, landing) => self.request.ledges.take(landing.y - rim.y),
             WayOff::Ride(_) => true,
         };
         if let Some(off) = off.filter(allowed) {
@@ -586,26 +635,67 @@ impl MeshSearch {
         let doors = self.request.doors.clone();
         match self.polygons(world, &doors) {
             Ok(search) => Stage::Polygons(Box::new(search), None),
-            Err(why) => self.fall_back(why),
+            Err(why) => self.dry_failed(world, why),
         }
     }
 
     /// A polygon search of the whole way that may open `doors` and no
     /// others.
-    fn polygons(&self, world: &CollisionWorld, doors: &[u8]) -> Result<PolygonSearch, Fallback> {
+    fn polygons(
+        &mut self,
+        world: &CollisionWorld,
+        doors: &[u8],
+    ) -> Result<PolygonSearch, Fallback> {
         let SearchRequest { start, goal, .. } = self.request;
-        let (Some((from, _)), Some((to, _))) = (self.mesh.locate(start), self.mesh.locate(goal))
-        else {
+        let known = self.waters[usize::from(doors.is_empty())].take();
+        let mut water = self.shores.as_ref().zip(self.request.swims).map(|way| {
+            if let Some(known) = known {
+                return known;
+            }
+            let (shores, breath) = (Arc::clone(way.0), way.1);
+            let world = world.without_doors(doors);
+            let height = self.request.height;
+            Box::new(Water::new(&self.mesh, shores, world, height, breath))
+        });
+        // On the mesh, or else in water.
+        let mut place = |at| match self.mesh.locate(at) {
+            Some((polygon, _)) => Some(polygon),
+            None => water.as_mut()?.end(at),
+        };
+        let (Some(from), Some(to)) = (place(start), place(goal)) else {
             return Err(Fallback::OffMesh);
         };
-        let mut links = super::doors::links(&self.mesh, world, doors, self.request.height);
-        let pads = super::pads::links(&self.mesh, world, &self.request.pads, self.request.height);
-        // A pad can land nearer the goal than the way still to go, so no
-        // estimate by distance holds: the search takes the cheapest first.
-        let weight = if pads.is_empty() { MESH_WEIGHT } else { 0.0 };
+        if let Some(water) = &mut water {
+            water.sets_out((start, from), (goal, to));
+        }
+        let mut links = super::doors::links(&self.mesh, world, doors, self.request.low_height());
+        let pads = super::pads::links(
+            &self.mesh,
+            world,
+            &self.request.pads,
+            self.request.low_height(),
+        );
+        let weight = if water.is_some() {
+            SWIM_WEIGHT
+        } else {
+            MESH_WEIGHT
+        };
         links.extend(pads);
         links.extend(super::pads::rides(&self.mesh, &self.request.lifts));
-        if links.is_empty() && !self.mesh.reaches(from, to, self.request.drops) {
+        let island = |place| {
+            let afloat = water.as_ref().is_some_and(|water| water.holds(place));
+            (!afloat).then(|| self.mesh.island_of(place))
+        };
+        let over: Vec<_> = links
+            .iter()
+            .map(|link| (self.mesh.island_of(link.from), self.mesh.island_of(link.to)))
+            .collect();
+        let shores = water.as_ref().and(self.shores.as_deref());
+        let ledges = self.request.ledges;
+        if !self
+            .mesh
+            .leads(island(from), island(to), ledges, &over, shores)
+        {
             return Err(Fallback::OtherIsland);
         }
         Ok(PolygonSearch::new(
@@ -613,9 +703,10 @@ impl MeshSearch {
             (goal, to),
             weight,
             self.areas(world, doors),
-            self.request.drops,
+            self.request.ledges,
         )
         .with_ground_links(links)
+        .with_water(water)
         .with_lifts(Arc::clone(&self.request.lifts)))
     }
 
@@ -634,8 +725,9 @@ impl MeshSearch {
         let SearchRequest { start, goal, .. } = self.request;
         let found = corridor.and_then(|corridor| {
             let way = (&*self.mesh, search.areas());
-            let plain = legs(way, start, goal, &corridor, false);
-            let legs = legs(way, start, goal, &corridor, true);
+            let swum = search.swum(start, corridor.clone())?;
+            let plain = legs(way, start, goal, &swum, false);
+            let legs = legs(way, start, goal, &swum, true);
             let (cost, doors) = cost(search.areas(), start, &legs);
             // The corridor, and the polygons its straightened legs cross
             // beside it: a long leg's pieces are checked against them.
@@ -697,7 +789,7 @@ impl MeshSearch {
             (Some((way, _)), None) | (None, Some(way)) => way,
             (None, None) => {
                 let why = self.failed.take().unwrap_or(Fallback::NoCorridor);
-                return self.fall_back(why);
+                return self.dry_failed(world, why);
             }
         };
         self.take(way)
@@ -715,15 +807,29 @@ impl MeshSearch {
         }
     }
 
+    /// Strides up from `from` onto the edge at `to`, from near enough to it.
+    /// Upright: a ducked body's stride takes it over no edge.
+    fn strides_up(&mut self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
+        let SearchRequest { height, ledges, .. } = self.request;
+        let near = flat(to - from) <= CELL + REPAIR_REACH;
+        let Some(edge) = climb(world, from, to, height, ledges.up).filter(|_| near) else {
+            return false;
+        };
+        self.climbs += 1;
+        self.walked.push(edge, Some(Passage::Climb));
+        true
+    }
+
     /// Checks the next leg, from where the last one ended: a long leg is
     /// first cut into pieces, and a leg or piece the edge tests refuse
     /// starts a repair.
     fn check(&mut self, world: &CollisionWorld, leg: Leg) -> Checked {
-        let height = self.request.height;
+        let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
-        if leg.passage == Some(Passage::Pad) {
+        if matches!(leg.passage, Some(Passage::Pad | Passage::Swim)) {
             // No walk joins a pad to where it lands: the last leg ended on
-            // the pad, and the link was checked where it was made.
+            // the pad, and the link was checked where it was made. A stretch
+            // of water was swept where it was found.
             self.walked.push(leg.to, leg.passage);
             return Checked::Stood;
         }
@@ -747,6 +853,13 @@ impl MeshSearch {
             self.walked.push(ride.edge, Some(Passage::Alight(end)));
             self.walked.push(ride.leave, Some(Passage::Alight(end)));
             return Checked::Stood;
+        }
+        if leg.passage == Some(Passage::Climb) {
+            return if self.strides_up(world, from, leg.to) {
+                Checked::Stood
+            } else {
+                Checked::Barred
+            };
         }
         if !leg.drop && !leg.piece && flat(leg.to - from) > PIECE {
             self.cut += 1;
@@ -833,7 +946,7 @@ impl MeshSearch {
     /// The walker's own drop from where it stands, taken where it lands where
     /// the mesh's drop did.
     fn steps_down(&mut self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
-        let SearchRequest { height, drops, .. } = self.request;
+        let (height, drops) = (self.request.low_height(), self.request.ledges.down);
         let landing = drop(world, from, Vec2::new(to.x, to.z), height, drops).filter(|landing| {
             flat(*landing - to) <= REPAIR_REACH && (landing.y - to.y).abs() <= MAX_GROUNDED_STEP
         });
@@ -886,8 +999,8 @@ impl MeshSearch {
             REPAIR_REACH
         };
         Box::new(
-            PathSearch::new(from, to, reach, self.request.height)
-                .with_drops(self.request.drops)
+            PathSearch::new(from, to, reach, self.request.low_height())
+                .with_drops(self.request.ledges.down)
                 .with_doors(self.request.doors.clone())
                 .with_goal_height(if last { self.request.goal_height } else { None })
                 .with_max_expansions(LOCAL_EXPANSIONS),
@@ -900,7 +1013,7 @@ impl MeshSearch {
     /// that moves its start back along its own line. False when the walk
     /// fails even with the door open.
     fn through_door(&mut self, world: &CollisionWorld, door: u8, to: Vec3) -> bool {
-        let height = self.request.height;
+        let height = self.request.low_height();
         let from = self.walked.feet(self.request.start);
         let Some((_, low, high)) = world.door_bounds().into_iter().find(|(id, ..)| *id == door)
         else {
@@ -996,7 +1109,7 @@ impl MeshSearch {
                 return Stage::Polygons(Box::new(search), None);
             }
         }
-        self.fall_back(why)
+        self.dry_failed(world, why)
     }
 
     /// Where a walker sent straight from `from` to `to` comes to a stop.
@@ -1004,7 +1117,12 @@ impl MeshSearch {
         let mut at = from;
         for share in super::shares(flat(to - from), CELL / 2.0) {
             let next = from.lerp(to, share);
-            let Some(end) = walk(world, at, Vec2::new(next.x, next.z), self.request.height) else {
+            let Some(end) = walk(
+                world,
+                at,
+                Vec2::new(next.x, next.z),
+                self.request.low_height(),
+            ) else {
                 break;
             };
             at = end;
@@ -1063,6 +1181,10 @@ impl MeshSearch {
                         (legs, next) = self.plainly(plain);
                     }
                 }
+                Checked::Barred => {
+                    let from = self.walked.feet(self.request.start);
+                    return self.pass_by(world, from, leg);
+                }
             }
         }
         Stage::Legs { legs, next, repair }
@@ -1111,16 +1233,18 @@ impl RouteSearch for MeshSearch {
                     let before = search.expanded();
                     let progress = search.advance(&self.mesh, left);
                     self.expanded += search.expanded() - before;
-                    match progress {
+                    let corridor = match progress {
                         Corridor::Searching => {
                             self.stage = Stage::Polygons(search, rival);
                             return PathProgress::Searching;
                         }
-                        Corridor::Failed => self.found(world, &search, None, rival),
-                        Corridor::Found(corridor) => {
-                            self.found(world, &search, Some(corridor), rival)
-                        }
-                    }
+                        Corridor::Failed => None,
+                        Corridor::Found(corridor) => Some(corridor),
+                    };
+                    let shut = rival.is_some() || self.request.doors.is_empty();
+                    let stage = self.found(world, &search, corridor, rival);
+                    self.waters[usize::from(shut)] = search.water_back();
+                    stage
                 }
                 Stage::Legs { legs, next, repair } => {
                     match self.legs(world, left, (legs, next, repair)) {
@@ -1194,6 +1318,7 @@ impl RouteSearch for MeshSearch {
             loose: self.loose,
             clear: self.clear,
             drops: self.drops,
+            climbs: self.climbs,
             repaired: self.repaired.clone(),
             again: self.shut.len(),
             fallback: self.fallback.clone(),

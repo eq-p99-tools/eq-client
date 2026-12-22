@@ -137,6 +137,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 observed.6.as_deref(),
                 observed.14.7.as_deref(),
                 observed.3.vertical.airborne.is_some(),
+                walking::swims(&*online, &observed.3, observed.7.as_deref()),
                 range,
             ) {
                 Ok(true) => {
@@ -262,8 +263,11 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 route.next_with(world, (feet, falling), goal, SEARCH_BUDGET, now)
             };
             let call = call.elapsed();
+            let stroke = route.stroke(world, feet, goal);
             if let RouteStep::Toward(toward) = step {
                 if !falling
+                    && stroke.is_none()
+                    && !route.climbing()
                     && script.following.is_none_or(|last| last.toward != toward)
                     && let Err(reason) = drops::leg(
                         &solid.clone().with_collision_height(height),
@@ -364,6 +368,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     legs = planned.legs,
                     clear = planned.clear,
                     drops = planned.drops,
+                    climbs = planned.climbs,
                     repaired = planned.repaired,
                     fallback = planned.fallback,
                     "Script route ready"
@@ -455,16 +460,12 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 }
                 RouteStep::Arrived => (true, false),
                 RouteStep::OpenDoor(id) => {
-                    // Stand at the door: click it as the use key would, then wait.
+                    // Stand at the door: click its leaf, then wait.
                     script.release_step(&mut *keys, &mut *mouse);
                     let door = online.world().doors().entries().get(&id);
+                    let leaf = leaf(world, &*online, id);
                     let within_use =
-                        door.zip(online.world().player())
-                            .is_some_and(|(door, player)| {
-                                let at = |p| Vec3::from_array(eq_client_core::render_position(p));
-                                at(door.position).distance(at(player.position))
-                                    <= eq_client_core::doors::Doors::USE_DISTANCE
-                            });
+                        leaf.is_some_and(|leaf| crate::doors::reaches(id, leaf, &*online));
                     let mut wait = script
                         .door_wait
                         .filter(|wait| wait.id == id)
@@ -487,7 +488,9 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                                     "Script walk opening door"
                                 );
                             }
-                            crate::doors::open(id, &*online, &observed.1);
+                            if let Some(leaf) = leaf {
+                                crate::doors::click(id, leaf, &*online, &observed.1, real.now());
+                            }
                             script.door_wait = Some(wait);
                         }
                         DoorAction::Wait => script.door_wait = Some(wait),
@@ -538,6 +541,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                     }
                     let to = next - feet;
                     script.guidance = Some(eq_client_core::world_heading(to.x.atan2(to.z)));
+                    script.stroke = stroke;
                     let advance = falling
                         || online.world().player().is_some_and(|player| {
                             route.can_advance_facing(

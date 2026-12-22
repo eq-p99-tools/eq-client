@@ -589,6 +589,57 @@ fn a_walk_sends_for_a_lift_only_when_it_stands_at_its_other_end() {
 }
 
 #[test]
+fn a_walk_reaches_a_wide_door_from_the_middle_of_its_leaf() {
+    use crate::online::testing;
+    use eq_client_core::doors::{Door, DoorUpdate};
+    use eq_client_core::movement::{CollisionMesh, CollisionWorld};
+    // A leaf 24 wide whose own place is its left edge, and the player five
+    // before the far end of it.
+    let place = Vec3::new(0.0, 0.0, 10.0);
+    let feet = Vec3::new(23.0, 0.0, 5.0);
+    let at = |place: Vec3| eq_client_core::world_position(place.to_array(), 0.0);
+    let mut online = crate::online::OnlineState::new(true);
+    let mut player = testing::player(7);
+    (player.position, player.size) = (at(feet), 0.0);
+    testing::admit(&mut online, 1, player);
+    let door = Door {
+        id: 4,
+        model: "WIDE".into(),
+        position: at(place),
+        incline: 0,
+        size: 100,
+        open_type: 5,
+        state_at_spawn: 0,
+        invert_state: 0,
+        parameter: 0,
+        action: None,
+    };
+    testing::doors(
+        &mut online,
+        &DoorUpdate::Spawn(vec![door]),
+        std::time::Instant::now(),
+    );
+    let quad = |z: f32| {
+        [
+            [[0.0, -5.0, z], [24.0, -5.0, z], [24.0, 15.0, z]],
+            [[0.0, -5.0, z], [24.0, 15.0, z], [0.0, 15.0, z]],
+        ]
+    };
+    let mut world = CollisionWorld::new(quad(50.0)).unwrap();
+    // Without a collider there is only its own place to go by.
+    assert_eq!(leaf(&world, &online, 4), Some(place));
+    assert!(!crate::doors::reaches(4, place, &online));
+    world.set_door_obstacles(vec![(
+        4,
+        std::sync::Arc::new(CollisionMesh::new(quad(10.0)).unwrap()),
+    )]);
+    let near = leaf(&world, &online, 4).unwrap();
+    assert!(near.distance(Vec3::new(23.0, 0.0, 10.0)) < 1e-3, "{near}");
+    assert!(crate::doors::reaches(4, near, &online));
+    assert_eq!(leaf(&world, &online, 5), None);
+}
+
+#[test]
 fn a_walk_clicks_a_shut_door_once_then_waits_for_it_to_swing_open() {
     let at = Duration::from_secs;
     let mut wait = DoorWait::new(4);
@@ -735,6 +786,12 @@ fn a_door_drawn_open_slowly_is_searched_round_only_once_its_leaf_stands_open() {
         wait.act(Some(false), Some(0.0), true, Duration::ZERO),
         DoorAction::Click
     );
+    let turn = eq_client_core::doors::titanium::Turn {
+        axis: eq_client_core::doors::titanium::TurnAxis::Heading,
+        by: 128.0,
+        open_speed: 160.0,
+        close_speed: 160.0,
+    };
     let mut swing = 0.0;
     let mut now = Duration::ZERO;
     let mut rerouted_at = None;
@@ -742,12 +799,8 @@ fn a_door_drawn_open_slowly_is_searched_round_only_once_its_leaf_stands_open() {
     // after the search round it makes the door a wall.
     for _ in 0..8 {
         now += frame;
-        swing = super::super::doors::advance_hinge(
-            swing,
-            super::super::doors::QUARTER_TURN,
-            frame.as_secs_f32(),
-        );
-        let hinge = swing / super::super::doors::QUARTER_TURN;
+        swing = super::super::doors::advance_turn(swing, &turn, true, frame.as_secs_f32());
+        let hinge = swing / turn.by;
         match wait.act(Some(true), Some(hinge), true, now) {
             DoorAction::Reroute => {
                 assert!(rerouted_at.is_none(), "one search round the leaf");

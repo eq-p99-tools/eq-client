@@ -45,6 +45,8 @@ pub struct BuildReport {
     pub seams: usize,
     /// Ways off ledges found.
     pub drop_links: usize,
+    /// The ways up ledges.
+    pub climbs: usize,
     /// Stretches of outline whose seams or drops were refused for a panic.
     pub refused_stretches: usize,
     /// The search for both.
@@ -513,7 +515,7 @@ fn tile_heights<'a>(
         .fold((f32::MAX, f32::MIN), |(low, high), p| {
             (low.min(p[1]), high.max(p[1]))
         });
-    let top = highest + (settings.height + settings.lift).max(settings.standing_room[0]) + 1.0;
+    let top = highest + settings.clearance(0) + 1.0;
     // Spans count cells in 16 bits; two short of the most keeps a span
     // started at the top inside them after rounding.
     let tallest = f32::from(u16::MAX - 2) * ch;
@@ -606,7 +608,7 @@ pub(super) fn tile_contours(
     .map_err(refused("heightfield"))?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let (walkable_height, walkable_climb) = (
-        ((settings.height + settings.lift).max(settings.standing_room[0]) / ch).ceil() as u16,
+        (settings.clearance(0) / ch).ceil() as u16,
         (settings.climb / ch).floor() as u16,
     );
     let radius = walkable_radius(settings);

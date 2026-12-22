@@ -40,12 +40,14 @@ use std::{
 
 pub(crate) mod boat;
 mod duck;
+mod edge;
 pub(crate) mod follow;
 mod levitation;
 mod lift;
 pub(crate) mod melee_gate;
 pub(crate) mod rest;
 pub(crate) mod session;
+mod swim;
 mod underworld;
 
 /// The session the bench admits the player in.
