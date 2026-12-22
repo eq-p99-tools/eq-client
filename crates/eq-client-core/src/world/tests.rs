@@ -13,6 +13,7 @@ mod guild_roster;
 mod guild_status;
 mod levels;
 mod loot_requests;
+mod merchant_limits;
 mod own_stun;
 mod own_unconscious;
 mod p99_gems;
