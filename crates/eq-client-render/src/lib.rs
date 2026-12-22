@@ -61,6 +61,7 @@ pub mod bench;
 mod book_delete;
 mod breath;
 mod buffs;
+mod changes;
 mod character;
 mod character_create;
 mod character_delete;
@@ -586,6 +587,21 @@ pub(crate) mod testing {
             }
         });
         app
+    }
+
+    /// The entities whose `T` one more frame marks as changed, which for an
+    /// interface at rest is none: Bevy lays out and draws each of them again.
+    pub(crate) fn touched<T: Component>(app: &mut App) -> Vec<Entity> {
+        let before = app.world_mut().change_tick();
+        app.update();
+        let world = app.world_mut();
+        let now = world.change_tick();
+        world
+            .query::<(Entity, Ref<T>)>()
+            .iter(world)
+            .filter(|(_, part)| part.last_changed().is_newer_than(before, now))
+            .map(|(entity, _)| entity)
+            .collect()
     }
 
     /// An app with every presentation resource the viewer starts with, empty

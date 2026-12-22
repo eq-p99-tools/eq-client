@@ -602,3 +602,20 @@ fn displayed_stack_counts_use_stack_metadata_including_one_not_capacity_or_charg
         );
     }
 }
+
+#[test]
+fn the_inventory_at_rest_is_not_drawn_again() {
+    let mut app = app();
+    crate::online::testing::inventory(
+        &mut app.world_mut().resource_mut::<crate::online::OnlineState>(),
+        InventoryUpdate::Snapshot(crate::preview::items()),
+    );
+    app.world_mut()
+        .resource_mut::<crate::windows::Shown>()
+        .open(crate::windows::WindowId::Inventory);
+    for _ in 0..2 {
+        app.update();
+    }
+    assert!(crate::testing::touched::<Node>(&mut app).is_empty());
+    assert!(crate::testing::touched::<BorderColor>(&mut app).is_empty());
+}

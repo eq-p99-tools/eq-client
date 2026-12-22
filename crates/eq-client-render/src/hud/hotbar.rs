@@ -473,7 +473,11 @@ pub(crate) fn presentation(
             });
             present_skinned(&mut commands, entity, (waiting, greyed), tooltip, detail);
         } else if let Some(mut color) = color {
-            color.0 = theme::readiness(*interaction != Interaction::None, empty, waiting);
+            color.set_if_neq(BackgroundColor(theme::readiness(
+                *interaction != Interaction::None,
+                empty,
+                waiting,
+            )));
         }
     }
     for (mut text, caption, words, hint, page) in &mut labels {
@@ -504,16 +508,16 @@ pub(crate) fn presentation(
             text.0 = wanted;
         }
         if hint.is_some() {
-            text.0 = hovered_detail(
+            text.set_if_neq(Text(hovered_detail(
                 &bindings,
                 hovered,
                 (online.world(), qol),
                 (&names, &map),
                 now,
-            );
+            )));
         }
         if page.is_some() {
-            text.0 = (bindings.page() + 1).to_string();
+            text.set_if_neq(Text((bindings.page() + 1).to_string()));
         }
     }
 }

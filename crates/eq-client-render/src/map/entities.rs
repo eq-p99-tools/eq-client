@@ -1,6 +1,7 @@
 //! Map markers and inspection use the world snapshot, never the nearby 3D
 //! model set. Pinning is local; the separate Target button sends a command.
 use super::{MapCanvas, MapView, map_point};
+use crate::changes::SetField;
 use crate::controls_base::{Button, Interaction};
 use crate::{online::OnlineState, theme, tooltip::Tooltip};
 use bevy::prelude::*;
@@ -371,19 +372,31 @@ pub(crate) fn update(
             mac,
             *interaction != Interaction::None,
         );
-        place(&mut node, at, projection.size, look.diameter);
-        background.set_if_neq(BackgroundColor(look.fill));
-        border.set_if_neq(BorderColor::all(look.border));
+        // Shaped aside, so a marker that looks as before is not laid out again.
+        let mut next = (
+            node.clone(),
+            BackgroundColor(look.fill),
+            BorderColor::all(look.border),
+            image.clone(),
+            *transform,
+        );
+        place(&mut next.0, at, projection.size, look.diameter);
         shape(
-            &mut node,
-            &mut background,
-            &mut border,
-            &mut image,
-            &mut transform,
+            &mut next.0,
+            &mut next.1,
+            &mut next.2,
+            &mut next.3,
+            &mut next.4,
             entity,
             look,
             arrow,
         );
+        node.set_if_neq(next.0);
+        background.set_if_neq(next.1);
+        border.set_if_neq(next.2);
+        image.set_field(|image| &mut image.image, next.3.image);
+        image.set_field(|image| &mut image.color, next.3.color);
+        transform.set_if_neq(next.4);
         depth.set_if_neq(ZIndex(look.depth));
         if *interaction != Interaction::None {
             let text = describe(entity, world, &motion);
