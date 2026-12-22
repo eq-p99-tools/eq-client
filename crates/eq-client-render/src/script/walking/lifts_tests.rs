@@ -23,10 +23,12 @@ const HELD: u64 = 5000;
 const TRAVEL: f32 = 40.0;
 /// How far the test player's origin is over their feet.
 const STAND: f32 = 3.75;
-/// The deck's sides, its top, and where the platform over the ground starts.
+/// The deck's sides, its top, and where the platform over the ground starts:
+/// near enough that a walker's footprint never fits between the two, wherever
+/// their steps fall.
 const DECK: [f32; 2] = [10.0, 26.0];
 const LIP: f32 = 0.5;
-const PLATFORM: f32 = 27.0;
+const PLATFORM: f32 = 26.5;
 /// Where the wheel the lift hangs on stands while the deck is on the ground.
 const WHEEL: Vec3 = Vec3::new(-30.0, 0.0, -24.0);
 /// Real time from one frame to the next, and how far a walker goes in it.
