@@ -5,6 +5,7 @@ use crate::{
     zone_light::Sunlight,
 };
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use eq_client_assets::lighting::PlacedLight;
 
 const fn light(x: f32, radius: f32, rgb: [f32; 3]) -> PassLight {
     PassLight {
@@ -88,9 +89,11 @@ fn a_character_s_brightness_follows_its_ground_within_a_quarter_second() {
     let mut scene = SceneLights::new("hall".into(), Vec::new(), None);
     let start = Instant::now();
     let here = Vec3::Y * 5.0;
-    let mut brightness = Brightness::new(&scene, here, start);
+    let mut brightness = Surroundings::new(&scene, None, here, start);
     let mut follow = |scene: &SceneLights, at, millis| {
-        let shown = brightness.follow(scene, at, start + Duration::from_millis(millis));
+        let shown = brightness
+            .follow(scene, None, at, start + Duration::from_millis(millis))
+            .w;
         (shown * 1000.0).round() / 1000.0
     };
     assert_eq!(follow(&scene, here, 0), 1.0);
@@ -101,6 +104,35 @@ fn a_character_s_brightness_follows_its_ground_within_a_quarter_second() {
     assert_eq!(follow(&scene, there, 5100), 0.6);
     assert_eq!(follow(&scene, there, 5200), 0.2);
     assert_eq!(follow(&scene, there, 5300), 0.1);
+}
+
+#[test]
+fn rich_lighting_gives_a_character_the_glow_of_its_room() {
+    let lamp = |x, rgb| PlacedLight {
+        position: [x, 5.0, 0.0],
+        radius: 20.0,
+        rgb,
+        level: 1.0,
+    };
+    let lamps = vec![lamp(0.0, [0.0, 1.0, 0.0]), lamp(500.0, [1.0; 3])];
+    let mut scene = SceneLights::new("befallen".into(), lamps, None);
+    let tuning = Tuning::default();
+    let at = Vec3::Y * 5.0;
+    let measure = |scene: &SceneLights, tuning, at| {
+        Surroundings::new(scene, tuning, at, Instant::now()).shown
+    };
+    // The lamp beside it, as it tints the walls; none in the original's look.
+    let wash = Vec4::new(0.0, tuning.wash, 0.0, 1.0);
+    assert_eq!(measure(&scene, Some(&tuning), at), wash);
+    assert_eq!(measure(&scene, None, at), Vec4::W);
+    // And the light baked into the ground it stands on.
+    crate::lighting::tests::lay_floor(&mut scene, 0);
+    scene.meshes[0].light = vec![[51, 0, 0, 0]; 4];
+    let both = Vec4::new(0.2, tuning.wash, 0.0, 0.1);
+    assert!(measure(&scene, Some(&tuning), at).abs_diff_eq(both, 1e-6));
+    // Past the lamps' reach only the ground is left.
+    let ground = measure(&scene, Some(&tuning), at + Vec3::X * 60.0);
+    assert!(ground.abs_diff_eq(Vec4::new(0.2, 0.0, 0.0, 0.1), 1e-6));
 }
 
 #[test]
@@ -126,7 +158,11 @@ fn a_zone_s_characters_and_what_they_hold_carry_its_light_and_a_figure_does_not(
     world.insert_resource(nearby);
     let mut scene = SceneLights::new("befallen".into(), Vec::new(), None);
     let lamp = light(100.0, 20.0, [1.0; 3]);
-    scene.set_actors(Some((inputs(), vec![light(0.0, 20.0, [1.0; 3]), lamp])));
+    scene.set_actors(Some(lighting::Actors {
+        inputs: inputs(),
+        lights: vec![light(0.0, 20.0, [1.0; 3]), lamp],
+        rich: false,
+    }));
     world.insert_resource(scene);
     app.add_systems(Update, update);
     app.update();

@@ -13,6 +13,7 @@ use crate::{
     character::AnimatedCharacter,
     entities::NearbyEntities,
     lighting::{self, SceneLights},
+    rich_light::Tuning,
     scene::Player,
     shader_edits::Edit,
     zone_light::{BaseInputs, PassLight},
@@ -220,20 +221,27 @@ fn row(taker: Taker, inputs: BaseInputs, at: Vec3, lights: &[PassLight]) -> Row 
     row
 }
 
-/// How bright the ground around a character is: measured at most once a second,
-/// and eased toward over a quarter of one (0x100371f0).
+/// What a character takes from where it stands: the room's glow (red, green and
+/// blue, [`SceneLights::glow_at`]; none without Rich Lighting) and, last, how
+/// bright the ground around it is. Measured at most once a second, and eased
+/// toward over a quarter of one, as the original does its brightness (0x100371f0).
 #[derive(Clone, Copy, Debug)]
-struct Brightness {
-    shown: f32,
-    measured: f32,
+struct Surroundings {
+    shown: Vec4,
+    measured: Vec4,
     at: Vec3,
     when: Instant,
     eased: Instant,
 }
 
-impl Brightness {
-    fn new(scene: &SceneLights, at: Vec3, now: Instant) -> Self {
-        let measured = scene.brightness_at(at);
+impl Surroundings {
+    fn measure(scene: &SceneLights, tuning: Option<&Tuning>, at: Vec3) -> Vec4 {
+        let glow = tuning.map_or([0.0; 3], |tuning| scene.glow_at(at, tuning));
+        Vec3::from(glow).extend(scene.brightness_at(at))
+    }
+
+    fn new(scene: &SceneLights, tuning: Option<&Tuning>, at: Vec3, now: Instant) -> Self {
+        let measured = Self::measure(scene, tuning, at);
         Self {
             shown: measured,
             measured,
@@ -243,15 +251,21 @@ impl Brightness {
         }
     }
 
-    fn follow(&mut self, scene: &SceneLights, at: Vec3, now: Instant) -> f32 {
+    fn follow(
+        &mut self,
+        scene: &SceneLights,
+        tuning: Option<&Tuning>,
+        at: Vec3,
+        now: Instant,
+    ) -> Vec4 {
         // The zone stands still, so only a character that moved can stand
         // on other ground.
         if at != self.at && now.duration_since(self.when) >= Duration::from_secs(1) {
-            (self.measured, self.at, self.when) = (scene.brightness_at(at), at, now);
+            (self.measured, self.at, self.when) = (Self::measure(scene, tuning, at), at, now);
         }
         let step = now.duration_since(self.eased).as_secs_f32() * 4.0;
         self.eased = now;
-        self.shown += (self.measured - self.shown).clamp(-step, step);
+        self.shown += (self.measured - self.shown).clamp(Vec4::splat(-step), Vec4::splat(step));
         self.shown
     }
 }
@@ -260,14 +274,16 @@ impl Brightness {
 /// from frame to frame.
 #[derive(Default)]
 pub struct Lit {
-    characters: HashMap<Entity, (usize, Brightness)>,
+    characters: HashMap<Entity, (usize, Surroundings)>,
+    /// Whether they were last lit with Rich Lighting.
+    rich: bool,
     rows: Vec<Row>,
 }
 
 impl Lit {
     /// The pair of rows a character has or now takes; None when the picture is
     /// full, which leaves it its whole texture.
-    fn pair(&mut self, root: Entity, new: impl FnOnce() -> Brightness) -> Option<usize> {
+    fn pair(&mut self, root: Entity, new: impl FnOnce() -> Surroundings) -> Option<usize> {
         if let Some((pair, _)) = self.characters.get(&root) {
             return Some(*pair);
         }
@@ -289,7 +305,7 @@ type Characters<'w, 's> = (
 /// those of any other by their textures alone.
 pub fn update(
     (mut commands, real): (Commands, eq_client_state::real_clock::RealClock),
-    scene: Option<Res<SceneLights>>,
+    (scene, tuning): (Option<Res<SceneLights>>, Option<Res<Tuning>>),
     nearby: Res<NearbyEntities>,
     (own, characters): Characters,
     children: Query<&Children>,
@@ -298,12 +314,16 @@ pub fn update(
 ) {
     let scene = scene.as_deref();
     let light = scene.and_then(|scene| Some((scene, scene.actors()?)));
+    let rich = light.as_ref().is_some_and(|(_, actors)| actors.rich);
+    let tuning = tuning.map_or_else(Tuning::default, |tuning| *tuning);
+    let tuning = rich.then_some(&tuning);
     let roots = || own.iter().chain(nearby.rendered.values().copied());
-    if light.is_some() {
+    if light.is_some() && lit.rich == rich {
         let present: HashSet<_> = roots().collect();
         lit.characters.retain(|root, _| present.contains(root));
     } else {
         lit.characters.clear();
+        lit.rich = rich;
     }
     let now = real.now();
     let mut rows = lit.rows.clone();
@@ -312,15 +332,25 @@ pub fn update(
             continue;
         };
         let at = transform.translation;
-        let tags = light.as_ref().and_then(|(scene, (inputs, lights))| {
-            let pair = lit.pair(root, || Brightness::new(scene, at, now))?;
-            let (_, brightness) = lit.characters.get_mut(&root)?;
-            let body = Taker::Body(brightness.follow(scene, at, now));
+        let tags = light.as_ref().and_then(|(scene, actors)| {
+            let pair = lit.pair(root, || Surroundings::new(scene, tuning, at, now))?;
+            let (_, around) = lit.characters.get_mut(&root)?;
+            let around = around.follow(scene, tuning, at, now);
+            let row = |taker| {
+                let mut row = row(taker, actors.inputs, at, &actors.lights);
+                if actors.rich {
+                    // The colour of a room's glow would set off the lift, which
+                    // is there to tell characters from the dark.
+                    let ambient = Vec4::from(row[0]).truncate() + around.truncate();
+                    row[0] = ambient.extend(0.0).to_array();
+                }
+                row
+            };
             if rows.len() < pair * 2 + 2 {
                 rows.resize(pair * 2 + 2, Row::default());
             }
-            rows[pair * 2] = row(body, *inputs, at, lights);
-            rows[pair * 2 + 1] = row(Taker::Held, *inputs, at, lights);
+            rows[pair * 2] = row(Taker::Body(around.w));
+            rows[pair * 2 + 1] = row(Taker::Held);
             u32::try_from(pair * 2 + 1).ok()
         });
         let (body, item) = tags.map_or((0, 0), |tag| (tag, tag + 1));

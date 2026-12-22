@@ -263,7 +263,11 @@ emissive texture, so that picture sits there, and an edit to Bevy's shader
 original's is at each vertex. There is room for 512 characters; any past those show their
 textures whole.
 
-This holds for every zone the sum above draws, with Rich Lighting too. Elsewhere, with
+This holds for every zone the sum above draws. With Rich Lighting each character, and
+what it holds, takes the room's glow on top, so it doesn't stand black before lit walls:
+the light baked into the ground below it, and the wash its walls get from the lamps near
+it. The lift of the blue is left out there, as a coloured room would set it off.
+Elsewhere, with
 See the World Clearly, and with Use Advanced Lighting off, characters show their textures
 whole. So do the figures in the windows and at character select. Items on the ground still
 do as well: which lights reach them isn't read.
