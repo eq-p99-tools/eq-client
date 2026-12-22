@@ -1006,6 +1006,7 @@ fn load_told(
         WorldUpdate::Game(WorldEvent::ZoningAnswer(Admitted {
             session_id,
             event: eq_client_core::ZoningAnswer::LineZones {
+                pads: eq_network_game::zoning::PadLines::default(),
                 zones: [(number, 54)].into_iter().collect(),
             },
         }))
