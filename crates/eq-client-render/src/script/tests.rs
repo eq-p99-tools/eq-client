@@ -1436,16 +1436,17 @@ fn scripted_clicks_reach_only_buttons_in_open_windows() {
             .id()
     };
     let closed = button(&mut world, Display::None);
-    let mut state = SystemState::<(Commands, Buttons, Layout, Pointers)>::new(&mut world);
-    let (_, buttons, layout, _) = state.get_mut(&mut world).unwrap();
+    let mut state =
+        SystemState::<(Commands, Buttons, Layout, Pointers, pointer::Aim)>::new(&mut world);
+    let (_, buttons, layout, ..) = state.get_mut(&mut world).unwrap();
     assert_eq!(find(ClickTarget::Give, &buttons, &layout), None);
     let open = button(&mut world, Display::Flex);
-    let (mut commands, mut buttons, layout, mut pointers) = state.get_mut(&mut world).unwrap();
+    let (mut commands, mut buttons, layout, mut pointers, aim) = state.get_mut(&mut world).unwrap();
     assert_eq!(find(ClickTarget::Give, &buttons, &layout), Some(open));
     press(
         &mut commands,
-        open,
-        ClickTarget::Give,
+        (open, marked(MouseButton::Left, ClickTarget::Give)),
+        &aim,
         &mut buttons,
         &mut pointers,
     );
@@ -1874,9 +1875,18 @@ fn scripted_drop_answer_no_misses_an_expired_question() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DropAnswer {
     Click(bool),
+    StillDrawn,
+    ExpiredAtRelease,
     WrongName,
     Expired,
     Ineligible,
+}
+
+#[test]
+fn scripted_drop_no_fails_if_the_owner_expired_or_the_dialog_stays_visible() {
+    for issue in [DropAnswer::ExpiredAtRelease, DropAnswer::StillDrawn] {
+        drop_script(false, r#"click("answer", "no")"#, issue);
+    }
 }
 
 fn drop_script(world_gesture: bool, answer: &str, expected: DropAnswer) {
@@ -2094,14 +2104,22 @@ fn run_drop_answer(
     for ms in (0..=1_500).step_by(10) {
         let before = app.world().resource::<Asked>().question();
         let visible = showing(app);
-        app.world_mut().get_mut::<Node>(dialog).unwrap().display = if visible {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        app.world_mut().get_mut::<Node>(dialog).unwrap().display =
+            if visible || (clicked.is_some() && expected == DropAnswer::StillDrawn) {
+                Display::Flex
+            } else {
+                Display::None
+            };
         // Skip idle frames inside the long wait. Both clocks pass the real drop deadline.
         let at = if ms >= 600 { ms + skip } else { ms };
-        app.insert_resource(TestNow(startup + Duration::from_millis(at)));
+        // Advance only the owner clock after a genuine press. Withdrawal on
+        // expiry must not count as accepting No.
+        let owner_at = if pressed.is_some() && expected == DropAnswer::ExpiredAtRelease {
+            at + 21_000
+        } else {
+            at
+        };
+        app.insert_resource(TestNow(startup + Duration::from_millis(owner_at)));
         checked_piece |= drop_answer_frame(app, at, prompt);
         let after = app.world().resource::<Asked>().question();
         if ms == 600 && expired {
@@ -2128,12 +2146,51 @@ fn run_drop_answer(
         }
     }
     assert_eq!(asked, expected != DropAnswer::Ineligible);
-    let status = app.world().resource::<RunStatus>();
+    check_drop_outcome(
+        app.world().resource::<RunStatus>(),
+        expected,
+        pressed,
+        clicked,
+    );
+    assert_eq!(checked_piece, expected == DropAnswer::WrongName);
+    assert!(!app.world().contains_resource::<Script>());
+    let owner = app.world().resource::<Asked>();
+    assert!(owner.question().is_none());
+    assert!(!owner.has_pending_answer());
+    assert!(!showing(app));
+}
+
+fn check_drop_outcome(
+    status: &RunStatus,
+    expected: DropAnswer,
+    pressed: Option<bool>,
+    clicked: Option<bool>,
+) {
     match expected {
         DropAnswer::Click(yes) => {
             assert_eq!(status.phase(), Phase::Completed);
             assert_eq!((pressed, clicked), (Some(yes), Some(yes)));
             check_answer_receipt(status, yes);
+            assert_eq!(
+                status
+                    .events()
+                    .iter()
+                    .filter(|e| e.message == "Drop declined and cursor retained")
+                    .count(),
+                usize::from(!yes)
+            );
+        }
+        DropAnswer::ExpiredAtRelease | DropAnswer::StillDrawn => {
+            assert_eq!((pressed, clicked), (Some(false), Some(false)));
+            check_answer_receipt(status, false);
+            assert_eq!(status.phase(), Phase::Failed);
+            let reason = if expected == DropAnswer::StillDrawn {
+                "drop confirmation remained visible"
+            } else {
+                "drop owner did not accept No"
+            };
+            let last = &status.events().back().unwrap().message;
+            assert!(last.contains(reason), "{last}");
         }
         DropAnswer::WrongName | DropAnswer::Expired | DropAnswer::Ineligible => {
             assert_eq!(status.phase(), Phase::Failed);
@@ -2143,12 +2200,6 @@ fn run_drop_answer(
             assert_eq!((pressed, clicked), (None, None));
         }
     }
-    assert_eq!(checked_piece, expected == DropAnswer::WrongName);
-    assert!(!app.world().contains_resource::<Script>());
-    let owner = app.world().resource::<Asked>();
-    assert!(owner.question().is_none());
-    assert!(!owner.has_pending_answer());
-    assert!(!showing(app));
 }
 
 /// On the XML-name attempt, check the actual lookup immediately before the driver
@@ -4080,16 +4131,20 @@ fn scripts_set_each_combat_color_through_the_ordinary_slider_input() {
     };
     use bevy::ui::RelativeCursorPosition;
     use eq_client_core::options::Level;
-    for level in [
+    // The ends count too: each must land on the control, not beside it.
+    for (level, percent) in [
         Level::CombatTextOutgoingRed,
         Level::CombatTextOutgoingGreen,
         Level::CombatTextOutgoingBlue,
         Level::CombatTextIncomingRed,
         Level::CombatTextIncomingGreen,
         Level::CombatTextIncomingBlue,
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|level| [0, 67, 100].map(|percent| (level, percent)))
+    {
         let program = Program::parse(
-            &format!("click(\"slider\", \"{}\", 67)\n", level.key()),
+            &format!("click(\"slider\", \"{}\", {percent})\n", level.key()),
             Path::new("."),
         )
         .unwrap();
@@ -4122,7 +4177,7 @@ fn scripts_set_each_combat_color_through_the_ordinary_slider_input() {
         );
         assert_eq!(
             app.world().resource::<OptionsState>().options.level(level),
-            67
+            percent
         );
     }
 }
@@ -4424,7 +4479,7 @@ fn a_modified_click_holds_its_keys_from_the_press_until_after_the_release() {
     }
     // The press: the button and the modifier go down together.
     frame_at(&mut app, 250);
-    assert_eq!(interaction(&app, give), Interaction::Pressed);
+    assert_eq!(interaction(&app, give), Interaction::Hovered);
     assert_eq!(held(&app), (true, true));
     // The release: the button goes up first, as a person lets go,
     // so a control that acts on the release still reads Alt.
@@ -6227,15 +6282,20 @@ fn gem_take_observation(app: &App, ms: u64, button: MouseButton) -> (String, usi
     );
     if pressed {
         assert_eq!(script.clicked, Some(button), "{trace}");
+        let shown = if button == MouseButton::Left {
+            Interaction::Pressed
+        } else {
+            Interaction::Hovered
+        };
         assert!(
             matches!(
                 cell,
                 Some((
                     _,
                     Some(crate::trade::Action::Take { place: 0, .. }),
-                    Some(Interaction::Pressed),
+                    Some(interaction),
                     true
-                ))
+                )) if *interaction == shown
             ),
             "a real press must reach the original Take cell: {trace}"
         );

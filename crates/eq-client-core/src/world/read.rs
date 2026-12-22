@@ -671,6 +671,14 @@ impl ClientWorld {
         self.reading.as_ref()
     }
 
+    /// The tasks an NPC offers in this admission, until the player answers.
+    #[must_use]
+    pub fn task_offer(&self) -> Option<&crate::tasks::TaskOffer> {
+        self.task_offer
+            .as_ref()
+            .filter(|offer| self.in_world() && self.accepts_reply(offer.session_id))
+    }
+
     /// The supported window for the current reading text.
     #[must_use]
     pub fn reading_window(&self) -> Option<crate::books::ReadingWindow> {
@@ -1030,6 +1038,13 @@ impl ClientWorld {
     #[must_use]
     pub const fn loot_continuation(&self) -> super::LootContinuation {
         super::LootContinuation::of(self.generation)
+    }
+
+    /// Cursor coins reported during this admission. A fresh wallet may show
+    /// zero before the first report has arrived.
+    #[must_use]
+    pub const fn known_cursor_coins(&self) -> Option<Coins> {
+        self.known_cursor_coins
     }
 
     /// The coins in a place, where the client knows them: a trade window's

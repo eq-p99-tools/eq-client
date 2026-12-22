@@ -41,6 +41,13 @@ Each step posts one request for the current admission and moves on. It never wai
 
 A fact not yet received is `null`. Each list is `{count, listed}`, with at most 64 entries listed. Trainable and activatable are for reading only: the session judges every request again.
 
+## Tasks
+
+- `accept_task(task_id)`: takes the task with this id from the offer the task window shows.
+- `decline_tasks()`: declines the whole offer.
+
+Each step answers the offer held when it runs, as the window's own buttons do, and never waits for the server. The script stops when no task is offered, when the offer doesn't have that id or when the session takes no task requests. Only a local EQEmu session takes them for now.
+
 ## Your current session
 
 Run a script from the workbench while logged in to act on your current character. Commands use your existing target and UI state. Login and character-selection commands are unnecessary for this workflow.
@@ -86,8 +93,11 @@ Run a script from the workbench while logged in to act on your current character
   question, covering the button or losing the tracked click fails the run.
   The execution history records `Confirmation click delivered: Yes` or
   `Confirmation click delivered: No` when the UI registers the click. Verify
-  the action separately. For example, after No on a drop, check that the
-  question closed and the cursor still holds the original item.
+  the action separately. For No on a ground drop the next frame also requires
+  the drop handler to have accepted No, the confirmation to have closed
+  and the original cursor item and revision to remain. An expired prompt
+  cannot satisfy that check. The history records a separate result,
+  `Drop declined and cursor retained`.
 - `right_click(target...)`: right-click a named control.
 - `click_with(keys, target...)` and `right_click_with(keys, target...)`: click a named control with modifier keys held, as a person holds them. `keys` is `"shift"`, `"ctrl"`, `"alt"` or a chord of them such as `"ctrl+shift"`. The keys go down with the button and come up the frame after it, so each window reads them as it reads yours. For example:
   - `right_click("slot", 22)` uses the item on release;
