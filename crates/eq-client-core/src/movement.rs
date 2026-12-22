@@ -103,7 +103,7 @@ pub use eq_network_game::movement::{
 use glam::Vec3;
 use parry3d::{
     math::{Pose, Vector},
-    query::{Ray, ShapeCastOptions, cast_shapes, contact, intersection_test},
+    query::{PointQuery, Ray, ShapeCastOptions, cast_shapes, contact, intersection_test},
     shape::{Capsule, Shape, TriMesh},
 };
 use std::sync::Arc;
@@ -602,6 +602,15 @@ impl CollisionWorld {
             );
             (mins.cmple(high).all() && maxs.cmpge(low).all()).then_some(door)
         })
+    }
+
+    /// The point of a door's collider nearest to `at`, as the door stands now;
+    /// None where it has none here.
+    #[must_use]
+    pub fn door_point(&self, id: u8, at: Vec3) -> Option<Vec3> {
+        let (_, mesh, _) = self.obstacles.iter().find(|(door, ..)| *door == Some(id))?;
+        let near = mesh.mesh.project_local_point(at, false);
+        Some(near.point)
     }
 
     fn meshes(&self) -> impl Iterator<Item = Surface<'_>> {
