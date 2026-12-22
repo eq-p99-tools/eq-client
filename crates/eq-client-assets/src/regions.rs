@@ -1213,8 +1213,9 @@ fn leading_number<T: std::str::FromStr + Default>(tag: &str, field: Range<usize>
 /// fixed widths, so that a fraction leaves out leading zeros and one field
 /// runs into the next (`DRNTP00061-01234-145.6-00078999_ZONE`). Zone 255 means
 /// the number in the first field is one of the server's list. Any other zone
-/// has its arrival in the tag. None for a zone that can't exist, which the
-/// original asks its server for in vain.
+/// has its arrival in the tag, 999999 for a coordinate to keep. None for a tag
+/// that names no zone: the original asks its server for zone 0 there, leaving
+/// it to find the way, and this client can't ask that yet.
 pub(crate) fn zone_line_tag(tag: &str) -> Option<ZoneLine> {
     if !marks_zone_line(tag) {
         return None;
