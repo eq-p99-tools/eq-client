@@ -568,7 +568,6 @@ fn exit_app(destination: PlaceDestination, mapped: bool) -> App {
                     event: ZoningAnswer::LineZones {
                         pads: eq_network_game::zoning::PadLines::default(),
                         zones: [(3, 54)].into_iter().collect(),
-                        pads: eq_client_core::PadLines::default(),
                     },
                 })],
             );
@@ -648,7 +647,6 @@ fn a_zone_exit_uses_local_authored_floor_then_replans_on_map_invalidation() {
             event: ZoningAnswer::LineZones {
                 pads: eq_network_game::zoning::PadLines::default(),
                 zones: std::collections::BTreeMap::new(),
-                pads: eq_client_core::PadLines::default(),
             },
         })],
     );

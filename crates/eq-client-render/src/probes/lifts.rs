@@ -2,7 +2,9 @@
 use super::{super::*, probe_point};
 use eq_client_core::doors::{Door, DoorTable, DoorUpdate};
 use eq_client_core::movement::navmesh::{self, MeshNavigator, NavMesh, Settings};
-use eq_client_core::movement::{Navigator, PathProgress, Scope, SearchRequest};
+use eq_client_core::movement::{
+    CollisionMesh, CollisionWorld, Navigator, PathProgress, Scope, SearchRequest,
+};
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Instant;
 
@@ -80,6 +82,10 @@ fn inspect_lift_ways() {
         for link in &found {
             println!("  {link:?}");
         }
+        for (end, rise) in [("base", 0.0), ("far end", motion.travel)] {
+            println!("lift={id} at its {end}:");
+            shape(&zone, &doors.entries()[&id], rise, &world, &mesh);
+        }
         links.extend(found);
     }
     if std::env::var("EQ_PROBE_GOAL").is_err() {
@@ -111,6 +117,78 @@ fn inspect_lift_ways() {
             search.planned()
         );
     }
+}
+
+/// Prints every place 4 apart over the lift and 12 around it that has lift
+/// floor or mesh floor near its height: the lift's own floors, the zone's, and
+/// whether a walker fits on the lift there.
+fn shape(zone: &ZoneAsset, door: &Door, rise: f32, world: &CollisionWorld, mesh: &NavMesh) {
+    let key = crate::doors::model_key(&door.model);
+    let model = zone
+        .models
+        .iter()
+        .find(|model| crate::doors::model_key(&model.name) == key)
+        .unwrap();
+    let place = Transform {
+        translation: Vec3::from_array(eq_client_core::render_position(door.position))
+            + Vec3::Y * rise,
+        rotation: Quat::from_rotation_y(eq_client_core::static_yaw(door.position.heading)),
+        scale: Vec3::splat(f32::from(door.size) / 100.0),
+    };
+    let source: Vec<[[f32; 3]; 3]> =
+        crate::doors::collision(model.collision.clone(), model.no_hit_collision.clone());
+    let stood =
+        |point: [f32; 3]| -> [f32; 3] { place.transform_point(Vec3::from_array(point)).to_array() };
+    let faces: Vec<[[f32; 3]; 3]> = source.into_iter().map(|face| face.map(stood)).collect();
+    let mut with = world.clone();
+    let solid = CollisionMesh::new(faces.clone()).unwrap();
+    with.set_door_obstacles(vec![(door.id, Arc::new(solid))]);
+    let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for point in faces.as_flattened() {
+        low = low.min(Vec3::from_array(*point));
+        high = high.max(Vec3::from_array(*point));
+    }
+    let alone = CollisionWorld::new(faces).unwrap();
+    println!("  pivot={:?} bounds={low:?}..{high:?}", place.translation);
+    let mut x = low.x - 12.0;
+    while x <= high.x + 12.0 {
+        let mut z = low.z - 12.0;
+        while z <= high.z + 12.0 {
+            shape_at((x, z), (low.y, high.y), &alone, &with, mesh);
+            z += 4.0;
+        }
+        x += 4.0;
+    }
+}
+
+/// One place of [`shape`].
+fn shape_at(
+    (x, z): (f32, f32),
+    (low, high): (f32, f32),
+    alone: &CollisionWorld,
+    with: &CollisionWorld,
+    mesh: &NavMesh,
+) {
+    let above = Vec3::new(x, high + 1.0, z);
+    let lift = alone.ray_distance(above, -Vec3::Y, high - low + 2.0);
+    let lift = lift.map(|down| above.y - down);
+    let mut ground: Vec<f32> = Vec::new();
+    for around in [-8.0_f32, -4.0, 0.0, 4.0, 8.0] {
+        let at = Vec3::new(x, lift.unwrap_or(high) + around, z);
+        if let Some((_, floor)) = mesh.locate(at)
+            && !ground.contains(&floor)
+        {
+            ground.push(floor);
+        }
+    }
+    if lift.is_none() && ground.is_empty() {
+        return;
+    }
+    let stands = lift.map(|y| {
+        let feet = Vec3::new(x, y, z);
+        (with.support(feet), with.clearance(feet, HEIGHT, 0.0))
+    });
+    println!("  x={x:.1} z={z:.1} lift={lift:?} mesh={ground:?} support,clearance={stands:?}");
 }
 
 fn rows() -> Vec<Door> {
