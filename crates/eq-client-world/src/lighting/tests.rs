@@ -640,7 +640,7 @@ fn a_turning_sun_writes_a_few_meshes_a_frame() {
             .all(|id| !first.contains(id))
     );
     // It writes nothing while the light stays as it is.
-    assert!(frames(&mut scene, sunlit(40.5), 45).0.is_empty());
+    assert_eq!(frames(&mut scene, sunlit(40.5), 45).0.len(), 0);
     assert!(!scene.spread_out);
 
     // One long frame does all that has come due.
