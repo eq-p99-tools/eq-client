@@ -1176,6 +1176,8 @@ character settings when available. Note import reads profiles up to 256 KiB.
 
 Considering, hailing, auto-attack and class abilities use the target and session
 rules. Loot lists received corpse contents; Loot all takes items sequentially.
+The original has no such button, so this client adds it to the skin's loot
+window, above **Done** where the items scroll and below it elsewhere.
 On Titanium servers a click on a NO DROP item asks before looting it, as the
 original does, unless the corpse is your own. `/lootnodrop always` always asks
 (the default when the installed `eqclient.ini` keeps no `LootNoDrop`),
