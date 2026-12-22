@@ -86,8 +86,10 @@ pub(super) fn links(
     ways.into_values()
         .flat_map(|mut links| {
             // The pad's middle first: its edges are where a wall stands.
-            #[allow(clippy::cast_precision_loss)] // A pad has a few floor points.
-            let middle = links.iter().map(|link| link.start).sum::<Vec3>() / links.len() as f32;
+            let (sum, count) = links.iter().fold((Vec3::ZERO, 0.0), |(sum, count), link| {
+                (sum + link.start, count + 1.0)
+            });
+            let middle = sum / count;
             links.sort_by(|a, b| {
                 let near = |link: &GroundLink| link.start.distance_squared(middle);
                 near(a).total_cmp(&near(b)).then(a.from.cmp(&b.from))

@@ -207,23 +207,18 @@ impl Lift {
         for triangle in self.floors() {
             let [a, b, c] = triangle;
             let (low, high) = (a.min(b).min(c), a.max(b).max(c));
-            #[allow(clippy::cast_possible_truncation)] // A lift's own few cells.
-            let cells = |low: f32, high: f32| {
-                (low / SPACING).ceil() as i32..=(high / SPACING).floor() as i32
-            };
-            for x in cells(low.x, high.x) {
-                for z in cells(low.z, high.z) {
-                    #[allow(clippy::cast_precision_loss)] // A lift's own few cells.
-                    let at = Vec2::new(x as f32, z as f32) * SPACING;
+            for x in spaced(low.x, high.x) {
+                for z in spaced(low.z, high.z) {
+                    let at = Vec2::new(x, z);
                     let Some(y) = height_on(triangle, at) else {
                         continue;
                     };
-                    #[allow(clippy::cast_possible_truncation)] // A level of the lift.
-                    let level = (y / MAX_GROUNDED_STEP).round() as i32;
-                    if places.len() == PLACES || !seen.insert((x, z, level)) {
+                    let level = (y / MAX_GROUNDED_STEP).round() + 0.0;
+                    let place = [x, z, level].map(f32::to_bits);
+                    if places.len() == PLACES || !seen.insert(place) {
                         continue;
                     }
-                    let on = Vec3::new(at.x, y, at.y);
+                    let on = Vec3::new(x, y, z);
                     let room = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
                         .into_iter()
                         .all(|way| self.floor_near(at + way * ROOM, y));
@@ -308,6 +303,12 @@ impl LiftLink {
             ..self.from
         }
     }
+}
+
+/// The multiples of [`SPACING`] from `low` to `high`, with one zero.
+fn spaced(low: f32, high: f32) -> impl Iterator<Item = f32> {
+    let first = (low / SPACING).ceil() * SPACING + 0.0;
+    std::iter::successors(Some(first), |at| Some(at + SPACING)).take_while(move |at| *at <= high)
 }
 
 /// Whether a straight walk from `from` ends on the floor at `to`.
