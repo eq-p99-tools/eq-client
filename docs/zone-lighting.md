@@ -72,8 +72,8 @@ The zone ambient is chosen by the zone header's time type, at header offset
   holds no copy of the values. An installation whose program doesn't hold
   the table there gives types 1, 2 and 5 the 0.1 grey and no sun.
 - [R] The original asks its sky system for the colour first, in a zone
-  without a sky too, and uses the table without it. The sky system's colours
-  aren't read, so the table stands in for them here (inferred).
+  without a sky too, and uses the table without it. Here the table
+  is used always (`steady-sun-colour`, below).
 - Which hour indexes the table is inferred: the client takes the hour the
   sky follows.
 - The ambient is then raised, channel by channel, to a floor. The floor
@@ -106,8 +106,7 @@ sums:
 - **point lights 0 and 1:** each light's colour × min(0.05 R² / d², 2) ×
   N·L, with no cutoff. R is the light's radius and d its distance.
   0x100756e0 sends the 0.05 R² strength for ordinary meshes;
-- **point light 2:** its colour × (N·L)², with no distance term.
-
+- **point light 2:** its colour × (N·L)², with no distance term;
 - **the sun:** max(0, (Dir - 0.01) × 1.087) × max(0, N·L) × A, where Dir is the
   halved sun colour. See the next section.
 
@@ -130,12 +129,23 @@ sets it by the time type every frame. No step tests the sky.
 | 1, 2, 5 | The sky system's sun by day and moon by night, in direction and colour. Without the sky system, a grey hourly table at 0x78f618 |
 | Any other | Black |
 
-[I] The sky system's angles and colours aren't read. Here the colour is the
-program's grey table, read from the installed eqgame.exe with the ambient's.
-The sun turns once a day in the plane the program gives it, overhead at noon,
-with the moon opposite.
+[R] The program works out the direction itself, in every zone and whatever
+the sky (0x4439c0, 0x443c03). The sun turns a quarter of the way round every
+six hours in one plane, and the moon is opposite. [I] It is overhead at noon:
+the program's four starting angles fit that, but the hour each belongs to
+isn't worked through.
 
-A vertex takes the sun by its weight A, so open snow is bright at noon and a
+**Labelled departure `steady-sun-colour`.** [R] The sky system changes its
+sun, moon and ambient colours only while a zone shows a sky. In a zone
+without one, the original keeps the last sky's colours, or black if there was
+none since login, so the light depends on where the player came from. This
+client uses the program's own hourly tables instead, read from the installed
+eqgame.exe, so the zone looks the same however the player arrived. The sky
+system's colours themselves are in the installed sky files, which aren't read.
+
+[R] No region or zone flag keeps the sun out of a hall: the engine multiplies
+both the ambient and the sun by the vertex's weight A, but not the point lights.
+So open snow is bright at noon and a
 dungeon's halls, whose vertices carry almost no weight, stay dark.
 
 ## Which lights a draw takes

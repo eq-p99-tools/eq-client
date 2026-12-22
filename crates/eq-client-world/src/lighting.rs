@@ -241,9 +241,9 @@ pub fn observer(world: &ClientWorld, names: Option<&SpellNames>) -> Vision {
 /// (the hour the sky follows is taken as the table's; inferred); type 4 is
 /// 0.5 grey and every other type 0.1 grey. A time not yet given counts as
 /// noon. Without the table, types 1, 2 and 5 take 0.1 grey too. The
-/// original takes the sky system's colour before the table, in a zone
-/// without a sky too; that colour is unread, so the table stands in for it
-/// (inferred).
+/// original takes the sky system's colour before the table, and keeps the
+/// last sky's while a zone shows none; the table stands in for it here
+/// (`steady-sun-colour`, see [`sunlight`]).
 fn zone_ambient(time_type: u8, minute: Option<u16>, day: Option<&DayLight>) -> [f32; 3] {
     match (time_type, day) {
         (1 | 2 | 5, Some(day)) => {
@@ -266,10 +266,13 @@ fn hourly(minute: Option<u16>, row: impl Fn(usize) -> f32) -> f32 {
 
 /// The sun, or the moon by night, as eqgame.exe 0x4437e5 sets it: only for
 /// time types 1, 2 and 5, whatever the sky. Its colour is the program's
-/// grey hourly table (0x78f618). The original prefers the sky system's
-/// colours and angles, which are unread, so two things are inferred: the
-/// table stands in for the colours, and the sun turns once a day in the
-/// plane the program gives it, overhead at noon, with the moon opposite.
+/// grey hourly table (0x78f618). The sun turns a quarter of the way round
+/// every six hours, whatever the sky, with the moon opposite (0x4439c0,
+/// 0x443c03); that it is overhead at noon is inferred.
+///
+/// Labelled departure `steady-sun-colour`: while a zone shows no sky, the
+/// original keeps the sun colour of the last zone that did, or black after
+/// login. Here the table gives the same light however the player arrived.
 fn sunlight(time_type: u8, minute: Option<u16>, day: Option<&DayLight>) -> Option<Sunlight> {
     let day = day.filter(|_| matches!(time_type, 1 | 2 | 5))?;
     let turn = (f32::from(minute.unwrap_or(12 * 60)) / (24.0 * 60.0) - 0.5) * std::f32::consts::TAU;
