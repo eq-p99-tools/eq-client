@@ -169,7 +169,7 @@ fn show_labels(
                     .map_or_else(String::new, |coins| coins.of(coin).to_string()),
                 None,
             ),
-            Shows::Banker => (inventory.banker().to_owned(), None),
+            Shows::Banker => (inventory.banker(world), None),
             Shows::PracticePoints => (crate::training::practice_points(world), None),
             Shows::Corpse | Shows::Merchant | Shows::ChosenName | Shows::ChosenPrice => (
                 trading_text(

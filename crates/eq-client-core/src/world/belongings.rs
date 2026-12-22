@@ -15,6 +15,25 @@ pub(super) struct Offering {
 }
 
 impl ClientWorld {
+    /// The nearest banker the player can use from where the world has them:
+    /// none while they are dead or out of the world. Whether the bank is open
+    /// follows from this alone, so a step or a banker's leaving closes it in
+    /// the frame the world hears of it.
+    #[must_use]
+    pub fn banker_in_reach(&self) -> Option<&crate::SpawnState> {
+        if !self.connected || self.is_dead() || self.session_id.is_none() {
+            return None;
+        }
+        let here = self.player()?.position;
+        let distance =
+            |at: crate::WorldPosition| (here.x - at.x).hypot(here.y - at.y).hypot(here.z - at.z);
+        self.spawns()
+            .values()
+            .map(|spawn| &spawn.state)
+            .filter(|spawn| crate::inventory::banker_in_range(here, spawn))
+            .min_by(|a, b| distance(a.position).total_cmp(&distance(b.position)))
+    }
+
     /// The inventory changed; what equipped items give may change with it.
     pub(super) fn inventory_news(&mut self, update: &InventoryUpdate, changes: &mut Changes) {
         self.inventory_moves.interrupt();
