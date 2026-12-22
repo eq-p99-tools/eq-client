@@ -1,6 +1,5 @@
 fixes:
   - |-
-    Zone lines whose map gives their destination with a decimal point work: from
-    Nektulos to Lavastorm and East Commonlands with the 4X zone files, and from
-    Lavastorm back to Nektulos with any. A zone line that names no zone is written
-    to the log.
+    Some zone exits did nothing when you walked into them, and now they take you
+    across. Examples are Lavastorm to Nektulos, West Karana to North Karana and,
+    with the 4X zone files, Nektulos to Lavastorm and East Commonlands.
