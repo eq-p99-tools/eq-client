@@ -518,6 +518,8 @@ ordinary, verified droppable item or whole stack. The server chooses the
 location. The session offers this action by provider because the protocol
 has no negotiated drop flag. If the item lacks a verified instance serial
 or droppable flag, a click cannot authorize a drop.
+A click that drops nothing says why in chat, for example while the server's
+answer to your last item move is still awaited.
 A known item moved onto the cursor can be dropped after the ordinary
 move settles. The cursor attachment clears after enqueue. A definite refusal
 before submission restores the unsent cursor presentation. Successful submission
