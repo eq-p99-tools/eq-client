@@ -104,6 +104,7 @@ fn a_zone_s_sky_gives_the_day_its_colours_and_blends_them_as_they_change() {
     let noon = sky.at(12 * 60);
     assert_eq!(bytes(noon.ambient), [200.0, 100.0, 0.0]);
     assert_eq!((bytes(noon.sun), bytes(noon.moon)), ([11.0; 3], [12.0; 3]));
+    assert_eq!(noon.fog.map(bytes), Some([13.0; 3]));
     // Before the first of the day the last still holds.
     for minute in [0, 5 * 60, 23 * 60] {
         assert_eq!(bytes(sky.at(minute).ambient), [0.0, 0.0, 100.0]);

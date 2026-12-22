@@ -163,7 +163,8 @@ the ambient, Spec the floor and Dir the sun's colour, here none of them halved:
   like the others. [R]
 - **the blended ground** (RegionTerrain): 0.2 V + Spec + 2 Amb × A + Dir × max(0, N·L) × A
   and three point lights the same way. The sum is saturated and then multiplied by V
-  again, so the baked colour tints all the light the ground takes. [R]
+  again, so the baked colour tints all the light the ground takes. The blend of the
+  pictures is doubled. [R]
 
 Its other ground takes the RegionC1 sum. Its lava is drawn without light: the
 original lights lava only where its picture is opaque and shows its glow elsewhere
@@ -175,7 +176,12 @@ lantern and without, settles three things the reads leave open:
 - the inputs are whole, not halves: at noon the ground is at its ceiling;
 - the ground takes carried lights: near them it reaches by night the brightness it has by
   day, no more;
-- the ground is the baked colour times the plain blend of its pictures.
+- the baked colour takes the place of the loader's grey (0x808080), so it isn't
+  multiplied by that as well: the colours round the arrival are about 60 of 255, and only
+  doubled do they reach what noon shows.
+
+A blended ground without baked light keeps the grey, which undoes the doubling. A ground
+mesh whose list doesn't fit takes 0x1f1f1f (0x10021260).
 
 **Which lights.** [R] A placed model takes the three strongest of the zone's lights and
 the carried ones where it stands, by radius over squared distance, however far
@@ -184,11 +190,17 @@ picks them for it isn't read.
 
 **The day.** [R] In a zone with a sky the ambient, the sun and the moon are the sky's own
 (`Resources/Sky`): `sky.ini` names the zone's weather, `weather.ini` that weather's
-colour maps and when each begins, and the last column of a map holds the three colours.
+colour maps and when each begins, and the last column of a map holds the three colours and the fog's.
 Lavastorm's sun and moon are all but black there. This client reads them for these zones
 (`sky_light.rs`), and takes the program's tables where they can't be read. The scene
 isn't darkened again at night, and characters stand in the zone's ambient, as in every
 zone drawn by the engine's sums.
+
+**The fog.** [R] While a zone shows a sky, its fog takes the sky's colour rather than the
+header's. It ends at the far clip distance; the header's two distances, the near one at
+least 30 and the far one at least 105, give only its depth, so it starts at the clip less
+that, or at the camera (0x4940e1, 0x44104c). Here this holds for zones lit by their own
+sky; the classic zones keep the header's colour and distances.
 
 ## Which lights a draw takes
 

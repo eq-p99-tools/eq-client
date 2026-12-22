@@ -68,6 +68,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .collect();
                 println!("  within {reach} of {point}: {}", summary(&near));
             }
+            columns(&mesh, colours, *point);
         }
     }
     for file in files.iter().filter(|file| ends(file, ".zon")) {
@@ -112,6 +113,53 @@ fn summary(colours: &[[u8; 4]]) -> String {
     });
     let tenths = tenths.collect::<Vec<_>>().join(", ");
     format!("{} colours; {tenths}", colours.len())
+}
+
+/// How far apart the columns [`columns`] looks along are, and how many there
+/// are to each side of the point.
+const COLUMNS: (f32, i32) = (25.0, 3);
+
+/// The terrain's faces above and below a grid of spots around a point: what
+/// is drawn there, and the baked colours of its corners.
+fn columns(mesh: &mesh::Mesh<'_>, colours: &[[u8; 4]], around: Vec3) {
+    let (step, side) = COLUMNS;
+    for (x, y) in (-side..=side).flat_map(|x| (-side..=side).map(move |y| (x, y))) {
+        #[allow(clippy::cast_precision_loss)] // A few steps.
+        let spot = around.truncate() + glam::Vec2::new(x as f32, y as f32) * step;
+        println!("  At {spot:.0}:");
+        for face in &mesh.triangles {
+            let corners = face.vertex_indices.map(|index| index as usize);
+            let [a, b, c] = corners.map(|corner| world(mesh.vertices[corner].position));
+            let across =
+                |from: Vec3, to: Vec3| (to - from).truncate().perp_dot(spot - from.truncate());
+            let (ab, bc, ca) = (across(a, b), across(b, c), across(c, a));
+            let sum = ab + bc + ca;
+            if sum == 0.0 || [ab, bc, ca].iter().any(|part| part * sum < 0.0) {
+                continue;
+            }
+            let height = (c.z * ab + a.z * bc + b.z * ca) / sum;
+            let material = mesh
+                .materials
+                .iter()
+                .find(|material| material.index == face.material_index);
+            let name = |offset: Option<u32>| {
+                offset.map_or_else(String::new, |offset| {
+                    mesh.string(offset).map_or_else(
+                        |_| String::new(),
+                        |name| String::from_utf8_lossy(name).into(),
+                    )
+                })
+            };
+            println!(
+                "    height {height:.1}, facing {:.2}, {} ({}), flags {:#x}, colours {:?}",
+                (b - a).cross(c - a).normalize_or_zero().z,
+                name(material.map(|material| material.name_offset)),
+                name(material.and_then(|material| material.shader_offset)),
+                face.flags,
+                corners.map(|corner| colours[corner]),
+            );
+        }
+    }
 }
 
 fn models(

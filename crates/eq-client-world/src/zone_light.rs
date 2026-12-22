@@ -170,17 +170,23 @@ impl Effect {
     }
 
     /// The colour the texture is multiplied by, as [`vertex_colour`]; the
-    /// ground's is the light times its baked colour.
+    /// ground's is the light times its baked colour, beside the grey its
+    /// shader gives ground without one (`rich_light.wgsl`), so it can pass 1.
     #[must_use]
     pub fn vertex_colour(self, light: [f32; 3], baked: [u8; 4]) -> [f32; 4] {
         if self != Self::Ground {
             return vertex_colour(light);
         }
-        vertex_colour(std::array::from_fn(|channel| {
-            light[channel].clamp(0.0, 1.0) * f32::from(baked[channel]) / 255.0
-        }))
+        let [red, green, blue] = std::array::from_fn(|channel| {
+            linear(light[channel].clamp(0.0, 1.0) * f32::from(baked[channel]) / GROUND_GREY)
+        });
+        [red, green, blue, 1.0]
     }
 }
+
+/// The grey the ground's shader draws it by, of 255: 0x808080, the colour of
+/// ground that has none baked in. It undoes the effect's doubling.
+const GROUND_GREY: f32 = 128.0;
 
 /// How many point lights a draw takes: the first three of its list
 /// (0x100756e0).
@@ -383,20 +389,27 @@ mod tests {
     }
 
     /// On the display's 0-255 scale, as the engine writes it.
-    fn shown(texture: [f32; 3], light: [f32; 3], tint: [f32; 3]) -> [f32; 3] {
-        std::array::from_fn(|channel| texture[channel] * light[channel].min(1.0) * tint[channel])
+    fn shown(texture: [f32; 3], colour: [f32; 4]) -> [f32; 3] {
+        let gamma = |linear: f32| {
+            if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            }
+        };
+        std::array::from_fn(|channel| texture[channel] * gamma(colour[channel]))
     }
 
     #[test]
     fn the_ground_is_lit_as_the_original_s_pictures_of_lavastorm_show_it() {
-        // The mean of the rock there, by its coverage, and its baked colour.
+        // The mean of the rock there, by its coverage, and about the baked
+        // colour round the arrival.
         let rock = [104.0, 91.0, 86.0];
-        let baked = [120, 120, 120, 111];
-        let tint = [120.0 / 255.0; 3];
+        let baked = [60, 60, 60, 113];
         let lit = |ambient| {
             let inputs = BaseInputs::new(ambient, [0.08; 3], None);
             let light = Effect::Ground.base_light(baked, inputs, None);
-            shown(rock, light, tint)
+            shown(rock, Effect::Ground.vertex_colour(light, baked))
         };
         let near = |shown: [f32; 3], seen: [f32; 3]| {
             shown.iter().zip(seen).all(|(a, b)| (a - b).abs() < 5.0)
@@ -423,13 +436,17 @@ mod tests {
         let colour = Effect::Ground.vertex_colour(light, baked);
         assert!(close(
             [colour[0], colour[1], colour[2]],
-            [linear(0.48), linear(0.064), 0.0]
+            [
+                linear(0.48 * 255.0 / 128.0),
+                linear(0.32 * 51.0 / 128.0),
+                0.0
+            ]
         ));
-        // Past full light only the baked colour is left.
+        // Past full light only the baked colour is left, up to twice over.
         let colour = Effect::Ground.vertex_colour([3.0; 3], baked);
         assert!(close(
             [colour[0], colour[1], colour[2]],
-            [1.0, linear(0.2), 0.0]
+            [linear(255.0 / 128.0), linear(51.0 / 128.0), 0.0]
         ));
     }
 

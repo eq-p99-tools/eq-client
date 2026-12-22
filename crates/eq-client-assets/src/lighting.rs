@@ -76,6 +76,8 @@ pub struct Daytime {
     pub sun: [f32; 3],
     /// The moon's.
     pub moon: [f32; 3],
+    /// The fog's, where a sky gives one; the program's tables have none.
+    pub fog: Option<[f32; 3]>,
 }
 
 impl DayLight {
@@ -95,6 +97,7 @@ impl DayLight {
             ambient: std::array::from_fn(|channel| hourly(&|hour| self.ambient[hour][channel])),
             sun,
             moon: sun,
+            fog: None,
         }
     }
 }

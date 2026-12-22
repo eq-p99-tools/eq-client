@@ -1,11 +1,11 @@
-//! The colours a zone's own sky gives the day: its sun, its moon and its
-//! ambient, from the installed `Resources/Sky` (`EQGraphicsDX9.dll`).
+//! The colours a zone's own sky gives the day: its sun, its moon, its fog and
+//! its ambient, from the installed `Resources/Sky` (`EQGraphicsDX9.dll`).
 //!
 //! `sky.ini` names a zone's weather, `weather.ini` that weather's colour set,
 //! and the set up to twelve colour maps with the time each begins (0x100358f0,
 //! 0x1002b1d0). A map is a picture of 32 by 32, of which the last column holds
-//! the sun's colour, the moon's and, in the fourth row, the ambient
-//! (0x100306a0). Its other pixels are the dome's, which this client draws in
+//! the sun's colour, the moon's, the fog's (0x10029b40, which eqgame.exe
+//! 0x44104c takes over the zone header's) and the ambient (0x100306a0). Its other pixels are the dome's, which this client draws in
 //! its own way.
 use crate::lighting::Daytime;
 use crate::precipitation::{Ini, child, read_ini};
@@ -15,8 +15,9 @@ use std::path::Path;
 const SIDE: u32 = 32;
 /// The most maps a colour set lists.
 const MOST_MAPS: usize = 12;
-/// The rows of the last column that hold the sun, the moon and the ambient.
-const ROWS: [u32; 3] = [0, 1, 3];
+/// The rows of the last column that hold the sun, the moon, the fog and the
+/// ambient.
+const ROWS: [u32; 4] = [0, 1, 2, 3];
 
 /// A sky's colours through the day.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,8 +32,8 @@ struct Map {
     begins: f32,
     /// How long it takes over from the one before.
     transition: f32,
-    /// The sun, the moon and the ambient.
-    colours: [[u8; 3]; 3],
+    /// The sun, the moon, the fog and the ambient.
+    colours: [[u8; 3]; ROWS.len()],
 }
 
 /// The colours of the sky `zone` shows, or None where the installation has
@@ -95,14 +96,19 @@ impl SkyLight {
         } else {
             1.0
         };
-        let [sun, moon, ambient] = std::array::from_fn(|which| {
+        let [sun, moon, fog, ambient] = std::array::from_fn(|which| {
             std::array::from_fn(|channel| {
                 let [from, to] =
                     [before, map].map(|map| f32::from(map.colours[which][channel]) / 255.0);
                 from + (to - from) * share
             })
         });
-        Daytime { ambient, sun, moon }
+        Daytime {
+            ambient,
+            sun,
+            moon,
+            fog: Some(fog),
+        }
     }
 }
 
