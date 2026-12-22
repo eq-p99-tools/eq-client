@@ -3,6 +3,7 @@ use super::super::{
     fall_step_observed, fall_step_with_water, interpolate, physics,
 };
 use super::*;
+use crate::motion::pose::Forward;
 use crate::online::{OnlineState, testing as session};
 use eq_client_assets::ui::InstalledClient;
 use eq_client_core::StepCommand;
@@ -588,7 +589,7 @@ fn release_restore_cursor_keeps_the_ordinary_walk_and_run_pose_clock() {
             Snapshot {
                 horizontal: Vec2::X * 10.0,
                 vertical: 0.0,
-                ..Default::default()
+                forward: if walking { Forward::Walk } else { Forward::Run },
             },
         );
         let (mut app, root) = render_app(path, Vec3::X, 0.25);
@@ -637,7 +638,7 @@ fn release_rest_stops_walk_and_run_at_the_translation_endpoint() {
                         Snapshot {
                             horizontal: Vec2::X * 10.0,
                             vertical: 0.0,
-                            ..Default::default()
+                            forward: if walking { Forward::Walk } else { Forward::Run },
                         },
                     );
                 }
