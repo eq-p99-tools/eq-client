@@ -233,9 +233,6 @@ pub(super) fn edit(
     mut lines: Query<(Entity, &mut Line, &mut EditableText)>,
     (fonts, layout, clipboard): Shape,
 ) {
-    // Retire the previous frame even when hidden or without a
-    // usable editor. Chat consumes a new claim exactly once after this system.
-    typing.retire_early_escape();
     let events: Vec<_> = messages.read().cloned().collect();
     form.input.ready = true;
     for (_, mut line, mut edit) in &mut lines {

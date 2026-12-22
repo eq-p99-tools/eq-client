@@ -13,7 +13,7 @@ const LIMIT: usize = 255;
 #[require(crate::inventory::cursor::TextCursor)]
 pub(crate) struct Field(pub u64);
 
-pub(super) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &str) {
+pub(crate) fn field(parent: &mut ChildSpawnerCommands, admission: u64, value: &str) {
     parent.spawn((
         Field(admission),
         crate::skinned::SkinId {

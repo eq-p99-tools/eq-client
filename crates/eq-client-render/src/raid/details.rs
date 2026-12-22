@@ -198,17 +198,12 @@ fn follow(
         identity.received = value.map(str::to_owned);
     }
 }
-type EditorInput<'w> = (
-    Res<'w, ButtonInput<MouseButton>>,
-    Res<'w, ButtonInput<KeyCode>>,
-);
-
-fn focus(
+pub(crate) fn focus(
     mut typing: ResMut<crate::keys::Typing>,
     mut focus: ResMut<InputFocus>,
     fields: Query<(Entity, &Field, &Identity, &Interaction)>,
     (online, choice, shown): (Res<OnlineState>, Res<RaidChoice>, Res<Shown>),
-    (mouse, keys): EditorInput,
+    mouse: Res<ButtonInput<MouseButton>>,
     frames: Query<(&WindowId, &crate::windows::Frame)>,
 ) {
     let world = online.world();
@@ -242,10 +237,6 @@ fn focus(
         } else if ours {
             focus.clear();
         }
-    }
-    if keys.just_pressed(KeyCode::Escape) && focus.get().is_some_and(|e| fields.contains(e)) {
-        focus.clear();
-        typing.take_escape();
     }
     typing.set(
         Holder::Raid,
