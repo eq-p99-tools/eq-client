@@ -59,8 +59,9 @@ fn assembled(launch: Launch) -> (App, Option<Far>) {
             None,
         ),
         Launch::Scripted => {
-            config.script =
-                Some(script::Program::parse("wait(60000)\n", Path::new(".")).expect("a valid script"));
+            config.script = Some(
+                script::Program::parse("wait(60000)\n", Path::new(".")).expect("a valid script"),
+            );
             let (session, far) = session();
             (
                 Source::Online {
