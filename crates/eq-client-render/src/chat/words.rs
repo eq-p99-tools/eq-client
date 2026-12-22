@@ -86,13 +86,12 @@ impl ChatState {
         self.sync_draft_owner();
         let players = self.set_aside();
         let written = write(self);
+        if players.is_none() || written.is_ok() {
+            self.note_scripts_words();
+        }
         if let Some(words) = players {
             self.settle(words, written.is_ok());
-            if written.is_err() {
-                return written;
-            }
         }
-        self.note_scripts_words();
         written
     }
 }
