@@ -916,6 +916,7 @@ mod apart {
                             inverse_scale: 1.,
                             inverse: bevy::math::Affine2::IDENTITY,
                             cursor_physical: Vec2::ZERO,
+                            scripted: false,
                             basis: Mat2::IDENTITY,
                             size: Vec2::ZERO,
                             edges: None,

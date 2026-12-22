@@ -1452,3 +1452,55 @@ fn a_scripts_right_click_takes_its_own_loot_cell_not_the_one_under_the_real_poin
     ));
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn a_scripts_right_click_leaves_the_window_menu_under_the_players_pointer_alone() {
+    use crate::windows::{DragHandle, Frame, WindowId, context};
+    let (mut app, window, _, other) = fixture(vec![
+        Step::RightClick(ClickTarget::Give),
+        Step::Wait(Duration::from_secs(1)),
+        Step::RightClick(ClickTarget::Give),
+        Step::Click(ClickTarget::Give),
+    ]);
+    context::install(&mut app);
+    app.world_mut()
+        .resource_mut::<crate::options::OptionsState>()
+        .options
+        .context_menus = true;
+    // The player's pointer rests on another window's title bar.
+    let frame = app
+        .world_mut()
+        .spawn((WindowId::Inventory, Frame::default(), Node::default()))
+        .id();
+    app.world_mut().entity_mut(other).insert(DragHandle(frame));
+    app.world_mut()
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(440.0, 360.0)));
+    let open = |app: &App| app.world().resource::<context::ContextMenu>().is_open();
+    let clicks = |app: &App| app.world().resource::<Recorded>().right_releases.len();
+    let mut ms = 0;
+    while clicks(&app) == 0 {
+        frame_at(&mut app, ms);
+        assert!(!open(&app), "the script opened a menu at {ms} ms");
+        ms += 10;
+        assert!(ms < 1_000);
+    }
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().write_message(MouseButtonInput {
+            button: MouseButton::Right,
+            state,
+            window,
+        });
+        frame_at(&mut app, ms);
+        ms += 10;
+        assert!(open(&app), "the player opens it");
+    }
+    while app.world().resource::<RunStatus>().phase() != Phase::Completed {
+        frame_at(&mut app, ms);
+        assert!(open(&app), "the script closed the player's menu at {ms} ms");
+        ms += 10;
+        assert!(ms < 5_000);
+    }
+    assert!(clicks(&app) >= 2);
+}

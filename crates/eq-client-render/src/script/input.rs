@@ -94,19 +94,16 @@ fn after_replay(mut replayed: ResMut<Replayed>, mut keys: ResMut<ButtonInput<Key
 }
 
 impl AuthoredInput {
+    /// Whether the script pressed or let go of a button this frame.
+    pub(crate) fn points(&self) -> bool {
+        !self.buttons.is_empty()
+    }
+
     /// The UI target of the current left edge. Scene clicks have none.
-    pub(crate) fn left_control(&self) -> Option<Entity> {
+    pub(super) fn left_control(&self) -> Option<Entity> {
         self.pointer_targets
             .iter()
             .find_map(|&(button, entity)| (button == MouseButton::Left).then_some(entity))
-    }
-
-    /// Only the control that received this frame's button edge can use
-    /// the script pointer, including on release.
-    pub(crate) fn left_at(&self, entity: Entity, pointer: super::ScriptPointer) -> Option<Vec2> {
-        self.pointer_targets
-            .contains(&(MouseButton::Left, entity))
-            .then_some(pointer.0)
     }
 
     pub(crate) fn button(&self, button: MouseButton) -> bool {
@@ -190,7 +187,7 @@ fn native_focus(
 /// A passive poll has no pointer of its own. Leave the physical hover in place
 /// through independent steps and the pacing gap between statements. An explicitly
 /// parked script pointer (including a hover followed by a wait) keeps its target.
-fn owns_ui_focus(script: &super::Script) -> bool {
+pub(super) fn owns_ui_focus(script: &super::Script) -> bool {
     let step = script
         .current
         .as_ref()

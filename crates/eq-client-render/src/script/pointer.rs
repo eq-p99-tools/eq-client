@@ -141,6 +141,13 @@ pub(crate) struct Aim<'w, 's> {
 }
 
 impl Aim<'_, '_> {
+    /// Whether this handle still drags this window.
+    pub(super) fn owns(&self, handle: Entity, frame: Entity) -> bool {
+        self.handles
+            .get(handle)
+            .is_ok_and(|(_, owner)| owner.0 == frame)
+    }
+
     /// Resolve a press on the measured frame, allowing a border handle that
     /// belongs to that same frame. Both ends are in physical canvas pixels.
     pub(super) fn drag_path(

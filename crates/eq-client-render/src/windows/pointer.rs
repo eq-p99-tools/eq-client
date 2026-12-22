@@ -16,6 +16,51 @@ pub(crate) const LINE_PIXELS: f32 = 24.0;
 #[derive(Component, Default)]
 pub(crate) struct TakesWheel;
 
+/// Where the pointer is this frame, and whose it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Point {
+    /// In physical window pixels.
+    pub(crate) at: Vec2,
+    /// A running script's own pointer, not the player's.
+    pub(crate) scripted: bool,
+}
+
+impl Point {
+    /// Whether a press by `presser` may dismiss what this point opened: the
+    /// player's always does, a script's only what a script opened.
+    pub(crate) fn yields_to(self, presser: Option<Self>) -> bool {
+        self.scripted || !presser.is_some_and(|presser| presser.scripted)
+    }
+}
+
+/// The one answer to where the pointer is. A script's pointer and the
+/// player's stay two separate sources: the script's counts only while the
+/// script points and the player gives no input, and nothing moves the
+/// player's. A press begun by one is never carried on by the other, so a
+/// system that keeps a press keeps its [`Point::scripted`] with it.
+#[derive(SystemParam)]
+pub(crate) struct Pointer<'w, 's> {
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    script: Option<Res<'w, crate::script::Script>>,
+    authored: Option<Res<'w, crate::script::AuthoredInput>>,
+    placed: Option<Res<'w, crate::script::ScriptPointer>>,
+}
+
+impl Pointer<'_, '_> {
+    /// The pointer, or none outside the window.
+    pub(crate) fn point(&self) -> Option<Point> {
+        let window = self.windows.single().ok()?;
+        let scripted = self.authored.as_ref().is_some_and(|input| input.points())
+            || self.script.as_ref().is_some_and(|script| script.points());
+        let at = match self.placed.as_ref().filter(|_| scripted) {
+            Some(placed) => placed.0 * window.scale_factor(),
+            None if scripted => return None,
+            None => window.physical_cursor_position()?,
+        };
+        Some(Point { at, scripted })
+    }
+}
+
 /// This frame's wheel turn and the one surface it belongs to.
 #[derive(Resource, Default)]
 pub(crate) struct Wheel {

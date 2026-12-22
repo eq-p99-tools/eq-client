@@ -784,6 +784,49 @@ fn scripted_resize_goes_on_without_focus_and_stops_on_a_changed_layout_or_lock()
 }
 
 #[test]
+fn a_press_by_the_player_ends_a_scripted_resize_without_taking_the_edge_along() {
+    let (mut app, frame) = resize_script(1.0, r#"resize("chat", "right", 70, 0)"#);
+    crate::script::install_input(&mut app);
+    let world = app.world_mut();
+    let window = world
+        .query_filtered::<Entity, With<bevy::window::PrimaryWindow>>()
+        .single(world)
+        .unwrap();
+    let width = |app: &App| app.world().get::<Node>(frame).unwrap().width;
+    let mut ms = 0;
+    while width(&app) == px(400) {
+        resize_tick(&mut app, ms);
+        ms += 16;
+        assert!(ms < 960);
+    }
+    let before = width(&app);
+    // The player's pointer is far from the edge the script holds.
+    let world = app.world_mut();
+    world
+        .get_mut::<Window>(window)
+        .unwrap()
+        .set_cursor_position(Some(Vec2::new(5.0, 5.0)));
+    world.write_message(bevy::input::mouse::MouseButtonInput {
+        button: MouseButton::Left,
+        state: bevy::input::ButtonState::Pressed,
+        window,
+    });
+    world
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    for _ in 0..5 {
+        resize_tick(&mut app, ms);
+        ms += 16;
+        assert_eq!(width(&app), before);
+        assert!(app.world().resource::<DragState>().active.is_none());
+    }
+    assert_eq!(
+        app.world().resource::<crate::script::RunStatus>().phase(),
+        crate::script::Phase::Failed
+    );
+}
+
+#[test]
 fn scripted_drag_requires_a_held_move_and_release_to_place_the_window() {
     for scale in [0.75, 1.0, 1.5, 2.25] {
         let (mut app, frame) = resize_script(scale, r#"drag("chat", 280, 160)"#);

@@ -528,6 +528,11 @@ impl Script {
         self.owns_input && !self.walking()
     }
 
+    /// Whether the script's own pointer is the one in use this frame.
+    pub(crate) fn points(&self) -> bool {
+        input::owns_ui_focus(self)
+    }
+
     /// A destination walk shares native chat, UI and camera input.
     pub(crate) fn walking(&self) -> bool {
         self.current
