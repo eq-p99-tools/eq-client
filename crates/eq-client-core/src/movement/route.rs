@@ -3,9 +3,10 @@
 //! The route owns the search and the waypoints still ahead; callers only report
 //! the character's feet and the goal each tick and steer toward what comes back.
 
+use super::lift::ABOARD;
 use super::{
-    CollisionWorld, GridNavigator, LiftEnd, LiftLink, MAX_GROUNDED_STEP, Navigator, PadLink,
-    Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
+    CollisionWorld, GridNavigator, LiftEnd, Lifts, MAX_GROUNDED_STEP, Navigator, PadLink, Passage,
+    PathProgress, Planned, RouteSearch, Scope, SearchRequest, path,
 };
 use glam::{Vec2, Vec3};
 use std::{
@@ -77,9 +78,6 @@ pub enum RouteStep {
     /// until it is there, calling it if it isn't on its way.
     Lift(LiftEnd),
 }
-
-/// How far from the feet a lift's floor still holds them.
-const ABOARD: f32 = 0.5;
 
 /// The one fresh search a route may make, after a stall or a refused door.
 #[derive(Clone, Copy, PartialEq)]
@@ -367,7 +365,7 @@ pub struct Route {
     /// Teleporter pads the route may take.
     pads: Arc<[PadLink]>,
     /// Rides on lifts the route may take.
-    lifts: Arc<[LiftLink]>,
+    lifts: Arc<Lifts>,
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// A refused door remains a wall during the route's one recovery.
@@ -486,7 +484,7 @@ impl Route {
     /// Lets the route ride these lifts, for a follower that calls one as
     /// [`RouteStep::Lift`] asks.
     #[must_use]
-    pub fn with_lifts(mut self, lifts: Arc<[LiftLink]>) -> Self {
+    pub fn with_lifts(mut self, lifts: Arc<Lifts>) -> Self {
         self.restart(|request| request.lifts = Arc::clone(&lifts));
         self.lifts = lifts;
         self
@@ -634,12 +632,7 @@ impl Route {
     /// A lift the follower could not bring: the route takes it no more, and
     /// searches again as for a [refused](Self::refused) door.
     pub fn refused_lift(&mut self, id: u8, feet: Vec3, goal: Vec3) {
-        self.lifts = self
-            .lifts
-            .iter()
-            .filter(|lift| lift.from.id != id)
-            .copied()
-            .collect();
+        Arc::make_mut(&mut self.lifts).refuse(id);
         if self.spend_replan() {
             self.replan(feet, goal);
         } else {

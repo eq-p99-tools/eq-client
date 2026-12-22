@@ -55,7 +55,7 @@ pub use eq_network_game::movement::{
     SwimBasis, SwimControl, SwimControls, SwimInput, SwimSceneHandle, SwimSceneMotion,
 };
 pub use falls::{HARMLESS_DROP, fall_damage};
-pub use lift::{Lift, LiftEnd, LiftLink};
+pub use lift::{Lift, LiftEnd, LiftLink, Lifts};
 use liquids::LiquidGuard;
 pub use liquids::{GuardView, Liquid, Liquids, SurfaceRegion};
 pub use navigator::{

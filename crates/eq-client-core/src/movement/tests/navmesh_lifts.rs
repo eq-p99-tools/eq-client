@@ -1,8 +1,8 @@
 //! A synthetic lift between a floor and a platform no walk joins.
 use super::*;
 use crate::movement::{
-    CollisionMesh, Lift, LiftEnd, LiftLink, Navigator, Passage, PathProgress, Planned, Route,
-    RouteStep, Scope, SearchRequest,
+    CollisionMesh, Lift, LiftEnd, LiftLink, Lifts, Navigator, Passage, PathProgress, Planned,
+    Route, RouteStep, Scope, SearchRequest,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,6 +66,16 @@ impl Scene {
         )
     }
 
+    fn lifts(&self) -> Arc<Lifts> {
+        Arc::new(Lifts::find(
+            &[(self.lift.clone(), Vec::new())],
+            &self.mesh,
+            &self.world,
+            HEIGHT,
+            &AtomicBool::new(false),
+        ))
+    }
+
     /// The zone with the lift standing `rise` over its base.
     fn at(&self, rise: f32) -> CollisionWorld {
         let mut world = self.world.clone();
@@ -77,7 +87,7 @@ impl Scene {
     fn route(&self, start: Vec3, goal: Vec3) -> Route {
         Route::new(start, goal, 1.0, HEIGHT)
             .with_navigator(Box::new(MeshNavigator::new(Arc::clone(&self.mesh))))
-            .with_lifts(self.links(&[]).into())
+            .with_lifts(self.lifts())
     }
 }
 
@@ -149,8 +159,8 @@ fn a_lever_is_no_lift_and_a_lift_between_no_floors_is_no_way() {
 fn a_search_rides_a_lift_to_a_platform_no_walk_reaches() {
     let scene = Scene::new();
     let mesh = MeshNavigator::new(Arc::clone(&scene.mesh));
-    let links: Arc<[LiftLink]> = scene.links(&[]).into();
-    let search = |lifts: &Arc<[LiftLink]>| {
+    let links = scene.lifts();
+    let search = |lifts: &Arc<Lifts>| {
         let mut search = mesh.search(SearchRequest {
             start: GROUND,
             goal: PLATFORM,
@@ -326,12 +336,114 @@ fn a_lift_refused_is_no_way_any_more() {
 fn the_islands_a_lift_reaches_are_carried_to() {
     let scene = Scene::new();
     let polygon = |at| scene.mesh.locate(at).unwrap().0;
-    let islands = |lifts: &[LiftLink]| {
+    let islands = |lifts: &Lifts| {
         scene
             .mesh
             .islands_carried(polygon(GROUND), &[], lifts)
             .contains(&scene.mesh.island_of(polygon(PLATFORM)))
     };
-    assert!(islands(&scene.links(&[])));
-    assert!(!islands(&[]));
+    assert!(islands(&scene.lifts()));
+    assert!(!islands(&Lifts::default()));
+}
+
+#[test]
+fn a_walker_on_a_lift_rides_it_or_gets_off_it_first() {
+    let scene = Scene::new();
+    let mesh = MeshNavigator::new(Arc::clone(&scene.mesh));
+    let end = |open| LiftEnd { id: ID, open };
+    for (rise, goal, taken) in [
+        // It stands at the other end from the goal, and at the same one.
+        (
+            0.0,
+            PLATFORM,
+            vec![
+                Passage::Board(end(false)),
+                Passage::Ride(end(true)),
+                Passage::Alight(end(true)),
+                Passage::Alight(end(true)),
+            ],
+        ),
+        (0.0, GROUND, vec![Passage::Alight(end(false)); 2]),
+        (TRAVEL, PLATFORM, vec![Passage::Alight(end(true)); 2]),
+    ] {
+        let start = Vec3::new(50.0, rise + LIP, -3.0);
+        let world = scene.at(rise);
+        let mut search = mesh.search(SearchRequest {
+            start,
+            goal,
+            reach: 0.5,
+            height: HEIGHT,
+            doors: Vec::new(),
+            pads: Arc::default(),
+            lifts: scene.lifts(),
+            drops: false,
+            scope: Scope::Whole,
+            goal_height: Some(1.0),
+        });
+        let path = loop {
+            match search.advance(&world, 4096) {
+                PathProgress::Searching => (),
+                PathProgress::Found(path) => break path,
+                PathProgress::Failed => panic!("no way from {start}"),
+            }
+        };
+        assert!(
+            matches!(search.planned(), Planned::Mesh { fallback: None, .. }),
+            "{:?}",
+            search.planned()
+        );
+        assert_eq!(path.len(), search.passages().len());
+        assert_eq!(
+            search.passages().into_iter().flatten().collect::<Vec<_>>(),
+            taken
+        );
+        // And it is followed: here the lift goes where it is asked.
+        let mut route = scene.route(start, goal);
+        let (step, feet, _) = ride(&scene, &mut route, (start, goal), answering(rise));
+        assert_eq!(step, RouteStep::Arrived);
+        assert!(feet.distance(goal) <= 1.5, "{feet:?}");
+    }
+}
+
+#[test]
+fn no_way_drops_to_where_a_lift_comes_to_stand() {
+    // A slab beside the deck at its base, over lower ground that goes on
+    // under the deck: the near way down is off the slab's edge there.
+    const UNDER: f32 = -8.0;
+    let mut triangles = floor(UNDER, -100.0, 100.0);
+    triangles.extend(
+        floor(0.0, -20.0, 20.0)
+            .into_iter()
+            .map(|triangle| triangle.map(|[x, y, z]| [x + 80.1, y, z])),
+    );
+    let mut scene = Scene::new();
+    scene.world = CollisionWorld::new(triangles.clone()).unwrap();
+    scene.mesh = Arc::new(build(&triangles).0);
+    let mesh = MeshNavigator::new(Arc::clone(&scene.mesh));
+    let lands_under = |lifts: Arc<Lifts>| {
+        let mut search = mesh.search(SearchRequest {
+            start: Vec3::new(75.0, 0.0, 0.0),
+            goal: Vec3::new(20.0, UNDER, 0.0),
+            reach: 0.5,
+            height: HEIGHT,
+            doors: Vec::new(),
+            pads: Arc::default(),
+            lifts,
+            drops: true,
+            scope: Scope::Whole,
+            goal_height: Some(1.0),
+        });
+        // The lift is away while the way is planned.
+        let path = loop {
+            match search.advance(&scene.at(TRAVEL), 4096) {
+                PathProgress::Searching => (),
+                PathProgress::Found(path) => break path,
+                PathProgress::Failed => panic!("no way down"),
+            }
+        };
+        let landing = path.iter().find(|at| at.y < UNDER + 1.0).unwrap();
+        (DECK[0]..=DECK[1]).contains(&landing.x) && landing.z.abs() <= 10.0
+    };
+    assert!(lands_under(Arc::default()));
+    assert!(!lands_under(scene.lifts()));
 }

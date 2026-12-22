@@ -228,6 +228,7 @@ pub(super) fn prepare(
                     z: from.y,
                     heading: 0.0,
                 }));
+                let from = ways.lifts.standing(world, from, body.height);
                 same_floor(mesh, from, goal, &ways)?
             }
             exit => {
@@ -316,6 +317,7 @@ pub(super) fn prepare(
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }
+    let standing = ways.lifts.standing(world, feet, body.height);
     let mut route = Route::new(feet, goal, range, body.height)
         .with_drops(falls)
         .with_doors(openable_doors(online))
@@ -326,7 +328,7 @@ pub(super) fn prepare(
         route = route.with_exact_height();
     }
     if let Some(mesh) = mesh {
-        if mesh.locate(feet).is_none() {
+        if mesh.locate(standing).is_none() {
             script.progress.event(
                 "Walk start is off the mesh; this is a projection issue, not a door connection"
                     .to_owned(),

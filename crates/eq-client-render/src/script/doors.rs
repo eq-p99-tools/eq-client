@@ -130,7 +130,8 @@ pub(super) enum LiftAction {
 pub(super) struct LiftSeen {
     /// Whether it stands at, or heads for, its open end; None when unknown.
     pub(super) open: Option<bool>,
-    /// Whether it will go back to its other end by itself.
+    /// Whether it goes back to its other end by itself: always so long as it
+    /// stands away from its rest, whose return is timed from its last use.
     pub(super) returns: bool,
     /// How long it takes from end to end.
     pub(super) travel: Duration,
@@ -150,7 +151,7 @@ impl LiftSeen {
         movers.sort_by(|a, b| a.0.total_cmp(&b.0));
         Some(Self {
             open: crate::doors::endpoint(doors.entries().get(&id)?, world.generation()),
-            returns: doors.lifts().returns_at(id).is_some_and(|at| at > real),
+            returns: doors.lifts().returns_at(id).is_some(),
             travel: Duration::try_from_secs_f32(
                 motion.travel.abs() / motion.open_speed.min(motion.close_speed),
             )
@@ -170,9 +171,12 @@ impl LiftWait {
         }
     }
 
-    /// A lift on its way is waited for. One at its other end is sent for by
-    /// whatever is in reach, a different one each time it doesn't answer, and
-    /// only then: a use turns round a lift already on its way.
+    /// A lift on its way is waited for, as is one that comes by itself: a
+    /// use turns round the one, and can start the other's wait again. `EQEmu`
+    /// forgets a lift was called 5 s after, and takes the next use for
+    /// another call to where it stands. Only one at rest at its other end is
+    /// sent for, by whatever is in reach, a different one each time it doesn't
+    /// answer.
     pub(super) fn act(&mut self, seen: &LiftSeen, now: Duration) -> LiftAction {
         let since = |at: Duration| now.saturating_sub(at);
         match seen.open {
@@ -183,6 +187,10 @@ impl LiftWait {
                 } else {
                     LiftAction::Refuse("it came but can't be walked on")
                 }
+            }
+            Some(_) if seen.returns => {
+                self.coming = None;
+                LiftAction::Wait
             }
             Some(_) => {
                 self.coming = None;
@@ -196,7 +204,6 @@ impl LiftWait {
                         self.used = Some(now);
                         LiftAction::Use(seen.movers[next])
                     }
-                    None if seen.returns => LiftAction::Wait,
                     None if self.uses > 0 => LiftAction::Refuse("it did not come"),
                     None => LiftAction::Refuse("nothing that moves it is in reach"),
                 }
