@@ -118,8 +118,11 @@ struct Maxima {
     known: bool,
 }
 
-/// The maxima as Titanium has them: worked out from the attributes in force,
-/// those its lines print, at every draw (0x4bc454, 0x416a40). The current mana
+/// The maxima, worked out from the attributes in force, those its lines print,
+/// at every draw as Titanium does (0x4bc454, 0x416a40), but by `EQEmu`'s sum:
+/// labelled departure `server-resource-maxima`. The program halves an
+/// attribute's points from 200 and `EQEmu` from 199, and `EQEmu` rounds once
+/// more on the way. The current mana
 /// and endurance have no say, so a maximum that has just fallen stands beside
 /// the server's last current value. None without the class or the base
 /// attributes, and above level 60, where the formula is unread.

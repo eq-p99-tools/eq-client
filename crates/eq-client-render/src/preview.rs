@@ -326,6 +326,29 @@ pub(crate) fn character(position: WorldPosition) -> eq_client_core::PlayerState 
             charisma: 75,
         }),
         intoxication: Some(0),
+        // What a stock server's profile gives every character.
+        titanium_environment: Some(eq_client_core::hazards::TitaniumEnvironment {
+            zone_id: 0,
+            base_fire_resistance: 25,
+            base_cold_resistance: 25,
+            base_magic_resistance: 25,
+            base_disease_resistance: 15,
+            base_poison_resistance: 15,
+            base_armor_class: 0,
+            base_attack: 0,
+            has_alternate_advancement: false,
+        }),
+        skills: Some(
+            (0..75)
+                .map(|skill| match skill {
+                    // One-hand slashing, defense and offense.
+                    1 => 61,
+                    15 => 62,
+                    33 => 60,
+                    _ => 0,
+                })
+                .collect(),
+        ),
         ..player(position, [None; 8])
     }
 }
@@ -335,9 +358,18 @@ pub(crate) fn character(position: WorldPosition) -> eq_client_core::PlayerState 
 /// `no_buffs`, that no buff does either; the spellbook preview sends its own.
 pub(crate) fn standing(session_id: u64, no_buffs: bool) -> Vec<WorldEvent> {
     let mut items = items();
+    items[0].rules.titanium_item_class = Some(0);
     let sword = &mut items[0].details;
     sword.bonuses = Some(eq_client_core::ItemBonuses {
         strength: 3,
+        fire_resistance: Some(0),
+        cold_resistance: Some(0),
+        magic_resistance: Some(5),
+        disease_resistance: Some(0),
+        poison_resistance: Some(0),
+        armor_class: Some(4),
+        avoidance: Some(0),
+        attack: Some(0),
         ..default()
     });
     sword.equipment = Some(eq_client_core::EquipmentRules::default());

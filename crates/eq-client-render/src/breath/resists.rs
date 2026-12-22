@@ -521,4 +521,75 @@ mod tests {
             missing(25, Unavailable::Equipment)
         );
     }
+
+    /// The label's number for a character with nothing on, by race, class and
+    /// level.
+    fn bare(race: u32, class: u32, level: u8) -> [i64; 5] {
+        let mut online = online(false, &[]);
+        let mut player = online.world().player().unwrap().clone();
+        (player.race, player.class, player.level) = (race, Some(class), level);
+        player
+            .titanium_environment
+            .as_mut()
+            .unwrap()
+            .base_cold_resistance = 25;
+        testing::admit(&mut online, 6, player);
+        [16, 14, 15, 12, 13].map(|kind| {
+            let resist = Resist::labelled(kind).unwrap();
+            let number = shown(online.world(), &spells(), resist).unwrap();
+            assert_eq!(number.value, number.plain);
+            number.value
+        })
+    }
+
+    /// Magic, fire, cold, poison and disease, by the program's rules on a
+    /// stock server's 25, 25, 25, 15 and 15.
+    #[test]
+    fn each_race_and_class_has_its_own_resists() {
+        for (race, class, level, wanted) in [
+            // A Human Warrior gains half their level in magic.
+            (1, 1, 50, [50, 25, 25, 15, 15]),
+            (2, 16, 51, [50, 25, 35, 15, 15]),
+            // A Halfling Rogue's poison is 20, and 14 at level 55.
+            (11, 9, 55, [25, 25, 25, 34, 20]),
+            (11, 9, 49, [25, 25, 25, 28, 20]),
+            (128, 7, 49, [25, 38, 15, 15, 15]),
+            (128, 7, 60, [25, 49, 15, 25, 25]),
+            (8, 3, 50, [30, 25, 25, 20, 24]),
+            (3, 11, 60, [30, 25, 25, 15, 10]),
+            (9, 5, 50, [25, 5, 25, 20, 20]),
+            (330, 6, 60, [30, 25, 25, 30, 15]),
+            (4, 4, 51, [25, 31, 31, 15, 15]),
+            (9, 15, 60, [25, 5, 40, 15, 30]),
+        ] {
+            assert_eq!(bare(race, class, level), wanted, "{race} {class} {level}");
+        }
+    }
+
+    #[test]
+    fn a_shown_resist_is_capped_and_can_fall_below_zero() {
+        let names = SpellNames::parse(
+            &[
+                spell_line(FIRE_BUFF, 46, 600),
+                spell_line(ALL_BUFF, 46, -90),
+            ]
+            .join("\n"),
+        );
+        for (spell, level, wanted) in [
+            (FIRE_BUFF, 50, 500),
+            (FIRE_BUFF, 65, 500),
+            (FIRE_BUFF, 70, 525),
+            (ALL_BUFF, 50, -65),
+        ] {
+            let mut online = online(false, &[(spell, 10)]);
+            let mut player = online.world().player().unwrap().clone();
+            player.level = level;
+            let buffs = online.world().buffs().slots().unwrap().clone();
+            testing::admit(&mut online, 5, player);
+            testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+            testing::buffs(&mut online, buffs);
+            let number = shown(online.world(), &names, Resist::Fire).unwrap();
+            assert_eq!((number.value, number.plain), (wanted, 25), "level {level}");
+        }
+    }
 }

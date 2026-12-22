@@ -92,6 +92,10 @@ fn the_inventory_previews_character_has_every_number_known() {
     let rest = [17, 18, 24, 25]
         .map(|kind| crate::skinned::presentation::label_text(world, None, load, kind, &names));
     assert_eq!(rest, ["214", "268", "7", "98"]);
+    // The resists, 25 and 15 before a Warrior's magic and the sword's 5, then
+    // the armor class and the attack.
+    let sums = [12, 13, 14, 15, 16, 22, 23].map(|kind| shown(&online, &names, kind));
+    assert_eq!(sums, ["15", "15", "25", "25", "36", "187", "274"]);
 }
 
 #[test]
@@ -204,6 +208,103 @@ fn drink_changes_each_attribute_as_the_program_does() {
     ] {
         assert_eq!(all(&dressed(55, drunk), &names), wanted, "drunk {drunk}");
     }
+}
+
+#[test]
+fn a_berserk_warriors_strength_rises_until_drink_takes_its_place() {
+    let names = SpellNames::default();
+    for (drunk, calm, raging) in [(0, "51", "65"), (55, "51", "65"), (56, "52", "52")] {
+        let mut online = dressed(55, drunk);
+        testing::news(&mut online, [WorldEvent::Berserk(true)]);
+        assert_eq!(shown(&online, &names, 5), raging);
+        assert_eq!(
+            shown(&online, &names, 6),
+            if drunk == 56 { "63" } else { "62" }
+        );
+        testing::news(&mut online, [WorldEvent::Berserk(false)]);
+        assert_eq!(shown(&online, &names, 5), calm);
+    }
+}
+
+#[test]
+fn coin_purses_and_a_lightening_spell_take_weight_off() {
+    let mut online = dressed(55, 0);
+    let whole = |online: &OnlineState, names: &SpellNames| {
+        crate::speed::display_load(online.world(), names)
+            .unwrap()
+            .weight
+    };
+    testing::news(
+        &mut online,
+        [WorldEvent::Coins(eq_client_core::Coins {
+            copper: 4000,
+            ..Default::default()
+        })],
+    );
+    let sword = equipped(0, 0);
+    assert_eq!(whole(&online, &SpellNames::default()), 101);
+    let mut purse = equipped(0, 0);
+    purse.slot = InventorySlot(23);
+    purse.details.id = 17205;
+    purse.details.weight_tenths = 0;
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(vec![sword, purse]));
+    assert_eq!(whole(&online, &SpellNames::default()), 51);
+    let buff = eq_client_core::Buff {
+        spell_id: 279,
+        caster_level: 55,
+        bard_modifier: 10,
+        effect_type: 2,
+        duration_ticks: 10,
+        counters: 0,
+        caster_id: 7,
+    };
+    testing::buffs(&mut online, [(0, buff)].into());
+    assert_eq!(whole(&online, &raising(221, 10)), 45);
+}
+
+#[test]
+fn a_number_is_green_above_what_the_player_has_of_their_own_and_red_below() {
+    use crate::resources::number;
+    use bevy::color::Color;
+    let grey = Color::srgb_u8(192, 192, 192);
+    let green = Color::srgb_u8(0, 255, 0);
+    let red = Color::srgb_u8(255, 0, 0);
+    let ink = |online: &OnlineState, names: &SpellNames, kind| {
+        number(online.world(), names, kind).unwrap().ink()
+    };
+    let none = SpellNames::default();
+    // The item raises strength; without it strength is the profile's own.
+    let mut online = dressed(55, 0);
+    assert_eq!(ink(&online, &none, 5), green);
+    testing::inventory(&mut online, InventoryUpdate::Snapshot(Vec::new()));
+    assert_eq!(ink(&online, &none, 5), grey);
+    // Drink lowers agility, and what it raises is green.
+    let mut drunk = dressed(55, 100);
+    testing::inventory(&mut drunk, InventoryUpdate::Snapshot(Vec::new()));
+    assert_eq!(ink(&drunk, &none, 8), red);
+    assert_eq!(ink(&drunk, &none, 6), green);
+    // Attack is raised by a buff, not by the item's own.
+    assert_eq!(ink(&online, &none, 23), grey);
+    let buff = eq_client_core::Buff {
+        spell_id: 279,
+        caster_level: 55,
+        bard_modifier: 10,
+        effect_type: 2,
+        duration_ticks: 10,
+        counters: 0,
+        caster_id: 7,
+    };
+    testing::buffs(&mut online, [(0, buff)].into());
+    assert_eq!(ink(&online, &raising(2, 30), 23), green);
+    assert_eq!(ink(&online, &raising(1, 30), 22), green);
+    assert_eq!(
+        crate::resources::hit_point_ink(online.world(), &raising(69, 30), 1000),
+        green
+    );
+    assert_eq!(
+        crate::resources::hit_point_ink(online.world(), &none, 1000),
+        grey
+    );
 }
 
 #[test]

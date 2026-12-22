@@ -1095,8 +1095,8 @@ fn viewer_config(
 ) -> ViewerConfig {
     ViewerConfig {
         build_identity: Some(BUILD_IDENTITY),
-        estimate_titanium_resources: client
-            .is_some_and(|client| crate::generations::installed(client).estimates_resources),
+        estimate_titanium_resources: crate::generations::installed(client.unwrap_or_default())
+            .estimates_resources,
         projection: match arguments.camera {
             CameraStyle::Perspective => ProjectionStyle::Perspective,
             CameraStyle::Orthographic => ProjectionStyle::Orthographic,

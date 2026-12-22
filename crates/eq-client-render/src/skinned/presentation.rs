@@ -1,6 +1,9 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
 use super::{Shows, Step, gem_name};
-use crate::{resources::attributes::Attribute, theme};
+use crate::{
+    resources::{self, attributes::Attribute},
+    theme,
+};
 use bevy::prelude::*;
 
 #[cfg(test)]
@@ -156,21 +159,7 @@ fn show_labels(
                     .map_or_else(String::new, |spell| names.label(spell)),
                 None,
             ),
-            // A maximum with an input unknown is marked as an attribute is.
-            Shows::Label(kind @ (125 | 127)) if hud.resource_estimate_marked => (
-                format!(
-                    "~{}",
-                    label_text(world, hud.resource_estimate, load, kind, names)
-                ),
-                None,
-            ),
-            Shows::Label(kind) => match resources::number(world, names, kind) {
-                Some(number) => (number.text(), Some(number.ink())),
-                None => (
-                    label_text(world, hud.resource_estimate, load, kind, names),
-                    label_ink(world, load, kind, names),
-                ),
-            },
+            Shows::Label(kind) => label(world, hud, load, kind, names),
             Shows::GemName(gem) => (gem_name(world, names, gem), None),
             Shows::Coins(place, coin) => (crate::coins::shown(world, place, coin), None),
             Shows::Offered(coin) => (
@@ -249,6 +238,27 @@ fn show_labels(
             color.0 = tint;
         }
     }
+}
+
+/// A label's text, and the colour the program gives it whatever the skin says.
+fn label(
+    world: &eq_client_core::world::ClientWorld,
+    hud: &crate::hud::HudState,
+    load: Option<crate::speed::DisplayLoad>,
+    kind: u32,
+    names: &crate::spellbook::SpellNames,
+) -> (String, Option<Color>) {
+    if let Some(number) = resources::number(world, names, kind) {
+        return (number.text(), Some(number.ink()));
+    }
+    // A maximum with an input unknown is marked as an attribute is.
+    let mark = if matches!(kind, 125 | 127) && hud.resource_estimate_marked {
+        "~"
+    } else {
+        ""
+    };
+    let text = label_text(world, hud.resource_estimate, load, kind, names);
+    (format!("{mark}{text}"), label_ink(world, load, kind, names))
 }
 
 fn fill_gauges(
@@ -638,8 +648,9 @@ pub(super) fn label_text(
         // Titanium reads carried weight and strength for these labels.
         // An unavailable movement rate need not hide either number.
         24 => number(load.map(|load| u32::from(load.weight))),
-        25 if in_force => resources::number(world, names, 5)
-            .map_or_else(String::new, resources::Number::text),
+        25 if in_force => {
+            resources::number(world, names, 5).map_or_else(String::new, resources::Number::text)
+        }
         25 => number(load.and_then(|load| load.capacity)),
         // Titanium EQType 17 prints the signed HP getter, up to the maximum
         // (0x55a592 -> 0x417e07).

@@ -406,3 +406,35 @@ fn total(world: &ClientWorld, names: &SpellNames, of: Attribute) -> Option<(i64,
     }
     Some((bonuses.capped(value, level), bonuses.terms))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drink_multiplies_intelligence_and_wisdom_in_double_precision() {
+        for (sum, drunk, wanted) in [(90, 60, 62), (75, 64, 50), (100, 0, 100), (100, 200, 20)] {
+            for of in [Attribute::Intelligence, Attribute::Wisdom] {
+                assert_eq!(of.after_drink(sum, drunk, None), wanted, "{sum} at {drunk}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_load_takes_agility_in_single_precision_but_not_in_the_markets() {
+        for (sum, healthy, load, market, wanted) in [
+            (100, 1.0, (100, 100), false, 100),
+            (100, 1.0, (110, 100), false, 94),
+            (60, 1.0, (22, 20), false, 56),
+            (100, 1.0, (150, 100), false, 75),
+            (100, 0.5, (150, 100), false, 25),
+            (100, 1.0, (400, 100), false, 0),
+            // The Bazaar's factor of one takes low health's place too, and
+            // only over the limit.
+            (100, 0.5, (150, 100), true, 100),
+            (100, 0.5, (100, 100), true, 50),
+        ] {
+            assert_eq!(loaded(sum, healthy, load, market), wanted, "{sum} {load:?}");
+        }
+    }
+}
