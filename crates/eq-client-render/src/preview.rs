@@ -26,6 +26,9 @@ use std::{
 #[derive(Clone, Debug, Default, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // Independent preview switches.
 pub struct Preview {
+    /// A synthetic player in the zone and nothing else, so the windows that
+    /// follow the player, such as the compass, have one.
+    pub player: bool,
     /// Synthetic moving entities, with synthetic chat.
     pub entities: bool,
     /// A synthetic inventory.
@@ -44,10 +47,31 @@ pub struct Preview {
     /// Start the offline draft on Identity for scripts that walk every page.
     /// Otherwise show the chosen face immediately on Appearance.
     pub creation_identity: bool,
-    /// Loot and merchant windows with synthetic items.
-    pub trade: bool,
+    /// Loot, merchant and trade windows with synthetic items: all at once,
+    /// or one of them.
+    pub trade: Option<TradePreview>,
     /// Synthetic weather: one kind held steady, or a sequence of them.
     pub weather: Option<WeatherPreview>,
+}
+
+/// The item windows an offline trade preview opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradePreview {
+    /// Loot, merchant and trade together.
+    All,
+    /// A corpse's loot.
+    Loot,
+    /// A merchant's goods.
+    Merchant,
+    /// A trade with another player.
+    Trade,
+}
+
+impl TradePreview {
+    /// Whether the preview opens `window`.
+    fn opens(self, window: Self) -> bool {
+        self == Self::All || self == window
+    }
 }
 
 /// The synthetic weather an offline preview shows.
@@ -106,7 +130,12 @@ pub struct SelectionCapture {
 impl Preview {
     /// Whether the preview admits its player into the zone on screen.
     const fn admits(&self) -> bool {
-        self.entities || self.inventory || self.spellbook || self.trade || self.weather.is_some()
+        self.player
+            || self.entities
+            || self.inventory
+            || self.spellbook
+            || self.trade.is_some()
+            || self.weather.is_some()
     }
 
     const fn any(&self) -> bool {
@@ -182,7 +211,7 @@ pub(crate) fn install(app: &mut App, preview: Preview) -> Option<Receiver<WorldU
     if preview.spellbook {
         app.add_systems(Update, spellbook.in_set(Shows));
     }
-    if preview.trade {
+    if preview.trade.is_some() {
         app.add_systems(Update, trade.in_set(Shows));
     }
     if preview.entities {
@@ -272,6 +301,15 @@ pub(crate) fn player(
     }
 }
 
+/// Where the viewer stands and faces, as the world says it.
+fn viewer_position(standing: &Transform) -> WorldPosition {
+    let facing = standing.rotation * Vec3::Z;
+    world_position(
+        standing.translation.to_array(),
+        eq_client_core::world_heading(facing.x.atan2(facing.z)),
+    )
+}
+
 /// Admits the preview's player where the viewer stands, in the zone on
 /// screen, as a session would; every part of the preview fills that world.
 fn admit(
@@ -283,7 +321,7 @@ fn admit(
     let Ok(standing) = players.single() else {
         return;
     };
-    let origin = world_position(standing.translation.to_array(), 0.0);
+    let origin = viewer_position(standing);
     news.game(WorldEvent::Entered {
         // The preview lets the player do everything, jumping included, so
         // it never lags what eq-network adds.
@@ -445,34 +483,69 @@ fn spellbook(news: Res<News>, mut shown: ResMut<super::windows::Shown>) {
     shown.open(super::windows::WindowId::Spellbook);
 }
 
-/// Opens a corpse to loot and a merchant to trade with, as if the player
-/// had asked for both, and another player's trade, with two of their items
-/// and some coins in it and their Trade clicked.
+/// Opens the loot, merchant and trade windows the preview asks for, with
+/// synthetic items.
 fn trade(
     news: Res<News>,
+    switches: Res<Switches>,
     mut online: ResMut<super::online::OnlineState>,
     mut trade: ResMut<super::trade::TradeState>,
     real: crate::real_clock::RealClock,
 ) {
-    online.open_loot(1);
-    // The merchant opens as the server's answer opens it.
-    online.tell(
-        &eq_client_core::WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Opened {
-            merchant_id: 2,
-            accepted: true,
-            rate: 1.0,
-        })),
-        real.now(),
-        &eq_client_core::world::NoSpells,
-    );
+    let Some(preview) = switches.0.trade else {
+        return;
+    };
+    if preview.opens(TradePreview::Loot) {
+        online.open_loot(1);
+    }
+    if preview.opens(TradePreview::Merchant) {
+        // The merchant opens as the server's answer opens it.
+        online.tell(
+            &eq_client_core::WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Opened {
+                merchant_id: 2,
+                accepted: true,
+                rate: 1.0,
+            })),
+            real.now(),
+            &eq_client_core::world::NoSpells,
+        );
+    }
+    // Names both windows; one the world has not opened closes at once.
     trade.preview("a preview rat", "Preview merchant");
-    let items = items();
     news.game(WorldEvent::Coins(Coins {
         platinum: 3,
         gold: 1,
         silver: 4,
         copper: 7,
     }));
+    let items = items();
+    if preview.opens(TradePreview::Loot) {
+        loot(&news, &items);
+    }
+    if preview.opens(TradePreview::Merchant) {
+        for (item, slot) in items.iter().skip(3).cloned().zip(1u32..) {
+            news.game(WorldEvent::Merchant(MerchantUpdate::Item(Box::new(
+                MerchantItem {
+                    slot,
+                    price: slot * 137,
+                    quantity: 0,
+                    item,
+                },
+            ))));
+        }
+    }
+    if preview.opens(TradePreview::Trade) {
+        let trader = online
+            .world()
+            .player()
+            .map(|player| player.position)
+            .unwrap_or_default();
+        exchange(&news, trader, items);
+    }
+}
+
+/// Lists three items on the preview's corpse.
+fn loot(news: &News, items: &[InventoryItem]) {
     news.game(WorldEvent::Loot(LootUpdate::Opened {
         response: LootResponse::Normal,
         coins: Coins::default(),
@@ -487,21 +560,10 @@ fn trade(
         }));
     }
     news.game(WorldEvent::Loot(LootUpdate::Listed { corpse_id: 1 }));
-    for (item, slot) in items.iter().skip(3).cloned().zip(1u32..) {
-        news.game(WorldEvent::Merchant(MerchantUpdate::Item(Box::new(
-            MerchantItem {
-                slot,
-                price: slot * 137,
-                quantity: 0,
-                item,
-            },
-        ))));
-    }
-    let trader = online
-        .world()
-        .player()
-        .map(|player| player.position)
-        .unwrap_or_default();
+}
+
+/// Has a synthetic player at `trader` offer two items and some coins.
+fn exchange(news: &News, trader: WorldPosition, items: Vec<InventoryItem>) {
     news.game(WorldEvent::Spawns(vec![eq_client_core::SpawnState {
         body_type: None,
         name: "Preview_Trader000".into(),
@@ -553,11 +615,7 @@ fn entities(
     let Ok(standing) = players.single() else {
         return;
     };
-    let facing = standing.rotation * Vec3::Z;
-    let origin = world_position(
-        standing.translation.to_array(),
-        eq_client_core::world_heading(facing.x.atan2(facing.z)),
-    );
+    let origin = viewer_position(standing);
     if let Some(session_id) = online.world().session_id()
         && online.world().player().map(|player| player.position) != Some(origin)
     {
@@ -809,6 +867,36 @@ mod tests {
             assert_eq!(shown, world_position(at.to_array(), shown.heading));
             let off = (shown.heading - heading + 256.0).rem_euclid(512.0) - 256.0;
             assert!(off.abs() < 0.01, "faces {} not {heading}", shown.heading);
+        }
+    }
+
+    #[test]
+    fn a_named_trade_preview_opens_only_its_window() {
+        let windows = [
+            TradePreview::Loot,
+            TradePreview::Merchant,
+            TradePreview::Trade,
+        ];
+        assert!(
+            windows
+                .iter()
+                .all(|&window| TradePreview::All.opens(window))
+        );
+        for named in windows {
+            for window in windows {
+                assert_eq!(named.opens(window), named == window);
+            }
+        }
+    }
+
+    #[test]
+    fn the_viewers_position_faces_the_way_it_stands() {
+        for heading in [0.0, 128.0, 256.0, 440.0] {
+            let standing = Transform::from_rotation(Quat::from_rotation_y(
+                eq_client_core::render_heading(heading),
+            ));
+            let turned = (viewer_position(&standing).heading - heading).rem_euclid(512.0);
+            assert!(turned.min(512.0 - turned) < 0.01, "{heading}: {turned}");
         }
     }
 
