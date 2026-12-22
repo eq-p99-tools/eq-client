@@ -33,6 +33,9 @@ const PLACES: usize = 512;
 const PAIRS: usize = 256;
 /// The least upright a face may lean and still be floor to ride on.
 const FLOOR: f32 = 0.7;
+/// Past any zone's edge, and near enough that a step of [`SPACING`] still
+/// counts in every coordinate. A lift the server places farther is none.
+const FARTHEST: f32 = 65_536.0;
 /// How near its end a lift counts as standing there.
 const AT_END: f32 = 0.25;
 
@@ -91,17 +94,25 @@ struct Stop {
 impl Lift {
     /// A lift whose own place is `origin`, where it answers a use. None for
     /// one that moves too little to take a walker anywhere, which is how a
-    /// lift's own lever looks, or that has no floor.
+    /// lift's own lever looks, that has no floor, or that lies past any zone.
     #[must_use]
     pub fn new(id: u8, origin: Vec3, triangles: Vec<[[f32; 3]; 3]>, travel: f32) -> Option<Self> {
-        (travel.is_finite() && travel.abs() > MAX_GROUNDED_STEP && !triangles.is_empty()).then_some(
-            Self {
-                id,
-                origin,
-                triangles,
-                travel,
-            },
-        )
+        // Neither holds for a NaN.
+        let within = |at: f32| at.abs() <= FARTHEST;
+        (within(travel)
+            && travel.abs() > MAX_GROUNDED_STEP
+            && !triangles.is_empty()
+            && triangles
+                .as_flattened()
+                .as_flattened()
+                .iter()
+                .all(|at| within(*at)))
+        .then_some(Self {
+            id,
+            origin,
+            triangles,
+            travel,
+        })
     }
 
     /// Every way across this lift that `height` of walker can take: up and
@@ -121,7 +132,7 @@ impl Lift {
         let Some(worlds) = self.worlds(world, ends) else {
             return Vec::new();
         };
-        let places = self.places(&worlds, ends, height);
+        let places = self.places(&worlds, ends, height, cancelled);
         let stops = [0, 1].map(|end| {
             let rise = Vec3::Y * ends[end];
             places
@@ -201,7 +212,13 @@ impl Lift {
 
     /// The places on the lift's floor a walker can stand at both ends of its
     /// travel, as it stands at its base.
-    fn places(&self, worlds: &[CollisionWorld; 2], ends: [f32; 2], height: f32) -> Vec<Vec3> {
+    fn places(
+        &self,
+        worlds: &[CollisionWorld; 2],
+        ends: [f32; 2],
+        height: f32,
+        cancelled: &AtomicBool,
+    ) -> Vec<Vec3> {
         let mut seen = HashSet::new();
         let mut places = Vec::new();
         for triangle in self.floors() {
@@ -209,13 +226,16 @@ impl Lift {
             let (low, high) = (a.min(b).min(c), a.max(b).max(c));
             for x in spaced(low.x, high.x) {
                 for z in spaced(low.z, high.z) {
+                    if places.len() == PLACES || cancelled.load(Ordering::Relaxed) {
+                        return places;
+                    }
                     let at = Vec2::new(x, z);
                     let Some(y) = height_on(triangle, at) else {
                         continue;
                     };
                     let level = (y / MAX_GROUNDED_STEP).round() + 0.0;
                     let place = [x, z, level].map(f32::to_bits);
-                    if places.len() == PLACES || !seen.insert(place) {
+                    if !seen.insert(place) {
                         continue;
                     }
                     let on = Vec3::new(x, y, z);

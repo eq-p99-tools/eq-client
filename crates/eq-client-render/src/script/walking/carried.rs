@@ -63,6 +63,8 @@ struct Key {
     lines: u64,
     /// The lifts, and what may move each, as the server placed them.
     lifts: Vec<Door>,
+    /// Whether each lift's model is here yet, without which it is no way.
+    modeled: Vec<bool>,
     size: [f32; 2],
 }
 
@@ -120,6 +122,15 @@ pub(super) fn ready(
             .map(|door| Door {
                 action: None,
                 ..door.clone()
+            })
+            .collect(),
+        modeled: lifts
+            .iter()
+            .map(|id| {
+                models.is_some_and(|models| {
+                    let model = crate::doors::model_key(&doors.entries()[id].model);
+                    models.0.contains_key(&model)
+                })
             })
             .collect(),
         size: [body.feet_offset, body.height],

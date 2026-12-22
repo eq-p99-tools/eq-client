@@ -133,6 +133,12 @@ fn a_lift_is_waited_for_and_ridden_within_reach_of_what_moves_it() {
 fn a_lever_is_no_lift_and_a_lift_between_no_floors_is_no_way() {
     assert!(Lift::new(ID, Vec3::ZERO, lift_triangles(0.0), 1.0).is_none());
     assert!(Lift::new(ID, Vec3::ZERO, Vec::new(), TRAVEL).is_none());
+    // Nor is one placed where no zone reaches, or nowhere at all.
+    for far in [1.0e8, f32::INFINITY, f32::NAN] {
+        let mut triangles = lift_triangles(0.0);
+        triangles[0][0][0] += far;
+        assert!(Lift::new(ID, Vec3::ZERO, triangles, TRAVEL).is_none());
+    }
     // One that stops short of the platform's height reaches only the ground.
     let mut scene = Scene::new();
     scene.lift = Lift::new(ID, Vec3::ZERO, lift_triangles(0.0), TRAVEL - 6.0).unwrap();

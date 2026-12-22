@@ -62,6 +62,8 @@ mod character_select;
 mod chat;
 mod chat_channels;
 mod clicks;
+#[cfg(test)]
+mod closing_frame_tests;
 mod coins;
 mod combat;
 mod combat_abilities;
@@ -188,6 +190,7 @@ mod trade;
 mod tradeskills;
 mod training;
 mod translocate;
+mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
@@ -369,6 +372,7 @@ pub fn run(
     mut config: ViewerConfig,
     source: Source,
 ) -> i32 {
+    profile_files::save_in_background();
     config.no_sound = holds_no_sound(config.eq_directory.as_deref());
     if config.no_sound {
         info!("Sound is off: the installation holds nosound.txt");
@@ -508,6 +512,7 @@ pub fn run(
     zone_navmesh::install(&mut app, navmesh);
     counters::install(&mut app);
     frame_trace::install(&mut app);
+    ui_replay::install(&mut app);
     frame_limit::install(&mut app);
     display_options::install(&mut app);
     app.add_systems(Last, display_report::update);
