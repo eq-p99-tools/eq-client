@@ -88,7 +88,7 @@ fn authored_side_keys_resume_orbit_after_background_radius_recovery() {
 }
 
 #[test]
-fn a_background_script_holding_forward_and_turn_keeps_the_input_handoff() {
+fn a_script_holding_forward_and_turn_in_a_window_behind_others_keeps_the_input_handoff() {
     let mut scene = scene(true, 0);
     focus(&mut scene, false);
     scene.step(false);
@@ -103,7 +103,10 @@ fn a_background_script_holding_forward_and_turn_keeps_the_input_handoff() {
     }
     let (state, reason, _) = scene.app.world().resource::<Controls>().melee_status();
     assert_eq!((state, reason), ("suspended", "input_owner"));
-    assert_eq!(start, scene.owner.position());
+    // The script's keys turn the character; no orbit moves it.
+    let end = scene.owner.position();
+    assert_ne!(start.heading, end.heading);
+    assert_eq!((start.x, start.y), (end.x, end.y));
 }
 
 #[test]

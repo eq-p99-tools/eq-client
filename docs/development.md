@@ -203,6 +203,17 @@ lint name and fails when a count passes its ceiling. A change that needs a new
 allowance raises the ceiling in the same change, where a reviewer sees it; a
 change that removes one lowers it.
 
+## Window focus
+
+Whether the client's window is in front must not change what the client does.
+Only `keys::release_on_focus_loss` reacts to losing the window, by letting go of
+the held keys and mouse buttons, because Windows tells a window behind others of
+no release. A drag or hold ends when its button is neither down nor just
+released, so it needs no check of its own.
+
+`crates/eq-client-assets/tests/focus_reads.rs` lists the few other places that
+read the focus, such as the flash on tells, and fails when new code does.
+
 ## Changelog
 
 Record a change's changelog entry as a new file in `changelog.d/`, not as an

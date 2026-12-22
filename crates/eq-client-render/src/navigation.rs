@@ -5,7 +5,6 @@ use bevy::{
         keyboard::{Key, KeyboardInput},
     },
     prelude::*,
-    window::PrimaryWindow,
 };
 use std::collections::HashMap;
 
@@ -42,6 +41,18 @@ impl NavigationKeys {
         self.keys.press(key);
     }
 
+    /// Lets go of an arrow whose key is no longer down. Its release was never
+    /// told, as when the window went behind another with the key held
+    /// ([`crate::keys::release_on_focus_loss`]).
+    fn let_go(&mut self, physical: &ButtonInput<KeyCode>) {
+        self.sources.retain(|key, _| physical.pressed(*key));
+        for key in self.keys.get_pressed().copied().collect::<Vec<_>>() {
+            if !self.sources.values().any(|held| *held == key) {
+                self.keys.release(key);
+            }
+        }
+    }
+
     /// Merges held arrows and complete between-frame taps into physical bindings.
     pub fn sample(&self, physical: &ButtonInput<KeyCode>) -> ButtonInput<KeyCode> {
         let mut sampled = physical.clone();
@@ -58,14 +69,13 @@ impl NavigationKeys {
 /// Tracks releases by physical source even if Num Lock changes the release's meaning.
 pub(super) fn update(
     mut events: MessageReader<KeyboardInput>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    physical: Res<ButtonInput<KeyCode>>,
     typing: Option<Res<crate::keys::Typing>>,
     mut navigation: ResMut<NavigationKeys>,
 ) {
     navigation.keys.clear();
-    let focused = windows.single().is_ok_and(|window| window.focused);
     let typing = typing.map(Res::into_inner);
-    let available = focused && typing.is_none_or(crate::keys::Typing::gameplay_available);
+    let available = typing.is_none_or(crate::keys::Typing::gameplay_available);
     if !available || typing.is_some_and(|typing| typing.spell_search_claimed) {
         *navigation = NavigationKeys::default();
     }
@@ -78,6 +88,7 @@ pub(super) fn update(
             navigation.apply(event.key_code, &event.logical_key, event.state);
         }
     }
+    navigation.let_go(&physical);
 }
 
 /// Registers the logical arrow keys with their state, after the spellbook's
@@ -114,6 +125,38 @@ mod tests {
         assert!(held.pressed(KeyCode::ArrowDown));
         assert!(!held.just_pressed(KeyCode::ArrowDown));
     }
+    #[test]
+    fn an_arrow_held_as_another_window_comes_to_the_front_is_let_go() {
+        let mut app = crate::testing::app();
+        app.add_message::<KeyboardInput>();
+        app.init_resource::<NavigationKeys>()
+            .add_systems(Update, update);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Numpad8);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Numpad8,
+            logical_key: Key::ArrowUp,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        let up = |app: &App| {
+            let world = app.world();
+            world
+                .resource::<NavigationKeys>()
+                .sample(world.resource::<ButtonInput<KeyCode>>())
+                .pressed(KeyCode::ArrowUp)
+        };
+        app.update();
+        app.update();
+        assert!(up(&app));
+        crate::keys::testing::lose_window(&mut app);
+        app.update();
+        assert!(!up(&app));
+    }
+
     #[test]
     fn keypad_arrows_preserve_taps_and_release_even_after_num_lock_changes() {
         let mut navigation = NavigationKeys::default();
