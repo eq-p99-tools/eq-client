@@ -14,7 +14,7 @@ use glam::Vec3;
 use std::time::Duration;
 
 /// The boat's spawn.
-const BOAT: u16 = 8;
+pub(crate) const BOAT: u16 = 8;
 
 /// A boat at the zone's origin.
 pub(crate) fn boat() -> SpawnState {

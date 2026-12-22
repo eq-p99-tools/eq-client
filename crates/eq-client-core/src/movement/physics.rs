@@ -8,8 +8,10 @@
 //! the states that hold, and [`States::against`] answers with the first one
 //! that stands in the way, so whoever falls back can say why.
 //!
-//! Whether the window or a text field has the keyboard is no state here: it
-//! decides which keys are read, never which physics moves the player.
+//! Window focus is no state here, and nothing may change when it is lost
+//! except obvious cues that ask for attention. A text field that takes the
+//! keyboard decides which keys are read, which is routing input: it never
+//! decides which physics moves the player either.
 
 /// What moves the player for one frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +177,12 @@ impl States {
         } else {
             self
         }
+    }
+
+    /// The states that hold in either.
+    #[must_use]
+    pub const fn and(self, others: Self) -> Self {
+        Self(self.0 | others.0)
     }
 
     /// Whether this state holds.

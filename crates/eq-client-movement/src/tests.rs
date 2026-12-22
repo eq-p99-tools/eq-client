@@ -3,6 +3,7 @@
 //! that need the engine's own systems.
 mod carrier_floor;
 mod carrier_walls;
+mod physics;
 mod surface;
 mod surface_tail;
 
@@ -2873,7 +2874,11 @@ fn scripted_drop_bench(
         active: true,
         steers: true,
         acts: ActSet::of(&[Act::Forward]),
-        walks: walk,
+        walk: if walk {
+            crate::bench::ScriptWalk::Own
+        } else {
+            crate::bench::ScriptWalk::None
+        },
         drops: Some((std::sync::Arc::new(()), allowed)),
         ..BenchScript::default()
     };

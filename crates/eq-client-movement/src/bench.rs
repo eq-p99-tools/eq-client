@@ -35,7 +35,7 @@ use std::{
 
 pub(crate) mod boat;
 mod duck;
-mod follow;
+pub(crate) mod follow;
 mod levitation;
 mod lift;
 mod melee_gate;
@@ -141,6 +141,18 @@ pub(crate) fn floor(height: f32) -> [[[f32; 3]; 3]; 2] {
     ]
 }
 
+/// A script's walk on the bench.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ScriptWalk {
+    /// None is under way.
+    #[default]
+    None,
+    /// It holds its own keys, even while a text field owns the player's.
+    Own,
+    /// It also steers by a route this client chose.
+    Routed,
+}
+
 /// What a running script holds on the bench.
 #[derive(Clone, Default)]
 pub(crate) struct BenchScript {
@@ -152,8 +164,8 @@ pub(crate) struct BenchScript {
     pub acts: ActSet,
     /// Its keys are only those melee positioning orbits by.
     pub orbit_keys: ActSet,
-    /// Its routed walk may move while a text field owns the keys.
-    pub walks: bool,
+    /// The walk it has under way.
+    pub walk: ScriptWalk,
     /// The heading its `face` step turns the player to.
     pub faces: Option<f32>,
     /// Which run it is.
@@ -410,8 +422,8 @@ impl Bench {
                 pressed,
                 focused: self.focused && !self.typing,
                 automatic: !self.typing,
-                script_walk: self.script.walks,
-                script_routing: false,
+                script_walk: self.script.walk != ScriptWalk::None,
+                script_routing: self.script.walk == ScriptWalk::Routed,
                 script_active: self.script.active,
                 script_steers: self.script.steers,
                 script_orbit_keys: self.script.orbit_keys,

@@ -8,7 +8,7 @@ use eq_client_core::{
 use glam::Vec3;
 use std::time::Duration;
 
-fn target(distance: f32) -> SpawnState {
+pub(crate) fn target(distance: f32) -> SpawnState {
     SpawnState {
         spawn_id: 9,
         name: "FollowFixture".into(),

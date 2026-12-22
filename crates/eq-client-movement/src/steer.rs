@@ -828,6 +828,7 @@ fn release(
     let Entered { flying, .. } = *entered;
     let Ready {
         focused,
+        free,
         standing,
         scripted_facing,
         mouse_aim,
@@ -854,7 +855,7 @@ fn release(
     let release_safe = frame::release_safe(frame::ReleaseFacts {
         drawn: controls.display.visual.is_some(),
         own_step: controls.sample.release_sample,
-        focused,
+        free,
         stunned: controls.choices.stun_active,
         standing,
         flying,
