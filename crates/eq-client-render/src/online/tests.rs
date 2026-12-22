@@ -665,10 +665,9 @@ fn a_zone_that_fails_to_load_leaves_nothing_of_the_last_one() {
             zone_id: 0,
         }))
         .unwrap();
-    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Classic);
     app.update();
-    // What the session reads of this zone follows the scene's own choice.
-    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Revamped);
+    // Only a zone that is entered says which layout the session reads.
+    assert_eq!(layout.get(), eq_client_assets::ZoneLayout::Classic);
     assert!(app.world().get_entity(old).is_err());
     assert_eq!(
         app.world().resource::<super::super::TerrainSurface>().0,

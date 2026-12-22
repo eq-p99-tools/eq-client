@@ -34,6 +34,8 @@ pub(crate) struct ZoneFile {
     pub(crate) format: Format,
     /// Whether the installation has an EQG of this zone, chosen or not.
     pub(crate) has_eqg: bool,
+    /// Whether the EQG was chosen over a classic archive that is there too.
+    pub(crate) revamped: bool,
 }
 
 /// The file in `directory` that holds the EQG archive `stem`.
@@ -80,6 +82,7 @@ pub(crate) fn zone_file(
             path: eqg,
             format: Format::Eqg,
             has_eqg: true,
+            revamped: !missing(&classic).unwrap_or(false),
         });
     }
     if !missing(&classic).unwrap_or(false) {
@@ -87,6 +90,7 @@ pub(crate) fn zone_file(
             path: classic,
             format: Format::Classic,
             has_eqg: !missing(&eqg).unwrap_or(false),
+            revamped: false,
         });
     }
     match missing(&eqg) {
@@ -94,11 +98,13 @@ pub(crate) fn zone_file(
             path: eqg,
             format: Format::Eqg,
             has_eqg: true,
+            revamped: false,
         }),
         Ok(true) => Ok(ZoneFile {
             path: classic,
             format: Format::Classic,
             has_eqg: false,
+            revamped: false,
         }),
         Err(error) => Err((eqg, error)),
     }

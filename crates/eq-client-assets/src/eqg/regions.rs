@@ -72,6 +72,23 @@ pub(super) fn from_descriptor(
     ZoneRegions::from_boundary_volumes(&volumes)
 }
 
+/// The numbers of the descriptor's zone lines, each as a server lists it.
+pub(super) fn zone_line_numbers(
+    descriptor: &zone::Zone<'_>,
+    name: &str,
+) -> Result<Vec<u32>, LoadError> {
+    let mut numbers = Vec::new();
+    for region in &descriptor.regions {
+        let tag = descriptor
+            .string(region.name_offset)
+            .map_err(|error| super::unreadable(name, &error))?;
+        if let Some((_, Some(ZoneLine::Reference(number)))) = tagged(tag) {
+            numbers.push(number);
+        }
+    }
+    Ok(numbers)
+}
+
 /// What a volume's tag gives it. A tag the original's callback does not know
 /// leaves the space dry and without a route, as it does for a classic region.
 /// None for a zone line whose number no reference holds.

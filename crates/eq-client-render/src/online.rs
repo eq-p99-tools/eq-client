@@ -774,6 +774,14 @@ pub(super) fn receive(
                     None,
                 );
             }
+            if let WorldUpdate::Game(WorldEvent::ZoningAnswer(answer)) = &update
+                && let eq_client_core::ZoningAnswer::LineZones { zones } = &answer.event
+                && state.world.session_id() == Some(answer.session_id)
+                && let Some(lines) = state.zone_lines.take()
+            {
+                // A load that needed no numbers has dropped the other end.
+                let _ = lines.send(zones.keys().copied().collect());
+            }
             if let WorldUpdate::Chat(line) = update {
                 chat.receive(line, &state);
             }
@@ -792,6 +800,7 @@ pub(super) fn receive(
                 if let Some(player) = state.world.player() {
                     entry.place(player.position);
                 }
+                settings.0.zone_layout.set(entry.entry.zone.layout);
                 scene.enter(
                     &mut commands,
                     entry,
@@ -924,7 +933,10 @@ pub(super) fn own_luclin_models(
     own_options(world, options).luclin_models
 }
 
-/// Logs what diagnosing a session needs from its news.
+/// How long a zone's load waits for the server's zone lines, which the
+/// session gives right after the admission, before it takes the classic zone.
+const ZONE_LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Starts loading the zone the world just admitted the player to, off the
 /// frame thread, or says why there is nothing to load.
 fn start_entry(
@@ -954,10 +966,21 @@ fn start_entry(
         let titanium_swimming = crate::generations::installed(drawn_by.0).water_read
             && state.world.can(eq_client_core::Capability::Swimming);
         let packs = settings.graphics_packs.clone();
-        let layout = super::zone::layout(&own.qol);
-        settings.zone_layout.set(layout);
+        let asked = super::zone::layout(&own.qol);
+        // The server's zone lines follow the admission in the session's news.
+        let (lines, told) = std::sync::mpsc::channel();
+        state.zone_lines = Some(lines);
         state.loading.start(id, move || {
             let loading = std::time::Instant::now();
+            let layout = eq_client_assets::layout_on_server(&directory, &zone, asked, || {
+                told.recv_timeout(ZONE_LINES_WAIT).ok()
+            });
+            if layout != asked {
+                info!(
+                    zone,
+                    "The server runs the classic zone, not the revamped one"
+                );
+            }
             let source = eq_client_world::zone::SceneSource {
                 directory: &directory,
                 packs: &packs,

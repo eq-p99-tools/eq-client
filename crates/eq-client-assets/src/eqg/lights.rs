@@ -10,6 +10,8 @@ pub(super) fn from_descriptor(
     if descriptor.lights.is_empty() {
         return Ok(Vec::new());
     }
+    // The original's third-letter-B flag (`LIB_`) only widens which objects a
+    // light reaches (EQGraphicsDX9.dll, light +0x64): every label is a light.
     descriptor
         .lights
         .iter()

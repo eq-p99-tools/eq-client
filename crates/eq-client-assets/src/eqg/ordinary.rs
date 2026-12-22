@@ -151,6 +151,7 @@ impl<'a> Read<'a> {
             object_skins_skipped: 0,
             object_lights_skipped: 0,
             pictureless: Vec::new(),
+            layout: crate::ZoneLayout::default(),
             collision: Vec::new(),
         };
         Ok(Self {

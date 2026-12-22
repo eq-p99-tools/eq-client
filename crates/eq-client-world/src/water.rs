@@ -1174,6 +1174,7 @@ pub(crate) mod tests {
             object_skins_skipped: 0,
             object_lights_skipped: 0,
             pictureless: Vec::new(),
+            layout: eq_client_assets::ZoneLayout::default(),
             collision: vec![],
         }
     }

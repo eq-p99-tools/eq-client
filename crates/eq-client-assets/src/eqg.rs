@@ -45,6 +45,10 @@ const PASSABLE: u32 = 0x01;
 /// 6.498).
 const DIFFUSE: &[u8] = b"e_TextureDiffuse0";
 
+/// The property naming the first of the two pictures blended on ground whose
+/// material has no diffuse picture (`Opaque_MaxTerrain.fx`).
+const DETAIL: &[u8] = b"e_TextureDetail1";
+
 /// A material property whose value is an offset into the string table.
 const STRING_PROPERTY: u32 = 2;
 
@@ -117,6 +121,7 @@ fn read(eq_directory: &Path, short_name: &str) -> Result<ZoneAsset, LoadError> {
         object_skins_skipped: 0,
         object_lights_skipped: 0,
         pictureless: Vec::new(),
+        layout: crate::ZoneLayout::default(),
         collision: Vec::new(),
     };
     // Each of the descriptor's models, as a model of the asset's when it is
@@ -211,10 +216,15 @@ impl Descriptor {
     fn read(eqg: &Path, archive: &mut PfsReader<File>, zone: &str) -> Result<Self, LoadError> {
         if let Some(path) = crate::archives::loose_descriptor(eqg) {
             // 0x10052ba0 and 0x10053c30 take version 2 alone.
-            return match std::fs::read(&path) {
-                Ok(bytes) => Ok(Self { bytes, version: 2 }),
-                Err(source) => Err(LoadError::OpenArchive { path, source }),
+            let unopened = |source| LoadError::OpenArchive {
+                path: path.clone(),
+                source,
             };
+            if std::fs::metadata(&path).map_err(unopened)?.len() > MOST_DESCRIPTOR {
+                return Err(unreadable(zone, &"an EQG zone descriptor far too large"));
+            }
+            let bytes = std::fs::read(&path).map_err(unopened)?;
+            return Ok(Self { bytes, version: 2 });
         }
         let missing = || LoadError::MissingWorld(format!("{zone}.zon"));
         let mut found = archive
@@ -245,12 +255,30 @@ impl Descriptor {
     }
 }
 
-/// The descriptor's placements of actors. A loose descriptor's first is the
-/// terrain's, whatever model it names (`EQGraphicsDX9.dll` 0x10053c30).
+/// The descriptor's placements of actors. A loose descriptor's first record is
+/// the terrain's: `EQGraphicsDX9.dll` 0x10053c30 starts its loop at the second
+/// and gives the first one's vertex colours to the terrain it loads. The loop
+/// for the archive's own descriptor (0x10053620) starts at the first.
 fn actors<'a, 'b>(descriptor: &'a zone::Zone<'b>) -> &'a [zone::Placement<'b>] {
     let terrain = usize::from(descriptor.version == 2);
     descriptor.placements.get(terrain..).unwrap_or_default()
 }
+
+/// The numbers of the zone lines an EQG's descriptor lists.
+pub(super) fn zone_line_numbers(eqg: &Path, name: &str) -> Result<Vec<u32>, LoadError> {
+    guarded(name, || {
+        let file = File::open(eqg).map_err(|source| LoadError::OpenArchive {
+            path: eqg.to_owned(),
+            source,
+        })?;
+        let descriptor = Descriptor::read(eqg, &mut PfsReader::open(file)?, name)?;
+        regions::zone_line_numbers(&descriptor.parse(name)?, name)
+    })
+}
+
+/// The most bytes a descriptor beside an archive may hold; the largest
+/// installed is two million.
+const MOST_DESCRIPTOR: u64 = 1 << 24;
 
 /// A model name's file in the archive: the name as it is, else with the
 /// model or terrain extension (inferred, 6.498).
@@ -554,12 +582,17 @@ fn named(mesh: &Mesh<'_>, material: &mesh::Material) -> Result<String, mesh::Par
     ))
 }
 
-/// The file a material's diffuse texture property names, if it has one.
+/// The file of the picture a material is drawn with, if it names one: its
+/// diffuse picture, or for ground blended from two detail pictures, which has
+/// no diffuse, the first of them. How the original weighs the two is in its
+/// compiled effect and not yet known, so the second is not drawn.
 fn diffuse(mesh: &Mesh<'_>, material: &mesh::Material) -> Result<Option<String>, mesh::ParseError> {
-    for property in &material.properties {
-        if property.kind == STRING_PROPERTY && mesh.string(property.name_offset)? == DIFFUSE {
-            let name = mesh.string(property.value)?;
-            return Ok(Some(String::from_utf8_lossy(name).to_ascii_lowercase()));
+    for picture in [DIFFUSE, DETAIL] {
+        for property in &material.properties {
+            if property.kind == STRING_PROPERTY && mesh.string(property.name_offset)? == picture {
+                let name = mesh.string(property.value)?;
+                return Ok(Some(String::from_utf8_lossy(name).to_ascii_lowercase()));
+            }
         }
     }
     Ok(None)
@@ -994,6 +1027,102 @@ mod tests {
         assert!(load_eqg_zone(dir.path(), "example").is_err());
         let swapped = install(&[("example.zon", &zon(2)), ("surface.mod", &model)]);
         assert!(load_eqg_zone(swapped.path(), "example").is_err());
+    }
+
+    #[test]
+    fn a_descriptor_far_larger_than_any_installed_is_refused_unread() {
+        let dir = install(&[]);
+        let beside = File::create(dir.path().join("example.zon")).unwrap();
+        beside.set_len(MOST_DESCRIPTOR + 1).unwrap();
+        let Err(LoadError::Unreadable { message, .. }) = load_eqg_zone(dir.path(), "example")
+        else {
+            panic!("the descriptor is refused");
+        };
+        assert!(message.contains("too large"), "{message}");
+    }
+
+    /// A version 1 descriptor with a zone line for each of `tags`.
+    fn descriptor_with_lines(tags: &[&str]) -> Vec<u8> {
+        let (table, at) = strings(tags);
+        let mut bytes = b"EQGZ".to_vec();
+        words(&mut bytes, &[1, u32::try_from(table.len()).unwrap()]);
+        words(&mut bytes, &[0, 0, u32::try_from(tags.len()).unwrap(), 0]);
+        bytes.extend(&table);
+        for name in at {
+            words(&mut bytes, &[name]);
+            floats(&mut bytes, &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 5.0, 5.0]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn the_revamped_zone_loads_only_where_the_server_lists_its_zone_lines() {
+        use crate::ZoneLayout::{Classic, Revamped};
+        let choice = |dir: &tempfile_dir::Dir, asked, listed: Option<&[u32]>| {
+            crate::layout_on_server(dir.path(), "example", asked, || listed.map(<[u32]>::to_vec))
+        };
+        let lines = descriptor_with_lines(&["ATP_01_Exit", "ATP_02_Exit"]);
+        let dir = install(&[("example.zon", &lines)]);
+        let classic = dir.path().join("example.s3d");
+        std::fs::write(&classic, b"").unwrap();
+        assert_eq!(choice(&dir, Revamped, Some(&[20, 77])), Revamped);
+        assert_eq!(choice(&dir, Revamped, Some(&[1, 2, 77])), Classic);
+        assert_eq!(choice(&dir, Revamped, Some(&[])), Classic);
+        // The list never came.
+        assert_eq!(choice(&dir, Revamped, None), Classic);
+        assert_eq!(choice(&dir, Classic, Some(&[10, 20])), Classic);
+        // Without a classic archive there is nothing to choose, nor to wait for.
+        std::fs::remove_file(&classic).unwrap();
+        let unasked = || panic!("the server's list is not needed");
+        assert_eq!(
+            crate::layout_on_server(dir.path(), "example", Revamped, unasked),
+            Revamped
+        );
+        // An EQG without numbered zone lines leaves it to the player.
+        let dir = install(&[("example.zon", &descriptor_with_lines(&["AWT_01"]))]);
+        std::fs::write(dir.path().join("example.s3d"), b"").unwrap();
+        assert_eq!(
+            crate::layout_on_server(dir.path(), "example", Revamped, unasked),
+            Revamped
+        );
+    }
+
+    #[test]
+    fn ground_blended_from_two_pictures_is_drawn_with_the_first() {
+        let (table, at) = strings(&[
+            "Ground",
+            "Opaque_MaxTerrain.fx",
+            "e_TextureDetail1",
+            "wall.dds",
+            "e_TextureDetail2",
+            "rock.dds",
+        ]);
+        let mut bytes = b"EQGT".to_vec();
+        words(
+            &mut bytes,
+            &[1, u32::try_from(table.len()).unwrap(), 1, 3, 1],
+        );
+        bytes.extend(&table);
+        words(&mut bytes, &[0, at[0], at[1], 2]);
+        words(&mut bytes, &[at[4], STRING_PROPERTY, at[5]]);
+        words(&mut bytes, &[at[2], STRING_PROPERTY, at[3]]);
+        for position in [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 20.0, 0.0]] {
+            floats(&mut bytes, &position);
+            floats(&mut bytes, &[0.0, 0.0, 1.0, 0.5, 0.25]);
+        }
+        words(&mut bytes, &[0, 1, 2, 0, 0]);
+        let dir = install(&[
+            (
+                "example.zon",
+                &descriptor_with_placements(1, &["ground.ter"], &[]),
+            ),
+            ("ground.ter", &bytes),
+            ("wall.dds", &texture()),
+            ("rock.dds", &texture()),
+        ]);
+        let zone = load_eqg_zone(dir.path(), "example").unwrap();
+        assert_eq!(zone.textures[0].name, "wall.dds");
+        assert!(zone.pictureless.is_empty());
     }
 
     #[test]

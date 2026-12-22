@@ -41,7 +41,7 @@ pub mod ui;
 pub mod xmi;
 pub mod zone_sounds;
 mod zone_source;
-pub use zone_source::{LayoutInForce, ZoneLayout, ZoneSource, zone_source};
+pub use zone_source::{LayoutInForce, ZoneLayout, ZoneSource, layout_on_server, zone_source};
 
 use graphics_packs::{GraphicsPacks, TextureIndex};
 use std::collections::HashMap;
@@ -236,6 +236,9 @@ pub struct ZoneAsset {
     /// The EQG materials drawn plain because no picture of theirs was found,
     /// each once, with the shader and the pictures it names.
     pub pictureless: Vec<String>,
+    /// Which of its two archives this is, for a zone installed both ways; the
+    /// default for any other.
+    pub layout: ZoneLayout,
     /// Solid terrain triangles independent of material visibility.
     pub collision: Vec<[[f32; 3]; 3]>,
 }
@@ -484,8 +487,11 @@ fn read_zone(
     textures_read: Textures,
     packs: &GraphicsPacks,
 ) -> Result<ZoneAsset, LoadError> {
-    if zone_source(eq_directory, short_name, layout)?.is_eqg() {
-        return eqg::load_ordinary(eq_directory, short_name, textures_read, packs);
+    let source = zone_source(eq_directory, short_name, layout)?;
+    if source.is_eqg() {
+        let mut zone = eqg::load_ordinary(eq_directory, short_name, textures_read, packs)?;
+        zone.layout = source.layout();
+        return Ok(zone);
     }
     let mut archive = open_zone(eq_directory, short_name)?;
     let objects = || open_zone_objects(eq_directory, short_name);
@@ -585,6 +591,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         object_skins_skipped: report.skins_skipped,
         object_lights_skipped: report.lights_skipped,
         pictureless: Vec::new(),
+        layout: ZoneLayout::default(),
         collision,
     })
 }

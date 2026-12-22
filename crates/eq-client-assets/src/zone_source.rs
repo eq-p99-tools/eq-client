@@ -31,6 +31,18 @@ impl PartialEq for LayoutInForce {
     }
 }
 
+impl ZoneLayout {
+    /// The name a zone's walking map is kept under: its two versions have one
+    /// each, so neither build throws the other's away.
+    #[must_use]
+    pub fn map_name(self, zone: &str) -> String {
+        match self {
+            Self::Classic => zone.to_owned(),
+            Self::Revamped => format!("{zone}_eqg"),
+        }
+    }
+}
+
 impl LayoutInForce {
     /// The layout the zone on screen was loaded in.
     #[must_use]
@@ -59,6 +71,7 @@ pub struct ZoneSource {
     path: PathBuf,
     eqg: bool,
     changing_format: bool,
+    revamped: bool,
 }
 
 impl ZoneSource {
@@ -72,6 +85,17 @@ impl ZoneSource {
     #[must_use]
     pub fn is_eqg(&self) -> bool {
         self.eqg
+    }
+
+    /// Which of its two archives this is, for a zone installed both ways; the
+    /// default for any other.
+    #[must_use]
+    pub fn layout(&self) -> ZoneLayout {
+        if self.revamped {
+            ZoneLayout::Revamped
+        } else {
+            ZoneLayout::Classic
+        }
     }
 
     /// Whether prebuild must verify its current geometry key: the zone has
@@ -107,5 +131,39 @@ pub fn zone_source(
         path: file.path,
         eqg: file.format == Format::Eqg,
         changing_format: file.has_eqg,
+        revamped: file.revamped,
     })
+}
+
+/// The layout to load a zone in for a player who asks for `asked`, on a
+/// server whose numbered zone lines `listed` gives (none while unknown).
+///
+/// No server says which version of a zone it runs, but each lists the numbers
+/// of that version's zone lines before the zone is shown, and an EQG's own
+/// numbers are tens where a classic zone's are not: Lavastorm's EQG has 10 to
+/// 60, and a server running the classic zone lists 1, 2, 25 and so on. So an
+/// EQG whose lines the server knows none of is not the zone it runs, and the
+/// player would arrive under or outside it. An EQG without numbered lines
+/// says nothing, and the player's own choice stands.
+pub fn layout_on_server(
+    directory: &Path,
+    name: &str,
+    asked: ZoneLayout,
+    listed: impl FnOnce() -> Option<Vec<u32>>,
+) -> ZoneLayout {
+    // A file that can't be read keeps the choice, so its load says why.
+    let numbers = zone_source(directory, name, asked)
+        .ok()
+        .filter(|source| source.layout() == ZoneLayout::Revamped)
+        .and_then(|source| crate::eqg::zone_line_numbers(source.path(), name).ok());
+    match numbers {
+        Some(numbers) if !numbers.is_empty() => {
+            if listed().is_some_and(|listed| numbers.iter().any(|n| listed.contains(n))) {
+                ZoneLayout::Revamped
+            } else {
+                ZoneLayout::Classic
+            }
+        }
+        _ => asked,
+    }
 }

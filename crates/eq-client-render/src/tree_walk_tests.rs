@@ -203,6 +203,7 @@ fn a_zone_that_marks_no_liquid_still_moves_its_body_sphere() {
         object_skins_skipped: 0,
         object_lights_skipped: 0,
         pictureless: Vec::new(),
+        layout: eq_client_assets::ZoneLayout::default(),
         collision: floor(0.0).to_vec(),
     };
     for swim_origin in [None, Some(3.0)] {
