@@ -8,7 +8,7 @@ use super::route::{
     Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
 };
 use crate::movement::BODY_REACH;
-use crate::movement::lift::WayOff;
+use crate::movement::lift::{Onto, WayOff};
 use crate::movement::navigator::LOCAL_EXPANSIONS;
 use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
@@ -115,6 +115,9 @@ struct MeshSearch {
     /// How a walker who starts on a lift gets off it, first of all, and where
     /// they stand on it.
     off: Option<(WayOff, Vec3)>,
+    /// How they get onto the lift the goal lies on, last of all, and the goal.
+    /// Until then the request's own goal is beside the lift.
+    onto: Option<(Onto, Vec3)>,
     /// The zone they go on through from there, if a lift will have left it.
     beyond: Option<Arc<CollisionWorld>>,
     /// The polygons the corridor passes through.
@@ -398,6 +401,7 @@ impl MeshSearch {
             stage: Stage::Start,
             walked: Walked::default(),
             off: None,
+            onto: None,
             beyond: None,
             corridor: HashSet::new(),
             plain: None,
@@ -456,6 +460,35 @@ impl MeshSearch {
         }
     }
 
+    /// The way is found to beside the lift the goal lies on: it goes on to the
+    /// goal, once the lift stands there. One that came there on that lift
+    /// stays on it.
+    fn step_onto(&mut self) {
+        let Some((onto, goal)) = self.onto.take() else {
+            return;
+        };
+        let Walked { path, passages } = &mut self.walked;
+        let brought = passages
+            .iter()
+            .rposition(|passage| *passage == Some(Passage::Ride(onto.end)))
+            .filter(|&at| {
+                walk(
+                    &onto.world,
+                    path[at],
+                    Vec2::new(goal.x, goal.z),
+                    self.request.height,
+                )
+                .is_some_and(|end| (end.y - goal.y).abs() <= MAX_GROUNDED_STEP)
+            });
+        if let Some(at) = brought {
+            path.truncate(at + 1);
+            passages.truncate(at + 1);
+        } else {
+            self.walked.push(onto.board, Some(Passage::Board(onto.end)));
+        }
+        self.walked.push(goal, None);
+    }
+
     fn fall_back(&mut self, why: Fallback) -> Stage {
         self.fallback = Some(why);
         self.walked = self.unwalked();
@@ -496,6 +529,19 @@ impl MeshSearch {
         }
         let beyond = self.beyond.clone();
         let world = beyond.as_deref().unwrap_or(world);
+        // A lift's floor is no part of the mesh, so a goal there is one beside
+        // it first.
+        let goal = self.request.goal;
+        let on_mesh = self
+            .mesh
+            .locate(goal)
+            .is_some_and(|(_, floor)| (floor - goal.y).abs() <= MAX_GROUNDED_STEP);
+        if !on_mesh && let Some(onto) = self.request.lifts.onto(world, goal, height) {
+            self.request.goal = onto.wait;
+            self.request.reach = self.request.reach.min(REPAIR_REACH);
+            self.request.goal_height = None;
+            self.onto = Some((onto, goal));
+        }
         let doors = self.request.doors.clone();
         match self.polygons(world, &doors) {
             Ok(search) => Stage::Polygons(Box::new(search), None),
@@ -978,6 +1024,7 @@ impl RouteSearch for MeshSearch {
                             return PathProgress::Searching;
                         }
                         Stage::Done(true) => {
+                            self.step_onto();
                             self.stay_aboard(aboard);
                             Stage::Done(true)
                         }

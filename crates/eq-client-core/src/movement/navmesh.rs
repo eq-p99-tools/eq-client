@@ -15,6 +15,7 @@ mod drops;
 mod holes;
 mod navigator;
 mod pads;
+mod plain;
 mod route;
 mod seams;
 

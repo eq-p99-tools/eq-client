@@ -56,6 +56,59 @@ fn joined(mesh: &NavMesh, a: Vec3, b: Vec3) -> bool {
     mesh.connected(a, b)
 }
 
+/// A rolling field from -96 to 96 with a trunk near each of `trunks`, and
+/// tiles that are cut in four twice.
+fn field(trunks: &[(f32, f32)]) -> (Vec<[[f32; 3]; 3]>, Settings) {
+    let mut triangles = Vec::new();
+    for x in -6_i8..6 {
+        for z in -6_i8..6 {
+            let at = |dx: i8, dz: i8| {
+                let (x, z) = (f32::from(x + dx) * 16.0, f32::from(z + dz) * 16.0);
+                [x, (x * 0.02).sin() * 5.0 + z * 0.1, z]
+            };
+            triangles.extend(quad(at(0, 0), at(0, 1), at(1, 1), at(1, 0)));
+        }
+    }
+    for &(x, z) in trunks {
+        triangles.extend(block([x - 1.0, -30.0, z - 1.0], [x + 1.0, 40.0, z + 1.0]));
+    }
+    let cut = Settings {
+        tile: 48.0,
+        ..settings()
+    };
+    (triangles, cut)
+}
+
+#[test]
+fn open_ground_is_taken_as_it_lies_and_joins_what_is_measured_beside_it() {
+    let build = |trunks: &[(f32, f32)], water: &[(Vec3, Vec3)]| {
+        let (triangles, cut) = field(trunks);
+        let world = with_water(&triangles, water);
+        let cancel = AtomicBool::new(false);
+        NavMesh::build_in(&triangles, Some(&world), &cut, 2, &cancel).unwrap()
+    };
+    let (open, bare) = build(&[], &[]);
+    let (wooded, trees) = build(&[(5.0, 5.0), (-40.0, 30.0)], &[]);
+    let pool = (Vec3::new(60.0, -50.0, 60.0), Vec3::new(70.0, 50.0, 70.0));
+    let (pooled, wet) = build(&[], &[pool]);
+    // Its rim is measured, where the floor ends, and so are the squares a
+    // trunk or the pool lies in or beside.
+    assert!(bare.measured < trees.measured, "{bare:?} {trees:?}");
+    assert!(bare.measured < wet.measured, "{bare:?} {wet:?}");
+    for (mesh, report) in [(&open, &bare), (&wooded, &trees), (&pooled, &wet)] {
+        assert!(report.refused.is_empty(), "{report:?}");
+        assert_eq!(report.tiles_with_polygons, report.tiles);
+        assert_eq!(mesh.island_count(), 1, "one piece whatever its squares");
+        assert!(mesh.polygon_count() < 500, "{}", mesh.polygon_count());
+    }
+    let lost = open.floor_area(0) - wooded.floor_area(0);
+    assert!((8.0..60.0).contains(&lost), "two trunks' room: {lost}");
+    assert!(wooded.locate(Vec3::new(9.0, 1.5, 9.0)).is_some());
+    let wet = |mesh: &NavMesh| mesh.locate(Vec3::new(65.0, 11.0, 65.0));
+    assert!(wet(&open).is_some());
+    assert!(wet(&pooled).is_none(), "the pool");
+}
+
 /// A folder of its own under the system's temporary folder.
 fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("eq-navmesh-{name}-{}", std::process::id()));
@@ -639,8 +692,15 @@ fn a_tile_that_panics_is_refused_and_the_rest_are_built() {
         assert!(panicked.swap(true, Ordering::Relaxed), "a tile that panics");
         build::build_tile(triangles, indices, min, max, border, settings, None)
     };
-    let (polygons, report) =
-        build::polygons_with(&triangles, &settings(), 1, &|| false, &panicking).unwrap();
+    let (polygons, report) = build::polygons_with(
+        &triangles,
+        &settings(),
+        1,
+        &|| false,
+        &|_, _| false,
+        &panicking,
+    )
+    .unwrap();
     assert_eq!(
         report.refused,
         [RefusedTile {
@@ -815,7 +875,15 @@ fn a_tile_lies_where_it_is_whatever_else_the_zone_holds() {
             seen.lock().unwrap().push((min.x, min.z, max.x, max.z));
             build::build_tile(triangles, indices, min, max, border, settings, None)
         };
-        build::polygons_with(triangles, &settings(), 1, &|| false, &recording).unwrap();
+        build::polygons_with(
+            triangles,
+            &settings(),
+            1,
+            &|| false,
+            &|_, _| false,
+            &recording,
+        )
+        .unwrap();
         seen.into_inner().unwrap()
     };
     let near = floor(0.0, 10.0, 40.0);

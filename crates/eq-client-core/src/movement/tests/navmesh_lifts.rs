@@ -356,6 +356,38 @@ fn a_lift_that_leaves_with_the_walker_barely_on_it_still_carries_them() {
 }
 
 #[test]
+fn a_goal_on_a_lift_is_got_to_where_the_lift_takes_its_floor() {
+    let scene = Scene::new();
+    let (base, top) = (
+        LiftEnd {
+            id: ID,
+            open: false,
+        },
+        LiftEnd { id: ID, open: true },
+    );
+    // Near a corner of the deck, off the way across it.
+    let goal = Vec3::new(43.0, TRAVEL + LIP, -7.0);
+    let below = Vec3::new(50.0, LIP, 0.0);
+    for (start, at, calls) in [
+        // It is brought to where they are, then taken to where the goal is.
+        (GROUND, TRAVEL, vec![base, top]),
+        (GROUND, 0.0, vec![top]),
+        // It stands at the other end, or there already.
+        (PLATFORM, 0.0, vec![top]),
+        (PLATFORM, TRAVEL, vec![]),
+        // They start on it, with the goal's floor away or not.
+        (below, 0.0, vec![top]),
+        (below + Vec3::Y * TRAVEL, TRAVEL, vec![]),
+    ] {
+        let mut route = scene.route(start, goal);
+        let (step, feet, asked) = ride(&scene, &mut route, (start, goal), answering(at));
+        assert_eq!(step, RouteStep::Arrived, "from {start} with it at {at}");
+        assert!(feet.distance(goal) <= REACH + 0.5, "{feet:?}");
+        assert_eq!(asked, calls, "from {start} with it at {at}");
+    }
+}
+
+#[test]
 fn a_lift_refused_is_no_way_any_more() {
     let scene = Scene::new();
     let mut route = scene.route(GROUND, PLATFORM);

@@ -30,6 +30,8 @@ use carried::Ways;
 pub(crate) use carried::find as zone_pads;
 pub(super) use carried::{Carried, Moves};
 #[cfg(test)]
+mod journey_tests;
+#[cfg(test)]
 mod lifts_tests;
 #[cfg(test)]
 mod pads_tests;
@@ -50,7 +52,7 @@ pub(super) struct Generation {
 }
 
 impl Scope {
-    fn capture(online: &OnlineState) -> Result<Self, String> {
+    pub(super) fn capture(online: &OnlineState) -> Result<Self, String> {
         let world = online.world();
         let admission = world
             .session_id()
@@ -418,7 +420,10 @@ pub(super) fn prepare(
                 ..
             }
         ) && world.in_swimmable_water(goal, body.height);
-        if world.ground(goal, tolerance, tolerance).is_none() && !water_goal {
+        if world.ground(goal, tolerance, tolerance).is_none()
+            && !water_goal
+            && !ways.lifts.reach(world, goal, body.height)
+        {
             return Err("walk destination has no supported floor at the requested height".into());
         }
     }
