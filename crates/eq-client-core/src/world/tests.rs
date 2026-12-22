@@ -8,6 +8,7 @@ mod buff_order;
 mod carriers;
 mod cast_begin;
 mod casting;
+mod command_gate;
 mod gem_readiness;
 mod guild_roster;
 mod guild_status;
