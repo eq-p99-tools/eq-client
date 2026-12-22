@@ -373,7 +373,7 @@ fn replacement_uses_saved_placement_but_its_own_body_and_dimensions() {
 mod apart {
     use super::super::apart::{free_position, on_screen, overlaps};
     use super::super::constrain;
-    use crate::windows::{ActiveDrag, DragState, Frame, WindowId, menu::Launcher};
+    use crate::windows::{ActiveDrag, DragState, Frame, WindowId, menu::Launcher, put};
     use bevy::{ecs::system::RunSystemOnce, prelude::*, window::PrimaryWindow};
 
     // Supply the measured physical rectangles directly. No renderer, App or
@@ -875,6 +875,80 @@ mod apart {
                 settle(&mut world, &[moved]);
                 let gap = projected(&world, moved, viewport);
                 assert!(!overlaps(gap, chat) && overlaps(gap, reopened), "{gap:?}");
+            }
+        }
+    }
+
+    /// Dropped on another window of a first login, one stays there with the
+    /// other under it. Only where some always made room do they still. Where
+    /// the layout is made anew, the other makes room.
+    #[test]
+    fn a_window_dropped_on_another_leaves_it_in_its_place() {
+        const MAKES_ROOM: [(WindowId, &[WindowId]); 5] = [
+            (WindowId::Target, &[WindowId::Chat]),
+            (WindowId::Chat, &[WindowId::Actions, WindowId::Target]),
+            (
+                WindowId::ActionsWindow,
+                &[WindowId::Player, WindowId::Group],
+            ),
+            (
+                WindowId::Effects,
+                &[WindowId::Group, WindowId::Chat, WindowId::Target],
+            ),
+            (WindowId::Compass, &[WindowId::Spells]),
+        ];
+        let windows = [
+            WindowId::Player,
+            WindowId::Actions,
+            WindowId::Group,
+            WindowId::Spells,
+            WindowId::Target,
+            WindowId::Chat,
+            WindowId::ActionsWindow,
+            WindowId::Effects,
+            WindowId::Compass,
+        ];
+        let size = Vec2::new(100., 80.);
+        for under in windows {
+            for dropped in windows.into_iter().filter(|id| *id != under) {
+                let mut world = scene(800, 600);
+                ready_launcher(&mut world);
+                let constrain = world.register_system(constrain);
+                let [there, here] = [Vec2::new(300., 200.), Vec2::new(600., 400.)]
+                    .map(|corner| Rect::from_corners(corner, corner + size));
+                let entities = [(under, there), (dropped, here)]
+                    .map(|(id, rect)| frame(&mut world, id, rect, 1.));
+                let settle = |world: &mut World| {
+                    for _ in 0..4 {
+                        world.run_system(constrain).unwrap();
+                        for entity in entities {
+                            let result = projected(world, entity, Vec2::new(800., 600.));
+                            *world.get_mut::<UiGlobalTransform>(entity).unwrap() =
+                                UiGlobalTransform::from_translation(result.center());
+                        }
+                    }
+                    entities.map(|entity| projected(world, entity, Vec2::new(800., 600.)))
+                };
+                assert_eq!(settle(&mut world), [there, here]);
+                world
+                    .run_system_once(move |mut frames: Query<(&mut Node, &mut Frame)>| {
+                        let (mut node, mut state) = frames.get_mut(entities[1]).unwrap();
+                        put(&mut node, &mut state, there.min, Vec2::new(700., 520.));
+                    })
+                    .unwrap();
+                let [left, over] = settle(&mut world);
+                assert_eq!(over, there, "{under:?} {dropped:?}");
+                let room = MAKES_ROOM
+                    .iter()
+                    .any(|(id, chased)| *id == under && chased.contains(&dropped));
+                assert_eq!(left != there, room, "{under:?} {dropped:?}");
+
+                let mut window = world.query::<&mut Window>();
+                window.single_mut(&mut world).unwrap().resolution = (820, 600).into();
+                let [left, over] = settle(&mut world);
+                assert_eq!(over, there, "{under:?} {dropped:?}");
+                let stays = matches!(under, WindowId::Player | WindowId::Actions);
+                assert_eq!(overlaps(left, over), stays, "{under:?} {dropped:?}");
             }
         }
     }
