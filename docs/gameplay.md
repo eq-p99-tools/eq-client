@@ -90,8 +90,31 @@ static walls, missing ground and other closed doors still block it. Following
 approaches the door, uses the existing interaction, then waits until its actual
 collider allows passage. A rejected or nonopening door is excluded from the
 replanned route. Ordinary hinges and Titanium type-15 slides are supported;
-lifts and unsupported mechanisms remain obstacles. A door request is not
+unsupported mechanisms remain obstacles. A door request is not
 confirmation that the server unlocked or opened it.
+
+Scripted walks also take the zone's own teleporter pads. A pad is a line of
+the installed zone that the session says lands within the same zone, so no
+zone or pad is named in the client. The route walks onto the floor under the
+line and holds there until the player is moved, then plans again from where
+they really arrive. A pad that never fires stalls the walk as a wall does. A
+pad counts as a short detour, so a walk takes one where it saves more than
+that or where nothing else leads on. One that lands over no floor, in lava, in
+water to swim in, or above a drop that could hurt is left out. A walk planned
+by the grid search takes none, and neither does a chase.
+
+Scripted walks ride lifts the same way. The lifts are the doors the server
+places that carry a rider up or down, and where to get on and off comes from
+the lift's own model set at each end of its travel, tried with the ordinary
+collision walk; no lift or zone is named in the client. The route waits beside
+the lift until its floor stands there, walks on, rides standing still, and
+steps off at the other end. A lift at its other end is called with whatever is
+in use reach, the lift itself or one of its levers, and one already on its way
+is left alone, because a use would turn it round. One that can't be called and
+won't come back by itself is left out, and the walk plans again without it. A
+ride counts as a longer detour than a pad. Neither the grid search nor a chase
+takes one.
+
 Ducking lowers the movement collision top to the program's ducked room:
 S + 1.5 on Titanium, S + 0.5 on Mac, where S is the model's stand height
 including the zone's classic scale. The existing capsule radius and base
@@ -242,9 +265,10 @@ supported passive falls continue. The readiness guide records calculation
 limits and deferred live checks.
 
 Use the current [key bindings](controls.md#keyboard). Autorun stops on the relevant
-movement/posture input or when free camera takes control. Losing focus or typing
-suppresses new movement input; an existing fall continues. The viewer does not
-impose a fixed safe-area bounding box.
+movement/posture input or when free camera takes control. While you type, the
+movement keys are not read, and switching to another window lets go of the keys
+you hold. Autorun, a follow and a fall go on either way, by the same physics. The
+viewer does not impose a fixed safe-area bounding box.
 
 Falling and jumping are separate capabilities, both offered by all four server
 policies. P99 jump notices are capture-backed; Quarm's movement and transfers
@@ -356,12 +380,12 @@ resist, never under 10. The cold resist is the program's own total: the
 profile's base (a Barbarian's is 35, an Iksar's 10 lower), cold and
 all-resist effects, the Ranger and Beastlord bonus and worn items' cold.
 Rune absorbs aren't taken off any hazard's amount yet, so the server
-applies its own; that's a labelled departure. A report always goes
-out, as the program's does. Where the client can't read something that adds
-to the fire or cold resist (a buff's spell, an item's resist, an alternate
+applies its own; that's labelled departure `rune-absorbs-unmodelled`. A report always goes
+out, as the program's does. Where the client can't read something that
+changes the fire or cold resist (a buff's spell, an item's resist, an alternate
 advancement rank), it leaves that part out of the total, so the amount can
-differ from the program's: another labelled departure, counted in the gap log
-each time (checklist 6.632). Water's other kinds,
+differ from the program's (labelled departure `unread-resist-left-out`),
+counted in the gap log each time (checklist 6.632). Water's other kinds,
 including slime, report nothing. Ignore Environmental Damage suppresses cold reports when enabled,
 along with the other supported hazards.
 
@@ -763,12 +787,12 @@ bug/feedback routing is this client's own rule:
 - `/petition` sends its words and echoes them in the official line. With no
   words it prints the official line for that and sends nothing.
   `/guidehelp` is the same, with its own two lines.
-- Where the world turns the petition window on, the official client shows
-  its petition window instead and ignores the words. Which window that is
-  is unread, so this client sends the words as above: a departure.
+- Where the world turns the petition window on, `/petition` opens it and
+  ignores the words, as the official client does.
 - Bare or whitespace-only `/bugreport` and `/feedback` open the installed
   skin's bug report and feedback windows. Nonblank text submits a report
-  directly; the original client opens the windows and ignores those words:
+  directly; the original client opens the windows and ignores those words
+  (labelled departure `report-words-sent`):
   - Opening the bug report fills its three place labels with where you
     stand, each cut to a whole number, and clears its four check boxes and
     the target's name. The place and heading go with the report as shown.
@@ -794,18 +818,20 @@ bug/feedback routing is this client's own rule:
   - Yes, or `SendSystemInfo=1`, has the official client add your
     processor, video card and driver to the report. This client never
     sends anything about your machine, so the report is the same for
-    either answer, and it prints a line of its own saying so (a
-    departure).
+    either answer, and it prints a line of its own saying so
+    (labelled departure `no-machine-details`).
   - **Cancel** prints the official cancelled line and closes the window;
     the box keeps its words. A question already up stays up, and its
     answer still sends what the box holds, as the official client does.
-  - A second Send while the question is up does nothing (a departure: the
-    official client would ask again in a second dialog).
+  - A second Send while the question is up does nothing (labelled
+    departure `one-report-question`: the official client would ask again in
+    a second dialog).
   - If you leave the world while the question is up (zoning, camping, a
     disconnect, `/quit`), the question goes away and nothing is sent, as
     with the official client. The official client then still clears the
     box and prints its sent line; this client keeps the words and prints
-    no sent line for a report that never went (a departure).
+    no sent line for a report that never went (labelled departure
+    `lost-report-kept`).
   - The feedback window's **Send** sends the words with your place and
     heading, clears the box and closes, with no line; empty, it only
     closes. Its **Cancel** clears the box and closes.
