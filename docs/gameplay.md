@@ -527,8 +527,9 @@ The window's numbers are worked out as the Titanium program does (program read
 of 2026-12-22): the seven attributes, the five resists, AC, ATK and the weight,
 from your profile, worn items, food and drink, buffs and alternate advancement.
 A **~** marks a number with a part the client can't read, such as an augment in
-a worn item. Green is above what is your own, red below it; for AC, ATK and the
-maximum health only buffs and worn spells count as lent. The weight shown is for
+a worn item. Green is above what is your own, red below it; what your class adds
+to a resist shows green too, and for AC, ATK and the maximum health only buffs
+and worn spells count as lent. The weight shown is for
 you alone: running goes by the server's own heavier sum. The maximum health is
 the server's, and so is the sum behind the maximum mana and endurance, which on
 EQEmu can be up to 14 points under Titanium's (labelled departure

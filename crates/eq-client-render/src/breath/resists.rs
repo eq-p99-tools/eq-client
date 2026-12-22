@@ -8,7 +8,9 @@
 //! disease, the totals 0x4187e4, 0x41897d, 0x4186ae, 0x418d1c and 0x418aef
 //! (read R49-3c and the inventory read of 2026-12-22). Each adds its own
 //! effect and effect 111 over buffs and alternate advancement (0x4106a3), a
-//! class term, and the items' own resists (0x41b6b7). The cap that follows,
+//! class term (magic at 0x41873f, for one), and the items' own resists
+//! (0x41b6b7). A label's colour goes by the base and advancement alone, so a
+//! class term shows as lent. The cap that follows,
 //! 0x4bb05d (read R49-3d), counts in the inventory ([`shown`]) and isn't
 //! applied to a hazard: an amount reaches its floor of 10 at 120, so a cap of
 //! 500 or more never changes it. Fire's cap matters only in the base-200
@@ -93,73 +95,60 @@ impl Resist {
         .map(i64::from)
     }
 
-    /// The profile's value under the racial rule, with the class term. A
-    /// class's term of 4 or 8 gains a point a level past 49.
+    /// The profile's value under the racial rule, which a Monk's levels past
+    /// 50 raise for poison and disease.
     fn base(self, player: &PlayerState, race: u32, profile: TitaniumEnvironment) -> i64 {
-        let level = i64::from(player.level);
-        let class = player.class.unwrap_or_default();
-        let schooled = |term: i64| term + (level - 49).max(0);
-        let monk = if class == 7 { (level - 50).max(0) } else { 0 };
-        let (base, added) = match self {
-            Self::Fire => (
-                match race {
-                    9 => 5,
-                    128 => i64::from(profile.base_fire_resistance) + 5,
-                    _ => i64::from(profile.base_fire_resistance),
-                },
-                match class {
-                    4 => schooled(4),
-                    7 => schooled(8),
-                    _ => 0,
-                },
-            ),
-            Self::Cold => (
-                match race {
-                    2 => 35,
-                    128 => i64::from(profile.base_cold_resistance) - 10,
-                    _ => i64::from(profile.base_cold_resistance),
-                },
-                match class {
-                    4 | 15 => schooled(4),
-                    _ => 0,
-                },
-            ),
-            Self::Magic => (
-                match race {
-                    3 | 8 | 330 => 30,
-                    _ => i64::from(profile.base_magic_resistance),
-                },
-                match class {
-                    1 | 16 => level / 2,
-                    _ => 0,
-                },
-            ),
-            Self::Poison => (
+        let monk = if player.class == Some(7) {
+            (i64::from(player.level) - 50).max(0)
+        } else {
+            0
+        };
+        match self {
+            Self::Fire => match race {
+                9 => 5,
+                128 => i64::from(profile.base_fire_resistance) + 5,
+                _ => i64::from(profile.base_fire_resistance),
+            },
+            Self::Cold => match race {
+                2 => 35,
+                128 => i64::from(profile.base_cold_resistance) - 10,
+                _ => i64::from(profile.base_cold_resistance),
+            },
+            Self::Magic => match race {
+                3 | 8 | 330 => 30,
+                _ => i64::from(profile.base_magic_resistance),
+            },
+            Self::Poison => {
                 monk + match race {
                     8 | 11 => 20,
                     330 => 30,
                     _ => i64::from(profile.base_poison_resistance),
-                },
-                match class {
-                    5 => schooled(4),
-                    9 => schooled(8),
-                    _ => 0,
-                },
-            ),
-            Self::Disease => (
+                }
+            }
+            Self::Disease => {
                 monk + match race {
                     3 => 10,
                     11 => 20,
                     _ => i64::from(profile.base_disease_resistance),
-                },
-                match class {
-                    3 => schooled(8),
-                    5 | 15 => schooled(4),
-                    _ => 0,
-                },
-            ),
-        };
-        base + added
+                }
+            }
+        }
+    }
+
+    /// What the total adds for the class. A term of 4 or 8 gains a point a
+    /// level past 49.
+    fn class_term(self, player: &PlayerState) -> i64 {
+        let level = i64::from(player.level);
+        let schooled = |term: i64| term + (level - 49).max(0);
+        match (self, player.class.unwrap_or_default()) {
+            (Self::Magic, 1 | 16) => level / 2,
+            (Self::Fire, 7) | (Self::Poison, 9) | (Self::Disease, 3) => schooled(8),
+            (Self::Fire, 4)
+            | (Self::Cold, 4 | 15)
+            | (Self::Poison, 5)
+            | (Self::Disease, 5 | 15) => schooled(4),
+            _ => 0,
+        }
     }
 
     /// What selected alternate advancement adds, None until all of it is
@@ -300,7 +289,7 @@ pub(super) fn total(
     let dialect = world.generation();
     let level = u16::from(player.level);
     let mut total = Total {
-        amount: resist.base(player, race(world, player), profile),
+        amount: resist.base(player, race(world, player), profile) + resist.class_term(player),
         ..Total::default()
     };
     match resist.advancement(world, player, profile) {
@@ -523,8 +512,8 @@ mod tests {
     }
 
     /// The label's number for a character with nothing on, by race, class and
-    /// level.
-    fn bare(race: u32, class: u32, level: u8) -> [i64; 5] {
+    /// level, and what the class adds, which counts as lent.
+    fn bare(race: u32, class: u32, level: u8) -> [(i64, i64); 5] {
         let mut online = online(false, &[]);
         let mut player = online.world().player().unwrap().clone();
         (player.race, player.class, player.level) = (race, Some(class), level);
@@ -537,8 +526,7 @@ mod tests {
         [16, 14, 15, 12, 13].map(|kind| {
             let resist = Resist::labelled(kind).unwrap();
             let number = shown(online.world(), &spells(), resist).unwrap();
-            assert_eq!(number.value, number.plain);
-            number.value
+            (number.value, number.value - number.plain)
         })
     }
 
@@ -546,23 +534,27 @@ mod tests {
     /// stock server's 25, 25, 25, 15 and 15.
     #[test]
     fn each_race_and_class_has_its_own_resists() {
-        for (race, class, level, wanted) in [
+        for (race, class, level, wanted, added) in [
             // A Human Warrior gains half their level in magic.
-            (1, 1, 50, [50, 25, 25, 15, 15]),
-            (2, 16, 51, [50, 25, 35, 15, 15]),
+            (1, 1, 50, [50, 25, 25, 15, 15], [25, 0, 0, 0, 0]),
+            (2, 16, 51, [50, 25, 35, 15, 15], [25, 0, 0, 0, 0]),
             // A Halfling Rogue's poison is 20, and 14 at level 55.
-            (11, 9, 55, [25, 25, 25, 34, 20]),
-            (11, 9, 49, [25, 25, 25, 28, 20]),
-            (128, 7, 49, [25, 38, 15, 15, 15]),
-            (128, 7, 60, [25, 49, 15, 25, 25]),
-            (8, 3, 50, [30, 25, 25, 20, 24]),
-            (3, 11, 60, [30, 25, 25, 15, 10]),
-            (9, 5, 50, [25, 5, 25, 20, 20]),
-            (330, 6, 60, [30, 25, 25, 30, 15]),
-            (4, 4, 51, [25, 31, 31, 15, 15]),
-            (9, 15, 60, [25, 5, 40, 15, 30]),
+            (11, 9, 55, [25, 25, 25, 34, 20], [0, 0, 0, 14, 0]),
+            (11, 9, 49, [25, 25, 25, 28, 20], [0, 0, 0, 8, 0]),
+            (128, 7, 49, [25, 38, 15, 15, 15], [0, 8, 0, 0, 0]),
+            // A Monk's levels are in the base of poison and disease.
+            (128, 7, 60, [25, 49, 15, 25, 25], [0, 19, 0, 0, 0]),
+            (8, 3, 50, [30, 25, 25, 20, 24], [0, 0, 0, 0, 9]),
+            (3, 11, 60, [30, 25, 25, 15, 10], [0, 0, 0, 0, 0]),
+            (9, 5, 50, [25, 5, 25, 20, 20], [0, 0, 0, 5, 5]),
+            (330, 6, 60, [30, 25, 25, 30, 15], [0, 0, 0, 0, 0]),
+            (4, 4, 51, [25, 31, 31, 15, 15], [0, 6, 6, 0, 0]),
+            (9, 15, 60, [25, 5, 40, 15, 30], [0, 0, 15, 0, 15]),
         ] {
-            assert_eq!(bare(race, class, level), wanted, "{race} {class} {level}");
+            let bare = bare(race, class, level);
+            let row = format!("{race} {class} {level}");
+            assert_eq!(bare.map(|(value, _)| value), wanted, "{row}");
+            assert_eq!(bare.map(|(_, added)| added), added, "{row}");
         }
     }
 
