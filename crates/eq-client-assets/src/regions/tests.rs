@@ -59,6 +59,10 @@ fn zone_line_tags_are_read_field_by_field_as_the_original_reads_them() {
             "DRNTP000612345.6123.45-00078128_ZONE",
             absolute(61, [123.45, 2345.6, -78.0], 128.0),
         ),
+        (
+            "DRNTP000619999995047.2999999999_ZONE",
+            absolute(61, [5047.2, 999_999.0, 999_999.0], 999.0),
+        ),
         // What is missing, or is no number, is zero.
         ("DRNTP00061_ZONE", absolute(61, [0.0; 3], 0.0)),
         (
