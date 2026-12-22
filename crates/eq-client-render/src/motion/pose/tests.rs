@@ -488,6 +488,7 @@ fn own_jump_selector_leaves_the_outgoing_command_list_identical_across_matrix() 
                             enabled.then_some(Snapshot {
                                 horizontal: Vec2::new(30.0, 0.0),
                                 vertical: 44.55,
+                                ..Default::default()
                             }),
                         );
                         app.world_mut()
@@ -587,6 +588,7 @@ fn release_restore_cursor_keeps_the_ordinary_walk_and_run_pose_clock() {
             Snapshot {
                 horizontal: Vec2::X * 10.0,
                 vertical: 0.0,
+                ..Default::default()
             },
         );
         let (mut app, root) = render_app(path, Vec3::X, 0.25);
@@ -635,6 +637,7 @@ fn release_rest_stops_walk_and_run_at_the_translation_endpoint() {
                         Snapshot {
                             horizontal: Vec2::X * 10.0,
                             vertical: 0.0,
+                            ..Default::default()
                         },
                     );
                 }

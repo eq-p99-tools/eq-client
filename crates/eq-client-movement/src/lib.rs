@@ -1048,7 +1048,17 @@ impl Controls {
                 sample: carried.sample,
                 pose: carried.pose,
             });
-            self.display_in_frame(from, local, facing, None);
+            // The path was walked in the world, so only its velocities say
+            // anything of a deck.
+            let mut pose = self
+                .display
+                .sample_pose
+                .take()
+                .filter(|_| self.sample.refused.is_none());
+            if let Some(pose) = pose.as_mut() {
+                pose.clear_positions();
+            }
+            self.display_in_frame(from, local, facing, pose);
         } else {
             self.display_sample(from, position);
         }
@@ -2318,6 +2328,12 @@ impl Controls {
         .flatten()
     }
 
+    /// The player's own motion at the point currently drawn, over whatever
+    /// carries them: what their walk, run and backpedal are drawn by.
+    pub fn drawn_stride(&self) -> Option<pose::Snapshot> {
+        self.display.drawn_pose
+    }
+
     /// Drops the poses waiting and drawn.
     pub fn clear_poses(&mut self) {
         self.display.sample_pose = None;
@@ -3280,6 +3296,7 @@ pub fn fall_step_pressed(
                 pose::Snapshot {
                     horizontal,
                     vertical,
+                    ..Default::default()
                 },
             );
             poses.push(
@@ -3287,6 +3304,7 @@ pub fn fall_step_pressed(
                 pose::Snapshot {
                     horizontal,
                     vertical: trial.velocity(),
+                    ..Default::default()
                 },
             );
         }
@@ -3975,6 +3993,19 @@ pub struct MotionInput {
     pub strafing: Option<StrafeSide>,
     /// The diagonal, when the input is one.
     pub diagonal: Option<DiagonalIntent>,
+}
+
+impl MotionInput {
+    /// What is held ahead or back.
+    pub(crate) fn forward(&self) -> pose::Forward {
+        if let Some(diagonal) = self.diagonal {
+            pose::Forward::of(MovementMode::GroundedDiagonal(diagonal.request))
+        } else if self.direction == Vec3::ZERO {
+            pose::Forward::None
+        } else {
+            pose::Forward::of(self.mode)
+        }
+    }
 }
 
 /// A grounded diagonal: its request and its parts along and across the
