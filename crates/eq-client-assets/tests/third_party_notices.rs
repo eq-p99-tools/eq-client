@@ -3,8 +3,14 @@
 //! The file names versions and commits by hand. When one of these packages
 //! changes in the lock, this fails until someone has compared the new version's
 //! licenses, sources and (for the font crates) embedded files with the notice.
+//! A font the file doesn't cover fails too, in this repository or by the name of
+//! its package.
 
 use std::{collections::BTreeSet, fs, path::Path};
+
+/// Packages named for fonts that embed none.
+const FONTLESS: [&str; 3] = ["font-types", "fontique", "read-fonts"];
+const FONT_FILES: [&str; 6] = ["ttf", "otf", "ttc", "woff", "woff2", "fnt"];
 
 /// A package as `Cargo.lock` holds it.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,6 +61,50 @@ fn notice(package: &Locked) -> Option<String> {
         "symphonia" => Some(format!("Symphonia {version} crates")),
         _ if name.starts_with("symphonia-") => Some(format!("- [{name}](")),
         _ => None,
+    }
+}
+
+/// The font files under a folder, build output and hidden folders aside.
+fn fonts(folder: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(folder).expect("a folder") {
+        let path = entry.expect("a folder's entry").path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if path.is_dir() {
+            if name != "target" && !name.starts_with('.') {
+                fonts(&path, found);
+            }
+        } else if path.extension().is_some_and(|extension| {
+            FONT_FILES
+                .iter()
+                .any(|font| extension.eq_ignore_ascii_case(font))
+        }) {
+            found.push(name.into_owned());
+        }
+    }
+}
+
+#[test]
+fn the_notices_cover_every_font() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |name: &str| fs::read_to_string(root.join(name)).expect("a file at the root");
+    let mut found = Vec::new();
+    fonts(&root, &mut found);
+    let notices = read("THIRD-PARTY-NOTICES.md");
+    for font in found {
+        assert!(
+            notices.contains(&font),
+            "THIRD-PARTY-NOTICES.md does not name {font}: add it with its license"
+        );
+    }
+    for package in locked(&read("Cargo.lock").replace("\r\n", "\n")) {
+        assert!(
+            !package.name.contains("font")
+                || FONTLESS.contains(&package.name.as_str())
+                || notice(&package).is_some(),
+            "{} may embed a font: add its fonts to THIRD-PARTY-NOTICES.md and to `notice`, or \
+             the package to FONTLESS",
+            package.name
+        );
     }
 }
 
