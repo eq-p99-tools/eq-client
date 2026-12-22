@@ -984,7 +984,7 @@ fn start_entry(
             own.luclin_models,
             eq_client_core::player_models::offered(state.world.expansions()),
         );
-        let titanium_swimming = crate::generations::installed(drawn_by.0).water_read
+        let titanium_swimming = eq_client_movement::water_read(drawn_by.0)
             && state.world.can(eq_client_core::Capability::Swimming);
         let packs = settings.graphics_packs.clone();
         let asked = super::zone::layout(&own.qol);
