@@ -236,11 +236,10 @@ read the focus, such as the flash on tells, and fails when new code does.
 
 ## Changelog
 
-Add a [changelog fragment](../changelog.d/README.md) to each pull request.
-Use `.feature.md` for features, `.fix.md` for fixes and `.md` for other changes.
-The Release notes check runs on pull requests. Maintainers use
-`python3 contrib/fold-changelog.py` to update `CHANGELOG.md` and archive
-the fragments for release builds.
+Add a [Reno note](../releasenotes/README.md) alongside each user-facing
+change. The Release notes check previews it on the pull request.
+Maintainers use `python3 contrib/fold-changelog.py` to update
+`CHANGELOG.md` and archive the notes for release builds.
 
 ## Dependency changes
 

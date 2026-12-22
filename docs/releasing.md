@@ -29,8 +29,8 @@ that `apps/eq-client` inherits the workspace version. Push a new stable
 starts **Release candidate**. Record the run URL and confirm the tag and
 run resolve to the reviewed commit.
 
-The shared release workflow uses Towncrier to assemble changes since the
-previous stable release from [changelog fragments](../changelog.d/README.md).
+The shared release workflow uses Reno to assemble changes since the
+previous stable release from [release notes](../releasenotes/README.md).
 It includes both pending and archived entries, so the release can run before
 or after a changelog fold. Review the draft's changes, platform information
 and links to the source, build and full changelog before publishing.
