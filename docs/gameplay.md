@@ -380,11 +380,12 @@ resist, never under 10. The cold resist is the program's own total: the
 profile's base (a Barbarian's is 35, an Iksar's 10 lower), cold and
 all-resist effects, the Ranger and Beastlord bonus and worn items' cold.
 Rune absorbs aren't taken off any hazard's amount yet, so the server
-applies its own; that's labelled departure `rune-absorbs-unmodelled`. When the fire or cold
-resist total can't be worked out yet (a buff's or an item's resist isn't
-known), no lava or cold report goes out, where the program reports by its
-own total (labelled departure `unknown-hazard-held`), counted in the gap log each time it
-holds a report back (checklist 6.632). Water's other kinds,
+applies its own; that's labelled departure `rune-absorbs-unmodelled`. A report always goes
+out, as the program's does. Where the client can't read something that
+changes the fire or cold resist (a buff's spell, an item's resist, an alternate
+advancement rank), it leaves that part out of the total, so the amount can
+differ from the program's (labelled departure `unread-resist-left-out`),
+counted in the gap log each time (checklist 6.632). Water's other kinds,
 including slime, report nothing. Ignore Environmental Damage suppresses cold reports when enabled,
 along with the other supported hazards.
 
@@ -455,6 +456,11 @@ presentation only, not item data sent to the server.
   The quantity picker supports its slider, number input and confirmation/cancellation.
 - **Auto inventory** fills compatible stacks and then empty carried slots. It
   waits between requests and stops on manual intervention or an error.
+- On a local EQEmu server, an NPC's task offer opens the skin's task window.
+  Choose a task to read about it, then accept it or decline them all; closing
+  the window or walking away from the NPC declines too. The Quest Journal (Alt+Q) lists the tasks and
+  quests you hold and those you have finished. Remove asks before it drops
+  one, and its progress is lost.
 - Right-click a note or book to request its text where reading is offered;
   the reading window opens when the server replies. A right-button tap on a
   worn or top-level carried item uses its click effect where available, on the
