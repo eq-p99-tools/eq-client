@@ -18,6 +18,7 @@ fn requests(world: &ClientWorld) -> Vec<Value> {
                     Asked::Loot => "loot",
                     Asked::Shop => "shop",
                     Asked::Trade => "trade",
+                    Asked::Purchase => "purchase",
                 },
                 "stage": match waiting.stage {
                     Stage::Queued => "queued",

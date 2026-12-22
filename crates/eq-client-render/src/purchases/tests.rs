@@ -1,5 +1,6 @@
 use super::*;
 use crate::online::testing;
+use eq_client_core::purchases::Update;
 use eq_client_core::{
     WorldEvent,
     options::Options,
@@ -7,6 +8,7 @@ use eq_client_core::{
     stamp::{Admitted, Stamp, Stamped},
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
 struct Fixture {
     app: App,

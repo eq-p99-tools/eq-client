@@ -2,10 +2,12 @@
 //! connection, the admission, the player, their belongings and the zone
 //! around them.
 //!
-//! Updates from the session are its only writer, applied by
-//! [`ClientWorld::apply`], and each reset has one reason, which decides what
-//! is forgotten. Nothing here draws, so any front end can host the world and
-//! its rules are tested without one.
+//! News from the session writes it, applied by [`ClientWorld::apply`], and so
+//! do the player's own acts: what they asked for that still waits
+//! ([`Requests`]), their auto attack ([`AutoAttack`]) and the windows they
+//! close. Each reset has one reason, which decides what is forgotten. Nothing
+//! here draws, so any front end can host the world and its rules are tested
+//! without one.
 
 mod abilities;
 mod admission;
@@ -14,6 +16,7 @@ mod assist;
 mod attack;
 mod bazaar;
 mod belongings;
+mod buying;
 mod camping;
 mod cast_begin;
 mod casting;
@@ -59,6 +62,7 @@ mod zone;
 
 pub use attack::AutoAttack;
 pub use bazaar::{BazaarRequest, BazaarSearch, BazaarStatus};
+pub use buying::{Purchase, PurchaseEnd};
 pub use cast_begin::{BeginSpell, OtherCastBegin};
 pub use casting::{CastNews, Casting, Cooldowns, NoSpells, SpellCatalog, SpellTiming};
 pub use changes::{Changes, Moved, Reply, Reset};

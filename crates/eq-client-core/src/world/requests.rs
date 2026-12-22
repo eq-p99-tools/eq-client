@@ -6,7 +6,7 @@
 //! ([`ClientWorld::asked`]). The session's news moves it on or ends it, and
 //! it ends with what it was made of: a corpse no longer open has no item on
 //! its way. Nothing here says the server accepted anything.
-use super::{ClientWorld, Goods};
+use super::{ClientWorld, Goods, Purchase};
 use crate::{
     WorldEvent, WorldUpdate,
     loot::{LootRequest, LootRequestStatus},
@@ -49,6 +49,14 @@ pub enum Request {
         /// How many.
         quantity: u32,
     },
+    /// Something bought with points.
+    Purchase {
+        /// What.
+        purchase: Purchase,
+        /// The revision of the last result there was as it was made, which
+        /// answers an earlier one.
+        after: Option<u64>,
+    },
 }
 
 /// The kinds of request. Each has at most one waiting.
@@ -62,6 +70,8 @@ pub enum Asked {
     Shop,
     /// [`Request::Trade`].
     Trade,
+    /// [`Request::Purchase`].
+    Purchase,
 }
 
 impl Request {
@@ -73,6 +83,7 @@ impl Request {
             Self::TakeLoot { .. } => Asked::Loot,
             Self::OpenShop { .. } => Asked::Shop,
             Self::Trade { .. } => Asked::Trade,
+            Self::Purchase { .. } => Asked::Purchase,
         }
     }
 
@@ -225,7 +236,8 @@ impl ClientWorld {
     /// with someone, a container, training or a moving item.
     ///
     /// A shop only asked for is not among them. A merchant out of reach never
-    /// answers ([`Self::opening_shop`]).
+    /// answers ([`Self::opening_shop`]). Nor is a purchase with points, which
+    /// holds back only the next one.
     #[must_use]
     pub fn busy(&self) -> bool {
         self.loot().is_some()
@@ -256,6 +268,7 @@ impl ClientWorld {
                 Request::Trade { merchant_id, .. } => {
                     admitted && in_world && shop == Some(merchant_id)
                 }
+                Request::Purchase { .. } => admitted,
             }
         });
     }
