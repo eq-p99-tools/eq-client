@@ -542,7 +542,16 @@ fn slide_pose(
     };
     let target = endpoint(door, generation).map(|active| if active { slide.distance } else { 0.0 });
     let distance = match (previous, target) {
-        (Some(current), Some(target)) => advance_toward(current, target, seconds, slide.speed),
+        (Some(current), Some(target)) => advance_toward(
+            current,
+            target,
+            seconds,
+            if target > current {
+                slide.open_speed
+            } else {
+                slide.close_speed
+            },
+        ),
         (Some(current), None) => current,
         (None, target) => target.unwrap_or(0.0),
     };

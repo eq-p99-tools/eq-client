@@ -840,7 +840,7 @@ fn door_details(
             } else if let Some(slide) = Slide::of(door) {
                 format!(
                     "slide {:.1} at {:.1} toward {:?}",
-                    slide.distance, slide.speed, slide.direction
+                    slide.distance, slide.open_speed, slide.direction
                 )
             } else {
                 "other".to_owned()
