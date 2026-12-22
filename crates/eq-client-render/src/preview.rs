@@ -320,6 +320,7 @@ fn admit(
     scene: Res<SceneInfo>,
     players: Query<&Transform, With<Player>>,
     switches: Res<Switches>,
+    mut drawn_sky: ResMut<eq_client_world::sky::Sky>,
 ) {
     let Ok(standing) = players.single() else {
         return;
@@ -347,6 +348,7 @@ fn admit(
     };
     let weather = switches.0.weather.map(|_| outdoors);
     if let Some(sky) = switches.0.sky.or(weather) {
+        drawn_sky.hold_clouds();
         news.game(WorldEvent::Sky(sky));
     }
 }

@@ -26,6 +26,7 @@ pub struct Sky {
     reflection: Cube,
     active: bool,
     last_reflection: f64,
+    still_clouds: bool,
     reflection_zone: ReflectionZone,
 }
 
@@ -36,6 +37,23 @@ impl Sky {
         self.active
             .then_some(self.reflection.image.as_ref())
             .flatten()
+    }
+
+    /// Stops the clouds in one place, so that two pictures of a preview
+    /// match however long each took to load.
+    pub fn hold_clouds(&mut self) {
+        self.still_clouds = true;
+    }
+
+    /// How far the clouds have drifted after `seconds`, in quarter-second
+    /// steps that keep the background visible and moving independently of
+    /// the water's reflection cadence.
+    fn cloud_phase(&self, seconds: f32) -> f32 {
+        if self.still_clouds {
+            0.0
+        } else {
+            (seconds * 4.0).floor() / 88.0
+        }
     }
 }
 
@@ -136,9 +154,7 @@ pub fn refresh_sky(
         admission: world.session_id(),
         backdrop: tone(clear.0),
         horizon: fog.map_or_else(|| tone(clear.0), |fog| tone(fog.color)),
-        // Quarter-second sky animation steps keep the background visible
-        // and moving independently of the water's reflection cadence.
-        cloud_phase: (mode == 2).then(|| (clock.elapsed_secs_wrapped() * 4.0).floor() / 88.0),
+        cloud_phase: (mode == 2).then(|| state.cloud_phase(clock.elapsed_secs_wrapped())),
     };
     let background = state.background.update(DISPLAY_SIZE, frame, &mut images);
     // Bevy's sky shader multiplies the cubemap by physical camera exposure.
@@ -268,6 +284,20 @@ fn shade(direction: Vec3, frame: Frame) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_clouds_stay_where_they_are_while_others_drift() {
+        let mut sky = Sky::default();
+        assert_ne!(
+            sky.cloud_phase(3.0).to_bits(),
+            sky.cloud_phase(4.0).to_bits()
+        );
+        sky.hold_clouds();
+        assert_eq!(
+            sky.cloud_phase(3.0).to_bits(),
+            sky.cloud_phase(4.0).to_bits()
+        );
+    }
 
     #[test]
     fn sky_reflection_size_latches_until_the_next_admission() {
