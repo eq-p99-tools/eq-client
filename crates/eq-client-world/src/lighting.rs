@@ -205,7 +205,7 @@ impl SceneLights {
         colouring: Colouring,
         carried: Vec<PassLight>,
         tuning: &crate::rich_light::Tuning,
-        seconds: f32,
+        seconds: f64,
     ) {
         if self.worked.len() != self.meshes.len() {
             self.prepare();
@@ -677,30 +677,26 @@ const UNSEEN_STEP: f32 = 8.0 / 255.0;
 /// turns with each minute of the game's day, which is three seconds long, and
 /// a zone's colours are too many to write and send to the graphics card in
 /// one frame.
-const SPREAD_SECONDS: f32 = 2.0;
+const SPREAD_SECONDS: f64 = 2.0;
 
 /// A change of light on its way to a scene's drawn meshes, a few each frame,
 /// going round them by number.
 #[derive(Default)]
 struct Spread {
     /// How long each mesh takes, by its share of the scene's vertices.
-    seconds: Vec<f32>,
+    seconds: Vec<f64>,
     /// The mesh whose turn is next.
     next: usize,
     /// How many meshes the change has yet to reach.
     left: usize,
     /// The time not yet spent on a mesh, or below zero, spent ahead.
-    time: f32,
+    time: f64,
 }
 
 impl Spread {
     /// Nothing on its way yet, over meshes of this many vertices.
     fn over(vertices: &[usize]) -> Self {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "a share of the time needs no exact count"
-        )]
-        let share = |count: usize| count as f32;
+        let share = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
         let all = share(vertices.iter().sum::<usize>().max(1));
         Self {
             seconds: vertices
@@ -723,7 +719,7 @@ impl Spread {
     }
 
     /// The meshes the change reaches as this much time passes.
-    fn share(&mut self, seconds: f32) -> Vec<usize> {
+    fn share(&mut self, seconds: f64) -> Vec<usize> {
         let mut share = Vec::new();
         self.time += seconds;
         while self.left > 0 && self.time > 0.0 {
@@ -949,7 +945,13 @@ pub fn update(
     let colouring = inputs.map_or(Colouring::White, |inputs| {
         Colouring::Lit(inputs, rich, dynamic)
     });
-    scene.colour(&mut meshes, colouring, carried, &tuning, time.delta_secs());
+    scene.colour(
+        &mut meshes,
+        colouring,
+        carried,
+        &tuning,
+        time.delta_secs_f64(),
+    );
 }
 
 #[cfg(test)]
