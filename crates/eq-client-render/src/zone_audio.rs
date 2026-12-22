@@ -18,7 +18,7 @@
 //! over 1500 ms and leaving every region over the record's own time, at
 //! most 20000 ms, and `EnvSounds` off silences music regions too. Every
 //! inferred rule is a named constant or function here, marked \[I\]. The instruments are the
-//! sound font the player names (a stated departure: how the program plays
+//! sound font the player names (labelled departure `music-sound-font`: how the program plays
 //! its music is unread, and the synthesizer here refuses the `.sf2` files
 //! an installation may ship as they stand).
 //!
@@ -492,7 +492,6 @@ type Tracks<'w, 's> = Query<
 >;
 
 type CombatPlayback<'w> = (
-    Option<Res<'w, super::combat::CombatState>>,
     Option<ResMut<'w, Assets<AudioSource>>>,
     Option<ResMut<'w, Assets<SpatialSound>>>,
 );
@@ -511,7 +510,7 @@ pub(super) fn update(
     music_assets: Option<ResMut<Assets<MidiMusic>>>,
     mut voices: Voices,
     mut tracks: Tracks,
-    (combat, mut mp3_assets, mut spatial_sources): CombatPlayback,
+    (mut mp3_assets, mut spatial_sources): CombatPlayback,
     real: crate::real_clock::RealClock,
     holds: Option<Res<crate::music_player::HoldsZoneMusic>>,
 ) {
@@ -693,7 +692,7 @@ pub(super) fn update(
     let wants_combat = titanium
         && music_volume > 0.0
         && options.options.combat_music
-        && combat.is_some_and(|state| state.requested_in(world.session_id()));
+        && world.attack().requested_in(world.session_id());
     if wants_combat {
         audio.combat.update(
             settings.0.eq_directory.as_deref(),
