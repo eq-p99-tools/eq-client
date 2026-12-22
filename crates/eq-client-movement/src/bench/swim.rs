@@ -2,10 +2,10 @@
 //! says the way and the look, and the body goes as the program's does.
 
 use super::{Bench, ScriptWalk, moved, rest::with_body};
-use crate::tests::{Pool, WET_SWIMMER};
+use crate::tests::{Pool, RimPool, WET_SWIMMER};
 use crate::{Act, Vec3};
 use eq_client_core::movement::{
-    AirborneController, CollisionWorld, Liquid, Route, RouteStep,
+    AirborneController, CollisionWorld, Liquid, Liquids, Route, RouteStep,
     navmesh::{MeshNavigator, NavMesh, Settings},
 };
 use std::sync::{Arc, atomic::AtomicBool};
@@ -18,6 +18,20 @@ const FRAME: Duration = Duration::from_micros(16_667);
 const SURFACE: f32 = -1.0;
 /// A walk that swims this long with the head under in one go drowns.
 const BREATH: f32 = 150.0;
+
+/// Ground 40 wide through these points, each `(x, y)`, with walls all round.
+fn basin(points: &[(f32, f32)]) -> Triangles {
+    let end = |(x, y): (f32, f32), side: f32| {
+        [
+            [[x, y, -side], [x, y, side], [x, 40.0, side]],
+            [[x, y, -side], [x, 40.0, side], [x, 40.0, -side]],
+        ]
+    };
+    let mut ground = strip(points);
+    ground.extend(end(points[0], -20.0));
+    ground.extend(end(points[points.len() - 1], 20.0));
+    ground
+}
 
 /// Ground 40 wide through these points, each `(x, y)`, between two walls.
 fn strip(points: &[(f32, f32)]) -> Triangles {
@@ -52,8 +66,18 @@ fn swim(ground: &Triangles, start: Vec3, goal: Vec3) -> Vec<Vec3> {
         top: SURFACE,
         liquid: Liquid::Water,
     };
+    swim_in(ground, pool, start, goal)
+}
+
+/// [`swim`] in this water.
+fn swim_in(
+    ground: &Triangles,
+    water: impl Liquids + 'static,
+    start: Vec3,
+    goal: Vec3,
+) -> Vec<Vec3> {
     let world = with_body(CollisionWorld::new(ground.clone()).unwrap())
-        .with_liquids(pool)
+        .with_liquids(water)
         .with_swim_origin(3.0);
     let (mesh, _) = NavMesh::build_in(
         ground,
@@ -84,7 +108,7 @@ fn swim(ground: &Triangles, start: Vec3, goal: Vec3) -> Vec<Vec3> {
                 let to = next - feet;
                 let yaw = to.x.atan2(to.z);
                 bench.script.faces = Some(eq_client_core::world_heading(yaw));
-                bench.viewing.look = route.stroke(feet, goal).unwrap_or(0.0);
+                bench.viewing.look = route.stroke(&world, feet, goal).unwrap_or(0.0);
                 if route.can_advance_facing(&world, feet, next, yaw) {
                     bench.hold(&[Act::Forward]);
                 } else {
@@ -103,7 +127,7 @@ fn swim(ground: &Triangles, start: Vec3, goal: Vec3) -> Vec<Vec3> {
 
 /// A lake 100 across and 20 deep between two sloping banks.
 fn lake() -> Triangles {
-    strip(&[
+    basin(&[
         (-90.0, 0.0),
         (-50.0, 0.0),
         (-10.0, -20.0),
@@ -137,7 +161,7 @@ fn a_routed_walk_dives_to_a_place_under_water_and_comes_up_again() {
 #[test]
 fn a_routed_walk_swims_through_a_tunnel_under_water() {
     let ground = [
-        strip(&[
+        basin(&[
             (-150.0, 0.0),
             (-110.0, 0.0),
             (-50.0, -30.0),
@@ -153,4 +177,24 @@ fn a_routed_walk_swims_through_a_tunnel_under_water() {
     let deepest = path.iter().map(|feet| feet.y).fold(0.0, f32::min);
     assert!(deepest < -26.0, "{deepest}");
     assert!(path.last().unwrap().distance(goal) < 1.5);
+}
+
+#[test]
+fn a_routed_walk_steps_off_a_dock_and_hops_out_onto_the_one_across() {
+    // Heights over the water. No hop is counted on over 4.
+    for dock in [1.0, 2.5, 4.0] {
+        let ground = basin(&[
+            (-140.0, dock),
+            (-100.0, dock),
+            (-99.9, -20.0),
+            (-0.1, -20.0),
+            (0.0, dock),
+            (40.0, dock),
+        ]);
+        let goal = Vec3::new(30.0, dock, 0.0);
+        let start = Vec3::new(-130.0, dock, 0.0);
+        let path = swim_in(&ground, RimPool(100.0), start, goal);
+        let end = *path.last().unwrap();
+        assert!(end.distance(goal) < 1.5, "{end} for {goal}");
+    }
 }

@@ -958,10 +958,13 @@ impl Route {
 
     /// How steeply a swimmer at `feet` looks up or down for the stretch of
     /// water they are on, in radians; None on foot. A stroke rises by the sine
-    /// of the look at about twice the speed it goes across.
+    /// of the look at about twice the speed it goes across. Toward ground over
+    /// the water it keeps going across, since the hop out is made at a bank.
     #[must_use]
-    pub fn stroke(&self, feet: Vec3, goal: Vec3) -> Option<f32> {
+    pub fn stroke(&self, world: &CollisionWorld, feet: Vec3, goal: Vec3) -> Option<f32> {
         const RISE: f32 = 2.0;
+        /// The look at a bank, in radians.
+        const BANK: f32 = 0.4;
         // Nearer than this the way across no longer says how steep it is.
         const NEAR: f32 = 1.0;
         let to = match (self.waypoints.front(), self.crossings.front()) {
@@ -970,7 +973,12 @@ impl Route {
             _ => return None,
         };
         let steep = (to.y - feet.y) / flat(to - feet).max(NEAR);
-        Some((steep / RISE).clamp(-1.0, 1.0).asin())
+        let look = (steep / RISE).clamp(-1.0, 1.0).asin();
+        Some(if world.in_swimmable_water(to, self.height) {
+            look
+        } else {
+            look.min(BANK)
+        })
     }
 
     /// Which waypoint ahead is the next one a pad or a lift leads to, if the
@@ -1255,7 +1263,7 @@ impl Route {
         let forward = Vec3::new(yaw.sin(), 0.0, yaw.cos());
         let along = leg.normalize_or_zero();
         let stride = forward * STRIDE_PROBE;
-        if self.stroke(feet, toward).is_some() {
+        if self.stroke(world, feet, toward).is_some() {
             // A swimmer over or under the place goes up or down to it by
             // strokes that take them across as well, whichever way they face.
             return flat(leg) <= FINAL_REACH
@@ -1266,6 +1274,12 @@ impl Route {
         }
         let end = feet + stride;
         if flat_to_segment(end, feet, feet + leg) <= path::CLEARANCE {
+            return true;
+        }
+        // Off the ledge the way swims on from: past it is the same water.
+        if self.crossings.get(1) == Some(&Some(Passage::Swim))
+            && world.falls_afloat(end, self.height)
+        {
             return true;
         }
         // The forward sweep may meet a thin, steep face then leave it again

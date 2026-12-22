@@ -263,7 +263,7 @@ pub(super) fn carried(frame: Frame<'_, '_, '_>, step: &Step, elapsed: Duration) 
                 route.next_with(world, (feet, falling), goal, SEARCH_BUDGET, now)
             };
             let call = call.elapsed();
-            let stroke = route.stroke(feet, goal);
+            let stroke = route.stroke(world, feet, goal);
             if let RouteStep::Toward(toward) = step {
                 if !falling
                     && stroke.is_none()

@@ -26,6 +26,9 @@ const SHORE: f32 = 2.0;
 /// How far past a ledge's edge the water beside it is looked for: the mesh
 /// keeps its own room from the edge.
 const PAST: [f32; 3] = [1.5, 3.0, 4.5];
+/// The highest edge over the water a swimmer gets out onto: what the first
+/// surface hop clears, wherever in its stroke it is made.
+const HOP: f32 = 4.0;
 /// The most a swimmer steps down into water from a ledge.
 const HIGHEST: f32 = 100.0;
 /// What a unit swum costs against one walked, and how much more one with the
@@ -128,6 +131,10 @@ fn shore(
     let over = past.with_y(stand.y);
     let lifted = |at: Vec3| at + Vec3::Y * 0.5;
     let afloat = past.with_y(level);
+    let origin = world.swim_probe(height).y;
+    let rim = stand.y - (level + FLOAT + origin);
+    // The hop is made at the bank, where the program looks for dry ground.
+    let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
     (world.in_swimmable_water(afloat, height)
         && clear(world, height, lifted(stand), lifted(over))
         && clear(world, height, lifted(over), afloat))
@@ -136,7 +143,7 @@ fn shore(
         stand,
         over,
         afloat,
-        back: false,
+        back: hops,
     })
 }
 
@@ -169,6 +176,18 @@ impl CollisionWorld {
                 .clearance(place, height, 0.0)
                 .is_none_or(|room| room >= 0.0))
         .then_some(place)
+    }
+}
+
+impl CollisionWorld {
+    /// Whether nothing but water breaks the fall of a body `height` tall from
+    /// `at`.
+    pub(in crate::movement) fn falls_afloat(&self, at: Vec3, height: f32) -> bool {
+        afloat(self, height, at).is_some_and(|level| {
+            let fall = (at.y - level).max(0.0);
+            self.ray_distance(at + Vec3::Y * 0.5, -Vec3::Y, fall + 0.5)
+                .is_none()
+        })
     }
 }
 
