@@ -173,7 +173,8 @@ fn begin(guide: &mut Guide, world: &ClientWorld, chat: &mut ChatState, request: 
     }
 }
 
-fn goal(
+/// Where a character stands: under its model, on the floor there.
+pub(super) fn goal(
     world: &ClientWorld,
     spawn: &Spawn,
     client: InstalledClient,
@@ -370,7 +371,7 @@ fn start(
                 doors: Vec::new(),
                 pads: std::sync::Arc::default(),
                 lifts: std::sync::Arc::default(),
-                drops: false,
+                drops: 0.0,
                 scope: Scope::Whole,
             },
             &cancel,

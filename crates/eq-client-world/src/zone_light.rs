@@ -10,6 +10,8 @@
 //! halved copies of the ambient, floor and sun that the frame routine makes
 //! (0x10076f20) are for the multi-pass draw alone (0x10080da0).
 
+use bevy::math::Vec3;
+
 /// What a frame hands the effects (0x10074c30).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BaseInputs {
@@ -44,6 +46,25 @@ impl BaseInputs {
             }),
             sun,
         }
+    }
+
+    /// The most a vertex's light differs between these inputs and `other`, by
+    /// whichever effect: the ground counts the whole ambient twice, and
+    /// `RegionC1` scales the special ambient and the sun up.
+    #[must_use]
+    pub fn most_change(&self, other: &Self) -> f32 {
+        let sun = |inputs: &Self, channel: usize| {
+            inputs
+                .sun
+                .map_or(Vec3::ZERO, |sun| Vec3::from(sun.toward) * sun.rgb[channel])
+        };
+        (0..3)
+            .map(|channel| {
+                2.0 * (self.ambient[channel] - other.ambient[channel]).abs()
+                    + 1.111 * (self.special[channel] - other.special[channel]).abs()
+                    + 1.087 * sun(self, channel).distance(sun(other, channel))
+            })
+            .fold(0.0, f32::max)
     }
 }
 

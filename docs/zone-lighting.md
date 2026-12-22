@@ -95,7 +95,8 @@ far as the zone does; four go to the sides.
 
 **Labelled departure `floor-in-steps`.** The original eases L toward each new
 measure over a second or two. Here a change writes the colours of the whole zone
-again, so one of less than 0.1 waits and a larger one shows at once.
+again, so one of less than 0.05 waits. A larger one spreads over two seconds as the sun's
+does, or shows at once where it would be seen spreading, which takes ultravision's floor.
 
 ## Each vertex (the single-pass effects)
 
@@ -162,6 +163,12 @@ eqgame.exe, so the zone looks the same however the player arrived.
 both the ambient and the sun by the vertex's weight A, but not the point lights.
 So open snow is bright at noon, while halls whose vertices carry little weight
 stay dim.
+
+The engine works this sum out on the graphics card every frame. This client writes it
+into the vertex colours, so a change of the light means new colours for the whole zone.
+The sun turns with each minute of the game's day (three seconds), which changes a colour
+by a step or two of 255: such a change reaches the meshes over two seconds, a few each
+frame. A change that would show between two meshes reaches them all in one frame.
 
 ## The effects of an EQG
 

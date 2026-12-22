@@ -57,6 +57,7 @@ pub(super) fn init_presentation(app: &mut App) {
         .init_resource::<hud::hotbar::Files>()
         .init_resource::<hud::hotbar::scripts::Runs>()
         .init_resource::<crate::script::RunControl>()
+        .init_resource::<crate::script::RunStatus>()
         .init_resource::<abilities::Choices>()
         .init_resource::<abilities::choices::Files>()
         .init_resource::<abilities::picker::Picker>()
@@ -187,6 +188,7 @@ pub(super) fn features(app: &mut App) {
     crate::help::install(app);
     crate::tips::install(app);
     crate::player_notes::install(app);
+    crate::zone_ways::install(app);
     crate::file_window::install(app);
     crate::face_pick::install(app);
     crate::music_player::install(app);
@@ -488,6 +490,7 @@ pub(super) fn schedule(app: &mut App) {
                     )
                         .chain(),
                     (options::tell_session, options::corpse_auto_consent).chain(),
+                    outfit::tell_model,
                 ),
                 (outbox::show, inventory::say_refusals),
                 (hud::action_bar::cast_window, hud::action_bar::update),
@@ -632,6 +635,7 @@ fn each_store(world: &mut World, visit: &mut dyn FnMut(&mut profile_files::Store
     owner::<crate::viewport::State>(world, visit);
     owner::<windows::ShownFiles>(world, visit);
     owner::<windows::LayoutFiles>(world, visit);
+    owner::<crate::zone_ways::ZoneWays>(world, visit);
     if let Some(mut history) = world.get_resource_mut::<select_preview::History>() {
         history.bypass_change_detection().stores().for_each(visit);
     }
@@ -894,6 +898,11 @@ mod tests {
     #[test]
     fn profile_exit_saves_player_notes() {
         pending_profile::<crate::player_notes::Notes>();
+    }
+
+    #[test]
+    fn profile_exit_saves_zone_ways() {
+        pending_profile::<crate::zone_ways::ZoneWays>();
     }
 
     #[test]
