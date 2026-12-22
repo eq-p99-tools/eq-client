@@ -194,7 +194,15 @@ fn item_end(code: &[u8], from: usize) -> usize {
                 }
             }
             b';' if depth == 0 => return at + 1,
-            b',' if depth == 0 && code.get(at + 1) == Some(&b'\n') => return at + 1,
+            // Comments are blank here, so one after the comma ends the line too.
+            b',' if depth == 0
+                && code[at + 1..]
+                    .iter()
+                    .find(|next| !matches!(next, b' ' | b'\t'))
+                    .is_none_or(|next| *next == b'\n') =>
+            {
+                return at + 1;
+            }
             _ => {}
         }
     }
@@ -281,6 +289,13 @@ fn the_scanner_counts_generation_names_outside_test_only_items() {
         mentions("struct A {\n    #[cfg(test)]\n    b: B,\n    c: C,\n}\nGameDialect::EqMac"),
         1
     );
+    // A comment after a marked field or arm does not hide the next one.
+    for after in ["", " ", " // Why.", " /* Why. */", "\t// a, b"] {
+        let source = format!(
+            "match d {{\n    #[cfg(test)]\n    D::A => f(1, 2),{after}\n    GameDialect::EqMac => 1,\n}}"
+        );
+        assert_eq!(mentions(&source), 1, "{after:?}");
+    }
     assert_eq!(
         mentions("const A: &str = \"#[cfg(test)]\";\nGameDialect::EqMac {}"),
         1

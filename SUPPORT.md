@@ -17,11 +17,13 @@ Quarm/TAKP behavior. Frontends use runtime capabilities, not server-name flags.
 
 The networking library decides which features each server type offers. Its
 [feature table](https://github.com/eq-p99-tools/eq-network#what-each-server-type-offers)
-lists every one, and a test there keeps the table in step with the code. The page
-shows the library's latest version. This client uses the revision that
-[Cargo.toml](Cargo.toml) names and [Cargo.lock](Cargo.lock) resolves, so read the
-table at that revision to check a build. **Yes** in that table means provided, not
-checked live, and each operation still checks its own prerequisites.
+lists every one. Read it on that library's main branch. The revision this client pins
+([Cargo.toml](Cargo.toml), [Cargo.lock](Cargo.lock)) has an older copy of the table that
+misses many features and is wrong on some. The policies themselves (`servers.rs`) are the
+same at the pinned revision as when the table was completed and tested
+([eq-network 615](https://github.com/eq-p99-tools/eq-network/pull/615)), so the table on
+main describes this build until those policies change there. **Yes** in that table means
+provided, not checked live, and each operation still checks its own prerequisites.
 
 This table has only what the client adds:
 
@@ -58,8 +60,8 @@ Bazaar/trader browsing, bandolier/belt actions, task journal, titles, AA purchas
 and Sacrifice remain excluded on P99. Spellbook deletion is not offered there
 either, since P99 refused one. Moving entries remains available. Bind Wound can target
 yourself or a nearby player. The bandages still come from your inventory.
-Support for Hold, Feign, NoCast and Focus pet orders remains outside this
-client. These limits do not establish server refusals.
+`/pet` knows the Hold, Feign, NoCast and Focus orders, but P99 is offered none of
+them. EQEmu is offered all four, and Quarm and TAKP Hold and Feign. These limits do not establish server refusals.
 
 Quarm and TAKP share the EQMac path. Much of what they offer comes from reading each
 server's own source and is tested with synthetic fixtures; the feature table marks

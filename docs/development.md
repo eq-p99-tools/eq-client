@@ -60,7 +60,7 @@ only the application receives the stamp, with no new library dependency.
 | `eq-client-crash` | None of ours |
 | `eq-client-core` | `eq-client-axes`, `eq-network-game` |
 | `eq-client-assets` | `eq-client-axes`, `libeq` |
-| `eq-client-movement` | `eq-client-core`, `eq-client-assets`, and of Bevy only `bevy_ecs` for two derives, behind the `bevy` feature that `eq-client-world` and `eq-client-render` turn on |
+| `eq-client-movement` | `eq-client-core`, `eq-client-assets`, and of Bevy only `bevy_ecs` for three derives, behind the `bevy` feature that `eq-client-world` and `eq-client-render` turn on |
 | `eq-client-script` | `eq-client-core`, and of Bevy only `bevy_ecs`, `bevy_input` and `bevy_math` |
 | `eq-client-state` | The crates above except `eq-client-crash`, and Bevy. Generic over the scene type, which `eq-client-world` names |
 | `eq-client-world` | The crates above except `eq-client-crash` and `eq-client-script`, and Bevy |
