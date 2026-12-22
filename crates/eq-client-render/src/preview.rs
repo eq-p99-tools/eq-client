@@ -483,35 +483,54 @@ fn spellbook(news: Res<News>, mut shown: ResMut<super::windows::Shown>) {
     shown.open(super::windows::WindowId::Spellbook);
 }
 
+/// The preview's corpse and merchant, as spawns.
+const CORPSE: u16 = 101;
+const MERCHANT: u16 = 102;
+
 /// Opens the loot, merchant and trade windows the preview asks for, with
 /// synthetic items.
 fn trade(
     news: Res<News>,
     switches: Res<Switches>,
     mut online: ResMut<super::online::OnlineState>,
-    mut trade: ResMut<super::trade::TradeState>,
     real: crate::real_clock::RealClock,
 ) {
     let Some(preview) = switches.0.trade else {
         return;
     };
-    if preview.opens(TradePreview::Loot) {
-        online.open_loot(1);
-    }
-    if preview.opens(TradePreview::Merchant) {
-        // The merchant opens as the server's answer opens it.
+    let tell = |online: &mut super::online::OnlineState, event| {
         online.tell(
-            &eq_client_core::WorldUpdate::Game(WorldEvent::Merchant(MerchantUpdate::Opened {
-                merchant_id: 2,
-                accepted: true,
-                rate: 1.0,
-            })),
+            &eq_client_core::WorldUpdate::Game(event),
             real.now(),
             &eq_client_core::world::NoSpells,
         );
+    };
+    // A window names its corpse or merchant as the player saw it on opening,
+    // so each is there just that long and never drawn.
+    let named = |id, name: &str| {
+        WorldEvent::Spawns(vec![eq_client_core::SpawnState {
+            name: name.into(),
+            ..synthetic(id, 1, 0.0, WorldPosition::default())
+        }])
+    };
+    if preview.opens(TradePreview::Merchant) {
+        tell(&mut online, named(MERCHANT, "Preview merchant"));
+        // The merchant opens as the server's answer opens it.
+        tell(
+            &mut online,
+            WorldEvent::Merchant(MerchantUpdate::Opened {
+                merchant_id: MERCHANT,
+                accepted: true,
+                rate: 1.0,
+            }),
+        );
+        tell(&mut online, WorldEvent::Despawn(MERCHANT));
     }
-    // Names both windows; one the world has not opened closes at once.
-    trade.preview("a preview rat", "Preview merchant");
+    if preview.opens(TradePreview::Loot) {
+        tell(&mut online, named(CORPSE, "a preview rat"));
+        online.open_loot(CORPSE);
+        tell(&mut online, WorldEvent::Despawn(CORPSE));
+    }
     news.game(WorldEvent::Coins(Coins {
         platinum: 3,
         gold: 1,
@@ -559,7 +578,7 @@ fn loot(news: &News, items: &[InventoryItem]) {
             item: Box::new(item),
         }));
     }
-    news.game(WorldEvent::Loot(LootUpdate::Listed { corpse_id: 1 }));
+    news.game(WorldEvent::Loot(LootUpdate::Listed { corpse_id: CORPSE }));
 }
 
 /// Has a synthetic player at `trader` offer two items and some coins.

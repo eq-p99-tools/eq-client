@@ -356,8 +356,9 @@ pub(super) fn input(
             // Titanium (read R49-33 b): an empty name says 0x33d3; any other
             // looks over every known spawn, drawn or not, and a name that
             // matches none sends the target naming no one, with no line.
-            // Spawns this client can't target are skipped, Adam's call, a
-            // labelled departure from the program's look over all of them.
+            // Spawns this client can't target are skipped, Adam's call
+            // (labelled departure `target-name-skips`), where the program
+            // looks over all of them.
             TargetByName::Nearest if name.is_empty() => {
                 let said = messages.as_ref().map_or_else(
                     || super::chat::Said::own(EMPTY_TARGET_NAME),
@@ -1437,7 +1438,6 @@ fn own_hp_tint(world: &eq_client_core::world::ClientWorld) -> Option<Color> {
 /// Shows server-supplied target identity and HP; unknown HP is never shown as full.
 pub(super) fn update(
     online: Res<OnlineState>,
-    combat: Option<Res<super::combat::CombatState>>,
     mut texts: Query<(&mut Text, Option<&TargetName>, Option<&TargetDetails>)>,
     mut bars: Query<(&mut Node, Option<&mut BackgroundColor>), With<TargetHp>>,
 ) {
@@ -1480,7 +1480,7 @@ pub(super) fn update(
                         SpawnKind::Npc => "NPC",
                         _ => "Corpse",
                     };
-                    let attacking = combat.as_ref().is_some_and(|combat| combat.auto_attack);
+                    let attacking = online.world().attack().on();
                     let doing = if attacking { "Attacking" } else { "" };
                     let pending = if online.enabled && !chosen.sent {
                         "Target pending"
