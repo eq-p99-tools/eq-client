@@ -86,6 +86,10 @@ pub(crate) struct Asked {
 
 /// One step that was taken.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each says one independent thing of the step"
+)]
 pub(crate) struct Taken {
     pub name: Name,
     pub from: Vec3,
@@ -300,19 +304,19 @@ impl Stride {
     }
 
     /// Takes a step.
-    fn take(&mut self, step: Taken) {
+    fn take(&mut self, step: &Taken) {
         self.place = step.to;
         self.arrived |= step.entered || step.boat.is_some();
         let untold = self.untold.get_or_insert_with(|| Untold {
             names: Vec::new(),
-            last: step,
+            last: *step,
             heading: step.heading,
             asked: false,
             moved: false,
             support: None,
             jumped: false,
         });
-        untold.last = step;
+        untold.last = *step;
         if step.heading == HeadingUpdate::Snapshot {
             untold.heading = step.heading;
         }
@@ -358,13 +362,13 @@ impl Stride {
         if now.saturating_duration_since(told) < least {
             return None;
         }
-        let last = untold.last;
+        let step = untold.last;
         let asked = Asked {
             name: untold.names.last().copied().unwrap_or(Name {
                 mode: MovementMode::Forward,
-                ..last.name
+                ..step.name
             }),
-            from: last.from,
+            from: step.from,
             to: self.place,
             seconds: 0.0,
             run,
@@ -376,11 +380,11 @@ impl Stride {
             mode: self.name(&asked, now).unwrap_or_default(),
             position: self.place,
             heading: untold.heading,
-            support: last
+            support: step
                 .boat_sample
                 .map(Support::Spawn)
                 .or(untold.support.map(Support::Door)),
-            vertical_speed: last.vertical_speed,
+            vertical_speed: step.vertical_speed,
             history: None,
             asked: untold.asked,
         })
@@ -524,7 +528,7 @@ pub(crate) fn take(
     controls: &mut Controls,
     drawn: Drawn,
     (now, delta): (Instant, Option<Duration>),
-    step: Taken,
+    step: &Taken,
 ) {
     let Some(stride) = controls.stride.as_mut() else {
         return;
@@ -635,13 +639,16 @@ pub(crate) fn report(
         return;
     };
     let untold = stride.untold.take();
+    // One that says the player moved is owed another that says they stopped.
+    let moves = stride.bases.iter().any(|told| told.place != position)
+        || untold.as_ref().is_some_and(|untold| untold.moved);
     stride.bases = vec![Basis {
         at: now,
         place: position,
         ran: 0.0,
     }];
     let landing = stride.landing.take();
-    controls.sample.moving = untold.as_ref().is_some_and(|untold| untold.moved);
+    controls.sample.moving = moves;
     if let Some(boat) = untold.and_then(|untold| untold.last.boat) {
         controls.carrier.boat_pending = Some((now, Some(boat)));
     }

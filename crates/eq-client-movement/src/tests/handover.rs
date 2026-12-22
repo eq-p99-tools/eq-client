@@ -747,7 +747,12 @@ fn no_mix_of_keys_is_refused() {
             ground.extend(stretch(near, 90.0, f32::from(step + 1) * 1.5));
         }
         let collision = over_water(ground);
-        let mut play = Play::new(collision, 3.0, 5 + next(40), [0, 50, 200][next(3) as usize]);
+        let mut play = Play::new(
+            collision,
+            3.0,
+            5 + next(40),
+            [0, 50, 200][usize::try_from(next(3)).unwrap()],
+        );
         play.forgives = true;
         for change in 0..40 {
             let held: Vec<_> = keys
@@ -755,7 +760,8 @@ fn no_mix_of_keys_is_refused() {
                 .filter(|act| next(10) < if *act == Act::Forward { 7 } else { 2 })
                 .collect();
             play.frame = Duration::from_millis(5 + next(60));
-            play.hold(&held).frames(1 + next(12) as usize);
+            play.hold(&held)
+                .frames(1 + usize::try_from(next(12)).unwrap());
             assert!(
                 play.refused.is_empty(),
                 "case {case}, change {change}, {held:?}: {:?}",

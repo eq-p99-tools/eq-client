@@ -68,21 +68,16 @@ pub(crate) fn propose(
     let Placed {
         body,
         placement_blocked,
-        carry:
-            Carry {
-                origin,
-                feet,
-                boat,
-                ride,
-                ..
-            },
+        carry: Carry {
+            origin, feet, boat, ..
+        },
         ..
     } = *before.placed;
     let Aim {
         since_sent, span, ..
     } = *before.aimed;
     let Led { melee_step, .. } = *led;
-    let Launched { speed, moving, .. } = *launched;
+    let Launched { speed, .. } = *launched;
     let world = launched.world(before.placed);
     let InputReads { online, .. } = reads;
     let position = if placement_blocked {
@@ -90,21 +85,7 @@ pub(crate) fn propose(
     } else {
         stop_at_zone_line(online.regions, origin, landing + Vec3::Y * body.feet_offset)
     };
-    // A body at rest before the step and after it, asked to go nowhere and
-    // carried by no lift, keeps the point it has. Resting it again would only
-    // move it by the floor query's own rounding, a millimetre or two on a
-    // slope, and each such move owes a stop that makes the next. On a boat
-    // that point is where the boat has carried it, so the sample reports the
-    // boat's travel and nothing of the body's own.
-    let still = delta == Vec3::ZERO
-        && mode == MovementMode::Forward
-        && ride.carried.is_none()
-        && !moving.airborne
-        && controls
-            .vertical
-            .airborne
-            .as_ref()
-            .is_none_or(|body| body.velocity() == 0.0 && body.peak().is_none());
+    let still = keeps_still(controls, before, launched, mode, delta);
     // The program's keys neither move nor turn a seated player (eqgame.exe
     // 0x4a1e42, 0x4a1e50), so off a boat a seated sample is a turn.
     let turn = still && boat.is_none() && seated(reads) && controls.seat_turns();
@@ -165,6 +146,30 @@ pub(crate) fn propose(
         heading,
         turn,
     })
+}
+
+/// Whether the step leaves the body where it is. A body at rest before the
+/// step and after it, asked to go nowhere and carried by no lift, keeps the
+/// point it has. Resting it again would only move it by the floor query's own
+/// rounding, a millimetre or two on a slope, and each such move owes a stop
+/// that makes the next. On a boat that point is where the boat has carried it,
+/// so the sample reports the boat's travel and nothing of the body's own.
+fn keeps_still(
+    controls: &Controls,
+    before: &Before,
+    launched: &Launched,
+    mode: MovementMode,
+    delta: Vec3,
+) -> bool {
+    delta == Vec3::ZERO
+        && mode == MovementMode::Forward
+        && before.placed.carry.ride.carried.is_none()
+        && !launched.moving.airborne
+        && controls
+            .vertical
+            .airborne
+            .as_ref()
+            .is_none_or(|body| body.velocity() == 0.0 && body.peak().is_none())
 }
 
 /// Where a step would end.

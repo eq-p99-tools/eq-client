@@ -859,7 +859,7 @@ fn stride(reads: &InputReads, controls: &mut Controls, found: &Found, sent: &Sen
         controls,
         *drawn,
         (found.before.settled.now, reads.delta),
-        super::stride::Taken {
+        &super::stride::Taken {
             name: super::stride::Name::of(mode, found.launched.speed, found.swum.moved.diagonal),
             from: origin,
             to: position_sent,
