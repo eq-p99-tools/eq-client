@@ -23,6 +23,8 @@ use std::sync::{
 
 mod carried;
 use carried::Ways;
+#[cfg(test)]
+pub(crate) use carried::find as zone_pads;
 pub(super) use carried::{Carried, Moves};
 #[cfg(test)]
 mod lifts_tests;

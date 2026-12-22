@@ -192,7 +192,7 @@ pub(super) fn ready(
 }
 
 /// Every place on `floors` where a walker enters a pad, with where it lands.
-fn find(
+pub(crate) fn find(
     regions: &ZoneRegions,
     lines: &PadLines,
     floors: &[[[f32; 3]; 3]],
