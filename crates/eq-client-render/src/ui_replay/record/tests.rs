@@ -89,6 +89,69 @@ fn what_the_player_types_is_left_out() {
     );
 }
 
+/// A box keeps its keys out even when it takes the keyboard and gives it
+/// back within one frame.
+#[test]
+fn what_any_other_box_takes_is_left_out() {
+    use crate::keys::{Holder, Typing};
+    let pressed = [
+        key(KeyCode::KeyI, true),
+        key(KeyCode::KeyI, false),
+        key(KeyCode::Tab, true),
+        key(KeyCode::Tab, false),
+    ];
+    let recording = frames(&pressed);
+    for held in [false, true] {
+        let mut stage = Stage::new(&recording);
+        if held {
+            stage.app.add_systems(Update, |mut typing: ResMut<Typing>| {
+                typing.set(Holder::Notes, true);
+                typing.set(Holder::Notes, false);
+            });
+        }
+        let run = stage.play(&recording, News::default()).unwrap();
+        let kept = if held { &pressed[2..] } else { &pressed };
+        assert_eq!(recorded(&run), kept);
+    }
+}
+
+/// A name and a password are typed before a character is in the world.
+#[test]
+fn nothing_is_recorded_before_a_character_plays() {
+    use KeyCode::{Enter, KeyI, Tab};
+    let mut stage = Stage::before_play(&frames(&[]).setup);
+    stage.record();
+    for input in [
+        key(KeyI, true),
+        key(KeyI, false),
+        key(Tab, true),
+        key(Tab, false),
+        // Still down as the character enters.
+        key(Enter, true),
+        key(KeyI, true),
+    ] {
+        assert_eq!(stage.frame(input), []);
+    }
+    stage.enter();
+    let after = [key(Enter, false), key(KeyI, false), key(Tab, true)];
+    let entries: Vec<_> = after
+        .map(|input| stage.frame(input))
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(matches!(entries[0], Entry::Setup(_)), "{:?}", entries[0]);
+    let keys: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Frame(frame) => Some(&frame.input),
+            Entry::Setup(_) => None,
+        })
+        .flatten()
+        .filter(|input| matches!(input, Input::Key { .. }))
+        .collect();
+    assert_eq!(keys, [&key(Tab, true)]);
+}
+
 #[test]
 fn a_key_that_runs_nothing_is_left_out() {
     let run = play(&frames(&[
@@ -108,7 +171,7 @@ fn a_key_that_runs_nothing_is_left_out() {
 
 #[test]
 fn movement_in_a_frame_is_kept_as_where_it_ended() {
-    let mut tape = Tape::new(channel().0, None);
+    let mut tape = Tape::new(sync_channel(1).0, None);
     let press = Input::Button(MouseButton::Left, true);
     for input in [
         Input::Move(Vec2::ONE),
@@ -135,7 +198,7 @@ fn movement_in_a_frame_is_kept_as_where_it_ended() {
 
 #[test]
 fn a_recording_stops_at_its_limit_and_play_goes_on() {
-    let (entries, received) = channel();
+    let (entries, received) = sync_channel(4);
     let mut tape = Tape::new(entries, None);
     let mut written = Vec::new();
     let line = Setup::default().line();
@@ -149,13 +212,27 @@ fn a_recording_stops_at_its_limit_and_play_goes_on() {
     assert!(tape.entries.is_none());
 }
 
+#[test]
+fn a_recording_ends_when_the_disk_falls_behind() {
+    let (entries, received) = sync_channel(1);
+    let mut tape = Tape::new(entries, None);
+    let frame = |us| Frame { us, ..default() };
+    for us in 1..=3 {
+        tape.send(Entry::Frame(frame(us)));
+    }
+    assert_eq!(
+        received.iter().collect::<Vec<_>>(),
+        [Entry::Frame(frame(1))]
+    );
+}
+
 /// The file the client writes is whole once the client has gone, and reads
 /// back.
 #[test]
 fn a_run_leaves_a_whole_file() {
     let scratch = crate::profile_files::Scratch::new();
     let file = create(&scratch.0).unwrap();
-    let (entries, received) = channel();
+    let (entries, received) = sync_channel(4);
     let writer = std::thread::spawn(move || write(&received, file, LIMIT).unwrap());
     let mut tape = Tape::new(entries, Some(writer));
     let quiet = Frame { us: 7, ..default() };

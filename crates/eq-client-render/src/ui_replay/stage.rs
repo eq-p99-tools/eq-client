@@ -6,7 +6,7 @@
 //! goes in the channel the session writes to. A recording holds only what
 //! kind of news came, so the test supplies the updates ([`News`]).
 use super::{
-    format::{Control, Frame, Input, Outcome, Setup, kind, read::Recording},
+    format::{Control, Frame, Input, Outcome, Setup, kind, read::Recording, variant},
     record::{Controls, Entry, listen},
 };
 use crate::windows::{Shown, WindowId};
@@ -148,6 +148,19 @@ impl Run {
         Some(words)
     }
 
+    /// The frames without where the pointer was: windows are placed anew as
+    /// their layout changes, and what a run does must not change with it.
+    pub(super) fn anywhere(frames: &[Frame]) -> Vec<Frame> {
+        let mut frames = frames.to_vec();
+        for frame in &mut frames {
+            frame.input.retain(|input| !matches!(input, Input::Move(_)));
+            if let Some((_, at)) = &mut frame.on {
+                *at = Vec2::ZERO;
+            }
+        }
+        frames
+    }
+
     /// The controls clicked, in order.
     pub(super) fn clicked(&self) -> Vec<&Control> {
         self.frames
@@ -176,7 +189,25 @@ pub(super) struct Stage {
 impl Stage {
     /// Sets the client up as the recording says it was.
     pub(super) fn new(recording: &Recording) -> Self {
-        let setup = &recording.setup;
+        let mut stage = Self::before_play(&recording.setup);
+        stage.enter();
+        // Only now, so entering the zone looked for none of its files.
+        stage
+            .app
+            .world_mut()
+            .resource_mut::<crate::ViewerSettings>()
+            .0
+            .eq_directory = Some(folder().join("installed"));
+        stage.dress(&recording.setup);
+        while stage.commands.try_recv().is_ok() {}
+        // The recorder starts here, as the recording did when a character
+        // came to play.
+        stage.record();
+        stage
+    }
+
+    /// The client with no character in the world yet.
+    pub(super) fn before_play(setup: &Setup) -> Self {
         let (updates, news) = sync_channel(4096);
         let (outbox, commands) = sync_channel(4096);
         let mut app = client(
@@ -211,6 +242,16 @@ impl Stage {
         };
         // As the window system says when the window opens.
         stage.input(Input::Focus(true), None);
+        stage
+    }
+
+    /// Starts the recorder.
+    pub(super) fn record(&mut self) {
+        self.entries = listen(&mut self.app);
+    }
+
+    /// Brings the character into the world.
+    pub(super) fn enter(&mut self) {
         for update in [
             WorldUpdate::Game(WorldEvent::Entered {
                 capabilities: eq_client_core::Capability::ALL.to_vec(),
@@ -224,24 +265,11 @@ impl Stage {
             }),
             WorldUpdate::Connection(Link::Connected),
         ] {
-            stage.updates.send(update).expect("the window takes news");
+            self.updates.send(update).expect("the window takes news");
         }
         for _ in 0..SETTLE {
-            stage.update(Duration::from_millis(16));
+            self.update(Duration::from_millis(16));
         }
-        // Only now, so entering the zone looked for none of its files.
-        stage
-            .app
-            .world_mut()
-            .resource_mut::<crate::ViewerSettings>()
-            .0
-            .eq_directory = Some(folder().join("installed"));
-        stage.dress(setup);
-        while stage.commands.try_recv().is_ok() {}
-        // The recorder starts here, as the recording did when a character
-        // came to play.
-        stage.entries = listen(&mut stage.app);
-        stage
     }
 
     /// Scales the interface and opens and closes windows as the recording
@@ -282,7 +310,7 @@ impl Stage {
             self.unlike.push(format!("interface scale {scale}"));
         }
         let settings = self.app.world().resource::<crate::ViewerSettings>();
-        let client = kind(&settings.0.installed_client);
+        let client = variant(&settings.0.installed_client);
         if client != setup.client {
             self.unlike.push(format!("installed client {client}"));
         }
@@ -298,6 +326,13 @@ impl Stage {
             .resource_mut::<crate::outbox::Outbox>()
             .set_test_time(self.now);
         self.app.update();
+    }
+
+    /// Runs one frame that reads this input, and gives what was recorded.
+    pub(super) fn frame(&mut self, input: Input) -> Vec<Entry> {
+        self.input(input, None);
+        self.update(Duration::from_millis(16));
+        self.entries.try_iter().collect()
     }
 
     /// The last frame recorded since this was asked before.

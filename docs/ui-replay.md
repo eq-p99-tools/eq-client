@@ -9,7 +9,8 @@ the same result every time.
 
 Set `EQ_UI_RECORD` to an existing folder before starting the client. Each run
 writes one `ui-<process>-<time>.jsonl` there, while a character is in the
-world. Without the variable nothing is recorded. A recording stops at 64 MiB.
+world. Without the variable nothing is recorded. A recording stops at 64 MiB,
+or when the disk falls thousands of frames behind.
 
 The first line is the setup: the build, the installed client's generation, the
 window's size and scale, the interface's scale and the windows showing. Each
@@ -20,7 +21,7 @@ line after it is a frame:
 | `us` | Microseconds since the frame before it began |
 | `input` | The mouse, wheel, key and focus input the frame read, in order |
 | `script` | `true` when a script made some of that input |
-| `news` | The kind of each update taken from the session, such as `Game(PopupOpened(PopupOffer` |
+| `news` | The kind of each update taken from the session, such as `Game/PopupOpened` |
 | `on`, `at` | The control under the pointer when a button moved, and where on it |
 | `did` | Windows opened and closed, controls clicked, and changes of admission, target, question and server dialog |
 

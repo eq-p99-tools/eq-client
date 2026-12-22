@@ -1,7 +1,7 @@
 //! The recorder: reads each frame's input, news and results without
 //! changing them, and writes them from a thread of its own.
 use super::format::{
-    BUTTONS, Control, Frame, Input, Outcome, Setup, Writer, identifier, kind, known,
+    BUTTONS, Control, Frame, Input, Outcome, Setup, Writer, identifier, kind, known, variant,
 };
 use crate::{
     clicks::LeftButton,
@@ -25,13 +25,18 @@ use std::{
     collections::{BTreeSet, HashSet},
     fs::File,
     path::Path,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     thread::JoinHandle,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// A recording stops growing here: hours of play, or a runaway.
 const LIMIT: usize = 64 << 20;
+
+/// How many frames may wait for the disk: over ten seconds of the fastest
+/// play. A recording with frames missing would replay as something else, so
+/// it ends instead.
+const WAITING: usize = 4096;
 
 /// What the recorder hands on.
 #[derive(Debug, PartialEq)]
@@ -114,8 +119,8 @@ impl Subjects {
             Some(Outcome::Target(target.map(|id| self.targets.of(id)))),
             Some(Outcome::Asks(asking.map(|asking| {
                 let named = match &asking {
-                    Asking::Offer(offer) => kind(&offer.kind),
-                    Asking::Own(question) => kind(question),
+                    Asking::Offer(offer) => variant(&offer.kind),
+                    Asking::Own(question) => variant(question),
                 };
                 (named, self.questions.of(asking))
             }))),
@@ -135,7 +140,7 @@ impl Subjects {
 /// The frame being recorded.
 #[derive(Resource)]
 pub(crate) struct Tape {
-    entries: Option<Sender<Entry>>,
+    entries: Option<SyncSender<Entry>>,
     writer: Option<JoinHandle<()>>,
     frame: Frame,
     began: Option<Instant>,
@@ -153,7 +158,7 @@ pub(crate) struct Tape {
 }
 
 impl Tape {
-    fn new(entries: Sender<Entry>, writer: Option<JoinHandle<()>>) -> Self {
+    fn new(entries: SyncSender<Entry>, writer: Option<JoinHandle<()>>) -> Self {
         Self {
             entries: Some(entries),
             writer,
@@ -220,14 +225,18 @@ impl Tape {
     }
 
     fn send(&mut self, entry: Entry) {
-        if self
-            .entries
-            .as_ref()
-            .is_some_and(|entries| entries.send(entry).is_err())
-        {
+        let Some(entries) = &self.entries else {
+            return;
+        };
+        match entries.try_send(entry) {
+            Ok(()) => return,
+            Err(TrySendError::Full(_)) => {
+                warn!("The interface recording stopped: the disk fell behind");
+            }
             // The writer reached its limit or lost its file, and said so.
-            self.entries = None;
+            Err(TrySendError::Disconnected(_)) => {}
         }
+        self.entries = None;
     }
 }
 
@@ -281,7 +290,7 @@ pub(crate) fn install(app: &mut App) {
             return;
         }
     };
-    let (entries, received) = channel();
+    let (entries, received) = sync_channel(WAITING);
     let writer = std::thread::spawn(move || {
         if let Err(error) = write(&received, file, LIMIT) {
             warn!("The interface recording stopped: {error}");
@@ -345,7 +354,7 @@ fn attach(app: &mut App, tape: Tape) {
 /// Records into memory, for a replay.
 #[cfg(test)]
 pub(super) fn listen(app: &mut App) -> Receiver<Entry> {
-    let (entries, received) = channel();
+    let (entries, received) = sync_channel(WAITING);
     attach(app, Tape::new(entries, None));
     received
 }
@@ -560,7 +569,7 @@ fn controls(
 /// What the client holds as a frame ends.
 type Stands<'w> = (
     Res<'w, OnlineState>,
-    Res<'w, Typing>,
+    ResMut<'w, Typing>,
     Res<'w, KeyMap>,
     Res<'w, Shown>,
     Res<'w, Asked>,
@@ -570,7 +579,7 @@ type Stands<'w> = (
 /// closed, and hands the frame on if a character was playing.
 fn finish(
     mut tape: ResMut<Tape>,
-    (online, typing, map, shown, asked): Stands<'_>,
+    (online, mut typing, map, shown, asked): Stands<'_>,
     real: RealClock,
     mut keyboard: MessageReader<KeyboardInput>,
     authored: Option<Res<AuthoredInput>>,
@@ -588,7 +597,8 @@ fn finish(
         }
     }
     // A box can take the keyboard and give it back within one frame.
-    tape.typing |= !typing.gameplay_available()
+    tape.typing |= typing.bypass_change_detection().take_held()
+        || !typing.gameplay_available()
         || typing.spell_search_claimed
         || !typing.chat_events.is_empty();
     tape.redact(&map);
@@ -607,7 +617,7 @@ fn finish(
         let window = windows.single().ok();
         tape.send(Entry::Setup(Setup {
             build: settings.0.build_identity.map(str::to_owned),
-            client: kind(&settings.0.installed_client),
+            client: variant(&settings.0.installed_client),
             size: window.map(Window::physical_size).unwrap_or_default(),
             scale: window.map_or(1.0, Window::scale_factor),
             ui_scale: scale.map_or(1.0, |scale| scale.0),

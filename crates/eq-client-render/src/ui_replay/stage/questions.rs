@@ -7,11 +7,11 @@ use eq_client_core::{
     popups::{Popup, PopupOffer},
 };
 
-const POPUP: &str = "Game(PopupOpened(PopupOffer";
-const TRANSLOCATE: &str = "Game(TranslocateOffer(ConsentOffer";
-const SNAPSHOT: &str = "Game(Inventory(Snapshot";
-const QUEUED: &str = "Game(Inventory(Cursor";
-const REMOVED: &str = "Game(Inventory(Remove(InventorySlot";
+const POPUP: &str = "Game/PopupOpened";
+const TRANSLOCATE: &str = "Game/TranslocateOffer";
+const SNAPSHOT: &str = "Game/Inventory/Snapshot";
+const QUEUED: &str = "Game/Inventory/Cursor";
+const REMOVED: &str = "Game/Inventory/Remove";
 
 /// Server dialogs, numbered from 1, each open this long.
 fn popups(lifetime: Option<Duration>) -> News {
@@ -82,10 +82,10 @@ fn cursor() -> News {
         .with(REMOVED, move |_| {
             inventory(InventoryUpdate::Remove(InventorySlot::CURSOR))
         })
-        .with("Game(Coins(Coins", |_| {
+        .with("Game/Coins", |_| {
             WorldUpdate::Game(WorldEvent::Coins(Coins::default()))
         })
-        .with("Game(CoinsElsewhere", |_| {
+        .with("Game/CoinsElsewhere", |_| {
             WorldUpdate::Game(WorldEvent::CoinsElsewhere {
                 cursor: Coins::default(),
                 bank: Coins::default(),
@@ -151,8 +151,8 @@ fn play(recording: &Recording, news: News) -> Run {
 const DOWN: usize = 10;
 const UP: usize = 14;
 
-/// The recordings are what the recorder writes, so a replay repeats every
-/// field of every frame, each time.
+/// The recordings are what the recorder writes: a replay repeats them but for
+/// where the pointer was, and one build repeats itself in every field.
 #[test]
 fn a_replay_repeats_its_recording_frame_for_frame() {
     for (name, news) in [
@@ -169,7 +169,11 @@ fn a_replay_repeats_its_recording_frame_for_frame() {
             None,
             "{name} now reads:\n{lines}"
         );
-        assert_eq!(first.frames, recording.frames, "{name} now reads:\n{lines}");
+        assert_eq!(
+            Run::anywhere(&first.frames),
+            Run::anywhere(&recording.frames),
+            "{name} now reads:\n{lines}"
+        );
         assert_eq!(first.frames, again.frames, "{name}");
         assert!(first.unlike.is_empty(), "{name}");
     }
@@ -400,7 +404,7 @@ fn a_replay_says_what_it_lacks() {
         .expect_err("nothing supplies the dialogs");
     assert_eq!(
         error,
-        "the replay is given no news of these kinds: {\"Game(PopupOpened(PopupOffer\": 2}"
+        "the replay is given no news of these kinds: {\"Game/PopupOpened\": 2}"
     );
     // Left out on purpose, there is no dialog to press.
     recording.setup.windows.push("not-a-window".into());

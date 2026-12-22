@@ -56,7 +56,7 @@ fn everything() -> Vec<Frame> {
             .chain(buttons)
             .collect(),
             script: true,
-            news: vec!["Game(PopupOpened".into(), "Connection(Connected".into()],
+            news: vec!["Game/PopupOpened".into(), "Connection/Connected".into()],
             on: Some((control("IW_DoneButton"), Vec2::new(0.25, 0.75))),
             did: vec![
                 Outcome::Opened("bag-22".into()),
@@ -139,7 +139,7 @@ fn an_update_leaves_only_the_names_of_its_variants() {
             timeout_id: 0,
         },
     }));
-    assert_eq!(kind(&popup), "Game(PopupOpened(PopupOffer");
+    assert_eq!(kind(&popup), "Game/PopupOpened");
     let entered = WorldUpdate::Game(WorldEvent::Entered {
         capabilities: Vec::new(),
         choices: Vec::new(),
@@ -150,11 +150,15 @@ fn an_update_leaves_only_the_names_of_its_variants() {
         spell_landing_flag: None,
         zone_id: 0,
     });
-    assert_eq!(kind(&entered), "Game(Entered");
-    // Words come quoted, whatever holds them.
-    assert_eq!(kind(&Some("Secret")), "Some");
-    assert_eq!(kind(&["Secret"]), "");
-    assert_eq!(kind(&(1, "Secret")), "");
+    assert_eq!(kind(&entered), "Game/Entered");
+    let refused = WorldUpdate::Connection(eq_client_core::world::Link::Connected);
+    assert_eq!(kind(&refused), "Connection/Connected");
+    let coins = eq_client_core::Coins::default();
+    let looting = WorldUpdate::Game(WorldEvent::Loot(eq_client_core::loot::LootUpdate::Opened {
+        response: eq_client_core::loot::LootResponse::Normal,
+        coins,
+    }));
+    assert_eq!(kind(&looting), "Game/Loot/Opened");
 }
 
 #[test]

@@ -1,6 +1,13 @@
 //! A recording as text: a line of setup, then a line for each frame in
 //! which something happened and one for each quiet stretch between them.
+use crate::confirm::Question;
 use bevy::prelude::*;
+use eq_client_assets::ui::InstalledClient;
+use eq_client_core::{
+    WorldEvent, WorldUpdate, confirmations::ConsentKind, exchange::ExchangeUpdate,
+    group::GroupUpdate, inventory::InventoryUpdate, loot::LootUpdate, merchant::MerchantUpdate,
+    training::TrainingUpdate, world::Link,
+};
 use serde_json::{Value, json};
 use std::fmt::{self, Write as _};
 
@@ -10,7 +17,7 @@ const SCHEMA: u64 = 1;
 /// How many quiet frames one line holds.
 const QUIET: usize = 600;
 
-/// The longest name kept of an update or a control.
+/// The longest name kept of a control.
 const NAME: usize = 80;
 
 /// Input as the client reads it, in the order it arrived within its frame.
@@ -22,7 +29,7 @@ pub(super) enum Input {
     Leave,
     /// The mouse itself moved by this much.
     Motion(Vec2),
-    /// A mouse button went down or up, before the buttons' roles are swapped.
+    /// A mouse button went down or up, by the role the player gave it.
     Button(MouseButton, bool),
     /// The wheel turned, in lines or in pixels.
     Wheel { lines: bool, by: Vec2 },
@@ -228,15 +235,30 @@ pub(super) const BUTTONS: [(MouseButton, &str); 5] = [
     (MouseButton::Forward, "forward"),
 ];
 
-/// The names of an update's variants and nothing in them: its debug text up
-/// to the first character that is neither a letter nor an opening bracket.
-/// Words are quoted there and fields follow a space, so neither is reached.
-pub(super) fn kind(update: &impl fmt::Debug) -> String {
-    struct Names(String);
-    impl fmt::Write for Names {
+/// An enum whose `Debug` is derived, so its first word is the name of the
+/// variant, as the source spells it. Only these are named in a recording:
+/// text a type prints of itself never reaches one.
+pub(super) trait Variants: fmt::Debug {}
+impl Variants for WorldUpdate {}
+impl Variants for Link {}
+impl Variants for WorldEvent {}
+impl Variants for InventoryUpdate {}
+impl Variants for LootUpdate {}
+impl Variants for MerchantUpdate {}
+impl Variants for ExchangeUpdate {}
+impl Variants for GroupUpdate {}
+impl Variants for TrainingUpdate {}
+impl Variants for ConsentKind {}
+impl Variants for Question {}
+impl Variants for InstalledClient {}
+
+/// The name of the value's variant, and nothing in it.
+pub(super) fn variant(value: &impl Variants) -> String {
+    struct Name(String);
+    impl fmt::Write for Name {
         fn write_str(&mut self, text: &str) -> fmt::Result {
             for letter in text.chars() {
-                if !(letter.is_ascii_alphabetic() || letter == '(') || self.0.len() == NAME {
+                if !letter.is_ascii_alphanumeric() {
                     return Err(fmt::Error);
                 }
                 self.0.push(letter);
@@ -244,11 +266,32 @@ pub(super) fn kind(update: &impl fmt::Debug) -> String {
             Ok(())
         }
     }
-    let mut names = Names(String::new());
-    // The refusal above ends the walk, so a long update costs no more.
-    let _ = write!(names, "{update:?}");
-    names.0.truncate(names.0.trim_end_matches('(').len());
-    names.0
+    let mut name = Name(String::new());
+    // The refusal above ends the walk, so a long value costs no more.
+    let _ = write!(name, "{value:?}");
+    name.0
+}
+
+/// What kind of update this is: the names of its variants, from the outside
+/// in, down to what the windows the player trades in are told.
+pub(super) fn kind(update: &WorldUpdate) -> String {
+    let within = match update {
+        WorldUpdate::Connection(link) => variant(link),
+        WorldUpdate::Game(event) => {
+            let within = match event {
+                WorldEvent::Inventory(update) => variant(update),
+                WorldEvent::Loot(update) => variant(update),
+                WorldEvent::Merchant(update) => variant(update),
+                WorldEvent::Exchange(update) => variant(update),
+                WorldEvent::Group(update) => variant(update),
+                WorldEvent::Training(update) => variant(update),
+                _ => return format!("Game/{}", variant(event)),
+            };
+            format!("{}/{within}", variant(event))
+        }
+        _ => return variant(update),
+    };
+    format!("{}/{within}", variant(update))
 }
 
 /// A control's own name with anything but a plain identifier left out: a
