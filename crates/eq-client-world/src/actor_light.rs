@@ -1,12 +1,13 @@
-//! Characters lit as the engine lights its models: by the zone's ambient, its
-//! sun and the three lights strongest where each stands, the zone's lamps and
-//! those people carry alike (`docs/zone-lighting.md`).
+//! Characters lit as the engine lights them: by the zone's ambient and sun,
+//! as far as the ground around each lets them through, and by the three lights
+//! strongest where it stands, the zone's lamps and those people carry alike
+//! (`docs/zone-lighting.md`).
 //!
 //! Many characters share a mesh and a material, so neither can hold one
 //! character's light. Each drawn part carries it as its [`MeshTag`] instead:
-//! which rows of one small picture, [`LIGHTS`], hold its lights. A character's
+//! which row of one small picture, [`LIGHTS`], holds its light. A character's
 //! material has that picture as its emissive texture, which an unlit material
-//! never shows, and Bevy's shader is edited to add the lights up. A part without a
+//! never shows, and Bevy's shader is edited to add the light up. A part without a
 //! tag is drawn as its texture is.
 use crate::{
     character::AnimatedCharacter,
@@ -23,22 +24,22 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
-/// The picture that holds the lights: 32-bit floats, a byte to each channel.
-/// Its first two rows are what every character takes, the ambient, then the sun
-/// and the way toward it; each later row is a light.
+/// The picture that holds the light of each character: 32-bit floats, a byte to
+/// each channel. A row is nine vectors: the ambient, the sun, the way toward it,
+/// then where each of three lights is and its colour.
 pub const LIGHTS: Handle<Image> = uuid_handle!("0f3a4b52-6c1d-4e0e-9a57-3f1c62b7d845");
 
-/// Floats in a row: two vectors.
-const ROW: usize = 8;
-/// As many as ten bits of a tag can name.
-const ROWS: usize = 1 << SLOT;
-/// The rows before the first light. A slot that names one of them is empty.
-const HEAD: usize = 2;
-/// Bits of a tag for each light.
-const SLOT: u32 = 10;
-/// Set on a part the zone lights.
-const LIT: u32 = 1 << 31;
+/// A row of the picture.
+type Row = [[f32; 4]; 9];
+/// Floats in a row.
+const ROW: usize = 36;
+/// Rows in the picture, two for each character: its body, then what it holds.
+const ROWS: usize = 1024;
 
 pub(crate) const EDITS: [Edit; 2] = [
     Edit {
@@ -72,24 +73,29 @@ fn actor_floats(in: VertexOutput, row: u32, vector: u32) -> vec4<f32> {
 }
 
 // A character's light: the ambient, the sun and up to three lights, which
-// together multiply the texture in the display's own values.
+// together multiply the texture in the display's own values. The tag is one
+// more than the row that holds them.
 fn actor_lit(in: VertexOutput, material: pbr_types::StandardMaterial) -> vec4<f32> {
     let tag = package::render::mesh_bindings::mesh[in.instance_index].tag;
     if tag == 0u || (material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_EMISSIVE_TEXTURE_BIT) == 0u {
         return material.base_color;
     }
+    let row = tag - 1u;
     let normal = normalize(in.world_normal);
-    var light = actor_floats(in, 0u, 0u).rgb;
-    light += actor_floats(in, 1u, 0u).rgb * max(dot(normal, actor_floats(in, 1u, 1u).xyz), 0.0);
+    let ambient = actor_floats(in, row, 0u);
+    var light = ambient.rgb;
+    light += actor_floats(in, row, 1u).rgb * max(dot(normal, actor_floats(in, row, 2u).xyz), 0.0);
     for (var slot = 0u; slot < 3u; slot += 1u) {
-        let row = (tag >> (slot * 10u)) & 1023u;
-        if row >= 2u {
-            let lamp = actor_floats(in, row, 0u);
+        let lamp = actor_floats(in, row, 3u + slot * 2u);
+        if lamp.w > 0.0 {
             let way = lamp.xyz - in.world_position.xyz;
             let squared = max(dot(way, way), 0.0001);
-            light += actor_floats(in, row, 1u).rgb * min(lamp.w / squared, 2.0)
+            light += actor_floats(in, row, 4u + slot * 2u).rgb * min(lamp.w / squared, 2.0)
                 * max(dot(normal, way) / sqrt(squared), 0.0);
         }
+    }
+    if ambient.w > 0.0 {
+        light.b = max(8.0 * (light.b - light.r), light.b);
     }
     let linear = material.base_color.rgb;
     let seen = select(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92,
@@ -131,7 +137,7 @@ pub fn take_light<'a>(
 pub fn register(app: &mut App) {
     app.world_mut()
         .resource_mut::<Assets<Image>>()
-        .insert(LIGHTS.id(), picture(vec![0.0; ROW * ROWS]))
+        .insert(LIGHTS.id(), picture(&[]))
         .expect("a fixed id is always free");
     app.add_systems(
         Update,
@@ -141,8 +147,15 @@ pub fn register(app: &mut App) {
     );
 }
 
-fn picture(floats: Vec<f32>) -> Image {
+fn picture(rows: &[Row]) -> Image {
     let size = |size: usize| u32::try_from(size).expect("a small picture");
+    let mut bytes: Vec<u8> = rows
+        .as_flattened()
+        .as_flattened()
+        .iter()
+        .flat_map(|float| float.to_le_bytes())
+        .collect();
+    bytes.resize(ROW * ROWS * 4, 0);
     let mut image = Image::new(
         Extent3d {
             width: size(ROW),
@@ -150,7 +163,7 @@ fn picture(floats: Vec<f32>) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        floats.into_iter().flat_map(f32::to_le_bytes).collect(),
+        bytes,
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::default(),
     );
@@ -158,40 +171,111 @@ fn picture(floats: Vec<f32>) -> Image {
     image
 }
 
-/// The rows of the picture for a zone's light and the lights in it.
-fn rows(inputs: BaseInputs, lights: &[PassLight]) -> Vec<f32> {
-    let vector = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
-    let ambient = std::array::from_fn(|channel| inputs.ambient[channel] + inputs.special[channel]);
+/// What a character's light is worked out from besides the zone's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taker {
+    /// Its body, where the ground is this bright ([`SceneLights::brightness_at`]).
+    /// The brightness scales the zone's ambient and sun, neither the floor
+    /// nor the lights (`EQGraphicsDX9.dll` 0x100756e0, the `SkinMeshOld` effect).
+    Body(f32),
+    /// What it holds: drawn as a placed model, which the brightness by the
+    /// character doesn't dim (inferred; a picture of the original shows it).
+    Held,
+}
+
+/// The row of the picture for a character standing at `at`, with the three
+/// lights strongest there by radius over squared distance, however far they
+/// are (0x1000bb70).
+fn row(taker: Taker, inputs: BaseInputs, at: Vec3, lights: &[PassLight]) -> Row {
+    let mut row = Row::default();
     let (sun, toward) = inputs
         .sun
         .map_or(([0.0; 3], [0.0; 3]), |sun| (sun.rgb, sun.toward));
-    let mut rows = Vec::with_capacity(ROW * ROWS);
-    rows.extend([
-        vector(ambient, 0.0),
-        [0.0; 4],
-        vector(sun, 0.0),
-        vector(toward, 0.0),
-    ]);
-    rows.extend(lights.iter().flat_map(|light| {
-        [
-            vector(light.position, light.strength()),
-            vector(light.rgb, 0.0),
-        ]
-    }));
-    let mut rows = rows.concat();
-    rows.resize(ROW * ROWS, 0.0);
-    rows
+    let ambient = |share: f32| -> [f32; 3] {
+        std::array::from_fn(|channel| {
+            (inputs.ambient[channel] * share + inputs.special[channel]).min(1.0)
+        })
+    };
+    let (ambient, sun, lift) = match taker {
+        Taker::Body(bright) => {
+            let ambient = ambient(bright);
+            (
+                ambient.map(|channel| ((channel - 0.1) * 1.111).max(0.0)),
+                sun.map(|channel| (channel * bright - 0.005).max(0.0)),
+                // What makes characters stand out in blue to ultravision.
+                ambient[2] > 0.3 && ambient[2] > ambient[0],
+            )
+        }
+        Taker::Held => (ambient(1.0), sun, false),
+    };
+    let vector = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
+    row[0] = vector(ambient, f32::from(u8::from(lift)));
+    row[1] = vector(sun, 0.0);
+    row[2] = vector(toward, 0.0);
+    for (slot, light) in lighting::ranked(at.to_array(), lights).enumerate() {
+        let light = &lights[light];
+        row[3 + slot * 2] = vector(light.position, light.strength());
+        row[4 + slot * 2] = vector(light.rgb, 0.0);
+    }
+    row
 }
 
-/// The tag of a character standing at `at`: the three lights strongest there,
-/// by radius over squared distance, however far they are (0x1000bb70).
-fn tag(at: Vec3, lights: &[PassLight]) -> u32 {
-    lighting::ranked(at.to_array(), lights)
-        .enumerate()
-        .fold(LIT, |tag, (slot, light)| {
-            let row = u32::try_from(light + HEAD).expect("at most ten bits");
-            tag | row << (u32::try_from(slot).expect("three slots") * SLOT)
-        })
+/// How bright the ground around a character is: measured at most once a second,
+/// and eased toward over a quarter of one (0x100371f0).
+#[derive(Clone, Copy, Debug)]
+struct Brightness {
+    shown: f32,
+    measured: f32,
+    at: Vec3,
+    when: Instant,
+    eased: Instant,
+}
+
+impl Brightness {
+    fn new(scene: &SceneLights, at: Vec3, now: Instant) -> Self {
+        let measured = scene.brightness_at(at);
+        Self {
+            shown: measured,
+            measured,
+            at,
+            when: now,
+            eased: now,
+        }
+    }
+
+    fn follow(&mut self, scene: &SceneLights, at: Vec3, now: Instant) -> f32 {
+        // The zone stands still, so only a character that moved can stand
+        // on other ground.
+        if at != self.at && now.duration_since(self.when) >= Duration::from_secs(1) {
+            (self.measured, self.at, self.when) = (scene.brightness_at(at), at, now);
+        }
+        let step = now.duration_since(self.eased).as_secs_f32() * 4.0;
+        self.eased = now;
+        self.shown += (self.measured - self.shown).clamp(-step, step);
+        self.shown
+    }
+}
+
+/// The characters lit so far: which pair of rows each has, and what it keeps
+/// from frame to frame.
+#[derive(Default)]
+pub struct Lit {
+    characters: HashMap<Entity, (usize, Brightness)>,
+    rows: Vec<Row>,
+}
+
+impl Lit {
+    /// The pair of rows a character has or now takes; None when the picture is
+    /// full, which leaves it its whole texture.
+    fn pair(&mut self, root: Entity, new: impl FnOnce() -> Brightness) -> Option<usize> {
+        if let Some((pair, _)) = self.characters.get(&root) {
+            return Some(*pair);
+        }
+        let taken: HashSet<_> = self.characters.values().map(|(pair, _)| *pair).collect();
+        let pair = (0..ROWS / 2).find(|pair| !taken.contains(pair))?;
+        self.characters.insert(root, (pair, new()));
+        Some(pair)
+    }
 }
 
 /// Whose light is worked out: the characters in the zone, not the figures the
@@ -204,39 +288,51 @@ type Characters<'w, 's> = (
 /// Lights the characters of a zone the zone light colours by vertex, and draws
 /// those of any other by their textures alone.
 pub fn update(
-    mut commands: Commands,
+    (mut commands, real): (Commands, eq_client_state::real_clock::RealClock),
     scene: Option<Res<SceneLights>>,
     nearby: Res<NearbyEntities>,
     (own, characters): Characters,
     children: Query<&Children>,
     mut drawn: Query<Option<&mut MeshTag>, With<Mesh3d>>,
-    (mut images, mut written): (ResMut<Assets<Image>>, Local<Vec<f32>>),
+    (mut images, mut lit): (ResMut<Assets<Image>>, Local<Lit>),
 ) {
-    let light = scene.as_ref().and_then(|scene| scene.actors());
-    if let Some((inputs, lights)) = &light {
-        let rows = rows(*inputs, lights);
-        if *written != rows {
-            if let Some(mut image) = images.get_mut(LIGHTS.id()) {
-                *image = picture(rows.clone());
-            }
-            *written = rows;
-        }
+    let scene = scene.as_deref();
+    let light = scene.and_then(|scene| Some((scene, scene.actors()?)));
+    let roots = || own.iter().chain(nearby.rendered.values().copied());
+    if light.is_some() {
+        let present: HashSet<_> = roots().collect();
+        lit.characters.retain(|root, _| present.contains(root));
+    } else {
+        lit.characters.clear();
     }
-    for root in own.iter().chain(nearby.rendered.values().copied()) {
+    let now = real.now();
+    let mut rows = lit.rows.clone();
+    for root in roots() {
         let Ok((character, transform)) = characters.get(root) else {
             continue;
         };
-        let tag = light
-            .as_ref()
-            .map_or(0, |(_, lights)| tag(transform.translation, lights));
+        let at = transform.translation;
+        let tags = light.as_ref().and_then(|(scene, (inputs, lights))| {
+            let pair = lit.pair(root, || Brightness::new(scene, at, now))?;
+            let (_, brightness) = lit.characters.get_mut(&root)?;
+            let body = Taker::Body(brightness.follow(scene, at, now));
+            if rows.len() < pair * 2 + 2 {
+                rows.resize(pair * 2 + 2, Row::default());
+            }
+            rows[pair * 2] = row(body, *inputs, at, lights);
+            rows[pair * 2 + 1] = row(Taker::Held, *inputs, at, lights);
+            u32::try_from(pair * 2 + 1).ok()
+        });
+        let (body, item) = tags.map_or((0, 0), |tag| (tag, tag + 1));
         let held = character
             .held
             .iter()
             .flatten()
             .filter_map(|held| children.get(held.entity).ok())
             .flatten()
-            .copied();
-        for part in character.parts.iter().map(|part| part.entity).chain(held) {
+            .map(|part| (*part, item));
+        let parts = character.parts.iter().map(|part| (part.entity, body));
+        for (part, tag) in parts.chain(held) {
             match drawn.get_mut(part) {
                 Ok(Some(mut kept)) if kept.value != tag => kept.value = tag,
                 Ok(None) if tag != 0 => {
@@ -246,10 +342,13 @@ pub fn update(
             }
         }
     }
+    if lit.rows != rows {
+        if let Some(mut image) = images.get_mut(LIGHTS.id()) {
+            *image = picture(&rows);
+        }
+        lit.rows = rows;
+    }
 }
-
-/// The most lights a tag can name.
-pub(crate) const MOST: usize = ROWS - HEAD;
 
 #[cfg(test)]
 mod tests;

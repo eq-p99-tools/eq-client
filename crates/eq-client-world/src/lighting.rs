@@ -183,7 +183,7 @@ impl SceneLights {
     pub(crate) fn actors(&self) -> Option<(BaseInputs, Vec<PassLight>)> {
         let (inputs, carried) = self.actors.as_ref()?;
         let lights = carried.iter().copied().chain(self.lamps());
-        Some((*inputs, lights.take(crate::actor_light::MOST).collect()))
+        Some((*inputs, lights.collect()))
     }
 
     #[cfg(test)]
@@ -1002,4 +1002,4 @@ pub fn update(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -226,17 +226,35 @@ graphics card.
 
 ## Characters
 
-[R] A character is drawn by the sum of a placed model. Its mesh has no light of its own,
-so it takes the ambient, the floor, the sun and its three lights. In a dark zone the side
-away from any lamp is almost black. A picture of the original's Lavastorm at midnight
-shows a Human's back at 0, 0, 1 of 255.
+A character's mesh has no light of its own, so its light all comes from the zone.
+L here is how bright the ground around *it* is, measured as for the player's floor: at
+least 0.1, eased over a quarter second (vtable +0xb4, 0x100371f0).
 
-`actor_light.rs` works out each character's three lights, for its body and what it holds.
-Many characters share a mesh and a material, so each drawn part names its lights in its
-mesh tag, and one small picture holds them all. An unlit material has no use for its
+- [R] Ambient, for each character (0x100756e0): A = min(1, ambient × L + floor + zone
+  file's ambient). Only the zone's ambient is dimmed.
+- [R] The effect (`SkinMeshOld`), at each vertex:
+  max(0, (A - 0.1) × 1.111) + max(0, sun × L - 0.005) × N·L + three lights, each by
+  min(2, 0.05 R² / d²) × N·L. The lights aren't dimmed.
+- [R] Where A is bluer than it is red and its blue passes 0.3, the sum's blue becomes the
+  larger of itself and 8 × (blue - red). Ultravision's floor does that, so characters
+  stand out in blue to it.
+- [I] That classic characters are drawn with that effect, and that their lights fall off by
+  0.05 R² rather than by R.
+- [I] What a character holds is drawn as a placed model, so L doesn't dim it.
+- Not here: the effect's tint, whose use hasn't been traced.
+
+The effect files read are those of a P99 install and carry its own mark, so a stock
+Titanium's may differ. A picture of the original's North Kaladim by day fits: away from the
+lights a Human shows about a quarter of its texture, where the sum gives 0.28, and what it
+holds is bright. In Lavastorm at midnight a Human's back is 0, 0, 1 of 255.
+
+`actor_light.rs` works this out for each character, body and held items apart. Many
+characters share a mesh and a material, so each drawn part names a row of one small
+picture in its mesh tag, and the row holds its light. An unlit material has no use for its
 emissive texture, so that picture sits there, and an edit to Bevy's shader
-(`shader_edits.rs`) adds the lights up. The sum is worked out at each pixel, where the
-original's is at each vertex.
+(`shader_edits.rs`) adds the light up. The sum is worked out at each pixel, where the
+original's is at each vertex. There is room for 512 characters; any past those show their
+textures whole.
 
 This holds for every zone the sum above draws, with Rich Lighting too. Elsewhere, with
 See the World Clearly, and with Use Advanced Lighting off, characters show their textures
