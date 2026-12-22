@@ -33,6 +33,7 @@ pub mod navmesh;
 mod pace;
 mod pad;
 mod path;
+pub mod physics;
 mod route;
 mod surface;
 mod swimming;
