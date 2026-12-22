@@ -1,1 +1,0 @@
-- Automatic window placement no longer depends on the order in which windows open. At 800x600, the Effects window could open over the group and target windows and the EQ button, because Actions had already taken the only gap that held both. A window that was moved now makes room when a later one has nowhere else to go.
