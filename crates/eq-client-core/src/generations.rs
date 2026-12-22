@@ -71,6 +71,9 @@ pub(crate) struct Dialect {
     pub(crate) mac_ability_table: bool,
     /// `/guildstatus` refuses by the Mac-era program's rules.
     pub(crate) mac_guild_status_refusals: bool,
+    /// One health packet comes as hit points and as a percent, for every spawn: the hit points
+    /// serve the player and the percent serves the others.
+    pub(crate) pairs_health_reports: bool,
     /// Environmental damage is said in the Titanium program's lines (reads R49-3 e and
     /// R49-3b).
     pub(crate) prints_hazard_lines: bool,
@@ -136,6 +139,7 @@ const DIALECT_TITANIUM: Dialect = Dialect {
     loot_reply_clears_target: true,
     mac_ability_table: false,
     mac_guild_status_refusals: false,
+    pairs_health_reports: false,
     prints_hazard_lines: true,
     prints_reward_lines: true,
     reads_advancement: true,
@@ -177,6 +181,7 @@ const DIALECT_EQMAC: Dialect = Dialect {
     loot_reply_clears_target: false,
     mac_ability_table: true,
     mac_guild_status_refusals: true,
+    pairs_health_reports: true,
     prints_hazard_lines: false,
     prints_reward_lines: false,
     reads_advancement: true,
@@ -218,6 +223,7 @@ const DIALECT_ROF2: Dialect = Dialect {
     loot_reply_clears_target: false,
     mac_ability_table: false,
     mac_guild_status_refusals: false,
+    pairs_health_reports: false,
     prints_hazard_lines: false,
     prints_reward_lines: false,
     reads_advancement: false,
