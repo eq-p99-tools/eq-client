@@ -182,6 +182,7 @@ mod story;
 mod surname;
 mod target;
 mod targeted;
+mod task_journal;
 mod task_offer;
 mod task_words;
 mod theme;
@@ -195,7 +196,7 @@ mod ui_replay;
 mod unconscious;
 mod view_words;
 mod viewport;
-pub(crate) use eq_client_world::water;
+pub(crate) use eq_client_world::{blended_ground, water};
 mod weather;
 mod whereabouts;
 mod who;
@@ -217,7 +218,7 @@ use eq_client_core::{render_position, world_position};
 use eq_client_state::ViewerSettings;
 pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
-pub use preview::{Preview, SelectionCapture, SelectionPreview, WeatherPreview};
+pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
 /// Where the viewer's world comes from.
 pub enum Source {
@@ -381,7 +382,6 @@ pub fn run(
     let screenshot = config.screenshot.clone();
     let steps = config.script.clone();
     let follow = config.script_follow.clone();
-    let script_input_mode = config.script_input_mode;
     let installed_client = config.installed_client;
     let navmesh = config.navmesh;
     let mut option_defaults = config.option_defaults;
@@ -398,11 +398,7 @@ pub fn run(
         screenshot.is_none(),
         config.window_position,
         window_size,
-        if config.script_start_unfocused || config.bench.is_some() {
-            script::InputMode::Background
-        } else {
-            script::InputMode::Attended
-        },
+        !(config.script_start_unfocused || config.bench.is_some()),
     );
     let mut app = App::new();
     if online || config.window_title.is_some() {
@@ -524,7 +520,7 @@ pub fn run(
     loading::install(&mut app);
     device_pixels::install(&mut app);
     install_overlays(&mut app);
-    install_script(&mut app, (steps, follow), online, script_input_mode);
+    install_script(&mut app, (steps, follow), online);
     script::pointer::install(&mut app);
     let final_status = match script::control::install(&mut app) {
         Ok(status) => status,
@@ -622,20 +618,17 @@ mod script_window_tests {
     fn only_explicit_background_creation_requests_an_inactive_window() {
         for online in [false, true] {
             for visible in [false, true] {
-                for mode in [script::InputMode::Attended, script::InputMode::Background] {
+                for focused in [false, true] {
                     let window =
-                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), mode);
-                    assert_eq!(window.focused, mode == script::InputMode::Attended);
+                        primary_window(online, visible, Some((20, 30)), Some((800, 600)), focused);
+                    assert_eq!(window.focused, focused);
                     assert_eq!(window.visible, visible);
                     assert_eq!(window.position, WindowPosition::At(IVec2::new(20, 30)));
                     assert_eq!(window.resolution.physical_width(), 800);
                 }
             }
         }
-        assert_eq!(
-            ViewerConfig::default().script_input_mode,
-            script::InputMode::Attended
-        );
+        assert!(!ViewerConfig::default().script_start_unfocused);
     }
 }
 
@@ -713,17 +706,14 @@ fn exit_status(exit: &AppExit, final_status: Option<std::sync::mpsc::Receiver<()
     }
 }
 
-/// Drives a script after UI focus, optionally following its file; it is
-/// attended unless background mode, a local session or an offline preview
-/// explicitly permits unfocused input.
+/// Drives a script after UI focus, optionally following its file.
 /// The pointer art is shared by scripts and the unfocused game window.
 fn install_script(
     app: &mut App,
     (program, follow): (Option<script::Program>, Option<(PathBuf, usize)>),
     online: bool,
-    input_mode: script::InputMode,
 ) {
-    script::install_input(app, input_mode);
+    script::install_input(app);
     if let Some(program) = program {
         let mut script = script::Script::for_viewer(
             program,
@@ -777,7 +767,7 @@ fn primary_window(
     visible: bool,
     position: Option<(i32, i32)>,
     size: Option<(u32, u32)>,
-    input_mode: script::InputMode,
+    focused: bool,
 ) -> Window {
     Window {
         title: if online {
@@ -789,7 +779,7 @@ fn primary_window(
         visible,
         // Winit uses this initial value for WindowAttributes::with_active.
         // It is a creation request, never a mutation of a running window.
-        focused: input_mode != script::InputMode::Background,
+        focused,
         position: position.map_or(WindowPosition::Automatic, |(x, y)| {
             WindowPosition::At(IVec2::new(x, y))
         }),
@@ -909,6 +899,16 @@ fn spawn_static_zone(
             })
         })
         .collect();
+    let grounds: Vec<_> = zone
+        .primitives
+        .iter()
+        .enumerate()
+        .filter(|(_, primitive)| gpu_assets::drawn(primitive))
+        .map(|(index, _)| {
+            let blend = zone.terrain_materials.get(index)?.blend.as_ref()?;
+            blended_ground::BlendedGround::of(blend, &texture_images)
+        })
+        .collect();
     let mut lights = lighting::SceneLights::new(
         zone.short_name,
         zone.point_lights,
@@ -942,8 +942,11 @@ fn spawn_static_zone(
         &texture_images,
         (meshes, materials),
     );
-    for ((draw, (light, positions, normals, mode)), surface) in
-        terrain.into_iter().zip(lit_terrain).zip(surfaces)
+    for (((draw, (light, positions, normals, mode)), surface), ground) in terrain
+        .into_iter()
+        .zip(lit_terrain)
+        .zip(surfaces)
+        .zip(grounds)
     {
         let placed_at = (normals.len() == positions.len()).then_some((positions, normals));
         // Each surface keeps its own light, written into its part of a
@@ -959,6 +962,11 @@ fn spawn_static_zone(
             continue;
         }
         bindings.terrain(&draw, mode);
+        if let Some((_, shares)) = &ground
+            && let Some(mut mesh) = meshes.get_mut(&draw.mesh)
+        {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, shares.clone());
+        }
         let mut entity = commands.spawn((
             SceneEntity,
             Mesh3d(draw.mesh),
@@ -966,6 +974,9 @@ fn spawn_static_zone(
         ));
         if let Some(animation) = draw.animation {
             entity.insert(animation);
+        }
+        if let Some((ground, _)) = ground {
+            entity.insert(ground);
         }
         if let Some(surface) = surface {
             entity.insert(surface);

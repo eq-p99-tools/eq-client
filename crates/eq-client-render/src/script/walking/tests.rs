@@ -2,7 +2,7 @@
 use super::*;
 use crate::online::testing;
 use crate::script::{
-    FORWARD, InputMode, Phase,
+    FORWARD, Phase,
     tests::{background, frame_at},
 };
 use bevy::ecs::system::RunSystemOnce;
@@ -27,8 +27,7 @@ fn an_unsupported_coordinate_refuses_before_off_mesh_fallback_can_move() {
             range: 3.0,
             duration: Duration::from_secs(20),
         }])
-        .offline_preview(true)
-        .input_mode(InputMode::Background),
+        .offline_preview(true),
     );
     let mesh = NavMesh::build(
         &floor(),
@@ -79,8 +78,7 @@ fn a_supported_coordinate_still_walks_when_the_mesh_goal_needs_grid_fallback() {
             range: 1.0,
             duration: Duration::from_secs(20),
         }])
-        .offline_preview(true)
-        .input_mode(InputMode::Background),
+        .offline_preview(true),
     );
     let left = vec![
         [[-30.0, 0.0, -30.0], [-30.0, 0.0, 30.0], [0.0, 0.0, 30.0]],
@@ -211,7 +209,19 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
     assert!(receiver.try_recv().is_err());
 }
 
-fn pending_walk() -> App {
+/// The walker's mesh over `triangles`.
+pub(super) fn walker_mesh(triangles: &[[[f32; 3]; 3]]) -> NavMesh {
+    NavMesh::build(
+        triangles,
+        &eq_client_core::movement::navmesh::Settings::walker(6.0),
+        1,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .0
+}
+
+pub(super) fn pending_walk() -> App {
     place_walk(true)
 }
 
@@ -263,8 +273,7 @@ fn place_walk(mesh_pending: bool) -> App {
             range: 1.0,
             duration: Duration::from_secs(20),
         }])
-        .offline_preview(true)
-        .input_mode(InputMode::Background),
+        .offline_preview(true),
     );
     app
 }
@@ -371,7 +380,7 @@ fn explicit_camera_only_face_keeps_its_existing_instant_view_semantics() {
             })],
         );
     }
-    app.insert_resource(Script::new(vec![Step::Face]).input_mode(InputMode::Background));
+    app.insert_resource(Script::new(vec![Step::Face]));
     frame_at(&mut app, 0);
     let script = app.world().resource::<Script>();
     assert!(script.guidance().is_none());
@@ -488,6 +497,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
         6.0,
         1.0,
         &[],
+        &Arc::default(),
         false,
         &stop,
     )
@@ -503,6 +513,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
             6.0,
             1.0,
             &[],
+            &Arc::default(),
             false,
             &stop
         )
@@ -565,8 +576,7 @@ fn exit_app(destination: PlaceDestination, mapped: bool) -> App {
             range: 1.,
             duration: Duration::from_secs(20),
         }])
-        .offline_preview(true)
-        .input_mode(InputMode::Background),
+        .offline_preview(true),
     );
     let mesh = NavMesh::build(
         &floor(),
@@ -771,7 +781,7 @@ fn same_floor_follows_a_connected_slope_uphill_and_downhill() {
     assert!(!mesh.connected(mesh.locate(lower).unwrap().0, mesh.locate(upper).unwrap().0));
     for x in [-15.0, 15.0] {
         let from = Vec3::new(-x, -x * 0.4, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0)).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0), &Ways::default()).unwrap();
         assert!((goal.y - x * 0.4).abs() < 2.0);
     }
 }
@@ -794,9 +804,9 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
     .0;
     for y in [0.0, 24.0] {
         let from = Vec3::new(-8.0, y, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0)).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0), &Ways::default()).unwrap();
         assert!((goal.y - y).abs() < 2.0);
-        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0)).is_err());
+        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &Ways::default()).is_err());
     }
 }
 
@@ -809,11 +819,7 @@ fn crossing_589_drops_an_active_exit_walk_at_transfer_and_never_replays_it() {
         std::path::Path::new("."),
     )
     .unwrap();
-    app.insert_resource(
-        Script::from_program(program)
-            .offline_preview(true)
-            .input_mode(InputMode::Background),
-    );
+    app.insert_resource(Script::from_program(program).offline_preview(true));
     finish_lookup(&mut app, false);
     let admission = app
         .world()

@@ -38,6 +38,7 @@ mod link;
 mod local_notices;
 mod login;
 mod melody;
+mod merchant_limits;
 mod motions;
 mod moving;
 mod notice;
@@ -74,6 +75,7 @@ pub use items::ItemCache;
 pub use landings::Landing;
 pub use link::Link;
 pub use melody::{Melody, melody_gems};
+pub use merchant_limits::{TradeRefused, holds_items};
 pub use motions::{CastDone, Motion};
 pub use notice::{
     ChannelLine, DuelNotice, InterruptPrint, ListingNotice, Notice, OtherCaster, Party, YellBearing,
@@ -346,6 +348,8 @@ pub struct ClientWorld {
     reading: Option<crate::books::BookText>,
     /// The tasks an NPC offers, until the player answers.
     task_offer: Option<crate::tasks::TaskOffer>,
+    /// The tasks and quests the player holds and has finished.
+    task_journal: crate::tasks::TaskJournal,
     /// The tradeskill container whose combine waits for the server.
     combining: Option<crate::inventory::InventorySlot>,
     /// How the requests stand that the session waits for an answer to.
@@ -1836,6 +1840,7 @@ impl ClientWorld {
         self.target = Target::default();
         self.reading = None;
         self.task_offer = None;
+        self.task_journal = crate::tasks::TaskJournal::default();
         self.consents.withdraw();
         self.popup.withdraw();
         self.player_inspection = None;

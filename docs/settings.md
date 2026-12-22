@@ -266,9 +266,9 @@ numbers between the two lists (32 to 161) name the installation's numbered
 sounds, and that a new track starts at once rather than fading in.
 
 Music plays through a synthesizer on a SoundFont (`.sf2`) that you name with
-`--soundfont <file>` or `EQ_CLIENT_SOUNDFONT`, a stated departure: the
-instruments are your file's, and how the original program plays its music is
-unread. An installation may ship `.sf2` files of its own, but this client's
+`--soundfont <file>` or `EQ_CLIENT_SOUNDFONT`, the labelled
+departure `music-sound-font`: the instruments are your file's, and how the
+original program plays its music is unread. An installation may ship `.sf2` files of its own, but this client's
 synthesizer refuses them as they stand, so name another, such as a General
 MIDI SoundFont. Without one, or with a file that is missing, unreadable,
 refused or larger than 512 MB, music is silent and the log says why once.
@@ -375,6 +375,7 @@ windows keep their positions and receive only a temporary reachable fit.
 | Rich Lighting | `rich_lighting` | On | Experimental: lights every zone per pixel, with flickering lamps and torches, highlights and a soft glow; outdoors the lamps show at night. Departs from the original look |
 | Torch Shadows | `torch_shadows` | Off | With Rich Lighting, your own light casts shadows all around you. Six shadow views a frame: the largest part of Rich Lighting's cost at night |
 | Better Water | `better_water` | On | Draws water and lava with flowing motion, sky reflections, sun glints, depth tint, shoreline foam and an underwater haze; the original client's flat water when off |
+| Revamped Zones | `revamped_zones` | Off | When the game folder has two versions of a zone, such as Lavastorm, the client loads the one that matches the server's list of zone exits. This option picks the newer version where that list does not settle it. To keep the classic version everywhere, move the zone's `.eqg` file out of the game folder. It takes effect the next time you enter a zone. The original client always prefers the newer version |
 | Loot Corpses Automatically | `auto_loot` | Off | Opens newly slain NPC corpses naming the player as killer within 20 units, then uses reply-driven Loot All; leaves NO DROP items for manual looting |
 | Floating Combat Text | `floating_combat_text` | On | Draws received positive damage above known targets, in addition to chat |
 | Read the Spellbook Standing | `read_while_standing` | Off | Reads the spellbook without automatic sitting |

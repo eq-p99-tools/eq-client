@@ -349,7 +349,14 @@ impl ClientWorld {
         &self.zone.line_zones.destinations
     }
 
-    /// Changes when the current admission's destination mapping changes.
+    /// Where the lines of the current admission's own zone that lead within it
+    /// land, for a line the player's own crossing takes.
+    #[must_use]
+    pub const fn zone_pads(&self) -> &crate::PadLines {
+        &self.zone.line_zones.pads
+    }
+
+    /// Changes when the current admission's destination mapping or pads change.
     #[must_use]
     pub const fn zone_line_zones_revision(&self) -> u64 {
         self.zone.line_zones.revision
@@ -677,6 +684,13 @@ impl ClientWorld {
         self.task_offer
             .as_ref()
             .filter(|offer| self.in_world() && self.accepts_reply(offer.session_id))
+    }
+
+    /// The tasks and quests the player holds and has finished, as this
+    /// admission's server told them.
+    #[must_use]
+    pub const fn task_journal(&self) -> &crate::tasks::TaskJournal {
+        &self.task_journal
     }
 
     /// The supported window for the current reading text.

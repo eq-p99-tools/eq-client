@@ -87,8 +87,9 @@ cargo run -p eq-visual-check --release --locked -- approve --actual run/r1 --bas
 
 Each scene names a `zone` and says what it `guards`. It may set a `start`
 spot `[x, y]` or `[x, y, z]`, a `heading` (0 to 512, 0 north), a
-`camera_distance`, offline previews in `demo` (`entities`, `inventory`,
-`bank`, `spellbook`, `character_select`, `trade`), a `weather` held steady
+`camera_distance`, offline previews in `demo` (`player`, `entities`,
+`inventory`, `bank`, `spellbook`, `character_select`, `loot`, `merchant`,
+`trade`), a `weather` held steady
 for the whole capture (`light_rain`, `heavy_rain`, `snow`), a
 `character_model`, `settle_seconds` before the capture, extra `force_qol`
 looks, `terrain_only`, `masks` and `tolerance`. The defaults set the window
@@ -98,3 +99,12 @@ shows.
 
 A scene without `weather` has none: offline zones get no weather report, so
 rain or snow can't add noise to a picture that isn't about weather.
+
+A zone scene uses the `player` preview: without a player in the zone, the
+compass, the character's name and the group window stay empty. `loot`,
+`merchant` and `trade` each open one window, so a scene names only one.
+
+`sky` gives a zone scene the sky `kind`, `time_type`, `fog` colour and `fog_range`
+its server sends, and needs the `player` preview. Without it the zone is lit
+as noon outdoors, below ground too. The values in the scene file come from an
+EQEmu server's zone table, so another server's fog may differ.

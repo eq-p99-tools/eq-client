@@ -118,7 +118,7 @@ pub(super) fn init_presentation(app: &mut App) {
 
 /// The state of every feature that registers itself as a plugin. The tests
 /// of the windows start from this state without the features' systems.
-const FEATURE_STATE: [fn(&mut App); 11] = [
+const FEATURE_STATE: [fn(&mut App); 12] = [
     contacts::state,
     crate::corpses::state,
     guild::state,
@@ -128,6 +128,7 @@ const FEATURE_STATE: [fn(&mut App); 11] = [
     reading::state,
     crate::report_windows::state,
     surname::state,
+    crate::task_journal::state,
     crate::task_offer::state,
     training::state,
 ];
@@ -172,10 +173,13 @@ pub(super) fn features(app: &mut App) {
         reading::ReadingPlugin,
         crate::report_windows::ReportWindowsPlugin,
         skills::SkillsPlugin,
-        crate::task_offer::TaskOfferPlugin,
         tracking::TrackingPlugin,
         tradeskills::TradeskillsPlugin,
         training::TrainingPlugin,
+    ));
+    app.add_plugins((
+        crate::task_journal::TaskJournalPlugin,
+        crate::task_offer::TaskOfferPlugin,
     ));
     crate::alarm::install(app);
     crate::bazaar::install(app);
@@ -738,6 +742,7 @@ pub(super) fn install_overlays(app: &mut App) {
     entities::outline::register(app);
     crate::rich_light::register(app);
     crate::water::register(app);
+    eq_client_world::blended_ground::register(app);
     app.add_systems(
         Update,
         (profile_files::follow, map::follow_landmarks)

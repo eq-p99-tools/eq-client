@@ -42,6 +42,7 @@ defaults:
 | Target self / next | F1 / Tab | F1 / Tab |
 | Spell gems / hotbuttons | Alt+1…8 / 1…0 | Alt+1…8 / 1…0 |
 | Map / Options | Backspace or M / Alt+O | Backspace or M (map fallback) / Alt+O |
+| Quest Journal | Alt+Q | Unbound |
 | Detached free camera / up / down | Unbound | Unbound |
 | Keyboard hotbar bind / clear | Unbound | Unbound |
 
@@ -204,7 +205,7 @@ a scrollbar or another control reaches the edge; the title bar's buttons keep
 their presses. A plain interior drag still moves the window. Minimized or locked
 frames do not resize. Inventory and spellbook retain their fixed authored sizes.
 
-Resizing Options is a departure: Titanium's Options window has one fixed size.
+Resizing Options is the labelled departure `options-resizes`: Titanium's Options window has one fixed size.
 Options and Bazaar search can't be made smaller than the skin made them, so no
 control is cut off. That least size is this client's own choice. Chat wraps its
 lines and Effects restacks its buffs, so those two go down to 160 by 100 logical

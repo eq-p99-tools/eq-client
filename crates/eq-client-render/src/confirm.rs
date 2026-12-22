@@ -87,6 +87,13 @@ pub(crate) enum Question {
     },
     /// `/guilddelete`'s question to the guild's leader.
     GuildDisband,
+    /// Whether to remove this entry from the journal
+    /// ([`crate::task_journal`]).
+    RemoveTask {
+        session_id: u64,
+        /// Which of the admission's entries it is.
+        generation: u64,
+    },
     /// The bug report window's question before its report goes
     /// ([`crate::report_windows`]): every answer sends.
     BugReport,
@@ -177,6 +184,7 @@ impl Question {
                     messages.official(crate::guild::DISBAND_QUESTION, &[], ours)
                 })
             }
+            Self::RemoveTask { .. } => crate::task_journal::question(online.world(), self, messages),
             Self::BugReport => {
                 // The program asks with its own string (read R49-52b).
                 let ours = "Send your system information with this bug report?";
@@ -294,7 +302,7 @@ impl Asked {
             question,
             words,
             since: now,
-            session: world.session_id(),
+            session: session(world),
         });
         Ok(())
     }
@@ -371,8 +379,9 @@ impl Asked {
         }
     }
 
-    /// Ends a question whose time or session is over, once a frame. An answer nobody took for a whole frame is dropped,
-    /// so that no question can lock the dialog.
+    /// Ends a question whose time or session is over, once a frame. An answer
+    /// nobody took for a whole frame is dropped, so that no question can lock
+    /// the dialog.
     fn settle(&mut self, session: Option<u64>, now: Instant) {
         if self.given.as_ref().is_some_and(|given| given.aged) {
             self.given = None;
@@ -479,6 +488,12 @@ pub(crate) fn window(
     }
 }
 
+/// The session a question is asked in. A connection that ended for good has
+/// none, though the world keeps its number until the next one.
+fn session(world: &ClientWorld) -> Option<u64> {
+    world.session_id().filter(|_| !world.ended())
+}
+
 /// Ends the client's own question when its time or its session has run out,
 /// before the frame's clicks: a Yes on the frame it ends comes too late.
 pub(crate) fn settle(
@@ -487,7 +502,7 @@ pub(crate) fn settle(
     real: crate::real_clock::RealClock,
 ) {
     if asked.busy() {
-        asked.settle(online.world().session_id(), real.now());
+        asked.settle(session(online.world()), real.now());
     }
 }
 
@@ -966,6 +981,22 @@ mod tests {
         asked.settle(None, start + wait * 100);
         assert_eq!(asked.question(), Some(untimed));
         asked.settle(Some(5), start);
+        assert_eq!(asked.answer(untimed), Some(Answer::SessionEnded));
+    }
+
+    #[test]
+    fn a_connection_that_ended_for_good_ends_the_question() {
+        use crate::online::testing;
+        let mut online = OnlineState::new(true);
+        testing::admit(&mut online, 7, testing::player(9));
+        let untimed = Question::DeleteSpell { slot: 3, spell: 0 };
+        let now = Instant::now();
+        let mut asked = Asked::default();
+        asked.ask(untimed, online.world(), now).unwrap();
+        asked.settle(session(online.world()), now);
+        assert_eq!(asked.question(), Some(untimed));
+        testing::link(&mut online, eq_client_core::world::Link::Ended);
+        asked.settle(session(online.world()), now);
         assert_eq!(asked.answer(untimed), Some(Answer::SessionEnded));
     }
 

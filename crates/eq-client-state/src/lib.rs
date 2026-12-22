@@ -30,9 +30,7 @@ pub mod stages;
 pub mod testing;
 pub mod told;
 
-pub use config::{
-    BenchConfig, InputMode, ProjectionStyle, ValidationAction, ViewerConfig, ViewerSettings,
-};
+pub use config::{BenchConfig, ProjectionStyle, ValidationAction, ViewerConfig, ViewerSettings};
 pub use messages::Messages;
 pub use real_clock::RealClock;
 pub use said::Said;

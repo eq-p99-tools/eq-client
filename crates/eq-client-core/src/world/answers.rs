@@ -301,7 +301,8 @@ impl ClientWorld {
         }
     }
 
-    /// The tasks an NPC offers, and a task request the session refused.
+    /// The tasks an NPC offers, the journal, and a task request the session
+    /// refused.
     pub(super) fn task_answer(&mut self, answer: &Admitted<TaskAnswer>, news: &mut Changes) {
         let Some(event) = self.admitted(answer, news) else {
             return;
@@ -317,14 +318,23 @@ impl ClientWorld {
             TaskAnswer::Refused { reason } => {
                 news.notices.push(Notice::TaskRefused(reason.clone()));
             }
-            // The journal waits for its window (6.567). Each still counts in
-            // the session's gap file, by kind.
-            TaskAnswer::Described { .. }
-            | TaskAnswer::StepUpdated { .. }
-            | TaskAnswer::Concluded { .. }
-            | TaskAnswer::Removed { .. }
-            | TaskAnswer::Completed { .. }
-            | TaskAnswer::History { .. } => news.unshown = Some("TaskAnswer"),
+            TaskAnswer::Described {
+                generation,
+                description,
+            } => self.task_journal.describe(*generation, description),
+            TaskAnswer::StepUpdated { activity } => self.task_journal.step(activity),
+            TaskAnswer::Concluded { completion } => {
+                if let Some(title) = self.task_journal.ended(completion) {
+                    news.notices.push(Notice::TaskEnded {
+                        title,
+                        outcome: completion.outcome,
+                        stage: completion.stage_completed,
+                    });
+                }
+            }
+            TaskAnswer::Removed { at } => self.task_journal.remove(*at),
+            TaskAnswer::Completed { list } => self.task_journal.finish(list),
+            TaskAnswer::History { history } => self.task_journal.remember(history),
         }
     }
 
@@ -1116,12 +1126,13 @@ impl ClientWorld {
                     news.ignore(Ignored::Unexpected);
                 }
             }
-            ZoningAnswer::LineZones { zones, .. } => {
+            ZoningAnswer::LineZones { zones, pads } => {
                 if self.accepts_zone_entry_news() {
-                    if self.zone.line_zones.destinations != *zones {
-                        self.zone.line_zones.destinations.clone_from(zones);
-                        self.zone.line_zones.revision =
-                            self.zone.line_zones.revision.wrapping_add(1);
+                    let lines = &mut self.zone.line_zones;
+                    if lines.destinations != *zones || lines.pads != *pads {
+                        lines.destinations.clone_from(zones);
+                        lines.pads.clone_from(pads);
+                        lines.revision = lines.revision.wrapping_add(1);
                     }
                 } else {
                     news.ignore(self.out_of_phase().unwrap_or(Ignored::Unexpected));
