@@ -70,6 +70,30 @@ fn all(online: &OnlineState, names: &SpellNames) -> Vec<String> {
         .collect()
 }
 
+/// The inventory preview's pictures stand for a real character's window, so
+/// none of its numbers is a guess.
+#[test]
+fn the_inventory_previews_character_has_every_number_known() {
+    let mut online = OnlineState::new(false);
+    testing::admit(
+        &mut online,
+        1,
+        crate::preview::character(eq_client_core::WorldPosition::default()),
+    );
+    testing::connect(&mut online, true);
+    testing::news(&mut online, crate::preview::standing(1, true));
+    let names = SpellNames::default();
+    assert_eq!(
+        all(&online, &names),
+        ["98", "100", "75", "80", "75", "75", "75"]
+    );
+    let world = online.world();
+    let load = crate::speed::display_load(world, &names);
+    let rest = [17, 18, 24, 25]
+        .map(|kind| crate::skinned::presentation::label_text(world, None, load, kind, &names));
+    assert_eq!(rest, ["214", "268", "7", "98"]);
+}
+
 #[test]
 fn a_landed_strength_buff_raises_the_strength_line_at_once_and_its_fade_lowers_it() {
     let names = raising(4, 67);

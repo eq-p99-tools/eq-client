@@ -6,7 +6,9 @@
 use super::{Player, SceneInfo, Stage, TerrainSurface, setup_scene, world_position};
 use bevy::prelude::*;
 use eq_client_core::{
-    CharacterChoice, Coins, SpawnKind, WorldEvent, WorldPosition, WorldUpdate,
+    BaseAttributes, CharacterChoice, Coins, ItemHitPoints, SpawnKind, WorldEvent, WorldPosition,
+    WorldUpdate,
+    alternate_advancement::{AdvancementAnswer, Update},
     clock::{Fog, Weather, ZoneSky},
     exchange::ExchangeUpdate,
     inventory::{InventoryItem, InventorySlot, InventoryUpdate},
@@ -304,6 +306,80 @@ pub(crate) fn player(
     }
 }
 
+/// The inventory preview's player: a Human Warrior with the attributes a
+/// server's profile gives, so the inventory window adds them up as it does a
+/// real character's.
+pub(crate) fn character(position: WorldPosition) -> eq_client_core::PlayerState {
+    eq_client_core::PlayerState {
+        level: 12,
+        deity: Some(396),
+        base_attributes: Some(BaseAttributes {
+            strength: 95,
+            stamina: 100,
+            agility: 80,
+            dexterity: 75,
+            wisdom: 75,
+            intelligence: 75,
+            charisma: 75,
+        }),
+        intoxication: Some(0),
+        ..player(position, [None; 8])
+    }
+}
+
+/// What a server tells of [`character`] after its profile: the items, coins,
+/// health and endurance, and that no advancement raises an attribute. With
+/// `no_buffs`, that no buff does either; the spellbook preview sends its own.
+pub(crate) fn standing(session_id: u64, no_buffs: bool) -> Vec<WorldEvent> {
+    let mut items = items();
+    let sword = &mut items[0].details;
+    sword.bonuses = Some(eq_client_core::ItemBonuses {
+        strength: 3,
+        ..default()
+    });
+    sword.equipment = Some(eq_client_core::EquipmentRules::default());
+    let mut events = vec![
+        WorldEvent::Inventory(InventoryUpdate::Snapshot(items)),
+        WorldEvent::AdvancementAnswer(Admitted {
+            session_id,
+            event: AdvancementAnswer::Updated {
+                updates: vec![Update::Selections(Some(Vec::new()))],
+            },
+        }),
+        WorldEvent::Coins(Coins {
+            platinum: 12,
+            gold: 8,
+            silver: 5,
+            copper: 3,
+        }),
+        WorldEvent::CoinsElsewhere {
+            cursor: Coins::default(),
+            bank: Coins {
+                platinum: 140,
+                gold: 6,
+                silver: 2,
+                copper: 9,
+            },
+            given: Coins::default(),
+            offered: Coins::default(),
+        },
+        WorldEvent::HitPoints {
+            spawn_id: 1,
+            current: 214,
+            maximum: 268,
+            items: ItemHitPoints::LeftOut,
+        },
+        WorldEvent::Resources {
+            mana: 0,
+            endurance: 231,
+        },
+    ];
+    if no_buffs {
+        events.push(WorldEvent::BuffSnapshot(vec![None; 25]));
+    }
+    events
+}
+
 /// Where the viewer stands and faces, as the world says it.
 fn viewer_position(standing: &Transform) -> WorldPosition {
     let facing = standing.rotation * Vec3::Z;
@@ -331,9 +407,13 @@ fn admit(
         // it never lags what eq-network adds.
         capabilities: eq_client_core::Capability::ALL.to_vec(),
         choices: Vec::new(),
-        session_id: 1,
+        session_id: SESSION,
         zone: scene.zone_name.clone(),
-        player: Box::new(player(origin, [None; 8])),
+        player: Box::new(if switches.0.inventory {
+            character(origin)
+        } else {
+            player(origin, [None; 8])
+        }),
         far_clip: None,
         server: eq_client_core::stand_in_server(crate::generations::speaks(
             settings.0.installed_client,
@@ -443,7 +523,9 @@ fn inventory(
     mut state: ResMut<super::inventory::InventoryState>,
     mut shown: ResMut<super::windows::Shown>,
 ) {
-    news.game(WorldEvent::Inventory(InventoryUpdate::Snapshot(items())));
+    for event in standing(SESSION, !switches.0.spellbook) {
+        news.game(event);
+    }
     state.preview(switches.0.bank);
     shown.open(super::windows::WindowId::Inventory);
     if switches.0.bank {
@@ -487,6 +569,8 @@ fn spellbook(news: Res<News>, mut shown: ResMut<super::windows::Shown>) {
     shown.open(super::windows::WindowId::Spellbook);
 }
 
+/// The preview's one admission.
+const SESSION: u64 = 1;
 /// The preview's corpse and merchant, as spawns.
 const CORPSE: u16 = 101;
 const MERCHANT: u16 = 102;
