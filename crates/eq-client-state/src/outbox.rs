@@ -638,6 +638,8 @@ impl Outbox {
         command: &ClientCommand,
     ) -> Result<&SyncSender<ClientCommand>, Refusal> {
         let queue = self.queue.as_ref().ok_or(Refusal::Offline)?;
+        // The drop's lock is taken for every command, and let go before the
+        // check, which asks nothing back of the outbox.
         let ready = Ready {
             spell_data: self.spell_ready.load(Ordering::Relaxed),
             cursor_drop_pending: lock(&self.cursor_drop).in_admission(world.session_id()),

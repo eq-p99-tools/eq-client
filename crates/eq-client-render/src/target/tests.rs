@@ -26,6 +26,43 @@ fn type_target(app: &mut App, query: &str) {
 }
 
 #[test]
+fn a_typed_name_follows_the_installed_clients_rule() {
+    use crate::online::testing;
+
+    // One near with a longer name, and one past the zone's range whose name
+    // is the shortest once its digits are dropped.
+    for (client, expected) in [(InstalledClient::Titanium, 8), (InstalledClient::EqMac, 9)] {
+        let (mut app, commands, ..) = target_app();
+        let mut settings = crate::ViewerSettings::default();
+        settings.0.installed_client = client;
+        app.insert_resource(settings);
+        {
+            let mut online = app.world_mut().resource_mut::<OnlineState>();
+            testing::enter(&mut online, 1, testing::player(7), Some(2400.));
+            let mut near = testing::pet(8, 0);
+            near.name = "a_bat_wing001".into();
+            near.position.x = 5.;
+            let mut far = testing::pet(9, 0);
+            far.name = "a_bat002".into();
+            far.position.x = 3000.;
+            testing::spawns(&mut online, vec![near, far]);
+        }
+        type_target(&mut app, "a bat");
+        assert!(
+            matches!(
+                commands.try_recv(),
+                Ok(ClientCommand::Target(Stamped {
+                    command: TargetCommand::Select { spawn_id, .. },
+                    ..
+                })) if spawn_id == Some(expected)
+            ),
+            "{client:?}"
+        );
+        assert!(commands.try_recv().is_err());
+    }
+}
+
+#[test]
 fn corpse_name_selection_observes_the_zone_range_before_matching_either_spelling() {
     use crate::online::testing;
 

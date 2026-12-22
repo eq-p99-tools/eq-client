@@ -7,13 +7,24 @@ const OWN: u16 = 9;
 /// The player at the origin of a zone with this far clip, and these spawns.
 fn zone(far_clip: Option<f32>, spawns: Vec<SpawnState>) -> ClientWorld {
     let mut world = ClientWorld::default();
-    populate(&mut world, far_clip, spawns);
+    populate(&mut world, Vec::new(), far_clip, spawns);
     world
 }
 
-fn populate(world: &mut ClientWorld, clip: Option<f32>, spawns: Vec<SpawnState>) {
+fn populate(
+    world: &mut ClientWorld,
+    offered: Vec<crate::Capability>,
+    clip: Option<f32>,
+    spawns: Vec<SpawnState>,
+) {
     let mut event = entered(1);
-    if let WorldEvent::Entered { far_clip, .. } = &mut event {
+    if let WorldEvent::Entered {
+        capabilities,
+        far_clip,
+        ..
+    } = &mut event
+    {
+        *capabilities = offered;
         *far_clip = clip;
     }
     game(world, event);
@@ -171,6 +182,16 @@ fn only_a_session_can_withhold_targeting() {
         unavailable(&world, false, 3),
         Some("This entity is no longer present")
     );
+    let mut offered = ClientWorld::default();
+    populate(
+        &mut offered,
+        vec![crate::Capability::Targeting],
+        None,
+        vec![named(2, "a_bat", 0.0, 0.0)],
+    );
+    assert_eq!(unavailable(&offered, true, 2), None);
+    assert_eq!(targetable(&offered, true, [2, 3]), [2]);
+    assert_eq!(clickable(&offered, true, [2, 3]), [2]);
     let away = ClientWorld::default();
     assert_eq!(
         unavailable(&away, false, 2),
@@ -194,6 +215,7 @@ fn body_type_zone(generation: GameDialect) -> ClientWorld {
     world.carry_as(generation);
     populate(
         &mut world,
+        Vec::new(),
         None,
         bodies
             .into_iter()
