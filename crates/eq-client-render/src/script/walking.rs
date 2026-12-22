@@ -216,6 +216,15 @@ pub(super) fn prepare(
     falls: bool,
     range: f32,
 ) -> Result<bool, String> {
+    // How far down it may step off a ledge. One that hurts would be held back
+    // at the edge, so without leave for that no way takes it.
+    let drops = if !falls {
+        0.0
+    } else if script.allow_drops {
+        eq_client_core::movement::HARMLESS_DROP
+    } else {
+        eq_client_movement::harmless_drop(client, online.world())
+    };
     // A zone line is walked into, not up to.
     let range = exit_of(step).map_or(range, |_| range.min(EXIT_REACH));
     let scope = Scope::capture(online)?;
@@ -370,7 +379,7 @@ pub(super) fn prepare(
                             range,
                             &doors,
                             &ways,
-                            falls,
+                            drops,
                             &cancellation,
                         )
                     });
@@ -430,7 +439,7 @@ pub(super) fn prepare(
     let feet = landing(world, &ways, feet, body.height);
     let standing = ways.lifts.standing(world, feet, body.height);
     let mut route = Route::new(feet, goal, range, body.height)
-        .with_drops(falls)
+        .with_drops(drops)
         .with_doors(openable_doors(online))
         .with_pads(ways.pads)
         .with_lifts(ways.lifts)
@@ -598,7 +607,7 @@ fn choose_exit(
     range: f32,
     doors: &[u8],
     ways: &Ways,
-    falls: bool,
+    drops: f32,
     cancelled: &AtomicBool,
 ) -> Result<Vec3, String> {
     if points.is_empty() {
@@ -662,7 +671,7 @@ fn choose_exit(
             doors: doors.to_vec(),
             pads: Arc::clone(&ways.pads),
             lifts: Arc::clone(&ways.lifts),
-            drops: falls,
+            drops,
             scope: SearchScope::Whole,
             goal_height: Some(range.min(eq_client_core::movement::MAX_GROUNDED_STEP)),
         });

@@ -169,10 +169,10 @@ impl Path {
         let (gone, way) = (flat(from - start), flat(to - from));
         let (a, b) = (way.length_squared(), gone.dot(way));
         let c = gone.length_squared() - most * most;
-        let part = ((b.mul_add(b, -(a * c)).max(0.0).sqrt() - b) / a).clamp(0.0, 1.0);
-        let end = from.lerp(to, part);
+        let share = ((b.mul_add(b, -(a * c)).max(0.0).sqrt() - b) / a).clamp(0.0, 1.0);
+        let end = from.lerp(to, share);
         self.positions.truncate(past);
-        self.positions.push((left + (reached - left) * part, end));
+        self.positions.push((left + (reached - left) * share, end));
         Some(end)
     }
 

@@ -7,7 +7,7 @@
 use super::{
     BODY_REACH, CollisionMesh, CollisionWorld, MAX_GROUNDED_STEP,
     navmesh::NavMesh,
-    path::{NEIGHBORS, drop, walk},
+    path::{MAX_DROP, NEIGHBORS, drop, walk},
 };
 use crate::doors::Solidity;
 use glam::{Vec2, Vec3, Vec3Swizzles};
@@ -578,7 +578,7 @@ fn step_down(world: &CollisionWorld, id: u8, feet: Vec3, height: f32) -> Option<
             let rim = walk(world, feet, feet.xz() + way * out, height)?;
             // Its edge is near, and the floor goes on a stride past it.
             let [near, landing] = [SPACING + BODY_REACH, CLEAR].map(|out| {
-                drop(world, rim, rim.xz() + way * out, height)
+                drop(world, rim, rim.xz() + way * out, height, MAX_DROP)
                     .filter(|at| world.ground_door(*at, ABOARD, ABOARD) != Some(id))
             });
             near.and(landing).map(|landing| WayOff::Down(rim, landing))

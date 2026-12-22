@@ -520,7 +520,10 @@ impl MeshSearch {
     fn start(&mut self, world: &CollisionWorld) -> Stage {
         let SearchRequest { start, height, .. } = self.request;
         let off = self.request.lifts.off(world, start, height);
-        let allowed = |off: &WayOff| self.request.drops || !matches!(off, WayOff::Down(..));
+        let allowed = |off: &WayOff| match off {
+            WayOff::Down(rim, landing) => rim.y - landing.y <= self.request.drops,
+            WayOff::Ride(_) => true,
+        };
         if let Some(off) = off.filter(allowed) {
             self.off = Some((off, start));
             self.request.start = off.end();
@@ -717,14 +720,7 @@ impl MeshSearch {
         let cost = (flat(to - from) / CELL).ceil() as usize + 1;
         self.expanded += cost;
         if leg.drop {
-            // The walker's own drop from where it stands, landing where the
-            // mesh's drop did.
-            if let Some(landing) = drop(world, from, Vec2::new(to.x, to.z), height)
-                && flat(landing - to) <= REPAIR_REACH
-                && (landing.y - to.y).abs() <= MAX_GROUNDED_STEP
-            {
-                self.drops += 1;
-                self.walked.push(landing, None);
+            if self.steps_down(world, from, to) {
                 return Checked::Stood;
             }
             return Checked::Repair(self.repair(from, to));
@@ -788,6 +784,20 @@ impl MeshSearch {
             }
         }
         Checked::Repair(self.repair(from, to))
+    }
+
+    /// The walker's own drop from where it stands, taken where it lands where
+    /// the mesh's drop did.
+    fn steps_down(&mut self, world: &CollisionWorld, from: Vec3, to: Vec3) -> bool {
+        let SearchRequest { height, drops, .. } = self.request;
+        let landing = drop(world, from, Vec2::new(to.x, to.z), height, drops).filter(|landing| {
+            flat(*landing - to) <= REPAIR_REACH && (landing.y - to.y).abs() <= MAX_GROUNDED_STEP
+        });
+        if let Some(landing) = landing {
+            self.drops += 1;
+            self.walked.push(landing, None);
+        }
+        landing.is_some()
     }
 
     /// The leg from `from` to `to` cut into pieces of at most [`PIECE`]

@@ -185,7 +185,7 @@ fn a_search_rides_a_lift_to_a_platform_no_walk_reaches() {
             doors: Vec::new(),
             pads: Arc::default(),
             lifts: Arc::clone(lifts),
-            drops: false,
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });
@@ -290,7 +290,14 @@ fn ride_resting(
                     }
                     // A grounded step stops at a ledge that play falls off.
                     if feet.distance(from) < 1.0 && next.y < feet.y - 2.0 {
-                        feet = path::drop(&world, feet, (feet + way).xz(), HEIGHT).unwrap_or(feet);
+                        feet = path::drop(
+                            &world,
+                            feet,
+                            (feet + way).xz(),
+                            HEIGHT,
+                            crate::movement::HARMLESS_DROP,
+                        )
+                        .unwrap_or(feet);
                     }
                 }
             }
@@ -460,7 +467,7 @@ fn a_walker_on_a_lift_rides_it_or_gets_off_it_first() {
             doors: Vec::new(),
             pads: Arc::default(),
             lifts: scene.lifts(),
-            drops: false,
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });
@@ -513,7 +520,7 @@ fn no_way_drops_to_where_a_lift_comes_to_stand() {
             doors: Vec::new(),
             pads: Arc::default(),
             lifts,
-            drops: true,
+            drops: crate::movement::HARMLESS_DROP,
             scope: Scope::Whole,
             goal_height: Some(1.0),
         });
@@ -648,7 +655,9 @@ fn a_walker_on_a_part_of_a_lift_away_from_its_deck_steps_down() {
     let scene = Scene::new();
     let start = Vec3::new(1.0, COLUMN, 0.5);
     for goal in [GROUND, PLATFORM] {
-        let mut route = scene.route(start, goal).with_drops(true);
+        let mut route = scene
+            .route(start, goal)
+            .with_drops(crate::movement::HARMLESS_DROP);
         let (step, feet, _) = ride(&scene, &mut route, (start, goal), answering(0.0));
         assert_eq!(step, RouteStep::Arrived, "{feet:?} to {goal}");
         assert!(feet.distance(goal) <= REACH + 0.5, "{feet:?}");

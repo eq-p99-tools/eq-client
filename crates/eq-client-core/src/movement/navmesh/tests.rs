@@ -991,7 +991,7 @@ mod routes {
             doors,
             pads: Arc::default(),
             lifts: Arc::default(),
-            drops: false,
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: None,
         }
@@ -1872,7 +1872,7 @@ mod routes {
 
         fn falling(start: Vec3, goal: Vec3) -> SearchRequest {
             SearchRequest {
-                drops: true,
+                drops: crate::movement::HARMLESS_DROP,
                 ..request(start, goal, Vec::new())
             }
         }
@@ -1898,7 +1898,7 @@ mod routes {
                 let to = Vec2::new(next.x, next.z);
                 feet = walk(world, feet, to, 6.0)
                     .filter(|end| (end.y - next.y).abs() <= MAX_GROUNDED_STEP)
-                    .or_else(|| drop(world, feet, to, 6.0))
+                    .or_else(|| drop(world, feet, to, 6.0, crate::movement::HARMLESS_DROP))
                     .unwrap_or_else(|| panic!("{feet} to {next} in {path:?}"));
             }
             feet
@@ -1935,6 +1935,32 @@ mod routes {
                 follow(&world, start, &path).distance(goal) < 1.5,
                 "{path:?}"
             );
+        }
+
+        #[test]
+        fn a_walker_a_ledge_would_hurt_goes_round_by_the_ramp() {
+            let (start, goal) = (Vec3::new(0.0, 8.0, -15.0), Vec3::new(0.0, 0.0, 10.0));
+            for (deepest, ramp, dropped) in [
+                (20.0, true, Some(1)),
+                (6.0, true, Some(0)),
+                (6.0, false, None),
+            ] {
+                let (world, mesh) = zone(&platform(8.0, ramp));
+                let mut request = falling(start, goal);
+                request.drops = deepest;
+                let mut search = mesh.search(request);
+                let progress = run(&mut *search, &world, 256).0;
+                let (_, drops, _, fallback) = planned(&*search);
+                if let Some(dropped) = dropped {
+                    let path = found(progress);
+                    assert_eq!((drops, fallback), (dropped, None), "{path:?}");
+                    let round = path.iter().any(|p| p.x > 20.0);
+                    assert_eq!(round, dropped == 0, "{path:?}");
+                } else {
+                    assert_eq!(progress, PathProgress::Failed);
+                    assert_eq!(fallback, Some(Fallback::OtherIsland));
+                }
+            }
         }
 
         #[test]
@@ -2247,7 +2273,7 @@ mod sizes {
             doors: Vec::new(),
             pads: Arc::default(),
             lifts: Arc::default(),
-            drops: false,
+            drops: 0.0,
             scope: Scope::Whole,
             goal_height: None,
         });
@@ -2550,8 +2576,12 @@ fn the_main_island_has_the_most_floor_and_says_how_clearly() {
     assert!(main.dry && main.clear(), "{main:?}");
     assert!(main.area > main.runner_up * 10.0, "{main:?}");
     assert!((mesh.island_area(main.island) - main.area).abs() < 1.0);
-    assert!(!mesh.island_reaches(main.island, mesh.island_of(small), true));
-    assert!(mesh.island_reaches(main.island, main.island, false));
+    assert!(!mesh.island_reaches(
+        main.island,
+        mesh.island_of(small),
+        crate::movement::HARMLESS_DROP
+    ));
+    assert!(mesh.island_reaches(main.island, main.island, 0.0));
 
     let mut alike = floor(0.0, -32.0, 0.0);
     alike.extend(floor(0.0, 16.0, 48.0));

@@ -481,7 +481,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
         1.0,
         &[],
         &Arc::default(),
-        false,
+        0.0,
         &stop,
     )
     .unwrap();
@@ -497,7 +497,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
             1.0,
             &[],
             &Arc::default(),
-            false,
+            0.0,
             &stop
         )
         .is_err()
