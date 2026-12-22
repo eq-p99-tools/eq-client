@@ -362,7 +362,14 @@ impl AirborneController {
             return false;
         };
         if self.velocity < 0.0 {
-            self.finish_landing(floor, -self.velocity);
+            // The speed this step would have landed at: the coupled body
+            // takes the step's gravity first, the other lands without it.
+            let speed = if world.body.coupled().is_some() {
+                frames(self.velocity, physics, false).0
+            } else {
+                self.velocity
+            };
+            self.finish_landing(floor, (-speed).min(physics.terminal_speed));
         }
         self.velocity = physics.jump_speed;
         self.jump_started = true;
@@ -688,7 +695,7 @@ impl AirborneController {
             physics,
             &input,
             liquids,
-            (on_ground, alighting),
+            (on_ground && !launches, alighting),
         );
         self.rise = Some(end.y - position.y);
         end
@@ -859,7 +866,7 @@ impl AirborneController {
         (on_ground, alighting): (bool, bool),
     ) -> Vec3 {
         let mut moved = self.velocity;
-        if !on_ground || input.jump {
+        if !on_ground {
             let (velocity, travel) = frames(self.velocity, physics, self.swimming);
             self.velocity = velocity.max(-physics.terminal_speed);
             moved = travel.max(-physics.terminal_speed);

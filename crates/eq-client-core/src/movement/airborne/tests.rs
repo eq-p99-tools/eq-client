@@ -1,4 +1,5 @@
 use super::*;
+use crate::movement::{BodySphere, HeadroomProbe};
 fn floor(y: f32) -> [[[f32; 3]; 3]; 2] {
     [
         [[-20.0, y, -20.0], [20.0, y, 20.0], [20.0, y, -20.0]],
@@ -993,7 +994,7 @@ fn a_call_reports_the_height_of_the_step_it_completed() {
 }
 
 #[test]
-fn a_jump_goes_from_a_little_over_the_floor_and_saves_no_fall() {
+fn a_jump_goes_from_a_little_over_the_floor() {
     let world = CollisionWorld::new(floor(0.0)).unwrap();
     let press = |state: &mut AirborneController, feet, jump| {
         let input = MotionStep {
@@ -1014,24 +1015,73 @@ fn a_jump_goes_from_a_little_over_the_floor_and_saves_no_fall() {
         let (_, launched) = press(&mut state, Vec3::Y * over, true);
         assert_eq!(launched, goes, "{over} over the floor");
     }
-    // Near the end of a long fall the fall ends first, at its full length,
-    // and never from further up than a walk keeps to its floor.
-    let mut off_the_floor = 0;
-    for from in 80..160_u8 {
-        let from = f32::from(from) / 2.0;
-        let mut state = AirborneController::default();
-        let mut feet = Vec3::Y * from;
-        let landing = loop {
-            let (next, launched) = press(&mut state, feet, feet.y < from);
-            assert!(!launched || feet.y <= crate::movement::MAX_GROUNDED_STEP);
-            off_the_floor += u8::from(launched && feet.y > 0.1);
-            feet = next;
-            if let Some(landing) = state.take_landing() {
-                break landing;
-            }
+}
+
+/// Falls `from` over the floor in calls of `seconds`, jump pressed on every
+/// one of them if `pressed`: the landing, and whether the jump went from off
+/// the floor.
+fn harm(world: &CollisionWorld, from: f32, seconds: f32, pressed: bool) -> (Landing, bool) {
+    let mut state = AirborneController::default();
+    let mut feet = Vec3::Y * from;
+    let mut off_the_floor = false;
+    loop {
+        let input = MotionStep {
+            horizontal: Vec3::ZERO,
+            jump: pressed && feet.y < from,
+            seconds,
+            height: 6.0,
         };
-        assert!(landing.fall_distance > from - 0.001, "{from}: {landing:?}");
-        assert!(landing.impact_speed > 80.0, "{from}: {landing:?}");
+        let next = state.step(world, feet, PROGRAM, input);
+        if state.take_jump() {
+            assert!(feet.y <= crate::movement::MAX_GROUNDED_STEP, "{feet:?}");
+            off_the_floor = feet.y > 0.1;
+        }
+        feet = next;
+        if let Some(landing) = state.take_landing() {
+            return (landing, off_the_floor);
+        }
     }
-    assert!(off_the_floor > 10, "{off_the_floor}");
+}
+
+#[test]
+fn a_jump_at_the_end_of_a_fall_leaves_its_harm_as_it_was() {
+    let plain = CollisionWorld::new(floor(0.0)).unwrap();
+    let sphere = plain
+        .clone()
+        .with_body_sphere(BodySphere::new(1.4, 3.0, 1.9))
+        .with_body_room(
+            HeadroomProbe {
+                floor_radius: 0.3,
+                ceiling_radius: 1.4,
+                floor_bias: 0.001,
+                floor_offset: 0.0,
+                retreat: 0.001,
+                permits_missing_floor: false,
+                permits_missing_ceiling: true,
+            },
+            6.0,
+            0.5,
+        );
+    assert!(sphere.body.coupled().is_some() && plain.body.coupled().is_none());
+    for world in [&plain, &sphere] {
+        let mut off_the_floor = 0;
+        for from in 80..160_u8 {
+            let from = f32::from(from) / 2.0;
+            for seconds in [STEP, 0.0167, 0.007] {
+                let (fall, _) = harm(world, from, seconds, false);
+                let (jumped, off) = harm(world, from, seconds, true);
+                off_the_floor += u16::from(off);
+                let note = format!("{from} in {seconds} s: {fall:?}, {jumped:?}");
+                assert!(
+                    (fall.fall_distance - jumped.fall_distance).abs() < 0.01,
+                    "{note}"
+                );
+                assert!(
+                    (fall.impact_speed - jumped.impact_speed).abs() < 0.01,
+                    "{note}"
+                );
+            }
+        }
+        assert!(off_the_floor > 10, "{off_the_floor}");
+    }
 }
