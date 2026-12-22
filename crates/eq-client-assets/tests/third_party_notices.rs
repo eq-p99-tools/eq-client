@@ -3,8 +3,9 @@
 //! The file names versions and commits by hand. When one of these packages
 //! changes in the lock, this fails until someone has compared the new version's
 //! licenses, sources and (for the font crates) embedded files with the notice.
-//! A font the file doesn't cover fails too, in this repository or by the name of
-//! its package.
+//! A font the file doesn't cover fails too: a font file in this repository, or a
+//! package with "font" in its name. A package that embeds a font and is named
+//! otherwise, as `bevy_text` is, goes unnoticed until someone adds it here.
 
 use std::{collections::BTreeSet, fs, path::Path};
 
@@ -64,13 +65,14 @@ fn notice(package: &Locked) -> Option<String> {
     }
 }
 
-/// The font files under a folder, build output and hidden folders aside.
+/// The font files under a folder, hidden folders and build output (`target`,
+/// `target-windows`) aside.
 fn fonts(folder: &Path, found: &mut Vec<String>) {
     for entry in fs::read_dir(folder).expect("a folder") {
         let path = entry.expect("a folder's entry").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if path.is_dir() {
-            if name != "target" && !name.starts_with('.') {
+            if !name.starts_with("target") && !name.starts_with('.') {
                 fonts(&path, found);
             }
         } else if path.extension().is_some_and(|extension| {
@@ -92,8 +94,8 @@ fn the_notices_cover_every_font() {
     let notices = read("THIRD-PARTY-NOTICES.md");
     for font in found {
         assert!(
-            notices.contains(&font),
-            "THIRD-PARTY-NOTICES.md does not name {font}: add it with its license"
+            notices.contains(&format!("`{font}`")),
+            "THIRD-PARTY-NOTICES.md does not name `{font}`: add it with its license"
         );
     }
     for package in locked(&read("Cargo.lock").replace("\r\n", "\n")) {
