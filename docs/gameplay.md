@@ -1184,7 +1184,8 @@ original does, unless the corpse is your own. `/lootnodrop always` always asks
 `/lootnodrop sometimes` asks only about items your class or race can't use,
 and `/lootnodrop never` never asks. The installed client's own words for
 these choices work too. A question left unanswered for 20 seconds loots
-nothing. Loot all leaves an item that would ask for its own click.
+nothing. Loot all leaves an item that would ask for its own click, and says so
+in chat.
 Merchants support selection and buy/sell requests. Giving to NPCs and trading
 with players have separate interaction state; a trade is not complete merely
 because its window opened. Ground pickups and doors use reach checks. World

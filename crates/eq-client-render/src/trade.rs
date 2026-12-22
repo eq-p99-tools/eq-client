@@ -39,6 +39,8 @@ pub(crate) use merchant::{
 
 /// Why nothing is looted while the cursor holds an item.
 const CURSOR_FULL: &str = "Your cursor must be empty to loot.";
+/// Said as Loot all ends with items on the corpse that it won't take.
+const ASKS_FIRST: &str = "The items left are NO DROP. Click one to loot it.";
 
 /// The open loot and merchant windows: what they show besides the world's
 /// lists, which say what is on the corpse and for sale.
@@ -928,6 +930,7 @@ pub(super) fn input(
         }
         Some((_, None, true)) => {
             trade.loot_all = false;
+            chat.history.push(super::chat::system_line(ASKS_FIRST));
         }
         Some((corpse_id, Some(place), _)) => {
             take_loot(
