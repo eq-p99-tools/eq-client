@@ -604,6 +604,10 @@ pub(super) fn drop(
         if let Some(landing) = airborne.take_landing() {
             return (landing.fall_distance <= most).then_some(feet);
         }
+        // Already on the floor below, where the stride never left the ground.
+        if airborne.peak().is_none() {
+            return Some(feet);
+        }
         if from.y - feet.y > most {
             return None;
         }

@@ -80,7 +80,7 @@ fn walk(height: f32, goal: Vec3) -> Result<Vec3, String> {
 
 #[test]
 fn a_routed_walk_strides_up_an_edge_no_higher_than_the_body_takes() {
-    for height in [2.5, 3.5] {
+    for height in [2.5, 3.5, 4.0] {
         let end = walk(height, Vec3::new(30.0, height, -4.0)).unwrap();
         assert!((end.y - height).abs() < 0.1, "{height}: {end}");
     }

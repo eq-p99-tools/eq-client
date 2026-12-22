@@ -3524,7 +3524,7 @@ pub fn harmless_drop(client: InstalledClient, world: &ClientWorld) -> f32 {
 /// climbs no more than a step.
 #[must_use]
 pub fn stride_up(client: InstalledClient, world: &ClientWorld, body: &PlayerBody) -> f32 {
-    const SPARE: f32 = 0.5;
+    const SPARE: f32 = 0.25;
     let race = world.player().map_or(0, |player| player.race);
     if client.falls().is_none_or(|falls| falls.edge_lift.is_none()) {
         return 0.0;

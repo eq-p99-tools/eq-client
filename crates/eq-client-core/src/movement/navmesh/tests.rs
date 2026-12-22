@@ -2251,6 +2251,35 @@ mod routes {
         }
 
         #[test]
+        fn a_step_down_onto_a_slope_is_a_way_down_and_up() {
+            // A platform a step high, and a slope that falls away from its
+            // foot: a stride out ends lower than a step, without a fall.
+            for (high, slope) in [(2.0, 0.3), (1.7, 0.9)] {
+                let mut triangles = block([-20.0, -10.0, -30.0], [20.0, 0.0, 0.0]);
+                let at = |x: f32, z: f32| [x, -high - z * slope, z];
+                triangles.extend([
+                    [at(-20.0, 0.0), at(-20.0, 30.0), at(20.0, 30.0)],
+                    [at(-20.0, 0.0), at(20.0, 30.0), at(20.0, 0.0)],
+                ]);
+                let (world, mesh) = zone(&triangles);
+                let (top, below) = (Vec3::new(0.0, 0.0, -15.0), Vec3::from(at(0.0, 20.0)));
+                for (start, goal, drops) in [(top, below, 1), (below, top, 0)] {
+                    let mut search = mesh.search(SearchRequest {
+                        ledges: crate::movement::Ledges {
+                            down: crate::movement::HARMLESS_DROP,
+                            up: 4.0,
+                        },
+                        ..request(start, goal, Vec::new())
+                    });
+                    found(run(&mut *search, &world, 256).0);
+                    let (_, dropped, repaired, fallback) = planned(&*search);
+                    let planned = (dropped, repaired, fallback);
+                    assert_eq!(planned, (drops, 0, None), "{high} {slope}: {start}");
+                }
+            }
+        }
+
+        #[test]
         fn drops_along_one_ledge_onto_one_floor_are_kept_apart() {
             let (_, mesh) = zone(&platform(8.0, false));
             let links = links(mesh_of(&mesh));
