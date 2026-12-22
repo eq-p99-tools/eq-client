@@ -124,6 +124,9 @@ pub struct SceneLights {
     applied: Option<Colouring>,
     /// The carried lights the meshes were last coloured with.
     carried: Carried,
+    /// What lights the characters now, with the carried lights: None in a zone
+    /// that isn't drawn so.
+    actors: Option<(BaseInputs, Vec<PassLight>)>,
     /// How bright the ground by the player is, and when it was last measured.
     brightness: Option<(f32, Instant)>,
     /// Which meshes may be written this time as a light moves, by turns.
@@ -155,12 +158,37 @@ impl SceneLights {
             worked: Vec::new(),
             applied: None,
             carried: Carried::default(),
+            actors: None,
             brightness: None,
             turn: 0,
             waiting: false,
             fresh: false,
             written: Vec::new(),
         }
+    }
+
+    /// The zone's own lights.
+    fn lamps(&self) -> impl Iterator<Item = PassLight> {
+        self.placed.iter().map(|light| PassLight {
+            position: light.position,
+            radius: light.radius,
+            // The light's level scales its colour (inferred).
+            rgb: light.rgb.map(|channel| channel * light.level),
+        })
+    }
+
+    /// What lights the characters: the inputs, and the lights they take the
+    /// strongest of, the carried ones first. None where the zone light colours
+    /// nothing.
+    pub(crate) fn actors(&self) -> Option<(BaseInputs, Vec<PassLight>)> {
+        let (inputs, carried) = self.actors.as_ref()?;
+        let lights = carried.iter().copied().chain(self.lamps());
+        Some((*inputs, lights.take(crate::actor_light::MOST).collect()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_actors(&mut self, actors: Option<(BaseInputs, Vec<PassLight>)>) {
+        self.actors = actors;
     }
 
     /// Works out the box and the placed lights of each mesh. The zone's own
@@ -170,16 +198,7 @@ impl SceneLights {
     /// characters.
     fn prepare(&mut self) {
         let eqg = self.surface_light == SurfaceLight::Eqg;
-        let placed: Vec<_> = self
-            .placed
-            .iter()
-            .map(|light| PassLight {
-                position: light.position,
-                radius: light.radius,
-                // The light's level scales its colour (inferred).
-                rgb: light.rgb.map(|channel| channel * light.level),
-            })
-            .collect();
+        let placed: Vec<_> = self.lamps().collect();
         let mut turns = HashMap::new();
         self.worked = self
             .meshes
@@ -701,11 +720,26 @@ impl Lamp {
 /// The lights an object takes: the strongest where it stands, by radius over
 /// squared distance, however far they are (0x1000bb70).
 fn strongest(at: [f32; 3], lights: impl Iterator<Item = PassLight>) -> Vec<PassLight> {
-    let score = |light: &PassLight| light.radius / light.distance_squared((at, at));
-    let mut lights: Vec<_> = lights.collect();
-    lights.sort_by(|a, b| score(b).total_cmp(&score(a)));
-    lights.truncate(zone_light::SLOTS);
-    lights
+    let lights: Vec<_> = lights.collect();
+    let ranked = ranked(at, &lights);
+    ranked.map(|index| lights[index]).collect()
+}
+
+/// Which of `lights` those are, the strongest first.
+pub(crate) fn ranked(at: [f32; 3], lights: &[PassLight]) -> impl Iterator<Item = usize> + use<> {
+    let mut slots = [None; zone_light::SLOTS];
+    for (index, light) in lights.iter().enumerate() {
+        let mut next = Some((light.radius / light.distance_squared((at, at)), index));
+        for slot in &mut slots {
+            if next.is_some_and(|(score, _)| slot.is_none_or(|(kept, _)| score > kept)) {
+                std::mem::swap(slot, &mut next);
+            }
+        }
+    }
+    slots
+        .into_iter()
+        .flatten()
+        .map(|(_, index): (f32, usize)| index)
 }
 
 /// The lights a mesh's draw takes: terrain those carried by the player and
@@ -938,9 +972,7 @@ pub fn update(
             (brightness, scene.own_ambient),
         )
     });
-    // With Rich Lighting the GPU lights each pixel; the colours hold the
-    // base alone and no carried light rewrites them.
-    let carried = match (inputs.filter(|_| !rich && dynamic), player.single()) {
+    let carried = match (inputs.filter(|_| dynamic), player.single()) {
         (Some(_), Ok((own, body))) => {
             let eye = eye
                 .single()
@@ -957,6 +989,12 @@ pub fn update(
         }
         _ => Carried::default(),
     };
+    scene.actors = inputs
+        .filter(|_| dynamic)
+        .map(|inputs| (inputs, carried.all.clone()));
+    // With Rich Lighting the GPU lights each pixel; the colours hold the
+    // base alone and no carried light rewrites them.
+    let carried = if rich { Carried::default() } else { carried };
     let colouring = inputs.map_or(Colouring::White, |inputs| {
         Colouring::Lit(inputs, rich, dynamic)
     });

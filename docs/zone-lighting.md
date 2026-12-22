@@ -204,6 +204,8 @@ zone drawn by the engine's sums.
   object (light +0x64). Carried lights are marked (0x10058c80). A classic zone's own
   lights are not (0x1001c03a), so they light its characters alone. An EQG's are where
   their name says so (0x10053bcd); here all of an EQG's lights count.
+- **Characters** [R]: the three strongest of the zone's lights and the carried ones
+  where they stand, ranked the same way (object +0x2c, 0x10009e60).
 - **Terrain** [R]: none of the zone's lights. Its draw uploads no lights at all
   (0x100761a0).
 - **Terrain near a carried light** [I]: pictures of the original show it lit all the
@@ -222,6 +224,25 @@ light, which is up to four on ground with bright baked colours. The meshes near 
 torch take turns, half of them each frame: each writing sends the whole mesh to the
 graphics card.
 
+## Characters
+
+[R] A character is drawn by the sum of a placed model. Its mesh has no light of its own,
+so it takes the ambient, the floor, the sun and its three lights. In a dark zone the side
+away from any lamp is almost black. A picture of the original's Lavastorm at midnight
+shows a Human's back at 0, 0, 1 of 255.
+
+`actor_light.rs` works out each character's three lights, for its body and what it holds.
+Many characters share a mesh and a material, so each drawn part names its lights in its
+mesh tag, and one small picture holds them all. An unlit material has no use for its
+emissive texture, so that picture sits there, and an edit to Bevy's shader
+(`shader_edits.rs`) adds the lights up. The sum is worked out at each pixel, where the
+original's is at each vertex.
+
+This holds for every zone the sum above draws, with Rich Lighting too. Elsewhere, with
+See the World Clearly, and with Use Advanced Lighting off, characters show their textures
+whole. So do the figures in the windows and at character select. Items on the ground still
+do as well: which lights reach them isn't read.
+
 ## The fog (eqgame.exe 0x4940e1, 0x44104c)
 
 [R] The fog ends at the far clip distance in every zone, so it moves with the Far Clip
@@ -235,7 +256,7 @@ takes the header's, where black means a light grey (192 of 255).
 [R] It runs linearly in view depth, not in distance from the eye, and blends the finished
 pixel toward its colour in display values (0x1007da20). Bevy does neither, and every
 surface goes through its one function, so `display_fog.rs` edits Bevy's shader as it is
-loaded. A test fails when a new Bevy no longer holds the lines it edits. This holds for
+loaded (`shader_edits.rs`). A test fails when a new Bevy no longer holds the lines it edits. This holds for
 every zone and every installed client.
 
 A zone drawn by this client's outdoor look keeps its own mix of the header's colour and the
