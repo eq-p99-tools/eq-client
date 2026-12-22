@@ -295,7 +295,7 @@ impl AirborneController {
 
     /// Whether the next valid step can launch a jump: from its starting
     /// floor, including the ordinary raised-floor refresh, or from a little
-    /// over one ([`Self::near_floor`]). This queries the same start as
+    /// over one. This queries the same start as
     /// [`Self::step`], without changing momentum or emitting an event.
     /// Invalid body or physics inputs return false.
     #[must_use]
