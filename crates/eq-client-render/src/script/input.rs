@@ -93,6 +93,15 @@ fn after_replay(mut replayed: ResMut<Replayed>, mut keys: ResMut<ButtonInput<Key
 }
 
 impl AuthoredInput {
+    /// Input in which the script presses this button.
+    #[cfg(test)]
+    pub(crate) fn pressing(button: MouseButton) -> Self {
+        Self {
+            buttons: HashSet::from([button]),
+            ..default()
+        }
+    }
+
     /// Whether the script pressed or let go of a button this frame.
     pub(crate) fn points(&self) -> bool {
         !self.buttons.is_empty()

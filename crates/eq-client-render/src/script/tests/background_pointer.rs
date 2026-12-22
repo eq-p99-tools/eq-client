@@ -1323,7 +1323,7 @@ fn a_control_reads_a_scripts_click_as_it_reads_a_players() {
 /// How often the window changed: its cursor's place, its focus and the rest
 /// of what the operating system would be asked for.
 #[derive(Default, Resource)]
-struct WindowChanges(usize);
+pub(super) struct WindowChanges(pub(super) usize);
 
 type ChangedWindow = Or<(
     Changed<Window>,
@@ -1331,7 +1331,10 @@ type ChangedWindow = Or<(
     Changed<bevy::window::CursorIcon>,
 )>;
 
-fn count_window_changes(windows: Query<(), ChangedWindow>, mut changes: ResMut<WindowChanges>) {
+pub(super) fn count_window_changes(
+    windows: Query<(), ChangedWindow>,
+    mut changes: ResMut<WindowChanges>,
+) {
     changes.0 += windows.iter().count();
 }
 
