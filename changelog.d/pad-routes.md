@@ -5,3 +5,6 @@
 - They ride lifts too: a walk waits beside a lift, calls it with the lift or its
   lever when it stands at the other end, rides it and steps off. Where to get on
   and off comes from the lift's own model, with no list of lifts.
+- A walk waits for a lift that comes back by itself rather than using it again,
+  gets off or rides on when it starts on a lift, and never steps down to where a
+  lift comes to stand.
