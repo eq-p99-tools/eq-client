@@ -80,6 +80,46 @@ fn a_turning_route_waits_before_an_off_leg_climb_but_can_walk_its_planned_slope(
 }
 
 #[test]
+fn a_stride_past_a_leg_goes_up_the_edge_the_way_climbs_next_and_off_no_drop() {
+    // The floor changes height 2.5 ahead, past a leg that ends 1.5 ahead.
+    let world = |beyond: f32| {
+        let mut ground = quad(
+            [-10., 0., -10.],
+            [-10., 0., 2.5],
+            [10., 0., 2.5],
+            [10., 0., -10.],
+        )
+        .to_vec();
+        ground.extend(quad(
+            [-10., beyond, 2.5],
+            [-10., beyond, 20.],
+            [10., beyond, 20.],
+            [10., beyond, 2.5],
+        ));
+        ground.extend(quad(
+            [-10., 0., 2.5],
+            [-10., beyond, 2.5],
+            [10., beyond, 2.5],
+            [10., 0., 2.5],
+        ));
+        CollisionWorld::new(ground).unwrap()
+    };
+    let (feet, toward) = (Vec3::ZERO, Vec3::Z * 1.5);
+    let mut route = Route::new(feet, Vec3::Z * 10., 1., 6.);
+    for (next, beyond, goes) in [
+        (Some(Passage::Climb), 3.5, true),
+        (Some(Passage::Climb), -6., false),
+        (None, 3.5, false),
+        (None, -6., false),
+        (None, 0., true),
+    ] {
+        route.crossings = [None, next].into();
+        let advances = route.can_advance_facing(&world(beyond), feet, toward, 0.);
+        assert_eq!(advances, goes, "{next:?}, {beyond}");
+    }
+}
+
+#[test]
 fn a_routed_turn_keeps_forward_on_the_searched_leg_even_on_level_ground() {
     let world = CollisionWorld::new(quad(
         [-40., 0., -40.],

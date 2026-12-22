@@ -29,11 +29,10 @@ fn ledge(height: f32) -> Vec<[[f32; 3]; 3]> {
     ground
 }
 
-/// Where a route's walk from the low floor to `goal` on the high one ends, by
-/// the frames themselves.
-fn walk(height: f32, goal: Vec3) -> Result<Vec3, String> {
+/// Where a route's walk from `start` on the low floor to `goal` on the high one
+/// ends, by the frames themselves.
+fn walk(height: f32, start: Vec3, goal: Vec3) -> Result<Vec3, String> {
     let ground = ledge(height);
-    let start = Vec3::new(-30.0, 0.0, 3.0);
     let world = with_body(CollisionWorld::new(ground.clone()).unwrap());
     let (mesh, _) = NavMesh::build_in(
         &ground,
@@ -80,9 +79,22 @@ fn walk(height: f32, goal: Vec3) -> Result<Vec3, String> {
 
 #[test]
 fn a_routed_walk_strides_up_an_edge_no_higher_than_the_body_takes() {
+    // Straight at the edge, and slanted at it from near by and far off.
+    let ways = [
+        (Vec3::new(-30.0, 0.0, 3.0), Vec3::new(30.0, 0.0, -4.0)),
+        (Vec3::new(-3.0, 0.0, -15.0), Vec3::new(25.0, 0.0, 13.0)),
+        (Vec3::new(-1.5, 0.0, 10.0), Vec3::new(6.0, 0.0, -16.0)),
+        (Vec3::new(-20.0, 0.0, -17.0), Vec3::new(6.0, 0.0, 13.0)),
+    ];
     for height in [2.5, 3.5, 4.0] {
-        let end = walk(height, Vec3::new(30.0, height, -4.0)).unwrap();
-        assert!((end.y - height).abs() < 0.1, "{height}: {end}");
+        for (start, goal) in ways {
+            let end = walk(height, start, goal.with_y(height)).unwrap();
+            assert!(
+                (end.y - height).abs() < 0.1,
+                "{height} from {start}: ends at {end}"
+            );
+        }
     }
-    walk(5.0, Vec3::new(30.0, 5.0, -4.0)).unwrap_err();
+    let (start, goal) = ways[0];
+    walk(5.0, start, goal.with_y(5.0)).unwrap_err();
 }

@@ -1317,10 +1317,18 @@ impl Route {
         if self.climbing() {
             return true;
         }
+        // Past this leg lies the edge the way strides up next: its face is no
+        // wall, and the floor beyond it may be as high as it likes.
+        let edge = self.crossings.get(1) == Some(&Some(Passage::Climb));
+        let probe = if edge { flat(leg) } else { STRIDE_PROBE };
         // The forward sweep may meet a thin, steep face then leave it again
         // before the next floor sample. Test the full segment at step height.
         if world
-            .ray_distance(feet + Vec3::Y * MAX_GROUNDED_STEP, forward, STRIDE_PROBE)
+            .ray_distance(
+                feet + Vec3::Y * MAX_GROUNDED_STEP,
+                forward,
+                probe.min(STRIDE_PROBE),
+            )
             .is_some()
         {
             return false;
@@ -1329,7 +1337,9 @@ impl Route {
         let floor = |at| world.ground(at, self.height, self.height);
         floor(end)
             .zip(floor(projected))
-            .is_some_and(|(actual, route)| (actual - route).abs() <= MAX_GROUNDED_STEP)
+            .is_some_and(|(actual, route)| {
+                route - actual <= MAX_GROUNDED_STEP && (edge || actual - route <= MAX_GROUNDED_STEP)
+            })
     }
 
     /// Whether a swimmer's own way through the water carries them past the
