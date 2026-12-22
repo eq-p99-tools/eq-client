@@ -117,15 +117,14 @@ fn summary(colours: &[[u8; 4]]) -> String {
 
 /// How far apart the columns [`columns`] looks along are, and how many there
 /// are to each side of the point.
-const COLUMNS: (f32, i32) = (25.0, 3);
+const COLUMNS: (f32, i16) = (25.0, 3);
 
 /// The terrain's faces above and below a grid of spots around a point: what
 /// is drawn there, and the baked colours of its corners.
 fn columns(mesh: &mesh::Mesh<'_>, colours: &[[u8; 4]], around: Vec3) {
     let (step, side) = COLUMNS;
     for (x, y) in (-side..=side).flat_map(|x| (-side..=side).map(move |y| (x, y))) {
-        #[allow(clippy::cast_precision_loss)] // A few steps.
-        let spot = around.truncate() + glam::Vec2::new(x as f32, y as f32) * step;
+        let spot = around.truncate() + glam::Vec2::new(f32::from(x), f32::from(y)) * step;
         println!("  At {spot:.0}:");
         for face in &mesh.triangles {
             let corners = face.vertex_indices.map(|index| index as usize);
