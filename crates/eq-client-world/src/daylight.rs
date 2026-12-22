@@ -1,7 +1,7 @@
-//! Day and night: where a zone has a sky, the scene's brightness, the sun,
-//! the sky's color and the fog follow the time in Norrath. Supported
-//! Titanium zones without a sky are coloured per vertex by `lighting`
-//! (`docs/zone-lighting.md`). The outdoor
+//! Day and night: outdoors ([`outdoors`]), the scene's brightness, the sun,
+//! the sky's color and the fog follow the time in Norrath. Every other
+//! Titanium zone is coloured per vertex by `lighting`, by the sun too where
+//! the zone follows the day ([`follows_day`], `docs/zone-lighting.md`). The outdoor
 //! scene's unlit materials use camera exposure to darken at night. Fog
 //! follows the zone header's distances and color. The hour the sky follows, when dawn and dusk come and
 //! which zones keep one hour are the installed client's
@@ -89,16 +89,37 @@ pub fn sky_minute(clock: ClientClock, zone: Option<u16>, time: Option<GameTime>)
         })
 }
 
+/// Whether the time of day lights a zone: its header's time type is 1, 2 or
+/// 5. The original sets the sun and the ambient from the time type alone
+/// (eqgame.exe 0x4437e5 and 0x441295), never from whether the zone has a
+/// sky, so an open zone sent without one, such as Everfrost, has a sun too.
+#[must_use]
+pub const fn follows_day(zone: &ZoneSky) -> bool {
+    matches!(zone.time_type, 1 | 2 | 5)
+}
+
+/// Whether a zone takes this renderer's outdoor look: plain textures under a
+/// sky, graded by the time of day. A zone that shows no sky can be a forest
+/// or a dungeon whatever its time type (Everfrost and Lower Guk are sent
+/// alike), and one the day doesn't light has no sun, so both are coloured
+/// per vertex instead, where the zone file says what the sun reaches.
+#[must_use]
+pub const fn outdoors(zone: &ZoneSky) -> bool {
+    zone.sky != 0 && follows_day(zone)
+}
+
 /// How a zone is lit at a minute after the sky hour's 12 AM, by a look of day and
-/// night; a zone without a sky keeps the day's light, and a time not yet
-/// given counts as noon.
+/// night. The sun follows the day where the zone does, and the picture is
+/// graded by it only [`outdoors`]; a time not yet given counts as noon.
 pub fn lighting(sky: &ZoneSky, minute: Option<u16>, look: &DayNight) -> Lighting {
-    let outdoors = sky.sky != 0;
-    let (light, dusk) = match minute {
-        Some(minute) if outdoors => (look.daylight(minute), look.twilight(minute)),
+    let at = |followed| match minute {
+        Some(minute) if followed => (look.daylight(minute), look.twilight(minute)),
         _ => (1.0, 0.0),
     };
-    let sky_color = if outdoors {
+    let outdoors = outdoors(sky);
+    let (light, dusk) = at(outdoors);
+    let (sunlight, sunset) = at(follows_day(sky));
+    let sky_color = if sky.sky != 0 {
         mix(
             mix(look.night_sky, look.day_sky, light),
             look.twilight_sky,
@@ -124,8 +145,8 @@ pub fn lighting(sky: &ZoneSky, minute: Option<u16>, look: &DayNight) -> Lighting
         temperature: look.night_temperature * night + look.twilight_temperature * dusk,
         saturation: 1.0 - (1.0 - look.night_saturation) * night,
         sun: (
-            NIGHT_SUN + (DAY_SUN - NIGHT_SUN) * light,
-            mix(mix(MOONLIGHT, [1.0; 3], light), SUNSET, dusk * 0.5),
+            NIGHT_SUN + (DAY_SUN - NIGHT_SUN) * sunlight,
+            mix(mix(MOONLIGHT, [1.0; 3], sunlight), SUNSET, sunset * 0.5),
         ),
         ambient: (
             NIGHT_AMBIENT + (DAY_AMBIENT - NIGHT_AMBIENT) * light,
@@ -273,20 +294,21 @@ pub fn update(
     if !clearly && observer_dark {
         let vision = crate::lighting::observer(world, names.as_deref());
         let darkness = lit_minute
-            .filter(|_| sky.sky != 0)
+            .filter(|_| outdoors(&sky))
             .map_or(0.0, |minute| 1.0 - day_night.daylight(minute));
         crate::lighting::adjust(
             &mut lit,
             vision,
             interior.then(|| {
-                crate::lighting::interior_ambient(
+                let ambient = crate::lighting::interior_ambient(
                     sky.time_type,
                     lit_minute,
                     vision,
                     scene_lights
                         .as_deref()
                         .and_then(crate::lighting::SceneLights::day),
-                )
+                );
+                (ambient, follows_day(&sky))
             }),
             darkness,
         );
