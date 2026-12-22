@@ -1152,7 +1152,8 @@ closing the merchant or changing its catalog, inventory or admission discards
 the selection. Only one merchant action can be pending. An action unanswered
 for 3 seconds shows an unknown outcome and leaves the purse unknown until the
 server answers after all, states the coins, or stays silent for about 10 seconds
-more, which means that it refused. It is never retried automatically.
+more, which means that it refused. The window lets another trade go meanwhile,
+but not the same one. It is never retried automatically.
 
 Selecting a carried item for a merchant keeps its inventory square highlighted
 when the pointer leaves. Titanium shows its local sale quote before submission;
