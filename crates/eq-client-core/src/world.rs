@@ -11,6 +11,7 @@ mod abilities;
 mod admission;
 mod answers;
 mod assist;
+mod attack;
 mod bazaar;
 mod belongings;
 mod camping;
@@ -56,6 +57,7 @@ mod vitals;
 mod who;
 mod zone;
 
+pub use attack::AutoAttack;
 pub use bazaar::{BazaarRequest, BazaarSearch, BazaarStatus};
 pub use cast_begin::{BeginSpell, OtherCastBegin};
 pub use casting::{CastNews, Casting, Cooldowns, NoSpells, SpellCatalog, SpellTiming};
@@ -348,6 +350,8 @@ pub struct ClientWorld {
     /// auto attack on an answer (`AttackOnAssist`, read R49-8 d) sees each
     /// once.
     assist: assist::Assist,
+    /// The player's auto attack, as this client asked for it.
+    attack: AutoAttack,
     /// The player's raid, its invitation and the raid news on the way.
     raids: raid::Raids,
     /// Item definitions the server sent for inspection.
@@ -452,6 +456,7 @@ impl ClientWorld {
             changes.merchant_trade = self.follow_trade(update);
         }
         self.void_requests();
+        self.attack.news(changes.reset, changes.attack_ended);
         changes
     }
 
@@ -522,6 +527,7 @@ impl ClientWorld {
             skills_revision: self.skills_revision.wrapping_add(1),
             training_revision: self.training_revision.wrapping_add(1),
             merchant_revision: self.merchant_revision.wrapping_add(1),
+            attack: std::mem::take(&mut self.attack),
             ..Self::default()
         };
     }

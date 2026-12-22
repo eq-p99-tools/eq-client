@@ -15,11 +15,10 @@ mod load_tests;
 pub(super) fn shown_now(
     shows: Shows,
     world: &eq_client_core::world::ClientWorld,
-    combat: &crate::combat::CombatState,
     trade: &crate::trade::TradeState,
 ) -> Option<bool> {
     Some(match shows {
-        Shows::Attacking => combat.auto_attack,
+        Shows::Attacking => world.attack().on(),
         Shows::WhilePetSits(sits) => {
             let pet_sits = world
                 .pet()
@@ -103,8 +102,7 @@ pub(crate) fn show(
     online: Res<crate::online::OnlineState>,
     labels: LabelResources<'_>,
     (breath, real): (Res<crate::breath::State>, crate::real_clock::RealClock),
-    (combat, trade, book, requests): (
-        Res<crate::combat::CombatState>,
+    (trade, book, requests): (
         Res<crate::trade::TradeState>,
         Res<crate::spellbook::BookView>,
         Res<crate::hud::action_bar::ActionRequests>,
@@ -121,7 +119,7 @@ pub(crate) fn show(
             .unwrap_or(tint.1);
     }
     let estimate = labels.0.resource_estimate;
-    show_boxes(&mut boxes, world, &combat, &trade);
+    show_boxes(&mut boxes, world, &trade);
     fill_gauges(&mut fills, world, (estimate, &requests), &breath, now);
     for (tint, mut image) in &mut lines {
         let ratio = lines_source(world, (estimate, &requests), tint.0, now);
@@ -312,11 +310,10 @@ fn lines_fraction(fraction: f32) -> f32 {
 fn show_boxes(
     boxes: &mut Query<(&Shows, &mut Visibility)>,
     world: &eq_client_core::world::ClientWorld,
-    combat: &crate::combat::CombatState,
     trade: &crate::trade::TradeState,
 ) {
     for (shows, mut visibility) in boxes {
-        let Some(shown) = shown_now(*shows, world, combat, trade) else {
+        let Some(shown) = shown_now(*shows, world, trade) else {
             continue;
         };
         visibility.set_if_neq(if shown {

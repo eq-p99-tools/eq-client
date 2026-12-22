@@ -39,7 +39,6 @@ impl Host {
             .init_resource::<crate::motion::Controls>()
             .init_resource::<crate::chat::ChatState>()
             .init_resource::<crate::notices::Lines>()
-            .init_resource::<crate::combat::CombatState>()
             .init_resource::<TradeState>()
             .init_resource::<crate::items::ItemState>()
             .init_resource::<crate::inventory::InventoryState>()

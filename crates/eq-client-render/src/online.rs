@@ -153,7 +153,6 @@ pub(super) struct Panels<'w> {
     motion: ResMut<'w, super::motion::Controls>,
     movement_sync: Option<ResMut<'w, super::options::MovementSync>>,
     inventory: ResMut<'w, super::inventory::InventoryState>,
-    combat: ResMut<'w, super::combat::CombatState>,
     trade: ResMut<'w, super::trade::TradeState>,
     items: ResMut<'w, super::items::ItemState>,
     book: Option<ResMut<'w, super::spellbook::BookSelection>>,
@@ -234,9 +233,6 @@ impl Panels<'_> {
         self.trade.killed(state.world(), &changes.kills, now);
         if let Some(text) = self.combat_text.as_mut() {
             text.hear(state.world(), &changes.damage, true);
-        }
-        if changes.attack_ended {
-            self.combat.end_quietly();
         }
         if changes.inventory {
             self.inventory.refresh(state.world.inventory().stale());
@@ -438,7 +434,6 @@ impl Panels<'_> {
         ) {
             state.deletion.ended();
             // Requests and choices made in the old admission are void.
-            self.combat.reset();
             *self.items = super::items::ItemState::default();
             if let Some(book) = self.book.as_mut() {
                 **book = super::spellbook::BookSelection::default();
