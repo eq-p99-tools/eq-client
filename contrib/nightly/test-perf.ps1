@@ -195,6 +195,14 @@ try {
         Assert-Equal (Test-ByScript '0123456789' 1).verdict $case[1] "a script that is '$($case[0])'"
     }
 
+    # A new state, read again, says nothing where there was no script and no patch.
+    function Invoke-Git([string]$dir, [string[]]$arguments) { if ($arguments[0] -eq 'rev-list') { 'b' } elseif ($arguments[-1] -match '^good|~1$') { 'g' } else { 'b' } }
+    $Name = 'x'; $Good = 'good'; $Bad = 'bad'; $Repeats = 0; $TimeoutMinutes = 1; $Script = ''; $Patch = ''; $Test = 't'; $Package = 'p'; $Scene = ''; $Metric = 'mean_ms'
+    $file = Join-Path $Here 'state-new.json'
+    Set-Content -LiteralPath $file -Value (New-State | ConvertTo-Json -Depth 10) -Encoding UTF8
+    $again = (Read-State $file).reproducer
+    Assert-Equal "$($null -eq $again.script) $($null -eq $again.patch) $($again.test)" 'True True t' 'a reproducer without a script or a patch has none after a restart'
+
     # The state survives being saved and read again and again.
     $file = Join-Path $Here 'state-test.json'
     $state = [ordered]@{ outcome = 'x'; why = 'y'; line = @('a', 'b'); one = @('a'); answers = [ordered]@{ a = [ordered]@{ figures = [ordered]@{ mine_runs = @(1.5, 2.5) } } } }

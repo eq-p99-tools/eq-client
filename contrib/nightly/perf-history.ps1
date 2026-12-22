@@ -41,15 +41,18 @@ function Get-Value($object, [string]$name) {
 # The figures of $now above $before by more than the limits, worst first: name, before, now, percent.
 function Compare-Figures($now, $before) {
     $limits = Get-Limits
+    $order = 0
     $slower = @(foreach ($name in $limits.Keys) {
         $new = Get-Value $now $name; $old = Get-Value $before $name
         if ($null -eq $new -or $null -eq $old) { continue }
         $grown = [double]$new - [double]$old
         if ($grown -lt $limits[$name].least -or $grown -lt [double]$old * $limits[$name].share) { continue }
         $percent = if ([double]$old) { [math]::Round($grown / [double]$old * 100, 1) } else { $null }
-        [pscustomobject]@{ name = $name; before = [double]$old; now = [double]$new; percent = $percent }
+        $order++
+        [pscustomobject]@{ name = $name; order = $order; before = [double]$old; now = [double]$new; percent = $percent }
     })
-    $slower | Sort-Object { if ($null -eq $_.percent) { 1000 } else { $_.percent } } -Descending
+    # PowerShell 5.1 does not keep the order of equals, so that is a key of its own.
+    $slower | Sort-Object { - $(if ($null -eq $_.percent) { 1000 } else { $_.percent }) }, order
 }
 
 function Format-Slower($slower) {
@@ -178,13 +181,13 @@ function Get-Level($current, $setup) {
             $figures = [ordered]@{}
             foreach ($other in $names) { if ((Get-Field (Get-Field $again $other) 'head') -ceq $set.head) { $figures[$other] = $again.$other.value } }
             $mark = [pscustomobject]@{ head = $set.head; network_pin = $set.network_pin; figures = $figures }
-            $known[$name] = @([pscustomobject]@{ value = [double]$set.value; firm = $true; mark = $mark })
+            $known[$name] = @([pscustomobject]@{ value = [double]$set.value; firm = $true; night = 0; mark = $mark })
         }
         if ($verdict -ne 'good') { continue }
         $mark = [pscustomobject]@{ head = $record.head; network_pin = Get-Field $record 'network_pin'; figures = $record }
         foreach ($name in $names) {
             $value = Get-Field $record $name
-            if ($null -ne $value) { $known[$name] += [pscustomobject]@{ value = [double]$value; firm = $false; mark = $mark } }
+            if ($null -ne $value) { $known[$name] += [pscustomobject]@{ value = [double]$value; firm = $false; night = $known[$name].Count; mark = $mark } }
         }
     }
     $level = [ordered]@{}
@@ -192,8 +195,8 @@ function Get-Level($current, $setup) {
         $nights = @($known[$name])
         if (-not $nights.Count) { continue }
         $levels = @($nights | Where-Object { $_.firm })
-        for ($i = 0; $i -le $nights.Count - 3; $i++) { $levels += @($nights[$i..($i + 2)] | Sort-Object value)[1] }
-        $level[$name] = if ($levels.Count) { $levels | Sort-Object value | Select-Object -First 1 } else { $nights[0] }
+        for ($i = 0; $i -le $nights.Count - 3; $i++) { $levels += @($nights[$i..($i + 2)] | Sort-Object value, night)[1] }
+        $level[$name] = if ($levels.Count) { $levels | Sort-Object value, night | Select-Object -First 1 } else { $nights[0] }
     }
     $level
 }

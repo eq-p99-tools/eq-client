@@ -31,10 +31,12 @@ function New-State {
         throw "$Good is not on the first-parent line that leads to $Bad."
     }
     $repeatCount = if ($Repeats -gt 0) { $Repeats } elseif ($Scene) { 3 } else { 1 }
+    # Every field needs a value of its own: PowerShell 5.1 writes the nothing of an `if` without `else`
+    # as {}, which is not $null when the state is read again.
     [ordered]@{
         name = $Name; started = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ssK'); machine = [Environment]::MachineName
-        reproducer = [ordered]@{ script = $(if ($Script) { (Resolve-Path -LiteralPath $Script).Path }); test = $Test; package = $Package
-            patch = $(if ($Patch) { (Resolve-Path -LiteralPath $Patch).Path }); scene = $Scene; metric = $Metric
+        reproducer = [ordered]@{ script = $(if ($Script) { (Resolve-Path -LiteralPath $Script).Path } else { $null }); test = $Test; package = $Package
+            patch = $(if ($Patch) { (Resolve-Path -LiteralPath $Patch).Path } else { $null }); scene = $Scene; metric = $Metric
             repeats = $repeatCount; timeout_minutes = $TimeoutMinutes }
         good = $goodSha; bad = $badSha; line = $line; answers = [ordered]@{}; controls = $null
         outcome = $null; why = $null; first_bad = $null; range = $null
