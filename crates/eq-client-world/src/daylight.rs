@@ -100,7 +100,7 @@ pub const fn follows_day(zone: &ZoneSky) -> bool {
 
 /// Whether a zone takes this renderer's outdoor look: plain textures under a
 /// sky, graded by the time of day. A zone that shows no sky can be a forest
-/// or a dungeon whatever its time type (Everfrost and Lower Guk are sent
+/// or a dungeon whatever its time type (Everfrost and Mistmoore are sent
 /// alike), and one the day doesn't light has no sun, so both are coloured
 /// per vertex instead, where the zone file says what the sun reaches.
 #[must_use]

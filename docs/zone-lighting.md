@@ -12,7 +12,7 @@ This client draws a zone that has both a sky and a day by its own outdoor
 look, as the module notes of `daylight.rs` describe. It draws every other
 zone by the engine's sum below. That includes open zones a server sends
 without a sky, such as Everfrost, and dungeons that follow the day, such as
-Lower Guk: the header doesn't tell them apart, but the weight each vertex
+Mistmoore: the header doesn't tell them apart, but the weight each vertex
 carries does. The Mac-era client's engine
 isn't read, so its zones are drawn as before.
 
@@ -145,8 +145,8 @@ system's colours themselves are in the installed sky files, which aren't read.
 
 [R] No region or zone flag keeps the sun out of a hall: the engine multiplies
 both the ambient and the sun by the vertex's weight A, but not the point lights.
-So open snow is bright at noon and a
-dungeon's halls, whose vertices carry almost no weight, stay dark.
+So open snow is bright at noon, while halls whose vertices carry little weight
+stay dim.
 
 ## Which lights a draw takes
 
