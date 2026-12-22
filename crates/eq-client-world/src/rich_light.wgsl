@@ -63,9 +63,9 @@ fn to_linear(gamma: vec3<f32>) -> vec3<f32> {
 // each picture by the vertex's share of it, each share held to 0-1 but the
 // two not made to add up to 1, then doubled, shaded by the coverage and
 // multiplied by the vertex's colour. The loader gives every vertex the same
-// grey, 0x808080 (0x10052720), which undoes the doubling. That this grey is
-// what reaches the effect is inferred: the ground's baked colours, which are
-// not read here, may take its place.
+// grey, 0x808080 (0x10052720), which undoes the doubling: inferred, but the
+// ground in the original's pictures of Lavastorm is no brighter. The light on
+// it, with its baked colour, is the vertex colour (`Effect::Ground`).
 const VERTEX_GREY: f32 = 128.0 / 255.0;
 
 fn ground(first: vec3<f32>, in: VertexOutput) -> vec3<f32> {

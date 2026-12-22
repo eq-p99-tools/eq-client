@@ -31,6 +31,7 @@ pub mod scale;
 pub mod sidl;
 mod skeleton;
 pub mod skills;
+mod sky_light;
 pub mod sounds;
 pub mod spells;
 pub mod strings;
@@ -117,7 +118,8 @@ pub struct ZonePrimitive {
     pub material_mode: MaterialMode,
     /// The light baked into each vertex, as RGBA bytes: the RGB is light the
     /// vertex has of its own and the alpha how much of the zone ambient it
-    /// takes. One per position, or empty when the mesh has none. See
+    /// takes. One per position, or empty when the mesh has none, as an EQG's
+    /// lava, which glows. See
     /// `docs/zone-lighting.md`.
     pub light: Vec<[u8; 4]>,
 }
@@ -204,8 +206,9 @@ pub struct ZoneObject {
     pub rotation: [f32; 4],
     /// Scale along the X, Y, and Z axes.
     pub scale: [f32; 3],
-    /// The placement's own baked vertex light (WLD 0x15 -> 0x33 -> 0x32), one
-    /// per vertex of its model's mesh, as in [`ZonePrimitive::light`].
+    /// The placement's own baked vertex light (WLD 0x15 -> 0x33 -> 0x32, an
+    /// EQG's list), as in [`ZonePrimitive::light`]: one per vertex of its
+    /// model's one mesh, or of the model's primitives one after another.
     pub light: Option<Vec<[u8; 4]>>,
 }
 
@@ -224,6 +227,9 @@ pub struct ZoneAsset {
     pub point_lights: Vec<lighting::PlacedLight>,
     /// The installed program's day light tables, when it holds them.
     pub day_light: Option<lighting::DayLight>,
+    /// The colours of the zone's own sky, read where [`SurfaceLight::Eqg`]
+    /// lights it.
+    pub sky_light: Option<lighting::SkyLight>,
     /// Deduplicated diffuse textures used by `primitives`.
     pub textures: Vec<ZoneTexture>,
     /// Reusable static models referenced by placed objects.
@@ -245,8 +251,22 @@ pub struct ZoneAsset {
     /// Which of its two archives this is, for a zone installed both ways; the
     /// default for any other.
     pub layout: ZoneLayout,
+    /// Which of the original's effects light its surfaces.
+    pub surface_light: SurfaceLight,
     /// Solid terrain triangles independent of material visibility.
     pub collision: Vec<[[f32; 3]; 3]>,
+}
+
+/// Which of the original's effects light a zone's surfaces, and so what the
+/// light baked into them means.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SurfaceLight {
+    /// Those of the classic zones, and of a zone with no light baked into its
+    /// ground.
+    #[default]
+    Classic,
+    /// Those of an EQG whose ground has light baked into it.
+    Eqg,
 }
 
 /// Authored properties of one terrain draw call, independent of its blend mode.
@@ -596,6 +616,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         terrain_materials,
         point_lights,
         day_light: None,
+        sky_light: None,
         textures,
         models,
         objects,
@@ -604,6 +625,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         object_lights_skipped: report.lights_skipped,
         pictureless: Vec::new(),
         layout: ZoneLayout::default(),
+        surface_light: SurfaceLight::default(),
         collision,
     })
 }

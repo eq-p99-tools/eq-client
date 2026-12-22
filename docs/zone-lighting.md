@@ -13,7 +13,9 @@ look, as the module notes of `daylight.rs` describe. It draws every other
 zone by the engine's sum below. That includes open zones a server sends
 without a sky, such as Everfrost, and dungeons that follow the day, such as
 Mistmoore: the header doesn't tell them apart, but the weight each vertex
-carries does. The Mac-era client's engine
+carries does. A zone read from an EQG whose ground has light baked into it, such as
+the newer Lavastorm, is drawn by the engine's sums whatever its sky, since its
+textures alone are never its look ([below](#the-effects-of-an-eqg)). The Mac-era client's engine
 isn't read, so its zones are drawn as before.
 
 The original draws zone geometry in its graphics engine, EQGraphicsDX9.dll.
@@ -149,6 +151,44 @@ system's colours themselves are in the installed sky files, which aren't read.
 both the ambient and the sun by the vertex's weight A, but not the point lights.
 So open snow is bright at noon, while halls whose vertices carry little weight
 stay dim.
+
+## The effects of an EQG
+
+An EQG's placed models and its ground blended from two pictures have effects of their
+own (EQGraphicsDX9.dll). V and A are the vertex's baked colour and alpha as above, Amb
+the ambient, Spec the floor and Dir the sun's colour, here none of them halved:
+
+- **a placed model** (SModelC1): V + Spec + Amb × A + Dir × max(0, N·L) × A, and up to
+  three point lights, each its colour × min(0.05 R² / d², 2) × N·L. The third falls off
+  like the others. [R]
+- **the blended ground** (RegionTerrain): 0.2 V + Spec + 2 Amb × A + Dir × max(0, N·L) × A
+  and three point lights the same way. The sum is saturated and then multiplied by V
+  again, so the baked colour tints all the light the ground takes. [R]
+
+Its other ground takes the RegionC1 sum. Its lava is drawn without light: the
+original lights lava only where its picture is opaque and shows its glow elsewhere
+(RegionLava), and most of the picture isn't.
+
+**What pictures of the original decide.** [I] Lavastorm at noon and at midnight, with a
+lantern and without, settles three things the reads leave open:
+
+- the inputs are whole, not halves: at noon the ground is at its ceiling;
+- the ground takes carried lights: near them it reaches by night the brightness it has by
+  day, no more;
+- the ground is the baked colour times the plain blend of its pictures.
+
+**Which lights.** [R] A placed model takes the three strongest of the zone's lights and
+the carried ones where it stands, by radius over squared distance, however far
+(0x1000bb70). The ground takes the nearest within reach, as below; how the engine
+picks them for it isn't read.
+
+**The day.** [R] In a zone with a sky the ambient, the sun and the moon are the sky's own
+(`Resources/Sky`): `sky.ini` names the zone's weather, `weather.ini` that weather's
+colour maps and when each begins, and the last column of a map holds the three colours.
+Lavastorm's sun and moon are all but black there. This client reads them for these zones
+(`sky_light.rs`), and takes the program's tables where they can't be read. The scene
+isn't darkened again at night, and characters stand in the zone's ambient, as in every
+zone drawn by the engine's sums.
 
 ## Which lights a draw takes
 

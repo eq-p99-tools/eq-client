@@ -301,11 +301,10 @@ pub fn update(
             interior.then(|| {
                 crate::lighting::interior_ambient(
                     sky.time_type,
-                    lit_minute,
                     vision,
                     scene_lights
                         .as_deref()
-                        .and_then(crate::lighting::SceneLights::day),
+                        .and_then(|scene| scene.daytime(lit_minute)),
                 )
             }),
             darkness,

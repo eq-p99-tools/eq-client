@@ -1172,6 +1172,7 @@ pub(crate) mod tests {
                 .collect(),
             point_lights: vec![],
             day_light: None,
+            sky_light: None,
             models: vec![],
             objects: vec![],
             objects_unplaced: 0,
@@ -1179,6 +1180,7 @@ pub(crate) mod tests {
             object_lights_skipped: 0,
             pictureless: Vec::new(),
             layout: eq_client_assets::ZoneLayout::default(),
+            surface_light: eq_client_assets::SurfaceLight::default(),
             collision: vec![],
         }
     }
