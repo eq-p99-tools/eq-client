@@ -4834,7 +4834,7 @@ mod producer_pending {
             receive_cast_answer(
                 &mut app,
                 submitted.stamp.session_id,
-                CastAnswer::Superseded { spell_id: u32::MAX },
+                CastAnswer::Cleared { spell_id: u32::MAX },
             );
             expect_cast_loot_gate(&mut app, &rx, false);
             pending(&mut app, producer, &submitted);
