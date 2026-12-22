@@ -257,3 +257,22 @@ fn a_ledge_over_water_is_a_way_in_but_not_out() {
     let (progress, _) = search(&mesh, &world, (ends.1, ends.0), Some(0.0));
     assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
 }
+
+#[test]
+fn a_wide_sea_is_crossed_without_a_search_all_over_it() {
+    // Two beaches 1,600 apart on open water as wide: far more of it than one
+    // search looks at.
+    let near = strip(&[(-840.0, 0.0), (-800.0, -20.0)]);
+    let far = strip(&[(800.0, -20.0), (840.0, 0.0)]);
+    let sea = (
+        Vec3::new(-840.0, -60.0, -840.0),
+        Vec3::new(840.0, SURFACE, 840.0),
+    );
+    let (world, mesh) = zone(&[near, far].concat(), vec![sea]);
+    let ends = (Vec3::new(-839.0, -0.5, 0.0), Vec3::new(839.0, -0.5, 0.0));
+    let (progress, search) = search(&mesh, &world, ends, Some(0.0));
+    let path = found(progress);
+    assert!(swum(&path, &*search).len() > 100, "{}", path.len());
+    let (looked, _) = search.searched();
+    assert!(looked < 5_000, "{looked}");
+}
