@@ -90,6 +90,7 @@ fn a_find_guide_plans_supported_ground_without_a_fall_or_partial_route() {
         height: 6.5,
         doors: Vec::new(),
         pads: std::sync::Arc::default(),
+        lifts: std::sync::Arc::default(),
         drops: false,
         scope: Scope::Whole,
     };

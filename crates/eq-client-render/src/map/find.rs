@@ -368,6 +368,7 @@ fn start(
                 height: body_height,
                 doors: Vec::new(),
                 pads: std::sync::Arc::default(),
+                lifts: std::sync::Arc::default(),
                 drops: false,
                 scope: Scope::Whole,
             },

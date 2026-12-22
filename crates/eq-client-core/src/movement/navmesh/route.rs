@@ -5,7 +5,7 @@
 use super::NavMesh;
 use crate::movement::{
     Passage,
-    path::{CLEARANCE, DOOR_TOLL},
+    path::{CLEARANCE, DOOR_TOLL, LIFT_TOLL},
 };
 use glam::{Vec2, Vec3};
 use std::cmp::Ordering;
@@ -28,13 +28,14 @@ pub(super) struct GroundLink {
 }
 
 /// What the way from `start` to `end` through `passage` costs: a walk its
-/// length, a door a toll more, and a pad the toll alone, so a route takes
-/// neither to save a few steps.
+/// length, a door a toll more, a pad the toll alone and a lift a longer one
+/// for the wait, so a route takes none of them to save a few steps.
 pub(super) fn passage_cost(passage: Option<Passage>, start: Vec3, end: Vec3) -> f32 {
     match passage {
-        None => start.distance(end),
+        None | Some(Passage::Board(_) | Passage::Alight(_)) => start.distance(end),
         Some(Passage::Door(_)) => start.distance(end) + DOOR_TOLL,
         Some(Passage::Pad) => DOOR_TOLL,
+        Some(Passage::Ride(_)) => start.distance(end) + LIFT_TOLL,
     }
 }
 

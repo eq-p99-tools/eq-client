@@ -1,7 +1,7 @@
-//! The zone's teleporter pads as links between the mesh's polygons, for one
-//! search.
+//! The zone's teleporter pads and lifts as links between the mesh's polygons,
+//! for one search.
 use super::{NavMesh, route::GroundLink};
-use crate::movement::{CollisionWorld, PadLink, Passage};
+use crate::movement::{CollisionWorld, LiftLink, PadLink, Passage};
 use glam::Vec3;
 use std::collections::BTreeMap;
 
@@ -10,29 +10,45 @@ use std::collections::BTreeMap;
 const PER_WAY: usize = 4;
 
 impl NavMesh {
-    /// The islands a walk from polygon `from` reaches on foot and by `pads`,
-    /// its own first. No door or drop is counted.
+    /// The islands a walk from polygon `from` reaches on foot, by `pads` and
+    /// by `lifts`, its own first. No door or drop is counted.
     #[must_use]
-    pub fn islands_by_pads(&self, from: u32, pads: &[PadLink]) -> Vec<u32> {
+    pub fn islands_carried(&self, from: u32, pads: &[PadLink], lifts: &[LiftLink]) -> Vec<u32> {
         let ways: Vec<_> = pads
             .iter()
-            .filter_map(|pad| {
+            .map(|pad| (pad.entrance, pad.landing))
+            .chain(lifts.iter().map(|lift| (lift.wait, lift.leave)))
+            .filter_map(|(start, end)| {
                 let island = |at| self.locate(at).map(|(polygon, _)| self.island_of(polygon));
-                Some((island(pad.entrance)?, island(pad.landing)?))
+                Some((island(start)?, island(end)?))
             })
             .collect();
         let mut reached = vec![self.island_of(from)];
         let mut next = 0;
         while let Some(&at) = reached.get(next) {
             next += 1;
-            for &(entrance, landing) in &ways {
-                if entrance == at && !reached.contains(&landing) {
-                    reached.push(landing);
+            for &(start, end) in &ways {
+                if start == at && !reached.contains(&end) {
+                    reached.push(end);
                 }
             }
         }
         reached
     }
+}
+
+/// A link for each ride on a lift. Every point of one was walked where it was
+/// made, with the lift standing at each end.
+pub(super) fn rides(mesh: &NavMesh, lifts: &[LiftLink]) -> impl Iterator<Item = GroundLink> {
+    lifts.iter().filter_map(|lift| {
+        Some(GroundLink {
+            passage: Some(Passage::Ride(lift.to())),
+            from: mesh.locate(lift.wait)?.0,
+            to: mesh.locate(lift.leave)?.0,
+            start: lift.wait,
+            end: lift.leave,
+        })
+    })
 }
 
 /// A link for each pad entrance the walker can stand at, from its polygon to

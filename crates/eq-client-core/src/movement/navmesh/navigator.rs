@@ -13,8 +13,8 @@ use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
 };
 use crate::movement::{
-    CollisionWorld, Fallback, GridNavigator, MAX_GROUNDED_STEP, Navigator, Passage, PathProgress,
-    PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
+    CollisionWorld, Fallback, GridNavigator, LiftLink, MAX_GROUNDED_STEP, Navigator, Passage,
+    PathProgress, PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
 };
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
@@ -414,8 +414,11 @@ impl MeshSearch {
     }
 
     /// The doors' boxes: a listed door's widened by the walker's reach and
-    /// costing a toll to pass, one that can't be opened closed.
-    fn areas(world: &CollisionWorld, doors: &[u8]) -> Areas {
+    /// costing a toll to pass, one that can't be opened closed. A lift the way
+    /// may ride has none: its box takes in all the floor its arms reach over,
+    /// where it is boarded too, and it won't stand there for long. The legs
+    /// are still walked against it.
+    fn areas(&self, world: &CollisionWorld, doors: &[u8]) -> Areas {
         let mut areas = Areas {
             toll: DOOR_TOLL,
             below: MAX_GROUNDED_STEP,
@@ -425,7 +428,7 @@ impl MeshSearch {
             if doors.contains(&door) {
                 let widen = Vec3::new(BODY_REACH, 0.0, BODY_REACH);
                 areas.tolled.push((low - widen, high + widen));
-            } else {
+            } else if !self.request.lifts.iter().any(|lift| lift.from.id == door) {
                 areas.closed.push((low, high));
             }
         }
@@ -454,6 +457,7 @@ impl MeshSearch {
         // estimate by distance holds: the search takes the cheapest first.
         let weight = if pads.is_empty() { MESH_WEIGHT } else { 0.0 };
         links.extend(pads);
+        links.extend(super::pads::rides(&self.mesh, &self.request.lifts));
         if !self.mesh.reaches(from, to, self.request.drops) {
             if let Some(link) =
                 super::seams::crossing(&self.mesh, world, from, to, self.request.height)
@@ -467,7 +471,7 @@ impl MeshSearch {
             (start, from),
             (goal, to),
             weight,
-            Self::areas(world, doors),
+            self.areas(world, doors),
             self.request.drops,
         )
         .with_ground_links(links))
@@ -567,6 +571,27 @@ impl MeshSearch {
             // No walk joins a pad to where it lands: the last leg ended on
             // the pad, and the link was checked where it was made.
             self.walked.push(leg.to, leg.passage);
+            return Checked::Stood;
+        }
+        if let Some(Passage::Ride(end)) = leg.passage {
+            // As for a pad. The last leg ended where the walker waits.
+            let ride = self
+                .request
+                .lifts
+                .iter()
+                .filter(|ride| ride.to() == end && ride.leave == leg.to)
+                .min_by(|a, b| {
+                    let near = |ride: &LiftLink| ride.wait.distance_squared(from);
+                    near(a).total_cmp(&near(b))
+                });
+            let Some(ride) = ride.copied() else {
+                return Checked::Repair(self.repair(from, leg.to));
+            };
+            self.walked
+                .push(ride.board, Some(Passage::Board(ride.from)));
+            self.walked.push(ride.arrive, leg.passage);
+            self.walked.push(ride.edge, Some(Passage::Alight(end)));
+            self.walked.push(ride.leave, Some(Passage::Alight(end)));
             return Checked::Stood;
         }
         if !leg.drop && !leg.piece && flat(leg.to - from) > PIECE {

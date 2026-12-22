@@ -55,6 +55,7 @@ fn search(
         height: 6.0,
         doors,
         pads: Arc::default(),
+        lifts: Arc::default(),
         drops: false,
         scope: Scope::Whole,
         goal_height: None,
@@ -232,7 +233,7 @@ fn a_refused_door_loses_its_connection_and_never_crosses_the_closed_leaf() {
                 assert!(feet.distance(goal) > 10.0);
                 return;
             }
-            other @ RouteStep::OpenDoor(_) => panic!("{other:?}"),
+            other @ (RouteStep::OpenDoor(_) | RouteStep::Lift(_)) => panic!("{other:?}"),
         }
     }
     panic!("refused door did not end the route");
@@ -289,6 +290,7 @@ fn an_exact_place_does_not_arrive_on_the_floor_under_its_goal() {
         height: 6.0,
         doors: Vec::new(),
         pads: Arc::default(),
+        lifts: Arc::default(),
         drops: false,
         scope: Scope::Local,
         goal_height: Some(1.0),

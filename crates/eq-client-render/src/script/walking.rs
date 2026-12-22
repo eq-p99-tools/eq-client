@@ -11,8 +11,8 @@ use eq_client_assets::{regions::ZoneLine, ui::InstalledClient};
 use eq_client_core::{
     WorldPosition,
     movement::{
-        CollisionWorld, GridNavigator, Navigator, PadLink, PathProgress, Route,
-        Scope as SearchScope, SearchRequest,
+        CollisionWorld, GridNavigator, Navigator, PathProgress, Route, Scope as SearchScope,
+        SearchRequest,
         navmesh::{MeshNavigator, NavMesh},
     },
 };
@@ -21,8 +21,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-mod pads;
-pub(super) use pads::{Moves, Pads};
+mod carried;
+use carried::Ways;
+pub(super) use carried::{Carried, Moves};
+#[cfg(test)]
+mod lifts_tests;
 #[cfg(test)]
 mod pads_tests;
 #[cfg(test)]
@@ -111,6 +114,7 @@ pub(super) fn prepare(
     body: PlayerBody,
     world: &CollisionWorld,
     meshes: Option<&ZoneNavMesh>,
+    models: Option<&crate::doors::Models>,
     falls: bool,
     range: f32,
 ) -> Result<bool, String> {
@@ -121,7 +125,7 @@ pub(super) fn prepare(
     script.walk_scope = Some(scope.clone());
     // The server's word on the zone's lines matters to a walk to one of them,
     // and to any that may take a pad: one the mesh plans, but no chase, which
-    // follows its target on foot.
+    // follows its target on foot, by pads and lifts alike.
     let to_zone = matches!(
         step,
         Step::WalkPlace {
@@ -129,10 +133,10 @@ pub(super) fn prepare(
             ..
         }
     );
-    let takes_pads = !matches!(step, Step::Chase(..));
+    let takes_ways = !matches!(step, Step::Chase(..));
     let generation = Generation {
         mesh: meshes.map(ZoneNavMesh::generation),
-        lines: (to_zone || takes_pads && meshes.is_some())
+        lines: (to_zone || takes_ways && meshes.is_some())
             .then(|| online.world().zone_line_zones_revision()),
     };
     // With neither there is nothing to invalidate a route against.
@@ -187,16 +191,17 @@ pub(super) fn prepare(
         Some(Err(reason)) => (None, Some(reason)),
         None => (None, Some(GridReason::Missing)),
     };
-    // Only the mesh plans across pads.
-    let pads = match &mesh {
-        Some(_) if takes_pads => {
-            let Some(pads) = pads::ready(script, &scope, online, body, world, meshes) else {
-                wait(script, "finding the zone's teleporter pads");
+    // Only the mesh plans across pads and lifts.
+    let ways = match meshes.zip(mesh.as_ref()) {
+        Some(mesh) if takes_ways => {
+            let found = carried::ready(script, &scope, online, body, world, mesh, models);
+            let Some(ways) = found else {
+                wait(script, "finding the zone's teleporter pads and lifts");
                 return Ok(false);
             };
-            pads
+            ways
         }
-        _ => Arc::default(),
+        _ => Ways::default(),
     };
     if let Step::WalkPlace { destination, .. } = step
         && script.place.is_none()
@@ -223,7 +228,7 @@ pub(super) fn prepare(
                     z: from.y,
                     heading: 0.0,
                 }));
-                same_floor(mesh, from, goal, &pads)?
+                same_floor(mesh, from, goal, &ways)?
             }
             exit => {
                 if script.place_lookup.is_none() {
@@ -238,7 +243,7 @@ pub(super) fn prepare(
                     let snapshot = world.clone();
                     let mesh = mesh.clone();
                     let doors = openable_doors(online);
-                    let pads = Arc::clone(&pads);
+                    let ways = ways.clone();
                     let cancelled = Arc::new(AtomicBool::new(false));
                     let cancellation = Arc::clone(&cancelled);
                     let task = AsyncComputeTaskPool::get_or_init(TaskPool::new).spawn(async move {
@@ -256,7 +261,7 @@ pub(super) fn prepare(
                             body.height,
                             range,
                             &doors,
-                            &pads,
+                            &ways,
                             falls,
                             &cancellation,
                         )
@@ -314,7 +319,8 @@ pub(super) fn prepare(
     let mut route = Route::new(feet, goal, range, body.height)
         .with_drops(falls)
         .with_doors(openable_doors(online))
-        .with_pads(pads)
+        .with_pads(ways.pads)
+        .with_lifts(ways.lifts)
         .with_background(Arc::new(crate::background::ComputePool));
     if script.place.is_some() || matches!(step, Step::Chase(..)) {
         route = route.with_exact_height();
@@ -350,6 +356,7 @@ pub(super) fn prepare(
     }
     script.route = Some(route);
     script.door_wait = None;
+    script.lift_wait = None;
     script.following = None;
     script.quiet = None;
     Ok(true)
@@ -357,12 +364,12 @@ pub(super) fn prepare(
 
 /// At the requested XY, prefer the floor closest in elevation to the player
 /// among the polygons connected to their standing surface, or else among
-/// those the zone's pads lead to from there.
+/// those the zone's pads and lifts lead to from there.
 fn same_floor(
     mesh: &eq_client_core::movement::navmesh::NavMesh,
     from: Vec3,
     goal: Vec3,
-    pads: &[PadLink],
+    ways: &Ways,
 ) -> Result<Vec3, &'static str> {
     let (source, height) = mesh
         .locate(from)
@@ -371,7 +378,7 @@ fn same_floor(
     let y = mesh
         .floor_among(endpoint, |polygon| mesh.connected(source, polygon))
         .or_else(|| {
-            let islands = mesh.islands_by_pads(source, pads);
+            let islands = mesh.islands_carried(source, &ways.pads, &ways.lifts);
             mesh.floor_among(endpoint, |polygon| {
                 islands.contains(&mesh.island_of(polygon))
             })
@@ -433,7 +440,7 @@ fn choose_exit(
     height: f32,
     range: f32,
     doors: &[u8],
-    pads: &Arc<[PadLink]>,
+    ways: &Ways,
     falls: bool,
     cancelled: &AtomicBool,
 ) -> Result<Vec3, String> {
@@ -467,7 +474,8 @@ fn choose_exit(
             reach: range,
             height,
             doors: doors.to_vec(),
-            pads: Arc::clone(pads),
+            pads: Arc::clone(&ways.pads),
+            lifts: Arc::clone(&ways.lifts),
             drops: falls,
             scope: SearchScope::Whole,
             goal_height: Some(range.min(eq_client_core::movement::MAX_GROUNDED_STEP)),

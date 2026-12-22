@@ -1,6 +1,7 @@
 //! Opt-in local geometry probes; require user-owned assets and explicit coordinates.
 use super::*;
 
+mod lifts;
 pub(crate) mod sails;
 
 fn probe_point(name: &str) -> Vec3 {
@@ -2019,6 +2020,7 @@ fn inspect_mesh_routes() {
                 height,
                 doors: doors.clone(),
                 pads: std::sync::Arc::default(),
+                lifts: std::sync::Arc::default(),
                 drops,
                 scope: Scope::Whole,
                 goal_height: None,
@@ -2395,6 +2397,7 @@ fn inspect_mesh_sizes() {
             height,
             doors: Vec::new(),
             pads: std::sync::Arc::default(),
+            lifts: std::sync::Arc::default(),
             drops: false,
             scope: Scope::Whole,
             goal_height: None,
@@ -2559,6 +2562,7 @@ fn inspect_mesh_leg() {
             height,
             doors: Vec::new(),
             pads: std::sync::Arc::default(),
+            lifts: std::sync::Arc::default(),
             drops: false,
             scope: Scope::Whole,
             goal_height: None,

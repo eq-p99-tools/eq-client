@@ -23,6 +23,7 @@ mod jesus_mode;
 pub mod keys;
 pub use instances::CollisionInstance;
 use instances::Surface;
+mod lift;
 mod liquids;
 mod navigator;
 mod swim_scene;
@@ -51,6 +52,7 @@ pub use eq_network_game::movement::{
     SwimBasis, SwimControl, SwimControls, SwimInput, SwimSceneHandle, SwimSceneMotion,
 };
 pub use falls::{HARMLESS_DROP, fall_damage};
+pub use lift::{Lift, LiftEnd, LiftLink};
 use liquids::LiquidGuard;
 pub use liquids::{GuardView, Liquid, Liquids, SurfaceRegion};
 pub use navigator::{

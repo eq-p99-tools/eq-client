@@ -785,7 +785,7 @@ fn same_floor_follows_a_connected_slope_uphill_and_downhill() {
     assert!(!mesh.connected(mesh.locate(lower).unwrap().0, mesh.locate(upper).unwrap().0));
     for x in [-15.0, 15.0] {
         let from = Vec3::new(-x, -x * 0.4, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0), &[]).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0), &Ways::default()).unwrap();
         assert!((goal.y - x * 0.4).abs() < 2.0);
     }
 }
@@ -808,9 +808,9 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
     .0;
     for y in [0.0, 24.0] {
         let from = Vec3::new(-8.0, y, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0), &[]).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0), &Ways::default()).unwrap();
         assert!((goal.y - y).abs() < 2.0);
-        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &[]).is_err());
+        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &Ways::default()).is_err());
     }
 }
 

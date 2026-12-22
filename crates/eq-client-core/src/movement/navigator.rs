@@ -6,7 +6,7 @@
 //! implementation is free in how it searches, but every path it returns must
 //! be walkable by the walker's own collision steps.
 
-use super::{CollisionWorld, PadLink, PathProgress, PathSearch};
+use super::{CollisionWorld, LiftEnd, LiftLink, PadLink, PathProgress, PathSearch};
 use glam::Vec3;
 use std::{sync::Arc, time::Duration};
 
@@ -39,6 +39,32 @@ pub enum Passage {
     /// A teleporter pad: the position before it is where the walker steps
     /// on, and this one is where the pad lands them.
     Pad,
+    /// A step onto a lift standing at this end of its travel.
+    Board(LiftEnd),
+    /// A step off a lift standing at this end of its travel, or to its edge.
+    Alight(LiftEnd),
+    /// A ride on a lift to this end of its travel, where this position is
+    /// where the walker stands.
+    Ride(LiftEnd),
+}
+
+impl Passage {
+    /// Whether the way to the position has to be taken as it is, with no
+    /// corner cut on or past it.
+    #[must_use]
+    pub const fn whole(self) -> bool {
+        matches!(
+            self,
+            Self::Pad | Self::Board(_) | Self::Ride(_) | Self::Alight(_)
+        )
+    }
+
+    /// Whether something carries the walker to the position, so that no walk
+    /// joins it to the one before.
+    #[must_use]
+    pub const fn carries(self) -> bool {
+        matches!(self, Self::Pad | Self::Ride(_))
+    }
 }
 
 /// What a route asks a search for.
@@ -58,6 +84,8 @@ pub struct SearchRequest {
     pub doors: Vec<u8>,
     /// Teleporter pads the path may take.
     pub pads: Arc<[PadLink]>,
+    /// Rides on lifts the path may take.
+    pub lifts: Arc<[LiftLink]>,
     /// Whether the path may step off ledges.
     pub drops: bool,
     /// How far the search looks.
@@ -249,6 +277,7 @@ mod tests {
                     height: 6.0,
                     doors: vec![7],
                     pads: Arc::default(),
+                    lifts: Arc::default(),
                     drops: true,
                     scope,
                     goal_height: None,

@@ -103,6 +103,7 @@ fn a_routed_turn_keeps_forward_on_the_searched_leg_even_on_level_ground() {
 
 #[test]
 fn a_grounded_route_reaches_the_corner_before_taking_the_next_leg() {
+    let world = CollisionWorld::new([[[-20., 0., -20.], [0., 0., 20.], [20., 0., -20.]]]).unwrap();
     let feet = Vec3::ZERO;
     let corner = Vec3::Z * 3.;
     let goal = corner + Vec3::X * 10.;
@@ -110,10 +111,10 @@ fn a_grounded_route_reaches_the_corner_before_taking_the_next_leg() {
     route.waypoints.extend([corner, goal]);
     // The next leg is walking distance across a flat floor, but starts at
     // the corner. A nearby foot sample has not reached that corner yet.
-    route.advance_waypoints(feet, false);
+    route.advance_waypoints(&world, feet, false);
     assert_eq!(route.waypoints.front(), Some(&corner));
     // A long movement sample can legitimately cross the corner between ticks.
-    route.advance_waypoints(Vec3::Z * 5., false);
+    route.advance_waypoints(&world, Vec3::Z * 5., false);
     assert_eq!(route.waypoints.front(), Some(&goal));
 }
 
@@ -175,7 +176,10 @@ fn follow(route: &mut Route, world: &CollisionWorld, mut feet: Vec3, goal: Vec3)
                 }
             }
             RouteStep::Arrived => return feet,
-            end @ (RouteStep::Unreachable | RouteStep::Stalled | RouteStep::OpenDoor(_)) => {
+            end @ (RouteStep::Unreachable
+            | RouteStep::Stalled
+            | RouteStep::OpenDoor(_)
+            | RouteStep::Lift(_)) => {
                 panic!("{end:?} at {feet:?}")
             }
         }

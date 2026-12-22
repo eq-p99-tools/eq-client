@@ -922,6 +922,7 @@ mod routes {
             height: 6.0,
             doors,
             pads: Arc::default(),
+            lifts: Arc::default(),
             drops: false,
             scope: Scope::Whole,
             goal_height: None,
@@ -2102,6 +2103,7 @@ mod sizes {
             height,
             doors: Vec::new(),
             pads: Arc::default(),
+            lifts: Arc::default(),
             drops: false,
             scope: Scope::Whole,
             goal_height: None,
@@ -2514,5 +2516,7 @@ fn a_small_solid_s_hole_in_a_wide_tile_keeps_its_tile() {
     }
 }
 
+#[path = "../tests/navmesh_lifts.rs"]
+mod navmesh_lifts;
 #[path = "../tests/navmesh_pads.rs"]
 mod navmesh_pads;
