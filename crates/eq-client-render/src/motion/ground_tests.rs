@@ -2048,7 +2048,7 @@ fn script_speed_frame(scene: &mut Scene, held: bool) -> Row {
 
 fn script_speed_grant(scene: &mut Scene, (run, walk): (f32, f32)) {
     // The session has the new speed before the client hears of it.
-    let at = scene.now() + (SPEED_FRAME - Duration::from_millis(1));
+    let at = scene.now() + SPEED_FRAME.saturating_sub(Duration::from_millis(1));
     let calibration = eq_client_core::MotionCalibration {
         units_per_second: run,
         velocity_scale: 1.,
