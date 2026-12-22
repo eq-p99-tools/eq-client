@@ -259,6 +259,20 @@ pub(super) fn eligible_scope(
         .then(|| scope(skin, screen))
 }
 
+/// The least size a resize leaves of a window the skin draws. Its controls
+/// stay where the skin put them, so a window smaller than the skin made it
+/// would cut some off: the skin's size is the least. A window that rearranges
+/// what it holds, as the chat wraps its lines and the effects window restacks
+/// its buffs, has only the client's own least size.
+pub(super) fn floor(id: super::WindowId, authored: Vec2) -> Vec2 {
+    let skin = id.skin();
+    match skin.resizing() {
+        Some(super::Resizing::Free(least)) => least,
+        Some(super::Resizing::Declared) if !skin.holds_stacked() => authored,
+        _ => Vec2::ZERO,
+    }
+}
+
 /// These windows keep child anchors when their outer frame changes size.
 /// Retaining geometry alone does not admit a resize or a saved size.
 pub(super) fn retains_geometry(id: super::WindowId) -> bool {
@@ -322,6 +336,22 @@ mod tests {
         screen.tooltip = Some("Another".into());
         assert_eq!(scope("synthetic", &screen), SAVED);
         assert_ne!(former_scope("synthetic", &screen), SAVED);
+    }
+
+    #[test]
+    fn only_a_window_that_rearranges_its_contents_may_be_smaller_than_its_skin_made_it() {
+        use super::super::WindowId;
+        let authored = Vec2::new(400.0, 452.0);
+        for (id, least) in [
+            (WindowId::Options, authored),
+            (WindowId::BazaarSearch, authored),
+            (WindowId::Map, Vec2::new(400.0, 340.0)),
+            (WindowId::Effects, Vec2::ZERO),
+            (WindowId::Chat, Vec2::ZERO),
+            (WindowId::ChatGroup(1), Vec2::ZERO),
+        ] {
+            assert_eq!(floor(id, authored), least, "{id:?}");
+        }
     }
 
     #[test]
