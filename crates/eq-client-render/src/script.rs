@@ -1440,9 +1440,10 @@ impl Keyboard<'_, '_> {
 pub(super) fn guard_scope(
     mut commands: Commands,
     script: Option<ResMut<Script>>,
-    (online, inventory): (
+    (online, inventory, mut outbox): (
         Res<crate::online::OnlineState>,
         Option<Res<crate::inventory::InventoryState>>,
+        ResMut<crate::outbox::Outbox>,
     ),
     (mut keys, mut mouse): Input,
     mut buttons: Buttons,
@@ -1495,6 +1496,8 @@ pub(super) fn guard_scope(
     } else {
         reason
     };
+    // Nothing of the run's is left to send for.
+    outbox.issue_for(None);
     let pointer_presses = script
         .clicked
         .zip(script.pressed)
@@ -1704,6 +1707,7 @@ fn run<'w, 's>(
     if let Some(authored) = &mut keys.authored {
         **authored = AuthoredInput::default();
     }
+    observed.1.issue_for(None);
     let Some(mut script) = script else {
         return;
     };
@@ -1921,6 +1925,10 @@ fn run<'w, 's>(
     let window = windows.single().ok();
     let native_busy = keys.background.as_ref().is_some_and(|state| state.busy());
     script.owns_input = !native_busy || script.walking();
+    if script.background_owns_input() {
+        // The player gives no input this frame, so what it sends is the run's.
+        observed.1.issue_for(script.chat_admission());
+    }
     if script.owns_input {
         keys.restore(&script.held);
         keys.restore(&script.latched);

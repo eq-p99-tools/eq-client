@@ -1431,10 +1431,9 @@ pub(super) fn input(
     ),
     mut typing: ResMut<crate::keys::Typing>,
     (mut keyboard, mouse): (MessageReader<KeyboardInput>, Res<ButtonInput<MouseButton>>),
-    (keys, authored, script): (
+    (keys, authored): (
         Option<Res<ButtonInput<Key>>>,
         Option<Res<crate::script::AuthoredInput>>,
-        Option<Res<crate::script::Script>>,
     ),
     mut clipboard: Option<ResMut<bevy::clipboard::Clipboard>>,
     mut paste: Local<paste::Paste>,
@@ -1593,13 +1592,7 @@ pub(super) fn input(
                 {
                     state.refuse("Use a named social step in a script.");
                 } else {
-                    let admission = if scripted_submit {
-                        script.as_ref().and_then(|script| script.chat_admission())
-                    } else {
-                        None
-                    };
-                    let dispatch = outbox.for_script(admission);
-                    submit_draft(state, typing, &mut online, &dispatch, &qol);
+                    submit_draft(state, typing, &mut online, &outbox, &qol);
                 }
             }
         };

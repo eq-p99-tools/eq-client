@@ -74,8 +74,9 @@ pub struct Outbox {
     refused: Arc<Mutex<Vec<Refusal>>>,
     book: Arc<Mutex<BookQueue>>,
     cursor_drop: Arc<Mutex<cursor_drop::Pending>>,
-    /// Present only on a short-lived facade passed by an identified script
-    /// dispatch. The shared outbox never stores a script's context.
+    /// The admission a script run belongs to, on a facade its step sends
+    /// through, and on the shared outbox in a frame whose input is the
+    /// script's ([`Outbox::issue_for`]). The player's own sends have none.
     chat_admission: Option<u64>,
     /// An explicit deferred action keeps its original admission and time.
     origin: Option<Stamp>,
@@ -280,6 +281,20 @@ impl Outbox {
             #[cfg(any(test, feature = "testing"))]
             test_now: self.test_now,
         }
+    }
+
+    /// Says whose input this frame's clicks and keys are, before any system
+    /// reads them: a script's, with the admission its run belongs to, or the
+    /// player's. No system that sends asks again.
+    pub const fn issue_for(&mut self, admission: Option<u64>) {
+        self.chat_admission = admission;
+    }
+
+    /// Whether the admission this outbox is bound to, if any, is still the
+    /// world's.
+    pub fn current(&self, world: &ClientWorld) -> bool {
+        self.chat_admission
+            .is_none_or(|admission| world.session_id() == Some(admission))
     }
 
     /// Whether this outbox has sent chat (see [`is_chat`]).
