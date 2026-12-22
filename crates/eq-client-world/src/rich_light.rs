@@ -164,7 +164,9 @@ pub struct BaseLight {
     /// where the shader raises x as the night's grading darkens the frame
     /// (the view's exposure), so the ceiling holds once graded. The
     /// materials never change with the sky: a change to all of them at once
-    /// stalls the frame while the renderer prepares them again.
+    /// stalls the frame while the renderer prepares them again. w: 1 in a zone
+    /// drawn by the engine's sum with a day, which has no tone curve; there the
+    /// ceiling is the room the base leaves below white, so no light clips.
     pub limits: Vec4,
 }
 
@@ -381,11 +383,11 @@ impl RichState {
 
     /// How Better Water's surfaces take the lights (`rich` in
     /// `water.wesl`): 1 while Rich Lighting draws the zone (x), the lights'
-    /// soft ceiling (y) and 1 outdoors (z), as its own surfaces have them;
-    /// all 0 while it is off.
+    /// soft ceiling (y), 1 outdoors (z) and 1 where that ceiling is the room
+    /// the base leaves (w), as its own surfaces have them; all 0 while it is off.
     pub fn water_light(&self) -> Vec4 {
         if self.active {
-            Vec4::new(1.0, self.limits.x, self.limits.y, 0.0)
+            Vec4::new(1.0, self.limits.x, self.limits.y, self.limits.w)
         } else {
             Vec4::ZERO
         }
@@ -619,7 +621,7 @@ pub fn gather(
         tuning.light_cap,
         outdoors,
         f32::from(u8::from(shadows_only)),
-        0.0,
+        f32::from(u8::from(state.interior && daylit)),
     );
     let zone = scene.as_ref().map_or("", |scene| scene.zone.as_str());
     if state.zone != zone {

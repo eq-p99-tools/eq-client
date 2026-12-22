@@ -304,7 +304,9 @@ baked light, plus:
 
 Where the zone's light doesn't follow the day, the camera takes the Reinhard luminance
 tone curve, so a bright pool rolls off rather than clipping. By day the curve would grey
-the light the sum gives, and most of all snow at noon, so a zone with a day has none.
+the light the sum gives, and most of all snow at noon, so a zone with a day has none. There the
+lights keep to the room the base leaves below white, max(lit) / (1 + max(lit) / room), so
+snow beside a torch keeps its texture and by noon a lamp adds next to nothing to it.
 Doors and shared models, which the engine's path
 leaves with the base alone, take the point lights too.
 
