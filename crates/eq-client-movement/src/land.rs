@@ -71,7 +71,14 @@ pub(crate) fn land(
     let combined = swum
         .moved
         .diagonal
-        .filter(|_| combines(controls, before, moving, launched))
+        .filter(|_| {
+            combines(controls, before, moving, launched)
+                && !controls.counts_jump(moving.physics)
+                && controls
+                    .stride
+                    .as_ref()
+                    .is_none_or(|stride| stride.heads(before.aimed.current_heading))
+        })
         .and_then(|intent| diagonal(reads, controls, before, led, moving, launched, intent));
     let chosen = choose(controls, before, swum, moving, launched, combined);
     let shore = launched.shore.take();
@@ -281,14 +288,18 @@ fn choose(
         ..
     } = *before.placed;
     let Aim { span, .. } = *before.aimed;
-    let Swum { wet_travel, .. } = *swum;
+    let Swum {
+        wet_travel,
+        wet_seconds,
+        ..
+    } = *swum;
     let mut poses = pose::Path::default();
     let (landing, mode, jumped) = if placement_blocked {
         (feet, MovementMode::Forward, false)
     } else if let Some(plan) = &shore {
         (plan.feet, MovementMode::Shoreline(plan.trace), false)
     } else if swimming && wet_travel.is_some() {
-        let moved = world.wet_step(feet, delta, body.height);
+        let moved = world.wet_sample(feet, delta, wet_seconds, body.height);
         // A body that couldn't sink keeps its velocity but a fast fall
         // (0x48acef; read R41 c).
         if delta.y < 0.0 {
@@ -550,7 +561,7 @@ fn probe(
             origin = ?refused.origin, candidate = ?refused.candidate, "Movement headroom refused");
     }
     let candidate = landing + Vec3::Y * body.feet_offset;
-    let accepted = before.placed.accepted.position;
+    let accepted = controls.stands(before.placed.accepted.position);
     let start = Vec3::from_array(eq_client_core::render_position(accepted));
     let landing = if refused.is_some() || !online.permits_region_step(start, candidate) {
         controls.vertical.airborne.clone_from(previous_airborne);

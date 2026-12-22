@@ -7,7 +7,7 @@ use bevy::render::{RenderPlugin, settings::WgpuSettings};
 
 /// The far ends of a session's channels and its thread. The session has ended
 /// once these are gone.
-type Far = (
+pub(crate) type Far = (
     std::sync::mpsc::SyncSender<eq_client_core::WorldUpdate>,
     std::sync::mpsc::Receiver<eq_client_core::ClientCommand>,
     login_testing::Thread,
@@ -15,7 +15,7 @@ type Far = (
 
 /// The launches a player can make.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Launch {
+pub(crate) enum Launch {
     /// The offline viewer.
     Offline,
     /// The login screen, with no session yet.
@@ -47,8 +47,11 @@ fn session() -> (Session, Far) {
     (session, (news, queue, thread))
 }
 
-fn assembled(launch: Launch) -> (App, Option<Far>) {
-    let mut config = ViewerConfig::default();
+pub(crate) fn assembled(launch: Launch) -> (App, Option<Far>) {
+    assembled_with(launch, ViewerConfig::default())
+}
+
+fn assembled_with(launch: Launch, mut config: ViewerConfig) -> (App, Option<Far>) {
     let (source, far) = match launch {
         Launch::Offline => (Source::Offline(Preview::default()), None),
         Launch::Login => (
@@ -153,4 +156,35 @@ fn a_login_launch_builds_and_runs() {
 #[test]
 fn a_scripted_session_launch_builds_and_runs() {
     builds_and_runs(Launch::Scripted);
+}
+
+/// A session the launch began can admit the character before the first
+/// frame, so the options know where their files are from the start.
+#[test]
+fn a_characters_own_options_are_read_before_the_first_frame() {
+    let directory =
+        std::env::temp_dir().join(format!("eq-client-assembled-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let mut saved = eq_client_core::options::Options::default();
+    saved.wheel_zoom = !saved.wheel_zoom;
+    std::fs::write(
+        directory.join("options-ExampleWorld-Example.txt"),
+        saved.text(),
+    )
+    .unwrap();
+    let config = ViewerConfig {
+        settings_directory: Some(directory.clone()),
+        ..ViewerConfig::default()
+    };
+    let (app, _far) = assembled_with(Launch::Scripted, config);
+    let example = profile_files::CharacterProfile {
+        world: "ExampleWorld".into(),
+        character: "Example".into(),
+    };
+    let own = app
+        .world()
+        .resource::<options::OptionsState>()
+        .of(Some(&example));
+    assert_eq!(own.wheel_zoom, saved.wheel_zoom);
+    let _ = std::fs::remove_dir_all(&directory);
 }

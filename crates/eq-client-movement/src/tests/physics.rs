@@ -165,7 +165,7 @@ impl Run {
 }
 
 /// A floor with this height in a zone whose water ends at 0.
-fn zone(height: f32) -> CollisionWorld {
+pub(super) fn zone(height: f32) -> CollisionWorld {
     CollisionWorld::new(floor(height))
         .unwrap()
         .with_liquids(Water)
@@ -420,16 +420,13 @@ fn a_player_in_each_state_is_moved_by_the_ordinary_path_which_names_it() {
 
 /// The states that keep the surface trial from a swimmer, besides the ones it
 /// shares with the swim frames.
-const AT_THE_SURFACE: [(State, Enter); 6] = [
+const AT_THE_SURFACE: [(State, Enter); 5] = [
     (State::WalksOnWater, |run| {
         run.bench.qol.set(Fix::JesusMode, true);
     }),
     (State::Shoreline, wade),
     (State::WaterJumpRecent, |run| {
         run.bench.controls.water.water_jump = Some(run.bench.now);
-    }),
-    (State::HopRecent, |run| {
-        run.bench.controls.water.surface_hop_applied = Some(run.bench.now);
     }),
     (State::SurfaceIdle, |_| ()),
     (State::NotTravelling, |run| {
@@ -594,7 +591,7 @@ fn a_script_faces_the_player_on_the_path_that_moves_them() {
 
 /// Level ground at this height from `near` to `far` along the way a player
 /// facing heading 384 goes, and as wide to either side.
-fn stretch(near: f32, far: f32, height: f32) -> Vec<[[f32; 3]; 3]> {
+pub(super) fn stretch(near: f32, far: f32, height: f32) -> Vec<[[f32; 3]; 3]> {
     let along = Vec3::from_array(eq_client_core::render_vector([-1.0, 0.0, 0.0]));
     let side = Vec3::Y.cross(along) * 50.0;
     let [a, b, c, d] = [
