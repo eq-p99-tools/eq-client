@@ -1,7 +1,7 @@
 //! News about what the player owns and trades: the inventory and its
 //! moves, item uses, coins, the corpse being looted, the merchant and the
 //! give window.
-use super::{Changes, ClientWorld, Notice, Reply, trade};
+use super::{Changes, ClientWorld, Ignored, Notice, Reply, trade};
 use crate::{
     exchange::ExchangeUpdate, inventory::InventoryUpdate, loot::LootUpdate,
     merchant::MerchantUpdate,
@@ -70,7 +70,7 @@ impl ClientWorld {
                 present_error: !spoken,
             });
         } else {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
         }
     }
 
@@ -89,7 +89,7 @@ impl ClientWorld {
                 changes.replies.push(Reply::LootRefused { request, reason });
             }
         } else {
-            changes.ignored = true;
+            changes.ignore(self.unlinked().unwrap_or(Ignored::Unexpected));
         }
     }
 
@@ -120,7 +120,11 @@ impl ClientWorld {
                 changes.replies.push(Reply::LootReceived { place: *place });
             }
         } else {
-            changes.ignored = true;
+            // The window the server closes may be closed here already.
+            changes.ignore(match update {
+                LootUpdate::Closed => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 
@@ -149,7 +153,10 @@ impl ClientWorld {
             changes.trade = true;
             changes.notices.extend(trade::merchant_notice(update));
         } else {
-            changes.ignored = true;
+            changes.ignore(match update {
+                MerchantUpdate::Closed => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 
@@ -177,7 +184,10 @@ impl ClientWorld {
                     .push(Notice::GiveRefused("They are busy".into()));
             }
         } else {
-            changes.ignored = true;
+            changes.ignore(match update {
+                ExchangeUpdate::Finished | ExchangeUpdate::Cancelled { .. } => Ignored::ByDesign,
+                _ => self.out_of_phase().unwrap_or(Ignored::Unexpected),
+            });
         }
     }
 
