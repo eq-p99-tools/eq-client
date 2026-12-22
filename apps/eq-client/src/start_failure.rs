@@ -3,7 +3,8 @@
 use std::fmt::Display;
 
 /// Options of runs that programs start or that end by themselves. Nobody may
-/// be there to close a message box, so these runs never show one.
+/// be there to close a message box, so these runs never show one. Add every
+/// new option of that kind here: no test can tell that one is missing.
 #[cfg(any(windows, test))]
 const UNATTENDED: [&str; 9] = [
     "--bench",
@@ -27,12 +28,13 @@ pub(crate) fn end(status: i32, reason: impl Display) -> ! {
 /// Shows the reason in a message box if it can't be seen printed: on Windows,
 /// when the client was double-clicked rather than started from a terminal or
 /// a program that reads its output.
-#[cfg_attr(not(windows), expect(unused_variables))]
 pub(crate) fn show(reason: &str) {
     #[cfg(windows)]
     if attended(std::env::args_os().skip(1)) && crate::console::output_is_lost() {
         crate::console::show_error(&sentence(reason));
     }
+    #[cfg(not(windows))]
+    let _ = reason;
 }
 
 /// Whether a player started a run with these arguments.
