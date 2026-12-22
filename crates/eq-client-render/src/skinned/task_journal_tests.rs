@@ -1,7 +1,7 @@
 //! The Quest Journal on synthetic SIDL, with the normal press path; no server
 //! or GPU.
 use super::{
-    task_offer_tests::{fixture, hear, posted},
+    task_offer_tests::{fixture, hear, pass, posted},
     *,
 };
 use crate::{
@@ -285,21 +285,62 @@ fn the_question_goes_with_its_entry_even_when_the_same_task_takes_its_slot() {
     assert_eq!(posted(&received), None);
 }
 
+/// The server's list of finished quests.
+fn finished(titles: &[&str]) -> WorldEvent {
+    told(TaskAnswer::Completed {
+        list: titles
+            .iter()
+            .map(|title| CompletedTask {
+                task_id: 7,
+                title: (*title).into(),
+                completed_at: 1_000_000,
+            })
+            .collect(),
+    })
+}
+
+#[test]
+fn a_second_finished_quest_chosen_at_once_waits_its_turn_and_a_silent_one_is_given_up() {
+    let (mut app, received) = journal();
+    hear(&mut app, finished(&["Older", "Newer"]));
+    let ask = |index| Some(TaskCommand::AskHistory { index });
+    for index in [0, 1] {
+        let row = rows(&mut app, 2)[index].0;
+        click(&mut app, row);
+        app.update();
+    }
+    assert_eq!((posted(&received), posted(&received)), (ask(0), None));
+    pass(&mut app, 1000);
+    assert_eq!(posted(&received), None, "the session would refuse it");
+    for _ in 0..3 {
+        pass(&mut app, 1500);
+        assert_eq!((posted(&received), posted(&received)), (ask(1), None));
+    }
+    pass(&mut app, 1500);
+    assert_eq!(posted(&received), None);
+}
+
+#[test]
+fn a_closed_journal_is_drawn_again_only_once_it_opens() {
+    let (mut app, _received) = journal();
+    let count = |app: &mut App| rows(app, 1)[0].1[1].clone();
+    assert_eq!(count(&mut app), "1/3");
+    app.world_mut()
+        .resource_mut::<Shown>()
+        .close(WindowId::TaskJournal);
+    hear(&mut app, step(3, TASK, 0, objective(2)));
+    assert_eq!(count(&mut app), "1/3");
+    app.world_mut()
+        .resource_mut::<Shown>()
+        .open(WindowId::TaskJournal);
+    app.update();
+    app.update();
+    assert_eq!(count(&mut app), "2/3");
+}
+
 #[test]
 fn a_finished_quest_asks_for_its_steps_once() {
     let (mut app, received) = journal();
-    let finished = |titles: &[&str]| {
-        told(TaskAnswer::Completed {
-            list: titles
-                .iter()
-                .map(|title| CompletedTask {
-                    task_id: 7,
-                    title: (*title).into(),
-                    completed_at: 1_000_000,
-                })
-                .collect(),
-        })
-    };
     hear(&mut app, finished(&["Older", "Newer"]));
     let ask = Some(TaskCommand::AskHistory { index: 1 });
     let row = rows(&mut app, 2)[1].0;

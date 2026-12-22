@@ -11,8 +11,9 @@
 //!   step not open yet shows only the program's question marks (0x55ed77).
 //! - Remove asks first and gives the question ten seconds (inferred). The
 //!   entry stays until the server takes it out (0x560556).
-//! - Choosing a finished quest asks the server for its steps once
-//!   (0x56069a).
+//! - Choosing a finished quest asks the server for its steps (0x56069a).
+//!   The session takes one such request a second, so a quest chosen sooner
+//!   waits its turn, and one that hears nothing asks twice more.
 //! - The server's description can ask for the window to open; its key,
 //!   Alt+Q, opens and closes it.
 //!
@@ -24,6 +25,7 @@ use crate::{
     Slot,
     clicks::Clicks,
     confirm::{Asked, Question},
+    dialogs::stml,
     hud::messages::Messages,
     online::OnlineState,
     outbox::{Needs, Outbox},
@@ -40,14 +42,16 @@ use eq_client_core::{
     world::ClientWorld,
 };
 use eq_client_script::parse::TaskList;
-use std::{
-    collections::BTreeSet,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WINDOW: WindowId = WindowId::TaskJournal;
 /// How long Remove's question waits for an answer (inferred).
 const QUESTION_WAITS: Duration = Duration::from_secs(10);
+/// How long after one request for a finished quest's steps the next may go:
+/// over the second the session keeps between two.
+const ASKS_EVERY: Duration = Duration::from_millis(1500);
+/// How often the chosen finished quest's steps are asked for in all.
+const ASKS: u8 = 3;
 /// A task with less than this many seconds left is shown in red.
 const HURRY: u64 = 120;
 
@@ -102,11 +106,13 @@ pub(crate) struct Selection {
     /// The admission and count of the last opening the server asked for.
     opened: (Option<u64>, u64),
     chosen: Option<Chosen>,
-    /// The finished list the next two belong to.
+    /// The finished list the choice below was made in.
     list: FinishedList,
     finished: Option<u32>,
-    /// The finished tasks whose steps were asked for.
-    asked: BTreeSet<u32>,
+    /// How often the chosen finished task's steps were asked for.
+    asks: u8,
+    /// When any finished task's steps were last asked for.
+    asked: Option<Duration>,
     /// Remove's question, and when it was asked.
     removing: Option<(Question, Instant)>,
 }
@@ -141,15 +147,19 @@ impl Selection {
             .or_else(|| ordered(journal).first().copied())
     }
 
-    /// Asks for the steps of the finished task in this place of the list,
-    /// unless they came or were asked for already.
-    fn ask(&mut self, world: &ClientWorld, outbox: &Outbox, index: u32) {
-        if world.task_journal().history(index).is_none()
+    /// Asks for the chosen finished task's steps while they haven't come.
+    fn ask(&mut self, world: &ClientWorld, outbox: &Outbox, now: Duration) {
+        let Some(index) = self.finished else {
+            return;
+        };
+        if self.asks < ASKS
+            && self.asked.is_none_or(|asked| now >= asked + ASKS_EVERY)
+            && world.task_journal().history(index).is_none()
             && world.can(Capability::Tasks)
-            && !self.asked.contains(&index)
-            && task_offer::send(world, outbox, TaskCommand::AskHistory { index }).is_ok()
         {
-            self.asked.insert(index);
+            self.asks += 1;
+            self.asked = Some(now);
+            let _ = task_offer::send(world, outbox, TaskCommand::AskHistory { index });
         }
     }
 }
@@ -471,12 +481,11 @@ fn follow(
     if selection.list != list {
         selection.list = list;
         selection.finished = None;
-        selection.asked.clear();
     }
 }
 
-/// Chooses the clicked row, asking for a finished task's steps, and asks
-/// before the chosen entry is removed.
+/// Chooses the clicked row, asks the server for the chosen finished task's
+/// steps, and asks the player before the chosen entry is removed.
 fn buttons(
     online: Res<OnlineState>,
     outbox: ResMut<Outbox>,
@@ -484,6 +493,7 @@ fn buttons(
     mut dialog: ResMut<Asked>,
     rows: Query<(&Interaction, &Row), Changed<Interaction>>,
     remove: Clicks<RemoveButton>,
+    time: Res<Time<Real>>,
 ) {
     let world = online.world();
     for (interaction, row) in &rows {
@@ -493,11 +503,14 @@ fn buttons(
         match *row {
             Row::Entry(at, task_id) => selection.chosen = Some((at, task_id)),
             Row::Finished(index) => {
-                selection.finished = Some(index);
-                selection.ask(world, &outbox, index);
+                if selection.finished != Some(index) {
+                    selection.finished = Some(index);
+                    selection.asks = 0;
+                }
             }
         }
     }
+    selection.ask(world, &outbox, time.elapsed());
     let entry = selection
         .entry(world.task_journal())
         .map(|entry| entry.generation);
@@ -613,6 +626,11 @@ fn scripted(
 
 const ROW_HEIGHT: f32 = 16.0;
 
+/// Whether the window shows, so that a closed one costs nothing.
+fn showing(shown: Res<Shown>) -> bool {
+    shown.is_open(WINDOW)
+}
+
 /// Draws each list again when what it shows changes.
 fn fill(
     mut commands: Commands,
@@ -701,7 +719,7 @@ fn details(
                 markup(entry, &messages, spells.as_deref())
             });
         if shown.0 != wanted {
-            crate::dialogs::stml::show(&mut commands, entity, &wanted);
+            stml::show(&mut commands, entity, stml::Source::Task, &wanted);
             shown.0 = wanted;
         }
     }
@@ -784,7 +802,7 @@ impl Plugin for TaskJournalPlugin {
             (
                 (buttons, answer).chain().in_set(Slot::Buttons),
                 follow.in_set(Slot::Opening),
-                (fill, details).in_set(Slot::Fill),
+                (fill, details).in_set(Slot::Fill).run_if(showing),
             ),
         );
     }

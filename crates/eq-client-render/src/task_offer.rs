@@ -11,7 +11,9 @@
 //!   (0x55bdc8), so each of them declines the offer here.
 //! - Twice a second the program looks for the giver, and hides the window
 //!   once they are gone or more than 60 units away, height left out
-//!   (0x55bb5e), which declines too.
+//!   (0x55bb5e), which declines too. A quest on the player or on an item
+//!   offers in the player's own name, so they are the giver and never leave.
+//!   An offer in no spawn's name is declined at the first look.
 //! - The next offer replaces the window's, and starts again from its first
 //!   task. A press made on the earlier offer answers nothing: each answer
 //!   names the offer it was made on.
@@ -22,6 +24,7 @@
 use crate::{
     Slot,
     clicks::Clicks,
+    dialogs::stml,
     hud::messages::Messages,
     online::OnlineState,
     outbox::{Needs, Outbox},
@@ -157,12 +160,13 @@ fn buttons(
 
 /// Whether the one who made this offer is still by the player.
 fn giver_near(world: &ClientWorld, offer: &TaskOffer) -> bool {
-    let giver = u16::try_from(offer.offers.giver)
-        .ok()
-        .and_then(|giver| world.spawn(giver));
-    giver.zip(world.player()).is_some_and(|(giver, player)| {
-        eq_client_core::entities::within_level(player.position, giver.state.position, REACH)
-    })
+    let Some((giver, player)) = u16::try_from(offer.offers.giver).ok().zip(world.player()) else {
+        return false;
+    };
+    giver == player.spawn_id
+        || world.spawn(giver).is_some_and(|giver| {
+            eq_client_core::entities::within_level(player.position, giver.state.position, REACH)
+        })
 }
 
 /// Keeps the window with the offer: a new offer opens it on its first task,
@@ -423,7 +427,7 @@ fn details(
         let markup = task.map_or_else(String::new, |task| {
             markup(task, &messages, spells.as_deref())
         });
-        crate::dialogs::stml::show(&mut commands, entity, &markup);
+        stml::show(&mut commands, entity, stml::Source::Task, &markup);
     }
 }
 

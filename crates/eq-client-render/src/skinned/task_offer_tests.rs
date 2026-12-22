@@ -27,11 +27,15 @@ const XML: &str = r#"<XML>
 </XML>"#;
 
 pub(crate) fn offered(session_id: u64, generation: u64, tasks: &[u32]) -> WorldEvent {
+    offered_by(77, session_id, generation, tasks)
+}
+
+fn offered_by(giver: u32, session_id: u64, generation: u64, tasks: &[u32]) -> WorldEvent {
     let event = TaskAnswer::Offered {
         generation,
         offers: TaskOffers {
             kind: TaskKind::Quest,
-            giver: 77,
+            giver,
             tasks: tasks
                 .iter()
                 .map(|task_id| OfferedTask {
@@ -78,9 +82,14 @@ fn giver(app: &mut App, away: [f32; 3]) {
 
 /// Lets half a second pass, and the window look for the giver.
 fn half_second(app: &mut App) {
+    pass(app, 500);
+}
+
+/// Lets this many milliseconds pass.
+pub(super) fn pass(app: &mut App, milliseconds: u64) {
     app.world_mut()
         .resource_mut::<Time<Real>>()
-        .advance_by(std::time::Duration::from_millis(500));
+        .advance_by(std::time::Duration::from_millis(milliseconds));
     app.update();
     app.update();
 }
@@ -331,6 +340,24 @@ fn walking_away_from_the_giver_declines_whatever_the_height() {
     assert!(!is_open(&app));
     let declined = Some(TaskCommand::DeclineAll { generation: 1 });
     assert_eq!((posted(&received), posted(&received)), (declined, None));
+}
+
+#[test]
+fn an_offer_in_the_players_own_name_stays_and_one_in_no_name_is_declined() {
+    let (mut app, received) = app(true);
+    hear(&mut app, offered_by(7, 5, 1, &[1000]));
+    half_second(&mut app);
+    half_second(&mut app);
+    assert!(is_open(&app));
+    assert_eq!(posted(&received), None);
+    for (giver, generation) in [(0, 2), (78, 3), (0x1_0007, 4)] {
+        hear(&mut app, offered_by(giver, 5, generation, &[1000]));
+        assert!(is_open(&app));
+        half_second(&mut app);
+        assert!(!is_open(&app), "{giver}");
+        let declined = Some(TaskCommand::DeclineAll { generation });
+        assert_eq!((posted(&received), posted(&received)), (declined, None));
+    }
 }
 
 #[test]
