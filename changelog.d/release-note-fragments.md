@@ -1,0 +1,2 @@
+- Release drafts now collect changes since the previous stable release,
+  including entries already folded into the changelog.

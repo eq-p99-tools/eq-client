@@ -7,8 +7,10 @@ another merge of main.
 
 ## Adding an entry
 
-Add one file, `changelog.d/<name>.md`, holding exactly the bullet(s) you would
-have put under the Unreleased heading of `CHANGELOG.md`, in the same style:
+Add one UTF-8 Markdown file in `changelog.d/`. Use `<name>.feature.md` for
+new features, `<name>.fix.md` for fixes and `<name>.md` for other changes.
+Write the same bullets you would put under Unreleased in `CHANGELOG.md`.
+Start each bullet with `- ` and indent its continuation lines by two spaces.
 
 ```markdown
 - Swim in slime and Velious water as the Titanium program does (checklist
@@ -18,17 +20,23 @@ have put under the Unreleased heading of `CHANGELOG.md`, in the same style:
 
 Name the file after the checklist label and a short slug, for example
 `6.650-ship-deck-collision.md`, or a short slug alone when there is no label.
-The name only has to be unique. To change your entry later, edit your own
-fragment. Don't edit another pull request's fragment.
+Keep the filename unique across this folder and `archive/`. Edit your own
+pending fragment when needed. Leave archived fragments unchanged.
+
+The Release notes pull request check uses the shared Towncrier workflow.
+The release draft draws from both pending and archived fragments. Moving
+a file into the archive keeps it available without counting it twice.
 
 ## Folding
 
-From time to time (and before a release) a maintainer folds every fragment into
-`CHANGELOG.md`, newest first, in a pull request of its own:
+From time to time a maintainer folds pending fragments into `CHANGELOG.md`,
+newest first, in a pull request of its own. Start with a clean changelog and
+committed fragments. Preview the list with `--check`, then run the fold.
 
 ```console
+python3 contrib/fold-changelog.py --check
 python3 contrib/fold-changelog.py
 ```
 
-Until then, entries that are merged but not yet folded are the files in this
-directory.
+Review and commit the staged changelog and the moves into `changelog.d/archive/`.
+The next fold reads only the pending files in this directory.
