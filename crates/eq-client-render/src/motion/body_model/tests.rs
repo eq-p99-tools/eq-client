@@ -3,6 +3,7 @@ use crate::online::{OnlineState, testing};
 use bevy::prelude::Vec3;
 use eq_client_assets::regions::RegionKind;
 use eq_client_assets::{body::DefinitionRadius, regions::ZoneRegions, ui::InstalledClient};
+use eq_client_core::movement::BodySphere;
 use eq_client_core::{PostureState, WorldEvent, zones::ZoneDescription};
 use eq_client_movement::body_model::{NativeBody, Query};
 use std::path::Path;
@@ -83,6 +84,14 @@ fn entered_profile_posture_is_not_an_observed_zone_posture() {
     assert!(query(source, &state).is_some());
 }
 
+/// One body in the water and out of it, which a wet origin only stops lifting.
+fn assert_same_body(dry: BodySphere, wet: BodySphere) {
+    assert_eq!(dry.radius().to_bits(), wet.radius().to_bits());
+    assert_eq!(dry.origin_height().to_bits(), wet.origin_height().to_bits());
+    assert!(dry.lift() > 0.0);
+    assert_eq!(wet.lift().to_bits(), 0.0_f32.to_bits());
+}
+
 #[test]
 fn selected_model_requires_current_header_region_posture_and_admission() {
     let mut state = state(Some(0));
@@ -94,11 +103,8 @@ fn selected_model_requires_current_header_region_posture_and_admission() {
     state.regions = ZoneRegions::default();
     assert!(query(source, &state).is_none());
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
-    assert_eq!(
-        query(source, &state).unwrap().sphere,
-        body.sphere,
-        "one body in the water and out of it"
-    );
+    let wet = query(source, &state).unwrap().sphere;
+    assert_same_body(body.sphere, wet);
     state.regions = ZoneRegions::test_region_above(-100.0);
     testing::news(&mut state, [header(None)]);
     assert!(query(source, &state).is_none());
@@ -404,7 +410,7 @@ fn a_lift_declines_the_body_and_water_and_a_boat_keep_it() {
     let before = source.frame(online(&state), &controls, current).unwrap();
     state.regions = ZoneRegions::test_kind_surface(100.0, RegionKind::WATER);
     let swimming = source.frame(online(&state), &controls, current).unwrap();
-    assert_eq!(before.sphere, swimming.sphere);
+    assert_same_body(before.sphere, swimming.sphere);
     state.regions = ZoneRegions::test_region_above(-100.0);
     controls.carrier.riding = Some((1, controls.now(), 0.0));
     assert!(source.frame(online(&state), &controls, current).is_none());
