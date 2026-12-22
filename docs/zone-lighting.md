@@ -302,8 +302,10 @@ baked light, plus:
   colour, fading smoothly with distance, overlapping lights giving their
   mean, at 60%. The original's walls take nothing from the lamps.
 
-The camera takes the Reinhard luminance tone curve, so a bright pool rolls
-off rather than clipping. Doors and shared models, which the engine's path
+Where the zone's light doesn't follow the day, the camera takes the Reinhard luminance
+tone curve, so a bright pool rolls off rather than clipping. By day the curve would grey
+the light the sum gives, and most of all snow at noon, so a zone with a day has none.
+Doors and shared models, which the engine's path
 leaves with the base alone, take the point lights too.
 
 **In a zone with a sky and a day** the base stays the plain texture, so the day looks
