@@ -26,7 +26,8 @@ use glam::{Vec2, Vec3};
 pub use navigator::MeshNavigator;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+use water::Shores;
 
 /// How a mesh is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -290,6 +291,8 @@ pub struct NavMesh {
     /// The islands each island reaches by its drops, directly, and how deep
     /// the least of the drops to each is.
     drops_to: Vec<Vec<(u32, f32)>>,
+    /// The shores for each height of body a search went through water with.
+    shores: Mutex<HashMap<u32, Arc<Shores>>>,
 }
 
 /// A stretch of the mesh's outline, and the polygon whose edge it is.
@@ -439,6 +442,7 @@ impl NavMesh {
         let (outline, walls) = walls(&polygons);
         Self {
             roomy: polygons.iter().map(|_| OnceLock::new()).collect(),
+            shores: Mutex::default(),
             polygons,
             incomplete: false,
             island,
@@ -713,26 +717,55 @@ impl NavMesh {
     /// the same island, or one that drops no deeper than `drops` lead down to.
     #[must_use]
     pub fn island_reaches(&self, from: u32, to: u32, drops: f32) -> bool {
-        if from == to {
-            return true;
-        }
+        self.leads(Some(from), Some(to), drops, &[], None)
+    }
+
+    /// Whether anything at all leads from island `from` to island `to`: drops
+    /// no deeper than `drops`, a way of `links`, from one island to another, or
+    /// the water between `shores`, taken for one. An end that is None is in
+    /// the water itself.
+    fn leads(
+        &self,
+        from: Option<u32>,
+        to: Option<u32>,
+        drops: f32,
+        links: &[(u32, u32)],
+        shores: Option<&Shores>,
+    ) -> bool {
         let mut seen = vec![false; self.islands];
+        let mut swum = false;
         let mut stack = vec![from];
-        seen[from as usize] = true;
         while let Some(at) = stack.pop() {
-            for &(next, depth) in &self.drops_to[at as usize] {
-                if depth > drops {
-                    continue;
-                }
-                if next == to {
-                    return true;
-                }
-                if !std::mem::replace(&mut seen[next as usize], true) {
-                    stack.push(next);
-                }
+            if at == to {
+                return true;
             }
+            let Some(at) = at else {
+                if !std::mem::replace(&mut swum, true) {
+                    stack.extend(shores.into_iter().flat_map(|s| &s.out).map(|&on| Some(on)));
+                }
+                continue;
+            };
+            if std::mem::replace(&mut seen[at as usize], true) {
+                continue;
+            }
+            if shores.is_some_and(|shores| shores.into.contains(&at)) {
+                stack.push(None);
+            }
+            let down = self.drops_to[at as usize].iter();
+            stack.extend(down.filter(|way| way.1 <= drops).map(|way| Some(way.0)));
+            let over = links.iter().filter(|link| link.0 == at);
+            stack.extend(over.map(|link| Some(link.1)));
         }
         false
+    }
+
+    /// The shores for a body `height` tall in this mesh's zone.
+    fn shores(&self, world: &CollisionWorld, height: f32) -> Arc<Shores> {
+        let mut known = crate::locks::lock(&self.shores);
+        let shores = known
+            .entry(height.to_bits())
+            .or_insert_with(|| Arc::new(Shores::of(self, world, height)));
+        Arc::clone(shores)
     }
 
     /// Two points far apart on the largest island, on its floor: from any of

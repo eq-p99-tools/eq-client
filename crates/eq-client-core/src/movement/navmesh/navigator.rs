@@ -558,9 +558,7 @@ impl MeshSearch {
     /// through the zone's water, for a walker who may swim, then the grid.
     fn dry_failed(&mut self, world: &CollisionWorld, why: Fallback) -> Stage {
         if self.shores.is_none() && self.request.swims.is_some() && world.liquids.is_some() {
-            let height = self.request.height;
-            let shores = Shores::of(&self.mesh, &self.openable(world), height);
-            self.shores = Some(Arc::new(shores));
+            self.shores = Some(self.mesh.shores(world, self.request.height));
             self.shut.clear();
             let doors = self.request.doors.clone();
             if let Ok(search) = self.polygons(world, &doors) {
@@ -571,11 +569,6 @@ impl MeshSearch {
             }
         }
         self.fall_back(why)
-    }
-
-    /// The world with every door the way may open out of it.
-    fn openable(&self, world: &CollisionWorld) -> CollisionWorld {
-        world.without_doors(&self.request.doors)
     }
 
     /// The doors' boxes: a listed door's widened by the walker's reach and
@@ -683,7 +676,20 @@ impl MeshSearch {
         };
         links.extend(pads);
         links.extend(super::pads::rides(&self.mesh, &self.request.lifts));
-        if links.is_empty() && water.is_none() && !self.mesh.reaches(from, to, self.request.drops) {
+        let island = |place| {
+            let afloat = water.as_ref().is_some_and(|water| water.holds(place));
+            (!afloat).then(|| self.mesh.island_of(place))
+        };
+        let over: Vec<_> = links
+            .iter()
+            .map(|link| (self.mesh.island_of(link.from), self.mesh.island_of(link.to)))
+            .collect();
+        let shores = water.as_ref().and(self.shores.as_deref());
+        let drops = self.request.drops;
+        if !self
+            .mesh
+            .leads(island(from), island(to), drops, &over, shores)
+        {
             return Err(Fallback::OtherIsland);
         }
         Ok(PolygonSearch::new(

@@ -67,31 +67,75 @@ pub(super) struct Shore {
     back: bool,
 }
 
-/// The shores of a mesh in the world as it stands, by the cells they lie in.
+impl Shore {
+    /// Whether a body `height` tall gets over it in `world`.
+    fn passes(&self, world: &CollisionWorld, height: f32) -> bool {
+        if self.over == self.stand {
+            return clear(world, height, self.stand, self.afloat);
+        }
+        let lifted = |at: Vec3| at + Vec3::Y * 0.5;
+        clear(world, height, lifted(self.stand), lifted(self.over))
+            && clear(world, height, lifted(self.over), self.afloat)
+    }
+}
+
+/// The shores of a mesh, in the order of its outline. They are the zone's own,
+/// looked for with every door out of it, so a mesh finds them once.
 #[derive(Debug, Default)]
-pub(super) struct Shores(Vec<Shore>);
+pub(super) struct Shores {
+    all: Vec<Shore>,
+    /// The islands one gets into the water from, and out of it onto.
+    pub into: HashSet<u32>,
+    pub out: HashSet<u32>,
+}
 
 impl Shores {
     /// The places along the outline of `mesh` where a body `height` tall
-    /// would swim if it stood there, or steps down into water.
+    /// would swim if it stood there, or steps down into water. A big zone's
+    /// outline takes seconds, so several threads share it.
     pub fn of(mesh: &NavMesh, world: &CollisionWorld, height: f32) -> Self {
-        let mut seen = HashSet::new();
-        let mut shores = Vec::new();
-        for outline in &mesh.outline {
-            let across = outline.b - outline.a;
-            for share in super::shares(Vec2::new(across.x, across.z).length(), SHORE) {
-                let at = outline.a.lerp(outline.b, share);
-                let key = (cell_of(at), outline.polygon);
-                if !seen.contains(&key)
-                    && let Some(shore) = shore(mesh, world, height, outline, at)
-                {
-                    seen.insert(key);
-                    shores.push(shore);
-                }
+        let doors: Vec<u8> = world.door_bounds().iter().map(|door| door.0).collect();
+        let world = world.without_doors(&doors);
+        let part = mesh.outline.len().div_ceil(super::build_threads()).max(1);
+        let all: Vec<Shore> = std::thread::scope(|scope| {
+            let parts: Vec<_> = mesh
+                .outline
+                .chunks(part)
+                .map(|part| scope.spawn(|| along(mesh, &world, height, part)))
+                .collect();
+            parts
+                .into_iter()
+                .flat_map(|part| part.join().unwrap_or_default())
+                .collect()
+        });
+        let island = |shore: &Shore| mesh.island_of(shore.polygon);
+        Self {
+            into: all.iter().map(island).collect(),
+            out: all.iter().filter(|shore| shore.back).map(island).collect(),
+            all,
+        }
+    }
+}
+
+/// The shores along `part` of the mesh's outline, one for each polygon and
+/// cell.
+fn along(mesh: &NavMesh, world: &CollisionWorld, height: f32, part: &[Outline]) -> Vec<Shore> {
+    let mut seen = HashSet::new();
+    let mut shores = Vec::new();
+    for outline in part {
+        let across = outline.b - outline.a;
+        for share in super::shares(Vec2::new(across.x, across.z).length(), SHORE) {
+            let at = outline.a.lerp(outline.b, share);
+            let key = (cell_of(at), outline.polygon);
+            if !seen.contains(&key)
+                && let Some(shore) = shore(mesh, world, height, outline, at)
+            {
+                seen.insert(key);
+                shores.push(shore);
             }
         }
-        Self(shores)
     }
+    shores
 }
 
 /// The shore at `at` on the mesh's outline, if water lies there.
@@ -113,13 +157,14 @@ fn shore(
         let stand = stand(at)?;
         let afloat = stand.with_y(level.max(stand.y));
         if world.in_swimmable_water(afloat, height) {
-            return clear(world, height, stand, afloat).then_some(Shore {
+            let shore = Shore {
                 polygon,
                 stand,
                 over: stand,
                 afloat,
                 back: true,
-            });
+            };
+            return shore.passes(world, height).then_some(shore);
         }
     }
     let middle = mesh.polygon_point(polygon)?;
@@ -131,7 +176,6 @@ fn shore(
         side
     };
     let stand = stand(at)?;
-    let lifted = |at: Vec3| at + Vec3::Y * 0.5;
     let origin = world.swim_probe(height).y;
     // The nearest place to float with room for the body: a bank too steep to
     // walk leaves none close by.
@@ -146,16 +190,14 @@ fn shore(
         let rim = stand.y - (level + FLOAT + origin);
         // The hop is made at the bank, where the program looks for dry ground.
         let hops = rim <= HOP && world.hop_ground((at + out * PAST[0]).with_y(level), origin, -out);
-        (world.in_swimmable_water(afloat, height)
-            && clear(world, height, lifted(stand), lifted(over))
-            && clear(world, height, lifted(over), afloat))
-        .then_some(Shore {
+        let shore = Shore {
             polygon,
             stand,
             over,
             afloat,
             back: hops,
-        })
+        };
+        (world.in_swimmable_water(afloat, height) && shore.passes(world, height)).then_some(shore)
     })
 }
 
@@ -269,6 +311,8 @@ struct Held {
 /// the way is of the one round.
 pub(super) struct Water {
     world: CollisionWorld,
+    /// Whether doors stand in it, which its shores were found without.
+    doors: bool,
     height: f32,
     /// How far the swimmer may go with the head under in one go.
     breath: f32,
@@ -325,12 +369,13 @@ impl Water {
     ) -> Self {
         let mut unseen: HashMap<Cell, Vec<u32>> = HashMap::new();
         let mut beside: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (index, shore) in (0..).zip(&shores.0) {
+        for (index, shore) in (0..).zip(&shores.all) {
             unseen.entry(cell_of(shore.afloat)).or_default().push(index);
             beside.entry(shore.polygon).or_default().push(index);
         }
         let first = number(mesh.polygon_count());
         Self {
+            doors: !world.door_bounds().is_empty(),
             world,
             height,
             breath,
@@ -517,7 +562,11 @@ impl Water {
         if let Some(&to) = self.leads.get(&index) {
             return Some(to);
         }
-        let to = self.enter(self.shores.0[index as usize].afloat)?;
+        let shore = self.shores.all[index as usize];
+        if self.doors && !shore.passes(&self.world, self.height) {
+            return None;
+        }
+        let to = self.enter(shore.afloat)?;
         self.columns[(to - self.first) as usize].shores.push(index);
         self.leads.insert(index, to);
         Some(to)
@@ -539,7 +588,7 @@ impl Water {
             .into_iter()
             .filter_map(|index| {
                 let to = self.lead(index)?;
-                let Shore { stand, over, .. } = self.shores.0[index as usize];
+                let Shore { stand, over, .. } = self.shores.all[index as usize];
                 let entry = self.column(to).at;
                 Some(Stroke {
                     to,
@@ -560,7 +609,7 @@ impl Water {
         let mut strokes: Vec<Stroke> = from
             .shores
             .iter()
-            .map(|&index| self.shores.0[index as usize])
+            .map(|&index| self.shores.all[index as usize])
             .filter(|shore| shore.back)
             .map(|shore| Stroke {
                 to: shore.polygon,

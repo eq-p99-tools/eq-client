@@ -2,9 +2,12 @@
 use super::*;
 use crate::movement::liquids::Boxes;
 use crate::movement::{
-    Fallback, Liquid, Navigator, Passage, PathProgress, Planned, RouteSearch, Scope, SearchRequest,
+    Fallback, Liquid, Liquids, Navigator, Passage, PathProgress, Planned, RouteSearch, Scope,
+    SearchRequest,
 };
+use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const HEIGHT: f32 = 6.0;
 /// The top of the water.
@@ -299,8 +302,69 @@ fn a_ledge_over_water_is_a_way_in_but_not_out() {
     let (progress, off) = search(&mesh, &world, ends, Some(0.0));
     let path = found(progress);
     assert!(!swum(&path, &*off).is_empty(), "{path:?}");
-    let (progress, _) = search(&mesh, &world, (ends.1, ends.0), Some(0.0));
+    let (progress, back) = search(&mesh, &world, (ends.1, ends.0), Some(0.0));
     assert!(!matches!(progress, PathProgress::Found(_)), "{progress:?}");
+    // No shore leads up there, which is known without a look at the water.
+    assert_eq!(fallback(&*back), Some(Fallback::OtherIsland));
+}
+
+/// Water that counts how often it is asked where it ends.
+struct Counted(Boxes, Arc<AtomicUsize>);
+
+impl Liquids for Counted {
+    fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
+        self.0.liquid_at(point)
+    }
+    fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {
+        self.0.passes_through(from, to, liquid)
+    }
+    fn liquid_surface(&self, top: Vec3, bottom: f32) -> Option<(f32, Liquid)> {
+        self.0.liquid_surface(top, bottom)
+    }
+    fn first_outside(&self, from: Vec3, to: Vec3, liquid: Liquid) -> Option<Range<f64>> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.first_outside(from, to, liquid)
+    }
+    fn within(&self, low: Vec3, high: Vec3) -> Option<Box<dyn Liquids>> {
+        self.0.within(low, high)
+    }
+}
+
+#[test]
+fn a_search_that_goes_round_again_keeps_what_it_knows_of_the_water() {
+    let (_, mesh) = lake();
+    // A wall the map knows nothing of, across the far beach.
+    let water = (
+        Vec3::new(-90.0, -40.0, -20.0),
+        Vec3::new(90.0, SURFACE, 20.0),
+        Liquid::Water,
+    );
+    let ends = (Vec3::new(-80.0, 0.0, 0.0), Vec3::new(80.0, 0.0, 0.0));
+    let looked = |walled: bool| {
+        let mut ground = strip(&[
+            (-90.0, 0.0),
+            (-50.0, 0.0),
+            (-10.0, -20.0),
+            (10.0, -20.0),
+            (50.0, 0.0),
+            (90.0, 0.0),
+        ]);
+        if walled {
+            ground.extend(block([65.0, -5.0, -20.0], [67.0, 60.0, 20.0]));
+        }
+        let count = Arc::new(AtomicUsize::new(0));
+        let world = CollisionWorld::new(ground)
+            .unwrap()
+            .with_liquids(Counted(Boxes(vec![water]), Arc::clone(&count)));
+        let (progress, search) = search(&mesh, &world, ends, Some(0.0));
+        assert_eq!(matches!(progress, PathProgress::Found(_)), !walled);
+        assert_eq!(fallback(&*search).is_some(), walled);
+        count.load(Ordering::Relaxed)
+    };
+    let (once, again) = (looked(false), looked(true));
+    // It looks over all of the lake, and straightens each way it finds: 4
+    // times as much. Starting from nothing every time, it was 15 times.
+    assert!(again < once * 8, "{again} looks, {once} for one way over");
 }
 
 #[test]
