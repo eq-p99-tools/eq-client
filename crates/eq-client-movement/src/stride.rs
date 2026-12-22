@@ -418,6 +418,7 @@ impl Stride {
             vertical_speed: step.vertical_speed,
             history: None,
             asked: untold.asked,
+            deflected: false,
         })
     }
 }

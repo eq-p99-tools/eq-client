@@ -62,6 +62,8 @@ struct Built {
     dry_pose: bool,
     /// The sample is a seated player's turn: it goes with no point.
     turn: bool,
+    /// A solid or a body turned the swimmer from where its velocity led.
+    deflected: bool,
 }
 
 /// What the request carries beside the sample.
@@ -201,7 +203,9 @@ fn build(reads: &InputReads, controls: &mut Controls, found: &Found, proposed: &
     } = *proposed;
     let Placed { accepted, .. } = *found.before.placed;
     let Landed {
+        delta,
         landing,
+        mode,
         surface_selected,
         ..
     } = proposed.landed;
@@ -211,9 +215,14 @@ fn build(reads: &InputReads, controls: &mut Controls, found: &Found, proposed: &
     let Ready { now, swimming, .. } = *found.before.settled;
     let Placed {
         placement_blocked,
-        carry: Carry {
-            boat, linked, ride, ..
-        },
+        carry:
+            Carry {
+                boat,
+                linked,
+                ride,
+                feet,
+                ..
+            },
         ..
     } = *found.before.placed;
     let world = found.launched.world(found.before.placed);
@@ -261,6 +270,11 @@ fn build(reads: &InputReads, controls: &mut Controls, found: &Found, proposed: &
         lift: support.is_some(),
     };
     let dry_pose = frame::dry_pose(sample);
+    let led = surface_plan
+        .filter(|_| surface_selected)
+        .map_or(delta, |plan| plan.led);
+    // Less than the guard's own rounding turns nothing.
+    let turned = (landing - feet - led).with_y(0.0).length() > 0.01;
     Built {
         position_sent,
         support,
@@ -275,6 +289,7 @@ fn build(reads: &InputReads, controls: &mut Controls, found: &Found, proposed: &
             && support.is_none()
             && boat_sample.is_none()
             && vertical_speed.is_none(),
+        deflected: mode == MovementMode::Swim && turned,
     }
 }
 
@@ -390,6 +405,7 @@ fn post(
         boat_sample,
         vertical_speed,
         turn,
+        deflected,
         ..
     } = *built;
     // A stride tells the session of its steps by itself.
@@ -422,6 +438,7 @@ fn post(
             history,
             // Whatever else moves the body leaves a seated player seated.
             asked: found.swum.moved.direction != Vec3::ZERO,
+            deflected,
         });
         match swim_controls {
             Some(controls) => {
