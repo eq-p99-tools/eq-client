@@ -394,3 +394,45 @@ fn a_change_of_posture_moves_nobody() {
     let run = |standing, name: &str| physics.contains(&(standing, name.to_owned()));
     assert!(run(true, "Ground") && run(true, "Ordinary") && run(false, "Ordinary"));
 }
+
+#[test]
+fn only_a_held_key_asks_for_a_step() {
+    // The session stands a seated player and ends a camp for what the player
+    // asks, and for nothing else that moves them.
+    let asked = |steps: &[StepCommand]| -> Vec<bool> {
+        assert_ne!(steps, []);
+        steps.iter().map(StepCommand::asked).collect()
+    };
+    for marked in [true, false] {
+        let ground = CollisionWorld::new(slope(12.0, 40.0)).unwrap();
+        let ground = if marked {
+            ground.with_liquids(Dry).with_swim_origin(3.0)
+        } else {
+            ground.with_body_region_source(Dry)
+        };
+        // A fall onto the floor, standing and seated.
+        for posture in [PostureState::Standing, PostureState::Sitting] {
+            let mut bench = walker(ground.clone(), Vec3::ZERO, Shape::Human, 8.0);
+            take(&mut bench, posture);
+            let sent = steps(&mut bench, 240);
+            assert!(!asked(&sent).contains(&true), "{posture:?}: {sent:?}");
+        }
+        // A seated body that an illusion makes shorter.
+        let mut bench = walker(ground.clone(), Vec3::ZERO, Shape::Human, 0.3);
+        wait(&mut bench, 240);
+        take(&mut bench, PostureState::Sitting);
+        assert_eq!(steps(&mut bench, 60), Vec::new());
+        bench.model = walker(ground.clone(), Vec3::ZERO, Shape::DarkElf, 0.3).model;
+        let sent = steps(&mut bench, 120);
+        assert!(!asked(&sent).contains(&true), "{sent:?}");
+        // A walk and the stop that ends it.
+        let mut bench = walker(ground.clone(), Vec3::ZERO, Shape::Human, 0.3);
+        wait(&mut bench, 240);
+        bench.hold(&[Act::Forward]);
+        let sent = steps(&mut bench, 60);
+        assert!(!asked(&sent).contains(&false), "{sent:?}");
+        bench.release();
+        let sent = steps(&mut bench, 120);
+        assert!(!asked(&sent).contains(&true), "{sent:?}");
+    }
+}
