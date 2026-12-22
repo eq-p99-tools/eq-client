@@ -91,6 +91,11 @@ high where the body has room to pass over them. An edge that does stop the
 player is left out of the way found next. Another player being followed or
 attacked is not chased up one.
 
+Rungs are no floor of the mesh, so when it is built, a walker's own steps are
+tried up from the edges of its floors, each step higher than the last. Where
+they reach another floor and lead back down, as on a ladder or a ramp steeper
+than the mesh keeps, routes go that way, up its middle where there is room.
+
 Scripted walks can connect mesh islands beside a modeled usable door. Each
 connection must pass the ordinary collision walk with only that door removed;
 static walls, missing ground and other closed doors still block it. Following

@@ -100,20 +100,9 @@ pub(super) fn stretch_links(
     stretch: &Outline,
     height: f32,
 ) -> Vec<LedgeLink> {
-    let flat = |v: Vec3| Vec2::new(v.x, v.z);
-    let polygon = &mesh.polygons[stretch.polygon as usize];
-    #[allow(clippy::cast_precision_loss)] // A polygon has a few corners.
-    let centre = flat(polygon.vertices.iter().sum::<Vec3>()) / polygon.vertices.len() as f32;
-    let along = flat(stretch.b) - flat(stretch.a);
-    let span = along.length();
-    if span < f32::EPSILON {
+    let Some(out) = outward(mesh, stretch) else {
         return Vec::new();
-    }
-    // Out of the polygon, square to the stretch.
-    let mut out = along.perp() / span;
-    if out.dot(flat(stretch.a.lerp(stretch.b, 0.5)) - centre) < 0.0 {
-        out = -out;
-    }
+    };
     samples(stretch)
         .filter_map(|at| {
             let at = at - Vec3::new(out.x, 0.0, out.y) * INSIDE;
@@ -122,6 +111,27 @@ pub(super) fn stretch_links(
         .flat_map(|off| [Some(off), back_up(mesh, world, off, height)])
         .flatten()
         .collect()
+}
+
+/// The way out of a stretch's polygon, square to the stretch.
+pub(super) fn outward(mesh: &NavMesh, stretch: &Outline) -> Option<Vec2> {
+    let flat = |v: Vec3| Vec2::new(v.x, v.z);
+    let polygon = &mesh.polygons[stretch.polygon as usize];
+    #[allow(clippy::cast_precision_loss)] // A polygon has a few corners.
+    let centre = flat(polygon.vertices.iter().sum::<Vec3>()) / polygon.vertices.len() as f32;
+    let along = flat(stretch.b) - flat(stretch.a);
+    let span = along.length();
+    if span < f32::EPSILON {
+        return None;
+    }
+    let out = along.perp() / span;
+    Some(
+        if out.dot(flat(stretch.a.lerp(stretch.b, 0.5)) - centre) < 0.0 {
+            -out
+        } else {
+            out
+        },
+    )
 }
 
 /// Points along a stretch of outline, a [`DROP_SPACING`] apart; one for a

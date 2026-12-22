@@ -1,13 +1,14 @@
 //! Short walks over strips the build leaves out of the floor: it keeps the
 //! walker's radius from every edge, so two floors that meet at a corner, or
-//! where one's end tucks under the other's, come out as pieces apart. Each is
+//! where one's end tucks under the other's, come out as pieces apart. It leaves
+//! out a ladder's rungs too, which no body stands on for long. Each walk is
 //! tried once, at the build, and joins its two pieces for every route.
 
-use super::ledges::{THINNING, over_outline, samples};
+use super::ledges::{THINNING, outward, over_outline, samples};
 use super::{NavMesh, Outline, Seam, cell_of};
 use crate::movement::{
     CollisionWorld, MAX_GROUNDED_STEP,
-    path::{CELL, clear_leg},
+    path::{CELL, clear_leg, walk},
 };
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
@@ -16,6 +17,14 @@ use std::collections::HashMap;
 pub(super) const REACH: f32 = 2.0 * CELL;
 /// The most walks tried from one point of the outline, nearest first.
 const TRIES: usize = 4;
+/// The least each step of a way up rises. Less is floor beside a wall.
+const RUNG: f32 = 0.4;
+/// The most one step of a way up may rise, on the steepest ladder walked.
+const RISE: f32 = 6.0;
+/// How far apart the straight ways up are tried.
+const BESIDE: f32 = 0.5;
+/// The most places a way up is looked for from.
+const RUNGS: usize = 64;
 
 /// The walks between `mesh`'s pieces, each both ways, for walkers of its three
 /// `sizes`, tried on `threads` threads in `world`, and how many stretches of
@@ -28,7 +37,9 @@ pub(super) fn links(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<(Vec<Seam>, usize)> {
     let (found, refused) = over_outline(mesh, threads, cancelled, &|stretch| {
-        stretch_links(mesh, world, stretch, sizes)
+        let mut seams = stretch_links(mesh, world, stretch, sizes);
+        seams.extend(ways_up(mesh, world, stretch, sizes));
+        seams
     })?;
     let mut kept: Vec<Seam> = Vec::new();
     let mut by_pair: HashMap<_, Vec<Vec3>> = HashMap::new();
@@ -72,6 +83,146 @@ fn stretch_links(
         .collect()
 }
 
+/// The ways up from one stretch of outline over what is no part of the mesh,
+/// such as a ladder's rungs, onto higher pieces: a walker's own steps, each
+/// higher than the last, that lead back down as well.
+fn ways_up(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    stretch: &Outline,
+    sizes: [f32; 3],
+) -> Vec<Seam> {
+    let from = stretch.polygon;
+    let island = |polygon| mesh.island_of(polygon);
+    let height = sizes[usize::from(mesh.polygons[from as usize].fits.tallest())];
+    let Some(out) = outward(mesh, stretch) else {
+        return Vec::new();
+    };
+    let floors: Vec<Vec3> = samples(stretch)
+        .filter_map(|at| inside(mesh, world, at, from, height))
+        .collect();
+    // Each place with the floor the way to it began on.
+    let mut places: Vec<(Vec3, Vec3)> = floors.iter().map(|&start| (start, start)).collect();
+    let mut found: Vec<Seam> = Vec::new();
+    let mut next = 0;
+    while let Some(&(feet, start)) = places
+        .get(next)
+        .filter(|_| places.len() < floors.len() + RUNGS)
+    {
+        let up = next >= floors.len();
+        next += 1;
+        // Off the floor only outward, and up from there any way.
+        for way in AROUND.map(Vec2::from) {
+            if !up && way.dot(out) < -0.1 {
+                continue;
+            }
+            let to = Vec2::new(feet.x, feet.z) + way * CELL;
+            // The last rung can lie level with the floor it leads to.
+            let level = || {
+                let on = up && mesh.locate(Vec3::new(to.x, feet.y, to.y)).is_some();
+                on.then(|| walk(world, feet, to, height)).flatten()
+            };
+            let Some(end) = rung_above(world, feet, to, height).or_else(level) else {
+                continue;
+            };
+            let there = mesh.locate(end).map(|(polygon, _)| polygon);
+            let new = match there {
+                Some(to) => island(to) != island(from),
+                None => {
+                    end.y - feet.y >= RUNG
+                        && places[floors.len()..]
+                            .iter()
+                            .all(|(at, _)| at.distance(end) >= CELL / 2.0)
+                }
+            };
+            let back = || {
+                walk(world, end, Vec2::new(feet.x, feet.z), height)
+                    .is_some_and(|at| (at.y - feet.y).abs() <= MAX_GROUNDED_STEP)
+            };
+            if !new || !back() {
+                continue;
+            }
+            match there {
+                Some(to) => found.push(Seam {
+                    from,
+                    to,
+                    start,
+                    end,
+                }),
+                None => places.push((end, start)),
+            }
+        }
+    }
+    best(mesh, world, out, &found, height)
+}
+
+/// One way up to each piece of those `found`: straight `out` where one goes
+/// with room on both sides, in the middle of the first such ways side by side.
+fn best(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    out: Vec2,
+    found: &[Seam],
+    height: f32,
+) -> Vec<Seam> {
+    let mut kept: Vec<Seam> = Vec::new();
+    let side = Vec3::new(-out.y, 0.0, out.x);
+    for first in found {
+        let island = mesh.island_of(first.to);
+        if kept.iter().any(|seam| mesh.island_of(seam.to) == island) {
+            continue;
+        }
+        let end = first.end - side * (first.end - first.start).dot(side);
+        let beside = |offset: i16| {
+            let aside = side * f32::from(offset) * BESIDE;
+            let (start, end) = (first.start + aside, end + aside);
+            let (from, to) = (mesh.locate(start)?.0, mesh.locate(end)?.0);
+            let seam = Seam {
+                from,
+                to,
+                start,
+                end,
+            };
+            let same = mesh.island_of(from) == mesh.island_of(first.from)
+                && mesh.island_of(to) == island
+                && seam.fits(mesh) == first.fits(mesh);
+            same.then(|| grounded(mesh, world, seam, height))?
+        };
+        let straight: Vec<Seam> = (-8..=8)
+            .map(beside)
+            .skip_while(Option::is_none)
+            .map_while(|seam| seam)
+            .collect();
+        kept.push(*straight.get(straight.len() / 2).unwrap_or(first));
+    }
+    kept
+}
+
+/// Where a walker `height` tall comes to stand about as far as `to` from `feet`,
+/// if it is higher.
+fn rung_above(world: &CollisionWorld, feet: Vec3, to: Vec2, height: f32) -> Option<Vec3> {
+    let far = Vec3::new(to.x, feet.y, to.y);
+    // Rays tell most floors apart from a rung before a walk does, and show
+    // where between two of them it lies.
+    [1.0, 0.8, 1.2, 0.6].iter().find_map(|&share| {
+        let at = feet.lerp(far, share);
+        world.ray_distance(at + Vec3::Y * RISE, Vec3::NEG_Y, RISE - RUNG)?;
+        walk(world, feet, Vec2::new(at.x, at.z), height).filter(|end| end.y - feet.y >= RUNG)
+    })
+}
+
+/// A step's directions on the grid.
+const AROUND: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (1.0, 1.0),
+    (0.0, 1.0),
+    (-1.0, 1.0),
+    (-1.0, 0.0),
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+];
+
 /// The points of other pieces' outlines within [`REACH`] of `at`, on
 /// `polygon`'s outline, and a step up or down: each stretch's nearest, the
 /// nearest [`TRIES`] of them.
@@ -104,21 +255,33 @@ fn nearest(mesh: &NavMesh, polygon: u32, at: Vec3) -> Vec<(Vec3, u32)> {
     near.into_iter().map(|(_, end, to)| (end, to)).collect()
 }
 
+/// The floor a little inside `polygon` from `at` on its outline, where a walker
+/// `height` tall stands there.
+fn inside(
+    mesh: &NavMesh,
+    world: &CollisionWorld,
+    at: Vec3,
+    polygon: u32,
+    height: f32,
+) -> Option<Vec3> {
+    let toward = (mesh.polygon_point(polygon)? - at).with_y(0.0);
+    let mut p = at + toward.clamp_length_max(0.2);
+    p.y = world.nearest_ground(p, MAX_GROUNDED_STEP, MAX_GROUNDED_STEP)?;
+    world.support(p)?;
+    let clear = world
+        .clearance(p, height, 0.0)
+        .is_none_or(|distance| distance >= 0.0);
+    clear.then_some(p)
+}
+
 /// `seam` with its ends moved onto the floor a little inside its polygons,
 /// when a walker `height` tall stands at both and walks from either to the
 /// other.
 fn grounded(mesh: &NavMesh, world: &CollisionWorld, seam: Seam, height: f32) -> Option<Seam> {
-    let inside = |at: Vec3, polygon: u32| {
-        let toward = (mesh.polygon_point(polygon)? - at).with_y(0.0);
-        let mut p = at + toward.clamp_length_max(0.2);
-        p.y = world.nearest_ground(p, MAX_GROUNDED_STEP, MAX_GROUNDED_STEP)?;
-        world.support(p)?;
-        let clear = world
-            .clearance(p, height, 0.0)
-            .is_none_or(|distance| distance >= 0.0);
-        clear.then_some(p)
-    };
-    let (start, end) = (inside(seam.start, seam.from)?, inside(seam.end, seam.to)?);
+    let (start, end) = (
+        inside(mesh, world, seam.start, seam.from, height)?,
+        inside(mesh, world, seam.end, seam.to, height)?,
+    );
     // A wall between them, as a hollow tree's, stops the middle of any body.
     // Asked first, for a hundredth of what a walk costs.
     let (middle, span) = (Vec3::Y * height / 2.0, end - start);

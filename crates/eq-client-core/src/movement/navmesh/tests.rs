@@ -402,10 +402,11 @@ fn stairs_join_at_the_riser_limit_and_not_past_it() {
 }
 
 #[test]
-fn a_ramp_joins_below_the_floor_limit_and_not_above_it() {
-    // A platform ten high whose one way up is a ramp along +x: 30 and 63
-    // degrees, against the floor limit's 45.6.
-    for (run, joins) in [(17.3, true), (5.0, false)] {
+fn a_ramp_joins_where_a_walker_goes_up_it_and_no_steeper() {
+    // A platform ten high whose one way up is a ramp along +x: 30, 63 and 73
+    // degrees. The second is over the floor limit's 45.6, and walked all the
+    // same, as a ladder is.
+    for (run, joins) in [(17.3, true), (5.0, true), (3.0, false)] {
         let mut triangles = floor(0.0, -40.0, 40.0);
         triangles.extend(block([0.0, 0.0, -5.0], [30.0, 10.0, 5.0]));
         triangles.extend(quad(
@@ -2255,7 +2256,8 @@ mod routes {
         fn a_step_down_onto_a_slope_is_a_way_down_and_up() {
             // A platform a step high, and a slope that falls away from its
             // foot: a stride out ends lower than a step, without a fall.
-            for (high, slope) in [(2.0, 0.3), (1.7, 0.9)] {
+            // The lower of the two is walked off, with no drop at all.
+            for (high, slope, off) in [(2.0, 0.3, 1), (1.7, 0.9, 0)] {
                 let mut triangles = block([-20.0, -10.0, -30.0], [20.0, 0.0, 0.0]);
                 let at = |x: f32, z: f32| [x, -high - z * slope, z];
                 triangles.extend([
@@ -2264,7 +2266,7 @@ mod routes {
                 ]);
                 let (world, mesh) = zone(&triangles);
                 let (top, below) = (Vec3::new(0.0, 0.0, -15.0), Vec3::from(at(0.0, 20.0)));
-                for (start, goal, drops) in [(top, below, 1), (below, top, 0)] {
+                for (start, goal, drops) in [(top, below, off), (below, top, 0)] {
                     let mut search = mesh.search(SearchRequest {
                         ledges: crate::movement::Ledges {
                             down: crate::movement::HARMLESS_DROP,

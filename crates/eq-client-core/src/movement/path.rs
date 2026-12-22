@@ -16,6 +16,8 @@ use std::collections::{BinaryHeap, HashMap};
 pub(super) const CELL: f32 = 2.0;
 /// Longest single collision step, keeping slopes within the grounded step limit.
 const SUBSTEP: f32 = 1.0;
+/// A step shorter than this got nowhere, and the same step after it won't.
+const STILL: f32 = 1e-3;
 /// Floors closer together than this share a grid level.
 const LEVEL: f32 = 4.0;
 /// Expansions after which a search gives up.
@@ -484,7 +486,17 @@ pub(super) fn walk(world: &CollisionWorld, from: Vec3, to: Vec2, height: f32) ->
         #[allow(clippy::cast_precision_loss)] // Far inside f32's whole numbers.
         let part = delta / steps as f32;
         for _ in 0..steps {
-            feet = world.step(feet, part, height);
+            let mut next = world.step(feet, part, height);
+            if next.distance_squared(feet) < STILL * STILL {
+                // It stands at a gap, as between two rungs of a ladder. A body
+                // on its way is over one narrower than this before it falls.
+                let left = Vec3::new(to.x - feet.x, 0.0, to.y - feet.z);
+                next = world.step(feet, left.clamp_length_max(CELL), height);
+                if next.distance_squared(feet) < SUBSTEP * SUBSTEP {
+                    break;
+                }
+            }
+            feet = next;
         }
         // A pass that gained less than a landing's width, or left the
         // line, met a wall or a ledge, not a riser.

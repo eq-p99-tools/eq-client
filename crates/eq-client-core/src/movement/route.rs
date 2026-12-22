@@ -1343,6 +1343,13 @@ impl Route {
         if flat_to_segment(end, feet, feet + leg) <= path::CLEARANCE {
             return true;
         }
+        // Past this leg's end but on the next, as at the foot of a ladder.
+        if let (Some(&next), Some(None)) = (self.waypoints.get(1), self.crossings.get(1))
+            && flat_to_segment(end, toward, next) <= path::CLEARANCE
+            && path::walk(world, feet, end.xz(), self.height).is_some()
+        {
+            return true;
+        }
         // Off the ledge the way swims on from: past it is the same water.
         if self.crossings.get(1) == Some(&Some(Passage::Swim))
             && world.falls_afloat(end, self.height)
