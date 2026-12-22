@@ -136,7 +136,7 @@ pub enum MaterialMode {
     Additive,
 }
 
-/// Fixed opacity values encoded by classic WLD materials.
+/// How see-through a blended material is, beside its texture's own alpha.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum BlendOpacity {
     /// 25 percent opacity.
@@ -145,6 +145,8 @@ pub enum BlendOpacity {
     Half,
     /// 75 percent opacity.
     ThreeQuarters,
+    /// The texture's own alpha alone, as an EQG's `Alpha_` materials blend.
+    Texture,
 }
 
 /// A reusable static model loaded from `<zone>_obj.s3d`.
@@ -220,8 +222,8 @@ pub struct ZoneAsset {
     pub terrain_materials: Vec<TerrainMaterial>,
     /// Installed WLD point lights in the zone's renderer frame.
     pub point_lights: Vec<lighting::PlacedLight>,
-    /// The installed program's day ambient table, when it holds one.
-    pub day_ambient: Option<lighting::DayAmbient>,
+    /// The installed program's day light tables, when it holds them.
+    pub day_light: Option<lighting::DayLight>,
     /// Deduplicated diffuse textures used by `primitives`.
     pub textures: Vec<ZoneTexture>,
     /// Reusable static models referenced by placed objects.
@@ -507,7 +509,7 @@ fn read_zone(
     let objects = || open_zone_objects(eq_directory, short_name);
     let mut zone = read_open_zone(&mut archive, objects, short_name, textures_read, packs)?;
     if textures_read == Textures::Realize {
-        zone.day_ambient = lighting::day_ambient(eq_directory);
+        zone.day_light = lighting::day_light(eq_directory);
     }
     Ok(zone)
 }
@@ -593,7 +595,7 @@ fn read_open_zone<O: io::Read + io::Seek>(
         primitives,
         terrain_materials,
         point_lights,
-        day_ambient: None,
+        day_light: None,
         textures,
         models,
         objects,

@@ -737,14 +737,8 @@ fn install_script(
                 .before(Stage::Scene),
             script::observe.in_set(Stage::Receive),
             script::pointer::draw,
-            // A scripted notch of the wheel replaces the real wheel's
-            // turn, read just before, and reaches the lists as one does.
-            script::pointer::turn
-                .after(windows::pointer::wheel)
-                .after(skinned::scrollbar::scroll)
-                .in_set(Stage::Typing),
             script::world_input
-                .after(script::pointer::turn)
+                .before(windows::pointer::wheel)
                 .in_set(Stage::Typing),
         ),
     );
@@ -900,11 +894,8 @@ fn spawn_static_zone(
             blended_ground::BlendedGround::of(blend, &texture_images)
         })
         .collect();
-    let mut lights = lighting::SceneLights::new(
-        zone.short_name,
-        zone.point_lights,
-        zone.day_ambient.as_ref(),
-    );
+    let mut lights =
+        lighting::SceneLights::new(zone.short_name, zone.point_lights, zone.day_light.as_ref());
     // Each drawn terrain primitive's vertices and baked light, in the order
     // the draws come back.
     let lit_terrain: Vec<_> = zone
