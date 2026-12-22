@@ -173,6 +173,7 @@ mod screenshot_key;
 pub mod script;
 mod script_workbench;
 mod select_preview;
+mod shader_compiler;
 #[cfg(test)]
 mod shader_tests;
 mod sharing;
@@ -228,7 +229,7 @@ use eq_client_assets::characters::CharacterAsset;
 use eq_client_core::world_position;
 
 use eq_client_state::ViewerSettings;
-pub use eq_client_state::{ProjectionStyle, ValidationAction, ViewerConfig};
+pub use eq_client_state::{PackedCompiler, ProjectionStyle, ValidationAction, ViewerConfig};
 pub use login::{Availability, Connection, LoginServer, Logins, Session, Worker};
 pub use preview::{Preview, SelectionCapture, SelectionPreview, TradePreview, WeatherPreview};
 
@@ -368,8 +369,16 @@ pub fn run(
     source: Source,
 ) -> i32 {
     profile_files::save_in_background();
-    match assemble(zone, character, config, source, |platform| platform) {
-        Ok((mut app, final_status)) => exit_status(&app.run(), final_status),
+    let (renderer, compiler) = shader_compiler::render_plugin(&config);
+    match assemble(zone, character, config, source, |platform| {
+        platform.set(renderer)
+    }) {
+        Ok((mut app, final_status)) => {
+            if let Some(compiler) = compiler {
+                info!("{compiler}");
+            }
+            exit_status(&app.run(), final_status)
+        }
         Err(error) => {
             error!(%error, "Cannot create script control directory; use a new directory");
             2
