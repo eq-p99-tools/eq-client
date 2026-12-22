@@ -31,6 +31,11 @@ use std::cmp::Ordering;
 /// How much of the session's own rounding a sample may lean on.
 const ROUNDING: f32 = 0.005;
 
+/// The least part of a step that is taken while the run catches up with what
+/// a faster diagonal covered, so the player slows for a moment rather than
+/// stops. The word waits for the run meanwhile.
+const CATCHING_UP: f32 = 0.5;
+
 /// A place the session may judge the next sample from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Basis {
@@ -38,8 +43,9 @@ pub(crate) struct Basis {
     pub at: Instant,
     /// Where that is.
     pub place: WorldPosition,
-    /// How far the player could have run since.
+    /// How far the player could have run from then until `until`.
     pub ran: f32,
+    pub until: Instant,
 }
 
 /// A movement a sample may be named by, and the speeds it was made at.
@@ -74,7 +80,6 @@ pub(crate) struct Asked {
     pub from: Vec3,
     /// Where it ends.
     pub to: WorldPosition,
-    pub seconds: f32,
     /// The run's speed now.
     pub run: f32,
     /// How high the body steps in one program step, and None where a jump or
@@ -143,6 +148,12 @@ fn across(from: WorldPosition, to: WorldPosition) -> f32 {
 }
 
 impl Basis {
+    /// Counts the run on to now, at the speed it has.
+    fn pass(&mut self, run: f32, now: Instant) {
+        self.ran += run * now.saturating_duration_since(self.until).as_secs_f32();
+        self.until = self.until.max(now);
+    }
+
     fn seconds(&self, now: Instant) -> f32 {
         now.saturating_duration_since(self.at)
             .min(MAX_CYCLE_DURATION)
@@ -268,7 +279,7 @@ impl Stride {
     /// told, from none to all of it.
     pub(crate) fn share(&mut self, asked: &Asked, now: Instant) -> f32 {
         for basis in &mut self.bases {
-            basis.ran += asked.run * asked.seconds;
+            basis.pass(asked.run, now);
         }
         let falls = self.falls(asked.name.mode, asked.to);
         let climbs = asked.climb.is_none_or(|per_step| {
@@ -293,14 +304,23 @@ impl Stride {
         if step <= f32::EPSILON {
             return 1.0;
         }
-        self.bases.iter().fold(1.0, |share: f32, basis| {
+        // The run catches up in a small part of the time a word may wait.
+        let least = if self.told().is_some_and(|at| {
+            now.saturating_duration_since(at) + 2 * JUMP_CYCLE_DURATION < MAX_CYCLE_DURATION
+        }) {
+            CATCHING_UP
+        } else {
+            0.0
+        };
+        let share = self.bases.iter().fold(1.0, |share: f32, basis| {
             // The farthest point of the step within the run's reach.
             let (px, py) = (from.x - basis.place.x, from.y - basis.place.y);
             let along = px * dx + py * dy;
             let reach = basis.reach(asked.run, now);
             let room = along * along - step * (px * px + py * py - reach * reach);
             share.min(((room.max(0.0).sqrt() - along) / step).clamp(0.0, 1.0))
-        })
+        });
+        share.max(least)
     }
 
     /// Takes a step.
@@ -350,8 +370,13 @@ impl Stride {
         }
     }
 
-    /// The word the session is owed, and the time it is due.
-    fn request(&self, run: f32, now: Instant) -> Option<MovementRequest> {
+    /// The word the session is owed, once it is due. A diagonal goes faster
+    /// than the run, so where a jump or a turn has taken its name away the
+    /// word waits the frame or two until the run comes as far.
+    fn request(&mut self, run: f32, now: Instant) -> Option<MovementRequest> {
+        for basis in &mut self.bases {
+            basis.pass(run, now);
+        }
         let untold = self.untold.as_ref()?;
         let told = self.told()?;
         let least = if self.arrived || untold.jumped {
@@ -370,14 +395,20 @@ impl Stride {
             }),
             from: step.from,
             to: self.place,
-            seconds: 0.0,
             run,
             climb: None,
             heading: untold.heading,
             jumps: untold.jumped,
         };
+        let mode = match self.name(&asked, now) {
+            Some(mode) => mode,
+            None if now.saturating_duration_since(told) < MAX_CYCLE_DURATION => return None,
+            // No later word would cover it either: the session puts it right.
+            None if self.falls(asked.name.mode, asked.to) => MovementMode::Fall,
+            None => MovementMode::Forward,
+        };
         Some(MovementRequest {
-            mode: self.name(&asked, now).unwrap_or_default(),
+            mode,
             position: self.place,
             heading: untold.heading,
             support: step
@@ -605,7 +636,7 @@ pub(crate) fn report(
     let Some(request) = writes
         .controls
         .stride
-        .as_ref()
+        .as_mut()
         .and_then(|stride| stride.request(run, now))
     else {
         return;
@@ -646,6 +677,7 @@ pub(crate) fn report(
         at: now,
         place: position,
         ran: 0.0,
+        until: now,
     }];
     let landing = stride.landing.take();
     controls.sample.moving = moves;

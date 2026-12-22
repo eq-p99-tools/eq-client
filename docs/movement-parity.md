@@ -19,7 +19,9 @@ water's edge (`crates/eq-client-movement/src/stride.rs`). It ends once the
 keys are up. The states `Physics::Stride` rules out, such as a follow or a
 script's route, still start from the place the session has. The first stroke in
 water and the first step on a boat's deck take a cycle of their own; the body
-is drawn slower into its place meanwhile.
+is drawn slower into its place meanwhile, for up to about 0.2 s. A run with a
+strafe goes faster than the run, so a jump or a turn out of one waits a frame or
+two with its word, and slows to half for that time.
 
 The renderer's debug log says what moves the player and why, whenever that
 changes and at most once a second: `RUST_LOG=eq_client_render::motion::physics=debug`.

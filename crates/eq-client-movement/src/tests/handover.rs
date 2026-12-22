@@ -118,7 +118,7 @@ impl Play {
             scene: |_| {},
             ship: None,
         };
-        play.frames(20);
+        play.lasting(350);
         play.shown.clear();
         play
     }
@@ -294,7 +294,7 @@ impl Play {
 
     /// Runs until the player runs at full speed.
     fn run_up(&mut self) -> &mut Self {
-        self.hold(&[Act::Forward]).frames(40);
+        self.hold(&[Act::Forward]).lasting(640);
         assert_eq!(
             self.shown.last().unwrap().physics,
             Some(Physics::Ground),
@@ -324,7 +324,7 @@ impl Play {
 
     /// Nothing was refused, and the player ends where the session has them.
     fn settled(&mut self, note: &str) {
-        self.hold(&[]).frames(120);
+        self.hold(&[]).lasting(1500);
         assert!(self.refused.is_empty(), "{note}: {:?}", self.refused);
         let session = Vec3::from_array(eq_client_core::render_position(self.session.position()));
         let drawn = self.shown.last().unwrap().at;
@@ -456,6 +456,7 @@ fn a_strafe_joins_a_run_without_a_stop() {
             play.hold(&[Act::Forward, Act::StrafeLeft]);
             let count = lasting(&play, 400);
             play.frames(count);
+            let count = count.min(play.since_ground());
             assert_goes_on(&play, count, (RUN * 0.9, 33.5), &note);
             // The last of it goes sideways too.
             assert_goes_on(&play, count / 4, (33.0, 33.5), &note);
@@ -790,4 +791,42 @@ fn a_grant_that_ends_movement_ends_it_at_once() {
     assert!(stands.distance(accepted) < 0.01, "{stands} {accepted}");
     play.frames(20);
     assert_eq!(play.shown.last().unwrap().at, stands);
+}
+
+/// A run with a strafe goes faster than any one movement, and a jump or a turn
+/// takes its name away. Tried at moments all through the time between two
+/// words.
+#[test]
+fn a_jump_or_a_turn_out_of_a_run_and_a_strafe_is_never_refused() {
+    let moments = [4, 7, 10].into_iter().flat_map(|frame| {
+        [0, 200]
+            .into_iter()
+            .flat_map(move |delay| (200..310).step_by(13).map(move |held| (frame, delay, held)))
+    });
+    for (frame, delay, held) in moments {
+        for keys in [
+            &[Act::Forward, Act::StrafeRight, Act::Jump][..],
+            &[Act::Forward, Act::TurnLeft],
+            &[Act::Forward, Act::StrafeRight, Act::TurnLeft],
+        ] {
+            let note = format!("{frame} ms frames, answers {delay} ms late, {held} ms, {keys:?}");
+            let mut play = Play::new(zone(10.0), 13.0, frame, delay);
+            play.run_up();
+            play.hold(&[Act::Forward, Act::StrafeRight]).lasting(held);
+            let from = play.shown.len();
+            play.hold(keys).lasting(200);
+            // The run catches up with the diagonal at half its pace.
+            if delay == 0 {
+                assert_goes_on(&play, lasting(&play, 200), (RUN * 0.45, 33.5), &note);
+            }
+            play.lasting(400);
+            assert!(play.refused.is_empty(), "{note}: {:?}", play.refused);
+            if keys.contains(&Act::Jump) {
+                assert_eq!(play.jumps, 1, "{note}");
+                let height = |shown: &Shown| shown.at.y;
+                let top = play.shown[from..].iter().map(height).fold(0.0, f32::max);
+                assert!(top > 18.0, "{note}: {top}");
+            }
+        }
+    }
 }

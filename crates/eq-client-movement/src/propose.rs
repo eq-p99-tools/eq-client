@@ -91,7 +91,7 @@ pub(crate) fn propose(
     let turn = still && boat.is_none() && seated(reads) && controls.seat_turns();
     let position = if still { origin } else { position };
     let (facing, heading) = face(reads, controls, before, led, swum, launched, mode);
-    let position = within(
+    let (position, taken) = within(
         controls,
         before,
         led,
@@ -104,6 +104,10 @@ pub(crate) fn propose(
             jumped,
         },
     );
+    // A fall the session has no room for yet has not begun.
+    if !taken {
+        mode = MovementMode::Forward;
+    }
     if let Some(plan) = shore.as_mut()
         && position.distance_squared(landing + Vec3::Y * body.feet_offset) > 1e-8
     {
@@ -181,8 +185,8 @@ struct End {
 }
 
 /// The part of a stride's step the session takes with what it has not been
-/// told yet: all of it, but where the player climbed or came farther since
-/// than any movement does.
+/// told yet, and whether it takes any: all of it, but where the player
+/// climbed or came farther since than any movement does.
 fn within(
     controls: &mut Controls,
     before: &Before,
@@ -190,7 +194,7 @@ fn within(
     swum: &Swum,
     launched: &Launched,
     end: &End,
-) -> Vec3 {
+) -> (Vec3, bool) {
     let End {
         mode,
         position,
@@ -206,14 +210,13 @@ fn within(
         .is_some_and(|airborne| airborne.velocity() > 0.0)
         || before.placed.carry.ride.carried.is_some();
     let Some(stride) = controls.stride.as_mut() else {
-        return position;
+        return (position, true);
     };
     let share = stride.share(
         &super::stride::Asked {
             name: super::stride::Name::of(mode, launched.speed, swum.moved.diagonal),
             from: origin,
             to: world_position(position.to_array(), heading),
-            seconds: before.aimed.span,
             run,
             climb: (!rises).then(|| launched.moving.physics.reach()),
             heading: led.heading_update,
@@ -221,17 +224,21 @@ fn within(
         },
         before.settled.now,
     );
-    if share <= 0.0 {
+    let taken = share > 0.0 || rises;
+    if !taken {
         controls
             .vertical
             .airborne
             .clone_from(&launched.previous_airborne);
     }
-    if share < 1.0 {
-        origin.lerp(position, share)
+    let position = if share < 1.0 {
+        let cut = origin.lerp(position, share);
+        // Only the way across is cut: a jump keeps its rise.
+        if rises { cut.with_y(position.y) } else { cut }
     } else {
         position
-    }
+    };
+    (position, taken)
 }
 
 /// Whether the player sits.

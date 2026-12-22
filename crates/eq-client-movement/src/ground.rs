@@ -371,6 +371,7 @@ impl Control {
                     // The frames ran at the speed they were granted.
                     ran: (run * current.at.saturating_duration_since(frame.at).as_secs_f32())
                         .max((to.x - from.x).hypot(to.y - from.y)),
+                    until: current.at,
                 }
             })
             .collect();
