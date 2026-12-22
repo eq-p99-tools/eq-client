@@ -1,41 +1,12 @@
-other:
-  - |-
-    Scripted walks (`walk`, `walk_to`, `walk_exit`) take the zone's own teleporter
-    pads: they step on the pad and go on from where the player arrives. Pads come
-    from the installed zone's lines and the server's zone points, with no list of
-    zones, so `walk_to` reaches places such as guild halls that no walk joins.
-  - |-
-    They ride lifts too: a walk waits beside a lift, calls it with the lift or its
-    lever when it stands at the other end, rides it and steps off. Where to get on
-    and off comes from the lift's own model, with no list of lifts.
-  - |-
-    A walk waits for a lift that comes back by itself rather than using it again,
-    gets off or rides on when it starts on a lift, and never steps down to where a
-    lift comes to stand.
-  - |-
-    Walks, chases and Find cross a doorway whose sill has no top, such as the
-    Felwithe palace's, because a route now passes over whatever is lower than the
-    program raises the player's body. They used to refuse it, and spent about four
-    seconds on a slower search each time.
-  - |-
-    A walk also waits for a lift that stands in its way and will leave by itself,
-    such as the Kelethin lift it just rode down.
-  - |-
-    Walks get off a lift from wherever on it the player stands, instead of
-    standing on it until it leaves again, and step down from a part of it that
-    leads nowhere, such as the wheel it hangs from.
-  - |-
-    Walks open every kind of door that moves out of the way. Gates that rise, such
-    as those of the guild halls in Neriak Commons, used to count as walls.
-  - |-
-    `walk_exit` goes on into the zone line and is done when the server takes the
-    player on. It used to end up to its range short of the line, without crossing.
-    It heads for the nearest place in the line it can reach, finds the way
-    sooner, and says why when there is none.
-  - |-
-    A walk that begins in the air over the floor, as on entering some zones, is
-    planned from the floor below.
-  - |-
-    A walk may be given up to 30 minutes instead of one, for the largest zones,
-    and the wait for the zone's floors and mesh no longer takes any of it. A walk
-    that gets no nearer still ends within seconds.
+features:
+  - "Scripted routes can take teleporter pads to places you can’t reach on foot, such as guild halls. `walk`, `walk_to` and `walk_exit` use the installed zone exits and the server’s zone points to find pads, then continue from your destination."
+  - "Scripted walks can call a lift using the lift or its lever, wait beside it, ride it and step off. Boarding and exit points come from the lift model."
+fixes:
+  - "Scripted walks wait for lifts that return on their own. If you start on a lift, the walk can ride on or step off without stepping into an empty shaft."
+  - "Walks, chases and **Find** can cross low door sills such as the one at Felwithe Palace, even when the sill has no top surface. Failed crossings used to add about four seconds of searching."
+  - "If a lift blocks your route and will move away on its own, the script waits for it to clear. This includes the Kelethin lift after you ride down."
+  - "Walks get off a lift from wherever you stand on it. They used to wait there until it left again, or stop on a part that leads nowhere, such as the wheel it hangs from."
+  - "Walks open every kind of door that moves out of the way. Rising gates, such as those of the guild halls in Neriak Commons, used to count as walls."
+  - "`walk_exit` goes on into the zone exit and finishes when you’re taken to the next zone. It used to stop just short of the exit. It also finds its way sooner, and says why when there is no way."
+  - "Walks can start while you’re still above the ground, as when you’ve just entered some zones."
+  - "A walk can be given up to 30 minutes instead of one, for the largest zones. Loading the zone’s ground no longer uses up that time, and a walk that gets no closer still ends within seconds."
