@@ -91,11 +91,11 @@ pub(crate) fn propose(
         stop_at_zone_line(online.regions, origin, landing + Vec3::Y * body.feet_offset)
     };
     // A body at rest before the step and after it, asked to go nowhere and
-    // carried by no lift, keeps the point it has. Resting it again would only move it by the floor query's
-    // own rounding, a millimetre or two on a slope, and each such move owes
-    // a stop that makes the next. On a boat that point is where the boat has
-    // carried it, so the sample reports the boat's travel and nothing of the
-    // body's own.
+    // carried by no lift, keeps the point it has. Resting it again would only
+    // move it by the floor query's own rounding, a millimetre or two on a
+    // slope, and each such move owes a stop that makes the next. On a boat
+    // that point is where the boat has carried it, so the sample reports the
+    // boat's travel and nothing of the body's own.
     let still = delta == Vec3::ZERO
         && mode == MovementMode::Forward
         && ride.carried.is_none()
