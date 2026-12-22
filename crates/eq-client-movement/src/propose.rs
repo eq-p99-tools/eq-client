@@ -14,7 +14,7 @@ use super::wet::Swum;
 use super::{
     Before, Controls, Held, InputReads, InputWrites, JumpPosture, MotionInput, MovementMode,
     TURN_RATE, Vec2, Vec3, frame, headroom, melee, stop_at_zone_line, trace, trace_contact,
-    trace_proposal, turn_cap, turn_toward,
+    trace_proposal, turn_cap, turn_toward, world_position,
 };
 
 /// The sample a step proposes.
@@ -109,6 +109,20 @@ pub(crate) fn propose(
     // 0x4a1e42, 0x4a1e50), so off a boat a seated sample is a turn.
     let turn = still && boat.is_none() && seated(reads) && controls.seat_turns();
     let position = if still { origin } else { position };
+    let (facing, heading) = face(reads, controls, before, led, swum, launched, mode);
+    let position = within(
+        controls,
+        before,
+        led,
+        swum,
+        launched,
+        &End {
+            mode,
+            position,
+            heading,
+            jumped,
+        },
+    );
     if let Some(plan) = shore.as_mut()
         && position.distance_squared(landing + Vec3::Y * body.feet_offset) > 1e-8
     {
@@ -120,7 +134,6 @@ pub(crate) fn propose(
         && water_enabled
         && !swimming
         && world.in_swimmable_water(position - Vec3::Y * body.feet_offset, body.height);
-    let (facing, heading) = face(reads, controls, before, led, swum, launched, mode);
     trace_proposal(mode, delta, position - origin, heading, facing);
     crossing(reads, controls, before, led, launched, position)?;
     if melee_step.is_some() {
@@ -152,6 +165,68 @@ pub(crate) fn propose(
         heading,
         turn,
     })
+}
+
+/// Where a step would end.
+struct End {
+    mode: MovementMode,
+    position: Vec3,
+    heading: f32,
+    jumped: bool,
+}
+
+/// The part of a stride's step the session takes with what it has not been
+/// told yet: all of it, but where the player climbed or came farther since
+/// than any movement does.
+fn within(
+    controls: &mut Controls,
+    before: &Before,
+    led: &Led,
+    swum: &Swum,
+    launched: &Launched,
+    end: &End,
+) -> Vec3 {
+    let End {
+        mode,
+        position,
+        heading,
+        jumped,
+    } = *end;
+    let origin = before.placed.carry.origin;
+    let run = controls.granted.speed.unwrap_or(0.0);
+    let rises = controls
+        .vertical
+        .airborne
+        .as_ref()
+        .is_some_and(|airborne| airborne.velocity() > 0.0)
+        || before.placed.carry.ride.carried.is_some();
+    let Some(stride) = controls.stride.as_mut() else {
+        return position;
+    };
+    let share = stride.share(
+        &super::stride::Asked {
+            name: super::stride::Name::of(mode, launched.speed, swum.moved.diagonal),
+            from: origin,
+            to: world_position(position.to_array(), heading),
+            seconds: before.aimed.span,
+            run,
+            climb: (!rises).then(|| launched.moving.physics.reach()),
+            heading: led.heading_update,
+            jumps: jumped,
+        },
+        before.settled.now,
+    );
+    if share <= 0.0 {
+        controls
+            .vertical
+            .airborne
+            .clone_from(&launched.previous_airborne);
+    }
+    if share < 1.0 {
+        origin.lerp(position, share)
+    } else {
+        position
+    }
 }
 
 /// Whether the player sits.
