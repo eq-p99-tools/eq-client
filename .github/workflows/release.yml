@@ -23,7 +23,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
+    uses: eq-p99-tools/release-workflows/.github/workflows/validate.yml@5325cc7e913087a39bc8f941cb3a97db2158c82f
     with:
       app: ma
 
@@ -132,7 +132,7 @@ jobs:
           $hash = (Get-FileHash -LiteralPath "unsigned/$env:WINDOWS_EXE" -Algorithm SHA256).Hash
           if ($hash -cne $env:EXPECTED) { throw 'Unsigned executable changed' }
       - name: Sign the Windows executable
-        uses: eq-p99-tools/release-workflows/actions/sign-windows@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
+        uses: eq-p99-tools/release-workflows/actions/sign-windows@5325cc7e913087a39bc8f941cb3a97db2158c82f
         with:
           path: ${{ github.workspace }}/unsigned/${{ env.WINDOWS_EXE }}
         env:
@@ -290,7 +290,7 @@ jobs:
       actions: read
       id-token: write
       attestations: write
-    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
+    uses: eq-p99-tools/release-workflows/.github/workflows/draft.yml@5325cc7e913087a39bc8f941cb3a97db2158c82f
     with:
       app: ma
       include-macos: ${{ vars.ENABLE_MACOS == 'true' }}
