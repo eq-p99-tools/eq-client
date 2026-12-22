@@ -1,6 +1,5 @@
 //! Reads authoritative world state into skin gauges, labels and conditional visibility.
 use super::{Shows, Step, gem_name};
-use crate::changes::SetField;
 use crate::{
     resources::attributes::{self, Attribute},
     theme,
@@ -122,7 +121,9 @@ pub(crate) fn show(
         let color = own_hp_gauge(world, tint.0)
             .and_then(|_| crate::unconscious::hp_tint(world))
             .unwrap_or(tint.1);
-        image.set_field(|image| &mut image.color, color);
+        if image.color != color {
+            image.color = color;
+        }
     }
     let estimate = labels.0.resource_estimate;
     show_boxes(&mut boxes, world, &trade);

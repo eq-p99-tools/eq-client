@@ -768,8 +768,8 @@ fn the_menu_at_rest_is_not_laid_out_again() {
     for open in [false, true] {
         app.world_mut().resource_mut::<Menu>().open = open;
         app.update();
-        assert!(crate::testing::touched::<Node>(&mut app).is_empty());
-        assert!(crate::testing::touched::<BackgroundColor>(&mut app).is_empty());
-        assert!(crate::testing::touched::<GlobalZIndex>(&mut app).is_empty());
+        assert_eq!(crate::testing::touched::<Node>(&mut app), 0);
+        assert_eq!(crate::testing::touched::<BackgroundColor>(&mut app), 0);
+        assert_eq!(crate::testing::touched::<GlobalZIndex>(&mut app), 0);
     }
 }

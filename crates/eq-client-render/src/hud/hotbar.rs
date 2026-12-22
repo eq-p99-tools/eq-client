@@ -466,18 +466,15 @@ pub(crate) fn presentation(
                         .gem_wait(gem, id, names.linked_timer(id), now)
                         .is_some_and(|wait| wait.is_zero())
             });
+        let pointed = *interaction != Interaction::None;
         if skinned {
-            let detail = (*interaction != Interaction::None).then(|| {
+            let detail = pointed.then(|| {
                 let world = (online.world(), qol);
                 hovered_detail(&bindings, Some(slot.0), world, (&names, &map), now)
             });
             present_skinned(&mut commands, entity, (waiting, greyed), tooltip, detail);
         } else if let Some(mut color) = color {
-            color.set_if_neq(BackgroundColor(theme::readiness(
-                *interaction != Interaction::None,
-                empty,
-                waiting,
-            )));
+            color.set_if_neq(BackgroundColor(theme::readiness(pointed, empty, waiting)));
         }
     }
     for (mut text, caption, words, hint, page) in &mut labels {

@@ -616,6 +616,6 @@ fn the_inventory_at_rest_is_not_drawn_again() {
     for _ in 0..2 {
         app.update();
     }
-    assert!(crate::testing::touched::<Node>(&mut app).is_empty());
-    assert!(crate::testing::touched::<BorderColor>(&mut app).is_empty());
+    assert_eq!(crate::testing::touched::<Node>(&mut app), 0);
+    assert_eq!(crate::testing::touched::<BorderColor>(&mut app), 0);
 }
