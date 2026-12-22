@@ -211,7 +211,19 @@ fn a_mesh_walk_replans_when_its_closed_passage_first_becomes_available() {
     assert!(receiver.try_recv().is_err());
 }
 
-fn pending_walk() -> App {
+/// The walker's mesh over `triangles`.
+pub(super) fn walker_mesh(triangles: &[[[f32; 3]; 3]]) -> NavMesh {
+    NavMesh::build(
+        triangles,
+        &eq_client_core::movement::navmesh::Settings::walker(6.0),
+        1,
+        &AtomicBool::new(false),
+    )
+    .unwrap()
+    .0
+}
+
+pub(super) fn pending_walk() -> App {
     place_walk(true)
 }
 
@@ -488,6 +500,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
         6.0,
         1.0,
         &[],
+        &Arc::default(),
         false,
         &stop,
     )
@@ -503,6 +516,7 @@ fn exit_selection_skips_an_unreachable_nearby_floor() {
             6.0,
             1.0,
             &[],
+            &Arc::default(),
             false,
             &stop
         )
@@ -553,6 +567,7 @@ fn exit_app(destination: PlaceDestination, mapped: bool) -> App {
                     session_id: 1,
                     event: ZoningAnswer::LineZones {
                         zones: [(3, 54)].into_iter().collect(),
+                        pads: eq_client_core::PadLines::default(),
                     },
                 })],
             );
@@ -631,6 +646,7 @@ fn a_zone_exit_uses_local_authored_floor_then_replans_on_map_invalidation() {
             session_id: 1,
             event: ZoningAnswer::LineZones {
                 zones: std::collections::BTreeMap::new(),
+                pads: eq_client_core::PadLines::default(),
             },
         })],
     );
@@ -769,7 +785,7 @@ fn same_floor_follows_a_connected_slope_uphill_and_downhill() {
     assert!(!mesh.connected(mesh.locate(lower).unwrap().0, mesh.locate(upper).unwrap().0));
     for x in [-15.0, 15.0] {
         let from = Vec3::new(-x, -x * 0.4, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0)).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(x, from.y, 0.0), &[]).unwrap();
         assert!((goal.y - x * 0.4).abs() < 2.0);
     }
 }
@@ -792,9 +808,9 @@ fn same_floor_589_selects_the_current_deck_and_refuses_unsupported_xy() {
     .0;
     for y in [0.0, 24.0] {
         let from = Vec3::new(-8.0, y, 0.0);
-        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0)).unwrap();
+        let goal = same_floor(&mesh, from, Vec3::new(8.0, 0.0, 0.0), &[]).unwrap();
         assert!((goal.y - y).abs() < 2.0);
-        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0)).is_err());
+        assert!(same_floor(&mesh, from, Vec3::new(60.0, y, 0.0), &[]).is_err());
     }
 }
 

@@ -900,7 +900,7 @@ fn a_detour_keeps_a_later_door_on_the_kept_route_aligned_with_its_waypoint() {
         let crossing = route
             .crossings
             .iter()
-            .position(|door| *door == Some(8))
+            .position(|door| *door == Some(Passage::Door(8)))
             .unwrap();
         assert!(route.waypoints[crossing].z >= 10.0, "{:?}", route.waypoints);
         assert!(
@@ -936,7 +936,7 @@ fn the_detour_around_an_open_leaf_may_not_plan_to_open_it_again() {
     // The original plan had a passage here. Its open leaf now stands across
     // the approach, with space to walk around either end.
     route.waypoints.push_back(goal);
-    route.crossings.push_back(Some(7));
+    route.crossings.push_back(Some(Passage::Door(7)));
     route.reroute(&world, start, goal, 7);
     let (step, _) = follow_to_door(&mut route, &world, start, goal, 0);
     assert_eq!(route.detoured(), Some(true));
@@ -1447,7 +1447,7 @@ fn a_walker_inside_the_leaf_it_opened_can_leave_and_finish_the_detour() {
             let mut route = planner.route(start, goal, 1., 6.).with_doors(vec![7]);
             if has_waypoint {
                 route.waypoints.push_back(goal);
-                route.crossings.push_back(Some(7));
+                route.crossings.push_back(Some(Passage::Door(7)));
             }
             route.reroute(&world, start, goal, 7);
             let mut feet = start;

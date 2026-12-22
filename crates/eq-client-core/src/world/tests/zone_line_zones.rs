@@ -6,6 +6,7 @@ fn zones(session_id: u64, entries: &[(u32, u16)]) -> WorldEvent {
         session_id,
         event: ZoningAnswer::LineZones {
             zones: entries.iter().copied().collect(),
+            pads: crate::PadLines::default(),
         },
     })
 }

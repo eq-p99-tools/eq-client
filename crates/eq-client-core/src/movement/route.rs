@@ -4,8 +4,8 @@
 //! the character's feet and the goal each tick and steer toward what comes back.
 
 use super::{
-    CollisionWorld, GridNavigator, MAX_GROUNDED_STEP, Navigator, PathProgress, Planned,
-    RouteSearch, Scope, SearchRequest, path,
+    CollisionWorld, GridNavigator, MAX_GROUNDED_STEP, Navigator, PadLink, Passage, PathProgress,
+    Planned, RouteSearch, Scope, SearchRequest, path,
 };
 use glam::{Vec2, Vec3};
 use std::{
@@ -101,9 +101,9 @@ pub struct SearchTiming {
 
 /// A finished search, straightened from where it began.
 struct Finished {
-    /// The waypoints to follow, each with the closed door the leg to it
-    /// passes; None when the search gives the route nothing to follow.
-    legs: Option<Vec<(Vec3, Option<u8>)>>,
+    /// The waypoints to follow, each with what the way to it passes through;
+    /// None when the search gives the route nothing to follow.
+    legs: Option<Vec<(Vec3, Option<Passage>)>>,
     /// Whether the search reached its goal.
     found: bool,
     /// Expansions, and whether positions remained.
@@ -130,13 +130,7 @@ impl Finished {
             _ if partial => search.closest(),
             _ => None,
         };
-        let legs = path.map(|path| {
-            let doors = search.doors_along();
-            path::straightened(world, feet, &path, height)
-                .into_iter()
-                .map(|index| (path[index], doors.get(index).copied().flatten()))
-                .collect()
-        });
+        let legs = path.map(|path| straightened(world, (feet, height), &path, &search.passages()));
         Self {
             legs,
             found,
@@ -145,6 +139,34 @@ impl Finished {
             timing: None,
         }
     }
+}
+
+/// The waypoints of `path` a walk from `feet` needs, each with what the way
+/// to it passes through. A pad's own step stays whole: the stretches before
+/// and after it are straightened apart, so no corner is cut past the pad.
+fn straightened(
+    world: &CollisionWorld,
+    (mut feet, height): (Vec3, f32),
+    path: &[Vec3],
+    passages: &[Option<Passage>],
+) -> Vec<(Vec3, Option<Passage>)> {
+    let passage = |index: usize| passages.get(index).copied().flatten();
+    let mut legs = Vec::new();
+    let mut from = 0;
+    while from < path.len() {
+        let pad = (from..path.len()).find(|&index| passage(index) == Some(Passage::Pad));
+        let to = pad.unwrap_or(path.len());
+        legs.extend(
+            path::straightened(world, feet, &path[from..to], height)
+                .into_iter()
+                .map(|index| (path[from + index], passage(from + index))),
+        );
+        let Some(pad) = pad else { break };
+        legs.push((path[pad], passage(pad)));
+        feet = path[pad];
+        from = pad + 1;
+    }
+    legs
 }
 
 /// A search started off the caller's thread, and the slot it reports into.
@@ -329,12 +351,14 @@ pub struct Route {
     /// Where the route's searches come from.
     navigator: Box<dyn Navigator>,
     waypoints: VecDeque<Vec3>,
-    /// For each waypoint, the closed door the leg to it passes through.
-    crossings: VecDeque<Option<u8>>,
+    /// For each waypoint, what the leg to it passes through.
+    crossings: VecDeque<Option<Passage>>,
     /// Waypoints reached since the last search finished.
     reached: usize,
     /// Closed doors the route may pass by opening them.
     doors: Vec<u8>,
+    /// Teleporter pads the route may take.
+    pads: Arc<[PadLink]>,
     /// Passage colliders included in the whole route or its latest refresh.
     door_geometry: [u64; 4],
     /// A refused door remains a wall during the route's one recovery.
@@ -386,6 +410,7 @@ impl Route {
                     reach,
                     height,
                     doors: Vec::new(),
+                    pads: Arc::default(),
                     drops: false,
                     scope: Scope::Whole,
                     goal_height: None,
@@ -398,6 +423,7 @@ impl Route {
             waypoints: VecDeque::new(),
             crossings: VecDeque::new(),
             doors: Vec::new(),
+            pads: Arc::default(),
             door_geometry: [0; 4],
             refused_door: None,
             background: None,
@@ -433,6 +459,16 @@ impl Route {
     pub fn with_doors(mut self, doors: Vec<u8>) -> Self {
         self.restart(|request| request.doors.clone_from(&doors));
         self.doors = doors;
+        self
+    }
+
+    /// Lets the route take these teleporter pads. The route leads the walker
+    /// onto a pad and holds there; the one it moves starts a new route from
+    /// where they really arrive.
+    #[must_use]
+    pub fn with_pads(mut self, pads: Arc<[PadLink]>) -> Self {
+        self.restart(|request| request.pads = Arc::clone(&pads));
+        self.pads = pads;
         self
     }
 
@@ -546,7 +582,12 @@ impl Route {
         mut from: Vec3,
         goal: Vec3,
     ) -> bool {
-        for to in self.waypoints.iter().copied().chain([goal]) {
+        let legs = self.waypoints.iter().copied().zip(self.crossings.iter());
+        for (to, passage) in legs.chain([(goal, &None)]) {
+            if *passage == Some(Passage::Pad) {
+                from = to;
+                continue;
+            }
             let low = from.min(to);
             let high = from.max(to) + Vec3::Y * self.height;
             if world.door_between(doors, low, high, DOOR_MARGIN).is_some() {
@@ -610,7 +651,8 @@ impl Route {
             .waypoints
             .iter()
             .position(|waypoint| flat(*waypoint - feet) >= DETOUR_REJOIN)
-            .unwrap_or(last);
+            .unwrap_or(last)
+            .min(self.next_pad().map_or(last, |pad| pad.saturating_sub(1)));
         let request = SearchRequest {
             start: feet,
             goal: self.waypoints[rejoin],
@@ -622,6 +664,7 @@ impl Route {
                 .copied()
                 .filter(|id| *id != opened)
                 .collect(),
+            pads: Arc::default(),
             drops: self.drops,
             scope: Scope::Local,
             goal_height: None,
@@ -638,6 +681,7 @@ impl Route {
             reach: self.reach,
             height: self.height,
             doors: self.doors.clone(),
+            pads: Arc::clone(&self.pads),
             drops: self.drops,
             scope: Scope::Whole,
             goal_height: self.goal_height,
@@ -805,12 +849,22 @@ impl Route {
         }
     }
 
+    /// Which waypoint ahead is where the next pad lands, if the route takes
+    /// one.
+    fn next_pad(&self) -> Option<usize> {
+        self.crossings
+            .iter()
+            .position(|passage| *passage == Some(Passage::Pad))
+    }
+
     /// Flat distance still to cover along the waypoints, then on to the goal
-    /// unless the route ends short of it.
+    /// unless the route ends short of it. A pad's own step is no distance.
     fn left(&self, feet: Vec3, goal: Vec3) -> f32 {
         let (mut total, mut at) = (0.0, feet);
-        for waypoint in &self.waypoints {
-            total += flat(*waypoint - at);
+        for (waypoint, passage) in self.waypoints.iter().zip(&self.crossings) {
+            if *passage != Some(Passage::Pad) {
+                total += flat(*waypoint - at);
+            }
             at = *waypoint;
         }
         if self.partial {
@@ -869,9 +923,9 @@ impl Route {
                     if let Some(legs) = legs {
                         self.waypoints.drain(..spliced.min(self.waypoints.len()));
                         self.crossings.drain(..spliced.min(self.crossings.len()));
-                        for (waypoint, door) in legs.into_iter().rev() {
+                        for (waypoint, passage) in legs.into_iter().rev() {
                             self.waypoints.push_front(waypoint);
-                            self.crossings.push_front(door);
+                            self.crossings.push_front(passage);
                         }
                         self.reached = 0;
                     }
@@ -884,7 +938,7 @@ impl Route {
         self.advance_waypoints(feet, falling);
         let toward = match (self.waypoints.front(), self.crossings.front()) {
             // A door still shut across the next leg is opened before going on.
-            (Some(next), Some(Some(door)))
+            (Some(next), Some(Some(Passage::Door(door))))
                 if path::walk(world, feet, Vec2::new(next.x, next.z), self.height)
                     .is_none_or(|end| (end.y - next.y).abs() > MAX_GROUNDED_STEP) =>
             {
@@ -925,6 +979,11 @@ impl Route {
         };
         let (from, _) = self.path.unwrap_or((feet, feet));
         while let Some(&waypoint) = self.waypoints.front() {
+            // The next step is the pad's: hold on it until it moves the
+            // walker. A pad that never does stalls the route like a wall.
+            if self.next_pad() == Some(1) {
+                break;
+            }
             let near = |reach: f32| {
                 flat(waypoint - feet) <= reach && (waypoint.y - feet.y).abs() <= MAX_GROUNDED_STEP
             };

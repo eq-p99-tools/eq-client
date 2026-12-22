@@ -1061,12 +1061,13 @@ impl ClientWorld {
                     news.ignored = true;
                 }
             }
-            ZoningAnswer::LineZones { zones } => {
+            ZoningAnswer::LineZones { zones, pads } => {
                 if self.accepts_zone_entry_news() {
-                    if self.zone.line_zones.destinations != *zones {
-                        self.zone.line_zones.destinations.clone_from(zones);
-                        self.zone.line_zones.revision =
-                            self.zone.line_zones.revision.wrapping_add(1);
+                    let lines = &mut self.zone.line_zones;
+                    if lines.destinations != *zones || lines.pads != *pads {
+                        lines.destinations.clone_from(zones);
+                        lines.pads.clone_from(pads);
+                        lines.revision = lines.revision.wrapping_add(1);
                     }
                 } else {
                     news.ignored = true;

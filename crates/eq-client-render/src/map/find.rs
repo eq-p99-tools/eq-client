@@ -367,6 +367,7 @@ fn start(
                 goal_height: Some(MAX_GROUNDED_STEP),
                 height: body_height,
                 doors: Vec::new(),
+                pads: std::sync::Arc::default(),
                 drops: false,
                 scope: Scope::Whole,
             },

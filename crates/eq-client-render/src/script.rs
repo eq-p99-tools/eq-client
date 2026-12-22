@@ -196,6 +196,10 @@ pub struct Script {
     route: Option<eq_client_core::movement::Route>,
     walk_scope: Option<walking::Scope>,
     walk_generation: Option<walking::Generation>,
+    /// The last times the player was moved, not walked, that the walk knows of.
+    walk_moves: Option<walking::Moves>,
+    /// The zone's teleporter pads, kept from one walk to the next.
+    pads: Option<walking::Pads>,
     walk_waiting: Option<&'static str>,
     /// Detached camera time does not spend a destination's steering timeout.
     walk_camera_pause: Option<Duration>,
@@ -358,6 +362,8 @@ impl Script {
             route: None,
             walk_scope: None,
             walk_generation: None,
+            walk_moves: None,
+            pads: None,
             walk_waiting: None,
             walk_camera_pause: None,
             place: None,
@@ -965,6 +971,8 @@ impl Script {
         self.route = None;
         self.walk_scope = None;
         self.walk_generation = None;
+        self.walk_moves = None;
+        self.pads = None;
         self.walk_waiting = None;
         self.walk_camera_pause = None;
         self.place = None;

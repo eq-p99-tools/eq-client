@@ -6,9 +6,9 @@
 //! implementation is free in how it searches, but every path it returns must
 //! be walkable by the walker's own collision steps.
 
-use super::{CollisionWorld, PathProgress, PathSearch};
+use super::{CollisionWorld, PadLink, PathProgress, PathSearch};
 use glam::Vec3;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// How much a search of the whole way weighs the distance still to go. On
 /// two long city routes (9,554 and 13,849 expansions unweighted) it expanded
@@ -31,6 +31,16 @@ pub enum Scope {
     Local,
 }
 
+/// What the way to a position passes through, beyond plain walking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passage {
+    /// A closed door, opened first.
+    Door(u8),
+    /// A teleporter pad: the position before it is where the walker steps
+    /// on, and this one is where the pad lands them.
+    Pad,
+}
+
 /// What a route asks a search for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchRequest {
@@ -46,6 +56,8 @@ pub struct SearchRequest {
     pub height: f32,
     /// Closed doors the path may pass by opening them.
     pub doors: Vec<u8>,
+    /// Teleporter pads the path may take.
+    pub pads: Arc<[PadLink]>,
     /// Whether the path may step off ledges.
     pub drops: bool,
     /// How far the search looks.
@@ -60,9 +72,9 @@ pub trait RouteSearch: Send + Sync {
     /// The path to the reached position nearest the goal, for a route that
     /// ends as close as it can.
     fn closest(&self) -> Option<Vec<Vec3>>;
-    /// For each position of the found path, or else of the closest one, the
-    /// closed door the step to it passes through.
-    fn doors_along(&self) -> Vec<Option<u8>>;
+    /// For each position of the found path, or else of the closest one, what
+    /// the way to it passes through.
+    fn passages(&self) -> Vec<Option<Passage>>;
     /// Work done so far, and whether any remained when it ended, for
     /// diagnostics.
     fn searched(&self) -> (usize, bool);
@@ -168,8 +180,11 @@ impl RouteSearch for PathSearch {
         Self::closest(self)
     }
 
-    fn doors_along(&self) -> Vec<Option<u8>> {
-        Self::doors_along(self)
+    fn passages(&self) -> Vec<Option<Passage>> {
+        self.doors_along()
+            .into_iter()
+            .map(|door| door.map(Passage::Door))
+            .collect()
     }
 
     fn searched(&self) -> (usize, bool) {
@@ -233,6 +248,7 @@ mod tests {
                     reach: 3.0,
                     height: 6.0,
                     doors: vec![7],
+                    pads: Arc::default(),
                     drops: true,
                     scope,
                     goal_height: None,
@@ -241,7 +257,7 @@ mod tests {
                 assert_eq!(run(&mut *now, &world), found, "gap {gap}, {scope:?}");
                 assert_eq!(matches!(found, PathProgress::Found(_)), gap);
                 assert_eq!(now.closest(), before.closest());
-                assert_eq!(now.doors_along(), before.doors_along());
+                assert_eq!(now.passages(), RouteSearch::passages(&before));
                 assert_eq!(now.searched(), (before.expanded(), before.has_open()));
             }
         }

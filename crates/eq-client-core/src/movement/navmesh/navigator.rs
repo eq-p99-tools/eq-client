@@ -4,14 +4,16 @@
 //! the whole way handed to the grid.
 
 use super::NavMesh;
-use super::route::{Areas, Corridor, Crossing, PolygonSearch, entry, funnel, straight};
+use super::route::{
+    Areas, Corridor, Crossing, PolygonSearch, entry, funnel, passage_cost, straight,
+};
 use crate::movement::BODY_REACH;
 use crate::movement::navigator::LOCAL_EXPANSIONS;
 use crate::movement::path::{
     CELL, CLEARANCE, DOOR_REACH, DOOR_TOLL, HEIGHT_REACH, clear_leg, drop, walk,
 };
 use crate::movement::{
-    CollisionWorld, Fallback, GridNavigator, MAX_GROUNDED_STEP, Navigator, PathProgress,
+    CollisionWorld, Fallback, GridNavigator, MAX_GROUNDED_STEP, Navigator, Passage, PathProgress,
     PathSearch, Planned, Refusals, RouteSearch, Scope, SearchRequest,
 };
 use glam::{Vec2, Vec3};
@@ -77,7 +79,7 @@ impl MeshNavigator {
         let leg = |to| Leg {
             to,
             drop: false,
-            door: None,
+            passage: None,
             piece: false,
             mid: false,
         };
@@ -153,7 +155,7 @@ enum Stage {
 struct Leg {
     to: Vec3,
     drop: bool,
-    door: Option<u8>,
+    passage: Option<Passage>,
     piece: bool,
     mid: bool,
 }
@@ -196,7 +198,7 @@ fn legs(
         corners.into_iter().map(move |to| Leg {
             to,
             drop: false,
-            door: None,
+            passage: None,
             piece: false,
             mid: added.contains(&to),
         })
@@ -207,12 +209,16 @@ fn legs(
     for crossing in corridor {
         match *crossing {
             Crossing::Edge(portal) => portals.push(portal),
-            Crossing::Ground { door, start, end } => {
+            Crossing::Ground {
+                passage,
+                start,
+                end,
+            } => {
                 legs.extend(stretch(from, start, &portals));
                 legs.push(Leg {
                     to: end,
                     drop: false,
-                    door,
+                    passage,
                     piece: false,
                     mid: false,
                 });
@@ -224,7 +230,7 @@ fn legs(
                 legs.push(Leg {
                     to: landing,
                     drop: true,
-                    door: None,
+                    passage: None,
                     piece: false,
                     mid: false,
                 });
@@ -338,13 +344,12 @@ fn rounded(
 fn cost(areas: &Areas, start: Vec3, legs: &[Leg]) -> (f32, bool) {
     let (mut from, mut cost, mut doors) = (start, 0.0, false);
     for leg in legs {
-        let toll = if leg.door.is_some() {
-            DOOR_TOLL
-        } else {
-            areas.cost(from, leg.to).unwrap_or(0.0)
+        let toll = match leg.passage {
+            None => areas.cost(from, leg.to).unwrap_or(0.0),
+            Some(_) => 0.0,
         };
-        doors |= toll > 0.0;
-        cost += from.distance(leg.to) + toll;
+        doors |= toll > 0.0 || matches!(leg.passage, Some(Passage::Door(_)));
+        cost += passage_cost(leg.passage, from, leg.to) + toll;
         from = leg.to;
     }
     (cost, doors)
@@ -360,12 +365,12 @@ struct Rival {
     cost: f32,
 }
 
-/// The positions walked so far, each with the closed door the step to it
-/// passes.
+/// The positions walked so far, each with what the way to it passes
+/// through.
 #[derive(Default)]
 struct Walked {
     path: Vec<Vec3>,
-    doors: Vec<Option<u8>>,
+    passages: Vec<Option<Passage>>,
 }
 
 impl Walked {
@@ -373,9 +378,9 @@ impl Walked {
         self.path.last().copied().unwrap_or(start)
     }
 
-    fn push(&mut self, feet: Vec3, door: Option<u8>) {
+    fn push(&mut self, feet: Vec3, passage: Option<Passage>) {
         self.path.push(feet);
-        self.doors.push(door);
+        self.passages.push(passage);
     }
 }
 
@@ -444,6 +449,11 @@ impl MeshSearch {
             return Err(Fallback::OffMesh);
         };
         let mut links = super::doors::links(&self.mesh, world, doors, self.request.height);
+        let pads = super::pads::links(&self.mesh, world, &self.request.pads, self.request.height);
+        // A pad can land nearer the goal than the way still to go, so no
+        // estimate by distance holds: the search takes the cheapest first.
+        let weight = if pads.is_empty() { MESH_WEIGHT } else { 0.0 };
+        links.extend(pads);
         if !self.mesh.reaches(from, to, self.request.drops) {
             if let Some(link) =
                 super::seams::crossing(&self.mesh, world, from, to, self.request.height)
@@ -456,7 +466,7 @@ impl MeshSearch {
         Ok(PolygonSearch::new(
             (start, from),
             (goal, to),
-            MESH_WEIGHT,
+            weight,
             Self::areas(world, doors),
             self.request.drops,
         )
@@ -486,7 +496,7 @@ impl MeshSearch {
             let mut corridor: HashSet<u32> = search.polygons().into_iter().collect();
             let mut from = start;
             for leg in &legs {
-                if !leg.drop && leg.door.is_none() {
+                if !leg.drop && leg.passage.is_none() {
                     corridor.extend(straight(&self.mesh, from, leg.to).into_iter().flatten());
                     corridor.extend(self.mesh.locate(leg.to).map(|(polygon, _)| polygon));
                 }
@@ -509,7 +519,7 @@ impl MeshSearch {
                 .windows(2)
                 .zip(&way.legs)
                 .any(|(ends, leg)| {
-                    leg.door.is_none() && search.areas().cost(ends[0], ends[1]).is_none()
+                    leg.passage.is_none() && search.areas().cost(ends[0], ends[1]).is_none()
                 });
             (!shut).then_some((way, doors))
         });
@@ -553,6 +563,12 @@ impl MeshSearch {
     fn check(&mut self, world: &CollisionWorld, leg: Leg) -> Checked {
         let height = self.request.height;
         let from = self.walked.feet(self.request.start);
+        if leg.passage == Some(Passage::Pad) {
+            // No walk joins a pad to where it lands: the last leg ended on
+            // the pad, and the link was checked where it was made.
+            self.walked.push(leg.to, leg.passage);
+            return Checked::Stood;
+        }
         if !leg.drop && !leg.piece && flat(leg.to - from) > PIECE {
             self.cut += 1;
             return Checked::Cut(self.pieces(from, leg));
@@ -619,10 +635,11 @@ impl MeshSearch {
                 return Checked::Stood;
             }
         }
-        if let Some(door) = leg
-            .door
-            .or_else(|| world.door_between(&self.request.doors, from, to, DOOR_REACH))
-        {
+        let door = match leg.passage {
+            Some(Passage::Door(door)) => Some(door),
+            _ => world.door_between(&self.request.doors, from, to, DOOR_REACH),
+        };
+        if let Some(door) = door {
             if self.through_door(world, door, to) {
                 return Checked::Stood;
             }
@@ -663,7 +680,7 @@ impl MeshSearch {
                         Vec3::new(along.x, floor.unwrap_or(along.y), along.z)
                     },
                     drop: false,
-                    door: None,
+                    passage: None,
                     piece: true,
                     mid: k != count || mid,
                 }
@@ -716,7 +733,7 @@ impl MeshSearch {
             .map_or(self.request.start, |i| self.walked.path[i]);
         // A start that is itself a door's step stays: moving it back would
         // undo that door's step.
-        let movable = self.walked.doors.last().is_some_and(Option::is_none);
+        let movable = self.walked.passages.last().is_some_and(Option::is_none);
         let stop = if met > CELL {
             walk(world, from, Vec2::new(short.x, short.z), height).map(|stop| (stop, false))
         } else if movable {
@@ -747,8 +764,9 @@ impl MeshSearch {
         }
         // A leg that starts in the doorway the last step went through is
         // still that one crossing.
-        let again = self.walked.doors.last() == Some(&Some(door));
-        self.walked.push(end, (!again).then_some(door));
+        let door = Some(Passage::Door(door));
+        let again = self.walked.passages.last() == Some(&door);
+        self.walked.push(end, door.filter(|_| !again));
         true
     }
 
@@ -778,8 +796,8 @@ impl MeshSearch {
                 match progress {
                     PathProgress::Searching => repair = Some(search),
                     PathProgress::Found(path) => {
-                        for (feet, door) in path.into_iter().zip(search.doors_along()) {
-                            self.walked.push(feet, door);
+                        for (feet, passage) in path.into_iter().zip(search.passages()) {
+                            self.walked.push(feet, passage);
                         }
                         self.repaired.push((from, legs[next].to));
                         next += 1;
@@ -896,10 +914,10 @@ impl RouteSearch for MeshSearch {
         }
     }
 
-    fn doors_along(&self) -> Vec<Option<u8>> {
+    fn passages(&self) -> Vec<Option<Passage>> {
         match &self.stage {
-            Stage::Grid(search) => search.doors_along(),
-            _ => self.walked.doors.clone(),
+            Stage::Grid(search) => search.passages(),
+            _ => self.walked.passages.clone(),
         }
     }
 
