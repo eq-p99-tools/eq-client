@@ -155,40 +155,45 @@ function Get-LastJudged($current, [string[]]$verdicts) {
     } | Select-Object -Last 1
 }
 
-# What main's builds did under this setup, oldest first: one mark for every good night, and a firm one
-# for a kept build measured side by side when the setup, or the machine under it, had changed. Such a
-# change leaves the marks before it behind.
-function Get-Marks($current, $setup) {
-    $marks = @()
+# The level to hold a scene to under this setup, figure by figure: { value; mark }, the mark being the
+# build that set it, with the figures it had. Every good night of main's is a candidate. The level is the
+# lowest of the medians of three such nights in a row, so one lucky night does not lower it and a real
+# gain does; until there are three, the first night is. A slow creep is so compared with, and measured
+# beside, the build it began from and not last night's.
+#
+# A record's own `level` starts a figure over: a kept build was measured again side by side because the
+# setup, or the machine under it, had changed. What it did then is firm, and needs no median.
+function Get-Level($current, $setup) {
+    $known = @{}
+    $names = @((Get-Limits).Keys)
+    foreach ($name in $names) { $known[$name] = @() }
     foreach ($record in @($current)) {
         $verdict = Get-Field $record 'verdict'
         if ((Get-Field $record 'ref') -ne 'main' -or @(Compare-Setup $setup (Get-Field $record 'setup')).Count) { continue }
         if ($verdict -ne 'good' -and -not (Get-Field $record 'confirmed' $false)) { continue }
-        if (Get-Field $record 'new_level' $false) { $marks = @() }
-        $recheck = Get-Field $record 'recheck'
-        if ($recheck -and -not $marks.Count) {
-            $marks += [pscustomobject]@{ firm = $true; head = $record.against; network_pin = Get-Field $record 'against_pin'; figures = $recheck.good }
+        $again = Get-Field $record 'level'
+        foreach ($name in $names) {
+            $set = Get-Field $again $name
+            if (-not $set) { continue }
+            $figures = [ordered]@{}
+            foreach ($other in $names) { if ((Get-Field (Get-Field $again $other) 'head') -ceq $set.head) { $figures[$other] = $again.$other.value } }
+            $mark = [pscustomobject]@{ head = $set.head; network_pin = $set.network_pin; figures = $figures }
+            $known[$name] = @([pscustomobject]@{ value = [double]$set.value; firm = $true; mark = $mark })
         }
-        if ($verdict -eq 'good') {
-            $marks += [pscustomobject]@{ firm = $false; head = $record.head; network_pin = Get-Field $record 'network_pin'; figures = $record }
+        if ($verdict -ne 'good') { continue }
+        $mark = [pscustomobject]@{ head = $record.head; network_pin = Get-Field $record 'network_pin'; figures = $record }
+        foreach ($name in $names) {
+            $value = Get-Field $record $name
+            if ($null -ne $value) { $known[$name] += [pscustomobject]@{ value = [double]$value; firm = $false; mark = $mark } }
         }
     }
-    $marks
-}
-
-# The level to hold a scene to, figure by figure: { value; mark }, the mark being the build that set it.
-# It is the lowest of the firm marks and of the medians of three marks in a row, so one lucky night does
-# not lower it and a real gain does. Until there is either, the first mark is the level. A slow creep is
-# so compared with, and measured beside, the build it began from and not last night's.
-function Get-Level($marks) {
     $level = [ordered]@{}
-    foreach ($name in (Get-Limits).Keys) {
-        $known = @($marks | Where-Object { $null -ne (Get-Value $_.figures $name) } |
-            ForEach-Object { [pscustomobject]@{ value = [double](Get-Value $_.figures $name); mark = $_ } })
-        if (-not $known.Count) { continue }
-        $levels = @($known | Where-Object { $_.mark.firm })
-        for ($i = 0; $i -le $known.Count - 3; $i++) { $levels += @($known[$i..($i + 2)] | Sort-Object value)[1] }
-        $level[$name] = if ($levels.Count) { $levels | Sort-Object value | Select-Object -First 1 } else { $known[0] }
+    foreach ($name in $names) {
+        $nights = @($known[$name])
+        if (-not $nights.Count) { continue }
+        $levels = @($nights | Where-Object { $_.firm })
+        for ($i = 0; $i -le $nights.Count - 3; $i++) { $levels += @($nights[$i..($i + 2)] | Sort-Object value)[1] }
+        $level[$name] = if ($levels.Count) { $levels | Sort-Object value | Select-Object -First 1 } else { $nights[0] }
     }
     $level
 }
@@ -197,6 +202,23 @@ function Get-LevelFigures($level) {
     $figures = [ordered]@{}
     foreach ($name in $level.Keys) { $figures[$name] = $level[$name].value }
     $figures
+}
+
+# The builds to measure beside for these figures: { mark; names }. A build speaks only for the figures
+# whose level it set, or came within half a limit of; so mostly one build does for all.
+function Get-Groups($level, [string[]]$names) {
+    $limits = Get-Limits
+    $left = @($names)
+    while ($left.Count) {
+        $mark = $level[$left[0]].mark
+        $own = @($left | Where-Object {
+            $value = Get-Value $mark.figures $_
+            $_ -ceq $left[0] -or ($null -ne $value -and
+                [double]$value - $level[$_].value -le [math]::Max($limits[$_].least, $level[$_].value * $limits[$_].share) / 2)
+        })
+        [pscustomobject]@{ mark = $mark; names = $own }
+        $left = @($left | Where-Object { $own -cnotcontains $_ })
+    }
 }
 
 # The commits after $good up to $bad on main's own line, newest first, and the SDK's between their pins.
@@ -232,12 +254,12 @@ function Save-Exe([string]$exe, [string]$head) {
     foreach ($scene in $Config.scenes) {
         $current = @(Select-Current (Read-History $scene.name))
         $needed += Get-Field (Get-LastJudged $current 'slower') 'head'
-        # Under tonight's setup and the last good night's: what set the level, and the last three, whose
-        # middle one the next night can make the level.
+        # What set the level under tonight's setup and the last good night's, and the last three good
+        # builds, whose middle one the next night can make the level.
+        $needed += @($current | Where-Object { (Get-Field $_ 'verdict') -eq 'good' -and (Get-Field $_ 'ref') -eq 'main' } |
+            Select-Object -Last 3 | ForEach-Object { $_.head })
         foreach ($record in @((Get-LastJudged $current 'good'), ($current | Select-Object -Last 1) | Where-Object { $_ })) {
-            $marks = @(Get-Marks $current (Get-Field $record 'setup'))
-            $needed += @($marks | Select-Object -Last 3 | ForEach-Object { $_.head })
-            $level = Get-Level $marks
+            $level = Get-Level $current (Get-Field $record 'setup')
             $needed += @($level.Keys | ForEach-Object { $level[$_].mark.head })
         }
     }
@@ -245,12 +267,12 @@ function Save-Exe([string]$exe, [string]$head) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# Judges side by side runs. Each side is the list of its runs' figures, in the order measured, and the
-# n-th of one side ran right beside the n-th of the other.
+# Judges side by side runs by the named figures. Each side is the list of its runs' figures, in the
+# order measured, and the n-th of one side ran right beside the n-th of the other.
 #   slower     a figure of `now` is over its limit against `good`, and in at least three pairs of four
 #   same       none is
 #   unsettled  the medians say slower and the pairs do not
-function Resolve-SideBySide($goodRuns, $nowRuns) {
+function Resolve-SideBySide($goodRuns, $nowRuns, [string[]]$names) {
     $goodRuns = @($goodRuns); $nowRuns = @($nowRuns)
     $pairs = [math]::Min($goodRuns.Count, $nowRuns.Count)
     $medians = @(foreach ($side in @(, $goodRuns) + @(, $nowRuns)) {
@@ -261,7 +283,7 @@ function Resolve-SideBySide($goodRuns, $nowRuns) {
         }
         $middle
     })
-    $over = @(Compare-Figures $medians[1] $medians[0])
+    $over = @(Compare-Figures $medians[1] $medians[0] | Where-Object { $names -ccontains $_.name })
     $steady = @($over | Where-Object {
         $name = $_.name
         $wins = @(for ($i = 0; $i -lt $pairs; $i++) {
@@ -271,6 +293,17 @@ function Resolve-SideBySide($goodRuns, $nowRuns) {
     })
     $verdict = if ($steady.Count) { 'slower' } elseif ($over.Count) { 'unsettled' } else { 'same' }
     [pscustomobject]@{ verdict = $verdict; slower = $steady; good = $medians[0]; now = $medians[1]; pairs = $pairs }
+}
+
+# Why two builds that ran alike looked different on the night, by the named figures:
+#   noisy      tonight's is not over the level any more
+#   machine    the good build is over its own level now too: our code is not what changed
+#   unsettled  it is in some runs and not in others
+function Resolve-Alike($goodRuns, $now, $level, [string[]]$names) {
+    $figures = Get-LevelFigures $level
+    if (-not @(Compare-Figures $now $figures | Where-Object { $names -ccontains $_.name }).Count) { return 'noisy' }
+    $over = @($goodRuns | Where-Object { @(Compare-Figures $_ $figures | Where-Object { $names -ccontains $_.name }).Count }).Count
+    if ($over -ge [math]::Ceiling(@($goodRuns).Count * 0.75)) { 'machine' } else { 'unsettled' }
 }
 
 # Measures two builds of one scene in turns (good, now, now, good, ...), so whatever drifts on the
@@ -314,18 +347,18 @@ function Get-SceneVerdict($figures, $history, $setup, [string]$exe, [scriptblock
     $current = @(Select-Current $history)
     $lastGood = Get-LastJudged $current 'good'
     if (-not $lastGood) { $record.verdict = 'good'; $record.why = 'the first result to compare with'; $record.new_level = $true; return $record }
-    $level = Get-Level @(Get-Marks $current $setup)
+    $level = Get-Level $current $setup
     $slower = @()
     $changed = @()
     if ($level.Count) {
         $slower = @(Compare-Figures $record (Get-LevelFigures $level))
         if (-not $slower.Count) { $record.verdict = 'good'; return $record }
-        $against = $level[$slower[0].name].mark
+        $groups = @(Get-Groups $level @($slower | ForEach-Object { $_.name }))
     } else {
-        # Nothing was measured under this setup yet: measure beside the build that set the last one's level.
+        # Nothing was measured under this setup yet: measure beside the builds that set the last one's level.
         $changed = @(Compare-Setup $setup $lastGood.setup)
-        $last = Get-Level @(Get-Marks $current $lastGood.setup)
-        $against = $last[0].mark
+        $last = Get-Level $current $lastGood.setup
+        $groups = @(Get-Groups $last @($last.Keys))
     }
 
     # An open slowdown already has its suspects: say it is still there, unless it got worse again.
@@ -335,54 +368,80 @@ function Get-SceneVerdict($figures, $history, $setup, [string]$exe, [scriptblock
     if ($isOpen) {
         $open = [ordered]@{ since = $previous.since; suspects = $previous.suspects; open = $true }
         if (-not @(Compare-Setup $setup $previous.setup).Count) {
-            if (-not @(Compare-Figures $record $previous.recheck.now).Count) {
+            if (-not @(Compare-Figures $record $previous.confirmed_at).Count) {
                 $record.verdict = 'slower'; $record.slower = $slower
                 foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
                 return $record
             }
-            $against = $previous
+            $groups = @([pscustomobject]@{ mark = $previous; names = @((Get-Limits).Keys) })
             $worse = $true
         }
     }
 
-    $record.against = $against.head; $record.against_pin = Get-Field $against 'network_pin'
-    $goodExe = Get-KeptExe $against.head
-    if (-not (Test-Path -LiteralPath $goodExe)) {
+    $record.against = $groups[0].mark.head
+    $missing = @($groups | Where-Object { -not (Test-Path -LiteralPath (Get-KeptExe $_.mark.head)) })
+    if ($missing.Count) {
         $record.verdict = 'unsettled'; $record.slower = $slower
-        $record.why = "the build of $($against.head) is not kept, so nothing to measure beside"
+        $record.why = "the build of $($missing[0].mark.head) is not kept, so nothing to measure beside"
         # With no build and a new setup nothing can compare any more: start again from here.
         if ($changed.Count) { $record.verdict = 'good'; $record.new_level = $true; $record.why = 'a new setup: ' + ($changed -join '; ') }
         return $record
     }
-    $runs = & $sideBySide $goodExe $exe
-    if ($runs.reason) { $record.verdict = 'unsettled'; $record.slower = $slower; $record.why = $runs.reason; return $record }
-    $result = Resolve-SideBySide $runs.good $runs.now
-    $record.recheck = [ordered]@{ pairs = $result.pairs; good = $result.good; now = $result.now }
-    if ($result.verdict -eq 'unsettled') {
-        $record.verdict = 'unsettled'; $record.slower = $slower; $record.why = 'the side by side runs disagree'
-    } elseif ($result.verdict -eq 'slower') {
-        $record.verdict = 'slower'; $record.confirmed = $true; $record.slower = $result.slower
+    $record.recheck = @()
+    $outcomes = @()
+    # What each figure's level becomes if this night turns out to start one over.
+    $again = [ordered]@{}
+    foreach ($name in $level.Keys) { $again[$name] = [ordered]@{ value = $level[$name].value; head = $level[$name].mark.head; network_pin = $level[$name].mark.network_pin } }
+    $found = $null
+    foreach ($group in $groups) {
+        $runs = & $sideBySide (Get-KeptExe $group.mark.head) $exe
+        if ($runs.reason) {
+            if ($found) { break }
+            $record.verdict = 'unsettled'; $record.slower = $slower; $record.why = $runs.reason
+            return $record
+        }
+        $result = Resolve-SideBySide $runs.good $runs.now $group.names
+        $record.recheck += [ordered]@{ against = $group.mark.head; names = $group.names; pairs = $result.pairs; good = $result.good; now = $result.now }
+        $outcome = $result.verdict
+        if ($outcome -eq 'same' -and -not $worse -and $level.Count) { $outcome = Resolve-Alike $runs.good $result.now $level $group.names }
+        $outcomes += $outcome
+        if ($outcome -eq 'slower' -and -not $found) { $found = [pscustomobject]@{ mark = $group.mark; result = $result } }
+        if ($outcome -eq 'machine' -or $changed.Count) {
+            foreach ($name in $group.names) {
+                if ($null -ne (Get-Value $result.good $name)) {
+                    $again[$name] = [ordered]@{ value = $result.good[$name]; head = $group.mark.head; network_pin = Get-Field $group.mark 'network_pin' }
+                }
+            }
+        }
+        # One slowdown is enough to report. A new setup still needs every figure's level.
+        if ($found -and -not $changed.Count) { break }
+    }
+
+    if ($found) {
+        $record.verdict = 'slower'; $record.confirmed = $true; $record.confirmed_at = $found.result.now
+        $record.against = $found.mark.head; $record.slower = $found.result.slower
+        if ($changed.Count) { $record.level = $again }
         if ($isOpen -and -not $worse) {
             # The same open slowdown, only measured again because the setup changed under it.
             foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
         } else {
-            $record.since = $record.head; $record.suspects = Get-Suspects $against $record
+            $record.since = $record.head; $record.suspects = Get-Suspects $found.mark $record
         }
     } elseif ($worse) {
         # No worse than the build of the open slowdown after all: that one stands.
         $record.verdict = 'slower'; $record.slower = $slower
         foreach ($name in $open.Keys) { $record[$name] = $open[$name] }
-    } elseif ($level.Count -and -not @(Compare-Figures $result.now (Get-LevelFigures $level)).Count) {
+    } elseif ($outcomes -contains 'unsettled') {
+        $record.verdict = 'unsettled'; $record.slower = $slower; $record.why = 'the side by side runs disagree'
+    } elseif ($changed.Count) {
+        $record.verdict = 'good'; $record.new_level = $true; $record.level = $again
+        $record.why = 'a new setup, and its builds run alike: ' + ($changed -join '; ')
+    } elseif ($outcomes -contains 'machine') {
+        $record.verdict = 'good'; $record.new_level = $true; $record.level = $again
+        $record.why = "the machine changed, not the client: the build of $($record.against) now runs alike ($(Format-Slower $slower))"
+    } else {
         $record.verdict = 'noisy'; $record.slower = $slower
         $record.why = "looked slower ($(Format-Slower $slower)) and did not when measured again"
-    } elseif ($level.Count -and @($runs.good | Where-Object { @(Compare-Figures $_ (Get-LevelFigures $level)).Count }).Count -lt [math]::Ceiling($result.pairs * 0.75)) {
-        $record.verdict = 'unsettled'; $record.slower = $slower
-        $record.why = "the build of $($against.head) was slow in some side by side runs and not in others"
-    } else {
-        # The build that set the level runs like tonight's now, so our code is not what changed.
-        $record.verdict = 'good'; $record.new_level = $true
-        $record.why = if ($changed.Count) { 'a new setup, and both builds run alike: ' + ($changed -join '; ') }
-            else { "the machine changed, not the client: the build of $($against.head) now runs alike ($(Format-Slower $slower))" }
     }
     $record
 }

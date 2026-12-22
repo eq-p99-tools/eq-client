@@ -1,9 +1,12 @@
-# test-perf.ps1: checks of perf-history.ps1's and bisect-lib.ps1's judgement on made-up figures. No
-# client, build or EverQuest installation needed:  pwsh -File contrib/nightly/test-perf.ps1
+# test-perf.ps1: checks of perf-history.ps1's and bisect-lib.ps1's judgement on made-up figures, in a
+# temporary folder of its own. No client, build or EverQuest installation needed:  pwsh -File contrib/nightly/test-perf.ps1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
-$Here = Join-Path ([IO.Path]::GetTempPath()) "eq-perf-test-$PID"
-New-Item -ItemType Directory -Force -Path $Here | Out-Null
+# A folder of its own, made here and deleted at the end by this name, which nothing below sets again.
+# The scripts keep their files under $Here, so that points into it for good.
+$TestFolder = Join-Path ([IO.Path]::GetTempPath()) "eq-perf-test-$([Guid]::NewGuid())"
+New-Item -ItemType Directory -Path $TestFolder | Out-Null
+$Here = $TestFolder
 $Main = $Here
 $Toolchain = 'test'
 $Config = '{"window_size":"1x1","warmup_seconds":1,"measure_seconds":1,"eq_dir":".","scenes":[{"name":"s","zone":"none"}]}' | ConvertFrom-Json
@@ -113,6 +116,34 @@ try {
     }
     Assert-Equal "$blamed $missed $late" '0 0 0' 'a slow creep is found within eight nights, and never blamed on the machine'
 
+    # Memory's level was set by a later build than the frame time's. One noisy frame time beside a real
+    # growth in memory: the older build, which used as much, must not speak for memory.
+    foreach ($seen in 2.25, 2.38) {
+        Clear-Level
+        $memory = @{}
+        $measure = {
+            param($goodExe, $nowExe)
+            $was = Split-Path -Leaf (Split-Path -Parent $goodExe)
+            $good = New-Runs (@($speeds[$was]) * 4); $now = New-Runs (@($speeds[$tonight]) * 4)
+            foreach ($one in $good) { $one.peak_private_mb = $memory[$was] }
+            foreach ($one in $now) { $one.peak_private_mb = $memory[$tonight] }
+            [pscustomobject]@{ reason = $null; good = $good; now = $now }
+        }
+        foreach ($i in 1..7) {
+            $tonight = "m$seen-$i"
+            $speed = if ($i -le 3) { 2.2 } else { 2.25 }
+            $memory[$tonight] = if ($i -le 3) { 1000 } elseif ($i -le 6) { 900 } else { 960 }
+            $night = Test-Night $tonight $(if ($i -eq 7) { $seen } else { $speed }) $speed $measure @{ peak_private_mb = $memory[$tonight] }
+        }
+        Assert-Equal "$($night.verdict) $(@($night.slower | ForEach-Object { $_.name }) -join ',')" 'slower peak_private_mb' "memory growth is found with the frame time read as $seen"
+        # The same on the night of a new driver, when every figure is measured again.
+        Clear-Level
+        foreach ($i in 1..6) { $tonight = "m$seen-$i"; Test-Night $tonight $speeds[$tonight] $speeds[$tonight] $measure @{ peak_private_mb = $memory[$tonight] } | Out-Null }
+        $tonight = "m$seen-7"
+        $night = Test-Night $tonight $seen 2.25 $measure @{ peak_private_mb = 960 } $three
+        Assert-Equal "$($night.verdict) $(@($night.slower | ForEach-Object { $_.name }) -join ',')" 'slower peak_private_mb' 'and on the night of a new driver'
+    }
+
     $kept = @(Get-ChildItem (Join-Path $Here 'exes')).Count
     Assert-Equal ($kept -le 6) 'True' "only the builds still needed are kept ($kept)"
 
@@ -154,13 +185,15 @@ try {
     # A script reproducer, by how it ends.
     $RunDir = $Here; $Slot = $Here
     $State = [ordered]@{ reproducer = [ordered]@{ script = (Join-Path $Here 'reproducer.ps1'); timeout_minutes = 1 } }
-    $Here = $PSScriptRoot
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'bisect-script.ps1') -Destination $Here
     foreach ($case in @('exit 0', 'good'), @('exit 1', 'bad'), @('$x = 1', 'good'), @('exit 77', 'missing'), @('exit 125', 'skip'), @('exit 9', 'skip'),
-        @('throw "setup"', 'skip'), @('Get-Item no-such-file', 'skip'), @('if (', 'skip'), @('cmd.exe /d /c "exit 1"', 'good')) {
+        @('throw "setup"', 'skip'), @('$ErrorActionPreference = "Stop"; Get-Item no-such-file', 'skip'), @('if (', 'skip'), @('cmd.exe /d /c "exit 1"', 'good'),
+        @('cmd.exe /d /c "echo progress 1>&2" 2>&1 | Out-Null; exit 0', 'good')) {
+        # The scripts run through cmd.exe, which only Windows has.
+        if (-not (Get-Command cmd.exe -ErrorAction SilentlyContinue)) { "skip  a script that is '$($case[0])': no cmd.exe here"; continue }
         Set-Content -LiteralPath $State.reproducer.script -Value $case[0]
         Assert-Equal (Test-ByScript '0123456789' 1).verdict $case[1] "a script that is '$($case[0])'"
     }
-    $Here = $RunDir
 
     # The state survives being saved and read again and again.
     $file = Join-Path $Here 'state-test.json'
@@ -174,6 +207,6 @@ try {
     Assert-Equal (Resolve-Measured ([ordered]@{ mine = 2.52; control = 2.5 }) 0.1) 'good' 'near the good end'
     Assert-Equal (Resolve-Measured ([ordered]@{ mine = 2.74; control = 2.5 }) 0.1) 'bad' 'near the bad end'
     Assert-Equal (Resolve-Measured ([ordered]@{ mine = 2.62; control = 2.5 }) 0.1) 'noisy' 'halfway is neither'
-} finally { Remove-Item -LiteralPath $Here -Recurse -Force }
+} finally { Remove-Item -LiteralPath $TestFolder -Recurse -Force }
 if ($script:failed) { "$($script:failed) failed"; exit 1 }
 'all passed'

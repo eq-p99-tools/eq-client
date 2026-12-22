@@ -63,7 +63,9 @@ tails, hitches, startup and peak memory.
 
 A night is held to the scene's level, the best that three good nights in a row had
 under the same setup. The build that set the level is kept under `exes\`, so a creep
-is measured from where it began and not from last night. A night with other
+is measured from where it began and not from last night. Each figure has its own level,
+and a build speaks only for the figures whose level it set or came close to, so a
+night can need more than one of them. A night with other
 work running, a loaded processor (`idle_load_limit`, 15 percent) or a failed run is
 kept but not judged.
 
@@ -95,12 +97,14 @@ worktree, with a script, a focused test or a bench scene as its question:
 
 It asks both ends several times first and goes no further unless they differ and hold
 still. A revision that does not build, lacks the test or gives noisy answers is
-skipped, as is one whose script throws, never counted as the defect, and missing assets stop the search. It names one
+skipped, as is one whose script throws (one that wants every error to count so sets
+`$ErrorActionPreference = 'Stop'` itself), never counted as the defect, and missing assets stop the search. It names one
 commit only when the commits on both sides of the change answered, and answered the same
 again; otherwise it gives the range left. `bisect\<name>\report.md` has every answer
 with its evidence. `-Until 16:50` stops it in time and `-Resume` goes on. See the top of
 the script for the exit codes a `-Script` uses. A test that crashes its whole process
 counts as broken setup: ask for it with `-Script`.
 
-`test-perf.ps1` checks the judgement of both on made-up figures, on any system with
-PowerShell 7.
+`test-perf.ps1` checks the judgement of both on made-up figures, in a temporary folder.
+It runs on any system with PowerShell 7, or with Windows PowerShell; away from Windows
+it leaves out the script reproducers.
