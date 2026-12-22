@@ -1,5 +1,6 @@
 mod admission_boundary;
 mod alternate_advancement;
+mod banker;
 mod bazaar;
 mod boats;
 mod buff_cancellation;
@@ -23,6 +24,7 @@ mod spell_scribe;
 mod stealth;
 mod target_end;
 mod task_offers;
+mod trade_requests;
 mod wear;
 mod weather;
 mod zone_line_zones;
@@ -1558,7 +1560,8 @@ fn the_song_a_bard_sings_holds_nothing_back_but_another_cast_does() {
     );
     assert_eq!(world.casting().singing, Some(42));
     assert!(!world.casting().holds_actions());
-    // An item cast alongside the song holds as any cast.
+    assert!(world.casting().holds_item_use());
+    // Another cast alongside the song holds as any cast.
     game(
         &mut world,
         WorldEvent::CastAnswer(Admitted {
@@ -3585,6 +3588,7 @@ fn a_merchant_offers_what_eqemu_paid_for_each_sale() {
     // which counts as one.
     let merchant = Merchant {
         merchant_id: 8,
+        name: String::new(),
         stock: std::collections::BTreeMap::new(),
         rate: rate(1.0),
     };
